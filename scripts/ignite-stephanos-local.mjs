@@ -1145,6 +1145,9 @@ const ROOT_RUNTIME_ALLOWLIST_PREFIXES = [
   'memory/dreaming/deep/',
   'memory/dreaming/light/',
   'memory/dreaming/rem/',
+  // Runtime state directories: memory entries and OpenClaw staged media
+  'memory/',
+  'media/inbound/',
 ];
 const DEPENDENCY_DIR_PREFIXES = ['node_modules/', 'stephanos-server/node_modules/', 'stephanos-ui/node_modules/'];
 const SECRETS_PATTERN = /(^|\/)(\.env($|\.)|.*(secret|token|credential|passwd|password|private[-_]?key).*)/i;
@@ -1169,6 +1172,9 @@ const APPROVED_IGNORED_LOCAL_AGGREGATE_PATHS = new Set([
   '.stephanos/local-state-checkpoints/',
   'VR-Research-Lab/local-manifests/',
   'stephanos-server/data/local-rag/',
+  // Runtime state aggregates: memory entries and OpenClaw staged media
+  'memory/',
+  'media/inbound/',
 ]);
 
 function normalizeGitPath(rawPath) {
