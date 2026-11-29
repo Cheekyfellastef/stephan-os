@@ -61,7 +61,7 @@ export async function readChatgptGithubGoalEstateV1({
 
   // #1506: Use rate-limit coordinated guardedFetch wrapper
   const guardedFetch = guardGitHubFetch({ repository: REPO, baseFetcher: fetchImpl });
-  
+
   let cursor = null;
   let mainHead = '';
   let issueTitle = '';
