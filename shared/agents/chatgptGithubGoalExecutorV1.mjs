@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readChatgptGithubGoalEstateV1 } from './chatgptGithubAuthenticatedDiscoveryV1.mjs';
 import { planChatgptGithubGoalCandidatesV1 } from './chatgptGithubGoalPickerV1.mjs';
 import { createExecutionReceipt, validateExecutionReceipt } from './executionReceiptV1.mjs';
+import { guardGitHubFetch, readGithubFetchRateLimitHold } from './githubApiFetchGuardV1.mjs';
 
 const REPO = 'Cheekyfellastef/stephan-os';
 const ROOT = `https://api.github.com/repos/${REPO}`;
@@ -27,10 +28,13 @@ const overlap = (a,b) => a.toLowerCase() === b.toLowerCase()
  * injected test adapters do not constitute production custody/qualification.
  */
 export function createChatgptGithubGoalExecutorV1(host = {}) {
-  const { token, fetchImpl = fetch, authority, readCustody, verifyReservation,
+  const { token, fetchImpl = globalThis.fetch, authority, readCustody, verifyReservation,
     appendReceipt, readExecution, confirmProtectedMerge, completeAndRefill,
     now = () => new Date().toISOString() } = host;
   if (typeof token !== 'string' || !token.trim()) throw new TypeError('trusted GitHub credential required');
+  
+  // #1506: Use rate-limit coordinated guardedFetch wrapper
+  const guardedFetch = guardGitHubFetch({ repository: REPO, baseFetcher: fetchImpl });
   for (const [name, fn] of Object.entries({fetchImpl, readCustody, verifyReservation,
     appendReceipt, readExecution, confirmProtectedMerge, completeAndRefill, now})) {
     if (typeof fn !== 'function') throw new TypeError(`trusted host adapter required: ${name}`);
@@ -39,13 +43,18 @@ export function createChatgptGithubGoalExecutorV1(host = {}) {
     throw new TypeError('existing canonical construction authority required');
 
   async function request(url, method = 'GET', body) {
-    let response;
+    let result;
     try {
-      response = await fetchImpl(url, {method, redirect:'error', signal:AbortSignal.timeout(15_000),
+      result = await guardedFetch(url, {method, redirect:'error', signal:AbortSignal.timeout(15_000),
         headers:{Accept:'application/vnd.github+json', Authorization:`Bearer ${token}`,
           'Content-Type':'application/json', 'User-Agent':'stephanos-chatgpt-source-executor-v1'},
         ...(body === undefined ? {} : {body:JSON.stringify(body)})});
+      if (result?.error === 'GITHUB_RATE_LIMIT_ACTIVE') {
+        const hold = readGithubFetchRateLimitHold({ repository: REPO });
+        stop(`GITHUB_RATE_LIMIT_ACTIVE:${hold?.untilMs}`);
+      }
     } catch { stop(method === 'GET' ? 'GITHUB_READ_FAILED' : 'GITHUB_WRITE_OUTCOME_UNKNOWN'); }
+    const response = result;
     if (!response?.ok) stop(response?.status === 403 || response?.status === 429
       ? 'GITHUB_QUOTA_OR_PERMISSION_HOLD' : 'GITHUB_REQUEST_REJECTED');
     try { return await response.json(); }

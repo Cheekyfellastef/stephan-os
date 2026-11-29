@@ -6,6 +6,7 @@ import { RETIRED_CANONICAL_MAILBOX_ISSUES } from './canonicalMailboxAuthorityV1.
 import { LEGACY_PUBLICATION_CONTRACTS, mailboxActionsExecutionQuiescent,
   mailboxActionEvidenceSummary } from './canonicalMailboxRotationActionEvidenceV1.mjs';
 import { inventoryMailboxRotationExecution, localMailboxPublicationRevocations } from '../../scripts/canonical-mailbox-action-evidence-v2.mjs';
+import { guardGitHubFetch, readGithubFetchRateLimitHold } from './githubApiFetchGuardV1.mjs';
 
 // Original Goal #2315: a bounded read/re-read adapter, not a second command
 // carrier or native executor. GitHub consent and native custody remain distinct.
@@ -383,7 +384,18 @@ function makeReader(fetchImpl, production) {
       const { commentId, token, observation } = options(input);
       const start = Date.now(), deadline = start + MAX_READ_MS;
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(MAX_READ_MS)]);
-      const get = path => boundedGet(fetchImpl, path, token, signal, deadline);
+      const get = async path => {
+        // #1506: Check for rate-limit holds
+        try {
+          return await boundedGet(fetchImpl, path, token, signal, deadline);
+        } catch (error) {
+          if (error?.message === 'GITHUB_RATE_LIMIT_ACTIVE') {
+            const hold = readGithubFetchRateLimitHold(REPO);
+            return held({ blocker: 'GITHUB_RATE_LIMIT_ACTIVE', rateLimitDetails: hold });
+          }
+          throw error;
+        }
+      };
       const path = '/issues/comments/' + commentId;
       const comment = await get(path);
       requireValue(comment.id === commentId && comment.url === BASE + path, 'OWNER_CONTROL_COMMENT_ID_MISMATCH');
@@ -461,7 +473,16 @@ function makeReader(fetchImpl, production) {
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(PUBLIC_READ_MS)]);
       const get = async path => {
         requireValue(Date.now() <= deadline && !signal.aborted, 'OWNER_CONTROL_PUBLIC_READ_DEADLINE');
-        return boundedGet(fetchImpl, path, clean.token, signal, deadline, budget);
+        // #1506: Check for rate-limit holds
+        try {
+          return await boundedGet(fetchImpl, path, clean.token, signal, deadline, budget);
+        } catch (error) {
+          if (error?.message === 'GITHUB_RATE_LIMIT_ACTIVE') {
+            const hold = readGithubFetchRateLimitHold(REPO);
+            return held({ blocker: 'GITHUB_RATE_LIMIT_ACTIVE', rateLimitDetails: hold });
+          }
+          throw error;
+        }
       };
       const consent = current.consent;
       predecessorMetadata(await get('/issues/3149'), consent);
@@ -520,7 +541,9 @@ function makeReader(fetchImpl, production) {
   }
   return Object.freeze({ read, recheck, recognized, readPublicDrainInputs });
 }
-const live = makeReader(liveFetch, true);
+// #1506: Use rate-limit coordinated guardedFetch wrapper
+const guardedLiveFetch = guardGitHubFetch({ repository: REPO, baseFetcher: liveFetch });
+const live = makeReader(guardedLiveFetch, true);
 export const readMailboxRotationOwnerControlGitHubV2 = live.read;
 export const recheckMailboxRotationOwnerControlGitHubV2 = live.recheck;
 export const isAuthenticatedMailboxRotationOwnerControlGitHubV2 = live.recognized;
