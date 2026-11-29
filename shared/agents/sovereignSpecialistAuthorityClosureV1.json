@@ -102,7 +102,7 @@
   "fixedDependencies": [
     {
       "path": "scripts/independent-merge-security-review-entry-v1.mjs",
-      "sourceSha256": "3ecf6b22102ef109fbe08ca117aa4daae7897ab444f813a045f4ae75f07ae511",
+      "sourceSha256": "1f86b0be310ed72d1017959de6d277d40a97a2d050aefca6cd5b10021fa3bb1c",
       "kind": "fixed-script-handoff",
       "targets": [
         "scripts/independent-merge-security-review-with-openclaw-specialist-v1.mjs"
@@ -110,7 +110,7 @@
     },
     {
       "path": "scripts/independent-merge-security-review-with-openclaw-specialist-v1.mjs",
-      "sourceSha256": "6ecdc668b049c9773e044e01d351870144a5e0e5819d29e2cc5951b13e8fba81",
+      "sourceSha256": "234a8866167185ddba21ac5faa1da99564f9efebf862cc2eb7967f45a8e1abcb",
       "kind": "fixed-script-handoff",
       "targets": [
         "scripts/independent-merge-security-review-with-windows-specialist-v1.mjs"
@@ -118,7 +118,7 @@
     },
     {
       "path": "scripts/independent-merge-security-review-with-windows-specialist-v1.mjs",
-      "sourceSha256": "c23f6e71b09e0a3163bba79d82be9169a2d168e61c722bb2ad98f6a65ff5bcc9",
+      "sourceSha256": "961dd7c707a553941352729931b1b8c06f2868223a6f6034807cf3fe859722b2",
       "kind": "fixed-script-handoff",
       "targets": [
         "scripts/independent-merge-security-review-v2.mjs"
