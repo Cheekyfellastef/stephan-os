@@ -20,7 +20,7 @@ import HostedIdeaStagingPanel from './components/HostedIdeaStagingPanel';
 import CockpitPanel from './components/CockpitPanel';
 import ProviderToggle from './components/ProviderToggle';
 import HomeBridgePanel from './components/HomeBridgePanel';
-import AutonomousAgentsPanel from './components/AutonomousAgentsPanel';
+import AutonomousAgentsTile from './components/AutonomousAgentsTile.jsx';
 import CollapsiblePanel from './components/CollapsiblePanel';
 import MeaningStrip from './components/system/MeaningStrip';
 import TelemetryFeed from './components/system/TelemetryFeed';
@@ -1734,9 +1734,20 @@ export default function App() {
     { id: 'flywheelPanel', title: 'Flywheel', className: 'pane-span-2', render: () => <FlywheelPanel /> },
     {
       id: 'autonomousAgentsPanel',
-      title: 'Autonomous Agents',
+      title: 'Autonomous Agents Tile',
       className: 'pane-span-2',
-      render: () => <AutonomousAgentsPanel uiLayout={safeUiLayout} togglePanel={togglePanel} />,
+      render: () => (
+        <CollapsiblePanel
+          panelId="autonomousAgentsPanel"
+          title="🤖 Autonomous Agents"
+          description="AI-powered improvement opportunities from Stephanos AI & Flywheel agents"
+          isOpen={uiLayout?.autonomousAgentsPanel !== false}
+          onToggle={() => togglePanel('autonomousAgentsPanel')}
+          className="pane-span-2"
+        >
+          <AutonomousAgentsTile uiLayout={uiLayout} togglePanel={togglePanel} />
+        </CollapsiblePanel>
+      ),
     },
     {
       id: 'missionPacketQueuePanel',
