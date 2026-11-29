@@ -1,8 +1,8 @@
 # Starfield and Creation Kit Knowledge Extraction
 
-Status date: 2026-07-29  
-Priority: P0  
-Owning goal: #1611  
+Status date: 2026-07-29
+Priority: P0
+Owning goal: #1611
 Battle Bridge worker: #1595
 
 ## Why this source exists

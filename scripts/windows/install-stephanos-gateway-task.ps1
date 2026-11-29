@@ -20,16 +20,16 @@ function Test-GatewayHealth {
     param([switch]$Verbose)
     $health = $true
     $issues = @()
-    
+
     $gatewayProcesses = Get-Process -Name 'node' -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'gateway' }
-    
+
     if ($gatewayProcesses.Count -gt 1) {
         $health = $false
         $issues += "DUPLICATE_GATEWAY_PROCESSES:$($gatewayProcesses.Count) instances"
     } elseif ($gatewayProcesses.Count -eq 0) {
         $issues += "NO_GATEWAY_PROCESS:Not currently running"
     }
-    
+
     $taskQuery = schtasks /Query /TN $TASK_NAME 2>&1 | Select-String -Pattern $TASK_NAME
     if (-not $taskQuery) {
         $health = $false
@@ -44,7 +44,7 @@ function Test-GatewayHealth {
             $issues += "INCORRECT_INVOCATION:Does not use cmd.exe"
         }
     }
-    
+
     return [pscustomobject]@{
         healthy = $health
         issueCount = $issues.Count

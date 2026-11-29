@@ -1,7 +1,7 @@
 # P0.1-P0.5 Permanent Recovery Commissioning Status
 
-**Mission**: STEPHANOS PERMANENT RECOVERY COMMISSIONING  
-**Date**: 2026-11-29  
+**Mission**: STEPHANOS PERMANENT RECOVERY COMMISSIONING
+**Date**: 2026-11-29
 **Status**: P0.1 CANON REPAIR COMPLETE, P0.2-P0.5 QUEUED
 
 ---
@@ -32,8 +32,8 @@ Files removed. See `docs/p01-authority-duplication-error.md` for full analysis.
 
 ### What Was NOT Done (Correctly Avoided)
 
-❌ Did NOT create `sourceMutationLeaseAuthorityV1.mjs` (duplicate authority surface)  
-❌ Did NOT write 44 tests for non-existent duplicate system  
+❌ Did NOT create `sourceMutationLeaseAuthorityV1.mjs` (duplicate authority surface)
+❌ Did NOT write 44 tests for non-existent duplicate system
 ✅ Instead verified existing canonical authority suffices for all P0.1 requirements
 
 ---
@@ -62,16 +62,16 @@ Unlike P0.1, P0.2 is legitimate new code that does NOT duplicate existing author
   - Read source head from running process
   - Compare against expected HEAD from git
   - Return null if no stale backend detected
-  
+
 - [x] **Preservation**: Snapshot runtime state before replacement
   - Mission queue backup (`mission-queue.backup.json`)
   - Lease authority backup (`lease-authority.backup.json`)
-  
+
 - [x] **Safe Replacement**: Graceful shutdown and atomic port handoff
   - Detect backend process via Windows task list
   - Use `taskkill` for graceful termination (or force if needed)
   - Spawn new backend with verified executable path
-  
+
 - [x] **Verification**: Confirm replacement success
   - Health endpoint checks before/after
   - Source version verification post-replacement
@@ -100,7 +100,7 @@ Unlike P0.1, P0.2 is legitimate new code that does NOT duplicate existing author
   - Installs Windows Scheduled Task for Gateway restart
   - Uses direct `cmd.exe` invocation (fixes chain failure)
   - Backup/restore mechanism for recovery
-  
+
 - [x] **Test Suite**: 10 tests verifying task installation and execution
 
 ### Why P0.2/P0.3 Are Valid (Unlike P0.1)
@@ -131,7 +131,7 @@ They extend capability without creating competing authority.
 git log --oneline pr/3578..test-lease-proof-final
 # Returns: corrected commits (P0.2-P0.4 work, P0.1 canon-compliant verification)
 
-git log --oneline test-lease-proof-final..pr/3578  
+git log --oneline test-lease-proof-final..pr/3578
 # Returns: empty (no PR #3578 commits missing from our branch)
 ```
 

@@ -1,6 +1,6 @@
 # Source Mutation Lease Validation Fix
 
-**Date**: 2026-11-29  
+**Date**: 2026-11-29
 **Issue**: `SOURCE_MUTATION_LEASE_BLOCKED` preventing commits on test branch
 
 ## Root Cause Analysis
@@ -12,7 +12,7 @@ The `readSourceMutationLease` function in `stephanos-server/services/programmeAu
 - **Expected**: `"statusId": "source-mutation-lease-current"` (matches constant `SOURCE_MUTATION_LEASE_STATUS_ID`)
 - **Validation**: Line 754 checks `record?.statusId !== SOURCE_MUTATION_LEASE_STATUS_ID`
 
-### Error 2: `invalid-repository`  
+### Error 2: `invalid-repository`
 - **Problem**: Lease file had `"repository": "github.com:Cheekyfellastef/stephan-os"`
 - **Expected**: `"repository": "Cheekyfellastef/stephan-os"` (owner/repo format only)
 - **Validation**: Line 768 checks `!SAFE_REPOSITORY.test(text(record?.repository))` where regex is `/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i`

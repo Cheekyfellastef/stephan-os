@@ -1,7 +1,7 @@
 # P0.4 & P0.5 Completion Report
 
-**Date**: 2026-11-29  
-**Branch**: `test-lease-proof-final`  
+**Date**: 2026-11-29
+**Branch**: `test-lease-proof-final`
 **HEAD**: After canon repair commit
 
 ---

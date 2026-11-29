@@ -1,7 +1,7 @@
 # Battle Bridge Downloads VR Source Intake
 
-Status date: 2026-07-29  
-Canonical worker: #1595  
+Status date: 2026-07-29
+Canonical worker: #1595
 Starfield integration goal: #1611
 
 ## Purpose

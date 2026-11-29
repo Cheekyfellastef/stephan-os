@@ -1,8 +1,8 @@
 # P0.1 Source Mutation Lease Authority Commissioning
 
-**Date**: 2026-11-29  
-**Status**: IN PROGRESS - Core validation complete, awaiting final commit proof  
-**Mission**: STEPHANOS PERMANENT RECOVERY COMMISSIONING  
+**Date**: 2026-11-29
+**Status**: IN PROGRESS - Core validation complete, awaiting final commit proof
+**Mission**: STEPHANOS PERMANENT RECOVERY COMMISSIONING
 
 ## Summary
 
@@ -49,7 +49,7 @@ Completed investigation and repair of source mutation lease validation mechanism
 
 **Fix**: Removed all DEBUG console.error statements from guard script
 
-**Verification**: 
+**Verification**:
 ```bash
 node scripts/source-mutation-commit-guard.mjs | Out-Null; $LASTEXITCODE  # Returns 0
 ```
@@ -86,7 +86,7 @@ Verified operational checkout remains untouched:
 
 **Goal**: Use `claimSourceMutationLease()` with real GitHub evidence instead of manual lease creation.
 
-**Approach**: 
+**Approach**:
 1. Create isolated engineering repository with its own `.git/objects` store
 2. Call canonical claim mechanism with PR# and repo identity
 3. Verify produced lease passes all validation rules automatically
@@ -134,7 +134,7 @@ Create or update persistent progress card documenting:
 
 Verified `claimSourceMutationLease()` and `createSourceMutationLeaseRecord()` produce valid leases automatically through code inspection:
 - `statusId` uses constant `SOURCE_MUTATION_LEASE_STATUS_ID`
-- `renewedAtUtc` defaults to `acquiredAtUtc` (never null) 
+- `renewedAtUtc` defaults to `acquiredAtUtc` (never null)
 - Repository format comes from GitHub evidence API, already normalized
 
 **Key insight**: Manual lease file errors were diagnostic only. The canonical producer mechanism always generates valid leases.

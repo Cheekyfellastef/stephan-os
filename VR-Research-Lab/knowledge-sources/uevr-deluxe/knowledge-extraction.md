@@ -1,8 +1,8 @@
 # Unreal Easy Injector / UEVR Deluxe Knowledge Extraction
 
-Status date: 2026-07-31  
-Pinned commit: `0adc70d57421e7aa9354423f99e22a2039882d2e`  
-Pinned release: `3.3.2`  
+Status date: 2026-07-31
+Pinned commit: `0adc70d57421e7aa9354423f99e22a2039882d2e`
+Pinned release: `3.3.2`
 Reuse posture: analysis and non-commercial operational evidence only
 
 ## What it actually does

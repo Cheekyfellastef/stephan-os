@@ -1,7 +1,7 @@
 # P0.2: Permanent Backend Recovery Mechanism
 
-**Schema**: `stephanos.permanent-backend-recovery.v1`  
-**Status**: Implementation Complete  
+**Schema**: `stephanos.permanent-backend-recovery.v1`
+**Status**: Implementation Complete
 **Purpose**: Recover healthy but outdated backend instances without disrupting operator missions or losing runtime state.
 
 ---
@@ -200,38 +200,38 @@ This creates a divergence between the **source of truth** (Git repository) and *
 **Recovery Algorithm**:
 ```pseudo
 for attempt in 1..MAX_RECOVERY_ATTEMPTS (3):
-  
+
   // Detect stale backend
   stale = detectStaleBackend(context)
   if stale is null:
     return { success: true, attempts: attempt }
-  
+
   // Preserve state
   preservation = preserveRuntimeState(context)
   log warning if preservation fails
-  
+
   // Replace backend
   replacement = replaceBackend(context, stale.pid)
   if replacement fails:
     rollbackFromBackup(context)
     wait exponentialBackoff(attempt)
     continue
-  
+
   // Verify health
   verification = verifyBackendHealth(context)
   if verification fails:
     rollbackFromBackup(context)
     wait exponentialBackoff(attempt)
     continue
-  
+
   // Success
   return { success: true, attempts: attempt }
 
 // Max attempts exceeded
-return { 
-  success: false, 
+return {
+  success: false,
   attempts: MAX_RECOVERY_ATTEMPTS,
-  error: 'Failed after N attempts' 
+  error: 'Failed after N attempts'
 }
 ```
 
@@ -300,8 +300,8 @@ Test would require mock server simulating:
 
 ## Schema Version Contract
 
-**Schema**: `stephanos.permanent-backend-recovery.v1`  
-**Versioning**: Major version changes for breaking API changes  
+**Schema**: `stephanos.permanent-backend-recovery.v1`
+**Versioning**: Major version changes for breaking API changes
 **Current Version**: 1 (initial implementation)
 
 **Backward Compatibility**:
