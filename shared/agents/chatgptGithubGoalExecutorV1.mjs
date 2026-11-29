@@ -32,7 +32,7 @@ export function createChatgptGithubGoalExecutorV1(host = {}) {
     appendReceipt, readExecution, confirmProtectedMerge, completeAndRefill,
     now = () => new Date().toISOString() } = host;
   if (typeof token !== 'string' || !token.trim()) throw new TypeError('trusted GitHub credential required');
-  
+
   // #1506: Use rate-limit coordinated guardedFetch wrapper
   const guardedFetch = guardGitHubFetch({ repository: REPO, baseFetcher: fetchImpl });
   for (const [name, fn] of Object.entries({fetchImpl, readCustody, verifyReservation,

@@ -58,7 +58,7 @@ export async function readChatgptGithubGoalEstateV1({
     return blocked('GITHUB_CREDENTIAL_UNAVAILABLE');
   if (typeof fetchImpl !== 'function' || !Number.isFinite(Date.parse(nowUtc)))
     return blocked('GITHUB_OBSERVER_INVALID');
-  
+
   // #1506: Use rate-limit coordinated guardedFetch wrapper
   const guardedFetch = guardGitHubFetch({ repository: REPO, baseFetcher: fetchImpl });
   

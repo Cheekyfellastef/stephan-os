@@ -100,25 +100,22 @@ export function writeGithubFetchCache({ repository, endpoint, args, status, payl
 /** Create a guarded fetch function */
 export function createGithubFetchGuard({ repository, originalFetch = fetch, workspaceRoot, env = process.env } = {}) {
   if (!SAFE_REPOSITORY.test(String(repository || ''))) throw new TypeError('Invalid repository parameter');
-  
   return async function guardedFetch(url, init) {
     const nowMs = Date.now();
-    
     // Check rate-limit hold first
     const hold = readGithubFetchRateLimitHold({ repository, workspaceRoot, env, nowMs });
     if (hold && hold.remainingWaitMs > 0) {
       const waitSeconds = Math.ceil(hold.remainingWaitMs / 1000);
       return Promise.reject(new Error(`GITHUB_RATE_LIMIT_HELD: ${waitSeconds}s remaining since ${hold.observedAtUtc}`));
     }
-    
     // Try cache first (for GET requests)
     const isGet = typeof init === 'undefined' || init?.method === undefined || init.method === 'GET';
     if (isGet) {
-      const cached = readGithubFetchCache({ 
-        repository, 
-        endpoint: url, 
+      const cached = readGithubFetchCache({
+        repository,
+        endpoint: url,
         args: init?.body ? JSON.parse(String(init.body)) : [],
-        workspaceRoot, env, nowMs 
+        workspaceRoot, env, nowMs
       });
       if (cached?.ok) {
         return Promise.resolve(new Response(JSON.stringify(cached.payload), {
@@ -127,57 +124,53 @@ export function createGithubFetchGuard({ repository, originalFetch = fetch, work
         }));
       }
     }
-    
     // Make the actual request
     let response;
     try {
       const abortController = new AbortController();
       const timeoutId = setTimeout(() => abortController.abort(), 15_000);
-      
+
       const fetchInit = typeof init === 'object' ? init : {};
       const signal = fetchInit.signal || abortController.signal;
-      
+
       response = await originalFetch(url, { ...fetchInit, signal });
       clearTimeout(timeoutId);
     } catch (error) {
       if (error.message?.includes('GITHUB_RATE_LIMIT_HELD')) throw error;
       throw new Error(`GITHUB_FETCH_FAILED: ${String(error.message || error)}`);
     }
-    
     // Handle rate-limit responses (429, 403)
     if (response.status === 429 || response.status === 403) {
       const retryAfter = response.headers.get('Retry-After');
       const retryAfterSeconds = typeof retryAfter === 'string' ? Number(retryAfter) : null;
-      
-      recordGithubFetchRateLimitHold({ 
-        repository, 
+
+      recordGithubFetchRateLimitHold({
+        repository,
         retryAfterSeconds: Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0 ? retryAfterSeconds : undefined,
-        workspaceRoot, env, nowMs 
+        workspaceRoot, env, nowMs
       });
-      
+
       const waitMs = hold?.waitMs || (retryAfterSeconds ? retryAfterSeconds * 1000 : 120_000);
       const error = new Error(`GitHub API rate limited. Retry after ${Math.ceil(waitMs / 1000)}s`);
       error.status = response.status;
       error.retryAfterMs = waitMs;
       throw error;
     }
-    
     // Cache successful GET responses
     if (isGet && response.status === 200) {
       try {
         const clonedBody = await response.clone().text();
         let payload;
         try { payload = JSON.parse(clonedBody); } catch { payload = clonedBody; }
-        
-        writeGithubFetchCache({ 
-          repository, endpoint: url, args: init?.body ? JSON.parse(String(init.body)) : [], 
-          status: 200, payload, workspaceRoot, env, nowMs 
+
+        writeGithubFetchCache({
+          repository, endpoint: url, args: init?.body ? JSON.parse(String(init.body)) : [],
+          status: 200, payload, workspaceRoot, env, nowMs
         });
       } catch {
         // Cache write failures are non-fatal
       }
     }
-    
     return response;
   };
 }
