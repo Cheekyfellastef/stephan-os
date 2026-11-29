@@ -1146,6 +1146,11 @@ const ROOT_RUNTIME_ALLOWLIST_PREFIXES = [
   'memory/dreaming/light/',
   'memory/dreaming/rem/',
 ];
+const ROOT_RUNTIME_STATE_PREFIXES = [
+  // Runtime state directories: memory entries and OpenClaw staged media
+  'memory/',
+  'media/inbound/',
+];
 const DEPENDENCY_DIR_PREFIXES = ['node_modules/', 'stephanos-server/node_modules/', 'stephanos-ui/node_modules/'];
 const SECRETS_PATTERN = /(^|\/)(\.env($|\.)|.*(secret|token|credential|passwd|password|private[-_]?key).*)/i;
 const ALLOWLIST_UNTRACKED_AUTOCLEAN_PREFIXES = [APPROVED_GENERATED_DIST_PREFIX];
@@ -1169,6 +1174,9 @@ const APPROVED_IGNORED_LOCAL_AGGREGATE_PATHS = new Set([
   '.stephanos/local-state-checkpoints/',
   'VR-Research-Lab/local-manifests/',
   'stephanos-server/data/local-rag/',
+  // Runtime state aggregates: memory entries and OpenClaw staged media
+  'memory/',
+  'media/inbound/',
 ]);
 
 function normalizeGitPath(rawPath) {
@@ -1217,6 +1225,10 @@ function isAllowlistedRootRuntimePath(path) {
   return ROOT_RUNTIME_ALLOWLIST_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
+function isRootRuntimeStatePath(path) {
+  return ROOT_RUNTIME_STATE_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
 function classifyStatusEntry(entry) {
   // Ignored local state is not source truth, but the exception is deliberately
   // status- and path-exact. Tracked/untracked lookalikes and children surfaced by
@@ -1228,6 +1240,9 @@ function classifyStatusEntry(entry) {
   if (entry.paths.some((path) => KNOWN_SOURCE_FILES.has(path) || KNOWN_SOURCE_PREFIXES.some((prefix) => path.startsWith(prefix)))) return 'meaningful-source-dirt';
   if (entry.paths.every((path) => path === RUNTIME_MEMORY_PATH)) return 'runtime-state';
   if (entry.status.includes('?') && entry.paths.every((path) => isTransientRootTmpDirectoryStatusPath(path))) return 'runtime-state';
+  // Runtime state directories: memory entries and OpenClaw inbound media
+  // Classified as runtime-state to preserve during normal ignition, not cleaned like transient-root-data
+  if (entry.paths.every((path) => isRootRuntimeStatePath(path))) return 'runtime-state';
   if (entry.paths.every((path) => isAllowlistedRootRuntimePath(path))) return 'transient-root-data';
   if (entry.paths.every((path) => isDependencyDirtPath(path))) return 'dependency-dirt';
   if (entry.paths.every((path) => isApprovedGeneratedDistPath(path))) return 'approved-generated-dist';
@@ -1245,7 +1260,10 @@ export function classifyIgnitionDirtPath(path) {
   const normalized = normalizeGitPath(path);
   if (SECRETS_PATTERN.test(normalized)) return 'HARD_BLOCK';
   if (isTransientRootTmpDirectoryStatusPath(normalized)) return 'RUNTIME_CHECKPOINT_CLEAN';
-  if (normalized === RUNTIME_MEMORY_PATH || isAllowlistedRootRuntimePath(normalized)) return 'RUNTIME_CHECKPOINT_CLEAN';
+  // Runtime state directories: preserved during normal ignition
+  if (normalized === RUNTIME_MEMORY_PATH || isRootRuntimeStatePath(normalized)) return 'RUNTIME_STATE_PRESERVE';
+  // Transient root data: checkpointed before clean
+  if (isAllowlistedRootRuntimePath(normalized)) return 'RUNTIME_CHECKPOINT_CLEAN';
   if (isSanctionedOpenClawWorkspacePath(normalized)) return 'OPENCLAW_RUNTIME_WORKSPACE_ALLOWED';
   if (isDependencyDirtPath(normalized)) return 'DEPENDENCY_WARNING';
   if (isApprovedGeneratedDistPath(normalized)) return 'AUTO_CLEAN_GENERATED';
@@ -2177,7 +2195,8 @@ export function runIgnitionHousekeep({ dryRun = false, compact = false, debug = 
 
   const entryPaths = assessment.entries.flatMap((entry) => entry.paths);
   const autoCleanTargets = entryPaths.filter((path) => isApprovedGeneratedDistPath(path));
-  const runtimeTargets = [...entryPaths.filter((path) => path === RUNTIME_MEMORY_PATH || isAllowlistedRootRuntimePath(path)), ...runtimeDataPaths.filter((path) => isAllowlistedRootRuntimePath(path))];
+  // Runtime targets for checkpointing (transient-root-data only, excludes preserved runtime-state)
+  const runtimeTargets = [...entryPaths.filter((path) => path === RUNTIME_MEMORY_PATH || isAllowlistedRootRuntimePath(path)), ...runtimeDataPaths.filter(isAllowlistedRootRuntimePath)]
   const sourceTargets = assessment.entries
     .filter((entry) => entry.category === 'meaningful-source-dirt')
     .flatMap((entry) => entry.paths);
@@ -2198,11 +2217,14 @@ export function runIgnitionHousekeep({ dryRun = false, compact = false, debug = 
   const trackedAuto = collectApprovedTrackedGeneratedRestorePaths(assessment);
   const trackedRuntime = assessment.runtimeStateEntries
     .filter((entry) => !entry.status.includes('?'))
+    // Exclude ROOT_RUNTIME_STATE_PREFIXES (memory/, media/inbound/) - these are preserved, not restored
+    .filter((entry) => !entry.paths.every((path) => isRootRuntimeStatePath(path)))
     .flatMap((entry) => entry.paths);
   const untrackedRuntime = [...assessment.entries
     .filter((entry) => entry.status.includes('?'))
     .flatMap((entry) => entry.paths)
-    .filter((path) => path === RUNTIME_MEMORY_PATH || isAllowlistedRootRuntimePath(path)), ...runtimeDataPaths.filter((path) => isAllowlistedRootRuntimePath(path))];
+    // Exclude ROOT_RUNTIME_STATE_PREFIXES (memory/, media/inbound/) - these are preserved, not cleaned
+    .filter((path) => path === RUNTIME_MEMORY_PATH || isAllowlistedRootRuntimePath(path)), ...runtimeDataPaths.filter(isAllowlistedRootRuntimePath)]
 
   let runtimeCleaned = 0;
   if (!dryRun) {
