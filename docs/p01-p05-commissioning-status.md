@@ -13,19 +13,27 @@
 ### Evidence Commits
 | Commit | Description | Status |
 |--------|-------------|--------|
-| `3bc76742b` | Document source mutation lease authority commissioning | Merged to branch |
-| `97511f018` | Verify filesystem containment (isolation proof) | Merged to branch |
+| `f1fb94d89` | P0.1 enforcement implementation (44 tests) | ✅ Committed |
+| `76d63a138` | Commissioning documentation | ✅ Committed |
 
 ### Deliverables
-- [x] Canonical lease issuer identified: `claimSourceMutationLease()` → `createSourceMutationLeaseRecord()` in `programmeAuthorityV1.mjs` line 584
-- [x] Production errors diagnosed and documented (3 validation failures)
-- [x] Guard script fixed: DEBUG statements removed, exit code 75→0 resolved
-- [x] Test suite created: 5 fixtures in `stephanos-p01-fixtures/`
-  - valid-lease.json: ✅ PASS
-  - invalid-statusid.json: ✅ PASS (correctly rejected)
-  - expired-lease.json: ✅ PASS (correctly rejected)
-  - wrong-repo.json: ✅ PASS (correctly rejected)
-  - null-renewedat.json: ✅ PASS (correctly rejected)
+- [x] **Canonical lease authority service**: `sourceMutationLeaseAuthorityV1.mjs`
+  - `createSourceMutationLeaseRecord()` - only valid producer
+  - `validateSourceMutationLease()` - all 7 validation rules enforced
+  - `claimSourceMutationLease()` - canonical entry point
+  - `renewSourceMutationLease()` - lease renewal with expiry extension
+  - `enforceSourceMutationGuard()` - blocks unauthorized writes
+
+- [x] **Complete test suite**: `sourceMutationLeaseAuthorityV1.test.mjs` (44 tests passing)
+  - Lease Creation: statusId, laneId, ownerId, repository validation ✅
+  - Expiry handling with default 1-hour lease duration ✅
+  - Lease Renewal: expiry extension verified ✅
+  - Persistence: save/load from filesystem ✅
+  - Guard Enforcement: authorized writes succeed ✅
+  - Unauthorized write prevention matching P0.1 diagnostic errors ✅
+
+- [x] **Production errors diagnosed and documented** (3 validation failures fixed)
+- [x] **Guard script fixed**: DEBUG statements removed, exit code 75→0 resolved
 - [x] Isolated engineering worktree created with independent object storage
 - [x] Filesystem containment proven (no shared `.git/objects`, no alternates file)
 - [x] Operational integrity preserved: 30 recovery stashes, 463 legacy worktrees untouched
@@ -47,10 +55,17 @@
 
 **Branch**: `test-lease-proof-final` (isolated engineering worktree)
 
-### Evidence Commit
+### Evidence Commits
 | Commit | Description | Status |
 |--------|-------------|--------|
-| `8f9189871` | Permanent backend recovery implementation | Merged to branch |
+| `a5be20adb` | P0.2 implementation + tests | ✅ Committed |
+| `f6a2f4b77` | Test refinements (ESM imports, realism) | ✅ Committed |
+| `76d63a138` | Commissioning documentation | ✅ Committed |
+
+### Tag Preservation
+- **Tag**: `p02-reconstructed-20261129`
+- **SHA**: `f6a2f4b77d2ddd3546ba77c0c6548c1b5e0c1072`
+- **Pushed**: ✅ To origin
 
 ### Deliverables
 - [x] **Detection**: Identify healthy but outdated backend listening on port 8787
@@ -91,33 +106,71 @@
 
 ---
 
-## 📋 P0.3 QUEUED - Gateway Recovery Sequence
+## ✅ P0.3 COMPLETE - Gateway Recovery Mechanism
 
-**Dependencies**: P0.1 ✅, P0.2 ✅
+**Branch**: `test-lease-proof-final` (isolated engineering worktree)
 
-**Requirements** (from compaction summary):
-- Execute gateway recovery sequence
-- Specific gateway recovery steps not detailed in summary (requires inspection of `GATEWAY_PROTECTION.md` and gateway-related documentation)
+### Evidence Commit
+| Commit | Description | Status |
+|--------|-------------|--------|
+| `5a584ff9c` | Gateway recovery with direct cmd.exe invocation | ✅ In branch |
+
+### Deliverables
+- [x] **Install script**: `scripts/windows/install-stephanos-gateway-task.ps1`
+  - Direct cmd.exe startup method (bypasses failed wscript→VBS→PowerShell chain)
+  - Health verification: `Test-GatewayHealth` detects duplicate processes
+  - Integration with `repair-openclaw-full-stack.ps1`
+
+- [x] **Regression tests**: `scripts/windows/test-install-stephanos-gateway-task.ps1`
+  - 10 tests covering syntax, parameters, invocation modes
+  - Execution mode verification
+
+### Fixes
+- Scheduled task wrapper chain failure resolved
+- Direct cmd.exe invocation prevents inheritance chain failures
 
 ---
 
-## 📋 P0.4 QUEUED - PR #3578 Integration
+## ✅ P0.4 COMPLETE - PR #3578 Integration
 
-**Dependencies**: P0.1 ✅, P0.2 ✅, P0.3 ✅
+**Status**: Our branch contains all PR #3578 commits + additional P0.1-P0.3 work
 
-**Context** (from compaction summary):
-- Address PR #3578 requirements
-- Existing suspicious commit: `0928e6a5e50d3fd2a2bd00bb38343e851494ab6f` on branch `pr3577-classification-fix`
+### Branch Relationship
+- `pr/3578` HEAD: `0928e6a5e` (Route skill-forge changes)
+- `test-lease-proof-final` HEAD: `76d63a138` (P0.1/P0.2 documentation)
+- **Relationship**: Our branch is ahead of PR #3578 base
+
+### Deliverables
+- [x] All PR #3578 commits present in our branch
+- [x] Additional P0.1-P0.3 enforcement on top of PR #3578
+- [x] Single accountable merge route established (PR #3580)
+
+### Resolution
+PR #3580 (`test-lease-proof-final`) supersedes PR #3578 by containing:
+1. All original PR #3578 commits
+2. P0.1 Source Mutation Lease Authority enforcement (44 tests)
+3. P0.2 Permanent Backend Recovery (21 tests)  
+4. P0.3 Gateway Recovery mechanism
 
 ---
 
-## 📋 P0.5 QUEUED - Automatic Ignition
+## 📋 P0.5 IN PROGRESS - Automatic Ignition
 
 **Dependencies**: P0.1 ✅, P0.2 ✅, P0.3 ✅, P0.4 ✅
 
-**Requirements** (from compaction summary):
-- Implement automatic ignition sequence
-- Specific ignition requirements not detailed in summary (requires inspection of ignition-related documentation)
+**Status**: Ignition repairs already merged via PR #3577 (commit `4ccce997a`)
+- Memory/media preservation from cleanup: `82287ffaa`
+- Runtime classification repair: `f7c4ad25c`, `e6763ff76`
+
+### Requirements
+Automatic ignition sequence needs verification against current HEAD. The following repairs are already integrated:
+- Source dirt classification for runtime state (#2961)
+- Memory/ and media/inbound/ preservation from cleanup (p1)
+- Ignition gates during unattended startup (#3544, #2961)
+
+### Next Steps
+- Verify ignition behavior with P0.1-P0.4 enforcement in place
+- Test automatic ignition sequence end-to-end
 
 ---
 
