@@ -229,10 +229,13 @@ const pr3577UnknownPaths = [
   'scripts/stephanos-github-operator-briefing.mjs',
   'scripts/stephanos-native-capacity-publisher.mjs',
   'shared/skill-forge/skillGrowthProjectionV1.mjs',
+  // Additional skill-forge modules also imported by UI components.
+  'shared/skill-forge/seedSkillCandidates.mjs',
+  'shared/skill-forge/skillForgeSchema.mjs',
 ];
-test('PR3577 seven unknown paths are now classified with correct activation owners', () => {
+test('PR3577 nine unknown paths are now classified with correct activation owners', () => {
   const plan = classifyPostSyncRefresh(pr3577UnknownPaths);
-  assert.equal(plan.unknownPathCount, 0, 'all 7 paths must be known');
+  assert.equal(plan.unknownPathCount, 0, 'all 9 paths must be known');
   assert.equal(plan.unsafePathCount, 0, 'no unsafe paths');
   assert.equal(plan.classification, 'REFRESH_READY', 'overall classification');
 
@@ -267,8 +270,19 @@ test('PR3577 seven unknown paths are now classified with correct activation owne
   assert.equal(capacityPublisher.classification, 'REFRESH_READY');
   assert.deepEqual(capacityPublisher.targetIds, ['natural-reload']);
 
-  // Shared module: backend path
+  // Skill Forge modules are browser-consumed via stephanos-ui imports:
+  // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs, seedSkillCandidates.mjs,
+  //   and skillForgeSchema.mjs
+  // - They must trigger UI refresh target to update served projections.
   const skillGrowth = classifyPostSyncRefresh(['shared/skill-forge/skillGrowthProjectionV1.mjs']);
   assert.equal(skillGrowth.classification, 'REFRESH_READY');
-  assert.deepEqual(skillGrowth.targetIds, ['stephanos-backend-8787']);
+  assert.deepEqual(skillGrowth.targetIds, ['stephanos-ui-4173']);
+
+  const seedCandidates = classifyPostSyncRefresh(['shared/skill-forge/seedSkillCandidates.mjs']);
+  assert.equal(seedCandidates.classification, 'REFRESH_READY');
+  assert.deepEqual(seedCandidates.targetIds, ['stephanos-ui-4173']);
+
+  const skillSchema = classifyPostSyncRefresh(['shared/skill-forge/skillForgeSchema.mjs']);
+  assert.equal(skillSchema.classification, 'REFRESH_READY');
+  assert.deepEqual(skillSchema.targetIds, ['stephanos-ui-4173']);
 });

@@ -641,6 +641,10 @@ function isUiPath(path) {
     // This exact stylesheet is imported by stephanos-ui/src/main.jsx.
     // Classify it as a UI reload, not no-runtime or a generic styles allowance.
     || path === 'shared/styles/stephanos-card-layout.css'
+  // Skill Forge modules are directly imported by stephanos-ui components:
+  // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs
+  // - They must trigger UI refresh to update browser-bundled projections.
+  || path.startsWith('shared/skill-forge/')
     || path.startsWith('stephanos-ui/')
     || path.startsWith('system/apps/')
     || (path.startsWith('apps/') && !path.startsWith('apps/stephanos/dist/'))
@@ -664,10 +668,11 @@ function isVrAtlasProofPath(path) {
 
 function isBackendPath(path) {
   if (NATURAL_EXACT.has(path)) return false;
+  // Skill Forge modules are browser-consumed via stephanos-ui imports.
+  // Removing from backend-only to require UI refresh target for served-UI proof.
   return path.startsWith('stephanos-server/')
     || path.startsWith('shared/ai/')
     || path.startsWith('shared/runtime/')
-    || path.startsWith('shared/skill-forge/')
     || (path.startsWith('shared/agents/') && !NATURAL_EXACT.has(path))
     || [
       'scripts/windows/start-stephanos-backend.ps1',
