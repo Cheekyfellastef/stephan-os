@@ -20,6 +20,7 @@ import HostedIdeaStagingPanel from './components/HostedIdeaStagingPanel';
 import CockpitPanel from './components/CockpitPanel';
 import ProviderToggle from './components/ProviderToggle';
 import HomeBridgePanel from './components/HomeBridgePanel';
+import AutonomousAgentsPanel from './components/AutonomousAgentsPanel';
 import CollapsiblePanel from './components/CollapsiblePanel';
 import MeaningStrip from './components/system/MeaningStrip';
 import TelemetryFeed from './components/system/TelemetryFeed';
@@ -1731,6 +1732,12 @@ export default function App() {
     },
     { id: 'missionFingerprintPanel', render: () => <RuntimeFingerprintPanel runtimeFingerprint={runtimeFingerprint} /> },
     { id: 'flywheelPanel', title: 'Flywheel', className: 'pane-span-2', render: () => <FlywheelPanel /> },
+    {
+      id: 'autonomousAgentsPanel',
+      title: 'Autonomous Agents',
+      className: 'pane-span-2',
+      render: () => <AutonomousAgentsPanel uiLayout={safeUiLayout} togglePanel={togglePanel} />,
+    },
     {
       id: 'missionPacketQueuePanel',
       className: 'pane-span-2',
