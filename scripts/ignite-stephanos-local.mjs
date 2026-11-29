@@ -2195,8 +2195,8 @@ export function runIgnitionHousekeep({ dryRun = false, compact = false, debug = 
 
   const entryPaths = assessment.entries.flatMap((entry) => entry.paths);
   const autoCleanTargets = entryPaths.filter((path) => isApprovedGeneratedDistPath(path));
-  // Runtime targets include memory state and transient data
-  const runtimeTargets = [...entryPaths.filter((path) => path === RUNTIME_MEMORY_PATH || isRootRuntimeStatePath(path) || isAllowlistedRootRuntimePath(path)), ...runtimeDataPaths.filter((path) => isRootRuntimeStatePath(path) || isAllowlistedRootRuntimePath(path))];
+  // Runtime targets for checkpointing (transient-root-data only, excludes preserved runtime-state)
+  const runtimeTargets = [...entryPaths.filter((path) => path === RUNTIME_MEMORY_PATH || isAllowlistedRootRuntimePath(path)), ...runtimeDataPaths.filter(isAllowlistedRootRuntimePath)]
   const sourceTargets = assessment.entries
     .filter((entry) => entry.category === 'meaningful-source-dirt')
     .flatMap((entry) => entry.paths);
@@ -2217,11 +2217,14 @@ export function runIgnitionHousekeep({ dryRun = false, compact = false, debug = 
   const trackedAuto = collectApprovedTrackedGeneratedRestorePaths(assessment);
   const trackedRuntime = assessment.runtimeStateEntries
     .filter((entry) => !entry.status.includes('?'))
+    // Exclude ROOT_RUNTIME_STATE_PREFIXES (memory/, media/inbound/) - these are preserved, not restored
+    .filter((entry) => !entry.paths.every((path) => isRootRuntimeStatePath(path)))
     .flatMap((entry) => entry.paths);
   const untrackedRuntime = [...assessment.entries
     .filter((entry) => entry.status.includes('?'))
     .flatMap((entry) => entry.paths)
-    .filter((path) => path === RUNTIME_MEMORY_PATH || isRootRuntimeStatePath(path) || isAllowlistedRootRuntimePath(path)), ...runtimeDataPaths.filter((path) => isRootRuntimeStatePath(path) || isAllowlistedRootRuntimePath(path))];
+    // Exclude ROOT_RUNTIME_STATE_PREFIXES (memory/, media/inbound/) - these are preserved, not cleaned
+    .filter((path) => path === RUNTIME_MEMORY_PATH || isAllowlistedRootRuntimePath(path)), ...runtimeDataPaths.filter(isAllowlistedRootRuntimePath)]
 
   let runtimeCleaned = 0;
   if (!dryRun) {
