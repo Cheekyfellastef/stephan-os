@@ -1,4 +1,6 @@
 ﻿export const CANONICAL_MAILBOX_AUTHORITY_SCHEMA = 'stephanos.canonical-mailbox-authority.v1';
+// ✅ COMMISSIONED: Mailbox #3552 activated via PR #3574 (f71e2c93b) on 2026-11-28
+// Status: ACTIVE — verified source identity, rotation settled FROZEN, predecessor drained
 export const CANONICAL_MAILBOX_ISSUE = 3552;
 export const RETIRED_CANONICAL_MAILBOX_ISSUES = Object.freeze([1507, 2158, 2590, 2808, 3149, 3258]);
 // Receipt provenance only. This identity never admits executable commands.
