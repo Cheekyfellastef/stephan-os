@@ -235,16 +235,16 @@ test('PR3577 seven unknown paths are now classified with correct activation owne
   assert.equal(plan.unknownPathCount, 0, 'all 7 paths must be known');
   assert.equal(plan.unsafePathCount, 0, 'no unsafe paths');
   assert.equal(plan.classification, 'REFRESH_READY', 'overall classification');
-  
+
   // CI scripts: no runtime refresh required
   const ciScript = classifyPostSyncRefresh(['scripts/fixtures/sovereign-specialist-authority-closure-v1.mjs']);
   assert.equal(ciScript.classification, 'NO_RUNTIME_REFRESH_REQUIRED');
   assert.deepEqual(ciScript.targetIds, []);
-  
+
   const mergeSecurityReview = classifyPostSyncRefresh(['scripts/independent-merge-security-review-v2.mjs']);
   assert.equal(mergeSecurityReview.classification, 'NO_RUNTIME_REFRESH_REQUIRED');
   assert.deepEqual(mergeSecurityReview.targetIds, []);
-  
+
   // Recovery Guardian is a sovereign-commander runtime executable.
   const recoveryGuardian = classifyPostSyncRefresh(['scripts/recovery-mesh-guardian-github-observation.mjs']);
   assert.equal(recoveryGuardian.classification, 'REFRESH_READY');
@@ -252,21 +252,21 @@ test('PR3577 seven unknown paths are now classified with correct activation owne
   // Note: sovereignRelayRefreshRequired is false because this path is in
   // SOVEREIGN_COMMANDER_RUNTIME_EXACT but not in SOVEREIGN_RELAY_RUNTIME_EXACT.
   assert.equal(recoveryGuardian.sovereignRelayRefreshRequired, false);
-  
+
   // Starfield VR AER native build readiness is a bounded qualification script.
   const starfieldBuildReadiness = classifyPostSyncRefresh(['scripts/starfield-vr-aer-native-build-readiness.mjs']);
   assert.equal(starfieldBuildReadiness.classification, 'REFRESH_READY');
   assert.deepEqual(starfieldBuildReadiness.targetIds, ['natural-reload']);
-  
+
   // Operational runtime executables: natural-reload
   const githubBriefing = classifyPostSyncRefresh(['scripts/stephanos-github-operator-briefing.mjs']);
   assert.equal(githubBriefing.classification, 'REFRESH_READY');
   assert.deepEqual(githubBriefing.targetIds, ['natural-reload']);
-  
+
   const capacityPublisher = classifyPostSyncRefresh(['scripts/stephanos-native-capacity-publisher.mjs']);
   assert.equal(capacityPublisher.classification, 'REFRESH_READY');
   assert.deepEqual(capacityPublisher.targetIds, ['natural-reload']);
-  
+
   // Shared module: backend path
   const skillGrowth = classifyPostSyncRefresh(['shared/skill-forge/skillGrowthProjectionV1.mjs']);
   assert.equal(skillGrowth.classification, 'REFRESH_READY');
