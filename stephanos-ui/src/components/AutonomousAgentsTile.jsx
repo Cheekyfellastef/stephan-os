@@ -175,11 +175,16 @@ export default function AutonomousAgentsTile({ uiLayout, togglePanel } = {}) {
 
     try {
       // Get opportunities from both autonomous agents
-      const stephanosOpps = await stephanosAgent.analyzeAndGenerateOpportunities();
-      const flywheelOpps = await flywheelController.generateOpportunities();
-
-      // Combine and sort by impact (high > medium > low)
-      const allOpportunities = [...stephanosOpps, ...flywheelOpps];
+      const [stephanosOpps, flywheelOpps] = await Promise.all([
+        stephanosAgent.analyze(),
+        flywheelController.analyze(),
+      ]);
+      const allOpportunities = [...stephanosOpps, ...flywheelOpps].map(opportunity => ({
+        ...opportunity,
+        sourceAgent: opportunity.agentId,
+        detectedAt: opportunity.analysisTimestamp,
+        impact: opportunity.impactScore >= 70 ? 'high' : opportunity.impactScore >= 40 ? 'medium' : 'low',
+      }));
 
       const impactOrder = { high: 3, medium: 2, low: 1 };
       allOpportunities.sort((a, b) => {
