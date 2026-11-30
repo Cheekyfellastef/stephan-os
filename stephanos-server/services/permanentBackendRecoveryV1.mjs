@@ -12,14 +12,15 @@
 
 import { resolve, join } from 'path';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
-import { execFile, spawn } from 'child_process';
+import { execFile } from 'child_process';
+import { fileURLToPath } from 'node:url';
+import { BATTLE_BRIDGE_WINDOWS_HOST } from '../../shared/agents/battleBridgeWindowsHosts.mjs';
 import { promisify } from 'util';
 
 const execFileAsync = promisify(execFile);
 
 const BACKEND_PORT = 8787;
 const MAX_RECOVERY_ATTEMPTS = 3;
-const PORT_RELEASE_TIMEOUT_MS = 2000;
 
 /**
  * @typedef RecoveryContext
@@ -27,6 +28,12 @@ const PORT_RELEASE_TIMEOUT_MS = 2000;
  * @property {string} workDirectory - Working directory for backend startup
  * @property {string} backupDirectory - Directory for runtime state backups
  */
+
+async function readBackendListenerPid() {
+  const { stdout } = await execFileAsync('netstat', ['-ano', '-p', 'TCP'], { encoding: 'utf8' });
+  const listener = stdout.match(/^\s*TCP\s+\S+:8787\s+\S+\s+LISTENING\s+(\d+)\s*$/im);
+  return listener ? Number(listener[1]) : null;
+}
 
 /**
  * Detect stale backend listening on port 8787.
@@ -39,30 +46,8 @@ const PORT_RELEASE_TIMEOUT_MS = 2000;
  */
 export async function detectStaleBackend(context) {
   try {
-    // Check for process listening on port 8787 using netstat
-    const { stdout: netstatOutput } = await execFileAsync(
-      'netstat',
-      ['-ano', '-p', 'TCP'],
-      { encoding: 'utf-8' }
-    );
-
-    const lines = netstatOutput.split('\n');
-    const backendLine = lines.find(line =>
-      /^\s*TCP\s+\S+:8787\s+\S+\s+LISTENING\s+\d+\s*$/i.test(line)
-    );
-
-    if (!backendLine) {
-      // No backend listening
-      return null;
-    }
-
-    // Extract PID from netstat output (last column)
-    const match = backendLine.trim().split(/\s+/);
-    const pid = parseInt(match[match.length - 1], 10);
-
-    if (isNaN(pid)) {
-      return null;
-    }
+    const pid = await readBackendListenerPid();
+    if (!pid) return null;
 
     // Try to read source head from running process via health endpoint
     const currentHead = await getBackendSourceHead();
@@ -165,7 +150,7 @@ export async function preserveRuntimeState(context) {
  *
  * @param {RecoveryContext} context
  * @param {number} oldPid - PID of stale backend to terminate
- * @returns {Promise<{success: boolean, newPid?: number, error?: string}>}
+ * @returns {Promise<{success: boolean, newPid?: number, sourceHead?: string, error?: string}>}
  */
 export async function replaceBackend(context, oldPid) {
   try {
@@ -173,117 +158,27 @@ export async function replaceBackend(context, oldPid) {
     if (observed?.outdated !== true || observed.pid !== oldPid) {
       return { success: false, error: 'Stale backend listener identity could not be confirmed' };
     }
-    // Graceful shutdown with SIGTERM
-    console.log('Sending SIGTERM to stale backend (PID:', oldPid, ')');
-    await terminateProcessGracefully(oldPid);
-
-    // Wait for port to be released
-    console.log('Waiting for port ' + BACKEND_PORT + ' to be released...');
-    await waitForPortRelease(BACKEND_PORT, PORT_RELEASE_TIMEOUT_MS);
-
-    // Launch new backend with correct source head
-    const { pid: newPid } = await startNewBackend(context);
-
-    console.log('New backend started (PID:', newPid, ')');
-
-    return { success: true, newPid };
+    const owner = fileURLToPath(new URL('../../scripts/windows/restart-approved-stephanos-runtime.ps1', import.meta.url));
+    const { stdout } = await execFileAsync(BATTLE_BRIDGE_WINDOWS_HOST.powershell, [
+      '-NoProfile', '-NonInteractive', '-File', owner, '-Target', 'backend', '-ExpectedHead', context.expectedHead,
+    ], { windowsHide: true, encoding: 'utf8' });
+    const receipt = JSON.parse(stdout.trim());
+    if (receipt.schemaVersion !== 'stephanos.approved-runtime-restart.v1' ||
+        receipt.ok !== true || receipt.target !== 'backend' || receipt.exactHeadProofOk !== true ||
+        receipt.proofFresh !== true || receipt.sourceHead !== context.expectedHead ||
+        receipt.proofKind !== 'backend-health-and-runtime-receipt') {
+      throw new Error('Canonical backend restart did not prove the requested source revision');
+    }
+    const newPid = await readBackendListenerPid();
+    if (!newPid || await getBackendSourceHead() !== context.expectedHead) {
+      throw new Error('Verified replacement listener is no longer present');
+    }
+    return { success: true, newPid, sourceHead: receipt.sourceHead };
 
   } catch (error) {
     console.error('Failed to replace backend:', error.message);
     return { success: false, error: error.message };
   }
-}
-
-/**
- * Terminate process gracefully with SIGTERM, fallback to force kill.
- *
- * @param {number} pid - Process ID to terminate
- * @returns {Promise<void>}
- */
-async function terminateProcessGracefully(pid) {
-  try {
-    // Send SIGTERM via taskkill
-    await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F']);
-  } catch (error) {
-    // Process may have already exited, which is acceptable
-    if (!error.message.includes('Could not find pid')) {
-      throw error;
-    }
-  }
-}
-
-/**
- * Wait for port to be released.
- *
- * @param {number} port - Port number to check
- * @param {number} timeoutMs - Maximum wait time in milliseconds
- * @returns {Promise<void>}
- */
-async function waitForPortRelease(port, timeoutMs) {
-  const startTime = Date.now();
-
-  while (Date.now() - startTime < timeoutMs) {
-    try {
-      const { stdout: netstatOutput } = await execFileAsync(
-        'netstat',
-        ['-ano', '-p', 'TCP']
-      );
-
-      const lines = netstatOutput.split('\n');
-      const portInUse = lines.some(line => line.includes(':' + port) && line.includes('LISTENING'));
-
-      if (!portInUse) {
-        return; // Port is free
-      }
-
-      // Wait 500ms before checking again
-      await new Promise(resolve => setTimeout(resolve, 500));
-
-    } catch (error) {
-      // Continue waiting despite errors
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-  }
-
-  throw new Error('Timeout waiting for port ' + port + ' to be released');
-}
-
-/**
- * Start new backend instance with correct source.
- *
- * @param {RecoveryContext} context
- * @returns {Promise<{pid: number}>}
- */
-async function startNewBackend(context) {
-  // Construct backend startup command
-  const backendScript = join(context.workDirectory, 'server.js');
-
-  if (!existsSync(backendScript)) {
-    throw new Error('Backend script not found: ' + backendScript);
-  }
-
-  // Start backend as detached process
-  const child = spawn(
-    'node',
-    [backendScript],
-    {
-      cwd: context.workDirectory,
-      detached: true,
-      stdio: 'ignore',
-      env: {
-        ...process.env,
-        PORT: String(BACKEND_PORT),
-        NODE_ENV: process.env.NODE_ENV || 'production'
-      }
-    }
-  );
-
-  child.unref(); // Allow parent to exit independently
-
-  return new Promise((resolve, reject) => {
-    child.on('error', reject);
-    child.on('spawn', () => resolve({ pid: child.pid }));
-  });
 }
 
 /**
