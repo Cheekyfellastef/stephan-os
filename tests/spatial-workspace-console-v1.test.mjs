@@ -98,7 +98,7 @@ test('local desktop host rejects other origins, forged windows, replay and expir
 
 test('native popup capture changes preserve editor keyboard-focus uncertainty',()=>{
   const source=readFileSync(new URL('../src/windows/Stephanos.SpatialWindow/SpatialWindow.cpp',import.meta.url),'utf8');
-  const captureSwitch=source.match(/void StartTarget\(HWND w\)\{([\s\S]*?)\n  \}\n  void Capture\(/);
+  const captureSwitch=source.match(/void StartTarget\(HWND w\)\{([\s\S]*?)\r?\n  \}\r?\n  void Capture\(/);
   assert.ok(captureSwitch,'capture target switch source is present');
   assert.match(captureSwitch[1],/selectedEditor=nullptr/,'popup clears stale editor pointer');
   assert.doesNotMatch(captureSwitch[1],/editorKeyboardFocusUnverified\s*=\s*false/,

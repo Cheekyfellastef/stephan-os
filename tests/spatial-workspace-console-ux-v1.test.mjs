@@ -338,32 +338,38 @@ test('Spatial Voice and Disconnect guidance keeps ChatGPT audio control in the o
   assert.equal(h.inputs.length,0,'opening guidance never sends an app action');
 });
 
-test('an uncertain native editor update discards queued Enter instead of repeating or submitting a draft',async()=>{
-  let serial=0;
-  const delivered=[];
-  const h=clientFixture(({path,body})=>{
-    if(path==='/session')return {token};
-    if(path==='/windows')return {windows:[windowOne]};
-    if(path==='/bind')return {status:'connected'};
-    if(path==='/frame')return {status:'frame',serial:++serial,generation:1,jpeg:'synthetic fixture'};
-    if(path==='/input'){
-      delivered.push(body);
-      return {status:body.kind==='click'?'editor-accessibility-selected':'editor-update-unverified'};
-    }
-    return {status:'stopped'};
+for (const [reply, expectedFeedback] of [
+  ['editor-update-unverified', /did not confirm.*do not retry/],
+  ['editor-length-refused', /exceeds the allowed text length.*No input was applied/],
+  ['unknown-helper-status', /did not confirm that input/],
+]) {
+  test(`queued Enter is discarded after ${reply}`, async () => {
+    let serial=0;
+    const delivered=[];
+    const h=clientFixture(({path,body})=>{
+      if(path==='/session')return {token};
+      if(path==='/windows')return {windows:[windowOne]};
+      if(path==='/bind')return {status:'connected'};
+      if(path==='/frame')return {status:'frame',serial:++serial,generation:1,jpeg:'synthetic fixture'};
+      if(path==='/input'){
+        delivered.push(body);
+        return {status:body.kind==='click'?'editor-accessibility-selected':reply};
+      }
+      return {status:'stopped'};
+    });
+    await h.client.discover();await h.client.connect(windowOne.id);await h.tick();
+    assert.equal(h.client.input({kind:'click',x:.5,y:.5}),true);await h.tick();
+    assert.equal(h.client.input({kind:'text',text:'unsent draft'}),true);
+    assert.equal(h.client.input({kind:'key',key:'Enter'}),true,'operator may queue Enter while the text result is unknown');
+    await h.tick();
+    assert.match(h.client.getState().inputStatus,expectedFeedback);
+    assert.deepEqual(delivered.map(item=>item.kind),['click','text'],'the queued Enter must never reach native input');
+    assert.equal(h.client.input({kind:'key',key:'Enter'}),false,'a refused or unconfirmed edit requires a fresh editor selection');
+    assert.equal(h.client.input({kind:'text',text:'duplicate'}),false,'repeated characters require a fresh explicit editor selection');
+    assert.deepEqual(delivered.map(item=>item.sequence),[1,2]);
+    await h.client.stop();
   });
-  await h.client.discover();await h.client.connect(windowOne.id);await h.tick();
-  assert.equal(h.client.input({kind:'click',x:.5,y:.5}),true);await h.tick();
-  assert.equal(h.client.input({kind:'text',text:'unsent draft'}),true);
-  assert.equal(h.client.input({kind:'key',key:'Enter'}),true,'operator may queue Enter while the text result is unknown');
-  await h.tick();
-  assert.match(h.client.getState().inputStatus,/did not confirm.*do not retry/);
-  assert.deepEqual(delivered.map(item=>item.kind),['click','text'],'the queued Enter must never reach native input');
-  assert.equal(h.client.input({kind:'key',key:'Enter'}),false,'editor consent must be revoked after uncertain mutation');
-  assert.equal(h.client.input({kind:'text',text:'duplicate'}),false,'repeated characters require a fresh explicit editor selection');
-  assert.deepEqual(delivered.map(item=>item.sequence),[1,2]);
-  await h.client.stop();
-});
+}
 
 test('a lost native reply cannot replay a potentially applied draft or a pending Send',async()=>{
   let serial=0;
