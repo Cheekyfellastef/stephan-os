@@ -55,4 +55,4 @@ $registered = (Read-GatewayObservation).task
 if (!$registered.actionCanonical -or !$registered.authorityCanonical) {
     throw 'Registered gateway task did not pass the recovery mesh checks.'
 }
-if ($PassThru) { $registered } else { Write-Output "Registered $taskName." }
+if ($PassThru) { $registered } else { Write-Output "Registered ${taskName}." }
