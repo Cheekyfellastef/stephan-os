@@ -42,7 +42,7 @@ try {
     if ($errors -or !$observer) { throw 'Gateway installer syntax or observation function check failed.' }
     if ($TestOnly) {
         if ((Get-VerifiedHead) -ne $head) { throw 'Source revision changed.' }
-        Write-Output "Static recovery source checks passed for $head."
+        Write-Output "Static recovery source checks passed for ${head}."
         return
     }
     # The backend suite creates a fixed-name fixture under its working directory.
@@ -72,7 +72,7 @@ try {
     } | ConvertTo-Json
     $store = Join-Path $env:LOCALAPPDATA 'Stephanos\BattleBridgeRecoveryLifeboat'
     if (Test-Path -LiteralPath $store -PathType Container) {
-        $receipt | Out-File -LiteralPath (Join-Path $store "source-verification-$head.json") -Encoding UTF8
+        $receipt | Out-File -LiteralPath (Join-Path $store "source-verification-${head}.json") -Encoding UTF8
     }
     Write-Output $receipt
 } finally {
