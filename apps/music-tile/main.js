@@ -1891,7 +1891,6 @@ function attachJourneyTemplateListeners() {
   const journeyTemplatesContainer = document.getElementById('journey-templates-container');
   if (!journeyTemplatesContainer) return;
   
-  // Wait a tiny bit for DOM to settle after render
   requestAnimationFrame(() => {
     journeyTemplatesContainer.querySelectorAll('.template-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1901,14 +1900,26 @@ function attachJourneyTemplateListeners() {
         
         if (!template) return;
         
-        // Set the artist input to first artist
+        // Set artist input to first artist
         ui.artistInput.value = template.artists[0];
         
-        // Apply traits temporarily to show what will be used
-        ui.status.textContent = `Loaded ${templateName} template. Ready to build journey with ${template.artists[0]}.`;
+        // Auto-apply template traits to Taste DNA (additive, not replacement)
+        let appliedCount = 0;
+        template.traits.forEach(trait => {
+          if (!state.tasteDNA.positive.some(t => t.name.toLowerCase() === trait.toLowerCase())) {
+            addTrait(trait, 1, 'positive');
+            appliedCount++;
+          }
+        });
         
-        // Could optionally pre-load taste DNA traits here
-        // For now, just prepare the UI
+        // Set status message with feedback
+        ui.status.textContent = `Loaded ${templateName} template: artist="${template.artists[0]}", ${appliedCount} traits added to Taste DNA. Ready to build journey!`;
+        
+        // Trigger discovery pipeline automatically for instant gratification
+        setTimeout(() => {
+          runDiscoveryPipeline();
+        }, 300);
+        
         renderAll();
       });
     });
