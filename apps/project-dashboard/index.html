@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🧠 Stephanos OS — Project Dashboard</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background: linear-gradient(135deg, #0c0c1e 0%, #1a1a3e 50%, #0f0f2e 100%);
+            color: #fff;
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* Animated Background */
+        .bg-particles {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        .particle {
+            position: absolute;
+            width: 4px;
+            height: 4px;
+            background: radial-gradient(circle, rgba(0,217,255,0.8) 0%, transparent 70%);
+            border-radius: 50%;
+            animation: float 15s infinite ease-in-out;
+        }
+
+        @keyframes float {
+            0%, 100% { transform: translateY(0px) translateX(0px); opacity: 0; }
+            10% { opacity: 1; }
+            90% { opacity: 1; }
+            100% { transform: translateY(-100vh) translateX(50px); opacity: 0; }
+        }
+
+        /* Header */
+        .header {
+            text-align: center;
+            padding: 60px 20px;
+            background: linear-gradient(180deg, rgba(0,217,255,0.15) 0%, transparent 100%);
+            border-bottom: 3px solid rgba(0,217,255,0.3);
+            margin-bottom: 40px;
+            position: relative;
+            z-index: 1;
+        }
+
+        .title {
+            font-size: 3.5em;
+            font-weight: bold;
+            background: linear-gradient(45deg, #00d9ff, #00ff88, #ff00ff);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            text-shadow: 0 0 40px rgba(0,217,255,0.4);
+            animation: titleGlow 3s ease-in-out infinite;
+        }
+
+        @keyframes titleGlow {
+            0%, 100% { filter: brightness(1); }
+            50% { filter: brightness(1.2); }
+        }
+
+        .subtitle {
+            font-size: 1.4em;
+            margin-top: 20px;
+            opacity: 0.95;
+            color: #a8d5e2;
+        }
+
+        /* Container */
+        .container {
+            max-width: 1600px;
+            margin: 0 auto;
+            padding: 0 30px 60px;
+            position: relative;
+            z-index: 1;
+        }
+
+        /* Live Stats Grid */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 25px;
+            margin-bottom: 50px;
+        }
+
+        .stat-card {
+            background: linear-gradient(135deg, rgba(255,255,255,0.08), rgba(255,255,255,0.03));
+            backdrop-filter: blur(20px);
+            border-radius: 20px;
+            padding: 30px;
+            text-align: center;
+            border: 2px solid rgba(0,217,255,0.2);
+            transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .stat-card::before {
+            content: '';
+            position: absolute;
+            top: -50%;
+            left: -50%;
+            width: 200%;
+            height: 200%;
+            background: linear-gradient(45deg, transparent, rgba(0,217,255,0.1), transparent);
+            transform: rotate(45deg);
+            animation: shimmer 3s infinite;
+        }
+
+        @keyframes shimmer {
+            0% { transform: translateX(-100%) rotate(45deg); }
+            100% { transform: translateX(100%) rotate(45deg); }
+        }
+
+        .stat-card:hover {
+            transform: translateY(-15px) scale(1.03);
+            box-shadow: 0 25px 60px rgba(0,217,255,0.3);
+            border-color: #00d9ff;
+        }
+
+        .stat-number {
+            font-size: 3.5em;
+            font-weight: bold;
+            background: linear-gradient(45deg, #00d9ff, #00ff88);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            margin-bottom: 10px;
+        }
+
+        .stat-label {
+            font-size: 1.2em;
+            color: #b8d4e3;
+            margin-bottom: 8px;
+        }
+
+        .stat-desc {
+            font-size: 0.9em;
+            opacity: 0.7;
+        }
+
+        .live-indicator {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            background: #10b981;
+            border-radius: 50%;
+            margin-right: 8px;
+            animation: pulse 2s ease-in-out infinite;
+            box-shadow: 0 0 10px #10b981;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.5; transform: scale(0.8); }
+        }
+
+        /* Architecture Layer */
+        .architecture-section {
+            background: rgba(0,0,0,0.4);
+            border-radius: 25px;
+            padding: 40px;
+            margin-bottom: 50px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+            border: 2px solid rgba(0,217,255,0.3);
+        }
+
+        .section-title {
+            font-size: 2em;
+            font-weight: bold;
+            color: #00d9ff;
+            margin-bottom: 30px;
+            text-align: center;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 15px;
+        }
+
+        .section-title::before,
+        .section-title::after {
+            content: '⚡';
+            opacity: 0.8;
+        }
+
+        /* Animated Flow Diagram */
+        .flow-diagram {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0;
+        }
+
+        .layer-box {
+            background: linear-gradient(135deg, rgba(0,217,255,0.15), rgba(0,255,136,0.1));
+            border-radius: 15px;
+            padding: 25px 40px;
+            min-width: 400px;
+            text-align: center;
+            border: 2px solid rgba(0,217,255,0.4);
+            position: relative;
+            transition: all 0.3s ease;
+            cursor: pointer;
+        }
+
+        .layer-box:hover {
+            transform: scale(1.05);
+            box-shadow: 0 15px 40px rgba(0,217,255,0.6);
+            background: linear-gradient(135deg, rgba(0,217,255,0.2), rgba(0,255,136,0.15));
+        }
+
+        .layer-box.expanded {
+            transform: scale(1.1);
+            z-index: 10;
+        }
+
+        .layer-box h3 {
+            color: #00d9ff;
+            font-size: 1.3em;
+            margin-bottom: 10px;
+        }
+
+        .layer-box p {
+            color: #a8d5e2;
+            font-size: 0.9em;
+        }
+
+        .arrow-down {
+            font-size: 2em;
+            color: #00ff88;
+            animation: bounce 1.5s ease-in-out infinite;
+            text-shadow: 0 0 20px rgba(0,255,136,0.5);
+        }
+
+        @keyframes bounce {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+
+        /* Tiles Grid */
+        .tiles-section {
+            background: rgba(0,0,0,0.4);
+            border-radius: 25px;
+            padding: 40px;
+            margin-bottom: 50px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+            border: 2px solid rgba(0,217,255,0.3);
+        }
+
+        .tiles-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+            gap: 20px;
+            margin-top: 30px;
+        }
+
+        .tile-card {
+            background: linear-gradient(135deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02));
+            border-radius: 15px;
+            padding: 25px;
+            border: 2px solid rgba(0,217,255,0.2);
+            transition: all 0.3s ease;
+            cursor: pointer;
+            display: block; /* Changed from inline-block */
+            text-decoration: none !important; /* Remove underline when hovering link */
+        }
+
+        .tile-card:hover {
+            transform: translateX(10px);
+            background: linear-gradient(135deg, rgba(0,217,255,0.1), rgba(0,255,136,0.05));
+            border-color: #00d9ff;
+        }
+
+        .tile-icon {
+            font-size: 2em;
+            margin-right: 10px;
+        }
+
+        .tile-name {
+            font-weight: bold;
+            color: #fff;
+            font-size: 1.1em;
+        }
+
+        .tile-status {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            background: #10b981;
+            border-radius: 50%;
+            margin-left: auto;
+            box-shadow: 0 0 8px #10b981;
+        }
+
+        /* Memory Architecture */
+        .memory-section {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+            gap: 25px;
+            margin-bottom: 50px;
+        }
+
+        .memory-card {
+            background: linear-gradient(135deg, rgba(255,255,255,0.07), rgba(255,255,255,0.02));
+            border-radius: 20px;
+            padding: 30px;
+            border-left: 4px solid #00d9ff;
+            transition: all 0.3s ease;
+        }
+
+        .memory-card:hover {
+            transform: translateX(5px);
+            box-shadow: 0 15px 40px rgba(0,217,255,0.2);
+        }
+
+        .memory-card h3 {
+            color: #00d9ff;
+            font-size: 1.3em;
+            margin-bottom: 15px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .memory-card ul {
+            list-style: none;
+            color: #a8d5e2;
+        }
+
+        .memory-card li {
+            padding: 8px 0;
+            padding-left: 20px;
+            position: relative;
+        }
+
+        .memory-card li::before {
+            content: '→';
+            position: absolute;
+            left: 0;
+            color: #00ff88;
+        }
+
+        /* Status Section */
+        .status-section {
+            background: linear-gradient(135deg, rgba(16,185,129,0.1), rgba(0,217,255,0.05));
+            border-radius: 25px;
+            padding: 40px;
+            margin-bottom: 50px;
+            text-align: center;
+            border: 3px solid #10b981;
+            box-shadow: 0 20px 60px rgba(16,185,129,0.2);
+        }
+
+        .status-badge {
+            display: inline-block;
+            background: linear-gradient(45deg, #10b981, #00d9ff);
+            padding: 15px 40px;
+            border-radius: 50px;
+            font-size: 1.5em;
+            font-weight: bold;
+            color: #fff;
+            animation: glow 2s ease-in-out infinite;
+        }
+
+        @keyframes glow {
+            0%, 100% { box-shadow: 0 0 20px rgba(16,185,129,0.5); }
+            50% { box-shadow: 0 0 40px rgba(0,217,255,0.8); }
+        }
+
+        /* Footer */
+        .footer {
+            text-align: center;
+            padding: 40px;
+            color: #a8d5e2;
+            opacity: 0.8;
+        }
+
+        .footer a {
+            color: #00d9ff;
+            text-decoration: none;
+        }
+
+        /* Loading Animation */
+        @keyframes fadeInUp {
+            from {
+                opacity: 0;
+                transform: translateY(30px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .stat-card,
+        .architecture-section,
+        .tiles-section,
+        .memory-section,
+        .status-section {
+            animation: fadeInUp 0.6s ease-out forwards;
+        }
+
+        .stat-card:nth-child(1) { animation-delay: 0.1s; }
+        .stat-card:nth-child(2) { animation-delay: 0.2s; }
+        .stat-card:nth-child(3) { animation-delay: 0.3s; }
+        .stat-card:nth-child(4) { animation-delay: 0.4s; }
+
+        /* Responsive */
+        @media (max-width: 768px) {
+            .title { font-size: 2.5em; }
+            .subtitle { font-size: 1.1em; }
+            .stats-grid { grid-template-columns: 1fr; }
+            .layer-box { min-width: 280px; padding: 20px; }
+        }
+    </style>
+</head>
+<body>
+    <!-- Animated Background Particles -->
+    <div class="bg-particles" id="particles"></div>
+
+    <!-- Header -->
+    <div class="header">
+        <div class="title">🧠 Stephanos OS — Project Dashboard</div>
+        <div class="subtitle">Interactive Architecture Explorer</div>
+    </div>
+
+    <!-- Main Content -->
+    <div class="container">
+        <!-- Live Stats -->
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-number" id="appCount">—</div>
+                <div class="stat-label">Total Apps</div>
+                <div class="stat-desc">Entries in the launcher registry</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-number" id="moduleCount">130+</div>
+                <div class="stat-label">Runtime Modules</div>
+                <div class="stat-desc">Reference inventory at design time</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-number" id="docCount">55+</div>
+                <div class="stat-label">Docs</div>
+                <div class="stat-desc">Reference inventory at design time</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-number" id="workflowCount">58</div>
+                <div class="stat-label">Workflows</div>
+                <div class="stat-desc">Reference inventory at design time</div>
+            </div>
+        </div>
+
+        <!-- Architecture Flow -->
+        <div class="architecture-section">
+            <div class="section-title">Architecture Layers</div>
+            <div class="flow-diagram">
+                <div class="layer-box">
+                    <h3>🚀 Layer 1: Boot & Launcher Shell</h3>
+                    <p>index.html → main.js → system/core/** (event bus, services)</p>
+                </div>
+                <div class="arrow-down">↓</div>
+                <div class="layer-box">
+                    <h3>⚙️ Layer 2: Workspace Runtime & Module Loader</h3>
+                    <p>workspace.js → module_loader.js → Individual Modules</p>
+                </div>
+                <div class="arrow-down">↓</div>
+                <div class="layer-box">
+                    <h3>🎮 Layer 3: Live Stephanos UI (Mission Console)</h3>
+                    <p>stephanos-ui/src/** → apps/stephanos/dist/** (built artifact)</p>
+                </div>
+                <div class="arrow-down">↓</div>
+                <div class="layer-box">
+                    <h3>🏗️ Layer 4: Shared Runtime Core</h3>
+                    <p>130+ modules: memory, adjudication, missions, tiles, providers</p>
+                </div>
+                <div class="arrow-down">↓</div>
+                <div class="layer-box">
+                    <h3>🔧 Layer 5: Backend Services</h3>
+                    <p>stephanos-server/** (provider routing, memory endpoints)</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Memory Architecture -->
+        <div class="memory-section">
+            <div class="memory-card">
+                <h3>📝 Session/UI Memory</h3>
+                <ul>
+                    <li>Panel visibility & positions</li>
+                    <li>Operator layout preferences</li>
+                    <li>Collapse/expand state</li>
+                    <li>Browser/tab-local only</li>
+                    <li>Storage: sessionStorage</li>
+                </ul>
+            </div>
+            <div class="memory-card">
+                <h3>💾 Durable Memory</h3>
+                <ul>
+                    <li>AI agent notes & insights</li>
+                    <li>Mission goal state & progress</li>
+                    <li>Generated artifacts</li>
+                    <li>Persistent per origin</li>
+                    <li>Storage: localStorage</li>
+                </ul>
+            </div>
+            <div class="memory-card">
+                <h3>🔄 Continuity Context</h3>
+                <ul>
+                    <li>Event rollup aggregation</li>
+                    <li>Mission context preservation</li>
+                    <li>Cross-session intent recovery</li>
+                    <li>Provider switch continuity</li>
+                    <li>Goal state crash recovery</li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- Tiles Inventory -->
+        <div class="tiles-section">
+            <div class="section-title">21 Launcher Tiles</div>
+            <div class="tiles-grid" id="tilesGrid">
+                <!-- Dynamically populated -->
+            </div>
+        </div>
+
+        <!-- Status Section -->
+        <div class="status-section">
+            <div class="status-badge">🎯 ALL SYSTEMS OPERATIONAL</div>
+            <p style="margin-top: 20px; font-size: 1.2em; opacity: 0.9;">
+                Runtime consolidated • Truth boundaries preserved • Guardrails active
+            </p>
+        </div>
+
+        <!-- Footer -->
+        <div class="footer">
+            <p>Stephanos OS — Mission Operating System</p>
+            <p style="margin-top: 10px;">
+                <a href="#">AGENTS.md</a> •
+                <a href="#">docs/STEPHANOS_NORTH_STAR.md</a> •
+                <a href="#">shared/runtime/**</a>
+            </p>
+            <p style="margin-top: 20px; opacity: 0.6;">
+                Updated: 2026-11-30 | Branch: main | Visuals Enhanced ✅
+            </p>
+        </div>
+    </div>
+
+    <script>
+        // Animated Particles
+        function createParticles() {
+            const container = document.getElementById('particles');
+            const particleCount = 50;
+
+            for (let i = 0; i < particleCount; i++) {
+                const particle = document.createElement('div');
+                particle.className = 'particle';
+                particle.style.left = Math.random() * 100 + '%';
+                particle.style.top = Math.random() * 100 + '%';
+                particle.style.animationDelay = Math.random() * 15 + 's';
+                particle.style.animationDuration = (15 + Math.random() * 10) + 's';
+                container.appendChild(particle);
+            }
+        }
+
+        // Tiles Data with Navigation
+        const tiles = [
+            { icon: '🤖', name: 'Stephanos AI', slug: 'stephanos-ai', status: 'active' },
+            { icon: '💻', name: 'Stephanos OS', slug: 'stephanos', status: 'active' },
+            { icon: '🎮', name: 'Mission Console', slug: 'mission-console', status: 'active' },
+            { icon: '👨‍✈️', name: 'Cockpit', slug: 'cockpit', status: 'active' },
+            { icon: '🗼', name: 'Control Tower', slug: 'control-tower', status: 'active' },
+            { icon: '📊', name: 'Goal Dashboard', slug: 'goal-dashboard', status: 'active' },
+            { icon: '🧠', name: 'Project Dashboard', slug: 'project-dashboard', status: 'active' },
+            { icon: '🌍', name: 'World Workspace', slug: 'world-workspace', status: 'active' },
+            { icon: '💡', name: 'Ideas', slug: 'ideas', status: 'active' },
+            { icon: '🔄', name: 'Flywheel', slug: 'flywheel', status: 'active' },
+            { icon: '🥽', name: 'VR Research Lab', slug: 'vr-research-lab', status: 'active' },
+            { icon: '🧭', name: 'VR Capability Atlas', slug: 'vr-capability-atlas', status: 'active' },
+            { icon: '⭐', name: 'Starfield VR Reference Lab', slug: 'starfield-vr-reference-lab', status: 'active' },
+            { icon: '🌉', name: 'Spatial Bridge', slug: 'spatial-bridge', status: 'active' },
+            { icon: '🧪', name: 'Experimental', slug: 'experimental', status: 'active' },
+            { icon: '🎮', name: 'Galaxians', slug: 'galaxians', status: 'active' },
+            { icon: '💰', name: 'WealthApp', slug: 'wealthapp', status: 'active' },
+            { icon: '👥', name: 'Agents', slug: 'agents', status: 'active' },
+            { icon: '🔪', name: 'OpenClaw', slug: 'openclaw', status: 'active' },
+            { icon: '🎵', name: 'Music Tile', slug: 'music-tile', status: 'active' },
+            { icon: '📈', name: 'Wealth Simulation Scenarios', slug: 'wealth-simulation-scenarios', status: 'active' },
+        ];
+
+        // Render Tiles with Click Navigation
+        function renderTiles() {
+            const grid = document.getElementById('tilesGrid');
+            tiles.forEach((tile, index) => {
+                const card = document.createElement('a');
+                card.className = 'tile-card';
+                card.href = `../${tile.slug}/`;
+                card.style.textDecoration = 'none';
+                card.style.color = 'inherit';
+                card.style.animationDelay = (index * 0.05) + 's';
+                card.innerHTML = `
+                    <div>
+                        <span class="tile-icon">${tile.icon}</span>
+                        <span class="tile-name">${tile.name}</span>
+
+                    </div>
+                `;
+                card.title = `Open ${tile.name}`;
+                grid.appendChild(card);
+            });
+        }
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', () => {
+            createParticles();
+            renderTiles();
+
+            // Add click handlers to architecture layers for more info
+            const layerBoxes = document.querySelectorAll('.layer-box');
+            layerBoxes.forEach((box, index) => {
+                box.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    box.classList.toggle('expanded');
+
+                    // Show brief description in alert/tooltip
+                    const descriptions = [
+                        '🚀 Boot & Launcher Shell:\nindex.html loads main.js, which initializes system/core/** including event bus, service registration, and tile registry. This is the entry point for the entire launcher grid.',
+                        '⚙️ Workspace Runtime & Module Loader:\nworkspace.js coordinates module_loader.js to dynamically import 130+ shared/runtime modules on-demand. Enables lazy loading and modularity.',
+                        '🎮 Live Stephanos UI (Mission Console):\nThe interactive runtime interface built in stephanos-ui/src/**, compiled to apps/stephanos/dist/**. Features collapsible panels, memory adjudication, provider routing.',
+                        '🏗️ Shared Runtime Core:\n130+ modules including: adjudicators (truth layer), memory services, mission engine, tile system, provider adapters, and telemetry.',
+                        '🔧 Backend Services:\nstephanos-server/** provides persistent state, API endpoints, goal storage, provider routing, and integration with external AI services.'
+                    ];
+
+                    if (box.classList.contains('expanded')) {
+                        console.log(`%c${descriptions[index]}`, 'font-size: 14px; background: #0a1a2a; padding: 15px; border-radius: 8px;');
+                    }
+                });
+            });
+
+            fetch('../index.json')
+                .then(response => response.ok ? response.json() : null)
+                .then(apps => {
+                    if (Array.isArray(apps)) document.getElementById('appCount').textContent = String(apps.length);
+                })
+                .catch(() => { /* Leave the count unknown if the index is unavailable. */ });
+
+            // Counter animations
+            const counters = [
+
+                { id: 'moduleCount', target: 130 },
+                { id: 'docCount', target: 55 },
+                { id: 'workflowCount', target: 58 }
+            ];
+
+            counters.forEach(counter => {
+                const element = document.getElementById(counter.id);
+                let current = 0;
+                const increment = counter.target / 50;
+                const timer = setInterval(() => {
+                    current += increment;
+                    if (current >= counter.target) {
+                        element.textContent = counter.target + (counter.target > 100 ? '+' : '');
+                        clearInterval(timer);
+                    } else {
+                        element.textContent = Math.floor(current);
+                    }
+                }, 20);
+            });
+        });
+    </script>
+</body>
+</html>

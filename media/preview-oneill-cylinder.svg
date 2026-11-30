@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 3072 954" xmlns="http://www.w3.org/2000/svg">
+  <!-- Deep space gradient background -->
+  <defs>
+    <radialGradient id="spaceBg" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" style="stop-color:#0a0a1a"/>
+      <stop offset="50%" style="stop-color:#050510"/>
+      <stop offset="100%" style="stop-color:#020206"/>
+    </radialGradient>
+    <linearGradient id="earthGlow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" style="stop-color:rgba(0,100,200,0.3)"/>
+      <stop offset="40%" style="stop-color:rgba(0,150,255,0.15)"/>
+      <stop offset="100%" style="stop-color:rgba(0,200,255,0)"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="3072" height="954" fill="url(#spaceBg)"/>
+
+  <!-- Stars -->
+  <circle cx="368" cy="143" r="2" fill="white" opacity="0.7"/>
+  <circle cx="1044" cy="210" r="1" fill="white" opacity="0.6"/>
+  <circle cx="2058" cy="76" r="3" fill="white" opacity="0.9"/>
+  <circle cx="2733" cy="181" r="1" fill="white" opacity="0.6"/>
+  <circle cx="707" cy="429" r="2" fill="white" opacity="0.7"/>
+  <circle cx="1720" cy="315" r="1" fill="white" opacity="0.6"/>
+  <circle cx="2398" cy="486" r="2" fill="white" opacity="0.7"/>
+  <circle cx="1382" cy="638" r="1" fill="white" opacity="0.6"/>
+  <circle cx="2795" cy="688" r="3" fill="white" opacity="0.9"/>
+  <circle cx="461" cy="773" r="2" fill="white" opacity="0.7"/>
+  <circle cx="1908" cy="847" r="1" fill="white" opacity="0.6"/>
+  <circle cx="1167" cy="895" r="2" fill="white" opacity="0.7"/>
+
+  <!-- Earth glow at bottom -->
+  <rect x="0" y="874" width="3072" height="160" fill="url(#earthGlow)"/>
+
+  <!-- Earth curve silhouette -->
+  <path d="M -150 954 A 2000 2000 0 0 1 3222 954"
+        fill="none" stroke="rgba(65,134,242,0.4)" stroke-width="8"/>
+
+  <!-- Structural ribbing -->
+  <line x1="0" y1="0" x2="0" y2="954" stroke="rgba(42,74,90,0.2)" stroke-width="2"/>
+  <line x1="614" y1="0" x2="614" y2="954" stroke="rgba(42,74,90,0.2)" stroke-width="2"/>
+  <line x1="1228" y1="0" x2="1228" y2="954" stroke="rgba(42,74,90,0.2)" stroke-width="2"/>
+  <line x1="1842" y1="0" x2="1842" y2="954" stroke="rgba(42,74,90,0.2)" stroke-width="2"/>
+  <line x1="2456" y1="0" x2="2456" y2="954" stroke="rgba(42,74,90,0.2)" stroke-width="2"/>
+
+  <!-- Left window frames -->
+  <rect x="60" y="140" width="60" height="80" fill="none" stroke="#2a4a5a" stroke-width="4"/>
+  <rect x="60" y="340" width="60" height="80" fill="none" stroke="#2a4a5a" stroke-width="4"/>
+  <rect x="60" y="540" width="60" height="80" fill="none" stroke="#2a4a5a" stroke-width="4"/>
+  <rect x="60" y="740" width="60" height="80" fill="none" stroke="#2a4a5a" stroke-width="4"/>
+
+  <!-- Right window frames -->
+  <rect x="2952" y="140" width="60" height="80" fill="none" stroke="#2a4a5a" stroke-width="4"/>
+  <rect x="2952" y="340" width="60" height="80" fill="none" stroke="#2a4a5a" stroke-width="4"/>
+  <rect x="2952" y="540" width="60" height="80" fill="none" stroke="#2a4a5a" stroke-width="4"/>
+  <rect x="2952" y="740" width="60" height="80" fill="none" stroke="#2a4a5a" stroke-width="4"/>
+
+  <!-- Glass reflections on windows -->
+  <rect x="64" y="144" width="52" height="72" fill="rgba(255,255,255,0.03)"/>
+  <rect x="64" y="344" width="52" height="72" fill="rgba(255,255,255,0.03)"/>
+  <rect x="64" y="544" width="52" height="72" fill="rgba(255,255,255,0.03)"/>
+  <rect x="64" y="744" width="52" height="72" fill="rgba(255,255,255,0.03)"/>
+  <rect x="2956" y="144" width="52" height="72" fill="rgba(255,255,255,0.03)"/>
+  <rect x="2956" y="344" width="52" height="72" fill="rgba(255,255,255,0.03)"/>
+  <rect x="2956" y="544" width="52" height="72" fill="rgba(255,255,255,0.03)"/>
+  <rect x="2956" y="744" width="52" height="72" fill="rgba(255,255,255,0.03)"/>
+
+  <!-- Panel overlays (semi-transparent) -->
+  <rect x="40" y="92" width="758" height="822" fill="rgba(7,27,41,0.3)" stroke="#396070" stroke-width="2"/>
+  <rect x="842" y="92" width="1388" height="822" fill="rgba(7,27,41,0.3)" stroke="#396070" stroke-width="2"/>
+  <rect x="2274" y="92" width="758" height="822" fill="rgba(7,27,41,0.3)" stroke="#396070" stroke-width="2"/>
+</svg>
