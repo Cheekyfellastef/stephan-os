@@ -1,7 +1,7 @@
 # Paradise Decay VR Field Evidence
 
-Status date: 2026-07-31  
-Priority: P1  
+Status date: 2026-07-31
+Priority: P1
 Evidence class: creator demonstration and operational field telemetry
 
 ## Why this source matters

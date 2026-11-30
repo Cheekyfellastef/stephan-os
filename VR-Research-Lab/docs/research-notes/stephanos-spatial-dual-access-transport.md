@@ -1,9 +1,9 @@
 # Stephanos Spatial Dual-Access Transport Doctrine
 
-**Status:** Durable architecture decision, implementation deferred  
-**Recorded:** 2026-07-14  
-**Parent doctrine:** [Stephanos Spatial Bridge Doctrine](stephanos-spatial-bridge-doctrine.md)  
-**Home profile:** [Stephanos Home Air Link Profile](stephanos-home-air-link-profile.md)  
+**Status:** Durable architecture decision, implementation deferred
+**Recorded:** 2026-07-14
+**Parent doctrine:** [Stephanos Spatial Bridge Doctrine](stephanos-spatial-bridge-doctrine.md)
+**Home profile:** [Stephanos Home Air Link Profile](stephanos-home-air-link-profile.md)
 **Retrieval tags:** `vr`, `quest-3`, `air-link`, `wireless-only`, `starlink`, `caravan`, `remote-spatial`, `battle-bridge`, `control-plane`, `media-plane`, `tailscale`, `pcvr`
 
 ## Decision

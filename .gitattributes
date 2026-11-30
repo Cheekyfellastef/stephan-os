@@ -374,3 +374,5 @@ scripts/windows/starfield-native-monitor/monitor_session_custody.py text eol=lf
 scripts/windows/starfield-native-monitor/test_monitor_session_custody.py text eol=lf
 scripts/windows/starfield-native-monitor/paired_session_adapter.py text eol=lf
 scripts/windows/starfield-native-monitor/test_paired_session_adapter.py text eol=lf
+d o c s / p 0 1 - s u m m a r y . m d   t e x t   e o l = l f  
+ 

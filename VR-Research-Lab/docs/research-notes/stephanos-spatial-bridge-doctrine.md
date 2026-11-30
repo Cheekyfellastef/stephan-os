@@ -1,8 +1,8 @@
 # Stephanos Spatial Bridge Doctrine
 
-**Status:** Durable design doctrine, implementation deferred  
-**Recorded:** 2026-07-13  
-**Primary owner:** Stephan Callear  
+**Status:** Durable design doctrine, implementation deferred
+**Recorded:** 2026-07-13
+**Primary owner:** Stephan Callear
 **Retrieval tags:** `vr`, `spatial-surface`, `captain-model`, `quest-3`, `intent-engine`, `battle-bridge`, `approval-gates`, `verification`, `starship-bridge`
 
 ## Purpose
