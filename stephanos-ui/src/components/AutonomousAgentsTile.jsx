@@ -103,7 +103,7 @@ function OpportunityCard({ opportunity, index }) {
             fontStyle: 'italic',
             marginLeft: '8px',
           }}>
-            {sourceAgent}
+            Demo · {sourceAgent}
           </span>
         </div>
       </div>
@@ -254,7 +254,7 @@ export default function AutonomousAgentsTile({ uiLayout, togglePanel } = {}) {
             alignItems: 'center',
           }}>
             <span style={{ marginRight: '6px', fontSize: '14px' }}>⚠️</span>
-            <strong>Phase 1: Analysis-Only</strong> — Agents can read/analyze/propose but cannot execute changes
+            <strong>Demo data</strong> — These examples use simulated telemetry. Agents have no execution authority.
           </div>
         )}
 

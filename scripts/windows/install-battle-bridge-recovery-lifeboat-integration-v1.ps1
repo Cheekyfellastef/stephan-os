@@ -61,8 +61,8 @@ function Test-P03ScriptExists {
 
     # Verify required elements
     $content = Get-Content $installGatewayTaskScript -Raw
-    if ($content -notmatch 'Test-GatewayHealth') {
-        throw "P03_MISSING_FUNCTION: Missing Test-GatewayHealth"
+    if ($content -notmatch '(?m)^\s*function\s+Read-GatewayObservation\b') {
+        throw "P03_MISSING_FUNCTION: Missing Read-GatewayObservation"
     }
 
     Write-Host "  Required functions present" -ForegroundColor Green

@@ -1887,41 +1887,22 @@ function renderJourneyTemplates() {
 }
 
 function attachJourneyTemplateListeners() {
-  const journeyTemplatesContainer = document.getElementById('journey-templates-container');
-  if (!journeyTemplatesContainer) return;
+  const container = document.getElementById('journey-templates-container');
+  container?.addEventListener('click', event => {
+    const button = event.target.closest('[data-template-id]');
+    if (!button) return;
+    const template = JOURNEY_TEMPLATES.find(item => item.id === button.dataset.templateId);
+    if (!template) return;
 
-  requestAnimationFrame(() => {
-    journeyTemplatesContainer.querySelectorAll('.template-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const templateId = btn.dataset.templateId;
-        const templateName = btn.dataset.templateName;
-        const template = JOURNEY_TEMPLATES.find(t => t.id === templateId);
-
-        if (!template) return;
-
-        // Set artist input to first artist
-        ui.artistInput.value = template.artists[0];
-
-        // Auto-apply template traits to Taste DNA (additive, not replacement)
-        let appliedCount = 0;
-        template.traits.forEach(trait => {
-          if (!state.tasteDNA.positive.some(t => t.name.toLowerCase() === trait.toLowerCase())) {
-            addTrait(trait, 1, 'positive');
-            appliedCount++;
-          }
-        });
-
-        // Set status message with feedback
-        ui.status.textContent = `Loaded ${templateName} template: artist="${template.artists[0]}", ${appliedCount} traits added to Taste DNA. Ready to build journey!`;
-
-        // Trigger discovery pipeline automatically for instant gratification
-        setTimeout(() => {
-          runDiscoveryPipeline();
-        }, 300);
-
-        renderAll();
-      });
-    });
+    ui.artistInput.value = template.artists[0];
+    const existing = new Set(Object.keys(state.tasteDNA).map(name => name.toLowerCase()));
+    for (const trait of template.traits) {
+      if (existing.has(trait.toLowerCase())) continue;
+      ensureTrait(trait);
+      existing.add(trait.toLowerCase());
+    }
+    saveState();
+    void buildJourney();
   });
 }
 
