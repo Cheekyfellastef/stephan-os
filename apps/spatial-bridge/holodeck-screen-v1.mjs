@@ -372,6 +372,7 @@ export function createHolodeckScreen({client,comfort,furniture,audio,documentRef
       paragraph([data?.status??'Audio controls unavailable.', 'ChatGPT uses its own Voice controls and Windows audio routing.'],2354,754,650,25,31,3);
   }
   function drawOncylinderBackground(ctx) {
+    ctx.clearRect(0, 0, screen.width, screen.height);
     // Deep space gradient background (inside the cylinder looking outward)
     const gradient = ctx.createRadialGradient(1536, 477, 0, 1536, 477, 1800);
     gradient.addColorStop(0, '#0a0a1a');  // Deep black-blue at center
