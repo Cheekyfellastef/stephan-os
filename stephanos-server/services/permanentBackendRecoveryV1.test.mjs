@@ -271,7 +271,7 @@ describe('Permanent Backend Recovery V1', () => {
   });
 
   describe('recoverBackend (full flow)', () => {
-    test('returns success when no stale backend detected', async () => {
+    test('rejects a truncated source revision before touching a listener', async () => {
       const context = {
         expectedHead: 'abc123def456',
         workDirectory: testDir,
@@ -280,8 +280,9 @@ describe('Permanent Backend Recovery V1', () => {
 
       const result = await recoverBackend(context);
 
-      // When no backend is running, should succeed immediately
-      assert.strictEqual(result.success, true);
+      assert.strictEqual(result.attempts, 0);
+      assert.strictEqual(result.success, false);
+      assert.match(result.error, /source revision is invalid/);
       assert.ok(result.attempts <= MAX_RECOVERY_ATTEMPTS);
     });
 
@@ -371,4 +372,20 @@ describe('Permanent Backend Recovery V1', () => {
       assert.strictEqual(recovery.MAX_RECOVERY_ATTEMPTS, 3);
     });
   });
+});
+
+test('replacement verification requires the canonical backend identity at the requested revision', async (t) => {
+  const sourceHead = 'a'.repeat(40);
+  let body = { ok: true, sourceHead };
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, 'http://127.0.0.1:8787/api/health');
+    return { ok: true, json: async () => body };
+  });
+  assert.equal((await verifyBackendHealth({ expectedHead: sourceHead })).success, false);
+  body = {
+    ok: true, service: 'stephanos-server', schemaVersion: 'stephanos.backend-health.v1',
+    backendIdentity: { schemaVersion: 'stephanos.backend-runtime-identity.v1',
+      runtimeId: 'stephanos-battle-bridge-backend', sourceHead },
+  };
+  assert.equal((await verifyBackendHealth({ expectedHead: sourceHead })).success, true);
 });

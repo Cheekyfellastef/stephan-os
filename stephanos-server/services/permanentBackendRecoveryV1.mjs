@@ -48,7 +48,7 @@ export async function detectStaleBackend(context) {
 
     const lines = netstatOutput.split('\n');
     const backendLine = lines.find(line =>
-      line.includes(':8787') && line.includes('LISTENING')
+      /^\s*TCP\s+\S+:8787\s+\S+\s+LISTENING\s+\d+\s*$/i.test(line)
     );
 
     if (!backendLine) {
@@ -65,11 +65,10 @@ export async function detectStaleBackend(context) {
     }
 
     // Try to read source head from running process via health endpoint
-    const currentHead = await getBackendSourceHead(pid);
+    const currentHead = await getBackendSourceHead();
 
-    if (!currentHead) {
-      // Cannot determine source head, assume needs recovery
-      return { pid, currentHead: 'UNKNOWN', outdated: true };
+    if (!currentHead || !/^[0-9a-f]{40}$/.test(context.expectedHead)) {
+      return { pid, currentHead: currentHead || 'UNKNOWN', outdated: false, error: 'Backend source identity unverified' };
     }
 
     const isOutdated = currentHead.trim() !== context.expectedHead.trim();
@@ -83,36 +82,30 @@ export async function detectStaleBackend(context) {
 
   } catch (error) {
     // If detection fails, return null to avoid false positives
-    console.error('Failed to detect backend status:', error.message);
-    return null;
+    return { currentHead: 'UNKNOWN', outdated: false, error: 'Listener inspection failed: ' + error.message };
   }
 }
 
 /**
  * Get source head from running backend via HTTP health endpoint.
  *
- * @param {number} pid - Process ID of backend
  * @returns {Promise<string|null>}
  */
-async function getBackendSourceHead(pid) {
+async function getBackendSourceHead() {
   try {
-    // Use curl to hit the health endpoint and extract source head
-    const { stdout: healthResponse } = await execFileAsync(
-      'curl',
-      ['http://localhost:' + BACKEND_PORT + '/health'],
-      { encoding: 'utf-8', timeout: 5000 }
-    );
-
-    const healthData = JSON.parse(healthResponse);
-
-    if (healthData.sourceHead && typeof healthData.sourceHead === 'string') {
-      return healthData.sourceHead;
-    }
-
-    return null;
-
-  } catch (error) {
-    // Health check failed, cannot verify source head
+    const response = await fetch(`http://127.0.0.1:${BACKEND_PORT}/api/health`, {
+      signal: AbortSignal.timeout(5000), redirect: 'error',
+    });
+    if (!response.ok) return null;
+    const health = await response.json();
+    const identity = health?.backendIdentity;
+    if (health?.ok !== true || health.service !== 'stephanos-server'
+        || health.schemaVersion !== 'stephanos.backend-health.v1'
+        || identity?.schemaVersion !== 'stephanos.backend-runtime-identity.v1'
+        || identity.runtimeId !== 'stephanos-battle-bridge-backend'
+        || !/^[0-9a-f]{40}$/.test(identity.sourceHead)) return null;
+    return identity.sourceHead;
+  } catch {
     return null;
   }
 }
@@ -176,6 +169,10 @@ export async function preserveRuntimeState(context) {
  */
 export async function replaceBackend(context, oldPid) {
   try {
+    const observed = await detectStaleBackend(context);
+    if (observed?.outdated !== true || observed.pid !== oldPid) {
+      return { success: false, error: 'Stale backend listener identity could not be confirmed' };
+    }
     // Graceful shutdown with SIGTERM
     console.log('Sending SIGTERM to stale backend (PID:', oldPid, ')');
     await terminateProcessGracefully(oldPid);
@@ -300,32 +297,10 @@ export async function verifyBackendHealth(context) {
     // Wait for backend to start up
     await new Promise(resolve => setTimeout(resolve, 2000));
 
-    // Health check via HTTP endpoint
-    const { stdout: healthResponse } = await execFileAsync(
-      'curl',
-      ['http://localhost:' + BACKEND_PORT + '/health'],
-      { encoding: 'utf-8', timeout: 10000 }
-    );
-
-    const healthData = JSON.parse(healthResponse);
-
-    // Verify source head matches expected
-    if (healthData.sourceHead !== context.expectedHead) {
-      return {
-        success: false,
-        error: 'Source head mismatch: expected ' + context.expectedHead +
-               ', got ' + (healthData.sourceHead || 'unknown')
-      };
+    const head = await getBackendSourceHead();
+    if (!head || head !== context.expectedHead) {
+      return { success: false, error: 'Backend source identity does not match the expected revision' };
     }
-
-    // Verify health status is READY
-    if (healthData.status !== 'READY') {
-      return {
-        success: false,
-        error: 'Backend health check failed: status is ' + (healthData.status || 'unknown')
-      };
-    }
-
     console.log('Backend health verification passed');
     return { success: true };
 
@@ -390,6 +365,9 @@ export async function rollbackFromBackup(context) {
  * @returns {Promise<{success: boolean, attempts: number, error?: string}>}
  */
 export async function recoverBackend(context) {
+  if (!/^[0-9a-f]{40}$/.test(context.expectedHead)) {
+    return { success: false, attempts: 0, error: 'Expected backend source revision is invalid' };
+  }
   let attempt = 0;
 
   while (attempt < MAX_RECOVERY_ATTEMPTS) {
@@ -402,6 +380,10 @@ export async function recoverBackend(context) {
     if (!staleBackend) {
       console.log('No stale backend detected');
       return { success: true, attempts: attempt };
+    }
+
+    if (staleBackend.outdated !== true) {
+      return { success: false, attempts: attempt, error: staleBackend.error };
     }
 
     console.log('Stale backend detected (PID:', staleBackend.pid,
