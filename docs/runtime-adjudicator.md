@@ -2,7 +2,7 @@
 
 ## What this is
 
-`shared/runtime/runtimeAdjudicator.mjs` is the deterministic runtime truth engine for Stephanos.
+`shared/runtime/runtimeAdjudicator.mjs` is the deterministic runtime truth engine for Stephanos.  
 It computes one canonical per-session/device runtime truth from the existing route/provider pipeline and emits structured issues for diagnostics and future self-repair planning.
 
 ## Inputs it evaluates

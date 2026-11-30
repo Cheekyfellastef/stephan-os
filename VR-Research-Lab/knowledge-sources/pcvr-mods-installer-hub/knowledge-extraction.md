@@ -1,8 +1,8 @@
 # PCVR Mods Installer Hub Knowledge Extraction
 
-Status date: 2026-07-31
-Pinned commit: `4893e85114f751b86e9b847c9a28610f93981f98`
-Pinned release: `0.8.4.7`
+Status date: 2026-07-31  
+Pinned commit: `4893e85114f751b86e9b847c9a28610f93981f98`  
+Pinned release: `0.8.4.7`  
 Licence: MIT for Hub source
 
 ## What it actually does

@@ -1,7 +1,7 @@
 # Rai Pal Knowledge Extraction
 
-Status date: 2026-07-31
-Pinned commit: `ace5d1f299633720ad0a8d696bf1cb689544bdfe`
+Status date: 2026-07-31  
+Pinned commit: `ace5d1f299633720ad0a8d696bf1cb689544bdfe`  
 Licence: GPL-3.0-or-later
 
 ## What it contributes

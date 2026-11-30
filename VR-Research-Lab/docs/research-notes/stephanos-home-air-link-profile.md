@@ -1,8 +1,8 @@
 # Stephanos Home Air Link Profile
 
-**Status:** Durable observed setup and transport correction
-**Recorded:** 2026-07-14
-**Parent doctrine:** [Stephanos Spatial Dual-Access Transport Doctrine](stephanos-spatial-dual-access-transport.md)
+**Status:** Durable observed setup and transport correction  
+**Recorded:** 2026-07-14  
+**Parent doctrine:** [Stephanos Spatial Dual-Access Transport Doctrine](stephanos-spatial-dual-access-transport.md)  
 **Retrieval tags:** `vr`, `quest-3`, `air-link`, `wireless-only`, `home`, `local-wireless-pcvr`, `battle-bridge`, `spatial-surface`
 
 ## Observed home setup

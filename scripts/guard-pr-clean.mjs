@@ -132,11 +132,7 @@ function binaryFilesFromNumstatRows(rows) {
   return rows
     .map((row) => row.split('\t'))
     .filter((parts) => parts.length >= 3)
-    // Only flag as binary when BOTH columns are '-', which indicates Git cannot compute
-    // a proper diff (true binary files). Single '-' in one column is normal for new/deleted files.
-    .filter(([added, deleted]) => added === '-' && deleted === '-')
-    // Additional check: new text files show numbers like "143\t0", not "-\t-"
-    // Only true binaries or files with encoding issues show "- -" in both columns
+    .filter(([added, deleted]) => added === '-' || deleted === '-')
     .map((parts) => parts.slice(2).join('\t'));
 }
 
