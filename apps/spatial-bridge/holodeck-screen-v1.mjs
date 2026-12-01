@@ -371,13 +371,110 @@ export function createHolodeckScreen({client,comfort,furniture,audio,documentRef
       text(ctx,data?.microphonePending?'Microphone permission pending':data?.microphoneActive?'Microphone test active — not recorded':'Microphone test inactive',2354,651,25,'#aad0db',650);
       paragraph([data?.status??'Audio controls unavailable.', 'ChatGPT uses its own Voice controls and Windows audio routing.'],2354,754,650,25,31,3);
   }
+  function drawOncylinderBackground(ctx) {
+    ctx.clearRect(0, 0, screen.width, screen.height);
+    // Deep space gradient background (inside the cylinder looking outward)
+    const gradient = ctx.createRadialGradient(1536, 477, 0, 1536, 477, 1800);
+    gradient.addColorStop(0, '#0a0a1a');  // Deep black-blue at center
+    gradient.addColorStop(0.7, '#0d0d22');
+    gradient.addColorStop(1, '#12122e');  // Slightly lighter at edges
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 3072, 954);
+
+    // Draw stars with varying brightness and glow
+    const starPositions = [
+      {x: 200, y: 150, size: 2, brightness: 255},
+      {x: 580, y: 320, size: 2, brightness: 220},
+      {x: 920, y: 180, size: 3, brightness: 255},
+      {x: 1340, y: 280, size: 2, brightness: 200},
+      {x: 1780, y: 120, size: 3, brightness: 255},
+      {x: 2180, y: 340, size: 2, brightness: 210},
+      {x: 2620, y: 190, size: 2, brightness: 240},
+      {x: 380, y: 520, size: 2, brightness: 190},
+      {x: 820, y: 640, size: 3, brightness: 255},
+      {x: 1480, y: 580, size: 2, brightness: 220},
+      {x: 1920, y: 720, size: 2, brightness: 200},
+      {x: 2480, y: 680, size: 3, brightness: 255}
+    ];
+
+    starPositions.forEach(star => {
+      // Star glow
+      const glow = ctx.createRadialGradient(star.x, star.y, 0, star.x, star.y, star.size * 4);
+      glow.addColorStop(0, `rgba(255, 255, 255, ${star.brightness/255})`);
+      glow.addColorStop(0.5, `rgba(255, 255, 255, ${star.brightness/510})`);
+      glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(star.x, star.y, star.size * 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Star core
+      ctx.fillStyle = `rgba(255, 255, 255, ${star.brightness/255})`;
+      ctx.beginPath();
+      ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Earth's blue atmosphere glow at the bottom (curved horizon)
+    const earthGlow = ctx.createLinearGradient(0, 800, 0, 954);
+    earthGlow.addColorStop(0, 'rgba(60, 160, 255, 0)');
+    earthGlow.addColorStop(0.4, 'rgba(60, 160, 255, 0.3)');
+    earthGlow.addColorStop(0.7, 'rgba(80, 200, 255, 0.6)');
+    earthGlow.addColorStop(1, 'rgba(100, 220, 255, 0.9)');
+    ctx.fillStyle = earthGlow;
+    ctx.fillRect(0, 800, 3072, 154);
+
+    // Earth surface curve
+    const earthSurface = ctx.createLinearGradient(0, 920, 0, 954);
+    earthSurface.addColorStop(0, '#1a4fa8');
+    earthSurface.addColorStop(1, '#0a2f6e');
+    ctx.fillStyle = earthSurface;
+    ctx.beginPath();
+    ctx.ellipse(1536, 954, 1700, 80, 0, Math.PI, 0);
+    ctx.fill();
+
+    // Window frames on curved walls (left and right edges)
+    const windowPositions = [
+      {x: 40, y: 120}, {x: 40, y: 380}, {x: 40, y: 640}, {x: 40, y: 820},
+      {x: 2992, y: 180}, {x: 2992, y: 420}, {x: 2992, y: 680}, {x: 2992, y: 860}
+    ];
+
+    windowPositions.forEach((pos, i) => {
+      const isLeft = pos.x === 40;
+      const frameX = isLeft ? pos.x : pos.x - 70;
+
+      // Window frame border
+      ctx.strokeStyle = '#3a5060';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(frameX, pos.y, 70, 80);
+
+      // Window glass (slightly transparent view to outside)
+      const windowGradient = ctx.createLinearGradient(frameX, pos.y, frameX + 70, pos.y + 80);
+      windowGradient.addColorStop(0, 'rgba(20, 35, 50, 0.7)');
+      windowGradient.addColorStop(0.5, 'rgba(30, 50, 70, 0.5)');
+      windowGradient.addColorStop(1, 'rgba(20, 35, 50, 0.7)');
+      ctx.fillStyle = windowGradient;
+      ctx.fillRect(frameX + 2, pos.y + 2, 66, 76);
+    });
+
+    // Structural ribbing lines (vertical support beams)
+    ctx.strokeStyle = 'rgba(60, 80, 95, 0.4)';
+    ctx.lineWidth = 2;
+    for (let x = 300; x < 3072; x += 600) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, 954);
+      ctx.stroke();
+    }
+  }
+
   function render() {
     // Input remains fenced until the new canvas has been completely drawn.
     const state=projectState(true),settings=state.comfort;
     const version=JSON.stringify([revision,state.revision,settings,state.furniture,state.audio,
       state.selectedWindowId,state.status,state.windows,state.message,state.leftPage,state.windowPage]);
     if(drawn===version)return {screen,console:consoleCanvas,revision:drawn};drawn=version;
-    ctx.clearRect(0,0,screen.width,screen.height);ctx.fillStyle='#03131ff5';ctx.fillRect(0,0,screen.width,screen.height);
+    drawOncylinderBackground(ctx);
     ctx.fillStyle='#5de6ff';ctx.fillRect(0,0,8,954);ctx.fillRect(3064,0,8,954);
     text(ctx,'STEPHANOS / SPATIAL WORKSPACE',64,65,37);
     text(ctx,'FOCUS: '+({settings:leftPage==='console'?'CONSOLE':'SETTINGS',chatgpt:'SELECTED WINDOW',tools:'AUDIO'}[focusedPanel]),2370,64,27,'#8ff7c1',650);

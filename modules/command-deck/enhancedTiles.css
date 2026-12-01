@@ -1,0 +1,256 @@
+/**
+ * Enhanced Tiles - Inline Workspace Styles
+ * Supports top-of-stack workspace integration for launcher tiles
+ */
+
+/* Enhanced tile badge indicator */
+.app-tile-badge-enhanced {
+  background: linear-gradient(135deg, rgba(69, 229, 255, 0.18), rgba(157, 103, 255, 0.18));
+  border: 1px solid rgba(101, 210, 255, 0.28);
+  color: #55e6ff;
+  font-size: 10px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+
+/* Expanded tile container */
+.app-tile-expanded {
+  position: relative;
+  background: rgba(8, 15, 31, 0.98);
+  border: 2px solid rgba(69, 229, 255, 0.4);
+  box-shadow:
+    0 8px 32px rgba(69, 229, 255, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.app-tile-expanded::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(180deg, rgba(69, 229, 255, 0.03), transparent);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Workspace container inside tile */
+.inline-workspace-container {
+  position: relative;
+  z-index: 1;
+  border: 1px solid rgba(125, 170, 255, 0.16);
+  border-radius: 14px;
+  margin-top: 12px;
+  background: linear-gradient(180deg, rgba(8, 15, 31, 0.92), rgba(5, 10, 22, 0.84));
+  backdrop-filter: blur(22px);
+  overflow: hidden;
+  animation: workspaceSlideDown 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes workspaceSlideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.inline-workspace-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: rgba(7, 14, 29, 0.6);
+  border-bottom: 1px solid rgba(125, 170, 255, 0.16);
+}
+
+.inline-workspace-toolbar span {
+  font-size: 12px;
+  font-weight: 600;
+  color: #edf4ff;
+}
+
+.close-workspace-btn {
+  background: transparent;
+  border: none;
+  color: #8ea2c8;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  transition: all 0.2s ease;
+}
+
+.close-workspace-btn:hover {
+  background: rgba(142, 162, 200, 0.1);
+  color: #edf4ff;
+}
+
+.inline-workspace-content {
+  padding: 14px;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+/* Mini conversation stage for inline chat */
+.mini-conversation-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mini-messages {
+  flex: 1;
+  min-height: 150px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding: 10px;
+  background: rgba(2, 5, 13, 0.6);
+  border-radius: 10px;
+  border: 1px solid rgba(125, 170, 255, 0.1);
+}
+
+.mini-message {
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  max-width: 80%;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.mini-message.user {
+  background: rgba(53, 209, 226, 0.15);
+  border: 1px solid rgba(53, 209, 226, 0.2);
+  margin-left: auto;
+}
+
+.mini-message.assistant {
+  background: rgba(78, 130, 255, 0.08);
+  border: 1px solid rgba(78, 130, 255, 0.13);
+}
+
+.mini-composer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  padding: 10px;
+  background: rgba(2, 5, 13, 0.6);
+  border-radius: 10px;
+  border: 1px solid rgba(125, 170, 255, 0.1);
+}
+
+.mini-composer textarea {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: #edf4ff;
+  font-size: 13px;
+  resize: none;
+  outline: none;
+  max-height: 100px;
+  line-height: 1.4;
+}
+
+.mini-composer textarea::placeholder {
+  color: #8ea2c8;
+}
+
+.mini-composer button {
+  background: linear-gradient(135deg, rgba(69, 229, 255, 0.18), rgba(157, 103, 255, 0.18));
+  border: 1px solid rgba(101, 210, 255, 0.28);
+  color: #55e6ff;
+  padding: 8px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.2s ease;
+}
+
+.mini-composer button:hover {
+  background: linear-gradient(135deg, rgba(69, 229, 255, 0.28), rgba(157, 103, 255, 0.28));
+}
+
+.workspace-welcome {
+  text-align: center;
+  padding: 20px;
+  color: #8ea2c8;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* Flywheel-specific styles */
+.flywheel-mini-panel {
+  padding: 16px;
+}
+
+.flywheel-cycle-indicator {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.cycle-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #43e9a8;
+  box-shadow: 0 0 12px rgba(67, 233, 168, 0.75);
+  animation: pulse-green 2s infinite;
+}
+
+@keyframes pulse-green {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(0.95);
+  }
+}
+
+.cycle-status {
+  font-size: 12px;
+  color: #edf4ff;
+  font-weight: 500;
+}
+
+.flywheel-summary {
+  background: rgba(67, 233, 168, 0.08);
+  border: 1px solid rgba(67, 233, 168, 0.2);
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 13px;
+  color: #d0ebff;
+  line-height: 1.5;
+}
+
+/* Tile expansion animation */
+.app-tile {
+  transition: all 0.2s ease;
+}
+
+.app-tile-expanded .app-tile-header {
+  background: rgba(69, 229, 255, 0.08);
+  border-bottom: 1px solid rgba(69, 229, 255, 0.2);
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .inline-workspace-content {
+    max-height: 300px;
+  }
+
+  .mini-messages {
+    max-height: 180px;
+  }
+}

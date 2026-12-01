@@ -98,13 +98,58 @@ export function createHolodeckRoomGeometry({keyboardTilt=0}={}) {
   const furnitureRanges={};
   const startFurniture=id=>{furnitureRanges[id]=Object.fromEntries(['positions','solidPositions'].map(key=>[key,{start:g[key].length}]));};
   const endFurniture=id=>{for(const key of ['positions','solidPositions'])furnitureRanges[id][key].end=g[key].length;};
-  // Solid, inward-facing room shell. Grid lines are inset to avoid depth flicker.
+
+  // O'Neill cylinder viewport openings — structural frames with transparent viewports
+  const viewportColor = [0.20, 0.35, 0.45];  // Dark blue-grey for window frames
+
+  // Left wall with viewports: break into segments with gaps for windows
+  const leftWallX = -w;
+  const viewportYPositions = [0.5, 1.7];  // Two rows of viewports vertically
+  const viewportWidth = 0.3, viewportHeight = 0.8;
+
+  // Left wall frame elements (structural columns and beams around viewports)
+  for (const y of viewportYPositions) {
+    // Structural sections above/below/around each viewport
+    quad(g,[leftWallX,y-viewportHeight/2-0.1,f],[leftWallX,y-viewportHeight/2-0.1,b],
+      [leftWallX+0.15,y-viewportHeight/2-0.1,b],[leftWallX+0.15,y-viewportHeight/2-0.1,f],viewportColor);  // below viewport
+    quad(g,[leftWallX,y+viewportHeight/2+0.1,f],[leftWallX,y+viewportHeight/2+0.1,b],
+      [leftWallX+0.15,y+viewportHeight/2+0.1,b],[leftWallX+0.15,y+viewportHeight/2+0.1,f],viewportColor);  // above viewport
+  }
+  // Top section of left wall (above all viewports)
+  quad(g,[leftWallX,h-0.3,f],[leftWallX,h,f],[leftWallX+0.15,h,f],[leftWallX+0.15,h-0.3,f],viewportColor);
+  // Bottom section
+  quad(g,[leftWallX,0.1,f],[leftWallX,0.25,f],[leftWallX+0.15,0.25,f],[leftWallX+0.15,0.1,f],viewportColor);
+
+  // Right wall mirror
+  const rightWallX = w;
+  for (const y of viewportYPositions) {
+    quad(g,[rightWallX,y-viewportHeight/2-0.1,f],[rightWallX,y-viewportHeight/2-0.1,b],
+      [rightWallX-0.15,y-viewportHeight/2-0.1,b],[rightWallX-0.15,y-viewportHeight/2-0.1,f],viewportColor);
+    quad(g,[rightWallX,y+viewportHeight/2+0.1,f],[rightWallX,y+viewportHeight/2+0.1,b],
+      [rightWallX-0.15,y+viewportHeight/2+0.1,b],[rightWallX-0.15,y+viewportHeight/2+0.1,f],viewportColor);
+  }
+  quad(g,[rightWallX,h-0.3,f],[rightWallX,h,f],[rightWallX-0.15,h,f],[rightWallX-0.15,h-0.3,f],viewportColor);
+  quad(g,[rightWallX,0.1,f],[rightWallX,0.25,f],[rightWallX-0.15,0.25,f],[rightWallX-0.15,0.1,f],viewportColor);
+
+  // Back wall with large center viewport
+  const backWallZ = b;
+  const backViewportY = 1.2, backViewportW = 2.4, backViewportH = 1.4;
+  // Side pillars around back viewport
+  quad(g,[-w+0.05,0,b],[-w+0.05,h-0.3,b],[-w+0.2,0,b],[-w+0.2,h-0.3,b],viewportColor);
+  quad(g,[w-0.2,0,b],[w-0.2,h-0.3,b],[w-0.05,0,b],[w-0.05,h-0.3,b],viewportColor);
+  // Top beam above back viewport
+  quad(g,[w-backViewportW/2,h-0.45,b],[w-backViewportW/2,h-0.15,b],
+      [w+backViewportW/2,h-0.15,b],[w+backViewportW/2,h-0.45,b],viewportColor);
+  // Bottom beam below back viewport
+  quad(g,[w-backViewportW/2,0.15,b],[w-backViewportW/2,0.45,b],
+      [w+backViewportW/2,0.45,b],[w+backViewportW/2,0.15,b],viewportColor);
+
+  // Floor and ceiling (partial coverage)
   quad(g,[-w,0,f],[-w,0,b],[w,0,b],[w,0,f],[0.13,0.19,0.23]);
   quad(g,[-w,h,f],[w,h,f],[w,h,b],[-w,h,b],[0.19,0.26,0.31]);
+
+  // Front wall remains solid (facing the operator)
   quad(g,[-w,0,f],[w,0,f],[w,h,f],[-w,h,f],[0.16,0.23,0.29]);
-  quad(g,[w,0,b],[-w,0,b],[-w,h,b],[w,h,b],[0.16,0.23,0.29]);
-  quad(g,[-w,0,b],[-w,0,f],[-w,h,f],[-w,h,b],[0.16,0.23,0.29]);
-  quad(g,[w,0,f],[w,0,b],[w,h,b],[w,h,f],[0.16,0.23,0.29]);
   for (const y of [0.008,h-0.008]) {
     for (let x=-w;x<=w;x+=0.5) line(g,[x,y,f],[x,y,b], x%1===0?GRID:GRID_SOFT);
     for (let z=f;z<=b;z+=0.5) line(g,[-w,y,z],[w,y,z], z%1===0?GRID:GRID_SOFT);
