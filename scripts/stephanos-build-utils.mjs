@@ -126,11 +126,25 @@ function normalizeDistAssetReference(reference = '') {
   return relativePath;
 }
 
+function isEmptyInlineFaviconTag(tag) {
+  // The empty favicon has no fetchable bytes outside index.html. Recognize its
+  // complete, closed attribute shape; other data URLs still fail local-path
+  // validation, including duplicate attributes and src-bearing link/script tags.
+  const match = /^<link\s+(rel|href)\s*=\s*(["'])([^"']*)\2\s+(rel|href)\s*=\s*(["'])([^"']*)\5\s*\/?>$/i.exec(tag);
+  if (!match || match[1].toLowerCase() === match[4].toLowerCase()) return false;
+  const attributes = {
+    [match[1].toLowerCase()]: match[3],
+    [match[4].toLowerCase()]: match[6],
+  };
+  return attributes.rel.toLowerCase() === 'icon' && attributes.href === 'data:,';
+}
+
 export function getStephanosDistRuntimeAssetReferences(indexHtml = '') {
   const references = [];
   const seen = new Set();
   const tags = String(indexHtml || '').match(/<(?:script|link)\b[^>]*>/gi) || [];
   for (const tag of tags) {
+    if (isEmptyInlineFaviconTag(tag)) continue;
     const attributes = [
       ...tag.matchAll(/\b(?:src|href)\s*=\s*(["'])([^"']*)\1/gi),
     ].map((match) => match[2]);
