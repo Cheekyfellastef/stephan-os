@@ -4575,6 +4575,15 @@ async function executeSelectedMailboxCommand(selected, receiptRef, state) {
       state, selectedCommentId: selected.commentId, sourceHead: readMailboxCheckoutHead(),
       readIssue: number => ghJson(['api', `repos/${BATTLE_BRIDGE_GITHUB_COMMAND_REPOSITORY}/issues/${number}`]),
       readPull: readRotationPull, readAuthoritySource: readRotationAuthoritySource,
+      readAncestry: (ancestor, head) => {
+        if (![ancestor, head].every(sha => EXACT_GIT_HEAD_PATTERN.test(sha))) return false;
+        const repo = BATTLE_BRIDGE_GITHUB_COMMAND_REPOSITORY;
+        const current = ghJson(['api', `repos/${repo}/branches/main`]);
+        if (current?.commit?.sha !== head) return false;
+        const diff = ghJson(['api', `repos/${repo}/compare/${ancestor}...${head}?per_page=1`]);
+        return diff?.base_commit?.sha === ancestor && diff.merge_base_commit?.sha === ancestor &&
+          ['ahead', 'identical'].includes(diff.status) && diff.behind_by === 0;
+      },
       readComments: loadCompleteMailboxComments, persist: saveState,
       publishFence: publishRotationFence, readActions: readRotationActions,
     }),
