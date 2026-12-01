@@ -479,3 +479,25 @@ test('failed fresh predecessor observation invalidates prior empty inventory bef
   assert.equal(f.state.mailboxRotationInventory,null);
   assert.equal(settleMailboxRotationDrain(f.state,{outboxPendingCount:0,now}).mailboxRotation.phase,'DRAINING');
 });
+
+test('v11 superseded nomination requires the merged replacement, source transition and live main ancestry', async () => {
+  const { verifyV11Replacement } = await import('./canonical-mailbox-rotation-host-v1.mjs');
+  const repo = { full_name: 'Cheekyfellastef/stephan-os' };
+  const record = { transitionId:'mailbox-3258-to-3552-20261122-v11', freezeCommentId:7080767832,
+    preparationHead:'8e68cc6591142ec6932bc115241eda6c793ab62c',predecessorIssue:3258,successorIssue:3552,
+    cutoverPrNumber:3560,cutoverHead:'dd60d18541275bc624e9885210135286ee568513' };
+  const original = { number:3560, base:{ref:'main',repo},head:{repo},state:'closed',merged:false };
+  const merge = 'f71e2c93b1c37bf784a510b28cbdb6328099c0f7';
+  const actual = {...original, number:3574,merged:true,merge_commit_sha:merge,head:{repo,sha:'8e7a005412e175940a11074855892880b2032684'}};
+  const current = {active:3552,retired:[3258]};
+  const source = sha => sha === merge ? authority(3552,[3258]) : authority(3258,[3149]);
+  const args = [record,original,'a'.repeat(40),current,async () => actual,source,async () => true];
+  assert.equal(await verifyV11Replacement(...args),true);
+  for (const [index,value] of [[0,{...record,freezeCommentId:1}],[1,{...original,state:'open'}],
+      [3,{active:3258,retired:[]}],[4,async () => ({...actual,merged:false})],
+      [4,async () => ({...actual,merge_commit_sha:'b'.repeat(40)})],[5,() => authority(3552,[3258])],
+      [6,undefined],[6,async () => false]]) {
+    const changed = [...args]; changed[index] = value;
+    assert.equal(await verifyV11Replacement(...changed),false);
+  }
+});

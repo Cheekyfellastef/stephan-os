@@ -346,6 +346,9 @@ const NATURAL_EXACT = new Set([
   ...LOCAL_LAUNCHER_FRESH_ENTRY_PATHS,
   'scripts/windows/install-forge-shadow-podman-prerequisite-v1.ps1',
   'scripts/windows/install-forge-shadow-podman-v1.ps1',
+  // Ignition supervisor is a one-shot invocation; no resident process is
+  // restarted by this source path. Source adoption confirms the checkout.
+  'scripts/ignite-stephanos-local.mjs',
 ]);
 
 const NATURAL_PREFIXES = Object.freeze([

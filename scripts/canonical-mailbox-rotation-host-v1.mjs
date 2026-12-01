@@ -46,9 +46,32 @@ export function verifyMailboxRotationActivationPull(pull, record, authority, { m
     && authority.active === record.successorIssue && authority.retired.includes(record.predecessorIssue);
 }
 
+// The v11 freeze nominated #3560. #3574 performed that exact mailbox switch.
+const v11Merge = 'f71e2c93b1c37bf784a510b28cbdb6328099c0f7';
+export async function verifyV11Replacement(record, original, mainHead, authority, readPull, readAuthoritySource, readAncestry) {
+  const repo = 'Cheekyfellastef/stephan-os';
+  const sameRepoMain = pull => pull?.base?.repo?.full_name === repo && pull.base.ref === 'main' &&
+    pull.head?.repo?.full_name === repo;
+  if (record.transitionId !== 'mailbox-3258-to-3552-20261122-v11' ||
+      record.freezeCommentId !== 7080767832 || record.preparationHead !== '8e68cc6591142ec6932bc115241eda6c793ab62c' ||
+      record.predecessorIssue !== 3258 || record.successorIssue !== 3552 ||
+      record.cutoverPrNumber !== 3560 || record.cutoverHead !== 'dd60d18541275bc624e9885210135286ee568513' ||
+      !sameRepoMain(original) || original.number !== 3560 || original.state !== 'closed' || original.merged !== false ||
+      authority.active !== 3552 || !authority.retired.includes(3258) ||
+      !/^[a-f0-9]{40}$/.test(mainHead) || typeof readAncestry !== 'function') return false;
+  const actual = await readPull(3574);
+  if (!sameRepoMain(actual) || actual.number !== 3574 || actual.state !== 'closed' || actual.merged !== true ||
+      actual.head.sha !== '8e7a005412e175940a11074855892880b2032684' || actual.merge_commit_sha !== v11Merge) return false;
+  const previous = readMailboxAuthorityLiteral(await readAuthoritySource('cce2012a17bb560aea80d689573eec13c5fd9e0b'));
+  const activated = readMailboxAuthorityLiteral(await readAuthoritySource(v11Merge));
+  if (previous.active !== 3258 || previous.retired.includes(3258) ||
+      activated.active !== 3552 || !activated.retired.includes(3258)) return false;
+  return await readAncestry(v11Merge, mainHead) === true;
+}
+
 export async function executeMailboxRotationOnHost(command, {
   state, selectedCommentId, sourceHead, readIssue, readPull, readAuthoritySource,
-  readComments, persist, publishFence, readActions, now = () => new Date().toISOString(),
+  readComments, persist, publishFence, readActions, readAncestry, now = () => new Date().toISOString(),
 } = {}) {
   const shape = validateMailboxRotationCommandShape(command);
   if (!shape.ok || !shape.requested) return shape;
@@ -94,7 +117,10 @@ export async function executeMailboxRotationOnHost(command, {
       })) return held('MAILBOX_ROTATION_SUCCESSOR_PROBES_UNPROVEN');
       const pull = await readPull(existing.cutoverPrNumber);
       const authority = readMailboxAuthorityLiteral(await readAuthoritySource(sourceHead));
-      if (!verifyMailboxRotationActivationPull(pull, existing, authority, { merged: true, mainHead: sourceHead })) return held('MAILBOX_ROTATION_ACTIVATION_MERGE_UNVERIFIED');
+      if (!verifyMailboxRotationActivationPull(pull, existing, authority, { merged: true, mainHead: sourceHead }) &&
+          !await verifyV11Replacement(existing, pull, sourceHead, authority, readPull, readAuthoritySource, readAncestry)) {
+        return held('MAILBOX_ROTATION_ACTIVATION_MERGE_UNVERIFIED');
+      }
       if (!RETIRED_CANONICAL_MAILBOX_ISSUES.includes(existing.predecessorIssue)) return held('MAILBOX_ROTATION_PREDECESSOR_NOT_RETIRED');
       state.mailboxRotation = { ...existing, ...mailboxActionEvidenceSummary(actions), phase: 'VERIFIED', verifiedAt: now(), sourceHead,
         probeRequestIds: [...command.probeRequestIds], predecessorInventoryDigest: predecessor.inventoryDigest };
