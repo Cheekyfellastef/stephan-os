@@ -1,221 +1,37 @@
-# GitHub API Fetch Guard Implementation (#1506)
+# GitHub fetch transport coordination
 
-**Date**: 2026-11-29
-**Status**: IN PROGRESS - Integration complete, awaiting deployment & verification
-**Goal**: #1506 — STEPHANOS — PERMANENT GITHUB API EFFICIENCY, QUOTA PROTECTION AND ENGINEERING BRIDGE RELIABILITY
+This implements the bounded fetch guard for Goal #1506 — Goal: Bounded ChatGPT Shared Workspace Participant Bridge V1 in the existing `goal-1506-github-api-efficiency` branch. It does not commission the bridge, grant source custody, or prove response publication.
 
----
+## Root cause and shared invariant
 
-## Problem Statement
+The original candidate imported a nonexistent export in all three consumers, supplied a different fetch dependency name, and introduced a separate repository-path cooldown/cache store. Its first hold and cache writes failed on normal absent paths. Even after those write defects were repaired, implicit GET caching could replay an edited owner consent or moving PR as fresh authority. Reading a cloned body before the owner adapter also bypassed its decoded-byte and read-deadline bounds.
 
-ChatGPT sessions (and other agent families) were exhausting GitHub API rate limits by making **direct `fetch()` calls** to `https://api.github.com` without using any rate-limit coordination or caching. This happened because:
+The invariant is: share GitHub **unavailability**, never implicit authority payloads. `githubObservationBrokerV1.mjs` remains the only cooldown authority. Its hashed repository paths, atomic writes, locking, monotonic deadlines and existing 30-second to 65-minute bounds apply to both CLI observations and fetch callers. The fetch adapter adds no filesystem store, response cache, timer, retry loop or publication authority.
 
-1. The GitHub Observation Broker (`githubObservationBrokerV1.mjs`) was created in PRs #2493/#3055
-2. But it was only integrated into **one** agent family: `rescueIslandAuthenticatedGithubReadV1.mjs`
-3. All other agents (17+ files identified) continued making raw API calls
+## Transport contract
 
-### Impact
-- ChatGPT-first goals hit rate limits → sessions blocked
-- Multiple parallel operations compounded the problem
-- No cross-session caching or rate-limit coordination
+`guardGitHubFetch({ repository, baseFetcher, workspaceRoot, env, nowMs })` uses trusted host dependencies. Workspace and clock options are not accepted from a source task or owner comment.
 
----
+- Before dispatch, an active canonical broker hold throws `GithubFetchGuardError` with `GITHUB_RATE_LIMIT_BACKOFF` and `requestDispatched: false`.
+- The original input and init object, including the caller's AbortSignal, are passed to the exact supplied fetcher. Existing caller deadlines remain responsible for request and body cancellation.
+- Normal responses retain their original identity, status, URL, headers and unread body. No response is cloned, parsed, replaced or cached, including repeated GETs with the same credentials.
+- HTTP 429 records canonical backoff. HTTP 403 does so only with explicit Retry-After or exhausted-quota header evidence; ordinary permission denial remains the original response without poisoning repository quota.
+- Retry-After seconds/date and exhausted primary-reset headers are evaluated at response time and bounded by the broker. A response cannot shorten a concurrently recorded longer hold.
+- Failed or throwing hold persistence yields `GITHUB_RATE_LIMIT_HOLD_PERSISTENCE_FAILED` after the observed quota response. Lock contention and an existing shorter hold do not prove that the new deadline was retained. No process-local replacement authority is created.
+- Upstream transport and cancellation exceptions retain their identity. Guard-generated holds and persistence failures are recognized explicitly by consumers; a known pre-dispatch write hold is never called an unknown write outcome.
 
-## Solution: githubApiFetchGuardV1.mjs
+The existing broker's explicit advisory discovery cache remains available to its callers with its original freshness/source metadata. This guard never promotes such cached observations into owner, PR, approval, or source-reservation evidence.
 
-A lightweight wrapper that adds **rate-limit protection** and **response caching** to existing `fetch()` calls without requiring full broker integration.
+## Integration and proof
 
-### Key Features
+The authenticated GraphQL discovery, bounded GitHub source executor, and production mailbox owner reader use this adapter. Owner consent and mutable GitHub state still receive independent GET/re-GET observations, and its streaming/UTF-8/size/deadline checks remain intact. Test transports cannot mint production-authenticated owner observations.
 
-1. **Shared Rate-Limit State**
-   - Persists rate-limit holds in `.stephanos-github-guard/` workspace directory
-   - Cross-session coordination: if one session hits 429, all sessions respect the cooldown
-   - Adjustable retry-after (default 2min, max 65min)
+Relevant complete deterministic suites:
 
-2. **Response Caching**
-   - GET requests cached with 75s TTL, 15min stale window
-   - Per-endpoint fingerprinting (URL + query params)
-   - Cache shared across all sessions/processes using same workspace
-
-3. **Fail-Closed Design**
-   - Returns error on rate-limit hold instead of making request
-   - Validates repository parameter to prevent abuse
-   - Timeout protection (15s per request)
-
-### API
-
-```javascript
-import { createGithubFetchGuard } from './githubApiFetchGuardV1.mjs';
-
-// Wrap your fetch calls
-const guardedFetch = createGithubFetchGuard({
-  repository: 'Cheekyfellastef/stephan-os',
-  originalFetch: fetch,  // or injectable test fetch
-  workspaceRoot: '/path/to/workspace',
-});
-
-// Use instead of raw fetch
-const response = await guardedFetch(
-  'https://api.github.com/graphql',
-  { method: 'POST', body: ... }
-);
+```powershell
+node --test shared/agents/githubApiFetchGuardV1.test.mjs shared/agents/githubObservationBrokerV1.test.mjs shared/agents/chatgptGithubAuthenticatedDiscoveryV1.test.mjs shared/agents/chatgptGithubGoalExecutorV1.test.mjs shared/agents/canonicalMailboxRotationOwnerControlGitHubV2.test.mjs shared/agents/canonicalMailboxRotationPublicDrainInputsV2.test.mjs shared/agents/stephanosCoreDaemonV1.test.mjs shared/agents/stephanosCoreDependencySelfHealV1.test.mjs
 ```
 
----
+Regressions cover actual module linking and injected fetch selection; first-write cooldowns; shared CLI/fetch holds; seconds/date/reset headers and bounds; expiry and concurrent longer holds; shorter-hold lock contention and filesystem failure; independent credential/freshness reads; exact Request/init/Response/AbortSignal preservation; streamed owner byte limits and consent drift; cancellation; and suppression of GraphQL/source writes before dispatch. Fixtures use isolated temporary workspaces and real broker persistence. They demonstrate source logic, not live authentication, independent review, bridge commissioning or protected merge authority.
 
-## Integration Status
-
-### ✅ Completed
-
-| Agent File | Integration | Lines Changed | Status |
-|------------|-------------|---------------|--------|
-| `chatgptGithubAuthenticatedDiscoveryV1.mjs` | `guardedFetch` wrapper | +8 imports, +10 logic | **PROTECTED** |
-| `chatgptGithubGoalExecutorV1.mjs` | `guardedFetch` in request() | +6 imports, +4 logic | **PROTECTED** |
-| `canonicalMailboxRotationOwnerControlGitHubV2.mjs` | `guardedFetch` wrapper | +3 imports, +10 logic | **PROTECTED** |
-
-### 🚧 Pending (Other 20+ agents identified)
-
-High-frequency callers needing similar protection:
-- `canonicalMailboxRotationOwnerControl*V*.mjs` (mailbox rotation, likely high-freq)
-- `protectedReadyReviewLifecycleV1.mjs` (review dispatches)
-- `protectedWorkflowDispatchMailboxV1.mjs` (workflow triggers)
-- `controlTowerBuildRequestV1.mjs` (build orchestration)
-- 15+ additional files (see audit below)
-
----
-
-## Audit Results
-
-### Agents Already Using Full Broker (`githubObservationBrokerV1.mjs`)
-```
-✅ rescueIslandAuthenticatedGithubReadV1.mjs - Uses readBrokeredGithubJson()
-✅ githubObservationBrokerV1.mjs - The broker itself
-```
-
-### Agents Making Direct API Calls (UNPROTECTED)
-```
-❌ battleBridgeRecoveryLifeboatGitHubClaimV1.mjs
-❌ canonicalMailboxRolloverConsumerV1.mjs
-❌ canonicalMailboxRotationOwnerControlGitHubV2.mjs
-❌ canonicalMailboxRotationOwnerControlV2.mjs
-✅ chatgptGithubAuthenticatedDiscoveryV1.mjs - NOW PROTECTED (2026-11-29)
-✅ chatgptGithubGoalExecutorV1.mjs - NOW PROTECTED (2026-11-29)
-❌ controlTowerBuildRequestV1.mjs
-❌ mailboxFreeGitHubEvidenceReaderV1.mjs
-❌ operatorPersonalRepositoryMergeV1.mjs
-❌ protectedMergeReadOnlyPriorFailureV1.mjs
-❌ protectedOpenClawMergeMailboxAdapter.mjs
-❌ protectedReadyReviewLifecycleV1.mjs
-❌ protectedWorkflowDispatchMailboxV1.mjs
-❌ r7FirstRootProvenanceReadbackV1.mjs
-❌ ... (20+ total)
-```
-
-### Priority Integration Order
-
-**P1 (Critical - Already causing rate limit issues)**
-- ✅ `chatgptGithubAuthenticatedDiscoveryV1.mjs` - DONE
-- ✅ `chatgptGithubGoalExecutorV1.mjs` - DONE
-
-**P2 (High-frequency mailbox/rotation agents)**
-- `canonicalMailboxRotationOwnerControlGitHubV2.mjs`
-- `canonicalMailboxRotationOwnerControlV2.mjs`
-- `canonicalMailboxRolloverConsumerV1.mjs`
-
-**P3 (Protected merge/review lifecycle)**
-- `protectedReadyReviewLifecycleV1.mjs`
-- `protectedWorkflowDispatchMailboxV1.mjs`
-- `protectedMergeReadOnlyPriorFailureV1.mjs`
-
-**P4 (Other specialized agents)**
-- Battle Bridge recovery agents
-- Sovereign review agents
-- R7 evidence resolvers
-
----
-
-## Testing Plan
-
-### Unit Tests Needed
-```javascript
-// Test rate-limit state persistence
-test('recordGithubFetchRateLimitHold persists across processes', async () => { ... });
-
-test('readGithubFetchCache returns cached GET response within TTL', async () => { ... });
-
-// Test guardedFetch respects existing holds
-test('createGithubFetchGuard blocks when rate-limit active', async () => { ... });
-```
-
-### Integration Tests Needed
-1. **ChatGPT goal discovery** - Verify no more 429 errors during PR inventory scans
-2. **Parallel sessions** - Confirm multiple ChatGPT sessions share cache/rate-state
-3. **403/429 handling** - Simulate rate limit and verify graceful backoff
-
----
-
-## Files Created/Modified
-
-### New Files
-- `shared/agents/githubApiFetchGuardV1.mjs` - Rate-limit guard library (8.7KB)
-- `docs/programs/github-api-fetch-guard-implementation.md` - This document
-
-### Modified Files
-- `shared/agents/chatgptGithubAuthenticatedDiscoveryV1.mjs` (+18 lines)
-- `shared/agents/chatgptGithubGoalExecutorV1.mjs` (+10 lines)
-- `shared/agents/canonicalMailboxRotationOwnerControlGitHubV2.mjs` (+13 lines)
-
----
-
-## Next Steps
-
-1. **✅ DONE**: Core fetch guard created and integrated into ChatGPT agents
-2. **🔧 NEXT**: Deploy changes to production (PR creation, merge after review)
-3. **📊 MONITOR**: Watch for rate limit errors over 48-72 hours post-deployment
-4. **🔄 EXPAND**: Integrate remaining high-frequency agents (P2-P4 priority list above)
-5. **📝 TEST**: Add unit tests to `githubApiFetchGuardV1.test.mjs`
-6. **✅ VERIFY**: Mark Goal #1506 complete after full ecosystem coverage
-
----
-
-## Architecture Notes
-
-### Why NOT Just Use Full Broker Everywhere?
-
-The `githubObservationBrokerV1.mjs` broker uses `gh` CLI commands with caching, which is great for:
-- Read operations that can be expressed as CLI commands
-- Simple GET requests (`pr list`, `issue get`, etc.)
-
-But the **fetch guard** is needed because:
-- GraphQL mutations (like ChatGPT's PR inventory scan) can't use CLI
-- Some agents need raw REST API access with POST/PUT methods
-- Existing code patterns already use `fetch()` - minimal disruption to wrap vs rewrite
-
-### Shared State Design
-
-Both guards use the same workspace pattern:
-```
-workspaceRoot/.stephanos-github-guard/
-├── cheekyfellastef/stephan-os.rate-limit.json    # Rate limit state
-└── cache/
-    └── cheekyfellastef/stephan-os/
-        ├── {fingerprint}.json                     # Cached responses
-```
-
-This enables cross-process coordination without requiring a shared runtime.
-
----
-
-## Success Criteria
-
-Goal #1506 is **complete** when:
-- ✅ All ChatGPT agent calls protected (DONE - 2026-11-29)
-- ⬜ No more rate-limit errors in ChatGPT sessions after deployment
-- ⬜ Top 80% of API call volume covered by protection (estimated ~12 files)
-- ⬜ Unit tests added and passing
-- ⬜ Documentation updated with new guard pattern
-
----
-
-**Last Updated**: 2026-11-29 17:53 GMT
-**Next Review**: After deployment + 48 hours monitoring
+The preservation merge retains current-main Core fixtures, including the exact-head UI probe assertion. Unrelated historical unconditional probe stubs are not part of this change. Fresh exact-head independent review and protected execution evidence remain required for publication and merge.

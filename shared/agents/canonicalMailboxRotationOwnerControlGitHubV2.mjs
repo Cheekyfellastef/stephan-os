@@ -1,3 +1,4 @@
+import { guardGitHubFetch, GithubFetchGuardError } from './githubApiFetchGuardV1.mjs';
 import { createHash } from 'node:crypto';
 import { types } from 'node:util';
 import { bindMailboxRotationOwnerControlCandidateV2 } from './canonicalMailboxRotationOwnerControlV2.mjs';
@@ -6,7 +7,6 @@ import { RETIRED_CANONICAL_MAILBOX_ISSUES } from './canonicalMailboxAuthorityV1.
 import { LEGACY_PUBLICATION_CONTRACTS, mailboxActionsExecutionQuiescent,
   mailboxActionEvidenceSummary } from './canonicalMailboxRotationActionEvidenceV1.mjs';
 import { inventoryMailboxRotationExecution, localMailboxPublicationRevocations } from '../../scripts/canonical-mailbox-action-evidence-v2.mjs';
-import { guardGitHubFetch, readGithubFetchRateLimitHold } from './githubApiFetchGuardV1.mjs';
 
 // Original Goal #2315: a bounded read/re-read adapter, not a second command
 // carrier or native executor. GitHub consent and native custody remain distinct.
@@ -367,6 +367,7 @@ async function collectPublicActions(get, mainHead, activationHead, deadline) {
   requireValue(false, 'OWNER_CONTROL_PUBLIC_TRANSCRIPT_BOUND');
 }
 function failure(error) {
+  if (error instanceof GithubFetchGuardError) return held('OWNER_CONTROL_' + error.code);
   const message = error?.message;
   return held(internalErrors.has(error) && typeof message === 'string' && /^OWNER_CONTROL_[A-Z0-9_]{1,100}$/.test(message)
     ? message : 'OWNER_CONTROL_GITHUB_READ_FAILED');
@@ -384,18 +385,7 @@ function makeReader(fetchImpl, production) {
       const { commentId, token, observation } = options(input);
       const start = Date.now(), deadline = start + MAX_READ_MS;
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(MAX_READ_MS)]);
-      const get = async path => {
-        // #1506: Check for rate-limit holds
-        try {
-          return await boundedGet(fetchImpl, path, token, signal, deadline);
-        } catch (error) {
-          if (error?.message === 'GITHUB_RATE_LIMIT_ACTIVE') {
-            const hold = readGithubFetchRateLimitHold(REPO);
-            return held({ blocker: 'GITHUB_RATE_LIMIT_ACTIVE', rateLimitDetails: hold });
-          }
-          throw error;
-        }
-      };
+      const get = path => boundedGet(fetchImpl, path, token, signal, deadline);
       const path = '/issues/comments/' + commentId;
       const comment = await get(path);
       requireValue(comment.id === commentId && comment.url === BASE + path, 'OWNER_CONTROL_COMMENT_ID_MISMATCH');
@@ -473,16 +463,7 @@ function makeReader(fetchImpl, production) {
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(PUBLIC_READ_MS)]);
       const get = async path => {
         requireValue(Date.now() <= deadline && !signal.aborted, 'OWNER_CONTROL_PUBLIC_READ_DEADLINE');
-        // #1506: Check for rate-limit holds
-        try {
-          return await boundedGet(fetchImpl, path, clean.token, signal, deadline, budget);
-        } catch (error) {
-          if (error?.message === 'GITHUB_RATE_LIMIT_ACTIVE') {
-            const hold = readGithubFetchRateLimitHold(REPO);
-            return held({ blocker: 'GITHUB_RATE_LIMIT_ACTIVE', rateLimitDetails: hold });
-          }
-          throw error;
-        }
+        return boundedGet(fetchImpl, path, clean.token, signal, deadline, budget);
       };
       const consent = current.consent;
       predecessorMetadata(await get('/issues/3149'), consent);
@@ -541,9 +522,7 @@ function makeReader(fetchImpl, production) {
   }
   return Object.freeze({ read, recheck, recognized, readPublicDrainInputs });
 }
-// #1506: Use rate-limit coordinated guardedFetch wrapper
-const guardedLiveFetch = guardGitHubFetch({ repository: REPO, baseFetcher: liveFetch });
-const live = makeReader(guardedLiveFetch, true);
+const live = makeReader(guardGitHubFetch({ repository: REPO, baseFetcher: liveFetch }), true);
 export const readMailboxRotationOwnerControlGitHubV2 = live.read;
 export const recheckMailboxRotationOwnerControlGitHubV2 = live.recheck;
 export const isAuthenticatedMailboxRotationOwnerControlGitHubV2 = live.recognized;
