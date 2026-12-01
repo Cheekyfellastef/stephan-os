@@ -934,9 +934,9 @@ test('ignition status evaluator aligns exact dream-memory runtime prefixes witho
     ...blocked.map((path) => `!! ${path}`),
   ].join('\n'));
 
-  assert.deepEqual(evaluation.transientRootDataEntries.map((entry) => entry.paths[0]), allowed);
+  assert.deepEqual(evaluation.runtimeStateEntries.map((entry) => entry.paths[0]), allowed);
   assert.deepEqual(evaluation.meaningfulEntries.map((entry) => entry.paths[0]), blocked);
-  for (const path of allowed) assert.equal(classifyIgnitionDirtPath(path), 'RUNTIME_CHECKPOINT_CLEAN');
+  for (const path of allowed) assert.equal(classifyIgnitionDirtPath(path), 'RUNTIME_STATE_PRESERVE');
   for (const path of blocked) assert.equal(classifyIgnitionDirtPath(path), 'HARD_BLOCK');
 });
 
@@ -988,7 +988,7 @@ test('ignition status evaluator classifies secrets and unknown binary as forbidd
 test('ignition dirt classifier maps required categories', () => {
   assert.equal(classifyIgnitionDirtPath('apps/stephanos/dist/index.html'), 'AUTO_CLEAN_GENERATED');
   assert.equal(classifyIgnitionDirtPath('apps/stephanos/dist/assets/chunk-a.js'), 'AUTO_CLEAN_GENERATED');
-  assert.equal(classifyIgnitionDirtPath('stephanos-server/data/memory/durable-memory.json'), 'RUNTIME_CHECKPOINT_CLEAN');
+  assert.equal(classifyIgnitionDirtPath('stephanos-server/data/memory/durable-memory.json'), 'RUNTIME_STATE_PRESERVE');
   assert.equal(classifyIgnitionDirtPath('data/activity/latest.json'), 'RUNTIME_CHECKPOINT_CLEAN');
   assert.equal(classifyIgnitionDirtPath('data/knowledge-graph/nodes.json'), 'RUNTIME_CHECKPOINT_CLEAN');
   assert.equal(classifyIgnitionDirtPath('tmp/'), 'RUNTIME_CHECKPOINT_CLEAN');

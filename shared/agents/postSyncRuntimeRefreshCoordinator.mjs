@@ -186,6 +186,8 @@ const GOVERNOR_RUNTIME_PATH = 'scripts/windows/run-vr-resource-governor.ps1';
 const SOVEREIGN_COMMANDER_RUNTIME_EXACT = new Set([
   GOVERNOR_RUNTIME_PATH,
   ...SOVEREIGN_RELAY_RUNTIME_EXACT,
+  // Recovery Guardian and GitHub observation tools are scheduled task observers.
+  'scripts/recovery-mesh-guardian-github-observation.mjs',
   'scripts/windows/status-stephanos-core-daemon.ps1',
   'scripts/stephanos-core-daemon.mjs',
   'shared/agents/stephanosCoreDaemonV1.mjs',
@@ -246,6 +248,8 @@ const NATURAL_EXACT = new Set([
   'scripts/windows/new-vr-telemetry-session.ps1',
   'scripts/windows/read-starfield-vr-performance-diagnosis.ps1',
   'scripts/windows/run-starfield-aer-stabilizer-observe.ps1',
+  // Starfield VR AER native build readiness is a read-only qualification script.
+  'scripts/starfield-vr-aer-native-build-readiness.mjs',
   'scripts/windows/starfield-vr-flight-recorder.ps1',
   'scripts/windows/starfield-vr-performance-mode.ps1',
   'scripts/windows/starfield-vr-runtime-metrics-producer.ps1',
@@ -317,6 +321,9 @@ const NATURAL_EXACT = new Set([
   'scripts/battle-bridge-github-sync-and-refresh.mjs',
   'scripts/stephanos-codex-dispatch-mcp.mjs',
   'scripts/battle-bridge-post-sync-refresh.mjs',
+  // Stephanos native capacity and GitHub operator briefing are operational utilities.
+  'scripts/stephanos-native-capacity-publisher.mjs',
+  'scripts/stephanos-github-operator-briefing.mjs',
   'scripts/battle-bridge-shared-workspace-publisher.mjs',
   'scripts/battle-bridge-outbound-health-beacon-core.mjs',
   'scripts/battle-bridge-outbound-health-beacon.mjs',
@@ -381,6 +388,13 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 const NO_RUNTIME_EXACT = new Set([
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.offlineBuild,
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.offlinePackage,
+  // Manual artwork inputs have no production importer. Source adoption must
+  // neither run the Pillow generator nor open its standalone canvas preview.
+  'media/generate_preview.py',
+  'media/preview-oneill-cylinder.html',
+  // Independent merge security review and authority closure are CI-only scripts.
+  'scripts/independent-merge-security-review-v2.mjs',
+  'scripts/fixtures/sovereign-specialist-authority-closure-v1.mjs',
   'scripts/windows/Test-StarfieldMonitorSplash.ps1',
   'scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py',
   'scripts/windows/starfield-native-monitor/test_run_native_eye_output_monitor.py',
@@ -539,10 +553,19 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/windows/prepare-spatial-workspace.ps1',
   'scripts/windows/spatial-window-install-lock.ps1',
   'scripts/windows/start-spatial-window-host.ps1',
+  // This explicit wrapper only enters the same guarded Spatial starter above.
+  // Adopting either source never starts or certifies the resident Spatial host.
+  'start-spatial-helper.bat',
   'src/windows/Stephanos.SpatialWindow/SpatialWindow.cpp',
 ]);
 
 const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
+  // The root HTML imports this stylesheet and command-deck.js statically
+  // imports enhancedTiles.mjs. Keep the complete browser dependency increment
+  // with the existing UI owner; no wildcard admits neighboring launcher code.
+  'index.html',
+  'modules/command-deck/enhancedTiles.css',
+  'modules/command-deck/enhancedTiles.mjs',
   'main.js',
   'style.css',
   'modules/command-deck/command-deck.js',
@@ -631,6 +654,10 @@ function isUiPath(path) {
     // This exact stylesheet is imported by stephanos-ui/src/main.jsx.
     // Classify it as a UI reload, not no-runtime or a generic styles allowance.
     || path === 'shared/styles/stephanos-card-layout.css'
+  // Skill Forge modules are directly imported by stephanos-ui components:
+  // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs
+  // - They must trigger UI refresh to update browser-bundled projections.
+  || path.startsWith('shared/skill-forge/')
     || path.startsWith('stephanos-ui/')
     || path.startsWith('system/apps/')
     || (path.startsWith('apps/') && !path.startsWith('apps/stephanos/dist/'))
@@ -654,6 +681,8 @@ function isVrAtlasProofPath(path) {
 
 function isBackendPath(path) {
   if (NATURAL_EXACT.has(path)) return false;
+  // Skill Forge modules are browser-consumed via stephanos-ui imports.
+  // Removing from backend-only to require UI refresh target for served-UI proof.
   return path.startsWith('stephanos-server/')
     || path.startsWith('shared/ai/')
     || path.startsWith('shared/runtime/')

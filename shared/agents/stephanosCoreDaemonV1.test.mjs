@@ -48,7 +48,6 @@ test('UI/backend loss degrades observed stack without killing the core', () => {
     sourceHead: HEAD,
     sovereignCommanderHealthy: true,
     backendHealthy: false,
-    ui4173BuildIdentityHealthy: true,
     missionWorkerHeartbeatAgeMs: 10_000,
     gamingActive: true,
   });
@@ -67,7 +66,6 @@ test('absent or malformed worker heartbeat evidence stays unknown and degrades t
   for (const age of [null, undefined, '', '0', false, true, [], {}, NaN, Infinity, -1]) {
     const state = projectStephanosCoreDaemonState({
       sourceHead: HEAD, sovereignCommanderHealthy: true, backendHealthy: true,
-      ui4173BuildIdentityHealthy: true,
       missionWorkerHeartbeatAgeMs: age, gamingActive: false,
     });
     assert.equal(state.missionWorkerHeartbeatAgeMs, null);
