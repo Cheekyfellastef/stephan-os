@@ -220,7 +220,6 @@ globalThis.addEventListener?.('stephanos:music-catalog-enriched', (event) => {
     || persisted.spotifyUrl !== detail.spotifyUrl) return;
   mergePersistedCatalogState(state, detail);
 });
-initStephanosSurfacePanels({ surfaceId: 'music-tile' }); renderAll(); wireEvents(); attachJourneyTemplateListeners(); updateAiStatus(); renderPresencePanel(); wireIntelligenceExperience(); refreshIntegrationSetupStatus({ announce: false }); refreshVerifiedSpotifyLinks(); void hydrateDurableConversationTeachings(); setInterval(() => { if (!document.hidden) refreshVerifiedSpotifyLinks(); }, SPOTIFY_LINK_FEED_POLL_MS);
 
 function updateAiStatus(extra = {}) {
   if (!ui.aiStatusText) return;
@@ -1475,7 +1474,7 @@ async function resetAll() {
     endMusicMemoryMutation();
   }
 }
-function renderAll() { renderTasteDNA(); renderCandidates(); renderListeningDeck(); renderDiscoveryResults(); renderAiSuggestions(); renderPendingTasteDnaChanges(); renderAppliedTasteDnaChanges(); renderImmersionSession(); renderJourneyQueue(); renderActiveJourneySummary(); renderMusicIntelligenceCentre(); renderNativeCatalogResults(); renderMusicConversation(); }
+function renderAll() { renderTasteDNA(); renderCandidates(); renderListeningDeck(); renderDiscoveryResults(); renderAiSuggestions(); renderPendingTasteDnaChanges(); renderAppliedTasteDnaChanges(); renderImmersionSession(); renderJourneyQueue(); renderActiveJourneySummary(); renderJourneyTemplates(); renderMusicIntelligenceCentre(); renderNativeCatalogResults(); renderMusicConversation(); }
 function renderTasteDNA() { const anchors = Object.entries(state.tasteDNA).filter(([,meta]) => meta?.polarity !== 'negative' && Number(meta?.weight || 0) > 0).map(([name]) => name).filter(Boolean); ui.positiveAnchors.innerHTML = `<h3>✨ Positive anchors</h3>${anchors.length ? anchors.slice(0, 10).map((name) => `<div class="meta">${name}</div>`).join('') : '<div class="music-empty-state">🎯 No positive anchors yet. Rate tracks or add custom traits to shape your sound.</div>'}`; ui.rejectPatterns.innerHTML = '<h3>🚫 Reject patterns</h3>'; const counts = RATING_VALUES.reduce((acc, val) => ({ ...acc, [val]: 0 }), {}); for (const value of Object.values(state.ratings)) counts[value] = (counts[value] || 0) + 1; ui.ratingCounts.innerHTML = `<h3>Rating counts</h3><div class="card">${Object.entries(counts).map(([k,v]) => `<div>${k}: ${v}</div>`).join('')}</div>`; const weights = buildTasteWeightsForState(); const topPositive = topSignals(weights.positiveWeights); const topReject = topSignals(weights.rejectWeights); const recent = Object.entries(state.tasteDNA).sort((a,b)=>String(b[1].updatedAt||'').localeCompare(String(a[1].updatedAt||''))).slice(0,5).map(([k])=>k); ui.learningSignals.innerHTML = `<h3>🧬 Learning Signals</h3><div class="card dna-grid"><div><strong>Strongest positive</strong>${topPositive.map(([k,v])=>`<div class="dna-row dna-row--positive"><span>${k}</span><strong>+${v.toFixed(2)}</strong></div>`).join('') || '<div class="meta">None</div>'}</div><div><strong>Strongest negative</strong>${topReject.map(([k,v])=>`<div class="dna-row dna-row--negative"><span>${k}</span><strong>-${v.toFixed(2)}</strong></div>`).join('') || '<div class="meta">None</div>'}</div><div><strong>Recently changed</strong>${recent.map((x)=>`<div class="meta">${x}</div>`).join('') || '<div class="meta">None</div>'}</div><div class="meta"><strong>Ratings contributed</strong> ${Object.keys(state.ratings).length}</div><div class="meta"><strong>Last feedback interpreted</strong> ${state.lastFeedbackInterpreted?.raw || 'none yet'}</div></div>`; ui.traitRows.innerHTML = Object.entries(state.tasteDNA).map(([name, meta]) => `<div class="card trait-row"><strong>${name}</strong><div class="meta">${meta.polarity} · ${meta.category} · tracks ${Number(meta.contributions || 0)} · teachings ${Number(meta.teachingContributions || 0)}</div><div class="actions"><button data-action="weight-dec" data-trait="${name}">-</button><span data-weight="${name}">${Number(meta.weight).toFixed(2)}</span><button data-action="weight-inc" data-trait="${name}">+</button><input type="range" min="-5" max="10" step="0.2" value="${Number(meta.weight)}" data-action="weight-slider" data-trait="${name}" /></div></div>`).join(''); ui.traitRows.querySelectorAll('[data-action="weight-inc"]').forEach((btn)=>btn.addEventListener('click',()=>adjustTraitWeight(btn.dataset.trait,0.5))); ui.traitRows.querySelectorAll('[data-action="weight-dec"]').forEach((btn)=>btn.addEventListener('click',()=>adjustTraitWeight(btn.dataset.trait,-0.5))); ui.traitRows.querySelectorAll('[data-action="weight-slider"]').forEach((input)=>input.addEventListener('input',()=>setTraitWeight(input.dataset.trait, Number(input.value)))); }
 function adjustTraitWeight(name, delta) { if (!state.tasteDNA[name]) return; state.tasteDNA[name].weight = Number((state.tasteDNA[name].weight + delta).toFixed(2)); state.tasteDNA[name].updatedAt = new Date().toISOString(); state.candidates = rankCandidatesByTaste(state.candidates, buildTasteWeightsForState()); saveState(); renderAll(); }
 function setTraitWeight(name, value) { if (!state.tasteDNA[name]) return; state.tasteDNA[name].weight = Number(value.toFixed(2)); state.tasteDNA[name].updatedAt = new Date().toISOString(); state.candidates = rankCandidatesByTaste(state.candidates, buildTasteWeightsForState()); saveState(); renderAll(); }
@@ -1808,3 +1807,103 @@ function renderDiscoveryResults(){ if (!ui.discoveryResults) return; const p = s
   ui.discoveryResults.querySelector('[data-action="jump-discovery-pipeline"]')?.addEventListener('click', jumpToDiscoveryPipeline);
 }
 function renderActiveJourneySummary(){ if (!ui.activeJourneySummary) return; ui.activeJourneySummary.textContent = state.candidates?.length ? `${state.candidates.length} journey candidates · ${state.listeningDeck?.length || 0} in listening deck.` : 'No active journey yet.'; }
+
+// Journey Templates Data and Functions
+const JOURNEY_TEMPLATES = [
+  {
+    id: 'afterlife',
+    name: 'Afterlife',
+    description: 'Tale Of Us spiritual journey with Courtyard architecture, ghost in the track, and dark atmosphere.',
+    traits: ['Courtyard architecture', 'ghost in the track', 'dark atmosphere', 'wide club sound', 'emotional lift'],
+    artists: ['Tale Of Us', 'Mau P', 'Andra & The Moods', 'Afterlife Collective'],
+    color: 'from-violet-700 to-purple-900'
+  },
+  {
+    id: 'anyma',
+    name: 'Anyma',
+    description: 'Future Sound of Egypt meets modern melodic techno with Universal Nation spine and complex riffs.',
+    traits: ['Universal Nation spine', 'complex riff', 'off-kilter rhythm', 'serious trance DNA', 'club engine'],
+    artists: ['Anyma', 'Artbat', 'Monolink', "L'Amour toujours"],
+    color: 'from-cyan-600 to-blue-800'
+  },
+  {
+    id: 'universal-nation',
+    name: 'Universal Nation',
+    description: 'Greece 2000 festival energy with slow-build payoff, haunting vocals, and emotional lift.',
+    traits: ['haunting female vocal', 'slow-build payoff', 'emotional lift', 'reverb vocal', 'echo vocal'],
+    artists: ['Mind Against', 'Afterlife', 'Paul Kalkbrenner', 'Lane 8'],
+    color: 'from-pink-600 to-rose-800'
+  },
+  {
+    id: 'dark-club',
+    name: 'Dark Club Engine',
+    description: 'Industrial pressure with dark club drive, wide sound staging, and complex motion.',
+    traits: ['dark club pressure', 'wide sound', 'complex riff', 'off-kilter rhythm', 'no cheese'],
+    artists: ['Boris Dlugosch', 'Mace Plex', 'Paula Temple', 'Kobosil'],
+    color: 'from-slate-700 to-gray-900'
+  },
+  {
+    id: 'ghost-in-track',
+    name: 'Ghost in the Track',
+    description: 'Haunting atmosphere with Lana-coded vocals, Courtyard architecture, and mysterious depth.',
+    traits: ['Lana-coded', 'Sevdaliza-coded', 'ghost in the track', 'Courtyard architecture', 'haunting female vocal'],
+    artists: ['Sevdaliza', 'Lana Del Rey ambient remixes', 'Rampa', 'Nora En Pure'],
+    color: 'from-indigo-600 to-violet-900'
+  },
+  {
+    id: 'meditation',
+    name: 'Deep Meditation',
+    description: 'Slow-burn spiritual journey with reverb tails, processed vocals, and meditative flow.',
+    traits: ['processed vocal', 'echo/reverb', 'slow-build', 'dark atmosphere', 'no Goa/psy'],
+    artists: ['Richie Hawtin', 'Jealous System', 'Chris Liebing', 'Basic Channel'],
+    color: 'from-emerald-600 to-teal-800'
+  }
+];
+
+function renderJourneyTemplates() {
+  const journeyTemplatesContainer = document.getElementById('journey-templates-container');
+  if (!journeyTemplatesContainer) return;
+
+  const templatesHtml = JOURNEY_TEMPLATES.map(template => `
+    <button
+      class="template-btn"
+      data-template-id="${template.id}"
+      data-template-name="${template.name}"
+      style="--gradient: var(${template.color})">
+      <div class="template-card__header">
+        <h3>${template.name}</h3>
+      </div>
+      <p class="template-card__description">${template.description}</p>
+      <div class="template-card__traits">
+        ${template.traits.slice(0, 4).map(trait => `<span class="trait-chip">${trait}</span>`).join('')}
+      </div>
+      <div class="template-card__artists">
+        <small>Artists: ${template.artists.slice(0, 3).join(', ')}${template.artists.length > 3 ? '...' : ''}</small>
+      </div>
+    </button>
+  `).join('');
+
+  journeyTemplatesContainer.innerHTML = templatesHtml;
+}
+
+function attachJourneyTemplateListeners() {
+  const container = document.getElementById('journey-templates-container');
+  container?.addEventListener('click', event => {
+    const button = event.target.closest('[data-template-id]');
+    if (!button) return;
+    const template = JOURNEY_TEMPLATES.find(item => item.id === button.dataset.templateId);
+    if (!template) return;
+
+    ui.artistInput.value = template.artists[0];
+    const existing = new Set(Object.keys(state.tasteDNA).map(name => name.toLowerCase()));
+    for (const trait of template.traits) {
+      if (existing.has(trait.toLowerCase())) continue;
+      ensureTrait(trait);
+      existing.add(trait.toLowerCase());
+    }
+    saveState();
+    void buildJourney();
+  });
+}
+
+initStephanosSurfacePanels({ surfaceId: 'music-tile' }); renderAll(); wireEvents(); attachJourneyTemplateListeners(); updateAiStatus(); renderPresencePanel(); wireIntelligenceExperience(); refreshIntegrationSetupStatus({ announce: false }); refreshVerifiedSpotifyLinks(); void hydrateDurableConversationTeachings(); setInterval(() => { if (!document.hidden) refreshVerifiedSpotifyLinks(); }, SPOTIFY_LINK_FEED_POLL_MS);
