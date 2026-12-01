@@ -388,6 +388,10 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 const NO_RUNTIME_EXACT = new Set([
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.offlineBuild,
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.offlinePackage,
+  // Manual artwork inputs have no production importer. Source adoption must
+  // neither run the Pillow generator nor open its standalone canvas preview.
+  'media/generate_preview.py',
+  'media/preview-oneill-cylinder.html',
   // Independent merge security review and authority closure are CI-only scripts.
   'scripts/independent-merge-security-review-v2.mjs',
   'scripts/fixtures/sovereign-specialist-authority-closure-v1.mjs',
@@ -549,10 +553,19 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/windows/prepare-spatial-workspace.ps1',
   'scripts/windows/spatial-window-install-lock.ps1',
   'scripts/windows/start-spatial-window-host.ps1',
+  // This explicit wrapper only enters the same guarded Spatial starter above.
+  // Adopting either source never starts or certifies the resident Spatial host.
+  'start-spatial-helper.bat',
   'src/windows/Stephanos.SpatialWindow/SpatialWindow.cpp',
 ]);
 
 const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
+  // The root HTML imports this stylesheet and command-deck.js statically
+  // imports enhancedTiles.mjs. Keep the complete browser dependency increment
+  // with the existing UI owner; no wildcard admits neighboring launcher code.
+  'index.html',
+  'modules/command-deck/enhancedTiles.css',
+  'modules/command-deck/enhancedTiles.mjs',
   'main.js',
   'style.css',
   'modules/command-deck/command-deck.js',
