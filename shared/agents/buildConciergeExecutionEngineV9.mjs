@@ -1,4 +1,12 @@
 import { validateConciergeCommand } from './battleBridgeBuildConciergeV2.mjs';
+import { routeProviderIndependentMissionCapacityV1 } from './providerIndependentMissionCapacityRouteV1.mjs';
+import { projectMissionOrchestratorSourceAdmissionV1 } from './missionOrchestrator.mjs';
+import {
+  MAXIMUM_BUILD_LANES,
+  MINIMUM_BUILD_LANES,
+  deriveElasticBuildWidth,
+  selectResourceDisjointCandidates,
+} from './elasticBuildCapacityV1.mjs';
 
 export const BUILD_CONCIERGE_EXECUTION_ENGINE_V9_SCHEMA = 'stephanos.build-concierge.execution-engine.v9';
 export const CONNECTOR_CAPABILITY_PROBE_V1_SCHEMA = 'stephanos.connector-capability-probe.v1';
@@ -43,6 +51,56 @@ function goalFromReceipt(receipt = {}) { return receipt.goal && typeof receipt.g
 function candidateId(receipt = {}, index = 0) { const goal = goalFromReceipt(receipt); return text(goal.id || receipt.receiptId || `live-goal-${index + 1}`); }
 function boolCapability(value) { return value === true ? 'OK' : (value === false ? 'BLOCKED' : 'UNKNOWN'); }
 function issueKey(issue) { return `#${issue}`; }
+function normalizedResourceIds(value) {
+  return unique(list(value).map((entry) => text(entry).toLowerCase()));
+}
+function activeLane(value, index) {
+  if (typeof value === 'string') return { laneId:text(value, `active-lane-${index + 1}`), resourceIds:[] };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { laneId:'', resourceIds:[] };
+  return { laneId:text(value.laneId || value.id), resourceIds:normalizedResourceIds(value.resourceIds) };
+}
+
+function ownedJob(value) {
+  return value !== undefined && value !== null
+    && !(typeof value === 'string' && ['', 'none'].includes(value.trim().toLowerCase()));
+}
+
+function buildExecutionCapacity(input) {
+  // Re-evaluate the existing route from its source evidence. A readiness enum,
+  // connector flag or previously projected dispatchAllowed is not capacity.
+  const mission = input.mission;
+  const sourceAdmission = projectMissionOrchestratorSourceAdmissionV1(mission);
+  const ownerHeld = Boolean(mission?.dispatch && mission.dispatch.status !== 'pending')
+    || [input.activeJob, input.nativeJob, input.activeNativeJob].some(ownedJob);
+  let route;
+  // Derive task class/cost from the existing mission, rather than accepting a
+  // cheaper caller-selected task to qualify the same mission's capacity.
+  try { route = routeProviderIndependentMissionCapacityV1({ ...input, task: undefined }); }
+  catch { route = null; }
+  const missionBound = Boolean(sourceAdmission.valid && typeof input.sourceHead === 'string'
+    && /^[a-f0-9]{40}$/.test(input.sourceHead));
+  const eligible = missionBound && !ownerHeld && route?.dispatchAllowed === true;
+  const blockers = unique([
+    ...sourceAdmission.blockers,
+    ...(!missionBound ? ['Existing pending source mission and exact source head are not proven.'] : []),
+    ...(ownerHeld ? ['An existing or unproven job owns the mission; preserve its current provider and custody.'] : []),
+    ...(!eligible ? list(route?.blockers) : []),
+  ]);
+  const stage = eligible ? 'QUALIFIED_CAPACITY_SELECTED'
+    : ownerHeld || route?.finalVerdict === 'MISSION_CONTROLLER_EXISTING_DISPATCH_PRESERVED'
+      ? 'PRESERVED_REPORTED_DISPATCH' : 'BLOCKED_OR_UNPROVEN';
+  return Object.freeze({ eligible, ownerHeld, missionId: text(mission?.missionId),
+    stage,
+    reportedMissionProvider: text(mission?.dispatch?.adapter, 'UNKNOWN'),
+    sourceHead: missionBound ? input.sourceHead : 'UNKNOWN',
+    selectedRoute: eligible ? text(route?.route, 'UNKNOWN') : 'none',
+    selectedProvider: eligible ? text(route?.adapter, 'UNKNOWN') : 'none',
+    selectedWorkerId: eligible ? text(route?.workerId, 'UNKNOWN') : 'none',
+    selectedCapacityReceiptId: eligible ? text(route?.selectedCapacityReceiptId, 'none') : 'none',
+    taskClass: text(route?.task?.taskClass, 'UNKNOWN'), routeVerdict: text(route?.finalVerdict, 'UNKNOWN'),
+    capacityDecision: text(route?.codex?.decision, 'CODEX_CAPACITY_UNKNOWN'),
+    blockers });
+}
 
 export function buildConnectorCapabilityProbeV1(input = {}) {
   const github = input.github || input.githubConnector || {};
@@ -81,7 +139,7 @@ function classifyProgramIssue(issue, context = {}) {
   const verificationReady = context.verificationHarnessReady === true || context.verification?.ready === true;
   const localWindowsProofReady = context.localWindowsProofReady === true || context.localWindowsProof?.ready === true;
   const openclawReady = context.openclawReady === true || context.openclaw?.builderReady === true;
-  const codexDispatchReady = probe.codex.dispatchIntegration === 'OK' && !/blocked/i.test(probe.codex.capacityState);
+  const codexDispatchReady = probe.codex.dispatchIntegration === 'OK';
   const githubWritesReady = ['branch', 'fileWrite', 'prCreate'].every((key) => probe.github[key] === 'OK');
 
   if (context.doneIssues && list(context.doneIssues).map(Number).includes(Number(issue))) return 'DONE';
@@ -96,11 +154,14 @@ function classifyProgramIssue(issue, context = {}) {
 }
 
 export function buildBuildEngineReadinessV1(input = {}) {
-  const probe = input.connectorCapabilityProbe || buildConnectorCapabilityProbeV1(input);
+  const probe = buildConnectorCapabilityProbeV1(input);
+  const executionCapacity = buildExecutionCapacity(input);
   const issueClassifications = PRIORITY_ORDER.map((issue) => {
-    const classification = classifyProgramIssue(issue, { ...input, connectorCapabilityProbe: probe });
-    const reason = classification === 'READY_TO_BUILD'
-      ? 'Scope is bounded and connector/source path appears available for a guarded implementation slice.'
+    const scopeClassification = classifyProgramIssue(issue, { ...input, connectorCapabilityProbe: probe });
+    const classification = scopeClassification === 'READY_TO_BUILD'
+      ? 'SCOPE_SELECTED_ONLY' : scopeClassification;
+    const reason = scopeClassification === 'READY_TO_BUILD'
+      ? 'Scope selection is modeled separately from current route eligibility and physical worker pickup.'
       : classification === 'NEEDS_CODEX'
         ? 'Source implementation is needed before this dependent lane can be proven.'
         : classification === 'NEEDS_OPENCLAW'
@@ -114,35 +175,55 @@ export function buildBuildEngineReadinessV1(input = {}) {
                 : classification === 'DONE'
                   ? 'Done marker supplied by receipts/context.'
                   : 'Scope is not yet precise enough for a safe build.';
-    return Object.freeze({ issue: issueKey(issue), title: ISSUE_TITLES[issue], classification, reason });
+    return Object.freeze({ issue: issueKey(issue), title: ISSUE_TITLES[issue], classification, scopeClassification, reason });
   });
-  const nextBuild = issueClassifications.find((item) => item.classification === 'READY_TO_BUILD') || null;
+  const nextBuild = issueClassifications.find((item) => item.scopeClassification === 'READY_TO_BUILD') || null;
   const blockers = unique([
-    ...list(probe.blockers),
-    ...issueClassifications.filter((item) => !['READY_TO_BUILD', 'DONE'].includes(item.classification)).map((item) => `${item.issue}: ${item.classification}`),
+    ...executionCapacity.blockers,
+    ...(!executionCapacity.eligible ? list(probe.blockers) : []),
   ]);
   return Object.freeze({
     schemaVersion: BUILD_ENGINE_READINESS_V1_SCHEMA,
     connectorCapabilityProbe: probe,
     issueClassifications,
     priorityOrder: PRIORITY_ORDER.map(issueKey),
-    buildingNow: nextBuild ? `${nextBuild.issue} ${nextBuild.title}` : 'none',
-    nextThreeActions: nextBuild ? [
-      `Build smallest safe source slice for ${nextBuild.issue}.`,
-      'Run deterministic local verification harness/build tests before success is reported.',
-      'Open draft PR and wait for exact-head operator approval before merge.',
+    selectedNextBuild: nextBuild ? `${nextBuild.issue} ${nextBuild.title}` : 'none',
+    selectedNextBuildAdvisory: true,
+    buildingNow: 'none',
+    physicalPickupProven: false,
+    executionCapacity,
+    retry: {
+      lastAttemptUtc: text(input.codexStatus?.lastAttemptUtc || input.mission?.dispatch?.lastAttemptUtc, 'unknown'),
+      nextRetryUtc: text(input.codexStatus?.naturalResetAtUtc || input.mission?.dispatch?.nextRetryUtc, 'unknown'),
+      automaticResumeEligible: executionCapacity.eligible,
+      resumeAdmissionRequired: true,
+      automaticResumeExecuted: false,
+      selectedFallbackProvider: executionCapacity.eligible && executionCapacity.selectedProvider !== 'codex'
+        ? executionCapacity.selectedProvider : 'none',
+      fallbackOwner: 'none',
+      handoffResponsibilityRetained: true,
+    },
+    nextThreeActions: executionCapacity.eligible ? [
+      'Continue the same pending mission through its existing qualified provider route.',
+      'Retain ownership until exact task/source/worker pickup is proven.',
+      'Run the existing proof and protected publication gates before reporting completion.',
     ] : [
-      'Prove GitHub branch/file/PR write capability or record blocked-by-policy.',
-      'Prepare manual Codex/OpenClaw packet for the highest-priority blocked lane.',
-      'Capture local Windows proof when Battle Bridge-specific checks are required.',
+      'Preserve the original mission and any existing dispatch owner.',
+      'Refresh canonical capacity and qualification receipts through the existing provider router.',
+      'Re-evaluate the same pending mission without treating reset time or selection as pickup.',
     ],
     operatorNeeded: blockers.some((blocker) => /approval|policy|local windows/i.test(blocker)),
     localWindowsProofNeeded: issueClassifications.some((item) => item.classification === 'NEEDS_LOCAL_WINDOWS_PROOF'),
     codexNeeded: issueClassifications.some((item) => item.classification === 'NEEDS_CODEX'),
     openclawNeeded: issueClassifications.some((item) => item.classification === 'NEEDS_OPENCLAW'),
     blockers,
-    exactNextPromptOrCommand: nextBuild ? 'node --test shared/agents/buildConciergeExecutionEngineV9.test.mjs' : 'Capture CONNECTOR_CAPABILITY_PROBE_V1 and Shared Agent Workspace readiness proof before building.',
-    finalVerdict: nextBuild ? 'BUILD_ENGINE_READINESS_READY_TO_BUILD' : 'BUILD_ENGINE_READINESS_BLOCKED_OR_WAITING',
+    exactNextPromptOrCommand: executionCapacity.eligible
+      ? 'Continue the original mission through the canonical provider router; selection does not prove pickup.'
+      : (blockers[0] || 'Refresh canonical capacity evidence and re-evaluate the same mission.'),
+    finalVerdict: executionCapacity.eligible ? 'BUILD_ENGINE_READINESS_READY_MODEL_ONLY' : 'BUILD_ENGINE_READINESS_BLOCKED_OR_WAITING',
+    commandExecutionAllowed: false,
+    mergeAllowed: false,
+    codexDispatchAllowed: false,
   });
 }
 
@@ -181,50 +262,106 @@ export function buildConciergeExecutionEngineV9(input = {}) {
   const receipts = list(input.receipts || input.goalReceipts);
   const adapterAvailable = input.dispatchAdapterAvailable === true || input.githubCodexMissionDispatchAvailable === true;
   const sourceApproved = input.sourceApproved === true || input.explicitSourceApproval === true;
-  const requestedActive = list(input.activeExecutionLane || input.activeProofLane).filter(Boolean);
+  const requestedActive = list(input.activeExecutionLanes || input.activeExecutionLane || input.activeProofLane).filter(Boolean).map(activeLane);
+  const minimumParallelLanes = input.minimumParallelLanes ?? MINIMUM_BUILD_LANES;
+  const maximumParallelLanes = input.maximumParallelLanes ?? MAXIMUM_BUILD_LANES;
+  const availableExecutorSlots = input.availableExecutorSlots ?? MAXIMUM_BUILD_LANES;
   const blockers = [];
-  if (requestedActive.length > 1) blockers.push('One active proof lane guardrail blocks multiple active execution lanes unless explicitly isolated.');
-  const buildEngineReadiness = buildBuildEngineReadinessV1(input.buildEngineReadiness || input);
+  if (requestedActive.some((lane) => !lane.laneId)) blockers.push('Active execution lane identity is invalid.');
+  if (requestedActive.length > 1 && requestedActive.some((lane) => lane.resourceIds.length === 0)) blockers.push('Multiple active execution lanes require explicit resource scopes.');
+  const activeResources = requestedActive.flatMap((lane) => lane.resourceIds);
+  if (new Set(activeResources).size !== activeResources.length) blockers.push('Multiple active execution lanes conflict on a declared resource scope.');
+  const buildEngineReadiness = buildBuildEngineReadinessV1(input);
+  const executionCapacity = buildEngineReadiness.executionCapacity;
   const enrichedCandidates = receipts.map((receipt, index) => {
     const goal = goalFromReceipt(receipt);
     const classified = classifyBuildConciergeGoal(receipt);
     const commands = COMMANDS[classified.classification] || [];
     const commandProof = commands.map(validateConciergeCommand);
     const unsafeCommandBlockers = commandProof.filter((proof) => !proof.allowed).map((proof) => proof.blocker);
-    const manualDispatchRequired = classified.classification !== 'unknown' && !adapterAvailable;
-    const dispatchReady = classified.classification !== 'unknown' && adapterAvailable && sourceApproved && !classified.blockers.length && !unsafeCommandBlockers.length && requestedActive.length <= 1;
+    const manualDispatchRequired = classified.classification !== 'unknown' && !adapterAvailable
+      && !executionCapacity.eligible && !executionCapacity.ownerHeld;
+    const dispatchReady = classified.classification !== 'unknown' && (adapterAvailable || executionCapacity.eligible)
+      && sourceApproved && !classified.blockers.length && !unsafeCommandBlockers.length;
     const candidate = {
       candidateId: candidateId(receipt, index),
+      missionId: text(goal.missionId || receipt.missionId),
       title: text(goal.title, 'Untitled Build Concierge goal'),
       classification: classified.classification,
       suggestedLane: LANES[classified.classification],
+      resourceIds: normalizedResourceIds(goal.resourceIds),
       requiredProofFamilies: PROOFS[classified.classification] || [],
       declaredAllowlistedProofCommands: commandProof.filter((proof) => proof.allowed).map((proof) => proof.command),
-      dispatchReadiness: dispatchReady ? 'READY_MODEL_ONLY_SOURCE_APPROVED' : (manualDispatchRequired ? 'MANUAL_DISPATCH_REQUIRED' : 'BLOCKED_OR_UNKNOWN'),
-      dispatchReady,
+      dispatchReadiness: dispatchReady ? 'ELIGIBLE_FOR_RESOURCE_ADMISSION' : (manualDispatchRequired ? 'MANUAL_DISPATCH_REQUIRED' : 'BLOCKED_OR_UNKNOWN'),
+      dispatchReady:false,
       blockerReasons: unique([...classified.blockers, ...unsafeCommandBlockers, ...(adapterAvailable && !sourceApproved && classified.classification !== 'unknown' ? ['Safe dispatch adapter present, but exact source approval for dispatch is absent; readiness is modeled only.'] : [])]),
-      nextOperatorAction: manualDispatchRequired ? 'Copy the Codex mission packet into an explicitly approved Codex dispatch surface.' : (dispatchReady ? 'Operator may dispatch through the approved adapter; this projection does not execute dispatch.' : 'Resolve blockers or leave the goal unknown/blocked.'),
+      nextOperatorAction: manualDispatchRequired ? 'Prepare the mission packet without claiming dispatch or pickup.'
+        : buildEngineReadiness.exactNextPromptOrCommand,
       commandExecutionAllowed: false,
       mergeAllowed: false,
       codexDispatchExecuted: false
     };
     return { ...candidate, codexMissionPacket: manualDispatchRequired ? buildCodexMissionPacket({ receipt, candidate }) : '' };
   });
+  const eligible = enrichedCandidates.filter((candidate) => candidate.dispatchReadiness === 'ELIGIBLE_FOR_RESOURCE_ADMISSION');
+  const capacity = deriveElasticBuildWidth({
+    minimumLanes:minimumParallelLanes,
+    maximumLanes:maximumParallelLanes,
+    activeLaneCount:requestedActive.length,
+    readyIndependentWorkCount:eligible.length,
+    availableExecutorSlots,
+  });
+  if (capacity.status === 'SAFE_HOLD_INVALID_CAPACITY') blockers.push('Parallel execution capacity evidence is invalid.');
+  if (capacity.status === 'DEGRADED_CAPACITY') blockers.push('Parallel execution capacity is below the healthy five-lane baseline; admissions are held.');
+  const selection = blockers.length || capacity.scaleAction === 'SAFE_HOLD'
+    ? { selected:[], held:eligible.map(({ candidateId }) => ({ candidateId, reasonCode:'CAPACITY_SAFE_HOLD' })), reasonCodes:['CAPACITY_SAFE_HOLD'] }
+    : eligible.length === 1 && requestedActive.length === 0 && eligible[0].resourceIds.length === 0
+      ? { selected:eligible, held:[], reasonCodes:['LEGACY_SINGLE_LANE'] }
+      : selectResourceDisjointCandidates(eligible, { limit:capacity.remainingAdmissionSlots, activeResourceIds:activeResources });
+  if (selection.reasonCodes.includes('DUPLICATE_CANDIDATE_ID')) blockers.push('Candidate identities must be unique before parallel admission.');
+  const selectedIds = new Set(selection.selected.map(({ candidateId }) => candidateId));
+  const heldById = new Map(selection.held.map((entry) => [entry.candidateId, entry]));
+  const boundMissionCandidates = enrichedCandidates.filter(candidate => candidate.missionId
+    && candidate.missionId === executionCapacity.missionId);
+  const admittedCandidates = enrichedCandidates.map((candidate) => {
+    const selected = selectedIds.has(candidate.candidateId);
+    const missionBound = candidate.missionId && candidate.missionId === executionCapacity.missionId
+      && boundMissionCandidates.length === 1;
+    const admitted = selected && executionCapacity.eligible && Boolean(missionBound);
+    const held = heldById.get(candidate.candidateId);
+    const capacityHold = executionCapacity.ownerHeld ? 'EXISTING_JOB_OWNED'
+      : !executionCapacity.eligible ? 'CAPACITY_UNPROVEN' : 'MISSION_BINDING_UNPROVEN';
+    return {
+      ...candidate,
+      modelSelected: selected,
+      dispatchReady:admitted,
+      dispatchReadiness:admitted ? 'READY_MODEL_ONLY_SOURCE_APPROVED' : candidate.dispatchReadiness === 'ELIGIBLE_FOR_RESOURCE_ADMISSION' ? (held?.reasonCode || capacityHold) : candidate.dispatchReadiness,
+      parallelAdmission:selected ? 'SELECTED_MODEL_ONLY' : (held?.reasonCode || 'NOT_ELIGIBLE'),
+      blockerReasons: unique([...candidate.blockerReasons, ...(selected && !admitted ? [capacityHold] : [])]),
+    };
+  });
   const dispatchPackets = enrichedCandidates.filter((c) => c.dispatchReadiness === 'MANUAL_DISPATCH_REQUIRED').map((c) => ({ candidateId: c.candidateId, status: 'MANUAL_DISPATCH_REQUIRED', packet: c.codexMissionPacket }));
-  const classifiedGoalCount = enrichedCandidates.filter((c) => c.classification !== 'unknown').length;
-  const allBlockers = unique([...blockers, ...enrichedCandidates.flatMap((c) => c.blockerReasons)]);
+  const classifiedGoalCount = admittedCandidates.filter((c) => c.classification !== 'unknown').length;
+  const allBlockers = unique([...blockers, ...buildEngineReadiness.blockers, ...admittedCandidates.flatMap((c) => c.blockerReasons)]);
   return {
     schemaVersion: BUILD_CONCIERGE_EXECUTION_ENGINE_V9_SCHEMA,
     status: allBlockers.length ? 'blocked_or_manual' : (enrichedCandidates.length ? 'ready_model_only' : 'idle'),
     watchedGoalCount: receipts.length,
     classifiedGoalCount,
-    enrichedCandidateCount: enrichedCandidates.length,
-    dispatchReadyCount: enrichedCandidates.filter((c) => c.dispatchReady).length,
+    enrichedCandidateCount: admittedCandidates.length,
+    dispatchReadyCount: admittedCandidates.filter((c) => c.dispatchReady).length,
     manualDispatchRequiredCount: dispatchPackets.length,
-    activeExecutionLane: requestedActive[0] || enrichedCandidates.find((c) => c.classification !== 'unknown')?.suggestedLane || 'none',
+    activeExecutionLane: 'none',
+    activeExecutionLanes:[],
+    reportedExecutionLanes: requestedActive,
+    physicalPickupProven: false,
+    elasticCapacity:capacity,
+    parallelModelCandidates:selection.selected.map(({ candidateId }) => candidateId),
+    parallelDispatchCandidates:admittedCandidates.filter(candidate => candidate.dispatchReady).map(({ candidateId }) => candidateId),
+    parallelHeld:selection.held,
     buildEngineReadiness,
     connectorCapabilityProbe: buildEngineReadiness.connectorCapabilityProbe,
-    enrichedCandidates,
+    enrichedCandidates:admittedCandidates,
     dispatchPackets,
     blockers: allBlockers,
     nextOperatorAction: dispatchPackets.length ? 'Copy a MANUAL_DISPATCH_REQUIRED Codex mission packet; do not claim Codex ran until a receipt exists.' : (allBlockers[0] || 'Continue guarded Build Concierge execution modeling; no commands or merges executed.'),
