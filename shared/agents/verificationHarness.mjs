@@ -1,3 +1,5 @@
+import { types as nodeTypes } from 'node:util';
+import { OPENCLAW_GATEWAY_APPROVED_PORT, OPENCLAW_GATEWAY_APPROVED_ENDPOINT } from './openClawGatewayStartup.mjs';
 import { createSharedWorkspaceMessage } from './sharedAgentWorkspace.mjs';
 import {
   appendWorkspaceJsonl,
@@ -52,6 +54,10 @@ export const OPENCLAW_GATEWAY_VERDICTS = Object.freeze({
   UNVERIFIED_OWNER: 'OPENCLAW_GATEWAY_UNVERIFIED_OWNER',
   MISSING: 'OPENCLAW_GATEWAY_MISSING',
   UNSAFE_RESTART_TARGET: 'OPENCLAW_GATEWAY_UNSAFE_RESTART_TARGET',
+  INVALID_ENDPOINT: 'OPENCLAW_GATEWAY_INVALID_ENDPOINT',
+  WRONG_ENDPOINT: 'OPENCLAW_GATEWAY_WRONG_ENDPOINT',
+  ENDPOINT_UNPROVEN: 'OPENCLAW_GATEWAY_ENDPOINT_UNPROVEN',
+  OBSERVED_ONLY: 'OPENCLAW_GATEWAY_OBSERVED_ONLY',
 });
 
 const SAFE_ID_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,120}$/i;
@@ -457,14 +463,188 @@ export function createStaleCapabilityVerifierResult(packet = {}, options = {}) {
   });
 }
 
+// Classifiers consume one bounded own-data snapshot, not a live caller object.
+// This validates packet observations; it does not authenticate native ownership.
+const observationScalarTypes = {
+  boolean: value => typeof value === 'boolean',
+  number: value => typeof value === 'number' && Number.isFinite(value),
+  text: value => value === null || typeof value === 'string',
+  port: value => value === null || typeof value === 'number' || typeof value === 'string',
+};
+const observationSchemas = {
+  worker: { workerConfigured: 'boolean', workerRunning: 'boolean' },
+  plugin: { targetPluginSourcePresent: 'boolean', pluginInstalled: 'boolean', pluginRuntimeLoaded: 'boolean', pluginRuntimePresent: 'boolean' },
+  gateway: { endpoint: 'text', endpointPort: 'port', endpointIdentity: 'text', mode: 'text',
+    command: 'text', httpStatus: 'number', canExecute: 'boolean', executionAllowed: 'boolean',
+    requiresExecution: 'boolean', safeRestartTarget: 'text', safeRestartTargetVerified: 'boolean' },
+};
+
+function isObservationRecord(value) {
+  if (!value || typeof value !== 'object' || nodeTypes.isProxy(value) || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === null || prototype === Object.prototype;
+}
+function ownObservationValue(record, key) {
+  const field = Object.getOwnPropertyDescriptor(record, key);
+  return field && Object.hasOwn(field, 'value') ? { present: true, value: field.value }
+    : { present: Boolean(field), accessor: Boolean(field), value: undefined };
+}
+function observationAdvisories(record) {
+  const result = {};
+  if (!isObservationRecord(record)) return result;
+  const timestamp = ownObservationValue(record, 'timestampUtc');
+  if (typeof timestamp.value === 'string') result.timestampUtc = timestamp.value;
+  const duration = ownObservationValue(record, 'durationMs');
+  if (typeof duration.value === 'string' || typeof duration.value === 'number') result.durationMs = duration.value;
+  const refs = ownObservationValue(record, 'proofRefs').value;
+  if (!nodeTypes.isProxy(refs) && Array.isArray(refs) && refs.length <= 128) {
+    const copied = [];
+    for (let index = 0; index < refs.length; index += 1) {
+      const field = ownObservationValue(refs, String(index));
+      if (typeof field.value === 'string') copied.push(field.value);
+    }
+    result.proofRefs = Object.freeze(copied);
+  }
+  return result;
+}
+function snapshotVerifierObservations(record, kind) {
+  const packet = Object.create(null);
+  if (!isObservationRecord(record)) return { packet: Object.freeze(packet), valid: false };
+  let valid = true;
+  for (const [key, type] of Object.entries(observationSchemas[kind])) {
+    const field = ownObservationValue(record, key);
+    if (!field.present || (!field.accessor && field.value === undefined)) continue;
+    if (field.accessor || !observationScalarTypes[type](field.value)) { valid = false; continue; }
+    packet[key] = field.value;
+  }
+  Object.assign(packet, observationAdvisories(record));
+  return { packet: Object.freeze(packet), valid };
+}
+
+// These are packet observations, not authenticated native owner receipts.
+// Keep configuration/source facts separate from actual reported runtime facts.
+function runtimeFact(packet, key) {
+  const value = packet[key];
+  return { value: typeof value === 'boolean' ? value : null,
+    invalid: value !== undefined && typeof value !== 'boolean' };
+}
+
+function projectRuntimeVerifierState(packet, kind) {
+  if (kind === 'worker') {
+    const configured = runtimeFact(packet, 'workerConfigured');
+    const running = runtimeFact(packet, 'workerRunning');
+    const state = configured.invalid || running.invalid ? 'INVALID_FACTS'
+      : configured.value === false && running.value === true ? 'CONFLICT'
+      : running.value === true ? 'RUNNING'
+      : configured.value === false ? 'NOT_CONFIGURED'
+      : configured.value === true && running.value === false ? 'CONFIGURED_STOPPED'
+      : running.value === false ? 'STOPPED' : 'UNKNOWN';
+    return { state, facts: { workerConfigured: configured.value, workerRunning: running.value } };
+  }
+  const installed = runtimeFact(packet, 'pluginInstalled');
+  const loaded = runtimeFact(packet, 'pluginRuntimeLoaded');
+  const legacy = runtimeFact(packet, 'pluginRuntimePresent');
+  const conflicting = loaded.value !== null && legacy.value !== null && loaded.value !== legacy.value;
+  // Existing runtimePresent is a legacy observed-runtime fact only; it is
+  // never inferred from source, configuration, task, or installation aliases.
+  const observedLoaded = loaded.value ?? legacy.value;
+  const state = installed.invalid || loaded.invalid || legacy.invalid ? 'INVALID_FACTS'
+    : conflicting || (installed.value === false && observedLoaded === true) ? 'CONFLICT'
+    : observedLoaded === true ? 'LOADED'
+    : installed.value === true && observedLoaded === false ? 'INSTALLED_NOT_LOADED'
+    : installed.value === false ? 'MISSING'
+    : observedLoaded === false ? 'NOT_LOADED' : 'UNKNOWN';
+  return { state, facts: { pluginSourcePresent: runtimeFact(packet, 'targetPluginSourcePresent').value,
+    pluginInstalled: installed.value, pluginRuntimeLoaded: loaded.value, pluginRuntimePresent: legacy.value } };
+}
+
+function runtimeStateVerifier(packet, options, kind) {
+  const snapshot = snapshotVerifierObservations(packet, kind);
+  packet = snapshot.packet;
+  options = observationAdvisories(options);
+  const observed = projectRuntimeVerifierState(packet, kind);
+  if (!snapshot.valid) observed.state = 'INVALID_FACTS';
+  const worker = kind === 'worker';
+  const pass = observed.state === (worker ? 'RUNNING' : 'LOADED');
+  const prefix = worker ? 'WORKER' : 'PLUGIN_RUNTIME';
+  return createVerifierResult({
+    checkId: worker ? 'worker-proof' : 'plugin-proof',
+    verifierType: worker ? 'WorkerVerifier' : 'PluginVerifier',
+    status: pass ? VERIFICATION_STATUS.PASS : VERIFICATION_STATUS.BLOCKED,
+    target: worker ? 'mission-worker' : 'plugin-runtime',
+    evidence: [proofEvidence('runtimeState', observed.state), ...Object.entries(observed.facts).map(([key, value]) => proofEvidence(key, value === null ? 'unknown' : value))],
+    reason: pass ? '' : (worker ? 'Worker runtime state is ' : 'Plugin runtime state is ') + observed.state.toLowerCase().replaceAll('_', ' '),
+    durationMs: options.durationMs ?? 0,
+    timestampUtc: options.timestampUtc || packet.timestampUtc || 'pending',
+    finalVerdict: prefix + '_' + observed.state,
+    proofRefs: packet.proofRefs || [],
+  });
+}
+
+export function createWorkerVerifierResult(packet = {}, options = {}) {
+  return runtimeStateVerifier(packet, options, 'worker');
+}
+export function createPluginVerifierResult(packet = {}, options = {}) {
+  return runtimeStateVerifier(packet, options, 'plugin');
+}
+
+function declaredGatewayPort(value) {
+  if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) return { state: 'absent', port: null };
+  const validType = typeof value === 'number' || (typeof value === 'string' && /^[0-9]+$/.test(value.trim()));
+  const port = validType ? Number(value) : NaN;
+  return Number.isInteger(port) && port > 0 && port <= 65535
+    ? { state: 'valid', port } : { state: 'invalid', port: null };
+}
+
+// Parse identity once, before deciding whether an observation may classify
+// execution readiness. A scalar port never proves the local endpoint host.
+function projectGatewayEndpointSnapshot(packet) {
+  const declared = declaredGatewayPort(packet.endpointPort);
+  const endpoint = packet.endpoint;
+  const absent = endpoint === undefined || endpoint === null || (typeof endpoint === 'string' && !endpoint.trim());
+  let parsed = null;
+  let invalidUrl = false;
+  if (!absent) {
+    try {
+      if (typeof endpoint !== 'string') throw new Error('endpoint type');
+      parsed = new URL(endpoint.trim());
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash
+        || !['/', '/health'].includes(parsed.pathname)) invalidUrl = true;
+    } catch { invalidUrl = true; }
+  }
+  const urlPort = parsed ? Number(parsed.port || (parsed.protocol === 'http:' ? 80 : parsed.protocol === 'https:' ? 443 : 0)) : null;
+  const conflict = declared.state === 'valid' && parsed && !invalidUrl && declared.port !== urlPort;
+  const readonly = declared.port === 8790 || urlPort === 8790
+    || asText(packet.endpointIdentity).toLowerCase() === 'openclaw-readonly-adapter-stub'
+    || asText(packet.mode).toLowerCase() === 'readonly_status_only';
+  const port = parsed && !invalidUrl ? urlPort : declared.port;
+  const approvedOrigin = parsed?.origin === OPENCLAW_GATEWAY_APPROVED_ENDPOINT;
+  const state = readonly ? 'READONLY'
+    : declared.state === 'invalid' || invalidUrl ? 'INVALID'
+    : conflict ? 'CONFLICT'
+    : absent ? (declared.state === 'valid' ? 'PORT_ONLY' : 'ABSENT')
+    : approvedOrigin && port === OPENCLAW_GATEWAY_APPROVED_PORT ? 'APPROVED' : 'WRONG_ENDPOINT';
+  return Object.freeze({ state, port, declaredPortState: declared.state,
+    approvedPort: port === OPENCLAW_GATEWAY_APPROVED_PORT,
+    approvedEndpoint: state === 'APPROVED' });
+}
+
+function invalidGatewayEndpoint() {
+  return Object.freeze({ state: 'INVALID', port: null, declaredPortState: 'invalid', approvedPort: false, approvedEndpoint: false });
+}
+export function projectOpenClawGatewayEndpoint(packet = {}) {
+  const snapshot = snapshotVerifierObservations(packet, 'gateway');
+  return snapshot.valid ? projectGatewayEndpointSnapshot(snapshot.packet) : invalidGatewayEndpoint();
+}
+
 export const VerifierFactories = Object.freeze({
   GitVerifier: packetVerifier({ verifierType: 'GitVerifier', checkId: 'git-proof', target: 'repo-source', passField: 'repoClean', evidenceFields: ['repoExists', 'branch', 'head', 'originMain', 'repoClean', 'ahead', 'behind'], passVerdict: 'GIT_VERIFIER_PASS', failVerdict: 'GIT_VERIFIER_BLOCKED' }),
   BuildVerifier: packetVerifier({ verifierType: 'BuildVerifier', checkId: 'build-proof', target: 'source-build', passField: 'buildPassed', evidenceFields: ['buildPassed', 'script', 'artifactScope'], passVerdict: 'BUILD_VERIFIER_PASS', failVerdict: 'BUILD_VERIFIER_BLOCKED' }),
   BackendVerifier: packetVerifier({ verifierType: 'BackendVerifier', checkId: 'backend-proof', target: 'stephanos-backend', passField: 'backendHealthy', evidenceFields: ['backendHealthy', 'httpStatus', 'endpoint'], passVerdict: 'BACKEND_VERIFIER_PASS', failVerdict: 'BACKEND_VERIFIER_BLOCKED' }),
   FrontendVerifier: packetVerifier({ verifierType: 'FrontendVerifier', checkId: 'frontend-proof', target: 'stephanos-frontend', passField: 'frontendHealthy', evidenceFields: ['frontendHealthy', 'uiReality', 'browserProof'], passVerdict: 'FRONTEND_VERIFIER_PASS', failVerdict: 'FRONTEND_VERIFIER_BLOCKED' }),
-  WorkerVerifier: packetVerifier({ verifierType: 'WorkerVerifier', checkId: 'worker-proof', target: 'mission-worker', passField: 'workerRunning', evidenceFields: ['workerRunning', 'workerMode', 'taskState'], passVerdict: 'WORKER_VERIFIER_PASS', failVerdict: 'WORKER_VERIFIER_BLOCKED' }),
+  WorkerVerifier: (packet = {}, options = {}) => createWorkerVerifierResult(packet, options),
   FileVerifier: packetVerifier({ verifierType: 'FileVerifier', checkId: 'file-proof', target: 'required-files', passField: 'filesPresent', evidenceFields: ['filesPresent', 'sourcePresent', 'targetPluginSourcePresent'], passVerdict: 'FILE_VERIFIER_PASS', failVerdict: 'FILE_VERIFIER_BLOCKED' }),
-  PluginVerifier: packetVerifier({ verifierType: 'PluginVerifier', checkId: 'plugin-proof', target: 'plugin-runtime', passField: 'pluginRuntimePresent', evidenceFields: ['pluginRuntimePresent', 'targetPluginSourcePresent'], passVerdict: 'PLUGIN_VERIFIER_PASS', failVerdict: 'PLUGIN_VERIFIER_BLOCKED' }),
+  PluginVerifier: (packet = {}, options = {}) => createPluginVerifierResult(packet, options),
   TaskVerifier: packetVerifier({ verifierType: 'TaskVerifier', checkId: 'task-proof', target: 'stephanos-backend-task', passField: 'taskReady', evidenceFields: ['taskReady', 'stephanosBackendTask'], passVerdict: 'TASK_VERIFIER_PASS', failVerdict: 'TASK_VERIFIER_BLOCKED' }),
   OpenClawGatewayVerifier: (packet = {}, options = {}) => createOpenClawGatewayVerifierResult(packet, options),
   SharedWorkspaceVerifier: (packet = {}, options = {}) => createWorkspaceRecordVerifierResult(packet, options),
@@ -477,35 +657,61 @@ export const VerifierFactories = Object.freeze({
 });
 
 export function createOpenClawGatewayVerifierResult(packet = {}, options = {}) {
-  const requiresExecution = packet.requiresExecution !== false;
+  const snapshot = snapshotVerifierObservations(packet, 'gateway');
+  packet = snapshot.packet;
+  options = observationAdvisories(options);
+  const endpoint = snapshot.valid ? projectGatewayEndpointSnapshot(packet) : invalidGatewayEndpoint();
+  const executionIntent = runtimeFact(packet, 'requiresExecution');
+  const requiresExecution = executionIntent.value !== false;
   const endpointIdentity = asText(packet.endpointIdentity, 'unknown');
   const command = asText(packet.command, '');
-  const executableGateway = endpointIdentity !== 'openclaw-readonly-adapter-stub' && packet.httpStatus === 200 && packet.canExecute === true && /openclaw.*gateway/i.test(command);
+  const executableGateway = endpoint.approvedEndpoint
+    && endpointIdentity === 'openclaw-executable-gateway'
+    && packet.httpStatus === 200 && packet.canExecute === true
+    && (packet.executionAllowed === undefined || packet.executionAllowed === true)
+    && /openclaw.*gateway/i.test(command);
   let finalVerdict = OPENCLAW_GATEWAY_VERDICTS.MISSING;
   let reason = 'OpenClaw gateway missing';
-  if (endpointIdentity === 'openclaw-readonly-adapter-stub' || packet.mode === 'readonly_status_only') {
+  let status = VERIFICATION_STATUS.FAIL;
+  if (endpoint.state === 'READONLY') {
     finalVerdict = OPENCLAW_GATEWAY_VERDICTS.READONLY_ADAPTER_ONLY;
     reason = 'OpenClaw readonly adapter cannot prove executable gateway readiness';
+  } else if (['INVALID', 'CONFLICT'].includes(endpoint.state)) {
+    finalVerdict = OPENCLAW_GATEWAY_VERDICTS.INVALID_ENDPOINT;
+    reason = 'OpenClaw endpoint inputs are malformed or conflicting';
+  } else if (endpoint.state === 'WRONG_ENDPOINT') {
+    finalVerdict = OPENCLAW_GATEWAY_VERDICTS.WRONG_ENDPOINT;
+    reason = 'OpenClaw endpoint does not match the canonical local gateway';
+  } else if (endpoint.state === 'PORT_ONLY') {
+    finalVerdict = OPENCLAW_GATEWAY_VERDICTS.ENDPOINT_UNPROVEN;
+    reason = 'OpenClaw port observation does not prove canonical endpoint identity';
   } else if (packet.safeRestartTarget && packet.safeRestartTarget !== 'none' && packet.safeRestartTargetVerified !== true) {
     finalVerdict = OPENCLAW_GATEWAY_VERDICTS.UNSAFE_RESTART_TARGET;
     reason = 'OpenClaw restart target is not verified safe';
-  } else if (packet.httpStatus === 200 && !executableGateway) {
+  } else if (executionIntent.invalid) {
     finalVerdict = OPENCLAW_GATEWAY_VERDICTS.UNVERIFIED_OWNER;
-    reason = 'OpenClaw listener owner is unverified';
-  } else if (executableGateway || !requiresExecution) {
+    reason = 'OpenClaw execution request observations are malformed';
+  } else if (endpoint.approvedEndpoint && packet.httpStatus === 200 && !requiresExecution) {
+    status = VERIFICATION_STATUS.OBSERVED;
+    finalVerdict = OPENCLAW_GATEWAY_VERDICTS.OBSERVED_ONLY;
+    reason = '';
+  } else if (endpoint.approvedEndpoint && packet.httpStatus === 200 && !executableGateway) {
+    finalVerdict = OPENCLAW_GATEWAY_VERDICTS.UNVERIFIED_OWNER;
+    reason = 'OpenClaw listener execution observations are unverified';
+  } else if (executableGateway) {
+    status = VERIFICATION_STATUS.PASS;
     finalVerdict = OPENCLAW_GATEWAY_VERDICTS.VERIFIED;
     reason = '';
   }
   return createVerifierResult({
-    checkId: 'openclaw-gateway-proof',
-    verifierType: 'OpenClawGatewayVerifier',
-    status: finalVerdict === OPENCLAW_GATEWAY_VERDICTS.VERIFIED ? 'PASS' : 'FAIL',
+    checkId: 'openclaw-gateway-proof', verifierType: 'OpenClawGatewayVerifier', status,
     target: packet.endpoint || 'openclaw-gateway',
-    evidence: [proofEvidence('httpStatus', packet.httpStatus), proofEvidence('endpointIdentity', endpointIdentity), proofEvidence('canExecute', packet.canExecute), proofEvidence('safeRestartTarget', packet.safeRestartTarget || 'none')],
-    reason,
-    durationMs: options.durationMs ?? 0,
-    timestampUtc: options.timestampUtc || packet.timestampUtc || 'pending',
-    finalVerdict,
+    evidence: [proofEvidence('endpointState', endpoint.state), proofEvidence('endpointPort', endpoint.port ?? 'unknown'),
+      proofEvidence('approvedEndpoint', endpoint.approvedEndpoint), proofEvidence('httpStatus', packet.httpStatus),
+      proofEvidence('endpointIdentity', endpointIdentity), proofEvidence('canExecute', packet.canExecute),
+      proofEvidence('requiresExecution', requiresExecution), proofEvidence('safeRestartTarget', packet.safeRestartTarget || 'none')],
+    reason, durationMs: options.durationMs ?? 0,
+    timestampUtc: options.timestampUtc || packet.timestampUtc || 'pending', finalVerdict,
     proofRefs: packet.proofRefs || [],
   });
 }
