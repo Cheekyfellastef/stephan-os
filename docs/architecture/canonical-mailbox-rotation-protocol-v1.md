@@ -109,3 +109,45 @@ partial-cutover cases are deterministic qualification scenarios.
 Transport capacity, source authority, execution ownership, terminal truth and
 operator approval are separate facts. A durable reservation prevents replay;
 a deny-only fence cannot grant privilege; unknown drain or readback stays held.
+
+### VERIFY admission and observation replacement
+
+The 1 December v11 continuation exposed a state-machine mismatch: the selector
+admitted a valid VERIFY during DRAINING, then the executor consumed that request
+as BLOCKED before it could inspect successor proofs. An earlier FROZEN snapshot
+could change while its existing guard was finishing another poll. Repeated new
+VERIFY requests therefore depended on operator timing rather than durable intent.
+
+The original poll now refreshes Actions before filtering and replaces its
+predecessor inventory before considering VERIFY. The shared admission predicate
+only rejects an existing outer-guard certificate: it cannot create FROZEN,
+reserve work or publish an approval. It requires the adopted successor epoch,
+FROZEN/drained, the published fence, the outer guard's zero-outbox observation,
+no known native/publication debt, and fresh source/activation-bound Actions and
+empty predecessor evidence. Certificate and Actions ages retain the 120-second
+bound. No durable ready flag or second request store is introduced.
+
+| Observed state | Existing request and execution consequence |
+| --- | --- |
+| DRAINING or failed/stale fresh evidence | A valid, unexpired VERIFY remains in the existing deferred projection, without reservation or ACCEPTED. |
+| Fresh quiet evidence while DRAINING | The request remains deferred; only the outer guard may certify FROZEN after the child/outbox settles. |
+| Existing FROZEN certificate and fresh consistent evidence | The same comment/request may enter the normal exact-envelope, reservation and ACCEPTED path once. |
+| Expired, malformed or superseded packet | The original validator and terminal rejection path still apply; deferral cannot renew its expiry. |
+| Evidence changes after ACCEPTED | Native VERIFY rechecks every existing proof, retains an authentic BLOCKED result and never replays the effect. |
+
+Fresh read failures must invalidate the corresponding cached observation and
+persist the hold before outer settlement. STATUS and VERIFY use the same host
+replacement lifecycle; a predecessor poll failure also clears its old inventory.
+An exception, non-quiescent Actions result or newly arrived predecessor work
+cannot leave old empty/successful evidence available for recertification.
+The poll and host persist each Actions replacement before another fallible read;
+predecessor invalidation likewise persists before selector/ledger work. VERIFY
+rechecks Actions age and source binding at its final state-commit decision after
+all awaited proof reads, retaining the same 120-second freshness boundary.
+Admission likewise samples its trusted clock after the fresh predecessor read,
+so a slow observation cannot spend an expired eligibility window.
+
+The transition/model tests exercise failure, recovery, expiry boundaries,
+source mismatch, late work and same-ID reservation. The reusable lesson is to
+separate eligibility from execution custody: temporary missing prerequisites
+defer an unaccepted request; accepted execution keeps its terminal truth.
