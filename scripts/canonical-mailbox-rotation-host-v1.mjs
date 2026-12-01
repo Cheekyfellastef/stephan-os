@@ -31,6 +31,74 @@ async function readRotationEvidenceWithOneRetry(read, ...args) {
   }
 }
 
+export function mailboxRotationActionsReadBlocker(error) {
+  const typed = new Set([
+    'MAILBOX_ACTION_BATCH_DEADLINE','MAILBOX_ACTION_BATCH_READ_TIMEOUT',
+    'MAILBOX_ACTION_BATCH_READ_FAILED','MAILBOX_ACTION_BATCH_RUN_DRIFT',
+    'MAILBOX_ACTION_BATCH_CHILD_FAILED','MAILBOX_ACTION_BATCH_RESULT_INVALID',
+    'MAILBOX_ROTATION_ACTIONS_INVENTORY_INCOMPLETE',
+    'MAILBOX_ROTATION_ACTIONS_INVENTORY_INVALID',
+    'MAILBOX_ACTION_COLLECTION_STALE','MAILBOX_ACTION_MAIN_MOVED',
+    'MAILBOX_ACTION_NONADMISSION_SOURCE_UNPROVEN',
+    'MAILBOX_ACTION_REVOCATION_SOURCE_UNPROVEN',
+  ]);
+  const message = typeof error?.message === 'string' ? error.message : '';
+  return typed.has(message)
+    || /^MAILBOX_ROTATION_ACTIONS_INVENTORY_INCOMPLETE_(?:QUEUED|IN_PROGRESS|WAITING|REQUESTED|PENDING)_(?:READ|RESPONSE|TOTAL_DRIFT|PAGE_LENGTH|PAGE_LIMIT)$/.test(message)
+    ? message : 'MAILBOX_ROTATION_ACTION_EVIDENCE_READ_FAILED';
+}
+
+// The poll and host both replace and persist Actions evidence before any
+// later fallible work can leave an older successful observation on disk.
+export async function refreshMailboxRotationActionsEvidence({ state, sourceHead, readActions, persist, now }) {
+  const record = state.mailboxRotation;
+  let actionsQuiescent;
+  try {
+    state.mailboxRotationActions = await readActions(record);
+    state.mailboxRotation = { ...state.mailboxRotation, ...mailboxActionEvidenceSummary(state.mailboxRotationActions) };
+    actionsQuiescent = mailboxActionsExecutionQuiescent(state.mailboxRotationActions, {
+      now: now(), mainHead: sourceHead, activationHead: record.cutoverHead,
+    });
+  } catch (error) {
+    const blocker = mailboxRotationActionsReadBlocker(error);
+    state.mailboxRotationActions = { complete: false, pendingRuns: [],
+      rotationInventoryFailure: blocker, observedAt: now() };
+    state.mailboxRotation = { ...state.mailboxRotation,
+      ...mailboxActionEvidenceSummary(state.mailboxRotationActions), phase: 'DRAINING', drained: false };
+    persist(state);
+    return { ok: false, blocker };
+  }
+  if (!actionsQuiescent) state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
+  persist(state);
+  return { ok: true, actionsQuiescent };
+}
+
+// STATUS and VERIFY share the same replacement/invalidation lifecycle. A
+// failed fresh read must reach disk before the outer guard can settle again.
+async function refreshMailboxRotationDrainEvidence({ state, sourceHead, readActions, readComments, persist, now }) {
+  const record = state.mailboxRotation;
+  const refreshed = await refreshMailboxRotationActionsEvidence({ state, sourceHead,
+    readActions: record => readRotationEvidenceWithOneRetry(readActions, record), persist, now });
+  if (!refreshed.ok) return refreshed;
+  try {
+    state.mailboxRotationInventory = auditMailboxRotationComments(
+      await readRotationEvidenceWithOneRetry(readComments, record.predecessorIssue), {
+        issueNumber: record.predecessorIssue, barrierCommentId: record.barrierCommentId,
+      });
+  } catch {
+    state.mailboxRotationInventory = null;
+    state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
+    persist(state);
+    return { ok: false, blocker: 'MAILBOX_ROTATION_PREDECESSOR_HISTORY_READ_FAILED' };
+  }
+  const inventory = state.mailboxRotationInventory;
+  const predecessorQuiescent = !inventory.pendingBeforeBarrier.length
+    && !inventory.pendingAfterBarrier.length && !inventory.acceptedIds.length;
+  if (!predecessorQuiescent) state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
+  persist(state);
+  return { ok: true, actionsQuiescent: refreshed.actionsQuiescent, predecessorQuiescent };
+}
+
 export function readMailboxAuthorityLiteral(source) {
   if (typeof source !== 'string' || Buffer.byteLength(source, 'utf8') > 64000) throw new Error('MAILBOX_ROTATION_SOURCE_INVALID');
   const active = source.match(/^export const CANONICAL_MAILBOX_ISSUE = ([1-9][0-9]*);$/m);
@@ -105,13 +173,10 @@ export async function executeMailboxRotationOnHost(command, {
       state.mailboxRotation = { ...existing, phase: 'DRAINING', barrierCommentId: selectedCommentId, drained: false };
     } else if (command.rotationAction === 'VERIFY') {
       if (CANONICAL_MAILBOX_ISSUE !== existing.successorIssue || existing.phase !== 'FROZEN' || existing.drained !== true) return held('MAILBOX_ROTATION_DRAIN_NOT_PROVEN');
-      const actions = await readActions(existing);
-      if (!mailboxActionsExecutionQuiescent(actions,{now:now(),mainHead:sourceHead,activationHead:existing.cutoverHead})) return held('MAILBOX_ROTATION_ACTIONS_PENDING');
-      state.mailboxRotationActions=actions;
-      const predecessor = auditMailboxRotationComments(await readComments(existing.predecessorIssue), {
-        issueNumber: existing.predecessorIssue, barrierCommentId: existing.barrierCommentId,
-      });
-      if (predecessor.pendingBeforeBarrier.length || predecessor.pendingAfterBarrier.length || predecessor.acceptedIds.length) return held('MAILBOX_ROTATION_PREDECESSOR_ACTION_PENDING');
+      const refreshed = await refreshMailboxRotationDrainEvidence({ state, sourceHead, readActions, readComments, persist, now });
+      if (!refreshed.ok) return held(refreshed.blocker);
+      if (!refreshed.actionsQuiescent) return held('MAILBOX_ROTATION_ACTIONS_PENDING');
+      if (!refreshed.predecessorQuiescent) return held('MAILBOX_ROTATION_PREDECESSOR_ACTION_PENDING');
       if (!verifyMailboxRotationProbes(await readComments(existing.successorIssue), existing, {
         sourceHead, requestIds: command.probeRequestIds,
       })) return held('MAILBOX_ROTATION_SUCCESSOR_PROBES_UNPROVEN');
@@ -122,8 +187,18 @@ export async function executeMailboxRotationOnHost(command, {
         return held('MAILBOX_ROTATION_ACTIVATION_MERGE_UNVERIFIED');
       }
       if (!RETIRED_CANONICAL_MAILBOX_ISSUES.includes(existing.predecessorIssue)) return held('MAILBOX_ROTATION_PREDECESSOR_NOT_RETIRED');
-      state.mailboxRotation = { ...existing, ...mailboxActionEvidenceSummary(actions), phase: 'VERIFIED', verifiedAt: now(), sourceHead,
-        probeRequestIds: [...command.probeRequestIds], predecessorInventoryDigest: predecessor.inventoryDigest };
+      // The awaited predecessor, probe and activation reads may have aged the
+      // earlier observation. Recheck at the actual VERIFIED commit decision.
+      const verifiedAt = now();
+      if (!mailboxActionsExecutionQuiescent(state.mailboxRotationActions, {
+        now: verifiedAt, mainHead: sourceHead, activationHead: existing.cutoverHead,
+      })) {
+        state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
+        persist(state);
+        return held('MAILBOX_ROTATION_ACTIONS_PENDING');
+      }
+      state.mailboxRotation = { ...state.mailboxRotation, phase: 'VERIFIED', verifiedAt, sourceHead,
+        probeRequestIds: [...command.probeRequestIds], predecessorInventoryDigest: state.mailboxRotationInventory.inventoryDigest };
     }
   }
   const record = state.mailboxRotation;
@@ -137,51 +212,8 @@ export async function executeMailboxRotationOnHost(command, {
     persist(state);
   }
   if (!['CANCELLED', 'VERIFIED'].includes(record.phase)) {
-    let actionsQuiescent = false;
-    try {
-      state.mailboxRotationActions = await readRotationEvidenceWithOneRetry(readActions, state.mailboxRotation);
-      state.mailboxRotation = { ...state.mailboxRotation, ...mailboxActionEvidenceSummary(state.mailboxRotationActions) };
-      actionsQuiescent = mailboxActionsExecutionQuiescent(state.mailboxRotationActions, {
-        now: now(), mainHead: sourceHead, activationHead: state.mailboxRotation.cutoverHead,
-      });
-    } catch (error) {
-      // Expose only fixed, enumerated non-secret evidence stage codes; a raw
-      // GitHub provider exception may contain credentials or local paths.
-      const typed = new Set([
-        'MAILBOX_ACTION_BATCH_DEADLINE','MAILBOX_ACTION_BATCH_READ_TIMEOUT',
-        'MAILBOX_ACTION_BATCH_READ_FAILED','MAILBOX_ACTION_BATCH_RUN_DRIFT',
-        'MAILBOX_ACTION_BATCH_CHILD_FAILED','MAILBOX_ACTION_BATCH_RESULT_INVALID',
-        'MAILBOX_ROTATION_ACTIONS_INVENTORY_INCOMPLETE',
-        'MAILBOX_ROTATION_ACTIONS_INVENTORY_INVALID',
-        'MAILBOX_ACTION_COLLECTION_STALE','MAILBOX_ACTION_MAIN_MOVED',
-        'MAILBOX_ACTION_NONADMISSION_SOURCE_UNPROVEN',
-        'MAILBOX_ACTION_REVOCATION_SOURCE_UNPROVEN',
-      ]);
-      const inventoryStage = typeof error?.message === 'string'
-        && /^MAILBOX_ROTATION_ACTIONS_INVENTORY_INCOMPLETE_(?:QUEUED|IN_PROGRESS|WAITING|REQUESTED|PENDING)_(?:READ|RESPONSE|TOTAL_DRIFT|PAGE_LENGTH|PAGE_LIMIT)$/.test(error.message);
-      const blocker = typed.has(error?.message) || inventoryStage ? error.message
-        : 'MAILBOX_ROTATION_ACTION_EVIDENCE_READ_FAILED';
-      state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
-      persist(state);
-      return held(blocker);
-    }
-    if (!actionsQuiescent) {
-      state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
-    }
-    try {
-      state.mailboxRotationInventory = auditMailboxRotationComments(await readRotationEvidenceWithOneRetry(readComments, record.predecessorIssue), {
-        issueNumber: record.predecessorIssue, barrierCommentId: record.barrierCommentId,
-      });
-    } catch {
-      // Missing or malformed historical evidence is not an empty queue.
-      state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
-      persist(state);
-      return held('MAILBOX_ROTATION_PREDECESSOR_HISTORY_READ_FAILED');
-    }
-    const inventory = state.mailboxRotationInventory;
-    if (inventory.pendingBeforeBarrier.length || inventory.pendingAfterBarrier.length || inventory.acceptedIds.length) {
-      state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
-    }
+    const refreshed = await refreshMailboxRotationDrainEvidence({ state, sourceHead, readActions, readComments, persist, now });
+    if (!refreshed.ok) return held(refreshed.blocker);
   }
   persist(state);
   return { ok: true, finalVerdict: `MAILBOX_ROTATION_${state.mailboxRotation.phase}`,

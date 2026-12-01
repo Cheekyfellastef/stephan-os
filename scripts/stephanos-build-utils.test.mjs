@@ -8,6 +8,9 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+// Keep strict inline-resource classification in the existing hosted build proof.
+import './stephanos-dist-inline-favicon.test.mjs';
+
 import '../tests/flywheel-launcher-entry.test.mjs';
 // Exercise #1717's cross-device Spatial landing tile in the existing hosted CI.
 import '../tests/spatial-bridge-v0.test.mjs';
