@@ -8,6 +8,7 @@ import {
   stephanosDistIndexPath,
   repoRoot,
   stephanosUiRoot,
+  spatialBridgeDistIconsRoot,
   writeStephanosDistMetadata,
 } from './stephanos-build-utils.mjs';
 
@@ -71,10 +72,11 @@ try {
 
   cleanStephanosDist();
 
-  // The local launcher serves the same generated PWA icons as hosted packaging.
-  writeSpatialBridgeIcons();
-
   await runRealViteBuild();
+
+  // Vite empties dist. Generate PWA assets afterward, inside generated output,
+  // so ordinary builds preserve the canonical source checkout's strict proof.
+  writeSpatialBridgeIcons({ outputDir: spatialBridgeDistIconsRoot });
 
   if (!existsSync(stephanosDistIndexPath)) {
     throw new Error(`Stephanos build completed without creating ${buildMetadata.buildTarget}/index.html`);

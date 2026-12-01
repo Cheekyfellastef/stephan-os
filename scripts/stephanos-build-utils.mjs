@@ -47,6 +47,18 @@ export const sharedAiRoot = resolveFsPath(repoRoot, 'shared', 'ai');
 export const stephanosDistRoot = resolveFsPath(repoRoot, 'apps', 'stephanos', 'dist');
 export const stephanosDistIndexPath = resolveFsPath(stephanosDistRoot, 'index.html');
 export const stephanosDistMetadataPath = resolveFsPath(stephanosDistRoot, 'stephanos-build.json');
+export const spatialBridgeDistIconsRoot = resolveFsPath(stephanosDistRoot, 'spatial-bridge', 'icons');
+const SPATIAL_BRIDGE_ICON_FILES = Object.freeze({
+  '/apps/spatial-bridge/icons/icon-192.png': 'icon-192.png',
+  '/apps/spatial-bridge/icons/icon-512.png': 'icon-512.png',
+});
+
+export function resolveSpatialBridgeDistIconPath(requestPath) {
+  return Object.hasOwn(SPATIAL_BRIDGE_ICON_FILES, requestPath)
+    ? resolveFsPath(spatialBridgeDistIconsRoot, SPATIAL_BRIDGE_ICON_FILES[requestPath])
+    : null;
+}
+
 export const stephanosUiPackagePath = resolveFsPath(stephanosUiRoot, 'package.json');
 export const stephanosUiPackage = JSON.parse(readFileSyncWithDebug(stephanosUiPackagePath, 'utf8'));
 
