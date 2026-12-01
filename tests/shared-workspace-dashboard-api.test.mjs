@@ -334,7 +334,7 @@ test('full-history backend projection exposes latest closed-loop learning state 
 });
 
 
-test('backend dashboard feed overlays Sovereign build truth onto complete live goal cards', async () => {
+test('backend dashboard feed preserves logical build metadata without inventing physical pickup', async () => {
   const context = await isolatedContext();
   const root = await readyWorkspace();
   await writeJson(root, 'goals', 'goal-2002.json', createSharedWorkspaceGoalRecord({
@@ -410,10 +410,15 @@ test('backend dashboard feed overlays Sovereign build truth onto complete live g
   assert.equal(card.buildJourney.builder, 'mission-worker-1');
   assert.equal(card.buildJourney.stages.find((stage) => stage.id === 'GOAL').trafficLight, 'GREEN');
   assert.equal(card.buildJourney.stages.find((stage) => stage.id === 'SELECTED').trafficLight, 'GREEN');
-  assert.equal(card.buildJourney.stages.find((stage) => stage.id === 'PICKED_UP').trafficLight, 'GREEN');
-  assert.equal(card.buildJourney.stages.find((stage) => stage.id === 'BUILDING').trafficLight, 'GREEN');
+  assert.equal(card.buildJourney.stages.find((stage) => stage.id === 'READY').trafficLight, 'GREEN');
+  assert.equal(card.buildJourney.exactAutonomyTrackBound, false);
+  assert.equal(card.buildJourney.logicalWorkerHandoffReported, false);
+  assert.equal(card.buildJourney.physicalPickupProven, false);
+  assert.equal(card.buildJourney.stages.find((stage) => stage.id === 'PICKED_UP').trafficLight, 'AMBER');
+  assert.match(card.buildJourney.stages.find((stage) => stage.id === 'PICKED_UP').reason, /physical CLAIM\/WORKER pickup is not proven/);
+  assert.equal(card.buildJourney.stages.find((stage) => stage.id === 'BUILDING').trafficLight, 'GREY');
   assert.equal(card.buildJourney.stages.find((stage) => stage.id === 'COMPLETED').trafficLight, 'GREY');
   assert.equal(payload.projection.goalBuildConveyor.visibleGoalCount > 0, true);
-  assert.equal(payload.projection.goalBuildConveyor.provenToBuilderCount, 1);
-  assert.equal(payload.projection.goalBuildConveyor.buildingCount, 1);
+  assert.equal(payload.projection.goalBuildConveyor.provenToBuilderCount, 0);
+  assert.equal(payload.projection.goalBuildConveyor.buildingCount, 0);
 });
