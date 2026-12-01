@@ -7,6 +7,7 @@ import { STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL } from '../shared/runtime
 import { runCatalogLinkContinuityPass } from '../apps/music-tile/engine/nativeCatalogLinkContinuity.js';
 import { runSpotifyOembedArtworkPass } from '../apps/music-tile/engine/catalogArtworkContinuity.js';
 import { resolveUnlinkedDeckTracks } from '../apps/music-tile/engine/nativeCatalogAutoApply.js';
+import { DEFAULT_BROWSER_TIMEOUT_MS, DEFAULT_PROVIDER_ATTEMPT_TIMEOUT_MS } from '../apps/music-tile/engine/nativeCatalogSearch.js';
 
 const main = await readFile(new URL('../apps/music-tile/main.js', import.meta.url), 'utf8');
 
@@ -21,17 +22,18 @@ function mainHandler(name, context) {
   return new Script(`(${tail.slice(0, next + 1)})`).runInNewContext(context);
 }
 
-function harness(runtimeContext, fetchImpl) {
+function harness(runtimeContext, fetchImpl, onRequest = () => {}) {
   const events = [], writes = [];
   const context = {
     ui: { status: {}, assistedSetupStatus: {}, assistedSetupPlan: {} },
     integrationSetupSnapshot: null,
     state: { appliedSpotifyLinkRequestIds: [], linkMessages: {} },
     musicOperationGeneration: 0,
+    DEFAULT_BROWSER_TIMEOUT_MS,
     isCurrentMusicOperation: generation => generation === context.musicOperationGeneration,
     emitPresenceEvent: event => events.push(event),
     saveState: () => writes.push(true),
-    requestStephanosBackend: options => requestStephanosBackend({ ...options, runtimeContext, fetchImpl }),
+    requestStephanosBackend: options => { onRequest(options); return requestStephanosBackend({ ...options, runtimeContext, fetchImpl }); },
   };
   return { context, events, writes, call: name => mainHandler(name, context) };
 }
@@ -94,6 +96,31 @@ test('Music handlers retain actual HTTP failures and cannot report a setup error
   assert.equal(h.events[0].kind, 'setup.spotify_catalog_test_failed');
   assert.equal(h.events[0].impact, 'Spotify credentials expired');
   assert.equal(h.writes.length, 0);
+});
+
+test('foreground Spotify search and setup allow both provider stages and complete beyond the generic five-second budget', async () => {
+  const budgets = [], signals = [];
+  const h = harness({ frontendOrigin: 'http://127.0.0.1:4173' }, (_url, { signal }) => {
+    signals.push(signal);
+    return new Promise((resolve, reject) => {
+      const abort = () => { clearTimeout(timer); reject(signal.reason); };
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', abort);
+        resolve(new Response('{"configured":true,"results":[]}'));
+      }, 5500);
+      signal.addEventListener('abort', abort, { once: true });
+    });
+  }, options => budgets.push(options.timeoutMs));
+  const [search] = await Promise.all([
+    h.call('searchSpotifyCatalogForTrack')(searchTrack),
+    h.call('testSpotifyCatalogSetup')(),
+  ]);
+  assert.equal(search.payload.configured, true);
+  assert.equal(h.context.ui.status.textContent, 'Spotify resolver test passed.');
+  assert.equal(budgets.length, 2);
+  // Spotify may acquire a fresh token before its separate search stage.
+  assert.ok(budgets.every(ms => Number.isFinite(ms) && ms >= DEFAULT_PROVIDER_ATTEMPT_TIMEOUT_MS * 2));
+  assert.ok(signals.every(signal => !signal.aborted));
 });
 
 test('verified link readback cannot mutate Music state after its operation generation changes', async () => {
