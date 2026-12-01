@@ -10,7 +10,8 @@ import { MAILBOX_ROTATION_OPERATION as operation, MAILBOX_ROTATION_SCHEMA, audit
 import { buildMailboxRotationFence, findMailboxRotationFence, readMailboxRotationFence,
   mailboxRotationWorkflowAllowed, inventoryMailboxRotationActions } from '../shared/agents/canonicalMailboxRotationFenceV1.mjs';
 import { canonicalMailboxSuccessorBody } from '../shared/agents/canonicalMailboxRolloverConsumerV1.mjs';
-import { executeMailboxRotationOnHost, readMailboxAuthorityLiteral } from './canonical-mailbox-rotation-host-v1.mjs';
+import { executeMailboxRotationOnHost, readMailboxAuthorityLiteral,
+  refreshMailboxRotationActionsEvidence } from './canonical-mailbox-rotation-host-v1.mjs';
 import { createMailboxExecutionLedger } from './canonical-mailbox-execution-ledger-v1.mjs';
 import { evaluateMailboxRotationSyncPreflight } from './canonical-mailbox-rotation-sync-preflight-v1.mjs';
 import { assertMailboxRotationWorkflowAdmission, readMailboxWorkflowGitHub } from './canonical-mailbox-workflow-admission-v1.mjs';
@@ -513,6 +514,11 @@ function successorVerifyFixture(){
   return f;
 }
 const verifyControl=patch=>control('VERIFY',{probeRequestIds:['successor-deployment-001','successor-capabilities-001'],...patch});
+const successorProofComments=request=>request.probeRequestIds.flatMap((requestId,index)=>{
+  const cmd=ordinary({requestId,operation:index?'READ_CAPABILITY_REGISTRY':'READ_DEPLOYMENT_STATUS'});
+  return [comment(cmd,300+index*3),comment(terminal(cmd,{state:'ACCEPTED'}),301+index*3,true),
+    comment(terminal(cmd),302+index*3,true)];
+});
 
 test('same VERIFY stays unreserved through failed reads and DRAINING until the outer guard certifies fresh drain',async t=>{
   const f=successorVerifyFixture(),ledger=createMailboxExecutionLedger(sandbox(t));
@@ -535,11 +541,7 @@ test('same VERIFY stays unreserved through failed reads and DRAINING until the o
   assert.equal(batch.commands[0].command.requestId,request.requestId);
   assert.equal(ledger.has(request.requestId),false);
   ledger.reserve(batch.commands[0].command);
-  const probes=request.probeRequestIds.flatMap((requestId,index)=>{
-    const cmd=ordinary({requestId,operation:index?'READ_CAPABILITY_REGISTRY':'READ_DEPLOYMENT_STATUS'});
-    return [comment(cmd,300+index*3),comment(terminal(cmd,{state:'ACCEPTED'}),301+index*3,true),
-      comment(terminal(cmd),302+index*3,true)];
-  });
+  const probes=successorProofComments(request);
   f.readComments=async issue=>issue===previous?[]:probes;
   f.readPull=async()=>pull({state:'closed',merged:true,merge_commit_sha:head});
   f.readAuthoritySource=async()=>authority(current,[previous]);
@@ -606,4 +608,73 @@ test('VERIFY replaces and invalidates fresh failed or busy evidence after admiss
     assert.equal(settleMailboxRotationDrain(f.state,{outboxPendingCount:0,now}).mailboxRotation.phase,'DRAINING',name);
     assert.ok(f.events.some(e=>e.type==='persist'&&e.record.phase==='DRAINING'),name);
   }
+});
+
+test('VERIFY rechecks Actions age at its final commit after every awaited proof boundary',async()=>{
+  for(const stage of ['predecessor','probes','pull','authority'])for(const age of [120000,120001]){
+    const f=successorVerifyFixture(),request=verifyControl();let clock=now;
+    const advance=boundary=>{if(stage===boundary)clock=new Date(Date.parse(now)+age).toISOString()};
+    f.now=()=>clock;
+    f.readComments=async issue=>{advance(issue===previous?'predecessor':'probes');return issue===previous?[]:successorProofComments(request)};
+    f.readPull=async()=>{advance('pull');return pull({state:'closed',merged:true,merge_commit_sha:head})};
+    f.readAuthoritySource=async()=>{advance('authority');return authority(current,[previous])};
+    const result=await executeMailboxRotationOnHost(request,f);
+    if(age===120000){
+      assert.equal(result.finalVerdict,'MAILBOX_ROTATION_VERIFIED',stage);
+      assert.equal(f.state.mailboxRotation.verifiedAt,clock,stage);
+    }else{
+      assert.equal(result.blocker,'MAILBOX_ROTATION_ACTIONS_PENDING',stage);
+      assert.equal(f.state.mailboxRotation.phase,'DRAINING',stage);
+      assert.equal(settleMailboxRotationDrain(f.state,{outboxPendingCount:0,now:clock}).mailboxRotation.phase,'DRAINING',stage);
+      assert.ok(f.events.some(e=>e.type==='persist'&&e.record.phase==='DRAINING'),stage);
+    }
+  }
+});
+
+test('fresh Actions replacement is durable before a subsequent network or selector failure',async()=>{
+  for(const readActions of [async()=>{throw Error('MAILBOX_ACTION_BATCH_READ_FAILED')},
+    async()=>({...actions(),pendingRuns:[{id:5,workflow:'mailbox-receipt-index.yml',status:'in_progress'}]})]){
+    const f=successorVerifyFixture();let disk;
+    await assert.rejects((async()=>{
+      await refreshMailboxRotationActionsEvidence({state:f.state,sourceHead:head,readActions,
+        now:()=>now,persist:s=>{disk=structuredClone(s)}});
+      throw Error('LATER_APPROVED_HEAD_READ_FAILED');
+    })(),/LATER_APPROVED_HEAD_READ_FAILED/);
+    assert.equal(disk.mailboxRotation.phase,'DRAINING');
+    assert.equal(disk.mailboxRotation.drained,false);
+    assert.equal(settleMailboxRotationDrain(disk,{outboxPendingCount:0,now}).mailboxRotation.phase,'DRAINING');
+  }
+});
+
+test('fresh predecessor invalidation is durable before a later ledger failure',()=>{
+  for(const readComments of [()=>{throw Error('HISTORY_READ_FAILED')},
+    ()=>[comment(ordinary({issueNumber:previous}),300,false,previous)]]){
+    const f=successorVerifyFixture();let disk;
+    assert.throws(()=>prepareMailboxRotationPoll(f.state,[comment(verifyControl(),250)],{readComments,
+      ledger:{has(){throw Error('LATER_LEDGER_READ_FAILED')}},now:new Date(now),sourceHead:head,
+      persist:s=>{disk=structuredClone(s)}}),/LATER_LEDGER_READ_FAILED/);
+    assert.equal(disk.mailboxRotation.phase,'DRAINING');
+    assert.equal(disk.mailboxRotation.drained,false);
+    assert.equal(settleMailboxRotationDrain(disk,{outboxPendingCount:0,now}).mailboxRotation.phase,'DRAINING');
+  }
+});
+
+test('missing or invalid source context defers a valid VERIFY without reserving it',t=>{
+  for(const sourceHead of [undefined,'','bad-head','A'.repeat(40)]){
+    const f=successorVerifyFixture(),ledger=createMailboxExecutionLedger(sandbox(t)),request=verifyControl();
+    const polled=prepareMailboxRotationPoll(f.state,[comment(request,250)],{ledger,readComments:()=>[],now:new Date(now),sourceHead});
+    assert.deepEqual(polled.deferredRequestIds,[request.requestId]);
+    assert.equal(ledger.has(request.requestId),false);
+    assert.equal(selectBattleBridgeGitHubCommandBatch(polled.comments,{now:new Date(now),currentHead:head}).verdict,'NO_COMMAND_READY');
+  }
+});
+
+test('VERIFY admission uses the clock after a slow fresh predecessor read',t=>{
+  const f=successorVerifyFixture(),ledger=createMailboxExecutionLedger(sandbox(t)),request=verifyControl();
+  let clock=new Date(now);
+  const polled=prepareMailboxRotationPoll(f.state,[comment(request,250)],{ledger,sourceHead:head,now:()=>clock,
+    readComments:()=>{clock=new Date(Date.parse(now)+120001);return []}});
+  assert.deepEqual(polled.deferredRequestIds,[request.requestId]);
+  assert.equal(ledger.has(request.requestId),false);
+  assert.equal(selectBattleBridgeGitHubCommandBatch(polled.comments,{now:clock,currentHead:head}).verdict,'NO_COMMAND_READY');
 });

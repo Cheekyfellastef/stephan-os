@@ -48,13 +48,13 @@ export function mailboxRotationActionsReadBlocker(error) {
     ? message : 'MAILBOX_ROTATION_ACTION_EVIDENCE_READ_FAILED';
 }
 
-// STATUS and VERIFY share the same replacement/invalidation lifecycle. A
-// failed fresh read must reach disk before the outer guard can settle again.
-async function refreshMailboxRotationDrainEvidence({ state, sourceHead, readActions, readComments, persist, now }) {
+// The poll and host both replace and persist Actions evidence before any
+// later fallible work can leave an older successful observation on disk.
+export async function refreshMailboxRotationActionsEvidence({ state, sourceHead, readActions, persist, now }) {
   const record = state.mailboxRotation;
   let actionsQuiescent;
   try {
-    state.mailboxRotationActions = await readRotationEvidenceWithOneRetry(readActions, record);
+    state.mailboxRotationActions = await readActions(record);
     state.mailboxRotation = { ...state.mailboxRotation, ...mailboxActionEvidenceSummary(state.mailboxRotationActions) };
     actionsQuiescent = mailboxActionsExecutionQuiescent(state.mailboxRotationActions, {
       now: now(), mainHead: sourceHead, activationHead: record.cutoverHead,
@@ -69,6 +69,17 @@ async function refreshMailboxRotationDrainEvidence({ state, sourceHead, readActi
     return { ok: false, blocker };
   }
   if (!actionsQuiescent) state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
+  persist(state);
+  return { ok: true, actionsQuiescent };
+}
+
+// STATUS and VERIFY share the same replacement/invalidation lifecycle. A
+// failed fresh read must reach disk before the outer guard can settle again.
+async function refreshMailboxRotationDrainEvidence({ state, sourceHead, readActions, readComments, persist, now }) {
+  const record = state.mailboxRotation;
+  const refreshed = await refreshMailboxRotationActionsEvidence({ state, sourceHead,
+    readActions: record => readRotationEvidenceWithOneRetry(readActions, record), persist, now });
+  if (!refreshed.ok) return refreshed;
   try {
     state.mailboxRotationInventory = auditMailboxRotationComments(
       await readRotationEvidenceWithOneRetry(readComments, record.predecessorIssue), {
@@ -85,7 +96,7 @@ async function refreshMailboxRotationDrainEvidence({ state, sourceHead, readActi
     && !inventory.pendingAfterBarrier.length && !inventory.acceptedIds.length;
   if (!predecessorQuiescent) state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
   persist(state);
-  return { ok: true, actionsQuiescent, predecessorQuiescent };
+  return { ok: true, actionsQuiescent: refreshed.actionsQuiescent, predecessorQuiescent };
 }
 
 export function readMailboxAuthorityLiteral(source) {
@@ -176,7 +187,17 @@ export async function executeMailboxRotationOnHost(command, {
         return held('MAILBOX_ROTATION_ACTIVATION_MERGE_UNVERIFIED');
       }
       if (!RETIRED_CANONICAL_MAILBOX_ISSUES.includes(existing.predecessorIssue)) return held('MAILBOX_ROTATION_PREDECESSOR_NOT_RETIRED');
-      state.mailboxRotation = { ...state.mailboxRotation, phase: 'VERIFIED', verifiedAt: now(), sourceHead,
+      // The awaited predecessor, probe and activation reads may have aged the
+      // earlier observation. Recheck at the actual VERIFIED commit decision.
+      const verifiedAt = now();
+      if (!mailboxActionsExecutionQuiescent(state.mailboxRotationActions, {
+        now: verifiedAt, mainHead: sourceHead, activationHead: existing.cutoverHead,
+      })) {
+        state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
+        persist(state);
+        return held('MAILBOX_ROTATION_ACTIONS_PENDING');
+      }
+      state.mailboxRotation = { ...state.mailboxRotation, phase: 'VERIFIED', verifiedAt, sourceHead,
         probeRequestIds: [...command.probeRequestIds], predecessorInventoryDigest: state.mailboxRotationInventory.inventoryDigest };
     }
   }

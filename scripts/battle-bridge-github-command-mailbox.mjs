@@ -67,7 +67,7 @@ import { classifyAllowlistedRecoveryAdapterBlocker } from '../shared/agents/reco
 import { CRITICAL_BACKLOG_DECISION } from '../shared/agents/criticalBacklogConveyor.mjs';
 import { verifyMailboxOutboxGuardLease, readJsonObject, atomicWriteJson } from './battle-bridge-github-command-mailbox-outbox-guard-v1.mjs';
 import { CANONICAL_MAILBOX_ISSUE, RETIRED_CANONICAL_MAILBOX_ISSUES } from '../shared/agents/canonicalMailboxAuthorityV1.mjs';
-import { MAILBOX_ROTATION_OPERATION, MAILBOX_ROTATION_REQUEST_ID, auditMailboxRotationComments,
+import { MAILBOX_ROTATION_OPERATION, MAILBOX_ROTATION_REQUEST_ID, MAILBOX_ROTATION_SHA, auditMailboxRotationComments,
   parseMailboxRotationComment, mailboxRotationCommandAllowed, projectMailboxRotation,
   validateMailboxRotationRecord, projectMailboxRotationReceipt,
   mailboxRotationVerifyAdmissionReady } from '../shared/agents/canonicalMailboxRotationV1.mjs';
@@ -75,8 +75,7 @@ import { createMailboxExecutionLedger } from './canonical-mailbox-execution-ledg
 import { inspectHistoricalMailboxTerminal, projectHistoricalTerminalAttestation,
   HISTORICAL_TERMINAL_ATTESTATION_VERDICT } from '../shared/agents/mailboxHistoricalTerminalAttestationV1.mjs';
 import { executeMailboxRotationOnHost, readMailboxAuthorityLiteral, verifyMailboxRotationActivationPull,
-  mailboxRotationActionsReadBlocker } from './canonical-mailbox-rotation-host-v1.mjs';
-import { mailboxActionsExecutionQuiescent, mailboxActionEvidenceSummary } from '../shared/agents/canonicalMailboxRotationActionEvidenceV1.mjs';
+  refreshMailboxRotationActionsEvidence } from './canonical-mailbox-rotation-host-v1.mjs';
 import { buildMailboxRotationFence, findMailboxRotationFence } from '../shared/agents/canonicalMailboxRotationFenceV1.mjs';
 import { inventoryMailboxRotationExecution, collectMailboxActionProofsNative } from './canonical-mailbox-action-evidence-v2.mjs';
 import { readBrokeredGithubJson } from '../shared/agents/githubObservationBrokerV1.mjs';
@@ -3633,22 +3632,26 @@ function approvedRotationUpdateHead(record, mainHead) {
 }
 
 export function prepareMailboxRotationPoll(state, comments, { readComments = loadCompleteMailboxComments,
-  ledger = executionLedger, approvedUpdateHead = '', now = new Date(), sourceHead = '' } = {}) {
+  ledger = executionLedger, approvedUpdateHead = '', now = new Date(), sourceHead = '', persist = () => {} } = {}) {
   const consumed = new Set([...(state.consumedRequestIds || []), ...(state.acceptedRequestIds || [])]);
   let record = state.mailboxRotation;
   if (record) {
     validateMailboxRotationRecord(record);
     if (!['VERIFIED', 'CANCELLED'].includes(record.phase)) {
+      let invalidated = false;
       try {
         state.mailboxRotationInventory = auditMailboxRotationComments(readComments(record.predecessorIssue), {
           issueNumber: record.predecessorIssue, barrierCommentId: record.barrierCommentId,
         });
         const inventory = state.mailboxRotationInventory;
-        if (inventory.pendingBeforeBarrier.length || inventory.pendingAfterBarrier.length || inventory.acceptedIds.length)
-          state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
+        invalidated = !!(inventory.pendingBeforeBarrier.length || inventory.pendingAfterBarrier.length || inventory.acceptedIds.length);
       } catch {
         state.mailboxRotationInventory = null;
+        invalidated = true;
+      }
+      if (invalidated) {
         state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
+        persist(state);
       }
     }
   }
@@ -3660,13 +3663,16 @@ export function prepareMailboxRotationPoll(state, comments, { readComments = loa
       if (ledger.has(parsed.value.requestId)) consumed.add(parsed.value.requestId);
       if (parsed.value.operation === MAILBOX_ROTATION_OPERATION && parsed.value.rotationAction === 'VERIFY'
         && parsed.value.transitionId === record?.transitionId && !consumed.has(parsed.value.requestId)) {
+        // The complete predecessor read can be slow. Resolve the trusted
+        // clock at admission, rather than certifying with the poll start time.
+        const admissionNow = typeof now === 'function' ? now() : now;
         const validation = validateBattleBridgeGitHubCommand(parsed.value, {
-          authorLogin: comment.user?.login, authoredAt: comment.created_at || now, now,
+          authorLogin: comment.user?.login, authoredAt: comment.created_at || admissionNow, now: admissionNow,
         });
         // Malformed, expired and superseded packets still reach the original
         // terminal rejection path. Only a valid waiting VERIFY is deferred.
-        if (validation.ok && parsed.value.expectedHead === sourceHead
-          && !mailboxRotationVerifyAdmissionReady(state, { now: new Date(now).toISOString(), sourceHead })) {
+        if (validation.ok && (!MAILBOX_ROTATION_SHA.test(sourceHead) || parsed.value.expectedHead === sourceHead)
+          && !mailboxRotationVerifyAdmissionReady(state, { now: new Date(admissionNow).toISOString(), sourceHead })) {
           deferredRequestIds.push(parsed.value.requestId); continue;
         }
       }
@@ -4708,22 +4714,13 @@ async function runBattleBridgeGitHubCommandMailboxCore({ now = () => new Date() 
     : rotationActive ? loadCompleteMailboxComments(CANONICAL_MAILBOX_ISSUE) : boundedComments;
   const currentHead = readGitHubMainHead();
   if (rotationActive && !cancellation) {
-    try { state.mailboxRotationActions = await readRotationActions(state.mailboxRotation); }
-    catch (error) {
-      state.mailboxRotationActions = {
-        complete: false, pendingRuns: [],
-        rotationInventoryFailure: mailboxRotationActionsReadBlocker(error), observedAt: now().toISOString(),
-      };
-    }
-    if (!mailboxActionsExecutionQuiescent(state.mailboxRotationActions, {
-      now: now().toISOString(), mainHead: currentHead, activationHead: state.mailboxRotation.cutoverHead,
-    })) state.mailboxRotation = { ...state.mailboxRotation,
-      ...mailboxActionEvidenceSummary(state.mailboxRotationActions), phase: 'DRAINING', drained: false };
+    await refreshMailboxRotationActionsEvidence({ state, sourceHead: currentHead,
+      readActions: readRotationActions, persist: saveState, now: () => now().toISOString() });
   }
   const rotationPoll = cancellation || prepareMailboxRotationPoll(state, comments, {
     // Full predecessor history is already authenticated for the active epoch;
     // avoid reading its 25 pages a second time in this polling cycle.
-    now: now(), sourceHead: currentHead,
+    now, sourceHead: currentHead, persist: saveState,
     readComments: issueNumber => issueNumber === CANONICAL_MAILBOX_ISSUE
       ? comments : loadCompleteMailboxComments(issueNumber),
     approvedUpdateHead: state.mailboxRotation && currentHead !== MAILBOX_PROCESS_SOURCE_HEAD

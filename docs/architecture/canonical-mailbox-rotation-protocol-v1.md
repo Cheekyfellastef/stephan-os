@@ -140,6 +140,12 @@ persist the hold before outer settlement. STATUS and VERIFY use the same host
 replacement lifecycle; a predecessor poll failure also clears its old inventory.
 An exception, non-quiescent Actions result or newly arrived predecessor work
 cannot leave old empty/successful evidence available for recertification.
+The poll and host persist each Actions replacement before another fallible read;
+predecessor invalidation likewise persists before selector/ledger work. VERIFY
+rechecks Actions age and source binding at its final state-commit decision after
+all awaited proof reads, retaining the same 120-second freshness boundary.
+Admission likewise samples its trusted clock after the fresh predecessor read,
+so a slow observation cannot spend an expired eligibility window.
 
 The transition/model tests exercise failure, recovery, expiry boundaries,
 source mismatch, late work and same-ID reservation. The reusable lesson is to
