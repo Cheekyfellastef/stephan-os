@@ -219,7 +219,10 @@ function trustedOwnerGoalLabelAdmission(issue, events, owner, issueNumber, repos
   if (goalEvents.length === 0) return null;
   const latest = goalEvents[goalEvents.length - 1];
   if (asText(latest?.actor?.login).toLowerCase() !== asText(owner).toLowerCase()) return null;
-  return sourceImplementationAdmission(issueNumber, repository, deriveGoalBodyResourceIds(issue?.body, repository));
+  // Owner-labeled issues without explicit admission comments cannot be admitted.
+  // File path references in the body (e.g. from templates) do not grant implementation authority.
+  // An explicit OWNER-authenticated stephanos-goal-admission-v1 comment is required.
+  return null;
 }
 
 function trustedOwnerAdmission(comments, owner, issueNumber, repository) {
