@@ -1891,6 +1891,7 @@ export function buildSupportSnapshot({
   uiRealityStartupStatus = null,
 }) {
   const canonicalTruth = runtimeStatus?.canonicalRouteRuntimeTruth || {};
+  const sharedWorkspaceLearning = runtimeStatus?.sharedWorkspaceLearning || {};
   const sourceDistAlignment = orchestrationTruth?.canonicalSourceDistAlignment || {};
   const canonicalHostedRouteTruth = runtimeContext?.canonicalHostedRouteTruth || canonicalTruth?.hostedRouteTruth || null;
   const resolvedOrigin = asText(origin || runtimeContext?.frontendOrigin || safeApiStatus?.frontendOrigin || '', 'n/a');
@@ -2969,6 +2970,10 @@ export function buildSupportSnapshot({
     `Timestamp: ${asText(now?.toISOString?.(), 'n/a')}`,
     `Origin: ${resolvedOrigin}`,
     `URL: ${resolvedUrl}`,
+    `Shared Workspace Learning State: ${asText(sharedWorkspaceLearning.state, 'unknown')}`,
+    `Shared Workspace Lesson Count: ${String(Number(sharedWorkspaceLearning.lessonCount || 0))}`,
+    `Shared Workspace Latest Lesson: ${asText(sharedWorkspaceLearning.latestLessonId, 'none')}`,
+    `Shared Workspace Latest Lesson Summary: ${asText(sharedWorkspaceLearning.latestLessonSummary, 'none')}`,
     `Launch State: ${asText(runtimeStatus?.appLaunchState)}`,
     `Route Mode: ${asText(runtimeStatus?.effectiveRouteMode)}`,
     `Requested Route Mode: ${asText(runtimeStatus?.requestedRouteMode)}`,
@@ -3962,7 +3967,7 @@ export function buildSupportSnapshot({
     `Local AI Runner Parse Attempted: ${asText(builderWorkbenchSupportMetadata.local_ai_runner_parse_attempted, 'no')}`,
     `Local AI Runner Parse Input Length: ${asText(builderWorkbenchSupportMetadata.local_ai_runner_parse_input_length, '0')}`,
     `Local AI Runner Parse Result Status: ${asText(builderWorkbenchSupportMetadata.local_ai_runner_parse_result_status, 'empty')}`,
-    `Workbench Output Viewport Status: ${asText(builderWorkbenchSupportMetadata.workbench_output_viewport_status, 'unknown')}`, 
+    `Workbench Output Viewport Status: ${asText(builderWorkbenchSupportMetadata.workbench_output_viewport_status, 'unknown')}`,
     `Local AI Review Result Present: ${asText(builderWorkbenchSupportMetadata.builder_workbench_local_ai_review_result_present, 'no')}`,
     `OpenClaw Research Result Present: ${asText(builderWorkbenchSupportMetadata.builder_workbench_openclaw_research_result_present, 'no')}`,
     `OpenClaw Web Research Intake Status: ${asText(builderWorkbenchSupportMetadata.openclaw_web_research_intake_status, 'idle')}`,
