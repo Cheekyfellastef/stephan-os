@@ -604,7 +604,19 @@
             tiles.forEach((tile, index) => {
                 const card = document.createElement('a');
                 card.className = 'tile-card';
-                card.href = `../${tile.slug}/`;
+                const manifestUrl = new URL(`../${tile.slug}/app.json`, document.baseURI);
+                fetch(manifestUrl).then(async response => {
+                    if (!response.ok) throw new Error('Manifest unavailable');
+                    const manifest = await response.json();
+                    const entry = manifest.launchEntry || manifest.runtimeEntry || manifest.entry;
+                    if (typeof entry !== 'string' || !entry.trim()) throw new Error('Missing entry');
+                    const url = new URL(entry, manifestUrl);
+                    if (url.origin !== location.origin) throw new Error('External entry');
+                    card.href = url.href;
+                }).catch(() => {
+                    card.setAttribute('aria-disabled', 'true');
+                    card.title = `${tile.name} launch entry unavailable`;
+                });
                 card.style.textDecoration = 'none';
                 card.style.color = 'inherit';
                 card.style.animationDelay = (index * 0.05) + 's';

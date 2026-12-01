@@ -186,14 +186,6 @@ export default function AutonomousAgentsTile({ uiLayout, togglePanel } = {}) {
         impact: opportunity.impactScore >= 70 ? 'high' : opportunity.impactScore >= 40 ? 'medium' : 'low',
       }));
 
-      const impactOrder = { high: 3, medium: 2, low: 1 };
-      allOpportunities.sort((a, b) => {
-        const impactDiff = impactOrder[b.impact] - impactOrder[a.impact];
-        if (impactDiff !== 0) return sortImpact === 'desc' ? impactDiff : -impactDiff;
-        // Secondary sort by timestamp (newer first)
-        return new Date(b.detectedAt) - new Date(a.detectedAt);
-      });
-
       setOpportunities(allOpportunities);
     } catch (error) {
       console.error('Error fetching autonomous opportunities:', error);
@@ -213,12 +205,20 @@ export default function AutonomousAgentsTile({ uiLayout, togglePanel } = {}) {
   useEffect(() => {
     const interval = setInterval(fetchOpportunities, REFRESH_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [sortImpact]);
+  }, []);
 
   // Sort opportunities by impact
   const handleSortToggle = () => {
     setSortImpact(prev => prev === 'desc' ? 'asc' : 'desc');
   };
+
+  const impactOrder = { high: 3, medium: 2, low: 1 };
+  const sortedOpportunities = [...opportunities].sort((a, b) => {
+    const impactDiff = impactOrder[b.impact] - impactOrder[a.impact];
+    if (impactDiff !== 0) return sortImpact === 'desc' ? impactDiff : -impactDiff;
+    // Secondary sort by timestamp (newer first)
+    return new Date(b.detectedAt) - new Date(a.detectedAt);
+  });
 
   // Count opportunities by impact level
   const highImpactCount = opportunities.filter(o => o.impact === 'high').length;
@@ -364,7 +364,7 @@ export default function AutonomousAgentsTile({ uiLayout, togglePanel } = {}) {
       {/* Opportunities List */}
       <div style={{ maxHeight: '400px', overflowY: 'auto' }}>
         {opportunities.length > 0 ? (
-          opportunities.map((opportunity, index) => (
+          sortedOpportunities.map((opportunity, index) => (
             <OpportunityCard
               key={`${opportunity.sourceAgent}-${opportunity.id}-${index}`}
               opportunity={opportunity}
