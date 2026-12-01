@@ -6,7 +6,7 @@ import { createLogger } from '../utils/logger.js';
 const logger = createLogger('durable-memory-service');
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DATA_DIR = path.resolve(__dirname, '../data');
+const DATA_DIR = path.resolve(__dirname, '../data/memory');
 const DURABLE_MEMORY_FILE = path.join(DATA_DIR, 'durable-memory.json');
 const SCHEMA_VERSION = 2;
 
@@ -106,8 +106,21 @@ export class DurableMemoryService {
     return sanitizeStore(this.store);
   }
 
-  setStore(payload = {}, source = 'runtime') {
+  setStore(payload = {}, source = 'runtime', options = {}) {
     this.load();
+    const ifUnmodifiedSince = normalizeString(options?.ifUnmodifiedSince);
+    const currentUpdatedAt = normalizeString(this.store?.updatedAt);
+    if (ifUnmodifiedSince && currentUpdatedAt && ifUnmodifiedSince !== currentUpdatedAt) {
+      const conflictError = new Error('Durable memory write rejected because canonical state changed since client hydration.');
+      conflictError.code = 'DURABLE_MEMORY_CONFLICT';
+      conflictError.status = 409;
+      conflictError.details = {
+        ifUnmodifiedSince,
+        currentUpdatedAt,
+      };
+      throw conflictError;
+    }
+
     this.store = sanitizeStore({
       ...payload,
       updatedAt: new Date().toISOString(),

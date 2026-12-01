@@ -8,7 +8,8 @@ import {
   normalizeStephanosHomeNode,
   probeStephanosHomeNode,
   resolveStephanosBackendBaseUrl,
-  resolveStephanosBackendTarget,
+  validateStephanosHomeBridgeUrl,
+  STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL,
 } from '../shared/runtime/stephanosHomeNode.mjs';
 import { STEPHANOS_SESSION_MEMORY_STORAGE_KEY } from '../shared/runtime/stephanosSessionMemory.mjs';
 import { validateStephanosRuntime } from '../system/apps/app_validator.js';
@@ -138,24 +139,44 @@ test('resolveStephanosBackendBaseUrl uses the current LAN host before falling ba
   );
 });
 
-test('resolveStephanosBackendBaseUrl leaves hosted-web backend target unresolved when no explicit target exists', () => {
+test('resolveStephanosBackendBaseUrl avoids static GitHub Pages origin fallback when no home node is configured', () => {
   assert.equal(
-    resolveStephanosBackendBaseUrl({ currentOrigin: 'https://cheekyfellastef.github.io' }),
-    '',
-  );
-  assert.notEqual(
     resolveStephanosBackendBaseUrl({ currentOrigin: 'https://cheekyfellastef.github.io' }),
     'http://localhost:8787',
   );
+  assert.notEqual(
+    resolveStephanosBackendBaseUrl({ currentOrigin: 'https://cheekyfellastef.github.io' }),
+    'https://cheekyfellastef.github.io',
+  );
 });
 
-test('resolveStephanosBackendTarget reports static-origin same-origin /api fallback as invalid', () => {
-  const target = resolveStephanosBackendTarget({ currentOrigin: 'https://cheekyfellastef.github.io' });
-  assert.equal(target.resolved, false);
-  assert.equal(target.resolvedUrl, '');
-  assert.equal(target.resolutionSource, 'unresolved-hosted-session');
-  assert.equal(target.fallbackUsed, false);
-  assert.match(target.invalidReason, /same-origin \/api is invalid on static host/i);
+test('validateStephanosHomeBridgeUrl accepts a secure remote bridge URL and rejects malformed/loopback/frontend targets', () => {
+  const valid = validateStephanosHomeBridgeUrl('https://bridge.example.com', {
+    frontendOrigin: 'https://cheekyfellastef.github.io',
+  });
+  const loopback = validateStephanosHomeBridgeUrl('https://localhost:8787', {
+    frontendOrigin: 'https://cheekyfellastef.github.io',
+  });
+  const sameOrigin = validateStephanosHomeBridgeUrl('https://cheekyfellastef.github.io', {
+    frontendOrigin: 'https://cheekyfellastef.github.io',
+  });
+
+  assert.equal(valid.ok, true);
+  assert.equal(valid.normalizedUrl, 'https://bridge.example.com');
+  assert.equal(loopback.ok, false);
+  assert.match(loopback.reason, /loopback/i);
+  assert.equal(sameOrigin.ok, false);
+  assert.match(sameOrigin.reason, /frontend shell origin/i);
+});
+
+test('resolveStephanosBackendBaseUrl prioritizes valid home-node bridge URL for hosted sessions', () => {
+  const resolved = resolveStephanosBackendBaseUrl({
+    currentOrigin: 'https://cheekyfellastef.github.io',
+    manualNode: normalizeStephanosHomeNode({ host: '192.168.1.42' }),
+    bridgeUrl: 'https://bridge.example.com',
+  });
+
+  assert.equal(resolved, 'https://bridge.example.com');
 });
 
 test('resolveStephanosBackendBaseUrl ignores malformed manual backend URL and falls back safely', () => {
@@ -178,7 +199,6 @@ test('probeStephanosHomeNode keeps the candidate LAN backend when health still p
     {
       fetchImpl: async () => ({
         ok: true,
-        status: 200,
         text: async () => JSON.stringify({
           ok: true,
           service: 'stephanos-server',
@@ -244,25 +264,65 @@ test('validateStephanosRuntime boot path does not throw when no home node is con
   }
 });
 
-test('validateStephanosRuntime hosted-web emits backend target diagnostics and skips provider health when backend target is unresolved', async () => {
+test('validateStephanosRuntime rejects malformed published home-node backendUrl before runtimeContext publication', async () => {
   const originalFetch = globalThis.fetch;
   const originalWindow = globalThis.window;
   const originalLocalStorage = globalThis.localStorage;
-  const requests = [];
+  const manualNode = {
+    host: '192.168.0.198',
+    uiPort: 5173,
+    backendPort: 8787,
+    backendUrl: 'http://1:8787',
+    source: 'manual',
+  };
 
   globalThis.window = { location: { origin: 'https://cheekyfellastef.github.io' } };
   globalThis.localStorage = {
-    getItem() {
+    getItem(key) {
+      if (key === 'stephanos_home_node_manual') {
+        return JSON.stringify(manualNode);
+      }
       return null;
     },
     setItem() {},
     removeItem() {},
   };
   globalThis.fetch = async (url, options = {}) => {
-    requests.push({ url: String(url), method: options.method || 'GET' });
     if (options.method === 'HEAD') {
+      if (url === 'http://192.168.0.198:5173/') {
+        return { ok: true, status: 200, text: async () => '' };
+      }
       return { ok: false, status: 404, text: async () => '' };
     }
+
+    if (url === 'http://192.168.0.198:8787/api/health') {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          ok: true,
+          service: 'stephanos-server',
+          backend_base_url: 'http://localhost:8787',
+          published_backend_base_url: 'http://1:8787',
+        }),
+        json: async () => ({
+          ok: true,
+          service: 'stephanos-server',
+          backend_base_url: 'http://localhost:8787',
+          published_backend_base_url: 'http://1:8787',
+        }),
+      };
+    }
+
+    if (url === 'http://192.168.0.198:8787/api/ai/providers/health') {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ success: true, data: {} }),
+        json: async () => ({ success: true, data: {} }),
+      };
+    }
+
     return {
       ok: false,
       status: 404,
@@ -272,25 +332,12 @@ test('validateStephanosRuntime hosted-web emits backend target diagnostics and s
   };
 
   try {
-    const status = await validateStephanosRuntime('apps/stephanos/dist/index.html');
-    const routeDiagnostics = status.runtimeStatusModel.runtimeContext.routeDiagnostics;
-    assert.equal(routeDiagnostics.backendTargetResolutionSource, 'unresolved-hosted-session');
-    assert.equal(routeDiagnostics.backendTargetResolvedUrl, '');
-    assert.equal(routeDiagnostics.backendTargetFallbackUsed, false);
-    assert.match(routeDiagnostics.backendTargetInvalidReason, /same-origin \/api is invalid on static host/i);
-    assert.match(status.runtimeStatusModel.dependencySummary, /Hosted session has no valid backend target/i);
-    const runtimeDiagnostics = status.runtimeStatusModel.runtimeTruth?.diagnostics || {};
+    const status = await validateStephanosRuntime('apps/stephanos/dist/index.html', {}, { previousValidationState: 'unknown' });
+
+    assert.equal(status.runtimeStatusModel.runtimeContext.homeNode.backendUrl, 'http://192.168.0.198:8787');
     assert.equal(
-      (runtimeDiagnostics.blockingIssues || []).some((issue) => issue.code === 'hosted-backend-target-unresolved'),
+      status.runtimeStatusModel.runtimeContext.routeDiagnostics['home-node'].publication.backendUrlAccepted,
       true,
-    );
-    assert.equal(
-      (runtimeDiagnostics.operatorGuidance || []).some((guidance) => /Hosted session has no usable backend target/i.test(guidance)),
-      true,
-    );
-    assert.equal(
-      requests.some((request) => request.url.includes('/api/ai/providers/health')),
-      false,
     );
   } finally {
     globalThis.fetch = originalFetch;
@@ -322,7 +369,9 @@ test('validateStephanosRuntime treats a reachable home node as reachable even wh
     setItem() {},
     removeItem() {},
   };
+  const fetchCalls = [];
   globalThis.fetch = async (url, options = {}) => {
+    fetchCalls.push({ url, method: options.method || 'GET' });
     if (options.method === 'HEAD') {
       if (url === 'http://192.168.0.198:5173/') {
         return { ok: true, status: 200, text: async () => '' };
@@ -330,7 +379,8 @@ test('validateStephanosRuntime treats a reachable home node as reachable even wh
       return { ok: false, status: 404, text: async () => '' };
     }
 
-    if (url === 'http://192.168.0.198:8787/api/health') {
+    if (url === 'http://192.168.0.198:8787/api/health'
+      || url === STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/health') {
       return {
         ok: true,
         status: 200,
@@ -351,7 +401,7 @@ test('validateStephanosRuntime treats a reachable home node as reachable even wh
       };
     }
 
-    if (url === 'http://192.168.0.198:8787/api/ai/providers/health') {
+    if (url === STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/ai/providers/health') {
       return {
         ok: true,
         status: 200,
@@ -372,6 +422,16 @@ test('validateStephanosRuntime treats a reachable home node as reachable even wh
     const status = await validateStephanosRuntime('apps/stephanos/dist/index.html', {}, { previousValidationState: 'unknown' });
 
     assert.equal(status.state, 'healthy');
+    const transport = status.runtimeStatusModel.runtimeContext.backendTransport;
+    assert.equal(transport.requestedBaseUrl, 'http://192.168.0.198:8787');
+    assert.equal(transport.resolvedBaseUrl, STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL);
+    assert.equal(transport.attemptedUrl, STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/health');
+    assert.equal(transport.requestAttempted, true);
+    assert.equal(transport.responseObserved, true);
+    assert.equal(transport.requestSucceeded, true);
+    assert.equal(transport.policyReplacementUsed, true);
+    assert.equal(transport.resolutionFallbackUsed, false);
+    assert.ok(fetchCalls.some(call => call.method === 'GET' && call.url === transport.attemptedUrl));
     assert.equal(status.runtimeStatusModel.routeKind, 'home-node');
     assert.equal(status.runtimeStatusModel.homeNodeReachable, true);
     assert.equal(status.runtimeStatusModel.runtimeContext.homeNode.backendUrl, 'http://192.168.0.198:8787');
@@ -1086,7 +1146,9 @@ test('validateStephanosRuntime counts backend-published routes for hosted forens
     setItem() {},
     removeItem() {},
   };
+  const fetchCalls = [];
   globalThis.fetch = async (url, options = {}) => {
+    fetchCalls.push({ url, method: options.method || 'GET' });
     if (options.method === 'HEAD') {
       if (url === 'http://192.168.0.198:5173/') {
         return { ok: true, status: 200, text: async () => '' };
@@ -1094,7 +1156,8 @@ test('validateStephanosRuntime counts backend-published routes for hosted forens
       return { ok: false, status: 404, text: async () => '' };
     }
 
-    if (url === 'http://192.168.0.198:8787/api/health') {
+    if (url === 'http://192.168.0.198:8787/api/health'
+      || url === STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/health') {
       const payload = {
         service: 'stephanos-server',
         published_backend_base_url: 'http://192.168.0.198:8787',
@@ -1118,7 +1181,7 @@ test('validateStephanosRuntime counts backend-published routes for hosted forens
       };
     }
 
-    if (url === 'http://192.168.0.198:8787/api/ai/providers/health') {
+    if (url === STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/ai/providers/health') {
       return {
         ok: true,
         status: 200,
@@ -1137,6 +1200,16 @@ test('validateStephanosRuntime counts backend-published routes for hosted forens
   try {
     const status = await validateStephanosRuntime('apps/stephanos/dist/index.html', {}, { previousValidationState: 'unknown' });
 
+    const transport = status.runtimeStatusModel.runtimeContext.backendTransport;
+    assert.equal(transport.requestedBaseUrl, 'http://192.168.0.198:8787');
+    assert.equal(transport.resolvedBaseUrl, STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL);
+    assert.equal(transport.attemptedUrl, STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/health');
+    assert.equal(transport.requestAttempted, true);
+    assert.equal(transport.responseObserved, true);
+    assert.equal(transport.requestSucceeded, true);
+    assert.equal(transport.policyReplacementUsed, true);
+    assert.equal(transport.resolutionFallbackUsed, false);
+    assert.ok(fetchCalls.some(call => call.method === 'GET' && call.url === transport.attemptedUrl));
     assert.equal(status.runtimeStatusModel.routeForensics.runtimeRoutePublished, true);
     assert.equal(status.runtimeStatusModel.routeForensics.firstBadTransition, '');
     assert.equal(status.runtimeStatusModel.routeForensics.evidence.backendRoutePublished, true);
@@ -1312,5 +1385,41 @@ test('validateStephanosRuntime surfaces explicit manual home-node failure reason
     globalThis.fetch = originalFetch;
     globalThis.window = originalWindow;
     globalThis.localStorage = originalLocalStorage;
+  }
+});
+
+
+test('validator records actual failed or non-service HTTPS probes without promoting backend health', async () => {
+  const original = { fetch: globalThis.fetch, window: globalThis.window, localStorage: globalThis.localStorage };
+  try {
+    for (const outcome of ['network-error', 'other-service', 'empty-response']) {
+      const calls = [];
+      globalThis.window = { location: { origin: 'https://operator.github.io' } };
+      globalThis.localStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
+      const upstream = Object.freeze(Object.assign(new Error('controlled network failure'), { baseUrl: 'https://forged.example' }));
+      globalThis.fetch = async (url, options = {}) => {
+        calls.push({ url, method: options.method || 'GET' });
+        if (url === STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/health') {
+          if (outcome === 'network-error') throw upstream;
+          return { ok: true, status: 200, text: async () => outcome === 'empty-response' ? '' : '{"service":"unrelated-service"}' };
+        }
+        return { ok: false, status: 404, text: async () => '', json: async () => ({}) };
+      };
+      const result = await validateStephanosRuntime('apps/stephanos/dist/index.html');
+      const transport = result.runtimeStatusModel.runtimeContext.backendTransport;
+      assert.equal(transport.resolvedBaseUrl, STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL);
+      assert.equal(transport.attemptedUrl, STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/health');
+      assert.equal(transport.requestAttempted, true);
+      assert.equal(transport.responseObserved, outcome !== 'network-error');
+      assert.equal(transport.requestSucceeded, outcome !== 'network-error');
+      assert.equal(result.runtimeStatusModel.backendAvailable, false);
+      assert.doesNotMatch(result.runtimeStatusModel.runtimeContext.backendTargetInvalidReason, /Same-origin static-host/);
+      assert.match(result.runtimeStatusModel.runtimeContext.backendTargetInvalidReason, outcome === 'network-error' ? /no response was observed/ : /did not verify a Stephanos service/);
+      assert.notEqual(result.runtimeStatusModel.runtimeContext.actualTargetUsed, 'https://forged.example');
+      assert.equal(result.runtimeStatusModel.runtimeContext.backendTargetResolvedUrl, '');
+      assert.equal(calls.some(call => call.method === 'POST'), false);
+    }
+  } finally {
+    globalThis.fetch = original.fetch; globalThis.window = original.window; globalThis.localStorage = original.localStorage;
   }
 });

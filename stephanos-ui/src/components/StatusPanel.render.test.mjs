@@ -28,6 +28,8 @@ function createBaseStore(overrides = {}) {
     fallbackOrder: ['groq', 'gemini', 'mock'],
     providerHealth: {},
     getActiveProviderConfig: () => ({ baseURL: '', model: '' }),
+    getEffectiveProviderConfig: () => ({ baseURL: '', model: '' }),
+    getEffectiveProviderConfigs: () => ({ ollama: { baseURL: '', model: '' } }),
     getActiveProviderConfigSource: () => 'saved:session',
     uiDiagnostics: {
       componentMarker: 'test-marker',
@@ -89,6 +91,7 @@ const appAliases = {
   './components/RoadmapPanel': nullComponentPath,
   './components/SimulationHistoryPanel': nullComponentPath,
   './components/ProviderToggle': nullComponentPath,
+  './components/MissionPacketQueuePanel': nullComponentPath,
 };
 
 const appWithRealConsoleAliases = {
@@ -109,6 +112,7 @@ const appWithRealConsoleAliases = {
   './components/RoadmapPanel': nullComponentPath,
   './components/SimulationHistoryPanel': nullComponentPath,
   './components/ProviderToggle': nullComponentPath,
+  './components/MissionPacketQueuePanel': nullComponentPath,
 };
 
 test('StatusPanel renders when runtimeStatusModel is null or undefined', async () => {
@@ -118,6 +122,8 @@ test('StatusPanel renders when runtimeStatusModel is null or undefined', async (
 
   assert.match(rendered, /Status/);
   assert.match(rendered, /Copy Support Snapshot/);
+  assert.doesNotMatch(rendered, /Copy Support Snapshot \[IGNITION LOCAL\]/);
+  assert.match(rendered, /Copy Codex Handoff Packet/);
   assert.match(rendered, /Launch State:/);
   assert.match(rendered, /Dependency Summary: pending/);
   assert.match(rendered, /Final Route Source: unknown/);
@@ -128,7 +134,7 @@ test('StatusPanel renders when runtimeStatusModel is null or undefined', async (
 test('StatusPanel renders truthful placeholders when finalRoute is missing', async () => {
   const { renderStatusPanel } = await importBundledModule(path.join(srcRoot, 'test/renderStatusPanelEntry.jsx'), statusPanelAliases, 'status-panel');
   globalThis.__STEPHANOS_TEST_AI_STORE__ = createBaseStore({
-    runtimeStatusModel: {
+      runtimeStatusModel: {
       appLaunchState: 'degraded',
       requestedRouteMode: 'auto',
       effectiveRouteMode: 'auto',
@@ -179,6 +185,51 @@ test('StatusPanel renders truthful placeholders when providerEligibility is miss
   assert.match(rendered, /Cloud Providers Eligible: pending/);
 });
 
+test('StatusPanel renders freshness routing metadata from last execution', async () => {
+  const { renderStatusPanel } = await importBundledModule(path.join(srcRoot, 'test/renderStatusPanelEntry.jsx'), statusPanelAliases, 'status-panel');
+  globalThis.__STEPHANOS_TEST_AI_STORE__ = createBaseStore({
+    lastExecutionMetadata: {
+      freshness_need: 'high',
+      selected_answer_mode: 'fallback-stale-risk',
+      stale_risk: 'high',
+      freshness_reason: 'current office-holder query',
+      freshness_warning: 'Fresh route unavailable; answer may be stale.',
+      ai_policy_mode: 'local-first-cloud-when-needed',
+      ai_policy_reason: 'Fresh cloud route was required but unavailable; using truthful stale-risk fallback.',
+      context_assembly_used: true,
+      context_assembly_mode: 'task-aware',
+      context_sources_used: ['runtimeTruth', 'memory'],
+      self_build_prompt_detected: false,
+      system_awareness_level: 'multi-source',
+      context_integrity_preserved: true,
+      proposal_packet_active: true,
+      proposal_packet_mode: 'self-build-mission-synthesis',
+      proposal_packet_confidence: 'medium',
+      proposal_packet_truth_preserved: true,
+      codex_handoff_available: true,
+      operator_approval_required: true,
+      execution_eligible: false,
+      proposed_move_id: 'codex-handoff-generator',
+      proposed_move_title: 'Codex handoff generator',
+      proposed_move_rationale: 'High-value move with prerequisites currently observed.',
+      proposal_packet_warnings: ['proposal system signal not observed; proposal bridge moves are inferred priorities'],
+    },
+  });
+  const rendered = renderStatusPanel();
+
+  assert.match(rendered, /Last Freshness Need: high/);
+  assert.match(rendered, /Last Answer Mode: fallback-stale-risk/);
+  assert.match(rendered, /Last Freshness Warning: Fresh route unavailable; answer may be stale\./);
+  assert.match(rendered, /AI Policy Mode: local-first-cloud-when-needed/);
+  assert.match(rendered, /AI Policy Reason: Fresh cloud route was required but unavailable; using truthful stale-risk fallback\./);
+  assert.match(rendered, /\[SYSTEM AWARENESS\] Context Assembly Used: true/);
+  assert.match(rendered, /\[SYSTEM AWARENESS\] Assembly Mode: task-aware/);
+  assert.match(rendered, /\[SYSTEM AWARENESS\] Context Integrity Preserved: true/);
+  assert.match(rendered, /\[MISSION PACKET\] Active: true/);
+  assert.match(rendered, /\[MISSION PACKET\] Approval Required: true/);
+  assert.match(rendered, /\[MISSION PACKET\] Execution Eligible: false/);
+});
+
 test('StatusPanel renders runtime adjudicator diagnostics from canonical runtime truth', async () => {
   const { renderStatusPanel } = await importBundledModule(path.join(srcRoot, 'test/renderStatusPanelEntry.jsx'), statusPanelAliases, 'status-panel');
   globalThis.__STEPHANOS_TEST_AI_STORE__ = createBaseStore({
@@ -195,12 +246,16 @@ test('StatusPanel renders runtime adjudicator diagnostics from canonical runtime
         preferredTarget: 'https://stephanos.example',
         actualTarget: 'https://api.stephanos.example',
       },
-      finalRouteTruth: {
-        routeKind: 'cloud',
-        requestedProvider: 'groq',
-        selectedProvider: 'groq',
-        executedProvider: 'groq',
-      },
+        finalRouteTruth: {
+          routeKind: 'cloud',
+          requestedProvider: 'groq',
+          selectedProvider: 'groq',
+          executedProvider: 'groq',
+          winningTransportKind: 'internet',
+          routeSelectionSource: 'runtime-truth-adjudication',
+          routeAutoSwitchActive: true,
+          routeAutoSwitchReason: 'Auto-switched from home-node to cloud based on deterministic route scoring.',
+        },
       runtimeTruth: {
         session: { sessionKind: 'hosted-web', nonLocalSession: true },
         route: { winningReason: 'cloud route won' },
@@ -211,7 +266,10 @@ test('StatusPanel renders runtime adjudicator diagnostics from canonical runtime
       runtimeAdjudication: {
         issues: [{ code: 'x' }, { code: 'y' }],
       },
-      runtimeContext: {},
+      runtimeContext: {
+        routeCandidates: [{ candidateKey: 'cloud' }],
+        routeCandidateWinner: { candidateKey: 'cloud' },
+      },
       readyCloudProviders: [],
       readyLocalProviders: [],
       attemptOrder: [],
@@ -222,7 +280,27 @@ test('StatusPanel renders runtime adjudicator diagnostics from canonical runtime
   assert.match(rendered, /Adjudicator Blocking Issues: 1/);
   assert.match(rendered, /Adjudicator Warnings: 1/);
   assert.match(rendered, /Adjudicator Total Issues: 2/);
+  assert.match(rendered, /Winning Transport Kind: internet/);
+  assert.match(rendered, /Route Auto Switch Active: yes/);
+  assert.match(rendered, /Route Candidate Count: 1/);
   assert.match(rendered, /Executable Provider \(Adjudicated\): groq/);
+});
+
+test('StatusPanel renders warmup retry truth rows without crashing on sparse metadata', async () => {
+  const { renderStatusPanel } = await importBundledModule(path.join(srcRoot, 'test/renderStatusPanelEntry.jsx'), statusPanelAliases, 'status-panel');
+  globalThis.__STEPHANOS_TEST_AI_STORE__ = createBaseStore({
+    lastExecutionMetadata: {
+      selected_provider_model_warmup_likely: true,
+      selected_provider_warmup_retry_eligible: true,
+      selected_provider_warmup_retry_applied: true,
+      selected_provider_warmup_retry_reason: 'ollama-cold-start-timeout',
+      selected_provider_warmup_retry_timeout_ms: 105000,
+      selected_provider_fallback_after_warmup_retry: true,
+    },
+  });
+  const rendered = renderStatusPanel();
+  assert.match(rendered, /Copy Support Snapshot/);
+  assert.match(rendered, /Status/);
 });
 
 
@@ -442,4 +520,29 @@ test('StatusPanel truth rows degrade uiReachable honestly and keep provider stag
   assert.match(rendered, /Selected Route UI Reachable: no/);
   assert.doesNotMatch(rendered, /Route Kind: cloud/);
   assert.doesNotMatch(rendered, /Requested Provider: mock/);
+});
+
+test('StatusPanel renders mission synthesis rows without crashing on partial metadata', async () => {
+  const { renderStatusPanel } = await importBundledModule(path.join(srcRoot, 'test/renderStatusPanelEntry.jsx'), statusPanelAliases, 'status-panel');
+  globalThis.__STEPHANOS_TEST_AI_STORE__ = createBaseStore({
+    lastExecutionMetadata: {
+      planning_intent_detected: true,
+      planning_mode: 'self-build-mission-synthesis',
+      recommendation_reason: 'Top move strengthens bounded orchestration.',
+      planning_evidence_sources: ['runtimeTruth'],
+      proposal_eligible: true,
+      codex_handoff_eligible: false,
+      memory_elevation_active: true,
+      elevated_memory_count: 2,
+      top_memory_influencers: [{ memoryClass: 'build-relevant-memory', summary: 'dist parity recurrence', sourceType: 'durable-memory', graphLinks: [{ state: 'deferred' }] }],
+    },
+  });
+
+  const rendered = renderStatusPanel();
+  assert.match(rendered, /\[MISSION SYNTHESIS\] Active: true/);
+  assert.match(rendered, /\[MISSION SYNTHESIS\] Recommended Move: n\/a/);
+  assert.match(rendered, /\[MISSION SYNTHESIS\] Recommendation Reason: Top move strengthens bounded orchestration\./);
+  assert.match(rendered, /\[MISSION SYNTHESIS\] Proposal Eligible: true/);
+  assert.match(rendered, /\[MEMORY ELEVATION\] Active: true/);
+  assert.match(rendered, /\[MEMORY ELEVATION\] Top Influencers: build-relevant-memory · dist parity recurrence · durable-memory · graph-deferred/);
 });

@@ -1,0 +1,2406 @@
+{
+  "schemaVersion": 2,
+  "updatedAt": "2026-04-27T11:44:38.208Z",
+  "records": {
+    "continuity::ai-1775391127518-iex7u-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "Sort the hosted/local routing issue",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-05T12:12:07.518Z",
+      "updatedAt": "2026-04-05T12:12:07.518Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775391127518-iex7u-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "To sort the hosted/local routing issue, follow these steps:\n\n1. **Identify the context**: Determine if the user is accessing the system locally or remotely (hosted).\n\n2. **Local-first policy**: As per workflow preference, Stephanos should favor local-first operations.\n\n3. **Backend architecture**: Check if the backend API is accessible both locally and remotely.\n\n4. **Provider readiness**: Assess which providers (lik",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-05T12:12:07.518Z",
+      "updatedAt": "2026-04-05T12:12:07.518Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775391380131-c4j1q-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "Build a system to improve retrieval ranking",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-05T12:16:20.131Z",
+      "updatedAt": "2026-04-05T12:16:20.131Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775391380131-c4j1q-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "To build a system that improves retrieval ranking, you can follow these steps:\n\n1. **Define the problem**: Identify the context in which the system will operate (e.g., web search, product recommendations).\n\n2. **Collect and preprocess data**: Gather user interactions, click-through rates, or other relevant metrics. Clean and normalize the data to improve model performance.\n\n3. **Analyze user behavior patterns**: Use ",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-05T12:16:20.131Z",
+      "updatedAt": "2026-04-05T12:16:20.131Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775393246399-573ih-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "Give me the build prompt for the next system",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-05T12:47:26.399Z",
+      "updatedAt": "2026-04-05T12:47:26.399Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775393246399-573ih-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "To generate a build prompt for the next system in your Stephanos OS environment, you would typically follow these steps:\n\n1. **Identify the system**: Determine which system needs to be built next. This could be a core component like `system/apps/entry_rules.js`, or a utility service.\n\n2. **Check dependencies**: Ensure that any necessary prerequisites for building the system have been met.\n\n3. **Craft the build prompt",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-05T12:47:26.399Z",
+      "updatedAt": "2026-04-05T12:47:26.399Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775393320660-mvumu-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "Build a detailed codex prompt to diagnose hosted/local routing drift and propose a fix",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-05T12:48:40.660Z",
+      "updatedAt": "2026-04-05T12:48:40.660Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775393320660-mvumu-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "Codex Prompt: Diagnose Hosted/Local Routing Drift & Propose Fix\n\n## Step 1: Gather Contextual Information\n- Inspect `launcher.json` or equivalent config file for routing rules.\n- Check `shared/runtime/routes.js` for any route definitions that interact with hosted/local contexts.\n\n## Step 2: Analyze Routing Truth\n- Examine UI diagnostics and telemetry logs to identify inconsistencies in route execution.\n- Verify that ",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-05T12:48:40.660Z",
+      "updatedAt": "2026-04-05T12:48:40.660Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775393430831-d5r0j-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "Summarize the timeout policy layers now in use",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-05T12:50:30.831Z",
+      "updatedAt": "2026-04-05T12:50:30.831Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775393430831-d5r0j-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "The current timeout policy layers involve a combination of local and cloud-based processes. In situations where requests are routed through Ollama to GPT-OS:20b, a longer timeout of 60000ms might be required.\n\nStephanos, being privacy-focused, aims to stay local-first whenever possible. This approach may affect the specific timeout settings that are in use at any given time.",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-05T12:50:30.831Z",
+      "updatedAt": "2026-04-05T12:50:30.831Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775422104493-onspq-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "who am i talking to",
+        "route": "assistant",
+        "requestedProvider": "groq",
+        "selectedProvider": "groq"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-05T20:48:24.493Z",
+      "updatedAt": "2026-04-05T20:48:24.493Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775422104493-onspq-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (groq).",
+      "payload": {
+        "outputPreview": "You’re chatting with **Stephanos OS**, the command‑deck style mission console assistant.",
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-05T20:48:24.493Z",
+      "updatedAt": "2026-04-05T20:48:24.493Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775502945881-kpoav-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "who am i speaking to",
+        "route": "assistant",
+        "requestedProvider": "gemini",
+        "selectedProvider": "gemini"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:15:45.881Z",
+      "updatedAt": "2026-04-06T19:15:45.881Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775502945881-kpoav-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (gemini).",
+      "payload": {
+        "outputPreview": "Gemini API key is missing.",
+        "provider": "gemini",
+        "model": "gemini-2.5-flash",
+        "fallbackUsed": false,
+        "fallbackReason": "Gemini API key is missing.",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:15:45.881Z",
+      "updatedAt": "2026-04-06T19:15:45.881Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775504743491-llp06-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "who am i speaking to",
+        "route": "assistant",
+        "requestedProvider": "gemini",
+        "selectedProvider": "gemini"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:45:43.491Z",
+      "updatedAt": "2026-04-06T19:45:43.491Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775504743491-llp06-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (gemini).",
+      "payload": {
+        "outputPreview": "You are speaking to Stephanos OS, your command-deck mission console assistant.",
+        "provider": "gemini",
+        "model": "gemini-2.5-flash",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:45:43.491Z",
+      "updatedAt": "2026-04-06T19:45:43.491Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775504782574-sazps-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "who am i speaking to",
+        "route": "assistant",
+        "requestedProvider": "groq",
+        "selectedProvider": "groq"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:46:22.574Z",
+      "updatedAt": "2026-04-06T19:46:22.574Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775504782574-sazps-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (groq).",
+      "payload": {
+        "outputPreview": "You’re speaking to **Stephanos OS** – a local‑first, command‑deck style mission console assistant.",
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:46:22.574Z",
+      "updatedAt": "2026-04-06T19:46:22.574Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775504839769-xnhzc-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "who am i speaking to",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:47:19.769Z",
+      "updatedAt": "2026-04-06T19:47:19.769Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775504839769-xnhzc-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "You are speaking to an AI assistant designed to help you with various tasks and information needs. In this context, I am here to assist you with Stephanos-related queries or tasks.",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:47:19.769Z",
+      "updatedAt": "2026-04-06T19:47:19.769Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775504936187-o2uw0-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what ais are connected to the system",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:48:56.187Z",
+      "updatedAt": "2026-04-06T19:48:56.187Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775504936187-o2uw0-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "As an AI assistant, I am directly connected to the Stephanos system. This allows me to provide information, assistance, and interact with other components within the platform.\n\nThere may be other AI integrations or services that Stephanos leverages for specific tasks or features, but my direct connection is to the core AI component of the system.",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:48:56.187Z",
+      "updatedAt": "2026-04-06T19:48:56.187Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775504990767-060fs-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "which api keys have been stored in the backend",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:49:50.767Z",
+      "updatedAt": "2026-04-06T19:49:50.767Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775504990767-060fs-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "As a Stephanos console assistant, I do not have direct access to real-time backend data or API keys. The information about stored API keys would typically be managed by system administrators or within secure storage configurations.\n\nIf you need to check for API keys in the backend, you can follow these general steps:\n\n1. Access the backend management interface.\n2. Look for sections related to authentication or API ke",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:49:50.767Z",
+      "updatedAt": "2026-04-06T19:49:50.767Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775505062865-afep9-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what would cause you to switch to another ai provider",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:51:02.865Z",
+      "updatedAt": "2026-04-06T19:51:02.865Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775505062865-afep9-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "As a mission console AI like Stephanos, I am designed to support multiple AI providers seamlessly. However, there could be a few reasons for switching to another AI provider:\n\n1. **Improved performance**: If the new provider offers better response times or accuracy in handling tasks.\n\n2. **New features or capabilities**: The new provider might introduce innovative features that enhance mission console functionality.\n",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:51:02.865Z",
+      "updatedAt": "2026-04-06T19:51:02.865Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775505119672-9a9z1-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "will your answer speed get faster",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:51:59.672Z",
+      "updatedAt": "2026-04-06T19:51:59.672Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775505119672-9a9z1-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "As an AI assistant, my response speed can be influenced by various factors, including:\n\n1. **System load:** The performance of the system running the AI may affect response times.\n2. **Database queries:** If my responses involve data retrieval, the time taken for these operations can impact speed.\n3. **Processing complexity:** The complexity of the tasks or questions being asked can also influence response times.\n4. ",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:51:59.672Z",
+      "updatedAt": "2026-04-06T19:51:59.672Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775505382588-vlp2o-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "who is the current uk prime minister",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:56:22.588Z",
+      "updatedAt": "2026-04-06T19:56:22.588Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775505382588-vlp2o-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "As of my last update, which may not reflect real-time events, the UK Prime Minister was Boris Johnson. For the most up-to-date information, please consult a reliable news source or check an official government website.",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T19:56:22.588Z",
+      "updatedAt": "2026-04-06T19:56:22.588Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775507494548-rqikp-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "who is the current uk prime minister",
+        "route": "assistant",
+        "requestedProvider": "gemini",
+        "selectedProvider": "gemini"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T20:31:34.548Z",
+      "updatedAt": "2026-04-06T20:31:34.548Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775507494548-rqikp-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (groq).",
+      "payload": {
+        "outputPreview": "The current Prime Minister of the United Kingdom is **Rishi Sunak** (in office since 25 October 2022).",
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "fallbackUsed": true,
+        "fallbackReason": "gemini: Invalid JSON payload received. Unknown name \"config\": Cannot find field.",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T20:31:34.548Z",
+      "updatedAt": "2026-04-06T20:31:34.548Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775508706592-g4sgm-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "who is the current uk prime minister",
+        "route": "assistant",
+        "requestedProvider": "gemini",
+        "selectedProvider": "gemini"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T20:51:46.592Z",
+      "updatedAt": "2026-04-06T20:51:46.592Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775508706592-g4sgm-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (gemini).",
+      "payload": {
+        "outputPreview": "The current Prime Minister of the UK is Sir Keir Starmer. He assumed office on July 5, 2024, following the Labour Party's victory in the general election.",
+        "provider": "gemini",
+        "model": "gemini-2.5-flash",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T20:51:46.592Z",
+      "updatedAt": "2026-04-06T20:51:46.592Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775508790268-t16p5-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "how do transformers work",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T20:53:10.269Z",
+      "updatedAt": "2026-04-06T20:53:10.269Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775508790268-t16p5-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "Transformers are a type of deep learning architecture that was introduced by Vaswani et al. in their 2017 paper \"Attention is All You Need.\"\n\nThe main idea behind Transformers is to use self-attention mechanisms, which enable the model to weigh different input elements based on their relevance to each other.\n\nHere's a high-level overview of how Transformers work:\n\n1. **Input Embedding:** The input sequence (e.g., wor",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T20:53:10.269Z",
+      "updatedAt": "2026-04-06T20:53:10.269Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775509092881-zgd2c-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what is the square route of 69",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T20:58:12.881Z",
+      "updatedAt": "2026-04-06T20:58:12.881Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775509092881-zgd2c-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "The square root of 69 is approximately 8.3066218480695. Keep in mind that this value is an approximation and may not be exact due to rounding errors.",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T20:58:12.881Z",
+      "updatedAt": "2026-04-06T20:58:12.881Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775509134706-t3qjk-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what is the weather like in Telford today",
+        "route": "assistant",
+        "requestedProvider": "gemini",
+        "selectedProvider": "gemini"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T20:58:54.707Z",
+      "updatedAt": "2026-04-06T20:58:54.707Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775509134706-t3qjk-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (gemini).",
+      "payload": {
+        "outputPreview": "In Telford, UK, it is currently partly cloudy with a temperature of 47°F (8°C), feeling like 45°F (7°C). The chance of rain is around 0%, and humidity is about 77%.\n\nFor the rest of Monday, April 6, 2026, the forecast for Telford, UK, indicates cloudy conditions during the day and clear skies at night, with a 10% chance of rain. Temperatures are expected to range between 36°F (2°C) and 57°F (14°C), with humidity arou",
+        "provider": "gemini",
+        "model": "gemini-2.5-flash",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T20:58:54.707Z",
+      "updatedAt": "2026-04-06T20:58:54.707Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775509177202-uij6r-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what caused the recent timeout",
+        "route": "assistant",
+        "requestedProvider": "gemini",
+        "selectedProvider": "gemini"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T20:59:37.202Z",
+      "updatedAt": "2026-04-06T20:59:37.202Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775509177202-uij6r-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (gemini).",
+      "payload": {
+        "outputPreview": "A recent timeout when routing requests to `gpt-oss:20b` through Ollama may be due to an insufficient timeout setting. Stephanos may require a longer timeout, such as 60000ms, for these operations.\n\nIf this is not the timeout you are referring to, please provide more details.",
+        "provider": "gemini",
+        "model": "gemini-2.5-flash",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-06T20:59:37.202Z",
+      "updatedAt": "2026-04-06T20:59:37.202Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775532747484-ht02p-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "who is the president of the usa",
+        "route": "assistant",
+        "requestedProvider": "gemini",
+        "selectedProvider": "gemini"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-07T03:32:27.484Z",
+      "updatedAt": "2026-04-07T03:32:27.484Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775532747484-ht02p-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (gemini).",
+      "payload": {
+        "outputPreview": "The current president of the USA is Donald John Trump. He was sworn into office as the 47th president on January 20, 2025.",
+        "provider": "gemini",
+        "model": "gemini-2.5-flash",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-07T03:32:27.484Z",
+      "updatedAt": "2026-04-07T03:32:27.484Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775532804121-bwhjn-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "how does a transformer work",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-07T03:33:24.121Z",
+      "updatedAt": "2026-04-07T03:33:24.121Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775532804121-bwhjn-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "A Transformer is a deep learning architecture introduced by Vaswani et al. in 2017 for natural language processing tasks like machine translation.\n\nThe key components that make a Transformer work are:\n\n1. **Self-Attention Mechanism**: This is the core component of the Transformer. It allows the model to weigh and combine different parts of the input sequence based on their relevance.\n\n2. **Multi-Head Attention**: The",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-07T03:33:24.122Z",
+      "updatedAt": "2026-04-07T03:33:24.122Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775599121748-9qybw-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "how does a transformer work",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-07T21:58:41.748Z",
+      "updatedAt": "2026-04-07T21:58:41.748Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775599121748-9qybw-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "A transformer is an electrical device that relies on the principles of electromagnetic induction to step up or down the voltage in an alternating current (AC) circuit.\n\nHere's a simplified explanation of how a transformer works:\n\n1. **Coils**: A transformer consists of two coils, also known as windings, typically wound around a magnetic core.\n\n2. **Magnetic Field**: When an alternating current flows through one coil,",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-07T21:58:41.748Z",
+      "updatedAt": "2026-04-07T21:58:41.748Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775599520791-5yo2r-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "who is the president of the us",
+        "route": "assistant",
+        "requestedProvider": "gemini",
+        "selectedProvider": "gemini"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-07T22:05:20.791Z",
+      "updatedAt": "2026-04-07T22:05:20.791Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775599520791-5yo2r-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (gemini).",
+      "payload": {
+        "outputPreview": "Donald John Trump is the 47th and current president of the United States. He was sworn into office on January 20, 2025.",
+        "provider": "gemini",
+        "model": "gemini-2.5-flash",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-07T22:05:20.791Z",
+      "updatedAt": "2026-04-07T22:05:20.791Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775641327444-qt1vk-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "tell me how a transformer works",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-08T09:42:07.444Z",
+      "updatedAt": "2026-04-08T09:42:07.444Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775641327444-qt1vk-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "A Transformer is a deep learning architecture introduced by Vaswani et al. in their 2017 paper \"Attention is All You Need.\" The key idea behind Transformers is to use self-attention mechanisms, which are highly parallelizable and can capture long-range dependencies in data.\n\nHere's a simplified overview of how a Transformer works:\n\n1. **Input Embedding**: The input sequence (words or tokens) is transformed into fixed",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-08T09:42:07.444Z",
+      "updatedAt": "2026-04-08T09:42:07.444Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775641813339-a83ib-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "tell me how a transformer works",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-08T09:50:13.339Z",
+      "updatedAt": "2026-04-08T09:50:13.339Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775641813339-a83ib-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "A Transformer is a key component of the modern deep learning architecture, particularly in natural language processing (NLP) tasks like machine translation.\n\nHere's a simplified explanation of how a Transformer works:\n\n1. **Self-Attention Mechanism:** The core idea of a Transformer is its multi-head self-attention mechanism. This allows the model to weigh different parts of a sentence based on their relevance.\n\n2. **",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-08T09:50:13.339Z",
+      "updatedAt": "2026-04-08T09:50:13.339Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775653429940-7w86w-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "tell me how a transformer works",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-08T13:03:49.940Z",
+      "updatedAt": "2026-04-08T13:03:49.940Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775653429940-7w86w-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (groq).",
+      "payload": {
+        "outputPreview": "**Transformer – Quick‑start guide**\n\n| Step | What happens | Why it matters |\n|------|--------------|----------------|\n| **1. Tokenization** | Text → word/ sub‑word tokens. | Gives a discrete vocabulary. |\n| **2. Embedding + Positional Encoding** | Each token gets a dense vector + a positional vector. | Adds meaning + order. |\n| **3. Encoder layers (or decoder)** | Repeated blocks of: <br>• *Multi‑head self‑attention",
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "fallbackUsed": true,
+        "fallbackReason": "ollama: Cannot connect to Ollama: it took too long to respond.",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-08T13:03:49.940Z",
+      "updatedAt": "2026-04-08T13:03:49.940Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775845616287-by6gd-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what new systems have been added and what is needed or missing",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T18:26:56.287Z",
+      "updatedAt": "2026-04-10T18:26:56.287Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775845616287-by6gd-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "Based on the provided information, several new subsystems have been added to the Stephanos project:\n\n1. Proposal Queue (`proposal_queue`): This system likely handles incoming suggestions, ideas, or proposals for improvements.\n\n2. Activity Log (`activity_log`): A record of actions performed within the system, which can be useful for auditing and tracking user interactions.\n\n3. Roadmap Service (`roadmap_ervice`): This ",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T18:26:56.287Z",
+      "updatedAt": "2026-04-10T18:26:56.287Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775849427467-b53bh-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "tell me how a transformer works",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T19:30:27.467Z",
+      "updatedAt": "2026-04-10T19:30:27.467Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775849427467-b53bh-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (groq).",
+      "payload": {
+        "outputPreview": "**Transformer basics**\n\n| Layer | Purpose | Key idea |\n|-------|---------|----------|\n| **Input embedding + positional encoding** | Turns tokens into vectors and injects order | Adds a fixed sinusoid or learned vector to each token’s embedding |\n| **Self‑attention (multi‑head)** | Computes context‑aware representation of each token | For each head: `Q = XWq`, `K = XWk`, `V = XWv`; attention = softmax(`QKᵀ / √d_k`) · ",
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "fallbackUsed": true,
+        "fallbackReason": "ollama: Cannot connect to Ollama: it took too long to respond. [connect_timeout,provider,connect-timeout,model-warmup-likely; timeoutMs=60000]",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T19:30:27.467Z",
+      "updatedAt": "2026-04-10T19:30:27.467Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775850064034-693y7-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what is 2 plus 2",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T19:41:04.034Z",
+      "updatedAt": "2026-04-10T19:41:04.034Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775850064034-693y7-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "The sum of 2 and 2 is 4.",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T19:41:04.034Z",
+      "updatedAt": "2026-04-10T19:41:04.034Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775850230774-onwm1-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "tell me how a transformer works",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T19:43:50.775Z",
+      "updatedAt": "2026-04-10T19:43:50.775Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775850230774-onwm1-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "A Transformer is a key component of modern neural network architectures, particularly in natural language processing (NLP). It was introduced by Vaswani et al. in their 2017 paper \"Attention Is All You Need.\"\n\nHere's a high-level overview of how a Transformer works:\n\n1. **Input Embeddings**: The input sequence (e.g., words in a sentence) is first converted into a set of dense vector representations, called embeddings",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T19:43:50.775Z",
+      "updatedAt": "2026-04-10T19:43:50.775Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859251977-72klf-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what is todays weather in Telford\n\n[System awareness context: include only relevant truth below; do not claim unavailable sources.]\n## memory\n{\"recentRecords\":[{\"id\":\"provider-provider--ollama-2026-04-10T22:10:29.857Z\",\"subsystem\":\"PROVIDER\",\"timestamp\":\"2026-04-10T22:10:29.857Z\"",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:14:11.977Z",
+      "updatedAt": "2026-04-10T22:14:11.977Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859251977-72klf-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "I'm sorry, but with the current local-private answer truth mode and focusing on private, local information, I cannot provide real-time weather data. For up-to-date weather information, please refer to an online weather service or a trusted mobile app that has access to live data.",
+        "provider": "ollama",
+        "model": "qwen:32b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:14:11.977Z",
+      "updatedAt": "2026-04-10T22:14:11.977Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859296724-qjtf2-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "can gemini give me the weather",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:14:56.724Z",
+      "updatedAt": "2026-04-10T22:14:56.724Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859296724-qjtf2-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "Gemini is a conversational AI platform, and while it may have some basic information about the weather, its primary focus is not on providing detailed or up-to-the-minute weather forecasts.\n\nIf you need accurate weather information, it's best to consult a dedicated weather service or app, which will provide the most reliable and current data.",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:14:56.724Z",
+      "updatedAt": "2026-04-10T22:14:56.724Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859327618-3c48e-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "who is the current uk prime minister\n\n[System awareness context: include only relevant truth below; do not claim unavailable sources.]\n## memory\n{\"recentRecords\":[{\"id\":\"cmd_1775859251998\",\"subsystem\":\"PROVIDER\",\"timestamp\":\"2026-04-10T22:14:11.998Z\",\"summary\":\"provider execution",
+        "route": "assistant",
+        "requestedProvider": "gemini",
+        "selectedProvider": "gemini"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:15:27.618Z",
+      "updatedAt": "2026-04-10T22:15:27.618Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859327618-3c48e-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (gemini).",
+      "payload": {
+        "outputPreview": "The current Prime Minister of the UK is Sir Keir Starmer. He assumed office on July 5, 2024. He is the leader of the Labour Party, which formed the government after the 2024 general election.",
+        "provider": "gemini",
+        "model": "gemini-2.5-flash",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:15:27.618Z",
+      "updatedAt": "2026-04-10T22:15:27.618Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859378955-42wix-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "how fresh can the answers from gemini be",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:16:18.955Z",
+      "updatedAt": "2026-04-10T22:16:18.955Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859378955-42wix-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "As a hypothetical AI system using information about Gemini, it would not have real-time data about the platform's current state.\n\nGemini, a cryptocurrency exchange, operates on a continuous market with transactions happening in real-time. However, the freshness of the information from Gemini or any other API would depend on how frequently that service provides updates or snapshots of their data.\n\nTo get freshest poss",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:16:18.955Z",
+      "updatedAt": "2026-04-10T22:16:18.955Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859466387-g8tby-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "if i told you gemini was an ai connected to stephanos could you remember that\n\n[System awareness context: include only relevant truth below; do not claim unavailable sources.]\n## memory\n{\"recentRecords\":[{\"id\":\"provider-provider-gemini-ollama-2026-04-10T22:16:18.973Z\",\"subsystem\"",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:17:46.388Z",
+      "updatedAt": "2026-04-10T22:17:46.388Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859466387-g8tby-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "Acknowledged. I remember that Gemini is an AI connected to Stephanos, and it was involved in recent provider execution alongside Ollama. The selected provider for the current context is Gemini, with a freshness need set to 'low'. The answer truth mode is set to 'local-private', indicating that the information comes from a local, private source. If you have any further questions or need assistance related to Gemini or",
+        "provider": "ollama",
+        "model": "qwen:32b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:17:46.388Z",
+      "updatedAt": "2026-04-10T22:17:46.388Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859557664-ly1zw-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what is gemini",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:19:17.664Z",
+      "updatedAt": "2026-04-10T22:19:17.664Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859557664-ly1zw-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "Gemini is a decentralized cryptocurrency exchange and financial platform. Launched in 2014, Gemini focuses on offering secure, regulated trading for major cryptocurrencies like Bitcoin and Ethereum. The company operates under the New York State Department of Financial Services (DFS) regulation.",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:19:17.664Z",
+      "updatedAt": "2026-04-10T22:19:17.664Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859601498-1gvld-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "i asked you to remember that gemini was an ai",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:20:01.498Z",
+      "updatedAt": "2026-04-10T22:20:01.498Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859601498-1gvld-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "Thank you for the reminder. I note that Gemini was indeed an AI platform or system. In case any context involves this information, it can be referenced accordingly.",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:20:01.498Z",
+      "updatedAt": "2026-04-10T22:20:01.498Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859646838-44bpo-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what is gemini",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:20:46.838Z",
+      "updatedAt": "2026-04-10T22:20:46.838Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775859646838-44bpo-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "Gemini is a decentralized exchange (DEX) that operates using blockchain technology. It was launched in June 2014 by the Gemini Trust Company, co-founded by the Winklevoss twins.\n\nGemini focuses on security and regulation, aiming to provide a safe and compliant platform for trading cryptocurrencies. The exchange supports various fiat currencies and popular cryptocurrencies like Bitcoin and Ethereum.",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-10T22:20:46.838Z",
+      "updatedAt": "2026-04-10T22:20:46.838Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775907152028-fa2yz-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what systems have been added",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-11T11:32:32.028Z",
+      "updatedAt": "2026-04-11T11:32:32.028Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775907152028-fa2yz-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "Several systems or features have been added to the Stephanos OS:\n\n1. Packaging-aware entry rules (`entry_rules.js`): This module helps normalize packaging and validates entry compatibility.\n\n2. Updated app validator: Uses the new packaging-aware entry validation, ensuring manifest entry is the source of truth.\n\n3. Removed self-repair fallback probing and warnings: These were unnecessary noise in the system.\n\n4. Kep (",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-11T11:32:32.028Z",
+      "updatedAt": "2026-04-11T11:32:32.028Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775907559618-gocet-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what systems are missing or need updating",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-11T11:39:19.618Z",
+      "updatedAt": "2026-04-11T11:39:19.618Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1775907559618-gocet-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "Based on the provided context, there are a few systems that might be missing, outdated, or in need of improvement:\n\n1. **Deep provider heartbeat endpoints**: While health checks cover backend reachability, it's essential to have deep heartbeats for each provider to monitor their operational status.\n\n2. **User-configurable provider settings**: The current implementation seems to be geared towards a few pre-defined pro",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-11T11:39:19.618Z",
+      "updatedAt": "2026-04-11T11:39:19.618Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1776033569118-mxhtd-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "why is tailscale not connecting on hosted",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-12T22:39:29.118Z",
+      "updatedAt": "2026-04-12T22:39:29.118Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1776033569118-mxhtd-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "Tailscale, a zero-trust networking solution, may face issues connecting to a hosted environment due to the following reasons:\n\n1. **Firewalls and Network Policies**: Hosted environments often have strict firewalls and network policies in place, which can block or restrict Tailscale's access.\n\n2. **DNS Resolution**: If your hosted environment uses a different DNS domain or has DNS resolution restrictions, Tailscale mi",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-12T22:39:29.119Z",
+      "updatedAt": "2026-04-12T22:39:29.119Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1776035307171-qjuy7-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what is the capital of france",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-12T23:08:27.171Z",
+      "updatedAt": "2026-04-12T23:08:27.171Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1776035307171-qjuy7-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (ollama).",
+      "payload": {
+        "outputPreview": "The capital of France is Paris.",
+        "provider": "ollama",
+        "model": "qwen:14b",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-12T23:08:27.171Z",
+      "updatedAt": "2026-04-12T23:08:27.171Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1777232843616-mje9t-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what memory systems are online",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-26T19:47:23.616Z",
+      "updatedAt": "2026-04-26T19:47:23.616Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1777232843616-mje9t-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (groq).",
+      "payload": {
+        "outputPreview": "**Online memory systems (local‑first)**  \n\n| System | URL / Port | Purpose |\n|--------|------------|---------|\n| **Backend API** | `http://localhost:8787` | Handles mission‑console data, proposals, simulations, activity logs, etc. |\n| **Ollama LLM** | `http://localhost:11434` | Local large‑language‑model inference for assistant responses. |\n| **Launcher UI** | `http://localhost:5173` | Vite dev UI for the Stephanos l",
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "fallbackUsed": true,
+        "fallbackReason": "ollama: Cannot connect to Ollama: it took too long to respond. Model warmup for qwen:14b may require more than 75000ms on first load. [connect_timeout,provider,connect-timeout,model-warmup-likely; timeoutMs=105000]",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-26T19:47:23.616Z",
+      "updatedAt": "2026-04-26T19:47:23.616Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1777233626644-b9nkq-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "what memory systems are connected",
+        "route": "assistant",
+        "requestedProvider": "ollama",
+        "selectedProvider": "ollama"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-26T20:00:26.644Z",
+      "updatedAt": "2026-04-26T20:00:26.644Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1777233626644-b9nkq-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (groq).",
+      "payload": {
+        "outputPreview": "**Memory systems currently linked to Stephanos OS**\n\n| Layer | What it holds | Where it lives | Key tags |\n|-------|---------------|----------------|----------|\n| **Project memory** | Source‑code, docs, reports, snapshots | Local repo (`docs/`, `src/`, `apps/`) | `project`, `docs`, `snapshot` |\n| **Structured‑handoff** | Parsed API routes, proposal lifecycle, simulation history, activity log | `structured-handoff/` f",
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "fallbackUsed": true,
+        "fallbackReason": "ollama: Cannot connect to Ollama: it took too long to respond. Model warmup for qwen:14b may require more than 75000ms on first load. [connect_timeout,provider,connect-timeout,model-warmup-likely; timeoutMs=105000]",
+        "memoryHitCount": 4,
+        "tileLinked": false
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-unlinked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-26T20:00:26.644Z",
+      "updatedAt": "2026-04-26T20:00:26.644Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1777235077972-soz6c-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "Analyse the current Stephanos runtime state and propose the next safe improvement. Do not write files or execute Codex. Prepare a mission packet only.\n\n[System awareness context: include only relevant truth below; do not claim unavailable sources.]\n## memory\n{\"recentRecords\":[{\"i",
+        "route": "assistant",
+        "requestedProvider": "gemini",
+        "selectedProvider": "gemini"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-26T20:24:37.972Z",
+      "updatedAt": "2026-04-26T20:24:37.972Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1777235077972-soz6c-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (gemini).",
+      "payload": {
+        "outputPreview": "**Mission Packet: Stephanos Runtime Analysis & Next Improvement**\n\n**1. Current Runtime State Overview:**\n\n*   **Provider Status:** Local Ollama instance detected and healthy. Gemini is the currently selected provider for this session.\n*   **Memory Subsystem:** Operational, tracking recent activity including Ollama executable detection and health status.\n*   **Retrieval Subsystem:** Operating in `local-rag` mode, but",
+        "provider": "gemini",
+        "model": "gemini-2.5-flash",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-26T20:24:37.972Z",
+      "updatedAt": "2026-04-26T20:24:37.972Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1777290278208-f0fy9-intent": {
+      "schemaVersion": 2,
+      "type": "ai.decision",
+      "source": "ai-continuity-intent",
+      "scope": "runtime",
+      "summary": "Operator intent captured for assistant route.",
+      "payload": {
+        "promptPreview": "Analyse the current Stephanos runtime state and propose the next safe improvement. Do not write files or execute Codex. Prepare a mission packet only.\n\n[System awareness context: include only relevant truth below; do not claim unavailable sources.]\n## memory\n{\"recentRecords\":[{\"i",
+        "route": "assistant",
+        "requestedProvider": "gemini",
+        "selectedProvider": "gemini"
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.intent"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-27T11:44:38.208Z",
+      "updatedAt": "2026-04-27T11:44:38.208Z",
+      "surface": "shared"
+    },
+    "continuity::ai-1777290278208-f0fy9-outcome": {
+      "schemaVersion": 2,
+      "type": "ai.summary",
+      "source": "ai-continuity-outcome",
+      "scope": "runtime",
+      "summary": "AI outcome recorded (gemini).",
+      "payload": {
+        "outputPreview": "**MISSION PACKET: Stephanos Runtime Analysis & Improvement Proposal**\n\n**1. Current Runtime State Analysis:**\n\n*   **Provider Status:** Ollama is detected as an executable and reports a healthy status. The current interaction is routed via Gemini (cloud).\n*   **Memory Subsystem:** Recent activity confirms Ollama's operational status and health.\n*   **Retrieval Subsystem:** Operating in `local-rag` mode. However, cont",
+        "provider": "gemini",
+        "model": "gemini-2.5-flash",
+        "fallbackUsed": false,
+        "fallbackReason": "",
+        "memoryHitCount": 4,
+        "tileLinked": true
+      },
+      "tags": [
+        "ai.continuity",
+        "route.assistant",
+        "ai.outcome",
+        "tile-linked"
+      ],
+      "importance": "normal",
+      "retentionHint": "default",
+      "createdAt": "2026-04-27T11:44:38.208Z",
+      "updatedAt": "2026-04-27T11:44:38.208Z",
+      "surface": "shared"
+    }
+  }
+}

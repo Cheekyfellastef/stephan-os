@@ -6,7 +6,41 @@ import {
   canReuseStephanosServer,
   createStephanosDistServer,
   resolveContentType,
+  shutdownServerForRestart,
+  startFreshServerAfterPortClose,
 } from './serve-stephanos-dist.mjs';
+import { repoRoot } from './stephanos-build-utils.mjs';
+import { createStephanosLocalUrls } from '../shared/runtime/stephanosLocalUrls.mjs';
+import { OPENCLAW_READONLY_VALIDATION_ENDPOINT } from '../shared/agents/openClawReadonlyValidationEndpoint.mjs';
+
+
+const { distMountPath } = createStephanosLocalUrls({
+  port: Number(process.env.STEPHANOS_SERVE_PORT || 4173),
+});
+
+
+function currentBuildSnapshot() {
+  const head='a'.repeat(40), fingerprint='b'.repeat(64);
+  const metadata={gitCommit:head,sourceFingerprint:fingerprint,runtimeMarker:'antifriction-live-v3::'+head+'::'+fingerprint.slice(0,12)};
+  return {expectedHead:head,observedHead:head,metadata,embeddedMetadata:{...metadata}};
+}
+
+function createHealthyReuseProbe(overrides = {}) {
+  return {
+    payload: {
+      service: 'stephanos-dist-server',
+      distMountPath,
+      staticRootPath: repoRoot,
+    },
+    runtimeReady: true,
+    runtimeStatusReady: true,
+    moduleMimeReady: true,
+    sourceTruthReady: true,
+    scriptEntryMatchesExpected: true,
+    markerMatchesExpected: true,
+    ...overrides,
+  };
+}
 
 test('resolveContentType serves JavaScript MIME for .mjs and .js files', () => {
   assert.equal(resolveContentType('/launcher/index.mjs'), 'text/javascript; charset=utf-8');
@@ -44,12 +78,14 @@ test('dist server serves shared runtime modules with JavaScript MIME type', asyn
     const contentType = response.headers.get('content-type');
     assert.equal(contentType, 'text/javascript; charset=utf-8');
     assert.notEqual(contentType, 'application/octet-stream');
+    const body = await response.text();
+    assert.equal(Number(response.headers.get('content-length')), Buffer.byteLength(body));
   }
 });
 
 
 test('dist server serves launcher runtime-status endpoint with shared toggle registry payload', async (t) => {
-  const server = createStephanosDistServer();
+  const server = createStephanosDistServer({readRuntimeSnapshot:currentBuildSnapshot});
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
@@ -65,7 +101,7 @@ test('dist server serves launcher runtime-status endpoint with shared toggle reg
 });
 
 test('dist server routes runtime-status before static 404 handling (query-string safe)', async (t) => {
-  const server = createStephanosDistServer();
+  const server = createStephanosDistServer({readRuntimeSnapshot:currentBuildSnapshot});
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
@@ -78,32 +114,13 @@ test('dist server routes runtime-status before static 404 handling (query-string
 });
 
 test('existing server reuse requires runtime marker parity and not just health', () => {
-  const healthyStephanosServer = {
-    payload: {
-      service: 'stephanos-dist-server',
-      distMountPath: '/apps/stephanos/dist/',
-      staticRootPath: '/workspace/stephan-os',
-    },
-    runtimeReady: true,
-    runtimeStatusReady: true,
-    moduleMimeReady: true,
-    sourceTruthReady: true,
-    scriptEntryMatchesExpected: true,
-  };
-
   assert.equal(
-    canReuseStephanosServer({
-      ...healthyStephanosServer,
-      markerMatchesExpected: true,
-    }),
+    canReuseStephanosServer(createHealthyReuseProbe({ markerMatchesExpected: true })),
     true,
   );
 
   assert.equal(
-    canReuseStephanosServer({
-      ...healthyStephanosServer,
-      markerMatchesExpected: false,
-    }),
+    canReuseStephanosServer(createHealthyReuseProbe({ markerMatchesExpected: false })),
     false,
   );
 });
@@ -111,17 +128,9 @@ test('existing server reuse requires runtime marker parity and not just health',
 test('existing server reuse rejects stale responses when served index marker diverges from local dist marker', () => {
   assert.equal(
     canReuseStephanosServer({
-      payload: {
-        service: 'stephanos-dist-server',
-        distMountPath: '/apps/stephanos/dist/',
-        staticRootPath: '/workspace/stephan-os',
-      },
-      runtimeReady: true,
-      runtimeStatusReady: true,
-      moduleMimeReady: true,
-      sourceTruthReady: true,
-      scriptEntryMatchesExpected: true,
-      markerMatchesExpected: false,
+      ...createHealthyReuseProbe({
+        markerMatchesExpected: false,
+      }),
     }),
     false,
   );
@@ -130,17 +139,9 @@ test('existing server reuse rejects stale responses when served index marker div
 test('existing server reuse rejects module MIME mismatches even when marker parity would otherwise pass', () => {
   assert.equal(
     canReuseStephanosServer({
-      payload: {
-        service: 'stephanos-dist-server',
-        distMountPath: '/apps/stephanos/dist/',
-        staticRootPath: '/workspace/stephan-os',
-      },
-      runtimeReady: true,
-      runtimeStatusReady: true,
-      moduleMimeReady: false,
-      sourceTruthReady: true,
-      scriptEntryMatchesExpected: true,
-      markerMatchesExpected: true,
+      ...createHealthyReuseProbe({
+        moduleMimeReady: false,
+      }),
     }),
     false,
   );
@@ -149,17 +150,9 @@ test('existing server reuse rejects module MIME mismatches even when marker pari
 test('existing server reuse rejects missing runtime-status route even when health/runtime probes pass', () => {
   assert.equal(
     canReuseStephanosServer({
-      payload: {
-        service: 'stephanos-dist-server',
-        distMountPath: '/apps/stephanos/dist/',
-        staticRootPath: '/workspace/stephan-os',
-      },
-      runtimeReady: true,
-      runtimeStatusReady: false,
-      moduleMimeReady: true,
-      sourceTruthReady: true,
-      scriptEntryMatchesExpected: true,
-      markerMatchesExpected: true,
+      ...createHealthyReuseProbe({
+        runtimeStatusReady: false,
+      }),
     }),
     false,
   );
@@ -168,30 +161,84 @@ test('existing server reuse rejects missing runtime-status route even when healt
 test('existing server reuse rejects stale served script entry references even when marker parity passes', () => {
   assert.equal(
     canReuseStephanosServer({
-      payload: {
-        service: 'stephanos-dist-server',
-        distMountPath: '/apps/stephanos/dist/',
-        staticRootPath: '/workspace/stephan-os',
-      },
-      runtimeReady: true,
-      runtimeStatusReady: true,
-      moduleMimeReady: true,
-      sourceTruthReady: true,
-      markerMatchesExpected: true,
-      scriptEntryMatchesExpected: false,
+      ...createHealthyReuseProbe({
+        scriptEntryMatchesExpected: false,
+      }),
     }),
     false,
   );
 });
 
-test('dist server exposes restart endpoint and reflects restart request in health payload', async (t) => {
+
+test('fresh restart helper starts a replacement only after the stale listener closes', async () => {
+  const calls = [];
+  const result = await startFreshServerAfterPortClose({
+    targetPort: 4173,
+    targetHost: '127.0.0.1',
+    staleServerClosed: true,
+    createServerFn: () => ({ id: 'fresh-server' }),
+    listenFn: (server) => calls.push(server.id),
+  });
+
+  assert.equal(result.started, true);
+  assert.equal(result.blocked, false);
+  assert.deepEqual(calls, ['fresh-server']);
+});
+
+test('fresh restart helper waits for replacement listener before reporting handoff success', async () => {
+  const calls = [];
+  const result = await startFreshServerAfterPortClose({
+    targetPort: 4173,
+    targetHost: '127.0.0.1',
+    staleServerClosed: true,
+    createServerFn: () => {
+      const listeners = new Map();
+      return {
+        once(event, handler) {
+          listeners.set(event, handler);
+        },
+        off(event) {
+          listeners.delete(event);
+        },
+        emit(event, payload) {
+          listeners.get(event)?.(payload);
+        },
+      };
+    },
+    listenFn: (server) => {
+      calls.push('listen');
+      setImmediate(() => server.emit('listening'));
+    },
+  });
+
+  assert.equal(result.started, true);
+  assert.deepEqual(calls, ['listen']);
+});
+
+test('fresh restart helper blocks without double-starting when stale listener remains open', async () => {
+  const calls = [];
+  const result = await startFreshServerAfterPortClose({
+    staleServerClosed: false,
+    createServerFn: () => {
+      throw new Error('should not create replacement while stale listener remains');
+    },
+    listenFn: () => calls.push('listen'),
+  });
+
+  assert.equal(result.started, false);
+  assert.equal(result.blocked, true);
+  assert.equal(result.reason, 'stale-server-did-not-exit');
+  assert.deepEqual(calls, []);
+});
+
+test('dist server restart endpoint accepts handoff and closes listener without double-close', async (t) => {
   process.env.STEPHANOS_TEST_DISABLE_EXIT = '1';
   const server = createStephanosDistServer();
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => {
     delete process.env.STEPHANOS_TEST_DISABLE_EXIT;
-    server.close();
+    if (server.listening) server.close();
   });
 
   const { port } = server.address();
@@ -209,11 +256,102 @@ test('dist server exposes restart endpoint and reflects restart request in healt
   assert.equal(restartResponse.status, 202);
   const restartPayload = await restartResponse.json();
   assert.equal(restartPayload.accepted, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(server.listening, false);
+});
 
-  const healthResponse = await fetch(`http://127.0.0.1:${port}/__stephanos/health`);
-  assert.equal(healthResponse.status, 200);
-  const healthPayload = await healthResponse.json();
-  assert.equal(healthPayload.ignitionRestart.supported, true);
-  assert.equal(healthPayload.ignitionRestart.requested, true);
-  assert.equal(healthPayload.ignitionRestart.source, 'test');
+test('restart shutdown closes the listener without forcing process exit in tests', async () => {
+  const server = createStephanosDistServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  const result = await shutdownServerForRestart(server, { exitProcess: false });
+
+  assert.equal(result.closed, true);
+  assert.equal(result.exited, false);
+  assert.equal(server.listening, false);
+});
+
+test('readonly validation endpoint rejects non-loopback host', async (t) => {
+  const server = createStephanosDistServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const { port } = server.address();
+  const response = await fetch(`http://127.0.0.1:${port}${OPENCLAW_READONLY_VALIDATION_ENDPOINT.path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpointHost: '192.168.1.20', endpointPort: 8787, endpointScope: 'local_only', allowedProbeTypes: 'health_and_handshake' }),
+  });
+  assert.equal(response.status, 400);
+  const payload = await response.json();
+  assert.equal(payload.validationStatus, 'blocked');
+});
+
+test('readonly validation endpoint rejects non-local scope and credential-bearing payloads', async (t) => {
+  const server = createStephanosDistServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const { port } = server.address();
+  const response = await fetch(`http://127.0.0.1:${port}${OPENCLAW_READONLY_VALIDATION_ENDPOINT.path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      endpointHost: '127.0.0.1',
+      endpointPort: 8787,
+      endpointScope: 'remote',
+      allowedProbeTypes: 'health_and_handshake',
+      authorization: 'Bearer should-be-rejected',
+    }),
+  });
+  assert.equal(response.status, 400);
+  const payload = await response.json();
+  assert.equal(payload.executionAllowed, false);
+  assert.equal(payload.validationStatus, 'blocked');
+  assert.equal(payload.validationBlockers.some((entry) => entry.includes('local_only')), true);
+  assert.equal(payload.validationBlockers.some((entry) => entry.includes('Credential/token-bearing input')), true);
+});
+
+test('readonly validation endpoint rejects unsupported probe types (no arbitrary path proxy)', async (t) => {
+  const server = createStephanosDistServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const { port } = server.address();
+  const response = await fetch(`http://127.0.0.1:${port}${OPENCLAW_READONLY_VALIDATION_ENDPOINT.path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      endpointHost: '127.0.0.1',
+      endpointPort: 8787,
+      endpointScope: 'local_only',
+      allowedProbeTypes: '/arbitrary/path',
+    }),
+  });
+  assert.equal(response.status, 400);
+  const payload = await response.json();
+  assert.equal(payload.validationStatus, 'blocked');
+  assert.equal(payload.validationBlockers.some((entry) => entry.includes('Allowed probe type')), true);
+});
+
+test('readonly validation endpoint returns unavailable/failing safely when local adapter is offline', async (t) => {
+  const server = createStephanosDistServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const { port } = server.address();
+  const response = await fetch(`http://127.0.0.1:${port}${OPENCLAW_READONLY_VALIDATION_ENDPOINT.path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpointHost: '127.0.0.1', endpointPort: 65534, endpointScope: 'local_only', expectedProtocolVersion: 'v1', allowedProbeTypes: 'health_and_handshake' }),
+  });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.executionAllowed, false);
+  assert.match(payload.validationStatus, /failed|succeeded/);
+  assert.ok(['unavailable', 'failing', 'passing', 'not_run'].includes(payload.healthResult.state));
+  assert.deepEqual(payload.healthResult.evidence, ['probe:/health']);
+  assert.deepEqual(payload.handshakeResult.evidence, ['probe:/handshake']);
+  assert.equal(payload.executionAllowed, false);
 });

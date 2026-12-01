@@ -68,6 +68,7 @@ function normaliseManifestApp(folder, manifest) {
     name: manifest.name,
     icon: manifest.icon || "🧩",
     entry: `apps/${folder}/${manifest.entry}`,
+    launchStrategy: manifest.launchStrategy === 'navigate' ? 'navigate' : 'workspace',
     type: manifest.type || "app",
     appType: packaging,
     packaging,
@@ -84,6 +85,9 @@ function normaliseManifestApp(folder, manifest) {
     continuityParticipation: typeof manifest.continuityParticipation === "string" ? manifest.continuityParticipation : "none-declared",
     aiAddressable: manifest.aiAddressable === true,
     participation,
+    launcherDescription: typeof manifest.description === "string" ? manifest.description : "",
+    launcherBadges: Array.isArray(manifest.launcherBadges) ? manifest.launcherBadges : [],
+    launcherActionLabel: typeof manifest.launcherActionLabel === "string" ? manifest.launcherActionLabel : "",
   };
 }
 

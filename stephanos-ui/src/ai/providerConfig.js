@@ -2,41 +2,57 @@ import {
   AI_SETTINGS_STORAGE_KEY,
   DEFAULT_PROVIDER_KEY,
   DEFAULT_ROUTE_MODE,
+  DEFAULT_STREAMING_MODE,
+  DEFAULT_OLLAMA_LOAD_MODE,
   FALLBACK_PROVIDER_KEYS,
   PROVIDER_DEFINITIONS,
   PROVIDER_KEYS,
   buildProviderDisplayLabel,
   buildProviderEndpoint,
   createDefaultSavedProviderConfigs,
+  createDefaultHostedCloudCognitionSettings,
   createDefaultRouterSettings,
+  HOSTED_COGNITION_PROVIDER_KEYS,
   normalizeFallbackOrder,
   normalizeProviderSelection,
   normalizeRouteMode,
   ROUTE_MODE_KEYS,
+  STREAMING_MODE_KEYS,
+  OLLAMA_LOAD_MODE_KEYS,
+  normalizeStreamingMode,
+  normalizeOllamaLoadMode,
 } from '../../../shared/ai/providerDefaults.mjs';
 
 export {
   AI_SETTINGS_STORAGE_KEY,
   DEFAULT_PROVIDER_KEY,
   DEFAULT_ROUTE_MODE,
+  DEFAULT_STREAMING_MODE,
+  DEFAULT_OLLAMA_LOAD_MODE,
   FALLBACK_PROVIDER_KEYS,
   PROVIDER_DEFINITIONS,
   PROVIDER_KEYS,
   buildProviderDisplayLabel,
   buildProviderEndpoint,
   createDefaultSavedProviderConfigs,
+  createDefaultHostedCloudCognitionSettings,
   createDefaultRouterSettings,
+  HOSTED_COGNITION_PROVIDER_KEYS,
   normalizeFallbackOrder,
   normalizeProviderSelection,
   normalizeRouteMode,
   ROUTE_MODE_KEYS,
+  STREAMING_MODE_KEYS,
+  OLLAMA_LOAD_MODE_KEYS,
+  normalizeStreamingMode,
+  normalizeOllamaLoadMode,
 };
 
 export const NON_SECRET_PROVIDER_FIELDS = {
   mock: ['enabled', 'latencyMs', 'failRate', 'mode', 'model'],
-  groq: ['baseURL', 'model'],
+  groq: ['baseURL', 'model', 'freshWebModel', 'freshWebModelCandidates'],
   gemini: ['baseURL', 'model'],
-  ollama: ['baseURL', 'model', 'timeoutMs'],
+  ollama: ['baseURL', 'model', 'timeoutMs', 'defaultOllamaTimeoutMs', 'perModelTimeoutOverrides'],
   openrouter: ['baseURL', 'model', 'enabled'],
 };
 
@@ -53,10 +69,30 @@ export function sanitizeConfigForStorage(providerConfigs = {}) {
 
 export function normalizeProviderDraft(providerKey, draftConfig = {}) {
   const defaults = PROVIDER_DEFINITIONS[providerKey]?.defaults || {};
-  return {
+  const sourceDraft = draftConfig && typeof draftConfig === 'object' ? draftConfig : {};
+  const normalizedDraft = {
     ...defaults,
-    ...draftConfig,
-    apiKey: draftConfig.apiKey || '',
+    ...sourceDraft,
+  };
+  if (providerKey === 'ollama') {
+    const hasExplicitDefaultTimeout = Object.prototype.hasOwnProperty.call(sourceDraft, 'defaultOllamaTimeoutMs');
+    const migratedDefaultTimeout = Number(
+      hasExplicitDefaultTimeout
+        ? sourceDraft.defaultOllamaTimeoutMs
+        : (sourceDraft.timeoutMs ?? normalizedDraft.timeoutMs),
+    );
+    normalizedDraft.defaultOllamaTimeoutMs = Number.isFinite(migratedDefaultTimeout) && migratedDefaultTimeout > 0
+      ? migratedDefaultTimeout
+      : Number(defaults.defaultOllamaTimeoutMs ?? defaults.timeoutMs ?? 8000);
+    normalizedDraft.timeoutMs = normalizedDraft.defaultOllamaTimeoutMs;
+    normalizedDraft.perModelTimeoutOverrides = normalizedDraft.perModelTimeoutOverrides
+      && typeof normalizedDraft.perModelTimeoutOverrides === 'object'
+      ? { ...normalizedDraft.perModelTimeoutOverrides }
+      : {};
+  }
+  return {
+    ...normalizedDraft,
+    apiKey: sourceDraft.apiKey || '',
   };
 }
 
@@ -81,6 +117,24 @@ export function validateProviderDraft(providerKey, draftConfig = {}) {
     errors.model = 'Model is required.';
   }
 
+  if (providerKey === 'ollama') {
+    const defaultTimeout = Number(draft.defaultOllamaTimeoutMs ?? draft.timeoutMs);
+    if (!Number.isFinite(defaultTimeout) || defaultTimeout < 1000) {
+      errors.defaultOllamaTimeoutMs = 'Default timeout must be at least 1000ms.';
+    }
+
+    const overrides = draft.perModelTimeoutOverrides && typeof draft.perModelTimeoutOverrides === 'object'
+      ? draft.perModelTimeoutOverrides
+      : {};
+    for (const [model, timeoutValue] of Object.entries(overrides)) {
+      if (timeoutValue == null || timeoutValue === '') continue;
+      const timeoutMs = Number(timeoutValue);
+      if (!Number.isFinite(timeoutMs) || timeoutMs < 1000) {
+        errors[`perModelTimeoutOverrides.${model}`] = `${model} override must be at least 1000ms.`;
+      }
+    }
+  }
+
   return { isValid: Object.keys(errors).length === 0, errors };
 }
 
@@ -97,6 +151,7 @@ export function buildProviderStatusSummary(providerKey, config, apiBaseUrl, heal
     healthDetail: health?.message || health?.detail || 'Health not checked yet.',
     healthReason: health?.reason || '',
     healthState: health?.state || 'UNKNOWN',
+    providerCapability: health?.providerCapability || null,
   };
 }
 

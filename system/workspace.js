@@ -5,7 +5,33 @@ import { recordStartupLaunchTrigger } from "../shared/runtime/startupLaunchDiagn
 import { createCommandDeckReturnButton } from "../shared/runtime/commandDeckReturnButton.mjs";
 import { STEPHANOS_LAW_IDS } from "../shared/runtime/stephanosLaws.mjs";
 import { withCommandDeckDestination } from "../shared/runtime/commandDeckDestination.mjs";
+import { announceWorkspaceHydrationBridgeToFrame, installWorkspaceHydrationParentBridge } from "../shared/runtime/workspaceHydrationBridge.mjs";
 
+
+const CANON_MUSIC_TILE_ID = 'music-tile';
+const CANON_MUSIC_TILE_ENTRY = 'apps/music-tile/index.html';
+const MUSIC_TILE_ALIASES = new Set(['music', 'music tile', 'music-tile']);
+
+function isMusicTileProject(project) {
+  const identifier = String(project?.folder || project?.id || project?.name || '').trim().toLowerCase();
+  return MUSIC_TILE_ALIASES.has(identifier);
+}
+
+function resolveMusicTileWorkspaceEntry(project) {
+  const launchEntry = String(project?.launchEntry || '').trim();
+  const runtimeEntry = String(project?.runtimeEntry || '').trim();
+  const compatibilityEntry = String(project?.entry || '').trim();
+  const requested = launchEntry || runtimeEntry || compatibilityEntry || CANON_MUSIC_TILE_ENTRY;
+  if (requested !== CANON_MUSIC_TILE_ENTRY) {
+    logWorkspaceEvent('Music workspace canonical route enforced', {
+      appId: CANON_MUSIC_TILE_ID,
+      requested,
+      canonical: CANON_MUSIC_TILE_ENTRY,
+      source: 'workspace.open',
+    });
+  }
+  return CANON_MUSIC_TILE_ENTRY;
+}
 function renderAppLoadError(container, message) {
   const error = document.createElement("div");
   error.style.color = "red";
@@ -125,6 +151,13 @@ export function createWorkspaceRuntimeState() {
 
 const workspaceRuntimeState = createWorkspaceRuntimeState();
 
+const workspaceHydrationParentBridge = installWorkspaceHydrationParentBridge({
+  windowRef: globalThis?.window,
+  getActiveIframe: () => workspaceRuntimeState.activeIframe,
+  getActiveWorkspaceId: () => workspaceRuntimeState.activeProjectKey,
+});
+
+
 function pushWorkspaceLaunchLog(runtimeState, entry) {
   runtimeState.launchLog.unshift({
     timestamp: Date.now(),
@@ -223,6 +256,7 @@ function recordWorkspaceIframeCreation(project, sessionId, runtimeState = worksp
 export function getWorkspaceRuntimeDebugState() {
   return {
     ...workspaceRuntimeState,
+    hydrationBridgeInstalled: workspaceHydrationParentBridge.installed === true,
     launchLog: workspaceRuntimeState.launchLog.map((entry) => ({ ...entry })),
   };
 }
@@ -350,6 +384,8 @@ function appendWorkspaceReturnControls(documentRef, contentNode) {
 
 function buildWorkspaceFrameContainer(documentRef) {
   const container = documentRef.createElement("div");
+  container.classList?.add?.("stephanos-root-workspace-lane");
+  container.setAttribute?.("data-workspace-shell-role", "lane");
   container.style.display = "flex";
   container.style.flexDirection = "column";
   container.style.gap = "8px";
@@ -381,7 +417,23 @@ export const workspace = {
       return;
     }
 
-    const launch = beginWorkspaceSession(project);
+    workspacePanel.classList?.add?.("stephanos-root-workspace-shell");
+    workspacePanel.setAttribute?.("data-workspace-shell", "canonical");
+    content.classList?.add?.("stephanos-root-workspace-canvas");
+    content.setAttribute?.("data-workspace-shell-role", "canvas");
+
+    const musicWorkspaceEntry = isMusicTileProject(project) ? resolveMusicTileWorkspaceEntry(project) : '';
+    if (isMusicTileProject(project)) {
+      console.info('[music-tile][sequence] workspace open request', {
+        incomingId: project?.id || project?.folder || '',
+        incomingEntry: String(project?.entry || '').trim(),
+        canonicalId: CANON_MUSIC_TILE_ID,
+        canonicalEntry: musicWorkspaceEntry || CANON_MUSIC_TILE_ENTRY,
+      });
+    }
+    const effectiveProject = musicWorkspaceEntry ? { ...project, id: CANON_MUSIC_TILE_ID, folder: CANON_MUSIC_TILE_ID, entry: musicWorkspaceEntry } : project;
+
+    const launch = beginWorkspaceSession(effectiveProject);
     if (launch.isRepeatedLaunch) {
       return;
     }
@@ -389,14 +441,14 @@ export const workspace = {
     clearWorkspaceLoadTimeout();
 
     setActiveTileContextHint({
-      tileId: String(project?.folder || project?.id || project?.name || "").trim().toLowerCase(),
-      tileTitle: project?.name || "Workspace",
+      tileId: String(effectiveProject?.folder || effectiveProject?.id || effectiveProject?.name || "").trim().toLowerCase(),
+      tileTitle: effectiveProject?.name || "Workspace",
       tileType: project?.type || "workspace",
       source: "workspace",
     });
     context?.eventBus?.emit("tile.focused", {
       tileId: String(project?.folder || project?.id || project?.name || "").trim().toLowerCase(),
-      tileTitle: project?.name || "Workspace",
+      tileTitle: effectiveProject?.name || "Workspace",
       source: "workspace",
       summary: `Focused ${project?.name || "workspace tile"}.`,
     });
@@ -404,17 +456,26 @@ export const workspace = {
     workspacePanel.style.display = "block";
     projectsPanel.style.display = "none";
     setWorkspaceChromeVisibility(true);
-    title.textContent = project?.name || "Workspace";
+    title.textContent = effectiveProject?.name || "Workspace";
     content.innerHTML = "";
     workspaceRuntimeState.activeIframe = null;
 
-    const stephanosLaunchTarget = isStephanosProject(project)
-      ? resolveStephanosLaunchTarget(project)
+    const stephanosLaunchTarget = isStephanosProject(effectiveProject)
+      ? resolveStephanosLaunchTarget(effectiveProject)
       : "";
     const resolvedEntryUrl = resolveProjectEntryUrl({
-      ...project,
-      entry: stephanosLaunchTarget || project?.entry,
+      ...effectiveProject,
+      entry: stephanosLaunchTarget || effectiveProject?.entry,
     });
+
+    // Cockpit is a first-class runtime surface, like Stephanos itself. Opening
+    // its redirect stub inside a fixed-height iframe creates a second shell.
+    const cockpitSurface = String(effectiveProject?.folder || effectiveProject?.id || '').toLowerCase() === 'cockpit';
+    if (cockpitSurface) {
+      const cockpitUrl = new URL('apps/stephanos/dist/index.html?surface=cockpit', window.location.href);
+      window.location.assign(withCommandDeckDestination(cockpitUrl.href, window));
+      return;
+    }
 
     if (isStephanosProject(project) && resolvedEntryUrl) {
       recordStartupLaunchTrigger({
@@ -460,8 +521,8 @@ export const workspace = {
       return;
     }
 
-    if (project?.entry && project.entry.endsWith(".md")) {
-      const response = await fetch(project.entry);
+    if (effectiveProject?.entry && effectiveProject.entry.endsWith(".md")) {
+      const response = await fetch(effectiveProject.entry);
       if (!isWorkspaceSessionCurrent(launch.sessionId)) {
         return;
       }
@@ -490,14 +551,14 @@ export const workspace = {
       context?.eventBus?.emit("workspace:opened", project);
       context?.eventBus?.emit("tile.opened", {
         tileId: String(project?.folder || project?.id || project?.name || "").trim().toLowerCase(),
-        tileTitle: project?.name || "Workspace",
+        tileTitle: effectiveProject?.name || "Workspace",
         source: "workspace",
         summary: `Opened ${project?.name || "workspace tile"}.`,
       });
       return;
     }
 
-    if (project?.entry) {
+    if (effectiveProject?.entry) {
       const container = buildWorkspaceFrameContainer(document);
       const { bottomReturnButton } = appendWorkspaceReturnControls(document, content);
       content.appendChild(container);
@@ -509,7 +570,7 @@ export const workspace = {
           return;
         }
 
-        const entryResponse = await fetch(project.entry, { method: "HEAD" });
+        const entryResponse = await fetch(effectiveProject.entry, { method: "HEAD" });
         if (!entryResponse.ok) {
           throw new Error(`Entry file unavailable (${entryResponse.status})`);
         }
@@ -528,7 +589,13 @@ export const workspace = {
       }
 
       const iframe = document.createElement("iframe");
-      iframe.src = project.entry;
+      iframe.src = effectiveProject.entry;
+      // Immutable per-mount tile identity survives redirects and query loss in
+      // the embedded runtime without creating a second workspace state store.
+      iframe.setAttribute("data-stephanos-workspace-id", launch.projectKey);
+      if (isMusicTileProject(effectiveProject)) {
+        console.info('[music-tile][sequence] iframe src assigned', { src: iframe.src });
+      }
       iframe.style.width = "100%";
       iframe.style.height = "700px";
       iframe.style.border = "none";
@@ -553,6 +620,9 @@ export const workspace = {
       };
 
       iframe.addEventListener("load", () => {
+        if (isMusicTileProject(effectiveProject)) {
+          console.info('[music-tile][sequence] iframe load event', { src: iframe.src, activeProjectKey: workspaceRuntimeState.activeProjectKey });
+        }
         if (!isWorkspaceSessionCurrent(launch.sessionId)) {
           return;
         }
@@ -561,6 +631,12 @@ export const workspace = {
         logWorkspaceEvent("Workspace iframe loaded", {
           sessionId: launch.sessionId,
           projectKey: launch.projectKey,
+        });
+
+        announceWorkspaceHydrationBridgeToFrame({
+          iframe,
+          workspaceId: launch.projectKey,
+          windowRef: globalThis?.window,
         });
 
         if (isStephanosProject(project)) {
@@ -588,10 +664,19 @@ export const workspace = {
       }, WORKSPACE_EMBED_TIMEOUT_MS);
 
       container.appendChild(iframe);
+      if (isMusicTileProject(effectiveProject)) {
+        logWorkspaceEvent("Music tile workspace opened", {
+          appId: CANON_MUSIC_TILE_ID,
+          entry: effectiveProject.entry,
+          mountMode: "iframe",
+          routeRestoreDetected: false,
+          activeProjectKey: workspaceRuntimeState.activeProjectKey,
+        });
+      }
       context?.eventBus?.emit("workspace:opened", project);
       context?.eventBus?.emit("tile.opened", {
         tileId: String(project?.folder || project?.id || project?.name || "").trim().toLowerCase(),
-        tileTitle: project?.name || "Workspace",
+        tileTitle: effectiveProject?.name || "Workspace",
         source: "workspace",
         summary: `Opened ${project?.name || "workspace tile"}.`,
       });
@@ -602,7 +687,7 @@ export const workspace = {
     context?.eventBus?.emit("workspace:opened", project);
     context?.eventBus?.emit("tile.opened", {
       tileId: String(project?.folder || project?.id || project?.name || "").trim().toLowerCase(),
-      tileTitle: project?.name || "Workspace",
+      tileTitle: effectiveProject?.name || "Workspace",
       source: "workspace",
       summary: `Opened ${project?.name || "workspace tile"}.`,
     });

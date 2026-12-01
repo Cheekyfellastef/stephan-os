@@ -3,6 +3,8 @@ import GraphNodeCard from './GraphNodeCard';
 import GraphEdgeCard from './GraphEdgeCard';
 import GraphStatsCard from './GraphStatsCard';
 import SimulationResultCard from './SimulationResultCard';
+import AnswerPaneCopyButton from './AnswerPaneCopyButton';
+import ConversationCanvasCard, { isConversationCanvasViewV1 } from './ConversationCanvasCard';
 
 function GraphPayload({ payload }) {
   const stats = payload.stats;
@@ -47,7 +49,14 @@ export default function CommandResultCard({ entry }) {
   const executionMetadata = entry.data_payload?.execution_metadata || null;
   const providerExecutionTruth = entry.data_payload?.provider_execution_truth || null;
   const suggestedActions = entry.data_payload?.suggested_actions ?? [];
+  const conversationCanvasView = entry.data_payload?.conversation_canvas_view
+    || entry.data_payload?.conversationCanvasView
+    || null;
+  const hasConversationCanvas = isConversationCanvasViewV1(conversationCanvasView);
   const isMockResponse = executionMetadata?.actual_provider_used === 'mock';
+  const displayAnswerText = entry.stream_finalized === true
+    ? entry.output_text
+    : (entry.stream_buffer_text || entry.output_text);
 
   return (
     <article className={`result-card ${tone} ${entry.response?.type === 'assistant_response' ? 'assistant' : ''}`}>
@@ -65,9 +74,17 @@ export default function CommandResultCard({ entry }) {
             Backend default: {executionMetadata.backend_default_provider || 'n/a'} · Model: {executionMetadata.model_used || 'n/a'} · Response truth: {isMockResponse ? 'mock' : 'live'}
             {executionMetadata.fallback_used ? ` · Fallback reason: ${executionMetadata.fallback_reason || 'unspecified'}` : isMockResponse ? ' · Mock answered directly' : ' · No fallback'}
           </span>
+          <span>
+            Freshness Need: {executionMetadata.freshness_need || 'low'} · Answer Mode: {executionMetadata.selected_answer_mode || 'local-private'} · Stale Risk: {executionMetadata.stale_risk || 'low'}
+            {executionMetadata.freshness_warning ? ` · Warning: ${executionMetadata.freshness_warning}` : ''}
+          </span>
         </div>
       ) : null}
-      <p>{entry.output_text}</p>
+      {hasConversationCanvas ? (
+        <ConversationCanvasCard view={conversationCanvasView} />
+      ) : (
+        <p className="assistant-answer-text" data-no-drag>{displayAnswerText}</p>
+      )}
       {providerExecutionTruth?.narration ? <p className="muted">{providerExecutionTruth.narration}</p> : null}
       {entry.error && <p className="error-text">Error [{entry.error_code ?? 'N/A'}]: {entry.error}</p>}
       <p className="muted">Subsystem: {entry.response?.debug?.selected_subsystem ?? entry.route}</p>
@@ -87,6 +104,7 @@ export default function CommandResultCard({ entry }) {
           <pre>{JSON.stringify(entry.data_payload, null, 2)}</pre>
         </details>
       )}
+      {entry.response?.type === 'assistant_response' ? <AnswerPaneCopyButton message={entry} /> : null}
     </article>
   );
 }

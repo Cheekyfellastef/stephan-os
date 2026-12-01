@@ -1,6 +1,8 @@
 import {
   AI_SETTINGS_STORAGE_KEY,
+  HOSTED_COGNITION_PROVIDER_KEYS,
   PROVIDER_KEYS,
+  createDefaultHostedCloudCognitionSettings,
   createDefaultRouterSettings,
   normalizeFallbackOrder,
   normalizeProviderSelection,
@@ -8,10 +10,13 @@ import {
 } from '../ai/providerDefaults.mjs';
 import { isLoopbackHost, isValidStephanosHomeNode, normalizeStephanosHomeNode } from './stephanosHomeNode.mjs';
 import { sanitizeCoreTruthInput } from './truthContract.mjs';
+import { createDefaultBridgeTransportPreferences, normalizeBridgeTransportPreferences } from './homeBridgeTransport.mjs';
+import { createDefaultHostedIdeaStagingQueue, normalizeHostedIdeaStagingQueue } from './hostedIdeaStaging.mjs';
 
 export const STEPHANOS_SESSION_MEMORY_STORAGE_KEY = 'stephanos.session.memory.v1';
 export const STEPHANOS_SESSION_MEMORY_SCHEMA_VERSION = 1;
 export const STEPHANOS_UI_LAYOUT_STORAGE_KEY = 'stephanos_ui_layout';
+export const LAUNCHER_TILE_ORDER_LAYOUT_KEY = 'launcherTileOrder';
 export const STEPHANOS_ACTIVE_WORKSPACE = 'mission-console';
 export const STEPHANOS_ACTIVE_SUBVIEW = 'assistant';
 export const PORTABLE_SESSION_CONTINUITY_FIELDS = Object.freeze([
@@ -24,11 +29,15 @@ export const PORTABLE_SESSION_CONTINUITY_FIELDS = Object.freeze([
   'session.providerPreferences.providerConfigs.*.model',
   'session.providerPreferences.providerConfigs.*.enabled',
   'session.providerPreferences.providerConfigs.*.timeoutMs',
+  'session.providerPreferences.providerConfigs.*.defaultOllamaTimeoutMs',
+  'session.providerPreferences.providerConfigs.*.perModelTimeoutOverrides',
   'session.providerPreferences.ollamaConnection.lastSelectedModel',
+  'session.providerPreferences.surfaceOverride',
   'session.ui.activeWorkspace',
   'session.ui.activeSubview',
   'session.ui.recentRoute',
   'session.ui.uiLayout',
+  'session.ui.operatorPaneLayout.order',
   'session.ui.debugConsoleVisible',
   'session.ui.missionDashboard.selectedMilestoneId',
   'session.ui.missionDashboard.expandedMilestoneIds',
@@ -37,12 +46,22 @@ export const PORTABLE_SESSION_CONTINUITY_FIELDS = Object.freeze([
   'working.currentTask',
   'working.activeFocusLabel',
   'working.missionNote',
+  'working.lastIntentType',
+  'working.lastMissionPacketSummary',
+  'working.acceptedMissionCount',
+  'working.blockedMissionCount',
+  'working.lastExecutionLifecycleState',
+  'working.lastMissionSubsystems',
+  'working.lastMissionApprovalState',
+  'working.missionLineage',
+  'working.hostedIdeaStagingQueue',
   'project.currentMilestone',
   'project.knownConstraints',
   'project.guardrails',
   'project.lessonsLearned',
   'project.repeatedProblemFamilies',
   'session.homeNodePreference',
+  'session.bridgeTransportPreferences',
 ]);
 export const DEVICE_LOCAL_SESSION_FIELDS = Object.freeze([
   'session.providerPreferences.providerConfigs.*.baseURL when loopback-only',
@@ -76,6 +95,38 @@ const DEFAULT_WORKING_MEMORY = Object.freeze({
   currentTask: '',
   activeFocusLabel: '',
   missionNote: '',
+  lastIntentType: '',
+  lastMissionPacketSummary: '',
+  acceptedMissionCount: 0,
+  blockedMissionCount: 0,
+  lastExecutionLifecycleState: 'inactive',
+  lastMissionSubsystems: [],
+  lastMissionApprovalState: 'analysis-only',
+  missionPacketWorkflow: {
+    schemaVersion: 1,
+    decisions: [],
+    proposalQueue: [],
+    roadmapQueue: [],
+    activity: [],
+  },
+  missionLineage: {
+    schemaVersion: 1,
+    activeMissionId: '',
+    missions: [],
+  },
+  hostedIdeaStagingQueue: createDefaultHostedIdeaStagingQueue(),
+  missionMemory: {
+    schemaVersion: 1,
+    objective: '',
+    structuredBrief: '',
+    agentPlan: [],
+    approvalState: 'analysis-only',
+    executionStatus: 'inactive',
+    blockers: [],
+    updatedAt: '',
+  },
+  memoryCandidates: [],
+  executionLog: [],
 });
 
 const DEFAULT_PROJECT_MEMORY = Object.freeze({
@@ -204,12 +255,90 @@ function normalizeWorkingMemory(value = {}) {
   const recentCommands = Array.isArray(source.recentCommands)
     ? source.recentCommands.map((entry, index) => normalizeCommandEntry(entry, index)).filter(Boolean).slice(-10)
     : [];
+  const missionPacketWorkflow = source.missionPacketWorkflow && typeof source.missionPacketWorkflow === 'object'
+    ? source.missionPacketWorkflow
+    : DEFAULT_WORKING_MEMORY.missionPacketWorkflow;
+  const missionLineage = source.missionLineage && typeof source.missionLineage === 'object'
+    ? source.missionLineage
+    : DEFAULT_WORKING_MEMORY.missionLineage;
+  const hostedIdeaStagingQueue = normalizeHostedIdeaStagingQueue(source.hostedIdeaStagingQueue);
+  const missionMemory = source.missionMemory && typeof source.missionMemory === 'object'
+    ? source.missionMemory
+    : DEFAULT_WORKING_MEMORY.missionMemory;
+  const memoryCandidates = Array.isArray(source.memoryCandidates) ? source.memoryCandidates : [];
+  const executionLog = Array.isArray(source.executionLog) ? source.executionLog : [];
 
   return {
     recentCommands,
     currentTask: normalizeString(source.currentTask),
     activeFocusLabel: normalizeString(source.activeFocusLabel),
     missionNote: normalizeString(source.missionNote),
+    lastIntentType: normalizeString(source.lastIntentType),
+    lastMissionPacketSummary: normalizeString(source.lastMissionPacketSummary),
+    acceptedMissionCount: Number.isFinite(Number(source.acceptedMissionCount)) ? Number(source.acceptedMissionCount) : 0,
+    blockedMissionCount: Number.isFinite(Number(source.blockedMissionCount)) ? Number(source.blockedMissionCount) : 0,
+    lastExecutionLifecycleState: normalizeString(source.lastExecutionLifecycleState, 'inactive'),
+    lastMissionSubsystems: normalizeStringList(source.lastMissionSubsystems).slice(0, 8),
+    lastMissionApprovalState: normalizeString(source.lastMissionApprovalState, 'analysis-only'),
+    missionPacketWorkflow: {
+      schemaVersion: Number.isFinite(Number(missionPacketWorkflow.schemaVersion))
+        ? Number(missionPacketWorkflow.schemaVersion)
+        : 1,
+      decisions: Array.isArray(missionPacketWorkflow.decisions) ? missionPacketWorkflow.decisions.slice(0, 24) : [],
+      proposalQueue: Array.isArray(missionPacketWorkflow.proposalQueue) ? missionPacketWorkflow.proposalQueue.slice(0, 20) : [],
+      roadmapQueue: Array.isArray(missionPacketWorkflow.roadmapQueue) ? missionPacketWorkflow.roadmapQueue.slice(0, 20) : [],
+      activity: Array.isArray(missionPacketWorkflow.activity) ? missionPacketWorkflow.activity.slice(0, 40) : [],
+    },
+    missionLineage: {
+      schemaVersion: Number.isFinite(Number(missionLineage.schemaVersion))
+        ? Number(missionLineage.schemaVersion)
+        : 1,
+      activeMissionId: normalizeString(missionLineage.activeMissionId),
+      missions: Array.isArray(missionLineage.missions) ? missionLineage.missions.slice(0, 24) : [],
+    },
+    hostedIdeaStagingQueue,
+    missionMemory: {
+      schemaVersion: Number.isFinite(Number(missionMemory.schemaVersion))
+        ? Number(missionMemory.schemaVersion)
+        : 1,
+      objective: normalizeString(missionMemory.objective),
+      structuredBrief: normalizeString(missionMemory.structuredBrief),
+      agentPlan: normalizeStringList(missionMemory.agentPlan).slice(0, 12),
+      approvalState: normalizeString(missionMemory.approvalState, 'analysis-only'),
+      executionStatus: normalizeString(missionMemory.executionStatus, 'inactive'),
+      blockers: normalizeStringList(missionMemory.blockers).slice(0, 12),
+      updatedAt: normalizeString(missionMemory.updatedAt),
+    },
+    memoryCandidates: memoryCandidates
+      .filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: normalizeString(entry.id, `memory_candidate_${index + 1}`),
+        status: normalizeString(entry.status, 'pending'),
+        memoryClass: normalizeString(entry.memoryClass, 'pattern'),
+        summary: normalizeString(entry.summary),
+        source: normalizeString(entry.source, 'system'),
+        confidence: Number.isFinite(Number(entry.confidence)) ? Number(entry.confidence) : 0.6,
+        evidenceRef: normalizeString(entry.evidenceRef),
+        impactLevel: normalizeString(entry.impactLevel, 'low'),
+        createdAt: normalizeString(entry.createdAt),
+        reviewedAt: normalizeString(entry.reviewedAt),
+        reviewNote: normalizeString(entry.reviewNote),
+      }))
+      .filter((entry) => entry.summary)
+      .slice(0, 30),
+    executionLog: executionLog
+      .filter((entry) => entry && typeof entry === 'object')
+      .map((entry, index) => ({
+        id: normalizeString(entry.id, `exec_${index + 1}`),
+        type: normalizeString(entry.type, 'execution-event'),
+        summary: normalizeString(entry.summary),
+        evidenceRef: normalizeString(entry.evidenceRef),
+        source: normalizeString(entry.source, 'system'),
+        timestamp: normalizeString(entry.timestamp),
+        raw: entry.raw && typeof entry.raw === 'object' ? entry.raw : null,
+      }))
+      .filter((entry) => entry.summary)
+      .slice(-120),
   };
 }
 
@@ -244,12 +373,21 @@ function normalizeUiState(value = {}) {
     ...baseUiLayout,
     buildParityPanelVisible: baseUiLayout.buildParityPanelVisible === true,
   };
+  const operatorPaneLayout = source.operatorPaneLayout && typeof source.operatorPaneLayout === 'object'
+    ? source.operatorPaneLayout
+    : {};
+  const operatorPaneOrder = Array.isArray(operatorPaneLayout.order)
+    ? [...new Set(operatorPaneLayout.order.map((entry) => normalizeString(entry)).filter(Boolean))].slice(0, 80)
+    : [];
   const activeSubview = normalizeString(source.activeSubview || source.recentRoute, STEPHANOS_ACTIVE_SUBVIEW);
   return {
     activeWorkspace: normalizeString(source.activeWorkspace, STEPHANOS_ACTIVE_WORKSPACE),
     activeSubview,
     recentRoute: normalizeString(source.recentRoute, activeSubview),
     uiLayout,
+    operatorPaneLayout: {
+      order: operatorPaneOrder,
+    },
     debugConsoleVisible: source.debugConsoleVisible === true || uiLayout.debugConsole === true,
     missionDashboard: normalizeMissionDashboardUi(source.missionDashboard),
   };
@@ -260,8 +398,47 @@ function normalizeHomeNodePreference(value = null) {
   return isValidStephanosHomeNode(normalized) ? normalized : null;
 }
 
+function normalizeHostedCloudCognition(value = {}) {
+  const defaults = createDefaultHostedCloudCognitionSettings();
+  const source = value && typeof value === 'object' ? value : {};
+  return {
+    ...defaults,
+    ...source,
+    enabled: source.enabled === true,
+    selectedProvider: HOSTED_COGNITION_PROVIDER_KEYS.includes(source.selectedProvider)
+      ? source.selectedProvider
+      : defaults.selectedProvider,
+    providers: Object.fromEntries(HOSTED_COGNITION_PROVIDER_KEYS.map((providerKey) => {
+      const defaultProvider = defaults.providers?.[providerKey] || {};
+      const sourceProvider = source.providers?.[providerKey] || {};
+      return [providerKey, {
+        ...defaultProvider,
+        ...sourceProvider,
+        enabled: sourceProvider.enabled !== false,
+        baseURL: normalizeString(sourceProvider.baseURL),
+        model: normalizeString(sourceProvider.model || defaultProvider.model),
+      }];
+    })),
+    lastHealth: Object.fromEntries(HOSTED_COGNITION_PROVIDER_KEYS.map((providerKey) => {
+      const defaultHealth = defaults.lastHealth?.[providerKey] || {};
+      const sourceHealth = source.lastHealth?.[providerKey] || {};
+      return [providerKey, {
+        ...defaultHealth,
+        ...sourceHealth,
+        status: normalizeString(sourceHealth.status || defaultHealth.status || 'unknown', 'unknown'),
+        reason: normalizeString(sourceHealth.reason || defaultHealth.reason || ''),
+        checkedAt: normalizeString(sourceHealth.checkedAt || defaultHealth.checkedAt || ''),
+        lastSuccessAt: normalizeString(sourceHealth.lastSuccessAt || defaultHealth.lastSuccessAt || ''),
+        lastFailureAt: normalizeString(sourceHealth.lastFailureAt || defaultHealth.lastFailureAt || ''),
+      }];
+    })),
+    chatPath: normalizeString(source.chatPath || defaults.chatPath, defaults.chatPath),
+  };
+}
+
 function normalizeProviderPreferences(value = {}) {
   const source = value && typeof value === 'object' ? value : {};
+  const surfaceOverride = String(source.surfaceOverride || 'auto').trim().toLowerCase();
   return {
     provider: normalizeProviderSelection(source.provider),
     routeMode: normalizeRouteMode(source.routeMode),
@@ -270,7 +447,11 @@ function normalizeProviderPreferences(value = {}) {
     disableHomeNodeForLocalSession: source.disableHomeNodeForLocalSession === true,
     fallbackOrder: normalizeFallbackOrder(source.fallbackOrder),
     providerConfigs: normalizeProviderConfigs(source.providerConfigs),
+    hostedCloudCognition: normalizeHostedCloudCognition(source.hostedCloudCognition),
     ollamaConnection: normalizeOllamaConnection(source.ollamaConnection),
+    surfaceOverride: ['auto', 'force-desktop', 'force-tablet', 'force-phone', 'force-vr'].includes(surfaceOverride)
+      ? surfaceOverride
+      : 'auto',
   };
 }
 
@@ -388,6 +569,7 @@ export function createDefaultStephanosSessionMemory() {
     updatedAt: '',
     session: {
       providerPreferences: normalizeProviderPreferences(DEFAULT_PROVIDER_PREFERENCES),
+      bridgeTransportPreferences: createDefaultBridgeTransportPreferences(),
       ui: normalizeUiState(),
       homeNodePreference: null,
     },
@@ -406,6 +588,7 @@ export function normalizeStephanosSessionMemory(value = {}) {
     updatedAt: normalizeString(source.updatedAt),
     session: {
       providerPreferences: normalizeProviderPreferences(session.providerPreferences),
+      bridgeTransportPreferences: normalizeBridgeTransportPreferences(session.bridgeTransportPreferences),
       ui: normalizeUiState(session.ui),
       homeNodePreference: normalizeHomeNodePreference(session.homeNodePreference),
     },
@@ -494,7 +677,9 @@ function createLegacyProviderPreferencesPayload(memory) {
     fallbackEnabled: providerPreferences.fallbackEnabled,
     fallbackOrder: providerPreferences.fallbackOrder,
     providerConfigs: providerPreferences.providerConfigs,
+    hostedCloudCognition: providerPreferences.hostedCloudCognition,
     ollamaConnection: providerPreferences.ollamaConnection,
+    surfaceOverride: providerPreferences.surfaceOverride,
   };
 }
 
@@ -504,6 +689,17 @@ export function persistStephanosSessionMemory(memory, storage = globalThis?.loca
     ...sanitized,
     updatedAt: new Date().toISOString(),
   });
+
+  // Runtime pane writers omit this launcher-owned field. Preserve its latest
+  // canonical value at write time, never an older writer's startup snapshot.
+  // An explicit value (including an empty order or removal) still wins.
+  if (!Object.prototype.hasOwnProperty.call(sanitized.session?.ui?.uiLayout || {}, LAUNCHER_TILE_ORDER_LAYOUT_KEY)) {
+    const persisted = readJsonStorage(storage, STEPHANOS_SESSION_MEMORY_STORAGE_KEY);
+    const storedOrder = persisted?.session?.ui?.uiLayout?.[LAUNCHER_TILE_ORDER_LAYOUT_KEY];
+    if (Array.isArray(storedOrder)) {
+      normalized.session.ui.uiLayout[LAUNCHER_TILE_ORDER_LAYOUT_KEY] = [...storedOrder];
+    }
+  }
 
   writeJsonStorage(storage, STEPHANOS_SESSION_MEMORY_STORAGE_KEY, normalized);
   writeJsonStorage(storage, AI_SETTINGS_STORAGE_KEY, createLegacyProviderPreferencesPayload(normalized));

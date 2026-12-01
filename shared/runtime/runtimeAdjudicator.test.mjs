@@ -105,6 +105,28 @@ test('adjudicator keeps backend and ui reachability distinct', () => {
   assert.equal(adjudicated.canonicalRouteRuntimeTruth.uiReachabilityState, 'reachable');
 });
 
+test('adjudicator keeps selected route usable when UI reachability is unknown but not explicitly unreachable', () => {
+  const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
+    finalRouteTruth: {
+      sessionKind: 'hosted-web',
+      routeKind: 'home-node',
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      executedProvider: 'groq',
+      backendReachable: true,
+      uiReachabilityState: 'unknown',
+      routeUsable: true,
+    },
+    routeEvaluations: {
+      'home-node': { available: true, usable: true, reason: 'Home PC node is reachable on the LAN' },
+      dist: { available: true, usable: true },
+    },
+  }));
+
+  assert.equal(adjudicated.runtimeTruth.reachabilityTruth.selectedRouteUsable, true);
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.routeUsable, true);
+});
+
 test('adjudicator does not promote selected provider to executable when provider is unvalidated', () => {
   const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
     selectedProvider: 'groq',
@@ -146,6 +168,80 @@ test('adjudicator does not promote selected provider to executable when health i
   assert.equal(adjudicated.runtimeTruth.provider.selectedProvider, 'ollama');
   assert.equal(adjudicated.runtimeTruth.provider.providerHealthState, 'unknown');
   assert.equal(adjudicated.runtimeTruth.provider.executableProvider, '');
+});
+
+test('adjudicator reports hosted backend execution contract mismatch when route is usable but provider health metadata is missing', () => {
+  const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
+    selectedProvider: 'groq',
+    routeSelectedProvider: 'groq',
+    activeProvider: 'groq',
+    providerHealth: {
+      groq: {
+        provider: 'groq',
+        config: { enabled: true },
+      },
+    },
+    finalRouteTruth: {
+      sessionKind: 'hosted-web',
+      routeKind: 'home-node',
+      routeUsable: true,
+      backendReachable: true,
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      executedProvider: 'groq',
+      uiReachabilityState: 'reachable',
+    },
+    routeEvaluations: {
+      'home-node': { available: true, usable: true, blockedReason: '', reason: 'Home bridge reachable via Tailscale' },
+    },
+  }));
+
+  assert.equal(adjudicated.runtimeTruth.provider.executableProvider, '');
+  assert.match(adjudicated.runtimeTruth.provider.fallbackReason, /backend execution contract metadata is stale or missing/i);
+  assert.ok(adjudicated.issues.some((issue) => issue.code === 'backend-execution-contract-mismatch'));
+});
+
+test('adjudicator keeps hosted low-freshness local-private ollama executable on usable home-node tailscale route when provider health is unknown', () => {
+  const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
+    runtimeContext: {
+      sessionKind: 'hosted-web',
+      deviceContext: 'off-network',
+      bridgeTransportTruth: {
+        tailscale: {
+          accepted: true,
+          reachable: true,
+          usable: true,
+        },
+      },
+      providerExecutionIntent: {
+        freshnessNeed: 'low',
+        answerMode: 'local-private',
+      },
+    },
+    finalRouteTruth: {
+      sessionKind: 'hosted-web',
+      routeKind: 'home-node',
+      routeUsable: true,
+      selectedRouteReachable: true,
+      requestedProvider: 'ollama',
+      selectedProvider: 'ollama',
+      executedProvider: '',
+      backendReachable: true,
+      uiReachabilityState: 'reachable',
+    },
+    routeEvaluations: {
+      'home-node': { available: true, usable: true, blockedReason: '', reason: 'Home bridge reachable via Tailscale' },
+    },
+    selectedProvider: 'ollama',
+    routeSelectedProvider: 'ollama',
+    activeProvider: '',
+    providerHealth: {},
+  }));
+
+  assert.equal(adjudicated.runtimeTruth.provider.selectedProvider, 'ollama');
+  assert.equal(adjudicated.runtimeTruth.provider.executableProvider, 'ollama');
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.executedProvider, 'ollama');
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.routeUsable, true);
 });
 
 test('adjudicator does not promote selected provider to executable when provider health is failed/unhealthy', () => {
@@ -191,7 +287,7 @@ test('adjudicator promotes selected provider to executable when health is ok and
   assert.equal(adjudicated.runtimeTruth.selectedProvider, 'ollama');
 });
 
-test('adjudicator marks fallback provider usage when executable provider differs from requested provider', () => {
+test('adjudicator treats hosted cloud provider selection drift from requested intent as non-fallback when executable matches selected provider', () => {
   const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
     finalRouteTruth: {
       sessionKind: 'hosted-web',
@@ -220,8 +316,8 @@ test('adjudicator marks fallback provider usage when executable provider differs
   }));
 
   assert.equal(adjudicated.runtimeTruth.provider.executableProvider, 'groq');
-  assert.equal(adjudicated.runtimeTruth.provider.fallbackProviderUsed, true);
-  assert.match(adjudicated.runtimeTruth.provider.fallbackReason, /Requested ollama, executed groq/);
+  assert.equal(adjudicated.runtimeTruth.provider.fallbackProviderUsed, false);
+  assert.equal(adjudicated.runtimeTruth.provider.fallbackReason, '');
 });
 
 test('adjudicator emits blocking issue when shared write target appears before hydration completes', () => {
@@ -273,8 +369,42 @@ test('adjudicator canonical truth keeps provider stages and fallback reason in o
   assert.equal(adjudicated.canonicalRouteRuntimeTruth.requestedProvider, 'ollama');
   assert.equal(adjudicated.canonicalRouteRuntimeTruth.selectedProvider, 'groq');
   assert.equal(adjudicated.canonicalRouteRuntimeTruth.executedProvider, 'groq');
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.fallbackActive, false);
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.fallbackReason, '');
+});
+
+test('adjudicator marks fallback when executable provider differs from selected provider', () => {
+  const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
+    finalRouteTruth: {
+      sessionKind: 'hosted-web',
+      routeKind: 'cloud',
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      executedProvider: '',
+      backendReachable: true,
+      uiReachabilityState: 'reachable',
+    },
+    routePlan: {
+      requestedRouteMode: 'auto',
+      effectiveRouteMode: 'cloud-first',
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      localAvailable: false,
+      cloudAvailable: true,
+    },
+    routeSelectedProvider: 'groq',
+    selectedProvider: 'groq',
+    activeProvider: 'gemini',
+    providerHealth: {
+      groq: { ok: false, reason: 'rate-limited' },
+      gemini: { ok: true, provider: 'gemini' },
+    },
+  }));
+
+  assert.equal(adjudicated.runtimeTruth.provider.executableProvider, 'gemini');
+  assert.equal(adjudicated.runtimeTruth.provider.fallbackProviderUsed, true);
+  assert.match(adjudicated.runtimeTruth.provider.fallbackReason, /Selected groq, executed gemini/);
   assert.equal(adjudicated.canonicalRouteRuntimeTruth.fallbackActive, true);
-  assert.match(adjudicated.canonicalRouteRuntimeTruth.fallbackReason, /Requested ollama, executed groq/);
 });
 
 test('adjudicator keeps local-desktop route truth when provider degrades to mock fallback', () => {
@@ -339,5 +469,389 @@ test('adjudicator keeps local-desktop route truth when provider degrades to mock
   assert.equal(adjudicated.runtimeTruth.route.fallbackActive, true);
   assert.equal(adjudicated.runtimeTruth.provider.executableProvider, 'mock');
   assert.equal(adjudicated.runtimeTruth.route.winningReason, 'Backend online locally; local-desktop stays valid');
-  assert.match(adjudicated.runtimeTruth.provider.fallbackReason, /Requested ollama, executed mock/);
+  assert.match(adjudicated.runtimeTruth.provider.fallbackReason, /Selected ollama, executed mock/);
+});
+
+test('adjudicator suppresses tile-readiness contradiction warning for hosted cloud canonical ready truth', () => {
+  const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
+    runtimeContext: {
+      sessionKind: 'hosted-web',
+      deviceContext: 'off-network',
+      nodeAddressSource: 'route-diagnostics',
+      tileTruth: {
+        ready: false,
+        reason: 'tile registry still hydrating',
+        launchSurface: 'mission-console',
+      },
+    },
+    finalRoute: {
+      routeKind: 'cloud',
+      preferredTarget: 'https://stephanos.example',
+      actualTarget: 'https://api.stephanos.example',
+      source: 'backend-cloud-session',
+      winnerReason: 'A cloud-backed Stephanos route is ready',
+      reachability: { selectedRouteReachable: true },
+      providerEligibility: {},
+    },
+    finalRouteTruth: {
+      sessionKind: 'hosted-web',
+      deviceContext: 'off-network',
+      routeKind: 'cloud',
+      requestedRouteMode: 'auto',
+      effectiveRouteMode: 'cloud-first',
+      preferredTarget: 'https://stephanos.example',
+      actualTarget: 'https://api.stephanos.example',
+      source: 'backend-cloud-session',
+      winnerReason: 'A cloud-backed Stephanos route is ready',
+      routeUsable: true,
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      executedProvider: 'groq',
+      backendReachable: true,
+      uiReachabilityState: 'reachable',
+    },
+    routePlan: {
+      requestedRouteMode: 'auto',
+      effectiveRouteMode: 'cloud-first',
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      localAvailable: false,
+      cloudAvailable: true,
+    },
+    routeEvaluations: {
+      cloud: { available: true, usable: true, reason: 'A cloud-backed Stephanos route is ready' },
+      dist: { available: true, usable: true },
+    },
+    routePreferenceOrder: ['cloud', 'dist'],
+    selectedProvider: 'groq',
+    routeSelectedProvider: 'groq',
+    activeProvider: 'groq',
+    providerHealth: { groq: { ok: true } },
+    fallbackActive: false,
+    appLaunchState: 'ready',
+  }));
+
+  assert.equal(adjudicated.runtimeTruth.diagnostics.invariantWarnings.some((issue) => issue.code === 'tile-not-ready-while-runtime-ready'), false);
+});
+
+test('adjudicator keeps tile-readiness contradiction warning when canonical hosted cloud truth is not ready', () => {
+  const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
+    runtimeContext: {
+      sessionKind: 'hosted-web',
+      deviceContext: 'off-network',
+      nodeAddressSource: 'route-diagnostics',
+      tileTruth: {
+        ready: false,
+        reason: 'tile registry still hydrating',
+        launchSurface: 'mission-console',
+      },
+    },
+    finalRoute: {
+      routeKind: 'cloud',
+      preferredTarget: 'https://stephanos.example',
+      actualTarget: 'https://api.stephanos.example',
+      source: 'backend-cloud-session',
+      winnerReason: 'A cloud-backed Stephanos route is ready',
+      reachability: { selectedRouteReachable: true },
+      providerEligibility: {},
+    },
+    finalRouteTruth: {
+      sessionKind: 'hosted-web',
+      deviceContext: 'off-network',
+      routeKind: 'cloud',
+      requestedRouteMode: 'auto',
+      effectiveRouteMode: 'cloud-first',
+      preferredTarget: 'https://stephanos.example',
+      actualTarget: 'https://api.stephanos.example',
+      source: 'backend-cloud-session',
+      winnerReason: 'A cloud-backed Stephanos route is ready',
+      routeUsable: true,
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      executedProvider: '',
+      backendReachable: true,
+      uiReachabilityState: 'reachable',
+    },
+    routePlan: {
+      requestedRouteMode: 'auto',
+      effectiveRouteMode: 'cloud-first',
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      localAvailable: false,
+      cloudAvailable: true,
+    },
+    routeEvaluations: {
+      cloud: { available: true, usable: true, reason: 'A cloud-backed Stephanos route is ready' },
+      dist: { available: true, usable: true },
+    },
+    routePreferenceOrder: ['cloud', 'dist'],
+    selectedProvider: 'groq',
+    routeSelectedProvider: 'groq',
+    activeProvider: '',
+    providerHealth: { groq: { ok: false } },
+    fallbackActive: false,
+    appLaunchState: 'ready',
+  }));
+
+  assert.equal(adjudicated.runtimeTruth.diagnostics.invariantWarnings.some((issue) => issue.code === 'tile-not-ready-while-runtime-ready'), true);
+});
+
+test('adjudicator projects cognitive watcher analysis with protocol-boundary known pattern', () => {
+  const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
+    runtimeContext: {
+      sessionKind: 'hosted-web',
+      deviceContext: 'off-network',
+      frontendOrigin: 'https://stephanos.example',
+    },
+    finalRoute: {
+      routeKind: 'home-node',
+      preferredTarget: 'https://home.stephanos.example',
+      actualTarget: 'http://100.88.0.2:8787',
+      source: 'home-bridge-memory',
+      winnerReason: 'remembered home bridge target selected',
+      reachability: { selectedRouteReachable: true },
+      providerEligibility: {},
+    },
+    finalRouteTruth: {
+      sessionKind: 'hosted-web',
+      deviceContext: 'off-network',
+      routeKind: 'home-node',
+      requestedRouteMode: 'auto',
+      effectiveRouteMode: 'auto',
+      preferredTarget: 'https://home.stephanos.example',
+      actualTarget: 'http://100.88.0.2:8787',
+      source: 'home-bridge-memory',
+      winnerReason: 'remembered home bridge target selected',
+      routeUsable: false,
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      executedProvider: 'groq',
+      backendReachable: true,
+      uiReachabilityState: 'unreachable',
+    },
+    routePlan: {
+      requestedRouteMode: 'auto',
+      effectiveRouteMode: 'auto',
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      localAvailable: false,
+      cloudAvailable: true,
+    },
+    routeEvaluations: {
+      'home-node': { available: true, usable: false, reason: 'blocked on hosted surface policy' },
+      cloud: { available: true, usable: true, reason: 'cloud route available' },
+    },
+    routePreferenceOrder: ['home-node', 'cloud'],
+    selectedProvider: 'groq',
+    routeSelectedProvider: 'groq',
+    activeProvider: 'groq',
+    providerHealth: { groq: { ok: true } },
+    fallbackActive: false,
+    appLaunchState: 'degraded',
+  }));
+
+  assert.equal(adjudicated.cognitiveAdjudication.mode, 'observer-only');
+  assert.equal(adjudicated.cognitiveAdjudication.patternMatches.some((entry) => entry.patternId === 'protocol-boundary-mismatch'), true);
+});
+
+test('adjudicator promotes hosted worker to executable provider kind when backend contract cannot validate provider execution', () => {
+  const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
+    runtimeContext: {
+      sessionKind: 'hosted-web',
+      hostedCloudConfig: {
+        enabled: true,
+        selectedProvider: 'groq',
+        providers: {
+          groq: { enabled: true, baseURL: 'https://worker-groq.example.workers.dev' },
+        },
+        lastHealth: {
+          groq: { status: 'healthy', reachable: true, checkedAt: '2026-04-22T00:00:00.000Z' },
+        },
+      },
+    },
+    finalRouteTruth: {
+      sessionKind: 'hosted-web',
+      routeKind: 'cloud',
+      backendReachable: true,
+      routeUsable: true,
+      selectedProvider: 'groq',
+      executedProvider: 'groq',
+      requestedProvider: 'groq',
+    },
+    routePlan: {
+      requestedRouteMode: 'cloud-first',
+      effectiveRouteMode: 'cloud-first',
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      localAvailable: false,
+      cloudAvailable: true,
+    },
+    routeEvaluations: {
+      cloud: { available: true, usable: true },
+    },
+    selectedProvider: 'groq',
+    routeSelectedProvider: 'groq',
+    activeProvider: 'groq',
+    providerHealth: {
+      groq: { ok: false, state: 'unknown' },
+    },
+  }));
+
+  assert.equal(adjudicated.runtimeTruth.provider.executableProvider, 'hosted-cloud-worker');
+  assert.equal(adjudicated.runtimeTruth.provider.actualProviderUsed, 'groq-hosted-cloud');
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.providerKind, 'hosted-cloud-worker');
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.hostedWorkerReachable, true);
+});
+
+test('adjudicator allows hosted takeover to alternate provider when selected hosted worker is not executable', () => {
+  const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
+    runtimeContext: {
+      sessionKind: 'hosted-web',
+      hostedCloudConfig: {
+        enabled: true,
+        selectedProvider: 'groq',
+        providers: {
+          groq: { enabled: true, baseURL: 'https://worker-groq.example.workers.dev' },
+          gemini: { enabled: true, baseURL: 'https://worker-gemini.example.workers.dev' },
+        },
+        lastHealth: {
+          groq: { status: 'unhealthy', reachable: false },
+          gemini: { status: 'healthy', reachable: true },
+        },
+      },
+    },
+    finalRouteTruth: {
+      sessionKind: 'hosted-web',
+      routeKind: 'cloud',
+      backendReachable: true,
+      routeUsable: true,
+      selectedProvider: 'groq',
+      executedProvider: 'groq',
+      requestedProvider: 'groq',
+    },
+    routePlan: {
+      requestedRouteMode: 'cloud-first',
+      effectiveRouteMode: 'cloud-first',
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      localAvailable: false,
+      cloudAvailable: true,
+    },
+    routeEvaluations: {
+      cloud: { available: true, usable: true },
+    },
+    selectedProvider: 'groq',
+    routeSelectedProvider: 'groq',
+    activeProvider: 'groq',
+    providerHealth: {
+      groq: { ok: false, state: 'unknown' },
+      gemini: { ok: true, state: 'healthy' },
+    },
+  }));
+
+  assert.equal(adjudicated.runtimeTruth.provider.executableProvider, 'hosted-cloud-worker');
+  assert.equal(adjudicated.runtimeTruth.provider.actualProviderUsed, 'gemini-hosted-cloud');
+  assert.equal(adjudicated.runtimeTruth.provider.providerSelectionReason, 'backend-stale-selected-provider-unusable-switched-to-hosted-alternative');
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.hostedWorkerReachable, true);
+});
+
+test('backend stale + hosted worker valid promotes hosted-cloud-worker executable provider truth', () => {
+  const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
+    runtimeContext: {
+      sessionKind: 'hosted-web',
+      deviceContext: 'off-network',
+      hostedCloudConfig: {
+        enabled: true,
+        selectedProvider: 'groq',
+        providers: {
+          groq: { enabled: true, baseURL: 'https://worker.example.com', model: 'openai/gpt-oss-20b' },
+          gemini: { enabled: true, baseURL: '', model: 'gemini-2.5-flash' },
+        },
+        lastHealth: {
+          groq: { reachable: true, ok: true, status: 'healthy' },
+        },
+      },
+    },
+    finalRouteTruth: {
+      sessionKind: 'hosted-web',
+      routeKind: 'cloud',
+      routeUsable: true,
+      backendReachable: false,
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      executedProvider: '',
+      uiReachabilityState: 'reachable',
+    },
+    routeEvaluations: {
+      cloud: { available: true, usable: true, reason: 'Hosted route available' },
+      dist: { available: true, usable: true },
+    },
+    selectedProvider: 'groq',
+    routeSelectedProvider: 'groq',
+    activeProvider: '',
+    providerHealth: {},
+  }));
+
+  assert.equal(adjudicated.runtimeTruth.provider.executableProvider, 'hosted-cloud-worker');
+  assert.equal(adjudicated.runtimeTruth.provider.actualProviderUsed, 'groq-hosted-cloud');
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.executedProvider, 'hosted-cloud-worker');
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.cloudCognitionAvailable, true);
+});
+
+test('canonical caravan mode remains staged-only when local authority unavailable', () => {
+  const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
+    runtimeContext: {
+      sessionKind: 'hosted-web',
+      deviceContext: 'off-network',
+      hostedCloudConfig: {
+        enabled: true,
+        selectedProvider: 'groq',
+        providers: { groq: { enabled: true, baseURL: 'https://worker.example.com', model: 'openai/gpt-oss-20b' } },
+        lastHealth: { groq: { reachable: true, ok: true, status: 'healthy' } },
+      },
+    },
+    finalRouteTruth: {
+      sessionKind: 'hosted-web',
+      routeKind: 'cloud',
+      routeUsable: true,
+      backendReachable: false,
+      requestedProvider: 'groq',
+      selectedProvider: 'groq',
+      executedProvider: '',
+      uiReachabilityState: 'reachable',
+    },
+    routeEvaluations: {
+      cloud: { available: true, usable: true, reason: 'Hosted route available' },
+      dist: { available: true, usable: true },
+    },
+    selectedProvider: 'groq',
+    routeSelectedProvider: 'groq',
+    activeProvider: '',
+    providerHealth: {},
+  }));
+
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.caravanMode.isActive, true);
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.caravanMode.canonCommitAllowed, false);
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.caravanMode.promotionDeferred, true);
+});
+
+test('adjudicator projects fast response lane truth from provider execution intent', () => {
+  const adjudicated = adjudicateRuntimeTruth(buildBaseInput({
+    runtimeContext: {
+      sessionKind: 'hosted-web',
+      deviceContext: 'off-network',
+      providerExecutionIntent: {
+        fastResponseLaneEligible: true,
+        fastResponseLaneActive: true,
+        fastResponseLaneReason: 'short-local-private-prompt',
+        fastResponseModel: 'llama3.2:3b',
+        escalationModel: 'qwen:14b',
+        escalationReason: 'fast-lane-not-selected',
+      },
+    },
+  }));
+
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.fastResponseLaneEligible, true);
+  assert.equal(adjudicated.canonicalRouteRuntimeTruth.fastResponseModel, 'llama3.2:3b');
+  assert.equal(adjudicated.finalRouteTruth.fastResponseLaneActive, true);
 });

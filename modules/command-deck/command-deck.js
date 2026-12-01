@@ -1,8 +1,123 @@
-import { getStartupDiagnosticsSnapshot, recordStartupLaunchTrigger } from '../../shared/runtime/startupLaunchDiagnostics.mjs';
+import { getStartupDiagnosticsSnapshot, recordStartupLaunchTrigger, recordStartupRenderStage } from '../../shared/runtime/startupLaunchDiagnostics.mjs';
 import { publishTileContextSnapshot } from '../../shared/runtime/tileContextRegistry.mjs';
+import { prepareLauncherTileLayout } from '../../shared/runtime/launcherTileLayout.mjs';
 import { STEPHANOS_LAW_IDS } from '../../shared/runtime/stephanosLaws.mjs';
 import { withCommandDeckDestination } from '../../shared/runtime/commandDeckDestination.mjs';
+import { buildStephanosTileTruthProjection } from './stephanosTileTruthProjection.mjs';
+import { buildCockpitProjection, renderCockpitSummaryMarkup } from '../../shared/runtime/cockpitProjection.mjs';
+import { buildMusicLandingSummaryLines } from '../../apps/music-tile/data/musicTasteSummary.js';
+import { requestStephanosBackend } from '../../shared/runtime/backendClient.mjs';
+import { SPATIAL_WORKSPACE_TELEMETRY_FEED_ROUTE } from '../../shared/vr/spatialWorkspaceTelemetryContractV1.mjs';
+import {
+  buildSpatialWorkspaceTelemetryLandingLinesV1,
+  projectSpatialWorkspaceTelemetryForConsumersV1,
+} from '../../shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs';
+import {
+  supportsInlineWorkspace,
+  renderEnhancedTileBadge,
+  toggleInlineWorkspace
+} from './enhancedTiles.mjs';
 
+
+const CANON_MUSIC_TILE_ID = 'music-tile';
+const CANON_MUSIC_TILE_ENTRY = 'apps/music-tile/index.html';
+const MUSIC_TILE_ALIASES = new Set(['music', 'music tile', 'music-tile']);
+const SPATIAL_TELEMETRY_TILE_IDS = new Set(['spatial-bridge', 'vr-research-lab']);
+const SPATIAL_TELEMETRY_REFRESH_MS = 15_000;
+let spatialTelemetryLandingProjection = projectSpatialWorkspaceTelemetryForConsumersV1();
+let spatialTelemetryRefreshInFlight = null;
+let spatialTelemetryRefreshTimer = null;
+let spatialTelemetryLastRefreshMs = 0;
+let spatialTelemetryLifecycleGeneration = 0;
+let spatialTelemetryActive = false;
+
+function telemetryProjectId(project = {}) {
+  return String(project?.id || project?.folder || project?.name || '').trim().toLowerCase();
+}
+
+function spatialTelemetryLandingLines(project = {}) {
+  if (!SPATIAL_TELEMETRY_TILE_IDS.has(telemetryProjectId(project))) return null;
+  return buildSpatialWorkspaceTelemetryLandingLinesV1(spatialTelemetryLandingProjection);
+}
+
+async function refreshSpatialTelemetryLandingProjection(context, { force = false } = {}) {
+  if (!spatialTelemetryActive) return spatialTelemetryLandingProjection;
+  const now = Date.now();
+  if (!force && now - spatialTelemetryLastRefreshMs < SPATIAL_TELEMETRY_REFRESH_MS) {
+    return spatialTelemetryLandingProjection;
+  }
+  if (spatialTelemetryRefreshInFlight) return spatialTelemetryRefreshInFlight;
+
+  const generation = spatialTelemetryLifecycleGeneration;
+  const request = (async () => {
+    let nextProjection;
+    try {
+      const response = await requestStephanosBackend({
+        path: SPATIAL_WORKSPACE_TELEMETRY_FEED_ROUTE,
+        timeoutMs: 3500,
+      });
+      nextProjection = projectSpatialWorkspaceTelemetryForConsumersV1(response?.json || {});
+    } catch {
+      nextProjection = projectSpatialWorkspaceTelemetryForConsumersV1({
+        schemaVersion: 'stephanos.spatial-workspace-telemetry-feed.v1',
+        readOnly: true,
+        state: 'unavailable',
+      });
+    }
+
+    if (!spatialTelemetryActive || generation !== spatialTelemetryLifecycleGeneration) {
+      return spatialTelemetryLandingProjection;
+    }
+
+    spatialTelemetryLandingProjection = nextProjection;
+    spatialTelemetryLastRefreshMs = Date.now();
+    renderProjectRegistry(getRuntimeProjects(context), context);
+    return spatialTelemetryLandingProjection;
+  })();
+
+  spatialTelemetryRefreshInFlight = request;
+  try {
+    return await request;
+  } finally {
+    if (spatialTelemetryRefreshInFlight === request) spatialTelemetryRefreshInFlight = null;
+  }
+}
+
+function ensureSpatialTelemetryLandingRefresh(projects, context) {
+  if (!spatialTelemetryActive) return;
+  const hasSpatialConsumer = (Array.isArray(projects) ? projects : [])
+    .some((project) => SPATIAL_TELEMETRY_TILE_IDS.has(telemetryProjectId(project)));
+  if (!hasSpatialConsumer) return;
+
+  void refreshSpatialTelemetryLandingProjection(context);
+  if (!spatialTelemetryRefreshTimer && typeof globalThis.setInterval === 'function') {
+    spatialTelemetryRefreshTimer = globalThis.setInterval(() => {
+      void refreshSpatialTelemetryLandingProjection(context, { force: true });
+    }, SPATIAL_TELEMETRY_REFRESH_MS);
+  }
+}
+
+function isMusicTileProject(project) {
+  const id = String(project?.id || project?.folder || project?.name || '').trim().toLowerCase();
+  return MUSIC_TILE_ALIASES.has(id);
+}
+
+function resolveMusicTileLaunchTarget(project) {
+  const launchEntry = String(project?.launchEntry || '').trim();
+  const runtimeEntry = String(project?.runtimeEntry || '').trim();
+  const compatibilityEntry = String(project?.entry || '').trim();
+  const resolved = launchEntry || runtimeEntry || compatibilityEntry || CANON_MUSIC_TILE_ENTRY;
+
+  if (resolved !== CANON_MUSIC_TILE_ENTRY) {
+    console.warn('[CommandDeck][music-tile] Canonical launcher route override applied.', {
+      requested: resolved,
+      canonical: CANON_MUSIC_TILE_ENTRY,
+      projectId: project?.id || project?.folder || project?.name || 'unknown',
+    });
+  }
+
+  return CANON_MUSIC_TILE_ENTRY;
+}
 function normaliseProject(project) {
   if (typeof project === 'string') {
     return {
@@ -18,9 +133,10 @@ function normaliseProject(project) {
   }
 
   return {
+    id: isMusicTileProject(project) ? CANON_MUSIC_TILE_ID : (project?.id || ''),
     name: project?.name || 'Unnamed Project',
     icon: project?.icon || '🧩',
-    entry: project?.entry || '',
+    entry: isMusicTileProject(project) ? CANON_MUSIC_TILE_ENTRY : (project?.entry || ''),
     disabled: Boolean(project?.disabled),
     validationState: project?.validationState || (project?.disabled ? 'error' : 'healthy'),
     statusMessage: project?.statusMessage || '',
@@ -40,6 +156,9 @@ function normaliseProject(project) {
     memoryUsage: project?.memoryUsage || 'none-declared',
     continuityParticipation: project?.continuityParticipation || 'none-declared',
     aiAddressable: project?.aiAddressable === true,
+    launcherDescription: project?.launcherDescription || '',
+    launcherBadges: Array.isArray(project?.launcherBadges) ? project.launcherBadges : [],
+    launcherActionLabel: project?.launcherActionLabel || '',
   };
 }
 
@@ -76,6 +195,10 @@ function resolveStephanosLaunchTarget(project) {
   }
 
   return resolved;
+}
+
+export function resolveMusicTileLaunchTargetForTest(project) {
+  return resolveMusicTileLaunchTarget(project);
 }
 
 export function resolveStephanosLaunchTargetForTest(project) {
@@ -138,10 +261,13 @@ function hardenProjectRegistryHitTargets(container) {
   });
 }
 
-function launchProject(project, context, trigger = {}) {
+export function launchProject(project, context, trigger = {}) {
   const projectId = String(project?.folder || project?.id || project?.name || '').trim().toLowerCase();
   const isStephanos = projectId === 'stephanos' || projectId === 'stephanos os';
-  const chosenTarget = isStephanos ? resolveStephanosLaunchTarget(project) : String(project?.entry || '').trim();
+  const isMusicTile = isMusicTileProject(project);
+  const chosenTarget = isStephanos
+    ? resolveStephanosLaunchTarget(project)
+    : (isMusicTile ? resolveMusicTileLaunchTarget(project) : String(project?.entry || '').trim());
   const launcherEntry = String(project?.launcherEntry || '').trim();
   const runtimeEntry = String(project?.runtimeEntry || '').trim();
   const launchEntry = String(project?.launchEntry || '').trim();
@@ -162,6 +288,7 @@ function launchProject(project, context, trigger = {}) {
     project: project?.name || projectId || 'unknown',
     launchStrategy: project.launchStrategy || 'workspace',
     isStephanos,
+    isMusicTile,
     rawEntry: chosenTarget,
     resolvedEntry,
     trigger,
@@ -182,6 +309,19 @@ function launchProject(project, context, trigger = {}) {
     triggerPayload: trigger,
     rawTarget: chosenTarget,
     resolvedTarget: resolvedEntry,
+  });
+  recordStartupRenderStage({
+    stage: 'launcher-launch-target-resolved',
+    status: 'ok',
+    sourceModule: 'modules/command-deck/command-deck.js',
+    sourceFunction: 'launchProject',
+    details: {
+      projectId,
+      isStephanos,
+      rawEntry: chosenTarget,
+      resolvedEntry,
+      triggerType: trigger?.type || 'unknown',
+    },
   });
 
   const startupDiagnostics = getStartupDiagnosticsSnapshot();
@@ -214,12 +354,44 @@ function launchProject(project, context, trigger = {}) {
       });
     }
 
+    const navigationTarget = withCommandDeckDestination(resolvedEntry, window);
     console.info('[CommandDeck] Stephanos launch forcing top-level navigation', {
       reason: 'avoid iframe-based local ignition/recovery from invalid frame contexts',
-      target: resolvedEntry,
+      target: navigationTarget,
     });
-    window.location.assign(withCommandDeckDestination(resolvedEntry, window));
+    recordStartupRenderStage({
+      stage: 'top-level-navigation-attempted',
+      status: 'ok',
+      sourceModule: 'modules/command-deck/command-deck.js',
+      sourceFunction: 'launchProject',
+      details: {
+        projectId,
+        navigationTarget,
+      },
+    });
+    window.location.assign(navigationTarget);
     return;
+  }
+
+
+  if (isMusicTile) {
+    console.info('[music-tile][sequence] command deck click', {
+      tileId: projectId,
+      projectId: project?.id || project?.folder || '',
+      launchEntry,
+      runtimeEntry,
+      compatibilityEntry: String(project?.entry || '').trim(),
+      resolvedEntry,
+      triggerType: trigger?.type || 'unknown',
+    });
+    console.info('[CommandDeck][music-tile] Launch diagnostics', {
+      appId: CANON_MUSIC_TILE_ID,
+      launchStrategy: project.launchStrategy || 'workspace',
+      chosenTarget,
+      resolvedEntry,
+      routeRestoreDetected: false,
+      mountMode: project.launchStrategy === 'navigate' ? 'direct-navigation' : 'workspace-iframe',
+    });
   }
 
   if (project.launchStrategy === 'navigate') {
@@ -371,6 +543,7 @@ function createProjectRegistryRenderSignature(projects, options = {}) {
         dependencySummary: project.runtimeStatusModel?.dependencySummary || '',
         preferredTarget: project.runtimeStatusModel?.preferredTarget || '',
         forensicBoundary: project.runtimeStatusModel?.routeForensics?.firstBadTransition || '',
+        stephanosTruth: isStephanosProject(project) ? buildStephanosTileTruthProjection(project) : null,
       },
       buildStampLabel: project.buildStampLabel,
       buildMarker: project.buildMarker,
@@ -383,8 +556,11 @@ function createProjectRegistryRenderSignature(projects, options = {}) {
     };
   });
 
+  const stephanosProject = safeProjects.find((candidate) => isStephanosProject(candidate)) || {};
   return JSON.stringify({
     enableSecondaryStatusSurfaces: options?.enableSecondaryStatusSurfaces === true,
+    cockpitProjection: buildCockpitProjection({ runtimeStatusModel: stephanosProject.runtimeStatusModel || {}, project: stephanosProject }),
+    spatialTelemetryLandingProjection,
     projects: renderState,
   });
 }
@@ -396,11 +572,16 @@ export function renderProjectRegistry(projects, context, options = {}) {
     return;
   }
 
-  const nextSignature = createProjectRegistryRenderSignature(projects, options);
+  const layout = prepareLauncherTileLayout(container, projects, () => renderProjectRegistry(projects, context, options));
+  if (layout.deferred) return;
+  const orderedProjects = layout.projects;
+  ensureSpatialTelemetryLandingRefresh(projects, context);
+  const nextSignature = JSON.stringify([createProjectRegistryRenderSignature(orderedProjects, options), layout.signature]);
   if (container.__commandDeckRenderSignature === nextSignature) {
     return;
   }
   container.__commandDeckRenderSignature = nextSignature;
+  layout.beforeRender();
   container.innerHTML = '';
   syncTileRegistrySnapshots(projects);
 
@@ -410,7 +591,10 @@ export function renderProjectRegistry(projects, context, options = {}) {
     renderMobileCompanionDeck(projects, context);
   }
 
-  projects.forEach((project) => {
+  const stephanosProjectForCockpit = (Array.isArray(projects) ? projects : []).map(normaliseProject).find((candidate) => isStephanosProject(candidate)) || {};
+  const canonicalCockpitProjection = buildCockpitProjection({ runtimeStatusModel: stephanosProjectForCockpit.runtimeStatusModel || {}, project: stephanosProjectForCockpit });
+
+  orderedProjects.forEach((project) => {
     const safeProject = normaliseProject(project);
     const tile = document.createElement('div');
     const isStephanos = isStephanosProject(safeProject);
@@ -426,6 +610,8 @@ export function renderProjectRegistry(projects, context, options = {}) {
 
     tile.className = 'app-tile';
 
+    const stephanosTruth = isStephanos ? buildStephanosTileTruthProjection(safeProject) : null;
+
     if (launchError) {
       tile.classList.add('app-tile-error');
       if (launchableWhileErrored) {
@@ -433,25 +619,55 @@ export function renderProjectRegistry(projects, context, options = {}) {
       }
     } else if (safeProject.validationState === 'launching') {
       tile.classList.add('app-tile-pending');
-    } else if (safeProject.dependencyState === 'degraded') {
+    } else if ((isStephanos && stephanosTruth?.tone === 'degraded') || (!isStephanos && safeProject.dependencyState === 'degraded')) {
       tile.classList.add('app-tile-degraded');
     }
 
     const runtimeSummary = safeProject.runtimeStatusModel?.dependencySummary;
     const forensicBoundary = safeProject.runtimeStatusModel?.routeForensics?.firstBadTransition;
-    const runtimeDetail = safeProject.runtimeStatusModel?.preferredTarget
+    const compatibilityRuntimeDetail = safeProject.runtimeStatusModel?.preferredTarget
       ? `${runtimeSummary || ''}${runtimeSummary ? ' · ' : ''}${safeProject.runtimeStatusModel.preferredTarget}${forensicBoundary ? ` · forensic=${forensicBoundary}` : ''}`
       : `${runtimeSummary || ''}${forensicBoundary ? `${runtimeSummary ? ' · ' : ''}forensic=${forensicBoundary}` : ''}`;
+    const musicLandingLines = safeProject.id === 'music-tile' ? buildMusicLandingSummaryLines() : null;
+    const spatialLandingLines = spatialTelemetryLandingLines(safeProject);
+    const isCockpitShortcut = safeProject.id === 'cockpit' || String(safeProject.name || '').trim().toLowerCase() === 'cockpit';
+    const runtimeDetail = isStephanos
+      ? stephanosTruth?.summary || compatibilityRuntimeDetail
+      : (spatialLandingLines
+        ? spatialLandingLines.join(' · ')
+        : (musicLandingLines ? musicLandingLines.join(' · ') : (isCockpitShortcut ? canonicalCockpitProjection.nextBestAction : compatibilityRuntimeDetail)));
+    const launcherDescription = spatialLandingLines
+      ? spatialLandingLines[0]
+      : (safeProject.id === 'music-tile'
+        ? buildMusicLandingSummaryLines()[0]
+        : (isCockpitShortcut ? 'Shortcut to the canonical expanded Stephanos cockpit pane.' : String(safeProject.launcherDescription || '').trim()));
+    const badgeMarkup = safeProject.launcherBadges.length > 0
+      ? `<div class="app-tile-badges">${safeProject.launcherBadges.map((badge) => `<span class="app-tile-badge">${badge}</span>`).join('')}</div>`
+      : '';
+    const actionLabel = String(safeProject.launcherActionLabel || '').trim();
+    const actionMarkup = actionLabel ? `<div class="app-tile-action">${actionLabel} →</div>` : '';
+
     const issueLabel = safeProject.validationState === 'error' || safeProject.validationState === 'launching'
       ? `<div class="app-tile-issue">${safeProject.statusMessage || safeProject.validationIssues[0] || 'App status unavailable'}</div>`
-      : runtimeDetail
-        ? `<div class="app-tile-detail">${runtimeDetail}</div>`
-        : '';
+      : stephanosTruth?.drift
+        ? `<div class="app-tile-issue">${stephanosTruth.diagnosticLabel}</div><div class="app-tile-detail">${runtimeDetail}</div>`
+        : (spatialLandingLines
+          ? `<div class="app-tile-detail">${spatialLandingLines.slice(1).map((line) => `<div>${line}</div>`).join('')}</div>`
+          : musicLandingLines
+            ? `<div class="app-tile-detail">${musicLandingLines.slice(1).map((line) => `<div>${line}</div>`).join('')}</div>`
+            : isCockpitShortcut
+              ? `<div class="app-tile-detail">${renderCockpitSummaryMarkup(canonicalCockpitProjection)}</div>`
+              : runtimeDetail
+                ? `<div class="app-tile-detail">${runtimeDetail}</div>`
+                : '');
 
     tile.innerHTML = `
       <div style="font-size:36px;">${safeProject.icon}</div>
       <div style="margin-top:8px;">${safeProject.name}</div>
+      ${launcherDescription ? `<div class="app-tile-subtitle">${launcherDescription}</div>` : ''}
+      ${badgeMarkup}
       ${issueLabel}
+      ${actionMarkup}
     `;
 
     if (blockLaunch) {
@@ -462,13 +678,29 @@ export function renderProjectRegistry(projects, context, options = {}) {
         tile.classList.add('app-tile-pending-launchable');
       }
       tile.title = runtimeDetail || safeProject.statusMessage || safeProject.name;
-      tile.onclick = () => launchProject(safeProject, context, { type: 'user-click', origin: 'app-tile' });
+    }
+
+    layout.decorateTile(tile, safeProject, blockLaunch ? null : () => launchProject(safeProject, context, { type: 'user-click', origin: 'app-tile' }));
+
+    if (!blockLaunch && tile.dataset.arranging !== 'true' && supportsInlineWorkspace(safeProject)) {
+      const projectId = String(safeProject.id || safeProject.folder || safeProject.name).trim().toLowerCase();
+      renderEnhancedTileBadge(tile, safeProject, projectId);
+      const preview = document.createElement('button');
+      preview.type = 'button';
+      preview.textContent = 'Inline preview';
+      preview.setAttribute('aria-label', 'Inline preview for ' + safeProject.name);
+      preview.addEventListener('click', event => {
+        event.stopPropagation();
+        toggleInlineWorkspace(tile, context);
+      });
+      tile.appendChild(preview);
     }
 
     container.appendChild(tile);
   });
 
   hardenProjectRegistryHitTargets(container);
+  layout.afterRender();
 }
 
 export const moduleDefinition = {
@@ -486,6 +718,8 @@ let cleanupAppRepaired = null;
 let lastLoggedBuildStamp = null;
 
 export function init(context) {
+  spatialTelemetryLifecycleGeneration += 1;
+  spatialTelemetryActive = true;
   const initialProjects = getRuntimeProjects(context);
   renderProjectRegistry(initialProjects, context);
   const stephanos = initialProjects.map(normaliseProject).find((project) => String(project.name || '').toLowerCase().includes('stephanos'));
@@ -556,6 +790,14 @@ export function init(context) {
 }
 
 export function dispose() {
+  spatialTelemetryActive = false;
+  spatialTelemetryLifecycleGeneration += 1;
+  if (spatialTelemetryRefreshTimer) {
+    globalThis.clearInterval?.(spatialTelemetryRefreshTimer);
+    spatialTelemetryRefreshTimer = null;
+  }
+  spatialTelemetryRefreshInFlight = null;
+
   if (typeof cleanupSimulationStart === 'function') {
     cleanupSimulationStart();
     cleanupSimulationStart = null;

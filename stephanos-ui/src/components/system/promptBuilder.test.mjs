@@ -70,6 +70,62 @@ test('buildStephanosPrompt action hints include severity/subsystem/text formatti
   assert.match(prompt, /high \| BACKEND \| Run health check\./);
 });
 
+test('buildStephanosPrompt includes orchestration truth when provided', () => {
+  const prompt = buildStephanosPrompt({
+    mission: 'Continue mission',
+    includeTelemetry: false,
+    includeActionHints: false,
+    includeConstraints: true,
+    orchestrationTruth: {
+      canonicalMemoryContext: {
+        activeMissionContinuity: { continuityLoopState: 'live', recentEvents: ['packet accepted'] },
+        sparseData: false,
+      },
+      canonicalCurrentIntent: {
+        operatorIntent: { label: 'build-runtime', source: 'explicit' },
+        executionState: { status: 'not-executing' },
+      },
+      canonicalMissionPacket: {
+        currentPhase: 'awaiting-approval',
+        recommendedNextAction: 'Await explicit operator approval',
+      },
+      selectors: {
+        currentMissionState: {
+          missionPhase: 'awaiting-approval',
+          intentSource: 'explicit',
+          codexHandoffStatus: 'generated',
+          validationStatus: 'not-run',
+          lastHandoffAction: 'prepare-codex-handoff',
+        },
+        missionBlocked: false,
+        nextRecommendedAction: 'Review mission packet and choose accept/reject/defer explicitly.',
+        buildAssistanceReadiness: { state: 'analysis-ready', approvalRequired: true },
+      },
+      canonicalSourceDistAlignment: {
+        buildAlignmentState: 'stale',
+        blockingSeverity: 'warning',
+        alignmentReason: 'Hosted/runtime dist appears stale relative to expected build truth.',
+        operatorActionRequired: true,
+      },
+    },
+  });
+  assert.match(prompt, /## ORCHESTRATION TRUTH/);
+  assert.match(prompt, /memory\.continuityLoopState: live/);
+  assert.match(prompt, /intent\.operatorIntentSource: explicit/);
+  assert.match(prompt, /missionPacket\.currentPhase: awaiting-approval/);
+  assert.match(prompt, /mission\.phase: awaiting-approval/);
+  assert.match(prompt, /buildAssistance\.state: analysis-ready/);
+  assert.match(prompt, /codexPipeline\.status: generated/);
+  assert.match(prompt, /codexPipeline\.validationStatus: not-run/);
+  assert.match(prompt, /buildAlignment\.state: stale/);
+  assert.match(prompt, /buildAlignment\.operatorActionRequired: true/);
+  assert.match(prompt, /runtime build alignment is stale/);
+
+  assert.match(prompt, /actions\.availableNow:/);
+  assert.match(prompt, /actions\.blockedBecause:/);
+  assert.match(prompt, /mission\.lifecycleState:/);
+});
+
 test('buildCopyResult returns success message when clipboard write succeeds', async () => {
   const result = await buildCopyResult({
     promptText: 'hello',

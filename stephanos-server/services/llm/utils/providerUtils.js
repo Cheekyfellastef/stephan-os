@@ -17,7 +17,17 @@ export function normalizeMessages(messages = [], prompt = '') {
   return [{ role: 'user', content: prompt || '' }];
 }
 
-export function buildAIRequest({ prompt = '', messages = [], systemPrompt, model, temperature, maxTokens, stream = false } = {}) {
+export function buildAIRequest({
+  prompt = '',
+  messages = [],
+  systemPrompt,
+  model,
+  temperature,
+  maxTokens,
+  stream = false,
+  freshnessContext = null,
+  routeDecision = null,
+} = {}) {
   return {
     messages: normalizeMessages(messages, prompt).map((message) => ({
       role: ['system', 'user', 'assistant'].includes(message?.role) ? message.role : 'user',
@@ -28,6 +38,8 @@ export function buildAIRequest({ prompt = '', messages = [], systemPrompt, model
     temperature: Number.isFinite(Number(temperature)) ? Number(temperature) : undefined,
     maxTokens: Number.isFinite(Number(maxTokens)) ? Number(maxTokens) : undefined,
     stream: Boolean(stream),
+    freshnessContext: freshnessContext && typeof freshnessContext === 'object' ? { ...freshnessContext } : null,
+    routeDecision: routeDecision && typeof routeDecision === 'object' ? { ...routeDecision } : null,
   };
 }
 
@@ -38,8 +50,20 @@ function getEnvBackedDefaults(provider) {
     ? (ollamaHost.startsWith('http://') || ollamaHost.startsWith('https://') ? ollamaHost : `http://${ollamaHost}`)
     : '';
   const envMap = {
-    groq: { apiKey: process.env.GROQ_API_KEY, model: process.env.GROQ_MODEL, baseURL: process.env.GROQ_BASE_URL },
-    gemini: { apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL, baseURL: process.env.GEMINI_BASE_URL },
+    groq: {
+      apiKey: process.env.GROQ_API_KEY,
+      model: process.env.GROQ_MODEL,
+      baseURL: process.env.GROQ_BASE_URL,
+      freshWebModel: process.env.GROQ_FRESH_WEB_MODEL,
+      freshWebModelCandidates: process.env.GROQ_FRESH_WEB_MODEL_CANDIDATES,
+    },
+    gemini: {
+      apiKey: process.env.GEMINI_API_KEY,
+      model: process.env.GEMINI_MODEL,
+      baseURL: process.env.GEMINI_BASE_URL,
+      groundingEnabled: process.env.GEMINI_GROUNDING_ENABLED,
+      groundingMode: process.env.GEMINI_GROUNDING_MODE,
+    },
     ollama: {
       baseURL: process.env.OLLAMA_BASE_URL || normalizedOllamaHost,
       model: process.env.OLLAMA_MODEL,
@@ -59,18 +83,68 @@ function sanitizeInboundProviderConfig(provider, config = {}) {
   return draft;
 }
 
+function normalizePerModelTimeoutOverrides(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {};
+  }
+
+  return Object.fromEntries(
+    Object.entries(value)
+      .map(([model, timeoutValue]) => {
+        const normalizedModel = String(model || '').trim();
+        const normalizedTimeout = Number(timeoutValue);
+        if (!normalizedModel || !Number.isFinite(normalizedTimeout) || normalizedTimeout < 1000) {
+          return null;
+        }
+        return [normalizedModel, Math.max(1000, normalizedTimeout)];
+      })
+      .filter(Boolean),
+  );
+}
+
 export function sanitizeProviderConfig(provider, config = {}) {
   const defaults = getEnvBackedDefaults(provider);
-  const merged = { ...defaults, ...sanitizeInboundProviderConfig(provider, config) };
+  const inbound = sanitizeInboundProviderConfig(provider, config);
+  const merged = { ...defaults, ...inbound };
 
   if ('apiKey' in merged) merged.apiKey = String(merged.apiKey || '');
   if ('baseURL' in merged) merged.baseURL = String(merged.baseURL || '').trim();
   if ('baseURL' in merged && merged.baseURL === '' && defaults.baseURL) merged.baseURL = String(defaults.baseURL).trim();
   if ('model' in merged) merged.model = String(merged.model || '').trim();
+  if ('freshWebModel' in merged) merged.freshWebModel = String(merged.freshWebModel || '').trim();
+  if ('freshWebModelCandidates' in merged) {
+    const rawCandidates = Array.isArray(merged.freshWebModelCandidates)
+      ? merged.freshWebModelCandidates
+      : String(merged.freshWebModelCandidates || '').split(',');
+    merged.freshWebModelCandidates = [...new Set(rawCandidates
+      .map((candidate) => String(candidate || '').trim())
+      .filter(Boolean))];
+  }
   if ('latencyMs' in merged) merged.latencyMs = Math.max(0, Number(merged.latencyMs) || defaults.latencyMs || 0);
   if ('failRate' in merged) merged.failRate = Math.max(0, Math.min(1, Number(merged.failRate) || 0));
   if ('timeoutMs' in merged) merged.timeoutMs = Math.max(1000, Number(merged.timeoutMs) || defaults.timeoutMs || 8000);
+  if (provider === 'ollama') {
+    const hasExplicitDefaultTimeout = Object.prototype.hasOwnProperty.call(inbound, 'defaultOllamaTimeoutMs');
+    const migratedDefaultTimeout = Math.max(
+      1000,
+      Number(
+        hasExplicitDefaultTimeout
+          ? inbound.defaultOllamaTimeoutMs
+          : (inbound.timeoutMs ?? merged.timeoutMs ?? defaults.defaultOllamaTimeoutMs ?? defaults.timeoutMs ?? 8000),
+      ) || 8000,
+    );
+    merged.defaultOllamaTimeoutMs = migratedDefaultTimeout;
+    merged.timeoutMs = migratedDefaultTimeout;
+    merged.perModelTimeoutOverrides = normalizePerModelTimeoutOverrides(merged.perModelTimeoutOverrides);
+  }
   if ('enabled' in merged) merged.enabled = Boolean(merged.enabled);
+  if ('groundingEnabled' in merged) merged.groundingEnabled = String(merged.groundingEnabled).toLowerCase() !== 'false';
+  if ('groundingMode' in merged) {
+    const normalizedGroundingMode = String(merged.groundingMode || '').trim().toLowerCase();
+    merged.groundingMode = ['none', 'google_search', 'custom_search'].includes(normalizedGroundingMode)
+      ? normalizedGroundingMode
+      : 'none';
+  }
   if ('mode' in merged && !['echo', 'canned', 'scenario'].includes(merged.mode)) merged.mode = defaults.mode;
 
   return merged;
@@ -115,17 +189,32 @@ export function resolveRoutingPlan(routerConfig = {}, providerHealthSnapshot = {
   const readyCloudProviders = getReadyProviders(providerHealthSnapshot, CLOUD_FIRST_PROVIDER_KEYS.filter((providerKey) => CLOUD_PROVIDER_KEYS.includes(providerKey)));
   const localAvailable = readyLocalProviders.length > 0;
   const cloudAvailable = readyCloudProviders.length > 0;
+  const freshnessNeed = String(routerConfig?.freshnessContext?.freshnessNeed || '').trim().toLowerCase();
+  const highFreshness = freshnessNeed === 'high';
 
-  const effectiveRouteMode = requestedRouteMode === 'auto'
+  const defaultEffectiveRouteMode = requestedRouteMode === 'auto'
     ? runtimeContext.deviceContext === 'lan-companion'
       ? (localAvailable ? 'local-first' : (cloudAvailable ? 'cloud-first' : 'local-first'))
       : runtimeContext.sessionKind === 'hosted-web'
         ? (cloudAvailable ? 'cloud-first' : 'local-first')
         : (localAvailable ? 'local-first' : (cloudAvailable ? 'cloud-first' : 'local-first'))
     : requestedRouteMode;
+  const freshCapableReadyProviders = CLOUD_FIRST_PROVIDER_KEYS.filter((providerKey) => {
+    const health = providerHealthSnapshot?.[providerKey] || {};
+    const capability = health?.providerCapability || {};
+    return health.ok === true && capability.supportsFreshWeb === true;
+  });
+  const preferredFreshProvider = ['gemini', 'groq', 'openrouter'].find((providerKey) => freshCapableReadyProviders.includes(providerKey)) || '';
+  const effectiveRouteMode = requestedRouteMode === 'auto' && highFreshness
+    ? (preferredFreshProvider ? 'cloud-fresh' : 'local-first-fallback')
+    : defaultEffectiveRouteMode;
 
   const preferredOrder = effectiveRouteMode === 'explicit'
     ? [requestedProvider]
+    : effectiveRouteMode === 'cloud-fresh'
+      ? [preferredFreshProvider || 'gemini', ...CLOUD_FIRST_PROVIDER_KEYS]
+    : effectiveRouteMode === 'local-first-fallback'
+      ? LOCAL_FIRST_PROVIDER_KEYS
     : effectiveRouteMode === 'cloud-first'
       ? CLOUD_FIRST_PROVIDER_KEYS
       : LOCAL_FIRST_PROVIDER_KEYS;
@@ -140,7 +229,23 @@ export function resolveRoutingPlan(routerConfig = {}, providerHealthSnapshot = {
 
   const selectedProvider = effectiveRouteMode === 'explicit'
     ? requestedProvider
+    : effectiveRouteMode === 'cloud-fresh'
+      ? (preferredFreshProvider || attemptOrder.find((providerKey) => providerHealthSnapshot[providerKey]?.ok) || attemptOrder[0] || requestedProvider)
+    : effectiveRouteMode === 'local-first-fallback'
+      ? (attemptOrder.find((providerKey) => LOCAL_PROVIDER_KEYS.includes(providerKey) && providerHealthSnapshot[providerKey]?.ok)
+        || attemptOrder.find((providerKey) => providerHealthSnapshot[providerKey]?.ok)
+        || attemptOrder[0]
+        || requestedProvider)
     : attemptOrder.find((providerKey) => providerHealthSnapshot[providerKey]?.ok) || attemptOrder[0] || requestedProvider;
+  const providerSelectionSource = requestedRouteMode === 'explicit'
+    ? 'explicit:user-selection'
+    : requestedRouteMode === 'auto' && highFreshness
+      ? (preferredFreshProvider ? 'auto:fresh-capable' : 'auto:freshness-fallback')
+      : 'auto:policy';
+  const freshnessWarning = requestedRouteMode === 'auto' && highFreshness && !preferredFreshProvider
+    ? 'Fresh route unavailable; answer may be stale.'
+    : null;
+  const requestedProviderForRequest = selectedProvider;
 
   return {
     requestedProvider,
@@ -152,6 +257,11 @@ export function resolveRoutingPlan(routerConfig = {}, providerHealthSnapshot = {
     readyCloudProviders,
     localAvailable,
     cloudAvailable,
+    freshnessNeed,
+    freshCapableReadyProviders,
+    freshnessWarning,
+    providerSelectionSource,
+    requestedProviderForRequest,
     runtimeContext,
   };
 }
@@ -164,6 +274,9 @@ export function buildRouterConfig(config = {}) {
     fallbackEnabled: config.fallbackEnabled !== false,
     fallbackOrder: normalizeFallbackOrder(config.fallbackOrder || FALLBACK_PROVIDER_KEYS),
     providerConfigs: config.providerConfigs || {},
+    freshnessContext: config.freshnessContext && typeof config.freshnessContext === 'object'
+      ? { ...config.freshnessContext }
+      : null,
     runtimeContext: normalizeRuntimeContext(config.runtimeContext),
   };
 }

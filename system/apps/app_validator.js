@@ -21,11 +21,15 @@ import {
 import {
   discoverStephanosHomeNode,
   extractHostname,
+  isLikelyLanHost,
   isLoopbackHost,
   readPersistedStephanosHomeNode,
   readPersistedStephanosLastKnownNode,
+  STEPHANOS_HOME_BRIDGE_URL_GLOBAL,
   isValidStephanosHomeNode,
-  resolveStephanosBackendTarget,
+  resolveStephanosBackendBaseUrl,
+  validateStephanosBackendTargetUrl,
+  validateStephanosHomeBridgeUrl,
 } from "../../shared/runtime/stephanosHomeNode.mjs";
 import { requestStephanosBackend } from "../../shared/runtime/backendClient.mjs";
 import { STEPHANOS_LAW_IDS } from "../../shared/runtime/stephanosLaws.mjs";
@@ -134,6 +138,11 @@ async function requestStephanosBackendSafely({
   timeoutMs = 2500,
   diagnostics = null,
 } = {}) {
+  let observedTransport = null;
+  const collectTransport = (event) => {
+    observedTransport = event.transport;
+    diagnostics?.(event);
+  };
   try {
     const response = await requestStephanosBackend({
       path,
@@ -141,23 +150,27 @@ async function requestStephanosBackendSafely({
       body,
       runtimeContext,
       timeoutMs,
-      diagnostics,
+      diagnostics: collectTransport,
     });
     return {
-      ok: true,
+      ok: response.transport.requestSucceeded,
       status: response.status,
       json: response.json,
       requestPath: path,
-      backendBaseUrl: response.baseUrl,
+      backendBaseUrl: response.transport.requestAttempted ? response.baseUrl : '',
+      transport: response.transport,
     };
   } catch (error) {
     return {
       ok: false,
-      status: error?.status || 0,
+      status: observedTransport?.status || 0,
       parseError: /malformed JSON/i.test(String(error?.message || '')),
-      networkError: !error?.status,
+      networkError: observedTransport?.responseObserved !== true,
       requestPath: path,
-      backendBaseUrl: error?.baseUrl || '',
+      // Only this invocation's locally collected transport can attest an attempt.
+      // An upstream exception's baseUrl is not execution evidence.
+      backendBaseUrl: observedTransport?.requestAttempted ? observedTransport.resolvedBaseUrl : '',
+      transport: observedTransport,
       reason: error?.message || 'backend-request-failed',
     };
   }
@@ -625,52 +638,39 @@ export async function validateStephanosRuntime(entryPath, context = {}, options 
     lastKnownNode,
   });
   const preferredHomeNode = [homeNodeDiscovery.preferredNode, manualNode, lastKnownNode].find((node) => isValidStephanosHomeNode(node)) || null;
-  const backendTarget = resolveStephanosBackendTarget({
+  const backendBaseUrl = resolveStephanosBackendBaseUrl({
     currentOrigin,
     manualNode,
     lastKnownNode: homeNodeDiscovery.preferredNode || lastKnownNode,
     explicitBaseUrl: globalThis?.__STEPHANOS_BACKEND_BASE_URL || '',
+    bridgeUrl: globalThis?.[STEPHANOS_HOME_BRIDGE_URL_GLOBAL] || '',
   });
-  const backendBaseUrl = backendTarget.resolvedUrl || '';
   const localDesktopSession = isLoopbackHost(extractHostname(currentOrigin)) || !extractHostname(currentOrigin);
   const hostedWebSession = !localDesktopSession;
   const localDesktopBackendBaseUrl = 'http://localhost:8787';
   const statusProbe = await fetchJsonSafely(STEPHANOS_STATUS_URL);
   const runtimeProbe = await fetchJsonSafely(STEPHANOS_HEALTH_URL);
   const distMetadataProbe = await fetchJsonSafely(toFetchPath(STEPHANOS_DIST_METADATA));
-  const backendProbe = backendBaseUrl
-    ? await requestStephanosBackendSafely({
-      path: '/api/health',
-      runtimeContext: { baseUrl: backendBaseUrl, frontendOrigin: currentOrigin },
-    })
-    : {
-      ok: false,
-      status: 0,
-      requestPath: '/api/health',
-      backendBaseUrl: '',
-      reason: backendTarget.invalidReason || 'backend target unresolved',
-    };
+  const backendProbe = await requestStephanosBackendSafely({
+    path: '/api/health',
+    runtimeContext: { baseUrl: backendBaseUrl, frontendOrigin: currentOrigin },
+  });
   const localDesktopBackendProbe = localDesktopSession && backendBaseUrl !== localDesktopBackendBaseUrl
     ? await requestStephanosBackendSafely({
       path: '/api/health',
       runtimeContext: { baseUrl: localDesktopBackendBaseUrl, frontendOrigin: currentOrigin },
     })
     : backendProbe;
-  const backendProbeBaseUrl = backendProbe.backendBaseUrl || backendBaseUrl;
-  const backendProbeHost = extractHostname(backendProbeBaseUrl);
   const frontendHost = extractHostname(currentOrigin);
-  const frontendOriginMasqueradingBackend = hostedWebSession
-    && Boolean(currentOrigin)
-    && Boolean(frontendHost)
-    && frontendHost === backendProbeHost
-    && !backendProbe.ok;
+  const hostedStaticOrigin = hostedWebSession && frontendHost.endsWith('.github.io');
   const effectiveBackendProbe = backendProbe.ok ? backendProbe : localDesktopBackendProbe;
-  const effectiveBackendBaseUrl = backendProbe.ok
-    ? backendBaseUrl
-    : (localDesktopBackendProbe.ok
-      ? localDesktopBackendBaseUrl
-      : (frontendOriginMasqueradingBackend ? '' : backendBaseUrl));
-  const localDesktopCapableSession = localDesktopSession || isLoopbackHost(extractHostname(effectiveBackendBaseUrl));
+  const backendTransport = effectiveBackendProbe.transport || {};
+  const effectiveBackendBaseUrl = backendTransport.requestAttempted === true
+    ? effectiveBackendProbe.backendBaseUrl
+    : '';
+  const backendProbeFallbackUsed = effectiveBackendProbe !== backendProbe
+    && effectiveBackendProbe.ok && backendTransport.requestAttempted === true;
+  const localDesktopCapableSession = localDesktopSession;
   const launcherStatus = statusProbe.ok ? statusProbe.json : runtimeProbe.ok ? runtimeProbe.json?.launcherStatus : null;
   const launcherState = String(launcherStatus?.state || statusProbe.json?.state || runtimeProbe.json?.state || '')
     .trim()
@@ -721,6 +721,47 @@ export async function validateStephanosRuntime(entryPath, context = {}, options 
       && isLoopbackHost(publishedRouteHost)
     )
   );
+  const publishedHomeNode = preferredHomeNode && typeof preferredHomeNode === 'object'
+    ? { ...preferredHomeNode }
+    : null;
+  const configuredBridgeUrl = String(
+    globalThis?.[STEPHANOS_HOME_BRIDGE_URL_GLOBAL]
+    || effectiveBackendProbe?.json?.published_home_bridge_url
+    || effectiveBackendProbe?.json?.home_bridge_url
+    || '',
+  ).trim();
+  const bridgeValidation = validateStephanosHomeBridgeUrl(configuredBridgeUrl, {
+    frontendOrigin: currentOrigin,
+    requireHttps: false,
+  });
+  const bridgeConfigured = Boolean(configuredBridgeUrl);
+  const bridgeProbe = bridgeValidation.ok
+    ? await requestStephanosBackendSafely({
+      path: '/api/health',
+      runtimeContext: { baseUrl: bridgeValidation.normalizedUrl, frontendOrigin: currentOrigin },
+      timeoutMs: 2500,
+    })
+    : { ok: false, reason: bridgeValidation.reason || (bridgeConfigured ? 'invalid-home-node-bridge-url' : 'missing-home-node-bridge-url') };
+  const bridgeReachable = bridgeValidation.ok
+    && bridgeProbe.ok
+    && bridgeProbe.json?.service === 'stephanos-server';
+  const onLanSession = hostedWebSession && isLikelyLanHost(frontendHost);
+  const publishedHomeNodeBackendValidation = validateStephanosBackendTargetUrl(
+    publishedHomeNode?.backendUrl || '',
+    { allowLoopback: localDesktopSession },
+  );
+  const publishedHomeNodeBackendRejected = Boolean(
+    publishedHomeNode
+    && publishedHomeNode.backendUrl
+    && !publishedHomeNodeBackendValidation.ok
+  );
+  const publishedHomeNodeBackendReason = publishedHomeNodeBackendRejected
+    ? `homeNode.backendUrl publication rejected: ${publishedHomeNodeBackendValidation.reason}`
+    : '';
+  if (publishedHomeNodeBackendRejected && publishedHomeNode) {
+    publishedHomeNode.backendUrl = '';
+    publishedHomeNode.backendHealthUrl = '';
+  }
   const launchInProgress = isLaunchInProgress(launcherStatus) || isLaunchInProgress(runtimeProbe.ok ? runtimeProbe.json : null);
   const homeNodeTarget = homeNodeDiscovery.reachable && preferredHomeNode?.host
     ? createStephanosHomeNodeTarget({
@@ -736,13 +777,22 @@ export async function validateStephanosRuntime(entryPath, context = {}, options 
     ? await probeStephanosRuntimeTarget(homeNodeTarget, { requireStephanosMarker: false })
     : null;
   const homeNodeUiReachable = Boolean(homeNodeLaunchProbe?.reachable);
-  const homeNodeRouteAvailable = Boolean(homeNodeDiscovery.reachable && preferredHomeNode?.host && homeNodeUiReachable);
+  const lanHomeNodeRouteAvailable = Boolean(homeNodeDiscovery.reachable && preferredHomeNode?.host && homeNodeUiReachable);
+  const preferredHomeNodeRouteMode = bridgeReachable && hostedWebSession && !onLanSession ? 'home-node-bridge' : 'home-node-lan';
+  const selectedHomeNodeBackendTarget = preferredHomeNodeRouteMode === 'home-node-bridge'
+    ? bridgeValidation.normalizedUrl
+    : (homeNodeTarget?.backendUrl || preferredHomeNode?.backendUrl || '');
+  const selectedHomeNodeSource = preferredHomeNodeRouteMode === 'home-node-bridge'
+    ? 'home-node-bridge'
+    : (preferredHomeNode?.source || homeNodeDiscovery.source || (preferredHomeNode?.host ? 'configured-home-node' : 'not-configured'));
+  const homeNodeRouteAvailable = preferredHomeNodeRouteMode === 'home-node-bridge'
+    ? bridgeReachable
+    : lanHomeNodeRouteAvailable;
   const localPreferredTarget = getStephanosPreferredRuntimeTarget(devLiveTargets, ['dev']);
   const distPreferredTarget = distLive && distTarget ? { ...distTarget, validStephanosTarget: true } : null;
 
   const providerPreferences = readPersistedProviderPreferences();
   const providerHealthProbe = healthyBackend && effectiveBackendBaseUrl
-    && backendTarget.resolved
     ? await requestStephanosBackendSafely({
       path: '/api/ai/providers/health',
       method: 'POST',
@@ -760,6 +810,28 @@ export async function validateStephanosRuntime(entryPath, context = {}, options 
     || homeNodeTarget?.url
     || distPreferredTarget?.url
     || (entryExists ? hostedDistUrl : '');
+  const hostedBackendUnverified = hostedStaticOrigin && !healthyBackend;
+  const effectiveBackendValidation = validateStephanosBackendTargetUrl(
+    effectiveBackendBaseUrl,
+    { allowLoopback: localDesktopSession },
+  );
+  const backendTargetResolvedUrl = (hostedBackendUnverified || !effectiveBackendValidation.ok)
+    ? ''
+    : effectiveBackendBaseUrl;
+  const backendTargetResolutionSource = hostedBackendUnverified
+    ? 'unresolved'
+    : (!effectiveBackendValidation.ok && effectiveBackendBaseUrl
+      ? 'invalid'
+      : (backendTargetResolvedUrl ? (backendTransport.resolutionSource || 'route-diagnostics') : 'unresolved'));
+  const backendTargetInvalidReason = hostedBackendUnverified
+    ? (backendTransport.requestAttempted !== true
+      ? 'Hosted backend probe was not dispatched; service health is unverified.'
+      : (backendTransport.responseObserved !== true
+        ? 'Hosted HTTPS backend request was attempted, but no response was observed.'
+        : 'Hosted HTTPS backend response did not verify a Stephanos service.'))
+    : (!effectiveBackendValidation.ok && effectiveBackendBaseUrl
+      ? effectiveBackendValidation.reason
+      : '');
 
   const runtimeStatusModel = createRuntimeStatusModel({
     appId: 'stephanos',
@@ -774,16 +846,28 @@ export async function validateStephanosRuntime(entryPath, context = {}, options 
     runtimeContext: {
       frontendOrigin: currentOrigin,
       apiBaseUrl: effectiveBackendBaseUrl,
-      homeNode: preferredHomeNode ? (homeNodeRouteAvailable ? preferredHomeNode : { ...preferredHomeNode, reachable: false }) : null,
+      homeNode: publishedHomeNode
+        ? (homeNodeRouteAvailable ? publishedHomeNode : { ...publishedHomeNode, reachable: false })
+        : null,
+      homeNodeBridge: {
+        configured: bridgeConfigured,
+        accepted: bridgeValidation.ok,
+        backendUrl: bridgeValidation.ok ? bridgeValidation.normalizedUrl : '',
+        reachability: bridgeValidation.ok ? (bridgeReachable ? 'reachable' : 'unreachable') : (bridgeConfigured ? 'invalid' : 'unknown'),
+        reason: bridgeValidation.ok
+          ? (bridgeReachable ? 'Home-node bridge configured and reachable.' : (bridgeProbe.reason || 'Home-node bridge configured but health probe failed.'))
+          : (bridgeValidation.reason || (bridgeConfigured ? 'Home-node bridge URL is invalid.' : 'No home-node bridge configured.')),
+      },
       preferredTarget: effectiveBackendBaseUrl || candidateLaunchUrl || hostedDistUrl || '',
-      actualTargetUsed: effectiveBackendBaseUrl || '',
-      nodeAddressSource: preferredHomeNode?.source || homeNodeDiscovery.source || (isLoopbackHost(extractHostname(currentOrigin)) ? 'local-browser-session' : 'route-diagnostics'),
+      actualTargetUsed: healthyBackend ? effectiveBackendBaseUrl : '',
+      backendTransport,
+      nodeAddressSource: selectedHomeNodeSource || (isLoopbackHost(extractHostname(currentOrigin)) ? 'local-browser-session' : 'route-diagnostics'),
+      backendTargetResolutionSource,
+      backendTargetResolvedUrl,
+      backendTargetFallbackUsed: backendProbeFallbackUsed,
+      backendTargetInvalidReason,
       publishedClientRouteState: backendPublishedRouteMisconfigured ? 'misconfigured' : (healthyBackend ? 'ready' : 'unavailable'),
       routeDiagnostics: {
-        backendTargetResolutionSource: backendTarget.resolutionSource || 'unknown',
-        backendTargetResolvedUrl: effectiveBackendBaseUrl || '',
-        backendTargetFallbackUsed: backendTarget.fallbackUsed === true,
-        backendTargetInvalidReason: backendTarget.invalidReason || '',
         'local-desktop': {
           configured: localDesktopCapableSession,
           available: localDesktopCapableSession && healthyBackend,
@@ -810,18 +894,27 @@ export async function validateStephanosRuntime(entryPath, context = {}, options 
         'home-node': {
           configured: Boolean(preferredHomeNode?.host),
           available: homeNodeRouteAvailable,
-          misconfigured: Boolean((homeNodeDiscovery.reachable && backendPublishedRouteMisconfigured) || (homeNodeDiscovery.reachable && preferredHomeNode?.host && !homeNodeUiReachable)),
-          target: homeNodeTarget?.backendUrl || preferredHomeNode?.backendUrl || '',
-          actualTarget: homeNodeTarget?.backendUrl || preferredHomeNode?.backendUrl || '',
-          backendReachable: Boolean(homeNodeDiscovery.reachable),
-          uiReachable: homeNodeUiReachable,
+          misconfigured: preferredHomeNodeRouteMode === 'home-node-bridge'
+            ? false
+            : Boolean((homeNodeDiscovery.reachable && backendPublishedRouteMisconfigured) || (homeNodeDiscovery.reachable && preferredHomeNode?.host && !homeNodeUiReachable)),
+          target: selectedHomeNodeBackendTarget,
+          actualTarget: selectedHomeNodeBackendTarget,
+          backendReachable: preferredHomeNodeRouteMode === 'home-node-bridge' ? bridgeReachable : Boolean(homeNodeDiscovery.reachable),
+          uiReachable: preferredHomeNodeRouteMode === 'home-node-bridge' ? true : homeNodeUiReachable,
           usable: homeNodeRouteAvailable,
-          source: preferredHomeNode?.source || homeNodeDiscovery.source || (preferredHomeNode?.host ? 'configured-home-node' : 'not-configured'),
+          source: selectedHomeNodeSource,
+          routeVariant: preferredHomeNodeRouteMode,
           reason: homeNodeRouteAvailable
-            ? (backendPublishedRouteMisconfigured
+            ? (preferredHomeNodeRouteMode === 'home-node-bridge'
+              ? 'Home-node bridge configured and reachable for hosted/off-network session'
+              : (backendPublishedRouteMisconfigured
               ? 'Home PC node is reachable, but the published client route is misconfigured'
-              : 'Home PC node is reachable on the LAN')
-            : (homeNodeDiscovery.reachable && preferredHomeNode?.host && !homeNodeUiReachable
+              : 'Home PC node is reachable on the LAN'))
+            : (preferredHomeNodeRouteMode === 'home-node-bridge'
+              ? (bridgeValidation.ok
+                ? 'Home-node bridge configured but health probe failed'
+                : (bridgeValidation.reason || 'Home-node bridge is not configured'))
+              : (homeNodeDiscovery.reachable && preferredHomeNode?.host && !homeNodeUiReachable
               ? 'Home PC backend is reachable, but the published home-node UI target is unreachable from this launcher session'
               : (homeNodeDiscovery.reachable
                 ? (backendPublishedRouteMisconfigured
@@ -833,8 +926,10 @@ export async function validateStephanosRuntime(entryPath, context = {}, options 
                     homeNodeDiscovery.attemptSummary ? `Candidates: ${homeNodeDiscovery.attemptSummary}` : '',
                     homeNodeDiscovery.operatorAction ? `Action: ${homeNodeDiscovery.operatorAction}` : '',
                   ].filter(Boolean).join(' ')
-                  : 'Home PC node is not configured'))),
-          blockedReason: (!homeNodeRouteAvailable && homeNodeDiscovery.reachable && preferredHomeNode?.host && !homeNodeUiReachable)
+                  : 'Home PC node is not configured')))),
+          blockedReason: preferredHomeNodeRouteMode === 'home-node-bridge'
+            ? (homeNodeRouteAvailable ? '' : (bridgeValidation.ok ? (bridgeProbe.reason || 'bridge health probe failed') : (bridgeValidation.reason || 'bridge unavailable')))
+            : ((!homeNodeRouteAvailable && homeNodeDiscovery.reachable && preferredHomeNode?.host && !homeNodeUiReachable)
             ? `home-node UI target is unreachable (${homeNodeTarget?.url || preferredHomeNode?.uiUrl || 'unknown target'})`
             : (!homeNodeDiscovery.reachable && preferredHomeNode?.host
             ? [
@@ -842,7 +937,70 @@ export async function validateStephanosRuntime(entryPath, context = {}, options 
               homeNodeDiscovery.attemptSummary ? `Candidates: ${homeNodeDiscovery.attemptSummary}` : '',
               homeNodeDiscovery.operatorAction ? `Action: ${homeNodeDiscovery.operatorAction}` : '',
             ].filter(Boolean).join(' ')
-            : (!preferredHomeNode?.host ? 'home node is not configured' : '')),
+            : (!preferredHomeNode?.host ? 'home node is not configured' : ''))),
+          publication: {
+            backendUrlAccepted: !publishedHomeNodeBackendRejected,
+            backendUrlCandidate: publishedHomeNode?.backendUrl || preferredHomeNode?.backendUrl || '',
+            backendUrlReason: publishedHomeNodeBackendReason,
+          },
+        },
+        'home-node-lan': {
+          configured: Boolean(preferredHomeNode?.host),
+          available: lanHomeNodeRouteAvailable,
+          misconfigured: Boolean((homeNodeDiscovery.reachable && backendPublishedRouteMisconfigured) || (homeNodeDiscovery.reachable && preferredHomeNode?.host && !homeNodeUiReachable)),
+          target: homeNodeTarget?.backendUrl || preferredHomeNode?.backendUrl || '',
+          actualTarget: homeNodeTarget?.backendUrl || preferredHomeNode?.backendUrl || '',
+          backendReachable: Boolean(homeNodeDiscovery.reachable),
+          uiReachable: homeNodeUiReachable,
+          usable: lanHomeNodeRouteAvailable,
+          source: preferredHomeNode?.source || homeNodeDiscovery.source || (preferredHomeNode?.host ? 'configured-home-node' : 'not-configured'),
+          routeVariant: 'home-node-lan',
+          reason: lanHomeNodeRouteAvailable
+            ? (backendPublishedRouteMisconfigured
+              ? 'Home PC node is reachable, but the published client route is misconfigured'
+              : 'Home PC node is reachable on the LAN')
+            : (homeNodeDiscovery.reachable && preferredHomeNode?.host && !homeNodeUiReachable
+              ? 'Home PC backend is reachable, but the published home-node UI target is unreachable from this launcher session'
+              : (preferredHomeNode?.host
+                ? [
+                  homeNodeDiscovery.message || 'Home PC node is configured but currently unreachable',
+                  homeNodeDiscovery.attemptSummary ? `Candidates: ${homeNodeDiscovery.attemptSummary}` : '',
+                  homeNodeDiscovery.operatorAction ? `Action: ${homeNodeDiscovery.operatorAction}` : '',
+                ].filter(Boolean).join(' ')
+                : 'Home PC node is not configured')),
+          blockedReason: lanHomeNodeRouteAvailable
+            ? ''
+            : (homeNodeDiscovery.reachable && preferredHomeNode?.host && !homeNodeUiReachable
+              ? `home-node UI target is unreachable (${homeNodeTarget?.url || preferredHomeNode?.uiUrl || 'unknown target'})`
+              : (!preferredHomeNode?.host
+                ? 'home node is not configured'
+                : [
+                  homeNodeDiscovery.message || 'health probe could not confirm the home-node route',
+                  homeNodeDiscovery.attemptSummary ? `Candidates: ${homeNodeDiscovery.attemptSummary}` : '',
+                  homeNodeDiscovery.operatorAction ? `Action: ${homeNodeDiscovery.operatorAction}` : '',
+                ].filter(Boolean).join(' '))),
+        },
+        'home-node-bridge': {
+          configured: bridgeConfigured,
+          available: bridgeReachable,
+          misconfigured: bridgeConfigured && !bridgeValidation.ok,
+          target: bridgeValidation.ok ? bridgeValidation.normalizedUrl : '',
+          actualTarget: bridgeValidation.ok ? bridgeValidation.normalizedUrl : '',
+          backendReachable: bridgeReachable,
+          uiReachable: bridgeReachable,
+          usable: bridgeReachable,
+          source: 'home-node-bridge',
+          reason: bridgeValidation.ok
+            ? (bridgeReachable ? 'Home-node bridge configured and reachable' : 'Home-node bridge configured but health probe failed')
+            : (bridgeValidation.reason || (bridgeConfigured ? 'Home-node bridge URL is invalid' : 'No home-node bridge configured')),
+          blockedReason: bridgeReachable
+            ? ''
+            : (bridgeValidation.ok ? (bridgeProbe.reason || 'bridge health probe failed') : (bridgeValidation.reason || 'bridge unavailable')),
+          publication: {
+            configuredBridgeUrl,
+            bridgeUrlAccepted: bridgeValidation.ok,
+            bridgeUrlReason: bridgeValidation.ok ? '' : (bridgeValidation.reason || 'bridge url rejected'),
+          },
         },
         dist: {
           configured: Boolean(entryExists || distPreferredTarget?.url),
@@ -862,7 +1020,7 @@ export async function validateStephanosRuntime(entryPath, context = {}, options 
         },
         cloud: {
           configured: healthyBackend && Boolean(publishedBackendBaseUrl),
-          available: healthyBackend && Boolean(publishedBackendBaseUrl),
+          available: healthyBackend && Boolean(publishedBackendBaseUrl) && !backendPublishedRouteMisconfigured,
           misconfigured: backendPublishedRouteMisconfigured,
           target: healthyBackend ? publishedBackendBaseUrl : '',
           actualTarget: healthyBackend ? publishedBackendBaseUrl : '',

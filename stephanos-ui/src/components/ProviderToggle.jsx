@@ -1,14 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
-import { clearLocalProviderSecret, getApiRuntimeConfig, setLocalProviderSecret } from '../ai/aiClient';
+import {
+  clearLocalProviderSecret,
+  getApiRuntimeConfig,
+  getLocalProviderSecretStatus,
+  setLocalProviderSecret,
+  testHostedCloudWorkerConnection,
+} from '../ai/aiClient';
+import { resolveAdminAuthorityUrl } from '../ai/apiConfig';
 import { normalizeOllamaBaseUrl } from '../ai/ollamaDiscovery';
 import { applyDetectedOllamaConnection, runOllamaDiscovery } from '../ai/ollamaRuntimeSync';
 import { getOllamaUiState } from '../ai/ollamaUx';
 import { resolveProviderSecretSaveFeedback } from '../ai/providerSecretFeedback';
-import { PROVIDER_KEYS, PROVIDER_DEFINITIONS, ROUTE_MODE_KEYS } from '../ai/providerConfig';
+import { OLLAMA_LOAD_MODE_KEYS, PROVIDER_KEYS, PROVIDER_DEFINITIONS, ROUTE_MODE_KEYS } from '../ai/providerConfig';
 import { extractHostname, isMalformedStephanosHost } from '../../../shared/runtime/stephanosHomeNode.mjs';
+import { OLLAMA_HEAVY_MODELS } from '../../../shared/ai/ollamaLoadGovernor.mjs';
 import { useAIStore } from '../state/aiStore';
 
 const PROVIDER_COMPONENT_MARKER = 'stephanos-ui/components/ProviderToggle.jsx::cloud-router-v2';
+const OLLAMA_TIMEOUT_OVERRIDE_MODELS = ['qwen3.5:27b', 'qwen:32b', 'qwen:14b', 'gpt-oss:20b', 'llama3.2:3b'];
 
 const FIELD_MAP = {
   mock: [
@@ -19,17 +28,20 @@ const FIELD_MAP = {
   ],
   groq: [
     { key: 'model', label: 'Model', type: 'text' },
+    { key: 'freshWebModel', label: 'Fresh web model (optional)', type: 'text' },
+    { key: 'freshWebModelCandidates', label: 'Fresh web model candidates (comma-separated)', type: 'text' },
     { key: 'baseURL', label: 'Base URL', type: 'text' },
     { key: 'apiKey', label: 'API key', type: 'password' },
   ],
   gemini: [
     { key: 'model', label: 'Model', type: 'text' },
+    { key: 'groundingEnabled', label: 'Enable Google Search grounding', type: 'checkbox' },
+    { key: 'groundingMode', label: 'Grounding mode', type: 'select', options: ['google_search', 'none'] },
     { key: 'baseURL', label: 'Base URL', type: 'text' },
     { key: 'apiKey', label: 'API key', type: 'password' },
   ],
   ollama: [
     { key: 'baseURL', label: 'Base URL', type: 'text' },
-    { key: 'timeoutMs', label: 'Timeout (ms)', type: 'number' },
   ],
   openrouter: [
     { key: 'enabled', label: 'Enable optional paid provider', type: 'checkbox' },
@@ -147,6 +159,10 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
     setProvider,
     routeMode,
     setRouteMode,
+    streamingMode,
+    setStreamingMode,
+    ollamaLoadMode,
+    setOllamaLoadMode,
     devMode,
     setDevMode,
     fallbackEnabled,
@@ -154,6 +170,14 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
     disableHomeNodeForLocalSession,
     setDisableHomeNodeForLocalSession,
     providerHealth,
+    hostedCloudCognition,
+    hostedCloudCognitionSaveState,
+    hostedCloudCognitionDirty,
+    setHostedCloudCognitionEnabled,
+    setHostedCloudCognitionProvider,
+    updateHostedCloudCognitionProviderConfig,
+    saveHostedCloudCognitionSettings,
+    setHostedCloudCognitionHealth,
     providerDraftStatus,
     getDraftProviderConfig,
     updateDraftProviderConfig,
@@ -170,9 +194,11 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
     setHomeNodePreference,
     homeNodeLastKnown,
     homeNodeStatus,
+    runtimeStatusModel,
   } = useAIStore();
 
   const runtimeConfig = getApiRuntimeConfig();
+  const adminAuthority = resolveAdminAuthorityUrl(runtimeConfig);
   const [isAutoFindingOllama, setIsAutoFindingOllama] = useState(false);
   const [ollamaDiscovery, setOllamaDiscovery] = useState(null);
   const [availableOllamaModels, setAvailableOllamaModels] = useState([]);
@@ -181,6 +207,16 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
   const [homeNodeSaveResult, setHomeNodeSaveResult] = useState('');
   const [secretDrafts, setSecretDrafts] = useState({});
   const [secretSaveStatus, setSecretSaveStatus] = useState({});
+  const [hostedProviderTestStatus, setHostedProviderTestStatus] = useState({});
+  const [githubTokenDraft, setGithubTokenDraft] = useState('');
+  const [githubTokenStatus, setGithubTokenStatus] = useState({ configured: false, masked: '', authority: 'none', updatedAt: null });
+  const [githubTokenSaveFeedback, setGithubTokenSaveFeedback] = useState('');
+
+  const refreshGithubTokenStatus = async () => {
+    const status = await getLocalProviderSecretStatus(runtimeConfig);
+    const provider = status?.data?.providers?.github || null;
+    if (provider) setGithubTokenStatus(provider);
+  };
 
   useEffect(() => {
     const syncResult = resolveHomeNodeDraftSync({
@@ -202,6 +238,10 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
     setUiDiagnostics((prev) => ({ ...prev, providerToggleMounted: true, providerToggleMarker: PROVIDER_COMPONENT_MARKER }));
     return () => setUiDiagnostics((prev) => ({ ...prev, providerToggleMounted: false }));
   }, [setUiDiagnostics]);
+
+  useEffect(() => {
+    refreshGithubTokenStatus();
+  }, []);
 
   useEffect(() => {
     const ollamaDraft = getDraftProviderConfig('ollama');
@@ -233,6 +273,8 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
     }
     return savedModels;
   }, [availableOllamaModels, getDraftProviderConfig]);
+  const heavyModelSelected = OLLAMA_HEAVY_MODELS
+    .includes(String(getDraftProviderConfig('ollama')?.model || '').trim().toLowerCase());
 
   const handleDetectedOllamaConnection = (result) => applyDetectedOllamaConnection({
     result,
@@ -270,6 +312,20 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
     setSecretDrafts((prev) => ({ ...prev, [providerKey]: '' }));
     setSecretSaveStatus((prev) => ({ ...prev, [providerKey]: { ...feedback, message: `${feedback.message}${saveWarning}` } }));
     setUiDiagnostics((prev) => ({ ...prev, providerSecretSaveError: '' }));
+    await onTestConnection();
+  };
+
+  const handleSaveGithubToken = async () => {
+    const token = String(githubTokenDraft || '').trim();
+    if (!token) return;
+    const save = await setLocalProviderSecret('github', token, runtimeConfig);
+    if (!save.ok) {
+      setGithubTokenSaveFeedback(save.error || 'Failed to save GitHub token.');
+      return;
+    }
+    setGithubTokenDraft('');
+    setGithubTokenSaveFeedback('GitHub token saved to backend local secret store.');
+    await refreshGithubTokenStatus();
     await onTestConnection();
   };
 
@@ -414,6 +470,47 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
     ? 'empty'
     : (!normalizedManualHomeNodeHost || isMalformedStephanosHost(normalizedManualHomeNodeHost) ? 'invalid' : 'valid');
   const homeNodeSourceLabel = homeNodePreference?.source || homeNodeLastKnown?.source || 'none';
+  const hostedTruth = runtimeStatusModel?.canonicalRouteRuntimeTruth || {};
+  const hostedProvider = hostedCloudCognition?.selectedProvider || 'groq';
+  const hostedSaveMessage = hostedCloudCognitionSaveState?.message || (hostedCloudCognitionDirty ? 'Unsaved changes' : 'Saved');
+
+  const testHostedProvider = async (providerKey) => {
+    const providerLabel = providerKey === 'gemini' ? 'Gemini Worker' : `${providerKey} Worker`;
+    setHostedProviderTestStatus((prev) => ({
+      ...prev,
+      [providerKey]: { state: 'testing', message: `Testing ${providerLabel}…`, checkedAt: new Date().toISOString() },
+    }));
+
+    const result = await testHostedCloudWorkerConnection({
+      providerKey,
+      hostedCloudConfig: hostedCloudCognition,
+      runtimeConfig,
+    });
+    const healthy = result.ok && result.reachable === true && result.parseSuccess === true;
+    setHostedCloudCognitionHealth(providerKey, {
+      ok: healthy,
+      status: healthy ? 'healthy' : 'unhealthy',
+      reachable: result.reachable === true,
+      executableNow: healthy,
+      reason: result.reason || '',
+      detail: result.detail || '',
+      checkedAt: result.checkedAt || new Date().toISOString(),
+      model: result.model || hostedCloudCognition?.providers?.[providerKey]?.model || '',
+      httpStatus: Number.isFinite(Number(result.status)) ? Number(result.status) : 0,
+      parseSuccess: result.parseSuccess === true,
+    });
+    setHostedProviderTestStatus((prev) => ({
+      ...prev,
+      [providerKey]: {
+        state: healthy ? 'passed' : 'failed',
+        message: healthy
+          ? `${providerLabel} reachable (${result.status})`
+          : `${providerLabel} test failed (${result.status || 'no status'})`,
+        checkedAt: result.checkedAt || new Date().toISOString(),
+      },
+    }));
+    onTestConnection();
+  };
 
   return (
     <div className="provider-toggle-block" data-component-marker={PROVIDER_COMPONENT_MARKER}>
@@ -445,6 +542,9 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
 
       <p className="provider-dock-status">
         Requested Route Mode: <strong>{routeMode}</strong> · Explicit Provider Target: <strong>{provider}</strong> · Backend Target: <strong>{runtimeConfig.baseUrl}</strong>
+      </p>
+      <p className="provider-dock-status">
+        Secret Authority: <strong>{adminAuthority.ok ? 'available' : 'denied'}</strong> · Target: <strong>{adminAuthority.target || 'n/a'}</strong> · Reason: <strong>{adminAuthority.reason || 'pc-local-admin'}</strong>
       </p>
 
 
@@ -526,7 +626,129 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
         <label className="toggle-chip"><input type="checkbox" checked={devMode} onChange={(event) => setDevMode(event.target.checked)} /> Dev-safe mode</label>
         <label className="toggle-chip"><input type="checkbox" checked={fallbackEnabled} onChange={(event) => setFallbackEnabled(event.target.checked)} /> Fallback enabled</label>
         <label className="toggle-chip"><input type="checkbox" checked={disableHomeNodeForLocalSession} onChange={(event) => setDisableHomeNodeForLocalSession(event.target.checked)} /> Force Local On This PC</label>
+        <label className="toggle-chip">
+          <span>Streaming</span>
+          <select value={streamingMode} onChange={(event) => setStreamingMode(event.target.value)}>
+            <option value="off">Off</option>
+            <option value="auto">Auto</option>
+            <option value="on">On</option>
+          </select>
+        </label>
+        <label className="toggle-chip">
+          <span>Ollama Load</span>
+          <select value={ollamaLoadMode} onChange={(event) => setOllamaLoadMode(event.target.value)}>
+            {OLLAMA_LOAD_MODE_KEYS.map((mode) => <option key={mode} value={mode}>{mode}</option>)}
+          </select>
+        </label>
       </div>
+      {provider === 'ollama' && heavyModelSelected && ollamaLoadMode !== 'performance' ? (
+        <p className="provider-dock-status provider-dock-status-warning">
+          Heavy Ollama model selected while Load Governor is <strong>{ollamaLoadMode}</strong>; Stephanos may auto-shift to lightweight local execution for short prompts.
+        </p>
+      ) : null}
+      <section className="provider-hint-box hosted-cloud-cognition-pane">
+        <div className="provider-help-panel">
+          <strong>GitHub PR Evidence Token</strong>
+          <p>Status: {githubTokenStatus?.configured ? 'configured' : 'missing'}</p>
+          <p>Authority: {githubTokenStatus?.authority || 'none'}</p>
+          <p>Masked: {githubTokenStatus?.masked || 'n/a'}</p>
+          <label>
+            <span>Read-only GitHub token</span>
+            <input type="password" value={githubTokenDraft} autoComplete="off" onChange={(event) => setGithubTokenDraft(event.target.value)} placeholder="ghp_…" />
+          </label>
+          <div className="provider-quick-actions">
+            <button type="button" className="ghost-button" onClick={handleSaveGithubToken} disabled={!String(githubTokenDraft || '').trim()}>Save GitHub Token</button>
+            <button type="button" className="ghost-button" onClick={refreshGithubTokenStatus}>Refresh Token Status</button>
+          </div>
+          {githubTokenSaveFeedback ? <p>{githubTokenSaveFeedback}</p> : null}
+        </div>
+        <div className="provider-help-panel">
+          <strong>Hosted Cloud Cognition</strong>
+          <p>Hosted-safe reasoning through Worker-backed providers. This is cognition-only authority and never local execution authority.</p>
+        </div>
+        <div className="provider-status-box">
+          <p><strong>Authority:</strong> cognition-only (execution deferred)</p>
+          <p><strong>Battle Bridge authority:</strong> {hostedTruth.battleBridgeAuthorityAvailable === true ? 'available' : 'unavailable'}</p>
+          <p><strong>Gemini worker configured:</strong> {String(hostedCloudCognition?.providers?.gemini?.baseURL || '').trim() ? 'yes' : 'no'}</p>
+          <p><strong>Gemini worker reachable:</strong> {hostedCloudCognition?.lastHealth?.gemini?.reachable === true ? 'yes' : (hostedCloudCognition?.lastHealth?.gemini?.reachable === false ? 'no' : 'unknown')}</p>
+          <p><strong>Hosted cognition executable:</strong> {hostedTruth.hostedCloudPathAvailable === true && hostedCloudCognition?.lastHealth?.[hostedProvider]?.reachable === true ? 'yes' : 'no'}</p>
+          <p><strong>Deferred local authority actions:</strong> {hostedTruth.executionDeferred === true ? 'yes' : 'no'}</p>
+          <p><strong>Route posture:</strong> {hostedTruth.hostedCloudPathAvailable === true ? 'Worker-backed provider path active' : 'Execution deferred'}</p>
+          <p><strong>Cloud cognition available:</strong> {hostedTruth.cloudCognitionAvailable === true ? 'yes' : 'no'}</p>
+          <p><strong>Reason:</strong> {hostedTruth.operatorSummary || 'Battle Bridge authority unavailable'}</p>
+          <p><strong>Save state:</strong> {hostedSaveMessage}</p>
+          <p><strong>Restore:</strong> {hostedCloudCognitionSaveState?.diagnostics?.restoreSucceeded === true ? 'Restored from session' : 'Defaulted (no saved hosted session payload)'}</p>
+          <p><strong>Restore diagnostics:</strong> {hostedCloudCognitionSaveState?.diagnostics?.hydrationFailure === true ? 'Restore payload hydrate failed' : 'Hydration ok'}</p>
+          <p><strong>Last restored summary:</strong> {hostedCloudCognitionSaveState?.diagnostics?.lastRestoredSummary || 'n/a'}</p>
+          <p><strong>Restore reason:</strong> {hostedCloudCognitionSaveState?.diagnostics?.lastRestoreReason || 'n/a'}</p>
+          <div className="provider-quick-actions">
+            <button type="button" className="ghost-button" onClick={() => saveHostedCloudCognitionSettings()}>Save Hosted Cloud Cognition</button>
+          </div>
+        </div>
+        <div className="provider-form-grid hosted-cloud-form-grid">
+          <label>
+            <span>Hosted cognition enabled</span>
+            <input type="checkbox" checked={hostedCloudCognition?.enabled === true} onChange={(event) => setHostedCloudCognitionEnabled(event.target.checked)} />
+          </label>
+          <label>
+            <span>Hosted provider selection</span>
+            <select value={hostedProvider} onChange={(event) => setHostedCloudCognitionProvider(event.target.value)}>
+              <option value="groq">Groq</option>
+              <option value="gemini">Gemini</option>
+            </select>
+          </label>
+          {['groq', 'gemini'].map((providerKey) => {
+            const hostedProviderConfig = hostedCloudCognition?.providers?.[providerKey] || {};
+            const hostedProviderHealth = hostedCloudCognition?.lastHealth?.[providerKey] || {};
+            const hostedTest = hostedProviderTestStatus?.[providerKey] || {};
+            return (
+              <div key={`hosted-${providerKey}`} className="hosted-provider-card">
+                <h4>{providerKey === 'groq' ? 'Groq hosted Worker route' : 'Gemini hosted Worker route'}</h4>
+                <label>
+                  <span>Enabled</span>
+                  <input
+                    type="checkbox"
+                    checked={hostedProviderConfig.enabled !== false}
+                    onChange={(event) => updateHostedCloudCognitionProviderConfig(providerKey, { enabled: event.target.checked })}
+                  />
+                </label>
+                <label>
+                  <span>Worker/proxy base URL</span>
+                  <input
+                    type="url"
+                    value={hostedProviderConfig.baseURL || ''}
+                    placeholder="https://worker.example.workers.dev"
+                    onChange={(event) => updateHostedCloudCognitionProviderConfig(providerKey, { baseURL: event.target.value })}
+                  />
+                </label>
+                <label>
+                  <span>Model</span>
+                  <input
+                    type="text"
+                    value={hostedProviderConfig.model || ''}
+                    onChange={(event) => updateHostedCloudCognitionProviderConfig(providerKey, { model: event.target.value })}
+                  />
+                </label>
+                <div className="provider-quick-actions">
+                  <button type="button" className="ghost-button" onClick={() => testHostedProvider(providerKey)}>
+                    {providerKey === 'gemini' ? 'Test Gemini Worker' : 'Test Groq Worker'}
+                  </button>
+                </div>
+                <p><strong>Health:</strong> {hostedProviderHealth.status || (hostedProviderHealth.ok === true ? 'healthy' : 'unknown')}</p>
+                <p><strong>HTTP status:</strong> {Number.isFinite(Number(hostedProviderHealth.httpStatus)) && Number(hostedProviderHealth.httpStatus) > 0 ? hostedProviderHealth.httpStatus : 'n/a'}</p>
+                <p><strong>Parse success:</strong> {hostedProviderHealth.parseSuccess === true ? 'yes' : (hostedProviderHealth.parseSuccess === false ? 'no' : 'unknown')}</p>
+                <p><strong>Reachable:</strong> {hostedProviderHealth.reachable === true ? 'yes' : (hostedProviderHealth.reachable === false ? 'no' : 'unknown')}</p>
+                <p><strong>Executable now:</strong> {hostedProviderHealth.executableNow === true ? 'yes' : (hostedProviderHealth.executableNow === false ? 'no' : 'unknown')}</p>
+                <p><strong>Model:</strong> {hostedProviderHealth.model || hostedProviderConfig.model || 'n/a'}</p>
+                <p><strong>Last check:</strong> {hostedProviderHealth.checkedAt || 'n/a'}</p>
+                <p><strong>Reason:</strong> {hostedProviderHealth.reason || hostedProviderHealth.detail || 'No health check result yet.'}</p>
+                <p><strong>Test result:</strong> {hostedTest.message || 'Not tested yet.'}</p>
+                <p><strong>Test checked at:</strong> {hostedTest.checkedAt || 'n/a'}</p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       <div className="provider-card-grid">
         {PROVIDER_KEYS.map((providerKey) => {
@@ -569,7 +791,31 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
                     <p>{health.detail || 'Groq health has not been checked yet.'}</p>
                     <p><strong>Configured via:</strong> {health.configuredVia || 'missing'}</p>
                     <p><strong>Resolved model:</strong> {health.model || draft.model || 'n/a'}</p>
+                    <p><strong>Configured fresh web model:</strong> {draft.freshWebModel || 'n/a'}</p>
                     <p><strong>Resolved base URL:</strong> {health.baseURL || draft.baseURL || 'n/a'}</p>
+                    <p><strong>Supports fresh web:</strong> {String(health.providerCapability?.supportsFreshWeb ?? 'unknown')}</p>
+                    <p><strong>Supports current answers:</strong> {String(health.providerCapability?.supportsCurrentAnswers ?? 'unknown')}</p>
+                    <p><strong>Configured model supports fresh web:</strong> {String(health.providerCapability?.configuredModelSupportsFreshWeb ?? 'unknown')}</p>
+                    <p><strong>Fresh candidate available:</strong> {String(health.providerCapability?.candidateFreshRouteAvailable ?? 'unknown')}</p>
+                    <p><strong>Fresh candidate model:</strong> {health.providerCapability?.candidateFreshWebModel || 'n/a'}</p>
+                    <p><strong>Fresh web path:</strong> {health.providerCapability?.freshWebPath || 'n/a'}</p>
+                    <p><strong>Capability reason:</strong> {health.providerCapability?.capabilityReason || 'n/a'}</p>
+                  </div>
+                </div>
+              ) : null}
+              {providerKey === 'gemini' ? (
+                <div className="provider-hint-box found">
+                  <div className="provider-help-panel">
+                    <strong>Gemini grounding</strong>
+                    <p>Fresh/current answers require Google Search grounding in backend execution.</p>
+                  </div>
+                  <div className="provider-status-box">
+                    <strong>{health.ok ? 'Gemini is ready' : 'Gemini needs a key'}</strong>
+                    <p>{health.detail || 'Gemini health has not been checked yet.'}</p>
+                    <p><strong>Fresh capable:</strong> {String(health.providerCapability?.supportsFreshWeb ?? 'unknown')}</p>
+                    <p><strong>Grounding enabled:</strong> {String(health.providerCapability?.groundingEnabled ?? draft.groundingEnabled ?? false)}</p>
+                    <p><strong>Grounding mode:</strong> {health.providerCapability?.groundingMode || draft.groundingMode || 'none'}</p>
+                    <p><strong>Admin authority:</strong> {adminAuthority.ok ? 'available' : 'denied'}</p>
                   </div>
                 </div>
               ) : null}
@@ -634,7 +880,9 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
                         onChange={(event) => setOllamaConnection({ pcAddressHint: event.target.value })}
                       />
                     </label>
-                    <button type="button" className="ghost-button" onClick={handleTryManualOllamaAddress} disabled={isAutoFindingOllama}>Try This Address</button>
+                    <div className="provider-manual-address-action">
+                      <button type="button" className="ghost-button" onClick={handleTryManualOllamaAddress} disabled={isAutoFindingOllama}>Try This Address</button>
+                    </div>
                   </div>
                 </div>
               ) : null}
@@ -642,30 +890,72 @@ export default function ProviderToggle({ onTestConnection, onSendTestPrompt }) {
 
               <div className="provider-form-grid">
                 {providerKey === 'ollama' ? (
-                  <label key="ollama-model">
-                    <span>Model</span>
-                    {ollamaModelOptions.length ? (
-                      <select
-                        value={draft.model || ollamaModelOptions[0] || ''}
-                        onChange={(event) => {
-                          updateDraftProviderConfig('ollama', { model: event.target.value });
-                          setOllamaConnection({ lastSelectedModel: event.target.value });
-                        }}
-                      >
-                        {ollamaModelOptions.map((modelName) => <option key={modelName} value={modelName}>{modelName}</option>)}
-                      </select>
-                    ) : (
+                  <>
+                    <label key="ollama-model">
+                      <span>Model</span>
+                      {ollamaModelOptions.length ? (
+                        <select
+                          value={draft.model || ollamaModelOptions[0] || ''}
+                          onChange={(event) => {
+                            updateDraftProviderConfig('ollama', { model: event.target.value });
+                            setOllamaConnection({ lastSelectedModel: event.target.value });
+                          }}
+                        >
+                          {ollamaModelOptions.map((modelName) => <option key={modelName} value={modelName}>{modelName}</option>)}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          value={draft.model ?? ''}
+                          onChange={(event) => {
+                            updateDraftProviderConfig('ollama', { model: event.target.value });
+                            setOllamaConnection({ lastSelectedModel: event.target.value });
+                          }}
+                        />
+                      )}
+                      {draftState.errors?.model ? <span className="field-error">{draftState.errors.model}</span> : null}
+                    </label>
+                    <label key="ollama-default-timeout">
+                      <span>Default Ollama Timeout (ms)</span>
                       <input
-                        type="text"
-                        value={draft.model ?? ''}
+                        type="number"
+                        min="1000"
+                        value={draft.defaultOllamaTimeoutMs ?? draft.timeoutMs ?? 8000}
                         onChange={(event) => {
-                          updateDraftProviderConfig('ollama', { model: event.target.value });
-                          setOllamaConnection({ lastSelectedModel: event.target.value });
+                          const nextTimeout = Number(event.target.value) || 0;
+                          updateDraftProviderConfig('ollama', { defaultOllamaTimeoutMs: nextTimeout, timeoutMs: nextTimeout });
                         }}
                       />
-                    )}
-                    {draftState.errors?.model ? <span className="field-error">{draftState.errors.model}</span> : null}
-                  </label>
+                      {draftState.errors?.defaultOllamaTimeoutMs ? <span className="field-error">{draftState.errors.defaultOllamaTimeoutMs}</span> : null}
+                    </label>
+                    <details>
+                      <summary>Optional Model Timeout Overrides</summary>
+                      {OLLAMA_TIMEOUT_OVERRIDE_MODELS.map((modelName) => (
+                        <label key={`override-${modelName}`}>
+                          <span>{modelName}</span>
+                          <input
+                            type="number"
+                            min="1000"
+                            placeholder="Use default"
+                            value={draft.perModelTimeoutOverrides?.[modelName] ?? ''}
+                            onChange={(event) => {
+                              const rawValue = event.target.value;
+                              const nextOverrides = { ...(draft.perModelTimeoutOverrides || {}) };
+                              if (rawValue === '') {
+                                delete nextOverrides[modelName];
+                              } else {
+                                nextOverrides[modelName] = Number(rawValue);
+                              }
+                              updateDraftProviderConfig('ollama', { perModelTimeoutOverrides: nextOverrides });
+                            }}
+                          />
+                          {draftState.errors?.[`perModelTimeoutOverrides.${modelName}`] ? (
+                            <span className="field-error">{draftState.errors[`perModelTimeoutOverrides.${modelName}`]}</span>
+                          ) : null}
+                        </label>
+                      ))}
+                    </details>
+                  </>
                 ) : null}
 
                 {FIELD_MAP[providerKey].map((field) => renderStandardField({

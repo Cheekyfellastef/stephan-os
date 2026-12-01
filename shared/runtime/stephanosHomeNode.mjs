@@ -1,8 +1,11 @@
-import { requestStephanosBackend } from './backendClient.mjs';
-
 const DEFAULT_HOME_NODE_UI_PORT = 5173;
 const DEFAULT_HOME_NODE_BACKEND_PORT = 8787;
 const DEFAULT_HOME_NODE_DIST_PORT = 4173;
+export const STEPHANOS_HOME_BRIDGE_URL_GLOBAL = '__STEPHANOS_HOME_BRIDGE_URL';
+export const STEPHANOS_HOME_BRIDGE_STORAGE_KEY = 'stephanos_home_bridge_url';
+export const STEPHANOS_HOSTED_EXECUTION_BRIDGE_URL_GLOBAL = '__STEPHANOS_HOSTED_EXECUTION_BRIDGE_URL';
+export const STEPHANOS_HOSTED_EXECUTION_BRIDGE_STORAGE_KEY = 'stephanos_hosted_execution_bridge_url';
+export const STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL = 'https://desktop-9flonkj.taild6f215.ts.net';
 
 export const STEPHANOS_HOME_NODE_STORAGE_KEY = 'stephanos_home_node_manual';
 export const STEPHANOS_HOME_NODE_LAST_KNOWN_STORAGE_KEY = 'stephanos_home_node_last_known';
@@ -28,13 +31,22 @@ function safeUrlParse(value = '') {
   }
 }
 
-function isLikelyStaticHostedOrigin(hostname = '') {
-  const value = String(hostname || '').trim().toLowerCase();
-  if (!value) return false;
-  return value.endsWith('.github.io')
-    || value.endsWith('.pages.dev')
-    || value.endsWith('.netlify.app')
-    || value.endsWith('.vercel.app');
+function normalizeHomeBridgeCandidateUrl(target = '', { preferredPort = null } = {}) {
+  const rawTarget = String(target || '').trim();
+  if (!rawTarget) return '';
+  const withProtocol = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawTarget)
+    ? rawTarget
+    : `http://${rawTarget}`;
+  if (!preferredPort) {
+    return withProtocol;
+  }
+  const parsed = safeUrlParse(withProtocol);
+  if (!parsed || parsed.port) {
+    return withProtocol;
+  }
+  const normalizedPort = normalizePort(preferredPort, DEFAULT_HOME_NODE_BACKEND_PORT);
+  parsed.port = String(normalizedPort);
+  return parsed.toString();
 }
 
 export function isLoopbackHost(hostname = '') {
@@ -67,6 +79,42 @@ function isValidIpv4Host(hostname = '') {
   return !octets.some((part) => Number.isNaN(part) || part < 0 || part > 255);
 }
 
+function parseIpv4Octets(hostname = '') {
+  const value = String(hostname).trim();
+  if (!isValidIpv4Host(value)) {
+    return null;
+  }
+
+  return value.split('.').map((part) => Number.parseInt(part, 10));
+}
+
+function isTailscaleIpv4Host(hostname = '') {
+  const octets = parseIpv4Octets(hostname);
+  if (!octets) {
+    return false;
+  }
+  const [first, second] = octets;
+  return first === 100 && second >= 64 && second <= 127;
+}
+
+function isTailscaleHostname(hostname = '') {
+  const normalized = String(hostname || '').trim().toLowerCase();
+  return Boolean(normalized) && normalized.endsWith('.ts.net');
+}
+
+export function isUnroutableStephanosIpv4Host(hostname = '') {
+  const octets = parseIpv4Octets(hostname);
+  if (!octets) {
+    return false;
+  }
+
+  const [first, second, third, fourth] = octets;
+  if (first === 0) return true;
+  if (first >= 224) return true;
+  if (first === 255 && second === 255 && third === 255 && fourth === 255) return true;
+  return false;
+}
+
 export function isMalformedStephanosHost(hostname = '') {
   const value = String(hostname).trim().toLowerCase();
   if (!value) {
@@ -87,7 +135,141 @@ export function isMalformedStephanosHost(hostname = '') {
     return true;
   }
 
+  if (isUnroutableStephanosIpv4Host(value)) {
+    return true;
+  }
+
   return false;
+}
+
+export function validateStephanosBackendTargetUrl(target = '', {
+  allowLoopback = false,
+  preferredPort = null,
+} = {}) {
+  const rawTarget = String(target || '').trim();
+  if (!rawTarget) {
+    return {
+      ok: false,
+      reason: 'Backend target is empty.',
+      normalizedUrl: '',
+      hostname: '',
+      sourceUrl: rawTarget,
+    };
+  }
+
+  const normalizedCandidate = normalizeHomeBridgeCandidateUrl(rawTarget, { preferredPort });
+  const parsed = safeUrlParse(normalizedCandidate);
+  if (!parsed) {
+    return {
+      ok: false,
+      reason: 'Backend target is not a valid URL.',
+      normalizedUrl: '',
+      hostname: '',
+      sourceUrl: rawTarget,
+    };
+  }
+
+  const protocol = String(parsed.protocol || '').toLowerCase();
+  if (protocol !== 'http:' && protocol !== 'https:') {
+    return {
+      ok: false,
+      reason: `Backend target protocol "${protocol || 'unknown'}" is unsupported.`,
+      normalizedUrl: '',
+      hostname: parsed.hostname || '',
+      sourceUrl: rawTarget,
+    };
+  }
+
+  const hostname = String(parsed.hostname || '').trim().toLowerCase();
+  if (!hostname || isMalformedStephanosHost(hostname)) {
+    return {
+      ok: false,
+      reason: `Backend target hostname "${hostname || rawTarget}" is malformed or unresolved.`,
+      normalizedUrl: '',
+      hostname,
+      sourceUrl: rawTarget,
+    };
+  }
+
+  if (!allowLoopback && isLoopbackHost(hostname)) {
+    return {
+      ok: false,
+      reason: 'Loopback backend targets are invalid for hosted/non-local sessions.',
+      normalizedUrl: '',
+      hostname,
+      sourceUrl: rawTarget,
+    };
+  }
+
+  return {
+    ok: true,
+    reason: '',
+    normalizedUrl: parsed.origin,
+    hostname,
+    sourceUrl: rawTarget,
+  };
+}
+
+export function validateStephanosHomeBridgeUrl(target = '', {
+  frontendOrigin = '',
+  requireHttps = false,
+  preferBackendPortForTailscale = false,
+} = {}) {
+  const rawTarget = String(target || '').trim();
+  const rawCandidate = normalizeHomeBridgeCandidateUrl(rawTarget);
+  const parsedRawCandidate = safeUrlParse(rawCandidate);
+  const host = String(parsedRawCandidate?.hostname || '').trim().toLowerCase();
+  const rawProtocol = String(parsedRawCandidate?.protocol || '').toLowerCase();
+  const tailscaleHost = isTailscaleHostname(host) || isTailscaleIpv4Host(host);
+  const preferredPort = preferBackendPortForTailscale && tailscaleHost && rawProtocol !== 'https:'
+    ? DEFAULT_HOME_NODE_BACKEND_PORT
+    : null;
+  const validation = validateStephanosBackendTargetUrl(target, { allowLoopback: false, preferredPort });
+  if (!validation.ok) {
+    return { ...validation, bridgeType: 'invalid' };
+  }
+
+  const parsed = safeUrlParse(validation.normalizedUrl);
+  const frontend = safeUrlParse(String(frontendOrigin || '').trim());
+  const protocol = String(parsed?.protocol || '').toLowerCase();
+  if (requireHttps && protocol !== 'https:') {
+    return {
+      ok: false,
+      reason: 'Home-node bridge must use HTTPS for hosted/off-network sessions.',
+      normalizedUrl: '',
+      hostname: validation.hostname,
+      sourceUrl: validation.sourceUrl,
+      bridgeType: 'invalid',
+    };
+  }
+
+  if (frontend?.origin && parsed?.origin && frontend.origin === parsed.origin) {
+    return {
+      ok: false,
+      reason: 'Home-node bridge URL must not equal the frontend shell origin.',
+      normalizedUrl: '',
+      hostname: validation.hostname,
+      sourceUrl: validation.sourceUrl,
+      bridgeType: 'invalid',
+    };
+  }
+
+  if (parsed?.pathname && parsed.pathname !== '/' && !parsed.pathname.startsWith('/api')) {
+    return {
+      ok: false,
+      reason: 'Home-node bridge URL must target a backend/API origin, not a shell/runtime path.',
+      normalizedUrl: '',
+      hostname: validation.hostname,
+      sourceUrl: validation.sourceUrl,
+      bridgeType: 'invalid',
+    };
+  }
+
+  return {
+    ...validation,
+    normalizedUrl: parsed?.origin || validation.normalizedUrl,
+    bridgeType: 'home-node-bridge',
+  };
 }
 
 export function isLikelyLanHost(hostname = '') {
@@ -172,6 +354,19 @@ export function normalizeStephanosHomeNode(value = {}, defaults = {}) {
     backendPort: input.backendPort ?? fallback.backendPort,
     distPort: input.distPort ?? fallback.distPort,
   });
+  const inputBackendUrlValidation = validateStephanosBackendTargetUrl(input.backendUrl || '', { allowLoopback: true });
+  const inputBackendHostname = extractHostname(inputBackendUrlValidation.normalizedUrl || input.backendUrl || '').toLowerCase();
+  const canonicalHost = String(urls.host || '').toLowerCase();
+  const sameHostBackendUrl = Boolean(
+    inputBackendUrlValidation.ok
+    && inputBackendHostname
+    && canonicalHost
+    && inputBackendHostname === canonicalHost
+  );
+  const resolvedBackendUrl = sameHostBackendUrl
+    ? inputBackendUrlValidation.normalizedUrl
+    : urls.backendUrl;
+  const resolvedBackendHealthUrl = resolvedBackendUrl ? `${resolvedBackendUrl}/api/health` : '';
 
   return {
     host: urls.host,
@@ -180,8 +375,8 @@ export function normalizeStephanosHomeNode(value = {}, defaults = {}) {
     backendPort: urls.backendPort,
     distPort: urls.distPort,
     uiUrl: input.uiUrl || urls.uiUrl,
-    backendUrl: input.backendUrl || urls.backendUrl,
-    backendHealthUrl: input.backendHealthUrl || urls.backendHealthUrl,
+    backendUrl: resolvedBackendUrl,
+    backendHealthUrl: resolvedBackendHealthUrl,
     distUrl: input.distUrl || urls.distUrl,
     lastSeenAt: typeof input.lastSeenAt === 'string' ? input.lastSeenAt : '',
     source: String(input.source || fallback.source || 'manual'),
@@ -278,6 +473,125 @@ export function clearPersistedStephanosHomeNode(storage = globalThis?.localStora
 
 export function clearPersistedStephanosLastKnownNode(storage = globalThis?.localStorage) {
   writeJsonStorage(storage, STEPHANOS_HOME_NODE_LAST_KNOWN_STORAGE_KEY, null);
+}
+
+export function readPersistedStephanosHomeBridgeUrl(storage = globalThis?.localStorage, {
+  frontendOrigin = globalThis?.location?.origin || '',
+  requireHttps = false,
+} = {}) {
+  const raw = readJsonStorage(storage, STEPHANOS_HOME_BRIDGE_STORAGE_KEY);
+  const validation = validateStephanosHomeBridgeUrl(typeof raw === 'string' ? raw : '', {
+    frontendOrigin,
+    requireHttps,
+    preferBackendPortForTailscale: true,
+  });
+  if (typeof raw === 'string' && !validation.ok) {
+    writeJsonStorage(storage, STEPHANOS_HOME_BRIDGE_STORAGE_KEY, null);
+    return '';
+  }
+  return validation.ok ? validation.normalizedUrl : '';
+}
+
+export function persistStephanosHomeBridgeUrl(bridgeUrl = '', storage = globalThis?.localStorage, {
+  frontendOrigin = globalThis?.location?.origin || '',
+  requireHttps = false,
+} = {}) {
+  const validation = validateStephanosHomeBridgeUrl(bridgeUrl, {
+    frontendOrigin,
+    requireHttps,
+    preferBackendPortForTailscale: true,
+  });
+  if (!validation.ok) {
+    return { ok: false, reason: validation.reason, normalizedUrl: '' };
+  }
+  writeJsonStorage(storage, STEPHANOS_HOME_BRIDGE_STORAGE_KEY, validation.normalizedUrl);
+  return { ok: true, reason: '', normalizedUrl: validation.normalizedUrl };
+}
+
+export function clearPersistedStephanosHomeBridgeUrl(storage = globalThis?.localStorage) {
+  writeJsonStorage(storage, STEPHANOS_HOME_BRIDGE_STORAGE_KEY, null);
+}
+
+export function readPersistedStephanosHostedExecutionBridgeUrl(storage = globalThis?.localStorage, {
+  frontendOrigin = globalThis?.location?.origin || '',
+} = {}) {
+  const raw = readJsonStorage(storage, STEPHANOS_HOSTED_EXECUTION_BRIDGE_STORAGE_KEY);
+  const validation = validateStephanosHomeBridgeUrl(typeof raw === 'string' ? raw : '', {
+    frontendOrigin,
+    requireHttps: true,
+    preferBackendPortForTailscale: false,
+  });
+  if (typeof raw === 'string' && !validation.ok) {
+    writeJsonStorage(storage, STEPHANOS_HOSTED_EXECUTION_BRIDGE_STORAGE_KEY, null);
+    return '';
+  }
+  return validation.ok ? validation.normalizedUrl : '';
+}
+
+export function resolveStephanosHostedExecutionBridgeUrl({
+  frontendOrigin = globalThis?.location?.origin || '',
+  storage = globalThis?.localStorage,
+  candidates = [],
+  projectDefaultUrl = STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL,
+} = {}) {
+  const orderedCandidates = [
+    ...(Array.isArray(candidates) ? candidates : [candidates]),
+    globalThis?.[STEPHANOS_HOSTED_EXECUTION_BRIDGE_URL_GLOBAL] || '',
+    readPersistedStephanosHostedExecutionBridgeUrl(storage, { frontendOrigin }),
+    projectDefaultUrl,
+  ];
+
+  for (const candidate of orderedCandidates) {
+    const validation = validateStephanosHomeBridgeUrl(String(candidate || '').trim(), {
+      frontendOrigin,
+      requireHttps: true,
+      preferBackendPortForTailscale: false,
+    });
+    if (validation.ok && validation.normalizedUrl) {
+      return validation.normalizedUrl;
+    }
+  }
+
+  return '';
+}
+
+export function persistStephanosHostedExecutionBridgeUrl(bridgeUrl = '', storage = globalThis?.localStorage, {
+  frontendOrigin = globalThis?.location?.origin || '',
+} = {}) {
+  const validation = validateStephanosHomeBridgeUrl(bridgeUrl, {
+    frontendOrigin,
+    requireHttps: true,
+    preferBackendPortForTailscale: false,
+  });
+  if (!validation.ok) {
+    return { ok: false, reason: validation.reason, normalizedUrl: '' };
+  }
+  writeJsonStorage(storage, STEPHANOS_HOSTED_EXECUTION_BRIDGE_STORAGE_KEY, validation.normalizedUrl);
+  return { ok: true, reason: '', normalizedUrl: validation.normalizedUrl };
+}
+
+export function clearPersistedStephanosHostedExecutionBridgeUrl(storage = globalThis?.localStorage) {
+  writeJsonStorage(storage, STEPHANOS_HOSTED_EXECUTION_BRIDGE_STORAGE_KEY, null);
+}
+
+export function setStephanosHostedExecutionBridgeGlobal(bridgeUrl = '') {
+  const normalized = String(bridgeUrl || '').trim();
+  if (!normalized) {
+    delete globalThis[STEPHANOS_HOSTED_EXECUTION_BRIDGE_URL_GLOBAL];
+    return '';
+  }
+  globalThis[STEPHANOS_HOSTED_EXECUTION_BRIDGE_URL_GLOBAL] = normalized;
+  return normalized;
+}
+
+export function setStephanosHomeBridgeGlobal(bridgeUrl = '') {
+  const normalized = String(bridgeUrl || '').trim();
+  if (!normalized) {
+    delete globalThis[STEPHANOS_HOME_BRIDGE_URL_GLOBAL];
+    return '';
+  }
+  globalThis[STEPHANOS_HOME_BRIDGE_URL_GLOBAL] = normalized;
+  return normalized;
 }
 
 function createCandidateMap() {
@@ -555,26 +869,41 @@ async function fetchJsonWithTimeout(url, { fetchImpl = globalThis?.fetch, timeou
     return { ok: false, reason: 'invalid-url' };
   }
 
+  const parsed = safeUrlParse(url);
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timeoutId = controller
+    ? setTimeout(() => controller.abort(), Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 1500)
+    : null;
+
   try {
-    const parsed = safeUrlParse(url);
-    const probe = await requestStephanosBackend({
-      path: '/api/health',
+    const response = await fetchImpl(url, {
       method: 'GET',
-      runtimeContext: {
-        baseUrl: parsed?.origin || '',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-cache',
       },
-      fetchImpl,
-      timeoutMs,
+      signal: controller?.signal,
     });
-    return { ok: true, json: probe.json };
+    const text = await response.text();
+    const json = text ? JSON.parse(text) : {};
+    if (!response.ok) {
+      return { ok: false, status: response.status, reason: `http-${response.status}` };
+    }
+    return { ok: true, json };
   } catch (error) {
     return {
       ok: false,
       status: error?.status,
       reason: error?.code === 'backend-timeout'
+        || error?.name === 'AbortError'
         ? 'timeout'
         : (error?.status ? `http-${error.status}` : (error?.message || 'network-error')),
     };
+  } finally {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
   }
 }
 
@@ -607,16 +936,13 @@ export async function probeStephanosHomeNode(node, options = {}) {
     || health.json?.backend_base_url
     || ''
   ).trim();
-  const publishedBackendHost = extractHostname(publishedBackendUrl);
-  const shouldIgnorePublishedLoopback = Boolean(
-    candidate.backendUrl
-    && publishedBackendUrl
-    && !isLoopbackHost(candidate.host)
-    && isLoopbackHost(publishedBackendHost)
+  const publishedBackendValidation = validateStephanosBackendTargetUrl(
+    publishedBackendUrl,
+    { allowLoopback: isLoopbackHost(candidate.host) },
   );
-  const resolvedBackendUrl = shouldIgnorePublishedLoopback
-    ? candidate.backendUrl
-    : (publishedBackendUrl || candidate.backendUrl);
+  const resolvedBackendUrl = publishedBackendValidation.ok
+    ? publishedBackendValidation.normalizedUrl
+    : candidate.backendUrl;
   const resolved = normalizeStephanosHomeNode({
     ...candidate,
     backendUrl: resolvedBackendUrl,
@@ -629,7 +955,14 @@ export async function probeStephanosHomeNode(node, options = {}) {
   return {
     ok: true,
     node: resolved,
-    health: health.json,
+    health: {
+      ...health.json,
+      backend_publication: {
+        backendUrl: publishedBackendUrl,
+        accepted: publishedBackendValidation.ok,
+        reason: publishedBackendValidation.ok ? '' : (publishedBackendValidation.reason || 'published backend URL was rejected'),
+      },
+    },
   };
 }
 
@@ -779,52 +1112,31 @@ export function resolveStephanosBackendBaseUrl({
   manualNode = null,
   lastKnownNode = null,
   explicitBaseUrl = '',
+  bridgeUrl = '',
 } = {}) {
-  return resolveStephanosBackendTarget({
-    currentOrigin,
-    manualNode,
-    lastKnownNode,
-    explicitBaseUrl,
-  }).resolvedUrl;
-}
+  const explicit = validateStephanosBackendTargetUrl(explicitBaseUrl, { allowLoopback: true });
+  if (explicit.ok && explicit.normalizedUrl) {
+    return explicit.normalizedUrl;
+  }
 
-export function resolveStephanosBackendTarget({
-  currentOrigin = '',
-  manualNode = null,
-  lastKnownNode = null,
-  explicitBaseUrl = '',
-} = {}) {
-  const explicit = safeUrlParse(explicitBaseUrl);
-  if (explicit?.origin) {
-    return {
-      resolvedUrl: explicit.origin,
-      resolutionSource: 'explicit-backend-target',
-      fallbackUsed: false,
-      invalidReason: '',
-      resolved: true,
-    };
+  const bridge = validateStephanosHomeBridgeUrl(bridgeUrl, {
+    frontendOrigin: currentOrigin,
+    requireHttps: false,
+    preferBackendPortForTailscale: true,
+  });
+  if (bridge.ok && bridge.normalizedUrl) {
+    return bridge.normalizedUrl;
   }
 
   const current = safeUrlParse(currentOrigin);
   const currentHost = current?.hostname || '';
-  const currentIsHostedWeb = Boolean(currentHost) && !isLoopbackHost(currentHost);
+  const currentIsNonLoopback = Boolean(currentHost) && !isLoopbackHost(currentHost);
+  const currentIsStaticGithubPagesHost = currentHost.endsWith('.github.io');
   if (current?.hostname && isLikelyLanHost(current.hostname) && !isLoopbackHost(current.hostname)) {
     if (normalizePort(current.port, DEFAULT_HOME_NODE_UI_PORT) === DEFAULT_HOME_NODE_BACKEND_PORT) {
-      return {
-        resolvedUrl: current.origin,
-        resolutionSource: 'current-lan-origin',
-        fallbackUsed: false,
-        invalidReason: '',
-        resolved: true,
-      };
+      return current.origin;
     }
-    return {
-      resolvedUrl: createStephanosHomeNodeUrls({ host: current.hostname, backendPort: DEFAULT_HOME_NODE_BACKEND_PORT }).backendUrl,
-      resolutionSource: 'current-lan-origin',
-      fallbackUsed: false,
-      invalidReason: '',
-      resolved: true,
-    };
+    return createStephanosHomeNodeUrls({ host: current.hostname, backendPort: DEFAULT_HOME_NODE_BACKEND_PORT }).backendUrl;
   }
 
   const manual = normalizeStephanosHomeNode(manualNode, { source: 'manual' });
@@ -836,38 +1148,17 @@ export function resolveStephanosBackendTarget({
       : null;
 
   if (preferredNode?.backendUrl) {
-    const backendParsed = safeUrlParse(preferredNode.backendUrl);
-    if (backendParsed?.origin && !isMalformedStephanosHost(backendParsed.hostname || '')) {
-      return {
-        resolvedUrl: backendParsed.origin,
-        resolutionSource: preferredNode.source === 'lastKnown' ? 'last-known-home-node-target' : 'manual-home-node-target',
-        fallbackUsed: false,
-        invalidReason: '',
-        resolved: true,
-      };
+    const preferredTarget = validateStephanosBackendTargetUrl(preferredNode.backendUrl, { allowLoopback: true });
+    if (preferredTarget.ok && preferredTarget.normalizedUrl) {
+      return preferredTarget.normalizedUrl;
     }
   }
 
-  if (currentIsHostedWeb) {
-    const staticOrigin = isLikelyStaticHostedOrigin(currentHost);
-    return {
-      resolvedUrl: '',
-      resolutionSource: 'unresolved-hosted-session',
-      fallbackUsed: false,
-      invalidReason: staticOrigin
-        ? 'same-origin /api is invalid on static host'
-        : 'hosted session requires explicit backend/home-node/cloud target',
-      resolved: false,
-    };
+  if (currentIsNonLoopback && current?.origin && !currentIsStaticGithubPagesHost) {
+    return current.origin;
   }
 
-  return {
-    resolvedUrl: `http://localhost:${DEFAULT_HOME_NODE_BACKEND_PORT}`,
-    resolutionSource: 'localhost-default',
-    fallbackUsed: true,
-    invalidReason: '',
-    resolved: true,
-  };
+  return `http://localhost:${DEFAULT_HOME_NODE_BACKEND_PORT}`;
 }
 
 export function summarizeStephanosHomeNode(node) {

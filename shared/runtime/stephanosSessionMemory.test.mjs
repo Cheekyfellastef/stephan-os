@@ -36,6 +36,14 @@ test('readPersistedStephanosSessionMemory falls back to safe defaults when stora
   assert.deepEqual(memory, createDefaultStephanosSessionMemory());
 });
 
+test('stephanosSessionMemory startup import path initializes without TDZ/uninitialized variable errors', async () => {
+  const moduleUrl = new URL(`./stephanosSessionMemory.mjs?startup-init=${Date.now()}`, import.meta.url);
+  const mod = await import(moduleUrl.href);
+
+  assert.doesNotThrow(() => mod.createDefaultStephanosSessionMemory());
+  assert.doesNotThrow(() => mod.readPersistedStephanosSessionMemory(null));
+});
+
 test('persistStephanosSessionMemory writes central schema and legacy mirrors for reload compatibility', () => {
   const storage = createMemoryStorage();
   const persisted = persistStephanosSessionMemory({
@@ -50,20 +58,31 @@ test('persistStephanosSessionMemory writes central schema and legacy mirrors for
           groq: { baseURL: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-20b' },
           gemini: { baseURL: 'https://generativelanguage.googleapis.com/v1beta/models', model: 'gemini-2.5-flash' },
           mock: { enabled: true, latencyMs: 500, failRate: 0, mode: 'echo', model: 'stephanos-mock-v1' },
-          ollama: { baseURL: 'http://localhost:11434', model: 'gpt-oss:20b', timeoutMs: 8000 },
+          ollama: { baseURL: 'http://localhost:11434', model: 'qwen:14b', timeoutMs: 8000 },
           openrouter: { baseURL: 'https://openrouter.ai/api/v1', model: 'openai/gpt-oss-20b', enabled: false },
         },
         ollamaConnection: {
           lastSuccessfulBaseURL: 'http://192.168.0.8:11434',
           lastSuccessfulHost: '192.168.0.8',
           recentHosts: ['192.168.0.8'],
-          lastSelectedModel: 'gpt-oss:20b',
+          lastSelectedModel: 'qwen:14b',
+        },
+        hostedCloudCognition: {
+          enabled: true,
+          selectedProvider: 'gemini',
+          providers: {
+            groq: { enabled: true, baseURL: 'https://worker-groq.example.workers.dev', model: 'openai/gpt-oss-20b' },
+            gemini: { enabled: true, baseURL: 'https://worker-gemini.example.workers.dev', model: 'gemini-2.5-flash' },
+          },
         },
       },
       ui: {
         activeWorkspace: 'mission-console',
         activeSubview: 'memory',
         recentRoute: 'memory',
+        operatorPaneLayout: {
+          order: ['missionDashboardPanel', 'aiConsole', 'agentsPanel'],
+        },
         uiLayout: {
           commandDeck: true,
           memoryPanel: true,
@@ -91,11 +110,45 @@ test('persistStephanosSessionMemory writes central schema and legacy mirrors for
   const restored = readPersistedStephanosSessionMemory(storage);
   assert.equal(restored.session.providerPreferences.provider, 'groq');
   assert.equal(restored.session.providerPreferences.routeMode, 'cloud-first');
+  assert.equal(restored.session.providerPreferences.hostedCloudCognition.enabled, true);
+  assert.equal(restored.session.providerPreferences.hostedCloudCognition.selectedProvider, 'gemini');
+  assert.equal(restored.session.providerPreferences.hostedCloudCognition.providers.gemini.baseURL, 'https://worker-gemini.example.workers.dev');
+  assert.equal(restored.session.providerPreferences.hostedCloudCognition.providers.groq.baseURL, 'https://worker-groq.example.workers.dev');
   assert.equal(restored.session.ui.recentRoute, 'memory');
+  assert.deepEqual(restored.session.ui.operatorPaneLayout.order, ['missionDashboardPanel', 'aiConsole', 'agentsPanel']);
   assert.equal(restored.session.ui.debugConsoleVisible, true);
   assert.equal(restored.working.recentCommands.length, 1);
   assert.equal(restored.working.recentCommands[0].raw_input, '/status');
   assert.match(persisted.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test('hosted cloud cognition worker URLs survive save and full reload simulation', () => {
+  const storage = createMemoryStorage();
+  persistStephanosSessionMemory({
+    session: {
+      providerPreferences: {
+        hostedCloudCognition: {
+          enabled: true,
+          selectedProvider: 'groq',
+          providers: {
+            groq: { enabled: true, baseURL: 'https://groq-worker.example.workers.dev', model: 'openai/gpt-oss-20b' },
+            gemini: { enabled: true, baseURL: 'https://gemini-worker.example.workers.dev', model: 'gemini-2.5-flash' },
+          },
+        },
+      },
+    },
+  }, storage);
+
+  const reloaded = restoreStephanosSessionMemoryForDevice({
+    storage,
+    currentOrigin: 'https://stephanos.example',
+  });
+
+  assert.equal(reloaded.memory.session.providerPreferences.hostedCloudCognition.enabled, true);
+  assert.equal(reloaded.memory.session.providerPreferences.hostedCloudCognition.providers.groq.baseURL, 'https://groq-worker.example.workers.dev');
+  assert.equal(reloaded.memory.session.providerPreferences.hostedCloudCognition.providers.gemini.baseURL, 'https://gemini-worker.example.workers.dev');
+  assert.equal(reloaded.memory.session.providerPreferences.hostedCloudCognition.providers.groq.model, 'openai/gpt-oss-20b');
+  assert.equal(reloaded.memory.session.providerPreferences.hostedCloudCognition.providers.gemini.model, 'gemini-2.5-flash');
 });
 
 test('persistStephanosSessionMemory strips runtime-only truth fields from persisted core memory', () => {

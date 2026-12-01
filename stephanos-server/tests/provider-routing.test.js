@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 
 import { normalizeRuntimeContext, resolveRoutingPlan } from '../services/llm/utils/providerUtils.js';
 
+// Reuse this existing CI provider-test entry point for the Stephanos repair
+// classifier and Ollama deep-routing regression suites. Do not modify a
+// protected GitHub workflow merely to add more explicit test filenames.
+import '../services/stephanosExecutiveChatBridgeService.test.js';
+import './ollama-provider.test.js';
+
 test('provider utils classify hosted LAN sessions as lan companions when the home node is reachable', () => {
   const runtimeContext = normalizeRuntimeContext({
     frontendOrigin: 'https://cheekyfellastef.github.io',
@@ -119,4 +125,49 @@ test('provider routing leaves home-node adoption semantics untouched while share
   assert.equal(routing.selectedProvider, 'ollama');
   assert.equal(routing.runtimeContext.actualTargetUsed, 'http://192.168.0.198:8787');
   assert.equal(routing.runtimeContext.preferredTarget, 'http://192.168.0.198:5173/');
+});
+
+test('provider routing picks Gemini for auto high-freshness requests when Gemini grounding is available', () => {
+  const routing = resolveRoutingPlan({
+    provider: 'ollama',
+    routeMode: 'auto',
+    freshnessContext: { freshnessNeed: 'high' },
+    runtimeContext: {},
+  }, {
+    ollama: { ok: true },
+    gemini: {
+      ok: true,
+      providerCapability: {
+        supportsFreshWeb: true,
+      },
+    },
+    groq: { ok: true, providerCapability: { supportsFreshWeb: false } },
+  });
+
+  assert.equal(routing.selectedProvider, 'gemini');
+  assert.equal(routing.effectiveRouteMode, 'cloud-fresh');
+  assert.equal(routing.providerSelectionSource, 'auto:fresh-capable');
+});
+
+test('provider routing falls back to ollama for auto high-freshness requests when no fresh-capable provider is executable', () => {
+  const routing = resolveRoutingPlan({
+    provider: 'ollama',
+    routeMode: 'auto',
+    freshnessContext: { freshnessNeed: 'high' },
+    runtimeContext: {},
+  }, {
+    ollama: { ok: true },
+    gemini: {
+      ok: true,
+      providerCapability: {
+        supportsFreshWeb: false,
+      },
+    },
+    groq: { ok: true, providerCapability: { supportsFreshWeb: false } },
+  });
+
+  assert.equal(routing.selectedProvider, 'ollama');
+  assert.equal(routing.effectiveRouteMode, 'local-first-fallback');
+  assert.equal(routing.providerSelectionSource, 'auto:freshness-fallback');
+  assert.match(routing.freshnessWarning || '', /stale/i);
 });

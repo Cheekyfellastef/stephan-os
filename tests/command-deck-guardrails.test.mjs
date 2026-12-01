@@ -283,3 +283,67 @@ test('renderProjectRegistry keeps tile DOM stable when render state is unchanged
     globalThis.document = originalDocument;
   }
 });
+
+test('renderProjectRegistry shows explicit diagnostic when Stephanos canonical launch state drifts from compatibility state', () => {
+  const originalDocument = globalThis.document;
+  globalThis.document = createDocumentFixture();
+
+  const projects = [{
+    id: 'stephanos',
+    folder: 'stephanos',
+    name: 'Stephanos OS',
+    entry: 'apps/stephanos/dist/index.html',
+    launchEntry: 'http://localhost:5173/',
+    runtimeEntry: 'http://localhost:5173/',
+    launcherEntry: 'http://127.0.0.1:4173/',
+    dependencyState: 'degraded',
+    runtimeStatusModel: {
+      appLaunchState: 'degraded',
+      canonicalRouteRuntimeTruth: {
+        appLaunchState: 'ready',
+        winningRoute: 'cloud',
+        routeReachable: true,
+        routeUsable: true,
+        executedProvider: 'groq',
+        fallbackActive: false,
+        blockingIssueCodes: [],
+      },
+    },
+  }];
+
+  try {
+    renderProjectRegistry(projects, { workspace: { open() {} } }, { enableSecondaryStatusSurfaces: false });
+    const tile = globalThis.document.getElementById('project-registry').children[0];
+    assert.match(tile.__innerHTML, /Truth drift detected/);
+    assert.equal(tile.className.includes('app-tile-degraded'), false);
+  } finally {
+    globalThis.document = originalDocument;
+  }
+});
+
+test('landing music tile renders compact Spotify-first Taste Cockpit summary without duplicate tile injection', () => {
+  const originalDocument = globalThis.document;
+  globalThis.document = createDocumentFixture();
+
+  const projects = [{
+    id: 'music-tile',
+    folder: 'music-tile',
+    name: 'Music Tile',
+    icon: '🎛️',
+    entry: 'apps/music-tile/index.html',
+    validationState: 'healthy',
+    launcherDescription: 'Legacy summary',
+  }];
+
+  try {
+    renderProjectRegistry(projects, { workspace: { open() {} } }, { enableSecondaryStatusSurfaces: false });
+    const tiles = globalThis.document.getElementById('project-registry').children;
+    assert.equal(tiles.length, 1);
+    assert.match(String(tiles[0].innerHTML || ''), /Spotify-first Taste Cockpit/i);
+    assert.match(String(tiles[0].innerHTML || ''), /Spotify canonical/i);
+    assert.match(String(tiles[0].innerHTML || ''), /Taste map active/i);
+    assert.doesNotMatch(String(tiles[0].innerHTML || ''), /Learning: serious hypnotic trance architecture/i);
+  } finally {
+    globalThis.document = originalDocument;
+  }
+});

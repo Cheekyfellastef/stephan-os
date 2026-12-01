@@ -2,12 +2,12 @@
   "appName": "Stephanos UI",
   "version": "0.1.0",
   "sourceIdentifier": "stephanos-ui/src",
-  "sourceFingerprint": "7fb6c4d31f4b68cd3837a1a57edeead59332ac7c26b04d6764a26835500e0bbf",
+  "sourceFingerprint": "6b9790b02cede4ba15f022b9db36cbf8024f92972ba752bce5ac37f25550d87f",
   "buildTarget": "apps/stephanos/dist",
   "buildTargetIdentifier": "apps/stephanos/dist",
   "runtimeId": "live-vite-shell",
-  "runtimeMarker": "antifriction-live-v3::ae427b1::7fb6c4d31f4b",
-  "gitCommit": "ae427b1",
-  "buildTimestamp": "2026-04-03T14:32:16.635Z",
+  "runtimeMarker": "antifriction-live-v3::0f0aa30d::6b9790b02ced",
+  "gitCommit": "0f0aa30d",
+  "buildTimestamp": "2026-05-22T00:07:13.436Z",
   "sourceTruth": "sourceFingerprint"
 }

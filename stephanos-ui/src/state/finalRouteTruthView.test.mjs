@@ -98,3 +98,126 @@ test('summarizeHomeNodeUsabilityTruth prevents backend-only availability inflati
   assert.equal(truth.fallbackActive, true);
   assert.match(truth.routeReason, /UI\/client reachability is still unknown/);
 });
+
+test('buildFinalRouteTruthView reconciles stale canonical routeUsable=false when live reachability truth is fully healthy', () => {
+  const view = buildFinalRouteTruthView({
+    appLaunchState: 'ready',
+    canonicalRouteRuntimeTruth: {
+      winningRoute: 'local-desktop',
+      routeUsable: false,
+      routeReachable: true,
+      backendReachable: true,
+      uiReachabilityState: 'reachable',
+      providerHealthState: 'READY',
+      executedProvider: 'ollama',
+    },
+    runtimeTruth: {
+      reachabilityTruth: {
+        backendReachable: true,
+      },
+    },
+  });
+
+  assert.equal(view.routeUsableState, 'yes');
+  assert.equal(view.routeReconciled, true);
+  assert.equal(view.routeReconciliationReason, 'live-backend+provider-confirmed');
+  assert.equal(view.routeUsabilityConflict, true);
+  assert.equal(view.truthInconsistent, true);
+  assert.equal(view.routeUsabilityVetoReason, '');
+});
+
+test('buildFinalRouteTruthView exposes providerMismatch when selected and executed providers diverge', () => {
+  const view = buildFinalRouteTruthView({
+    canonicalRouteRuntimeTruth: {
+      winningRoute: 'local-desktop',
+      selectedProvider: 'ollama',
+      executedProvider: 'groq',
+    },
+  });
+
+  assert.equal(view.providerMismatch, true);
+});
+
+test('buildFinalRouteTruthView preserves degraded launch state when blocking issues exist', () => {
+  const view = buildFinalRouteTruthView({
+    appLaunchState: 'degraded',
+    canonicalRouteRuntimeTruth: {
+      winningRoute: 'local-desktop',
+      routeUsable: false,
+      routeReachable: true,
+      backendReachable: true,
+      uiReachabilityState: 'reachable',
+      providerHealthState: 'CONNECTED',
+      executedProvider: 'groq',
+      blockingIssueCodes: ['ROUTE_BLOCKED'],
+    },
+    runtimeTruth: {
+      diagnostics: {
+        blockingIssues: [{ code: 'ROUTE_BLOCKED' }],
+      },
+      reachabilityTruth: {
+        selectedRouteUsable: true,
+        backendReachable: true,
+      },
+    },
+  });
+
+  assert.equal(view.routeUsableState, 'yes');
+  assert.equal(view.effectiveLaunchState, 'degraded');
+});
+
+test('buildFinalRouteTruthView exposes explicit veto reason when route is reachable but UI is unreachable', () => {
+  const view = buildFinalRouteTruthView({
+    appLaunchState: 'degraded',
+    canonicalRouteRuntimeTruth: {
+      winningRoute: 'home-node',
+      routeUsable: false,
+      routeReachable: true,
+      backendReachable: true,
+      uiReachabilityState: 'unreachable',
+      providerHealthState: 'READY',
+      executedProvider: 'ollama',
+    },
+  });
+
+  assert.equal(view.selectedRouteReachableState, 'yes');
+  assert.equal(view.routeUsableState, 'no');
+  assert.equal(view.routeUsabilityVetoReason, 'ui-reachability-unreachable');
+});
+
+test('buildFinalRouteTruthView marks backend execution contract stale when route is healthy but executable provider is missing', () => {
+  const view = buildFinalRouteTruthView({
+    appLaunchState: 'ready',
+    canonicalRouteRuntimeTruth: {
+      winningRoute: 'home-node',
+      routeReachable: true,
+      routeUsable: true,
+      backendReachable: true,
+      selectedProvider: 'ollama',
+      executedProvider: '',
+    },
+  });
+
+  assert.equal(view.routeLayerStatus, 'healthy');
+  assert.equal(view.backendExecutionContractStatus, 'stale-or-incomplete');
+  assert.equal(view.providerExecutionGateStatus, 'blocked');
+});
+
+test('buildFinalRouteTruthView projects fast response lane truth fields', () => {
+  const view = buildFinalRouteTruthView({
+    canonicalRouteRuntimeTruth: {
+      winningRoute: 'home-node',
+      fastResponseLaneEligible: true,
+      fastResponseLaneActive: true,
+      fastResponseLaneReason: 'short-local-private-prompt',
+      fastResponseModel: 'llama3.2:3b',
+      escalationModel: 'qwen:14b',
+      escalationReason: 'fast-lane-not-selected',
+    },
+  });
+
+  assert.equal(view.fastResponseLaneEligible, true);
+  assert.equal(view.fastResponseLaneActive, true);
+  assert.equal(view.fastResponseModel, 'llama3.2:3b');
+  assert.equal(view.escalationModel, 'qwen:14b');
+});

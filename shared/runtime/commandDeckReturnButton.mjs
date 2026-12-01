@@ -4,6 +4,20 @@ const CONTROL_ATTRIBUTE = 'data-command-deck-return-button';
 const CONTROL_LABEL = 'Return to Command Deck';
 const CONTROL_STYLE_ID = 'command-deck-return-controls-style';
 const BUTTON_CLASS = 'command-deck-return-button';
+const RETURN_DIAGNOSTIC_NAMESPACE = '__stephanosReturnDiagnostics';
+
+function recordReturnDiagnostic(windowRef, key, value) {
+  if (!windowRef || !key) {
+    return;
+  }
+  const store = windowRef[RETURN_DIAGNOSTIC_NAMESPACE] || {};
+  const counters = store.counters || {};
+  const nextCount = Number(counters[key] || 0) + 1;
+  counters[key] = nextCount;
+  store.counters = counters;
+  store[key] = value;
+  windowRef[RETURN_DIAGNOSTIC_NAMESPACE] = store;
+}
 
 export function ensureCommandDeckReturnButtonStyles(documentRef = globalThis.document) {
   if (!documentRef?.head || documentRef.getElementById(CONTROL_STYLE_ID)) {
@@ -14,6 +28,10 @@ export function ensureCommandDeckReturnButtonStyles(documentRef = globalThis.doc
   styleNode.id = CONTROL_STYLE_ID;
   styleNode.textContent = `
     .${BUTTON_CLASS} {
+      width: 100%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       min-height: 44px;
       padding: 10px 16px;
       border-radius: 10px;
@@ -30,6 +48,10 @@ export function ensureCommandDeckReturnButtonStyles(documentRef = globalThis.doc
     .${BUTTON_CLASS}:hover {
       background: linear-gradient(180deg, #2380f0, #165ab5);
       border-color: #96d6ff9e;
+    }
+    .${BUTTON_CLASS}:focus-visible {
+      outline: 2px solid rgba(150, 214, 255, 0.92);
+      outline-offset: 2px;
     }
   `;
   documentRef.head.appendChild(styleNode);
@@ -60,7 +82,37 @@ export function createCommandDeckReturnButton({
   const clickHandler = typeof onClick === 'function'
     ? onClick
     : () => {
-      windowRef.location.assign(resolveCommandDeckDestinationPath(windowRef));
+      recordReturnDiagnostic(windowRef, 'commandDeckReturn.button_click', Date.now());
+      recordReturnDiagnostic(windowRef, 'commandDeckReturn.query_before', windowRef.location?.search || '');
+      recordReturnDiagnostic(windowRef, 'commandDeckReturn.active_tile_before', windowRef.__stephanosRuntime?.context?.workspace?.activeProjectKey || '');
+      const localHandler = typeof windowRef.returnToCommandDeck === 'function';
+      recordReturnDiagnostic(windowRef, 'commandDeckReturn.local_handler_found', localHandler);
+      if (localHandler) {
+        const handled = windowRef.returnToCommandDeck();
+        recordReturnDiagnostic(windowRef, 'commandDeckReturn.local_handler_invoked', true);
+        recordReturnDiagnostic(windowRef, 'commandDeckReturn.handler_invoked', 'window');
+        if (handled !== false) {
+          recordReturnDiagnostic(windowRef, 'commandDeckReturn.active_tile_after', windowRef.__stephanosRuntime?.context?.workspace?.activeProjectKey || '');
+          recordReturnDiagnostic(windowRef, 'commandDeckReturn.query_after', windowRef.location?.search || '');
+          return;
+        }
+      }
+      const parentHandler = Boolean(windowRef.parent && windowRef.parent !== windowRef && typeof windowRef.parent.returnToCommandDeck === 'function');
+      recordReturnDiagnostic(windowRef, 'commandDeckReturn.parent_handler_found', parentHandler);
+      if (parentHandler) {
+        const handled = windowRef.parent.returnToCommandDeck();
+        recordReturnDiagnostic(windowRef, 'commandDeckReturn.parent_handler_invoked', true);
+        recordReturnDiagnostic(windowRef, 'commandDeckReturn.handler_invoked', 'parent');
+        if (handled !== false) {
+          recordReturnDiagnostic(windowRef, 'commandDeckReturn.active_tile_after', windowRef.__stephanosRuntime?.context?.workspace?.activeProjectKey || '');
+          recordReturnDiagnostic(windowRef, 'commandDeckReturn.query_after', windowRef.location?.search || '');
+          return;
+        }
+      }
+      recordReturnDiagnostic(windowRef, 'commandDeckReturn.fallback_navigation_used', true);
+      const destination = resolveCommandDeckDestinationPath(windowRef);
+      recordReturnDiagnostic(windowRef, 'commandDeckReturn.fallback_destination', destination);
+      windowRef.location.assign(destination);
     };
   button.addEventListener('click', clickHandler);
   return button;

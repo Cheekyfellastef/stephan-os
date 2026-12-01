@@ -5,7 +5,8 @@ import { assistantAgent } from "./system/agents/assistant_agent/assistant_agent.
 import { appInstallerAgent } from "./system/agents/app_installer_agent/app_installer_agent.js";
 import { selfRepairAgent } from "./system/agents/self_repair_agent/self_repair_agent.js";
 import { validateApps } from "./system/apps/app_validator.js";
-import { renderProjectRegistry as renderLauncherProjectRegistry } from "./modules/command-deck/command-deck.js";
+import { renderProjectRegistry as renderLauncherProjectRegistry, launchProject as launchLauncherProject } from "./modules/command-deck/command-deck.js";
+import { prepareLauncherTileLayout } from "./shared/runtime/launcherTileLayout.mjs";
 import { createEventBus } from "./system/core/event_bus.js";
 import { createSelfHealingService } from "./system/self_healing/self_healing_service.js";
 import { resolveLauncherRuntimeMode } from "./shared/runtime/launcherRuntimeMode.mjs";
@@ -34,6 +35,15 @@ import {
   markRootLandingLoaded,
   markStartupSettled
 } from "./shared/runtime/startupLaunchDiagnostics.mjs";
+import {
+  emitPresenceEvent as emitGlobalPresenceEvent,
+  getPresenceState,
+  subscribePresenceEvents,
+  getPresenceState as getSharedPresenceState,
+  acknowledgePresenceItem as acknowledgeSharedPresenceItem,
+  dismissPresenceItem as dismissSharedPresenceItem,
+  approvePresenceAction as approveSharedPresenceAction,
+} from "./shared/runtime/stephanosPresenceBridge.mjs";
 
 console.log("Stephanos OS booting");
 console.info("[Stephanos Early Bootstrap] launcher main.js module evaluated", { href: globalThis.location?.href || "", readyState: document.readyState });
@@ -109,12 +119,42 @@ function ensureLauncherDiagnosticsMount() {
         <div>Collecting launcher fingerprint…</div>
       </aside>
       <section id="launcher-truth-panel-mount" aria-live="polite"></section>
+      <section id="launcher-presence-panel" class="runtime-diagnostics-card secondary" aria-live="polite"></section>
       <pre id="runtime-diagnostics-json"></pre>
     </details>
   `;
 
   return mount.querySelector("#launcher-diagnostics-panel");
 }
+
+function renderSharedPresencePanel() {
+  const panel = document.getElementById("launcher-presence-panel");
+  if (!panel) return;
+  const presence = getSharedPresenceState() || getPresenceState() || {};
+  const queue = Array.isArray(presence.awarenessQueue) ? presence.awarenessQueue.slice(0, 5) : [];
+  const events = Array.isArray(presence.recentEvents) ? presence.recentEvents.slice(0, 5) : [];
+  const summary = presence.lastSpokenSummary || queue[0]?.summary || "Stephanos presence idle.";
+  panel.innerHTML = `
+    <h4>Stephanos says</h4>
+    <p>${summary}</p>
+    <h5>Awareness Queue</h5>
+    <div>${queue.map((item) => `<div><strong>${item.summary || item.kind}</strong> — ${item.impact || ''} <button data-presence-action="ack" data-id="${item.id}">Acknowledge</button> <button data-presence-action="dismiss" data-id="${item.id}">Dismiss</button>${item.requiresApproval ? ` <button data-presence-action="approve" data-id="${item.id}">Approve</button>` : ''}</div>`).join("") || "<div>No queued awareness items.</div>"}</div>
+    <h5>Recent Events</h5>
+    <div>${events.map((item) => `<div>${item.kind}</div>`).join("") || "<div>No events yet.</div>"}</div>
+  `;
+  panel.querySelectorAll("[data-presence-action]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const id = button.getAttribute("data-id") || "";
+      const action = button.getAttribute("data-presence-action");
+      if (action === "ack") acknowledgeSharedPresenceItem(id);
+      if (action === "dismiss") dismissSharedPresenceItem(id);
+      if (action === "approve") approveSharedPresenceAction(id);
+      renderSharedPresencePanel();
+    });
+  });
+}
+
+subscribePresenceEvents(() => renderSharedPresencePanel());
 
 function persistLauncherSurfacePreferences() {
   const currentMemory = readPersistedStephanosSessionMemory();
@@ -237,6 +277,18 @@ function applyLauncherSurfaceVisibility() {
   }
 
   updateTruthPanel({ projects: getRuntimeProjects(window.__stephanosRuntime?.context || {}), workspace: window.__stephanosRuntime?.context?.workspace || null });
+  renderSharedPresencePanel();
+  if (buildTruthSignals.servedDistTruthAvailable === false) {
+    emitGlobalPresenceEvent({
+      sourceTile: "system",
+      kind: "system.backend_degraded",
+      severity: "warning",
+      summary: "Backend reachable checks degraded",
+      impact: "Build/runtime transport truth is degraded; verify backend route and provider availability.",
+      suggestedAction: "Run stephanos:verify and inspect route truth diagnostics.",
+      requiresApproval: false,
+    });
+  }
 }
 
 window.applyLauncherSurfaceVisibility = function applyLauncherSurfaceVisibilityFromSystemPanel(nextState = {}) {
@@ -1050,30 +1102,33 @@ function renderProjectRegistryLocalFallback(projects, context) {
     return false;
   }
 
+  const layout = prepareLauncherTileLayout(container, projects, () => renderProjectRegistryLocalFallback(projects, context));
+  if (layout.deferred) return container.querySelectorAll(".app-tile").length > 0;
+  layout.beforeRender();
   container.innerHTML = "";
-  const safeProjects = Array.isArray(projects) ? projects : [];
-  safeProjects.forEach((project) => {
+  layout.projects.forEach((project) => {
     const tile = document.createElement("div");
     tile.className = "app-tile";
     const icon = project?.icon || "🧩";
     const name = project?.name || "Unnamed Project";
     tile.innerHTML = `<div style="font-size:36px;">${icon}</div><div style="margin-top:8px;">${name}</div>`;
 
-    if (project?.entry) {
-      tile.onclick = () => {
-        if (context?.workspace?.open) {
-          context.workspace.open(project, context);
-          return;
-        }
-
-        window.location.assign(project.entry);
-      };
-    } else {
+    if (!project?.entry) {
       tile.setAttribute("aria-disabled", "true");
     }
 
+    layout.decorateTile(tile, project, project?.entry ? () => {
+      if (project.launchStrategy === 'navigate' || context?.workspace?.open) {
+        launchLauncherProject(project, context, { type: 'user-click', origin: 'launcher-recovery-tile' });
+      } else {
+        window.location.assign(project.entry);
+      }
+    } : null);
+
     container.appendChild(tile);
   });
+
+  layout.afterRender();
 
   return container.querySelectorAll(".app-tile").length > 0;
 }
@@ -1126,22 +1181,48 @@ function renderTileFirstLauncher(projects, context) {
 }
 
 function startStephanosHealthMonitor(projects, context) {
-  const monitor = async () => {
+  const foregroundIntervalMs = 30_000;
+  let inFlight = false;
+  let stopped = false;
+
+  const monitor = async ({ force = false } = {}) => {
+    if (stopped || inFlight) {
+      return;
+    }
+    if (!force && (document.visibilityState === "hidden" || !document.hasFocus())) {
+      return;
+    }
+
+    inFlight = true;
     try {
       await validateApps(projects, context);
     } catch (error) {
       console.warn("Stephanos app health monitor failed.", error);
+    } finally {
+      inFlight = false;
     }
   };
 
-  const intervalId = window.setInterval(monitor, 2000);
-  window.addEventListener("focus", monitor);
-  window.addEventListener("visibilitychange", monitor);
+  const intervalId = window.setInterval(() => {
+    void monitor();
+  }, foregroundIntervalMs);
+  const handleFocus = () => {
+    void monitor({ force: true });
+  };
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === "visible") {
+      void monitor({ force: true });
+    }
+  };
+
+  window.addEventListener("focus", handleFocus);
+  document.addEventListener("visibilitychange", handleVisibilityChange);
 
   return () => {
+    stopped = true;
     window.clearInterval(intervalId);
-    window.removeEventListener("focus", monitor);
-    window.removeEventListener("visibilitychange", monitor);
+    window.removeEventListener("focus", handleFocus);
+    document.removeEventListener("visibilitychange", handleVisibilityChange);
   };
 }
 
@@ -1280,6 +1361,61 @@ async function startStephanos() {
         "ai.decision.made",
       ],
     });
+    const executionLoopState = {
+      sharedMemorySource: memoryHydration?.source || 'unknown',
+      memoryHydrationState: memoryHydration?.hydrationState || 'unknown',
+      aiContinuityState: 'context-ready',
+      tileIntegrationState: 'partial',
+      eventCount: 0,
+      lastEventAt: '',
+    };
+    function publishTileEventToLoop(tileEvent = {}) {
+      const tileId = String(tileEvent.tileId || '').trim();
+      if (!tileId) {
+        return {
+          ok: false,
+          reason: 'tile-id-required',
+        };
+      }
+
+      const summary = String(tileEvent.summary || `${tileId} action`).trim();
+      executionLoopState.eventCount += 1;
+      executionLoopState.lastEventAt = new Date().toISOString();
+      executionLoopState.tileIntegrationState = 'linked';
+      stephanosContinuity.pushEvent({
+        name: 'tile.execution',
+        summary,
+        source: String(tileEvent.source || 'tile-runtime').trim(),
+      });
+      stephanosMemoryGateway.persistTypedRecord({
+        id: `tile-event-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        type: 'tile.result',
+        summary,
+        payload: {
+          tileId,
+          tileTitle: String(tileEvent.tileTitle || tileId).trim(),
+          action: String(tileEvent.action || 'unknown').trim(),
+          result: tileEvent.result && typeof tileEvent.result === 'object' ? tileEvent.result : {},
+          tags: Array.isArray(tileEvent.tags) ? tileEvent.tags : [],
+        },
+        tags: ['tile.link', `tile.${tileId}`],
+      });
+      console.info('[EXECUTION LOOP]', 'tile-event-persisted', {
+        tileId,
+        action: tileEvent.action || 'unknown',
+      });
+      return { ok: true };
+    }
+    function getExecutionLoopStatus() {
+      return {
+        sharedMemorySource: executionLoopState.sharedMemorySource,
+        memoryHydrationState: executionLoopState.memoryHydrationState,
+        aiContinuityState: executionLoopState.aiContinuityState,
+        tileIntegrationState: executionLoopState.tileIntegrationState,
+        eventCount: executionLoopState.eventCount,
+        lastEventAt: executionLoopState.lastEventAt,
+      };
+    }
     const taskQueue = createTaskQueue();
 
     initializeStephanosOperatorPanels(uiRenderer);
@@ -1291,6 +1427,18 @@ async function startStephanos() {
     window.stephanosMemory = stephanosMemory;
     window.stephanosContinuity = stephanosContinuity;
     window.stephanosEvents = eventBus;
+    window.StephanosExecutionLoop = {
+      publishTileEvent: publishTileEventToLoop,
+      getStatus: getExecutionLoopStatus,
+    };
+
+    window.addEventListener('message', (event) => {
+      const message = event?.data;
+      if (!message || message.type !== 'stephanos:tile-execution-event') {
+        return;
+      }
+      publishTileEventToLoop(message.payload || {});
+    });
 
     const agentRegistry = createAgentRegistry();
     services.registerService("agentRegistry", agentRegistry);
@@ -1392,8 +1540,24 @@ async function startStephanos() {
     };
 
     window.returnToCommandDeck = function() {
+      const returnDiagnostics = window.__stephanosReturnDiagnostics || {};
+      returnDiagnostics['commandDeckReturn.launcher_handler_found'] = true;
       context.workspace.close(context);
+      returnDiagnostics['commandDeckReturn.launcher_handler_invoked'] = true;
+      returnDiagnostics['commandDeckReturn.active_tile_after'] = workspace?.activeProjectKey || '';
+      returnDiagnostics['commandDeckReturn.surface_after'] = 'command-deck';
+      returnDiagnostics.counters = returnDiagnostics.counters || {};
+      returnDiagnostics.counters['commandDeckReturn.launcher_handler_invoked'] = Number(returnDiagnostics.counters['commandDeckReturn.launcher_handler_invoked'] || 0) + 1;
+      window.__stephanosReturnDiagnostics = returnDiagnostics;
+      return true;
     };
+
+    window.addEventListener("message", (event) => {
+      if (event?.data?.type !== "stephanos:return-to-command-deck") {
+        return;
+      }
+      window.returnToCommandDeck();
+    });
 
     eventBus.on("workspace:opened", () => {
       updateRuntimeDiagnostics({ projects: getRuntimeProjects(context), workspace });
