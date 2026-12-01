@@ -3855,6 +3855,17 @@ export function useAIConsole() {
     const startupSearchingHealth = createSearchingOllamaHealth({
       frontendOrigin: runtimeConfig.frontendOrigin,
     });
+    let startupHealth = startupSearchingHealth;
+    let startupStage = 'discovery';
+    // This attempt owns only the health snapshot it published. A later
+    // canonical observation from the governed refresh must remain authoritative.
+    const publishStartupHealth = (nextHealth) => {
+      const previousHealth = startupHealth;
+      startupHealth = nextHealth;
+      setProviderHealth((prev) => prev.ollama === previousHealth
+        ? { ...prev, ollama: nextHealth }
+        : prev);
+    };
 
     setProviderHealth((prev) => ({
       ...prev,
@@ -3869,35 +3880,23 @@ export function useAIConsole() {
         draftConfig,
       });
 
-      setProviderHealth((prev) => ({
-        ...prev,
-        ollama: {
-          ...startupSearchingHealth,
-          attempts: searchingState.attempts || [],
-        },
-      }));
-
       if (!result.success) {
         console.debug('[Stephanos UI] Startup Ollama discovery did not find a usable endpoint', {
           reason: result.reason || '',
           failureBucket: result.failureBucket || '',
           attempts: result.attempts || [],
         });
-        setProviderHealth((prev) => ({
-          ...prev,
-          ollama: {
-            ...(prev.ollama || {}),
-            ok: false,
-            provider: 'ollama',
-            badge: 'Offline',
-            state: 'OFFLINE',
-            message: 'Cannot connect to Ollama',
-            detail: result.reason || 'Stephanos could not reach your Ollama server.',
-            reason: result.reason || '',
-            failureType: result.failureBucket || 'not_running',
-            attempts: result.attempts || [],
-          },
-        }));
+        publishStartupHealth({
+          ...startupSearchingHealth,
+          ok: false,
+          badge: 'Offline',
+          state: 'OFFLINE',
+          message: 'Cannot connect to Ollama',
+          detail: result.reason || 'Stephanos could not reach your Ollama server.',
+          reason: result.reason || '',
+          failureType: result.failureBucket || 'not_running',
+          attempts: result.attempts || [],
+        });
         return;
       }
 
@@ -3907,7 +3906,18 @@ export function useAIConsole() {
         models: result.models || [],
       });
 
-      applyDetectedOllamaConnection({
+      publishStartupHealth({
+        ...startupSearchingHealth,
+        badge: 'Unverified',
+        state: 'UNKNOWN_ERROR',
+        message: 'Ollama endpoint found; provider readiness unverified',
+        detail: 'Stephanos found an Ollama endpoint. Provider health has not been verified.',
+        reason: 'provider_health_unverified',
+        failureType: 'provider_health_unverified',
+        attempts: searchingState.attempts || [],
+      });
+      startupStage = 'connection-update';
+      const nextModel = applyDetectedOllamaConnection({
         result,
         draftConfig,
         ollamaConnection,
@@ -3915,20 +3925,20 @@ export function useAIConsole() {
         rememberSuccessfulOllamaConnection,
       });
 
-      const nextModel = result.models.includes(draftConfig.model)
-        ? draftConfig.model
-        : (result.models[0] || draftConfig.model || ollamaConnection.lastSelectedModel || '');
       const nextProviderConfigs = {
         ...effectiveProviderConfigs,
         ollama: {
-          ...ollamaConfig,
+          ...ollamaDraftConfig,
           ...draftConfig,
           baseURL: result.baseURL,
           model: nextModel,
         },
       };
 
+      startupStage = 'provider-health';
       const { runtimeConfig: resolvedRuntimeContext } = await resolveRuntimeConfig();
+      const healthBeforeRefresh = providerHealthRef.current;
+      const attemptedHealth = startupHealth;
       const refreshedProviderHealth = await getProviderHealth({
         provider,
         routeMode,
@@ -3940,13 +3950,35 @@ export function useAIConsole() {
       }, resolvedRuntimeContext);
 
       if (refreshedProviderHealth.data && Object.keys(refreshedProviderHealth.data).length) {
-        setProviderHealth((prev) => ({
-          ...prev,
-          ...refreshedProviderHealth.data,
-        }));
+        setProviderHealth((prev) => {
+          let next = prev;
+          for (const [key, observation] of Object.entries(refreshedProviderHealth.data)) {
+            if (prev[key] !== healthBeforeRefresh[key]
+              && !(key === 'ollama' && prev[key] === attemptedHealth)) continue;
+            next = { ...next, [key]: observation };
+          }
+          return next;
+        });
       }
     })().catch(() => {
-      startupOllamaSyncAttemptedRef.current = false;
+      // Startup discovery is a finite attempt, including exceptional outcomes.
+      // Manual discovery and the existing governed health poll own later retries.
+      recordPerfEvent('polling', 'startupOllamaSync.error', startupStage);
+      const endpointFound = startupStage !== 'discovery';
+      const failureType = startupStage === 'discovery' ? 'startup_discovery_failed'
+        : (startupStage === 'connection-update' ? 'startup_connection_update_failed' : 'startup_provider_health_failed');
+      publishStartupHealth({
+        ...startupHealth,
+        ok: false,
+        badge: 'Unverified',
+        state: 'UNKNOWN_ERROR',
+        message: endpointFound ? 'Ollama endpoint found; provider readiness unverified' : 'Ollama discovery could not finish',
+        detail: endpointFound
+          ? 'The Ollama endpoint was found, but Stephanos could not finish the connection check. Use the existing connection check to retry.'
+          : 'Stephanos could not finish Ollama discovery. Use the existing connection check to retry.',
+        reason: failureType,
+        failureType,
+      });
     });
   }, [
     apiStatus,
