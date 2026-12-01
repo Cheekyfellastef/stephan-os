@@ -16,6 +16,7 @@ import {
   collectApprovedTrackedGeneratedRestorePaths,
   collectIgnoredRuntimeAggregatePaths,
   collectRuntimeStatePaths,
+  createRuntimeStateCheckpoint,
   evaluateDistFreshnessAgainstOrigin,
   discoverOpenClawStandaloneIdentityWithDeps,
   evaluateOpenClawStartupConnectRecoveryWithDeps,
@@ -30,11 +31,13 @@ import {
   runGitPullPreflightWithDeps,
   runApprovedLocalMergeRecoveryWithDeps,
   resolveStepExecution,
+  restoreRuntimeStateCheckpoint,
   runIgnitionHousekeep,
   scanIgnoredRuntimeAggregatePathsForBlockers,
   shouldAutoPublishDist,
   shouldAutoPull,
 } from './ignite-stephanos-local.mjs';
+import { runIgnitionPlan } from './ignite-stephanos-local-lib.mjs';
 import { buildOpenClawStartupRecoveryPacket, classifyOpenClawReadiness } from '../shared/agents/openClawStartupRecovery.mjs';
 import { BATTLE_BRIDGE_POSIX_GIT_EXECUTABLE } from '../shared/agents/battleBridgeExecutionBoundaryV1.mjs';
 import { isStephanosDebugEnabled } from './stephanos-build-utils.mjs';
@@ -1792,25 +1795,252 @@ test('checkpoint failure blocks safely before pull', () => {
   );
 });
 
-test('missing runtime checkpoint directory blocks safely before pull', () => {
-  assert.throws(
-    () => runGitPullPreflightWithDeps({
-      captureStep: (label) => {
-        if (label === 'git-status') {
-          return {
-            stdout: ' M stephanos-server/data/memory/durable-memory.json\n',
-            stderr: '',
-          };
-        }
-        throw new Error(`unexpected capture label: ${label}`);
-      },
-      createCheckpoint: () => null,
-      runStepFn: () => {
-        throw new Error('should not run');
-      },
-    }),
-    /missing checkpoint directory/,
-  );
+const checkpointMemoryPath = 'stephanos-server/data/memory/durable-memory.json';
+const checkpointEntryPath = 'memory/checkpoint-regression.json';
+const checkpointTestDir = '.stephanos/local-state-checkpoints/2026-12-01T00-00-00-000Z';
+
+function checkpointTestState(paths = [checkpointMemoryPath, checkpointEntryPath]) {
+  return { checkpointDir: checkpointTestDir,
+    manifest: { paths: paths.map(path => ({ path, exists: true })) } };
+}
+
+function checkpointPreflightHarness(t, { status = ` M ${checkpointMemoryPath}\n?? ${checkpointEntryPath}\n`, state } = {}) {
+  const steps = [], captures = [], createdTargets = [], restoredStates = [], logs = [];
+  t.mock.method(console, 'log', (...values) => logs.push(values.join(' ')));
+  t.mock.method(console, 'error', () => {});
+  const deps = {
+    captureStep(label) {
+      captures.push(label);
+      const outputs = {
+        'git-status': status, 'git-branch': 'main\n', 'git-upstream': 'origin/main\n',
+        'git-ahead-behind': '0\t0\n', 'git-current-commit': `${'a'.repeat(40)}\n`,
+        'git-origin-main-commit': `${'a'.repeat(40)}\n`, 'git-current-commit-post-pull': `${'a'.repeat(40)}\n`,
+      };
+      assert.ok(Object.hasOwn(outputs, label), `unexpected capture label: ${label}`);
+      return { stdout: outputs[label], stderr: '' };
+    },
+    createCheckpoint(paths) { createdTargets.push([...paths]); return state; },
+    restoreCheckpoint(value) { restoredStates.push(value); },
+    checkpointRootData() { assert.fail('root data must not be changed by this fixture'); },
+    runStepFn(label, command, args) { steps.push({ label, command, args }); },
+    argvArgs: new Set(),
+  };
+  return { deps, steps, captures, createdTargets, restoredStates, logs };
+}
+
+const invalidCheckpointCases = [
+  ['null', () => null],
+  ['undefined', () => undefined],
+  ['missing directory', () => ({ manifest: checkpointTestState().manifest })],
+  ['array receipt', () => Object.assign([], checkpointTestState())],
+  ['empty directory', () => ({ ...checkpointTestState(), checkpointDir: '' })],
+  ['whitespace directory', () => ({ ...checkpointTestState(), checkpointDir: ' \t' })],
+  ['non-string directory', () => ({ ...checkpointTestState(), checkpointDir: 1 })],
+  ['checkpoint root alone', () => ({ ...checkpointTestState(), checkpointDir: '.stephanos/local-state-checkpoints' })],
+  ['traversal directory', () => ({ ...checkpointTestState(), checkpointDir: `${checkpointTestDir}/../other` })],
+  ['dot directory alias', () => ({ ...checkpointTestState(), checkpointDir: `${checkpointTestDir}/./other` })],
+  ['empty directory segment', () => ({ ...checkpointTestState(), checkpointDir: `${checkpointTestDir}//other` })],
+  ['Windows separator alias', () => ({ ...checkpointTestState(), checkpointDir: checkpointTestDir.replaceAll('/', '\\') })],
+  ['absolute directory', () => ({ ...checkpointTestState(), checkpointDir: `/tmp/${checkpointTestDir}` })],
+  ['Windows absolute directory', () => ({ ...checkpointTestState(), checkpointDir: `C:/${checkpointTestDir}` })],
+  ['directory control character', () => ({ ...checkpointTestState(), checkpointDir: `${checkpointTestDir}\0` })],
+  ['Windows device directory', () => ({ ...checkpointTestState(), checkpointDir: '.stephanos/local-state-checkpoints/NUL' })],
+  ['Windows device with extension', () => ({ ...checkpointTestState(), checkpointDir: '.stephanos/local-state-checkpoints/CON.backup' })],
+  ['Windows console device', () => ({ ...checkpointTestState(), checkpointDir: '.stephanos/local-state-checkpoints/CONIN$' })],
+  ['Windows superscript device', () => ({ ...checkpointTestState(), checkpointDir: '.stephanos/local-state-checkpoints/COM¹' })],
+  ['Windows short-name alias', () => ({ ...checkpointTestState(), checkpointDir: '.stephanos/local-state-checkpoints/CHECKP~1' })],
+  ['missing manifest', () => ({ checkpointDir: checkpointTestDir })],
+  ['array manifest', () => ({ ...checkpointTestState(), manifest: [] })],
+  ['missing manifest paths', () => ({ ...checkpointTestState(), manifest: {} })],
+  ['empty manifest paths', () => ({ ...checkpointTestState(), manifest: { paths: [] } })],
+  ['non-array manifest paths', () => ({ ...checkpointTestState(), manifest: { paths: {} } })],
+  ['null manifest entry', () => ({ ...checkpointTestState(), manifest: { paths: [null, { path: checkpointEntryPath, exists: true }] } })],
+  ['missing exists', () => ({ ...checkpointTestState(), manifest: { paths: [{ path: checkpointMemoryPath }, { path: checkpointEntryPath, exists: true }] } })],
+  ['non-boolean exists', () => ({ ...checkpointTestState(), manifest: { paths: [{ path: checkpointMemoryPath, exists: 'false' }, { path: checkpointEntryPath, exists: true }] } })],
+  ['duplicate target', () => ({ ...checkpointTestState(), manifest: { paths: [{ path: checkpointMemoryPath, exists: true }, { path: checkpointMemoryPath, exists: false }] } })],
+  ['wrong target', () => checkpointTestState([checkpointMemoryPath, 'memory/unrelated.json'])],
+  ['omitted target', () => checkpointTestState([checkpointMemoryPath])],
+  ['extra target', () => checkpointTestState([checkpointMemoryPath, checkpointEntryPath, 'memory/unrelated.json'])],
+  ['mismatched manifest directory', () => ({ ...checkpointTestState(), manifest: { ...checkpointTestState().manifest, checkpointDir: `${checkpointTestDir}-other` } })],
+  ['inherited directory', () => Object.assign(Object.create({ checkpointDir: checkpointTestDir }), { manifest: checkpointTestState().manifest })],
+  ['inherited manifest', () => Object.assign(Object.create({ manifest: checkpointTestState().manifest }), { checkpointDir: checkpointTestDir })],
+  ['inherited paths', () => ({ ...checkpointTestState(), manifest: Object.create({ paths: checkpointTestState().manifest.paths }) })],
+  ['inherited entry path', () => ({ ...checkpointTestState(), manifest: { paths: [Object.assign(Object.create({ path: checkpointMemoryPath }), { exists: true }), { path: checkpointEntryPath, exists: true }] } })],
+  ['inherited entry exists', () => ({ ...checkpointTestState(), manifest: { paths: [Object.assign(Object.create({ exists: true }), { path: checkpointMemoryPath }), { path: checkpointEntryPath, exists: true }] } })],
+];
+
+for (const [label, createState] of invalidCheckpointCases) {
+  test(`invalid runtime checkpoint blocks before runtime restore or pull: ${label}`, t => {
+    const h = checkpointPreflightHarness(t, { state: createState() });
+    assert.throws(() => runGitPullPreflightWithDeps(h.deps), /runtime state checkpoint failed/);
+    assert.deepEqual(h.createdTargets, [[checkpointEntryPath, checkpointMemoryPath]]);
+    assert.deepEqual(h.captures, ['git-status']);
+    assert.deepEqual(h.steps, [], 'no runtime Git restore, fetch or pull may run');
+    assert.deepEqual(h.restoredStates, []);
+    assert.equal(h.logs.includes('[IGNITION] runtime memory checkpointed'), false);
+  });
+}
+
+for (const [label, selectField] of [
+  ['directory', state => [state, 'checkpointDir']],
+  ['manifest', state => [state, 'manifest']],
+  ['manifest directory', state => [state.manifest, 'checkpointDir']],
+  ['paths', state => [state.manifest, 'paths']],
+  ['path entry', state => [state.manifest.paths, '0']],
+  ['entry path', state => [state.manifest.paths[0], 'path']],
+  ['entry exists', state => [state.manifest.paths[0], 'exists']],
+]) {
+  test(`checkpoint accessors are not invoked during admission: ${label}`, t => {
+    const state = checkpointTestState();
+    const [record, key] = selectField(state);
+    let reads = 0;
+    Object.defineProperty(record, key, { get() { reads += 1; throw new Error('checkpoint getter invoked'); } });
+    const h = checkpointPreflightHarness(t, { state });
+    assert.throws(() => runGitPullPreflightWithDeps(h.deps), /runtime state checkpoint failed/);
+    assert.equal(reads, 0);
+    assert.deepEqual(h.steps, []);
+    assert.deepEqual(h.restoredStates, []);
+  });
+}
+
+for (const [label, replace] of [
+  ['receipt', state => state],
+  ['manifest', state => { const value = state.manifest; state.manifest = null; return value; }],
+  ['paths', state => { const value = state.manifest.paths; state.manifest.paths = null; return value; }],
+  ['entry', state => { const value = state.manifest.paths[0]; state.manifest.paths[0] = null; return value; }],
+]) {
+  test(`checkpoint proxies are refused without executing traps: ${label}`, t => {
+    const state = checkpointTestState();
+    const value = replace(state);
+    let traps = 0;
+    const proxy = new Proxy(value, { get() { traps += 1; throw new Error('checkpoint proxy invoked'); },
+      getOwnPropertyDescriptor() { traps += 1; throw new Error('checkpoint proxy invoked'); } });
+    if (label === 'manifest') state.manifest = proxy;
+    else if (label === 'paths') state.manifest.paths = proxy;
+    else if (label === 'entry') state.manifest.paths[0] = proxy;
+    const h = checkpointPreflightHarness(t, { state: label === 'receipt' ? proxy : state });
+    assert.throws(() => runGitPullPreflightWithDeps(h.deps), /runtime state checkpoint failed/);
+    assert.equal(traps, 0);
+    assert.deepEqual(h.steps, []);
+  });
+}
+
+for (const [label, mutate] of [
+  ['drops targets', paths => { paths.length = 0; }],
+  ['replaces targets', paths => { paths.splice(0, paths.length, 'memory/unrelated-one.json', 'memory/unrelated-two.json'); }],
+]) {
+  test(`checkpoint producer cannot change canonical expected targets: ${label}`, t => {
+    const h = checkpointPreflightHarness(t);
+    let originalTargets;
+    h.deps.createCheckpoint = paths => {
+      originalTargets = [...paths];
+      mutate(paths);
+      return checkpointTestState(paths);
+    };
+    assert.throws(() => runGitPullPreflightWithDeps(h.deps), /checkpoint manifest does not cover required runtime paths/);
+    assert.deepEqual(originalTargets, [checkpointEntryPath, checkpointMemoryPath]);
+    assert.deepEqual(h.steps, []);
+    assert.deepEqual(h.restoredStates, []);
+    assert.equal(h.logs.includes('[IGNITION] runtime memory checkpointed'), false);
+  });
+}
+
+test('restoration consumes the admitted snapshot even when the producer retains mutable aliases', t => {
+  const state = checkpointTestState();
+  state.checkpointRoot = '.stephanos/local-state-checkpoints';
+  state.latestPointer = `${state.checkpointRoot}/latest.txt`;
+  state.manifest.checkpointDir = checkpointTestDir;
+  state.manifest.createdAt = '2026-12-01T00:00:00.000Z';
+  const h = checkpointPreflightHarness(t, { state });
+  const runStep = h.deps.runStepFn;
+  let mutated = false;
+  h.deps.runStepFn = (...args) => {
+    runStep(...args);
+    if (mutated) return;
+    mutated = true;
+    state.checkpointDir = 'memory/unrelated';
+    state.manifest.checkpointDir = 'memory/unrelated';
+    state.manifest.paths[0].path = 'memory/unrelated.json';
+    state.manifest.paths[0].exists = false;
+    state.manifest.paths.length = 0;
+  };
+  runGitPullPreflightWithDeps(h.deps);
+  assert.equal(h.restoredStates.length, 1);
+  const admitted = h.restoredStates[0];
+  assert.notEqual(admitted, state);
+  assert.equal(admitted.checkpointDir, checkpointTestDir);
+  assert.equal(admitted.manifest.checkpointDir, checkpointTestDir);
+  assert.equal(admitted.checkpointRoot, '.stephanos/local-state-checkpoints');
+  assert.equal(admitted.latestPointer, '.stephanos/local-state-checkpoints/latest.txt');
+  assert.equal(admitted.manifest.createdAt, '2026-12-01T00:00:00.000Z');
+  assert.deepEqual(admitted.manifest.paths, [{ path: checkpointMemoryPath, exists: true }, { path: checkpointEntryPath, exists: true }]);
+  assert.equal(Object.isFrozen(admitted), true);
+  assert.equal(Object.isFrozen(admitted.manifest), true);
+  assert.equal(Object.isFrozen(admitted.manifest.paths), true);
+  assert.ok(admitted.manifest.paths.every(Object.isFrozen));
+});
+
+for (const [label, status] of [['clean checkout', ''], ['tmp directory', '?? tmp/\n'], ['tmp status alias', '?? tmp\n']]) {
+  test(`zero preservation targets need no checkpoint: ${label}`, t => {
+    const h = checkpointPreflightHarness(t, { status });
+    runGitPullPreflightWithDeps(h.deps);
+    assert.deepEqual(h.createdTargets, []);
+    assert.deepEqual(h.restoredStates, []);
+    assert.deepEqual(h.steps.map(step => step.label), ['git-fetch', 'git-pull-ff-only']);
+    assert.equal(h.logs.includes('[IGNITION] runtime memory checkpointed'), false);
+  });
+}
+
+test('mixed tmp and runtime data still require a checkpoint for the real target', t => {
+  const h = checkpointPreflightHarness(t, { status: `?? tmp/\n M ${checkpointMemoryPath}\n`, state: null });
+  assert.throws(() => runGitPullPreflightWithDeps(h.deps), /missing checkpoint directory/);
+  assert.deepEqual(h.createdTargets, [[checkpointMemoryPath]]);
+  assert.deepEqual(h.steps, []);
+  assert.deepEqual(h.restoredStates, []);
+});
+
+test('canonical checkpoint receipt preserves exact targets and false-exists tombstones after pull', t => {
+  const fileOperations = [];
+  const state = createRuntimeStateCheckpoint([checkpointMemoryPath, checkpointEntryPath], {
+    now: () => new Date('2026-12-01T00:00:00.000Z'),
+    pathExists: path => path !== checkpointMemoryPath,
+    makeDir: path => fileOperations.push(['mkdir', path]),
+    copyFile: (from, to) => fileOperations.push(['copy', from, to]),
+    writeFile: path => fileOperations.push(['write', path]),
+  });
+  assert.deepEqual(state.manifest.paths, [{ path: checkpointMemoryPath, exists: false }, { path: checkpointEntryPath, exists: true }]);
+  const h = checkpointPreflightHarness(t, { status: ` D ${checkpointMemoryPath}\n?? ${checkpointEntryPath}\n`, state });
+  const restores = [];
+  h.deps.restoreCheckpoint = value => {
+    assert.equal(h.steps.at(-1).label, 'git-pull-ff-only');
+    restoreRuntimeStateCheckpoint(value, {
+      pathExists: () => true,
+      makeDir: path => restores.push(['mkdir', path]),
+      copyFile: (from, to) => restores.push(['copy', from, to]),
+      removePath: path => restores.push(['remove', path]),
+    });
+  };
+  runGitPullPreflightWithDeps(h.deps);
+  assert.deepEqual(h.createdTargets, [[checkpointEntryPath, checkpointMemoryPath]]);
+  assert.deepEqual(h.steps.map(step => step.label), ['git-restore-runtime-state-before-pull', 'git-fetch', 'git-pull-ff-only']);
+  assert.deepEqual(restores, [['remove', checkpointMemoryPath], ['mkdir', 'memory'], ['copy', `${checkpointTestDir}/${checkpointEntryPath}`, checkpointEntryPath]]);
+  assert.equal(h.logs.includes('[IGNITION] runtime memory checkpointed'), true);
+});
+
+test('checkpoint rejection stops the actual ignition plan before build verify or serve', async t => {
+  const h = checkpointPreflightHarness(t, { state: { checkpointDir: checkpointTestDir } });
+  const lifecycle = [];
+  await assert.rejects(() => runIgnitionPlan({
+    preflightState: { decision: { state: 'build-current' } },
+    runPreflight: async () => { lifecycle.push('preflight'); runGitPullPreflightWithDeps(h.deps); },
+    runBuild: async () => lifecycle.push('build'),
+    runVerify: async () => lifecycle.push('verify'),
+    runPostVerify: async () => lifecycle.push('post-verify'),
+    runServe: async () => lifecycle.push('serve'),
+  }), /runtime state checkpoint failed/);
+  assert.deepEqual(lifecycle, ['preflight']);
+  assert.deepEqual(h.steps, []);
+  assert.deepEqual(h.restoredStates, []);
 });
 
 test('auto-publish requires explicit env flag', () => {
