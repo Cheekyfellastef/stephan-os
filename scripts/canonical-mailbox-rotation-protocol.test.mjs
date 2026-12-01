@@ -501,3 +501,109 @@ test('v11 superseded nomination requires the merged replacement, source transiti
     assert.equal(await verifyV11Replacement(...changed),false);
   }
 });
+
+function successorVerifyFixture(){
+  const f=fixture();
+  f.state.mailboxRotation={...record(),predecessorIssue:previous,successorIssue:current,
+    globalFencePublished:true,phase:'DRAINING',drained:false};
+  f.state.mailboxRotationActions=actions();
+  f.state.mailboxRotationInventory=auditMailboxRotationComments([],{issueNumber:previous});
+  Object.assign(f.state,settleMailboxRotationDrain(f.state,{outboxPendingCount:0,now}));
+  f.sourceHead=head;f.selectedCommentId=250;
+  return f;
+}
+const verifyControl=patch=>control('VERIFY',{probeRequestIds:['successor-deployment-001','successor-capabilities-001'],...patch});
+
+test('same VERIFY stays unreserved through failed reads and DRAINING until the outer guard certifies fresh drain',async t=>{
+  const f=successorVerifyFixture(),ledger=createMailboxExecutionLedger(sandbox(t));
+  const request=verifyControl(),ownerComment=comment(request,250);
+  const poll=readComments=>prepareMailboxRotationPoll(f.state,[ownerComment],{ledger,readComments,now:new Date(now),sourceHead:head});
+  const failed=poll(()=>{throw Error('PRIVATE_HISTORY_FAILURE')});
+  assert.deepEqual(failed.deferredRequestIds,[request.requestId]);
+  assert.equal(ledger.has(request.requestId),false);
+  assert.equal(f.state.mailboxRotationInventory,null);
+  Object.assign(f.state,settleMailboxRotationDrain(f.state,{outboxPendingCount:0,now}));
+  assert.equal(f.state.mailboxRotation.phase,'DRAINING');
+  const quietButUncertified=poll(()=>[]);
+  assert.deepEqual(quietButUncertified.deferredRequestIds,[request.requestId]);
+  assert.equal(f.state.mailboxRotation.phase,'DRAINING');
+  assert.equal(selectBattleBridgeGitHubCommandBatch(quietButUncertified.comments,{now:new Date(now),currentHead:head}).verdict,'NO_COMMAND_READY');
+  Object.assign(f.state,settleMailboxRotationDrain(f.state,{outboxPendingCount:0,now}));
+  assert.equal(f.state.mailboxRotation.phase,'FROZEN');
+  const ready=poll(()=>[]);
+  const batch=selectBattleBridgeGitHubCommandBatch(ready.comments,{now:new Date(now),currentHead:head,maxBatch:1});
+  assert.equal(batch.commands[0].command.requestId,request.requestId);
+  assert.equal(ledger.has(request.requestId),false);
+  ledger.reserve(batch.commands[0].command);
+  const probes=request.probeRequestIds.flatMap((requestId,index)=>{
+    const cmd=ordinary({requestId,operation:index?'READ_CAPABILITY_REGISTRY':'READ_DEPLOYMENT_STATUS'});
+    return [comment(cmd,300+index*3),comment(terminal(cmd,{state:'ACCEPTED'}),301+index*3,true),
+      comment(terminal(cmd),302+index*3,true)];
+  });
+  f.readComments=async issue=>issue===previous?[]:probes;
+  f.readPull=async()=>pull({state:'closed',merged:true,merge_commit_sha:head});
+  f.readAuthoritySource=async()=>authority(current,[previous]);
+  const verified=await executeMailboxRotationOnHost(request,f);
+  assert.equal(verified.finalVerdict,'MAILBOX_ROTATION_VERIFIED');
+  ledger.complete(terminal(request));
+  const again=poll(()=>[]);
+  assert.equal(selectBattleBridgeGitHubCommandBatch(again.comments,{consumedRequestIds:again.consumedRequestIds,now:new Date(now),currentHead:head}).verdict,'NO_COMMAND_READY');
+});
+
+test('deferred VERIFY expires under its original comment and cannot renew its admission window',t=>{
+  const f=successorVerifyFixture();f.state.mailboxRotation.phase='DRAINING';f.state.mailboxRotation.drained=false;
+  const ledger=createMailboxExecutionLedger(sandbox(t)),request=verifyControl(),ownerComment=comment(request,250);
+  const first=prepareMailboxRotationPoll(f.state,[ownerComment],{ledger,readComments:()=>[],now:new Date(now),sourceHead:head});
+  assert.deepEqual(first.deferredRequestIds,[request.requestId]);
+  const expiredAt=new Date(request.expiresAt);
+  const expired=prepareMailboxRotationPoll(f.state,[ownerComment],{ledger,readComments:()=>[],now:expiredAt,sourceHead:head});
+  const batch=selectBattleBridgeGitHubCommandBatch(expired.comments,{now:expiredAt,currentHead:head});
+  assert.deepEqual(expired.deferredRequestIds,[]);
+  assert.equal(batch.terminalRejections[0].blocker,'COMMAND_EXPIRED');
+  assert.equal(batch.terminalRejections[0].command.requestId,request.requestId);
+  assert.equal(ledger.has(request.requestId),false);
+});
+
+test('waiting VERIFY retains original envelope rejection and expiry rather than hiding malformed or superseded work',t=>{
+  const cases=[
+    ['expired',{expiresAt:now},'COMMAND_EXPIRED'],
+    ['malformed',{probeRequestIds:['same-probe-001','same-probe-001']},'MAILBOX_ROTATION_TWO_DISTINCT_PROBES_REQUIRED'],
+    ['superseded',{expectedHead:target},'COMMAND_EXPECTED_HEAD_SUPERSEDED'],
+  ];
+  for(const [name,patch,blocker]of cases){
+    const f=successorVerifyFixture();f.state.mailboxRotation.phase='DRAINING';f.state.mailboxRotation.drained=false;
+    const ledger=createMailboxExecutionLedger(join(sandbox(t),name)),request=verifyControl(patch);
+    const polled=prepareMailboxRotationPoll(f.state,[comment(request,250)],{ledger,readComments:()=>[],now:new Date(now),sourceHead:head});
+    assert.deepEqual(polled.deferredRequestIds,[],name);
+    const batch=selectBattleBridgeGitHubCommandBatch(polled.comments,{now:new Date(now),currentHead:head});
+    assert.equal(batch.terminalRejections[0].blocker,blocker,name);
+    assert.equal(ledger.has(request.requestId),false,name);
+  }
+});
+
+test('fresh Actions failure or source mismatch defers VERIFY despite an earlier FROZEN certificate',t=>{
+  for(const evidence of [null,{complete:false,pendingRuns:[],observedAt:now},containedActions(target)]){
+    const f=successorVerifyFixture();f.state.mailboxRotationActions=evidence;
+    const ledger=createMailboxExecutionLedger(sandbox(t)),request=verifyControl();
+    const result=prepareMailboxRotationPoll(f.state,[comment(request,250)],{ledger,readComments:()=>[],now:new Date(now),sourceHead:head});
+    assert.deepEqual(result.deferredRequestIds,[request.requestId]);
+    assert.equal(ledger.has(request.requestId),false);
+  }
+});
+
+test('VERIFY replaces and invalidates fresh failed or busy evidence after admission before outer settlement',async()=>{
+  const variants=[
+    ['Actions throw',f=>{f.readActions=async()=>{throw Error('MAILBOX_ACTION_BATCH_READ_FAILED')}},'MAILBOX_ACTION_BATCH_READ_FAILED'],
+    ['Actions busy',f=>{f.readActions=async()=>({...actions(),pendingRuns:[{id:5,workflow:'mailbox-receipt-index.yml',status:'in_progress'}]})},'MAILBOX_ROTATION_ACTIONS_PENDING'],
+    ['history throw',f=>{f.readComments=async()=>{throw Error('MAILBOX_HISTORY_PAGE_INVALID')}},'MAILBOX_ROTATION_PREDECESSOR_HISTORY_READ_FAILED'],
+    ['late predecessor',f=>{f.readComments=async()=>[comment(ordinary({issueNumber:previous}),300,false,previous)]},'MAILBOX_ROTATION_PREDECESSOR_ACTION_PENDING'],
+  ];
+  for(const [name,mutate,blocker]of variants){
+    const f=successorVerifyFixture();mutate(f);
+    const result=await executeMailboxRotationOnHost(verifyControl(),f);
+    assert.equal(result.blocker,blocker,name);
+    assert.equal(f.state.mailboxRotation.phase,'DRAINING',name);
+    assert.equal(settleMailboxRotationDrain(f.state,{outboxPendingCount:0,now}).mailboxRotation.phase,'DRAINING',name);
+    assert.ok(f.events.some(e=>e.type==='persist'&&e.record.phase==='DRAINING'),name);
+  }
+});
