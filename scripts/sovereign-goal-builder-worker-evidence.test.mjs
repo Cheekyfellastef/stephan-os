@@ -295,7 +295,9 @@ test('actual Core sampler and direct refill share validated bytes; malformed fre
   assert.ok(start >= 0 && end > start);
   const context = vm.createContext({ bootstrapSovereignParentProofAvailable: false,
     probeSovereignCommanderRuntimeCompatibility: async () => ({ ok: true }),
-    probe: async () => true, gamingActive: async () => false, workspaceRoot: paths.workspaceRoot,
+    probe: async () => true, gamingActive: async () => false, probeBackendHealth: async () => true,
+    probeStephanosUiBuildIdentity: async (head) => { assert.equal(head, HEAD); return true; },
+    workspaceRoot: paths.workspaceRoot,
     readCanonicalMissionWorkerHeartbeatAgeMs: read, projectStephanosCoreDaemonState });
   vm.runInContext(source.slice(start, end), context);
   writeFileSync(paths.heartbeatPath, JSON.stringify({ ...record, lastTickVerdict: 'MISSION_WORKER_EXTERNAL_HANDOFF_PENDING' }));
