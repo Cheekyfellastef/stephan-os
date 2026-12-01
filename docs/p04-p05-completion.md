@@ -74,9 +74,7 @@ git show HEAD:stephanos-server/services/programmeAuthorityService.js | Select-St
 
 ```
 PASS: Backup logic present
-==========================================
 CRITICAL TESTS PASSED
-==========================================
 ```
 
 ### Files
