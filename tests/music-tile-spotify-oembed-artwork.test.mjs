@@ -137,12 +137,12 @@ test('background catalogue enrichment preserves concurrent ratings and reconcile
         fresh.ratings[songId] = -1;
         fresh.tags[songId] = ['latest human tag'];
         storage.value = JSON.stringify(fresh);
-        return { ok: true, json: async () => ({ ok: true, results: [{
+        return new Response(JSON.stringify({ ok: true, results: [{
           provider: 'spotify', verificationStatus: 'metadata_verified',
           spotifyUrl: `https://open.spotify.com/track/${TRACK_ID}`,
           providerItemId: TRACK_ID, title: 'Enjoy the Silence', artist: 'Depeche Mode',
           artworkUrl: IMAGE,
-        }] }) };
+        }] }));
       },
     });
     await Promise.resolve(); // Flush the status-announcement microtask.

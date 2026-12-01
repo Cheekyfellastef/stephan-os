@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { writeSpatialBridgeIcons } from '../apps/spatial-bridge/tools/build-icons.mjs';
 import {
   cleanStephanosDist,
   createStephanosBuildMetadata,
@@ -69,6 +70,9 @@ try {
   console.log(`[BUILD LIVE] Build timestamp: ${buildMetadata.buildTimestamp}`);
 
   cleanStephanosDist();
+
+  // The local launcher serves the same generated PWA icons as hosted packaging.
+  writeSpatialBridgeIcons();
 
   await runRealViteBuild();
 

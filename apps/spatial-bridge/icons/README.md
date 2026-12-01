@@ -21,6 +21,12 @@ apps/spatial-bridge/icons/icon-192.png
 apps/spatial-bridge/icons/icon-512.png
 ```
 
+The ordinary local `npm run stephanos:build` also runs this generator before the
+Vite build, so the launcher can serve both icons from a clean source checkout.
+Hosted Pages packaging generates the same assets in its output directory. The
+two exact generated paths are ignored locally; adjacent files and icon source
+remain subject to source validation.
+
 Use a temporary output directory for source verification without dirtying the worktree:
 
 ```text
