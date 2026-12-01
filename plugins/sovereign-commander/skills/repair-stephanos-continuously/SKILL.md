@@ -5,6 +5,11 @@ description: Continue existing Stephanos Core Daemon and goal-building repairs t
 
 # Stephanos: persistent repair-to-building continuation
 
+For conversational Control Tower, self-repair or no-meter requests, first read
+[Sovereign conversational control](../use-sovereign-commander/references/conversational-control-v1.md).
+Use its fixed observation/build routing only after current-source and native
+adoption checks; preserve every existing private capability and authority gate.
+
 Use this skill when the operator wants the already-existing Stephanos Core Daemon, Sovereign Commander, Observatory and building machinery to keep repairing and producing real material source work. This is an operator-facing workflow skill, not a daemon, task scheduler, machine tool, privilege grant, automatic code installer or alternative lease/review authority. Installing it in ChatGPT does not prove the Battle Bridge desktop plugin host, OpenClaw Local or the Core Daemon has loaded it.
 
 ## Durable parent objective
@@ -13,7 +18,7 @@ The parent outcome is not 'repair verb returned DONE'. It is one qualified goal 
 
 ## Evidence first, then one smallest repair
 
-1. Inspect current GitHub main and one recent exact-head Sovereign Commander `visibility-snapshot` (or narrower fixed status action) through the connected private/local MCP or the owner-authored #2808 guarded fast mailbox. Use `skills/use-sovereign-commander/SKILL.md` for the schema, approval and public-output restrictions. Cloud/iPad ChatGPT cannot assume its private desktop stdio tools are connected. Prefer the bounded receipt index and request-correlated terminal record over repeatedly fetching the full public mailbox.
+1. Inspect current GitHub main and one recent exact-head Sovereign Commander `visibility-snapshot` (or narrower fixed status action) through the connected private/local MCP or the owner-authored the current source-defined canonical mailbox guarded fast mailbox. Use `skills/use-sovereign-commander/SKILL.md` for the schema, approval and public-output restrictions. Cloud/iPad ChatGPT cannot assume its private desktop stdio tools are connected. Prefer the bounded receipt index and request-correlated terminal record over repeatedly fetching the full public mailbox.
 2. Distinguish head sync, healthy services, singleton Core process, loaded Outer Bridge contract, Core wake/degraded state, independently signed 23 Observatory gates, canonical Programme Authority/lease, native publisher, controller states and actual physical worker pickup. Unknown or absent signed evidence is not a pass.
 3. Diagnose the **first actionable independent** gate, not merely the most visible blocker. Use existing registered maintenance actions only for admitted reversible faults. Verify the terminal receipt and a fresh post-repair observation. If the same typed blocker remains, stop looping the identical action; preserve parent mission and route a deduplicated capability or authority gap under existing #2961 and #1903.
 4. On an actual missing capability, search existing source/Skill Forge/skills first. For external SKILL.md intake require pinned upstream SHA, publisher and licence evidence, byte-digest verification, scope/risk review and target-specific authorization. Draft intake is not installation. No auto-execution of untrusted instructions, no automatic privilege enlargement. Admit a guarded activation only after independently reviewed implementation and actual installed-host inventory plus runtime action proof.

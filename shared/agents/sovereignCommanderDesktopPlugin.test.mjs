@@ -23,7 +23,7 @@ test('desktop marketplace publishes the local Sovereign Commander plugin using t
 
   const plugin = JSON.parse(manifest);
   assert.equal(plugin.name, 'sovereign-commander');
-  assert.equal(plugin.version, '1.0.8');
+  assert.equal(plugin.version, '1.0.11');
   assert.equal(plugin.version, JSON.parse(portableManifest).version);
   assert.notEqual(plugin.version, '1.0.5', 'An added skill requires a fresh cache identity');
   assert.equal(plugin.mcpServers, './.mcp.json');
@@ -51,7 +51,7 @@ test('portable package declares the Agent Plugins stdio transport explicitly', (
   const plugin = JSON.parse(portableManifest);
   const config = JSON.parse(portableMcp);
   assert.equal(plugin.name, 'sovereign-commander');
-  assert.equal(plugin.version, '1.0.8');
+  assert.equal(plugin.version, '1.0.11');
   assert.equal(plugin.version, JSON.parse(manifest).version);
   assert.equal(plugin.skills, './skills/');
   assert.equal(plugin.extensions['com.openai'].apps, './.app.json');
@@ -74,7 +74,7 @@ test('desktop skill preserves the bounded authority contract', () => {
   assert.match(skill, /no arbitrary shell, force-push, merge authority/i);
   assert.match(skill, /iPad and iPhone/i);
   assert.match(skill, /Never put Sovereign Commander bearer tokens/i);
-  assert.match(skill, /canonical issue #2808 mailbox/i);
+  assert.match(skill, /source-defined canonical mailbox/i);
   assert.match(skill, /battle-bridge-observe/i);
   assert.match(skill, /Do not ask the operator to copy telemetry/i);
 });
@@ -91,7 +91,7 @@ test('Plus/cloud orchestration contract is source-pinned to the private plugin s
   assert.match(skill, /BOUNDED_MAINTENANCE/);
   assert.match(skill, /MISSION_BUILD/);
   assert.match(skill, /ACCEPTED.*is not terminal completion/i);
-  assert.match(skill, /GitHub issue #2808 command mailbox/);
+  assert.match(skill, /current source-defined canonical GitHub command mailbox/);
   assert.match(skill, /source-binding\/custody\/lease disagreements remain held/i);
   assert.match(skill, /Do not use the public mailbox to transport source file contents/i);
   assert.match(skill, /same execution command fabric/);
@@ -124,6 +124,6 @@ test('next source release inventories guarded meter-free, parity, repair and run
     assert.match(source, boundary);
     assert.match(source, /not|never|no |without/i);
   }
-  assert.equal(JSON.parse(manifest).version, '1.0.8');
-  assert.equal(JSON.parse(portableManifest).version, '1.0.8');
+  assert.equal(JSON.parse(manifest).version, '1.0.11');
+  assert.equal(JSON.parse(portableManifest).version, '1.0.11');
 });

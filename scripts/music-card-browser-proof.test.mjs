@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import { evaluateMusicCardEvidence, inspectMusicCardSnapshot, collectMusicCardEvidence,
-  MUSIC_CARD_PROOF_SCHEMA, MUSIC_CARD_PROOF_SCENARIO } from './music-card-browser-proof.mjs';
+  observeMusicCardIframeIdentity, MUSIC_CARD_PROOF_SCHEMA, MUSIC_CARD_PROOF_SCENARIO } from './music-card-browser-proof.mjs';
 import { evaluateBrowserProofResult, parseBrowserProofArguments } from './browser-proof-runner.mjs';
 
 const head = 'a'.repeat(40);
@@ -22,6 +23,8 @@ function evidence() {
   return { schemaVersion: MUSIC_CARD_PROOF_SCHEMA, collector: 'playwright-existing-music-cards-v1',
     fixtureInjected: false, realCardContextAdmitted: true, sourceHead: head, proofTarget: 'MERGED_MAIN', sourceBefore: binding,
     sourceAfter: { ...binding }, before, after: { ...before }, iframeIdentityPreserved: true,
+    iframeIdentityObservation: { state: 'PRESERVED', originalCount: 1, currentCount: 1,
+      connectedOriginalCount: 1, sameReferenceCount: 1 },
     consoleErrorCount: 0, pageErrorCount: 0, blocker: '' };
 }
 const evaluate = (value) => evaluateMusicCardEvidence(value, { expectedHead: head, proofTarget: 'MERGED_MAIN' });
@@ -125,4 +128,144 @@ test('fresh or unqualified contexts cannot become real-profile proof even when p
   assert.equal(result.blocker, 'MUSIC_REAL_CARD_CONTEXT_NOT_ADMITTED');
   assert.equal(evaluate(result).accepted, false);
   assert.equal(touched, false);
+});
+
+// These are deterministic callback inputs, not an actual DOM/native acceptance
+// claim. The same exported production function is also exercised in real DOM
+// fixtures during the source-bound browser proof.
+function observe(original, current) {
+  return vm.runInNewContext('(' + observeMusicCardIframeIdentity.toString() + ')', {
+    document: { querySelectorAll(selector) { assert.equal(selector, '#listening-deck iframe'); return current; } },
+  })(original);
+}
+
+test('iframe callback never promotes absent, zero or oversized observations', () => {
+  for (const [original, current] of [[null, []], [undefined, []], [[], []], [[], [{ isConnected: true }]],
+    [Array.from({ length: 41 }, () => ({ isConnected: true })), []],
+    [[], Array.from({ length: 41 }, () => ({ isConnected: true }))]]) {
+    assert.equal(observe(original, current).state, 'UNKNOWN');
+  }
+});
+
+test('iframe callback distinguishes positive exact nodes from changed or disconnected nodes', () => {
+  const first = { isConnected: true }, second = { isConnected: true };
+  const same = observe([first, second], [first, second]);
+  assert.deepEqual({ ...same }, { state: 'PRESERVED', originalCount: 2, currentCount: 2,
+    connectedOriginalCount: 2, sameReferenceCount: 2 });
+  for (const current of [[], [first], [second, first], [first, { isConnected: true }], [first, second, {}]]) {
+    assert.equal(observe([first, second], current).state, 'CHANGED');
+  }
+  first.isConnected = false;
+  assert.equal(observe([first, second], [first, second]).state, 'CHANGED');
+});
+
+test('metadata-only cards remain valid card samples but cannot establish iframe preservation', () => {
+  const before = inspectMusicCardSnapshot(snapshot([row({ iframeCount: 0 })]));
+  assert.equal(before.ok, true);
+  assert.equal(before.iframeCount, 0);
+  const value = { ...evidence(), before, after: { ...before },
+    iframeIdentityObservation: { state: 'UNKNOWN', originalCount: 0, currentCount: 0,
+      connectedOriginalCount: 0, sameReferenceCount: 0 } };
+  for (const iframeIdentityPreserved of [true, false]) {
+    const result = evaluate({ ...value, iframeIdentityPreserved });
+    assert.equal(result.accepted, false);
+    assert.ok(result.blocking.includes('MUSIC_CARD_IFRAME_OBSERVATION_UNAVAILABLE'));
+  }
+});
+
+test('boolean true without a positive consistent own-data witness cannot prove iframe identity', () => {
+  const valid = evidence().iframeIdentityObservation;
+  const malformed = [undefined, null, {}, [], Object.create(valid), Object.assign([], valid),
+    { ...valid, state: 'UNKNOWN' }, { ...valid, state: 'CHANGED' },
+    { ...valid, originalCount: 0 }, { ...valid, currentCount: 0 },
+    { ...valid, connectedOriginalCount: 0 }, { ...valid, sameReferenceCount: 0 },
+    { ...valid, sameReferenceCount: 2 }, { ...valid, connectedOriginalCount: 2 }];
+  for (const key of ['originalCount', 'currentCount', 'connectedOriginalCount', 'sameReferenceCount']) {
+    for (const value of [-1, 41, 1.5, NaN, Infinity, '1', true, null, undefined]) malformed.push({ ...valid, [key]: value });
+  }
+  for (const iframeIdentityObservation of malformed) {
+    assert.equal(evaluate({ ...evidence(), iframeIdentityObservation }).accepted, false);
+  }
+  const wrongSample = { ...valid, originalCount: 2, currentCount: 2, connectedOriginalCount: 2, sameReferenceCount: 2 };
+  assert.ok(evaluate({ ...evidence(), iframeIdentityObservation: wrongSample }).blocking.includes('MUSIC_CARD_IFRAME_SAMPLE_MISMATCH'));
+  assert.equal(evaluate({ ...evidence(), iframeIdentityPreserved: false }).accepted, false);
+});
+
+test('own-data evidence accepts JSON/null-prototype records and rejects inherited/accessor/coercion facts without execution', () => {
+  assert.equal(evaluate(JSON.parse(JSON.stringify(evidence()))).accepted, true);
+  const nullRecord = (value) => Object.assign(Object.create(null), value);
+  const positive = evidence();
+  for (const key of ['before', 'after', 'sourceBefore', 'sourceAfter', 'iframeIdentityObservation']) positive[key] = nullRecord(positive[key]);
+  assert.equal(evaluate(nullRecord(positive)).accepted, true);
+  assert.equal(evaluate(Object.create(evidence())).accepted, false);
+  assert.equal(evaluate(Object.assign([], evidence())).accepted, false);
+  let invoked = 0;
+  for (const [parent, key] of [['iframeIdentityObservation', 'originalCount'], ['before', 'iframeCount'],
+    ['sourceBefore', 'exact']]) {
+    const value = evidence();
+    Object.defineProperty(value[parent], key, { get() { invoked += 1; return 1; } });
+    assert.equal(evaluate(value).accepted, false);
+  }
+  const value = evidence();
+  Object.defineProperty(value, 'realCardContextAdmitted', { get() { invoked += 1; return true; } });
+  assert.equal(evaluate(value).accepted, false);
+  const coercion = { toString() { invoked += 1; return 'b'.repeat(64); } };
+  assert.equal(evaluate({ ...evidence(), sourceBefore: { ...evidence().sourceBefore, fingerprint: coercion } }).accepted, false);
+  assert.equal(evaluate({ ...evidence(), blocker: coercion }).accepted, false);
+  assert.equal(invoked, 0);
+});
+
+test('snapshot observation rejects inherited/accessor facts and sparse arrays without reading them', () => {
+  let invoked = 0;
+  const accessorRow = row();
+  Object.defineProperty(accessorRow, 'iframeCount', { get() { invoked += 1; return 1; } });
+  const coercionRow = row({ spotify: { toString() { invoked += 1; return url; } } });
+  const accessorRows = [];
+  Object.defineProperty(accessorRows, '0', { get() { invoked += 1; return row(); } });
+  const sparseRows = new Array(1);
+  for (const value of [Object.create(snapshot()), snapshot([Object.create(row())]), snapshot([accessorRow]),
+    snapshot([coercionRow]), { ...snapshot(), cards: accessorRows }, { ...snapshot(), cards: sparseRows }]) {
+    assert.equal(inspectMusicCardSnapshot(value).ok, false);
+  }
+  assert.equal(invoked, 0);
+});
+
+test('proxy observations including revoked proxies fail closed without invoking traps', () => {
+  let invoked = 0;
+  const proxy = new Proxy({}, { get() { invoked += 1; }, getPrototypeOf() { invoked += 1; },
+    getOwnPropertyDescriptor() { invoked += 1; } });
+  const revoked = Proxy.revocable([], {}); revoked.revoke();
+  for (const value of [proxy, revoked.proxy]) {
+    assert.equal(evaluate(value).accepted, false);
+    assert.equal(evaluate({ ...evidence(), iframeIdentityObservation: value }).accepted, false);
+    assert.equal(inspectMusicCardSnapshot(value).ok, false);
+    assert.equal(inspectMusicCardSnapshot({ ...snapshot(), cards: value }).ok, false);
+  }
+  assert.equal(invoked, 0);
+});
+
+test('bounded witness property: preservation requires positive complete connected same-reference observations', () => {
+  for (let originalCount = 0; originalCount <= 5; originalCount += 1) {
+    for (let currentCount = 0; currentCount <= 5; currentCount += 1) {
+      for (let connectedOriginalCount = 0; connectedOriginalCount <= originalCount; connectedOriginalCount += 1) {
+        for (let sameReferenceCount = 0; sameReferenceCount <= Math.min(originalCount, currentCount); sameReferenceCount += 1) {
+          const preserved = originalCount > 0 && originalCount === currentCount
+            && connectedOriginalCount === originalCount && sameReferenceCount === originalCount;
+          const state = originalCount === 0 ? 'UNKNOWN' : preserved ? 'PRESERVED' : 'CHANGED';
+          const value = evidence();
+          value.before = { ...value.before, count: 20, iframeCount: originalCount };
+          value.after = { ...value.before };
+          value.iframeIdentityObservation = { state, originalCount, currentCount, connectedOriginalCount, sameReferenceCount };
+          value.iframeIdentityPreserved = preserved;
+          assert.equal(evaluate(value).accepted, preserved);
+        }
+      }
+    }
+  }
+  const boundary = evidence();
+  boundary.before = { ...boundary.before, count: 20, iframeCount: 40 };
+  boundary.after = { ...boundary.before };
+  boundary.iframeIdentityObservation = { state: 'PRESERVED', originalCount: 40, currentCount: 40,
+    connectedOriginalCount: 40, sameReferenceCount: 40 };
+  assert.equal(evaluate(boundary).accepted, true);
 });

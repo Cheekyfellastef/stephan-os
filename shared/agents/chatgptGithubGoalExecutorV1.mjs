@@ -1,3 +1,4 @@
+import { guardGitHubFetch, GithubFetchGuardError } from './githubApiFetchGuardV1.mjs';
 // #1574: one bounded execution on the existing manually invoked GitHub route.
 // Host adapters are authority dependencies, never fields from a goal/comment.
 import { createHash } from 'node:crypto';
@@ -27,7 +28,7 @@ const overlap = (a,b) => a.toLowerCase() === b.toLowerCase()
  * injected test adapters do not constitute production custody/qualification.
  */
 export function createChatgptGithubGoalExecutorV1(host = {}) {
-  const { token, fetchImpl = fetch, authority, readCustody, verifyReservation,
+  const { token, fetchImpl = fetch, workspaceRoot, authority, readCustody, verifyReservation,
     appendReceipt, readExecution, confirmProtectedMerge, completeAndRefill,
     now = () => new Date().toISOString() } = host;
   if (typeof token !== 'string' || !token.trim()) throw new TypeError('trusted GitHub credential required');
@@ -38,14 +39,19 @@ export function createChatgptGithubGoalExecutorV1(host = {}) {
   if (typeof authority?.evaluateAdmission !== 'function' || typeof authority?.issueLease !== 'function')
     throw new TypeError('existing canonical construction authority required');
 
+  const guardedFetch = guardGitHubFetch({ repository: REPO, baseFetcher: fetchImpl, workspaceRoot });
+
   async function request(url, method = 'GET', body) {
     let response;
     try {
-      response = await fetchImpl(url, {method, redirect:'error', signal:AbortSignal.timeout(15_000),
+      response = await guardedFetch(url, {method, redirect:'error', signal:AbortSignal.timeout(15_000),
         headers:{Accept:'application/vnd.github+json', Authorization:`Bearer ${token}`,
           'Content-Type':'application/json', 'User-Agent':'stephanos-chatgpt-source-executor-v1'},
         ...(body === undefined ? {} : {body:JSON.stringify(body)})});
-    } catch { stop(method === 'GET' ? 'GITHUB_READ_FAILED' : 'GITHUB_WRITE_OUTCOME_UNKNOWN'); }
+    } catch (error) {
+      if (error instanceof GithubFetchGuardError) stop(error.code);
+      stop(method === 'GET' ? 'GITHUB_READ_FAILED' : 'GITHUB_WRITE_OUTCOME_UNKNOWN');
+    }
     if (!response?.ok) stop(response?.status === 403 || response?.status === 429
       ? 'GITHUB_QUOTA_OR_PERMISSION_HOLD' : 'GITHUB_REQUEST_REJECTED');
     try { return await response.json(); }
@@ -86,7 +92,7 @@ export function createChatgptGithubGoalExecutorV1(host = {}) {
 
   async function estate(task) {
     const observed = await readChatgptGithubGoalEstateV1({issueNumber:task.issueNumber,
-      token, fetchImpl, nowUtc:now()});
+      token, fetchImpl, workspaceRoot, nowUtc:now()});
     if (observed.disposition === 'HELD') stop(observed.blocker);
     if (observed.mainHead !== task.expectedMain) stop('MAIN_CHANGED_REAPPROVAL_REQUIRED');
     return observed;
@@ -129,9 +135,12 @@ export function createChatgptGithubGoalExecutorV1(host = {}) {
     if (current.commentSha256 !== task.commentSha256) stop('OWNER_TASK_CHANGED');
     if (await verifyReservation({task,lease}) !== true) stop('CANONICAL_RESERVATION_LOST');
     if (Date.parse(task.expiresAt) <= Date.parse(now())) stop('OWNER_TASK_EXPIRED');
-    return request(`${ROOT}/pulls`,'POST',{base:'main', head:task.branch, draft:false,
+    // Open in DRAFT: GitHub may automatically request a metered Codex review on
+    // an ordinary ready PR. Only the existing protected READY/review lifecycle
+    // may later move this PR to reviewable state after separate qualification.
+    return request(`${ROOT}/pulls`,'POST',{base:'main', head:task.branch, draft:true,
       title:`Goal #${task.issueNumber}: ${task.taskId}`,
-      body:`Bounded GitHub source task under #${task.issueNumber}. Owner intake comment ${task.commentId}; SHA-256 ${task.commentSha256}.\n\nCanonical reservation ${lease.reservationId}. Source head ${head}.\n\nExisting CI, independent exact-head review and operator-protected merge are required. No Battle Bridge pickup, deployment, lease release or unattended refill is claimed.`});
+      body:`Bounded GitHub source task under #${task.issueNumber}. Owner intake comment ${task.commentId}; SHA-256 ${task.commentSha256}.\n\nCanonical reservation ${lease.reservationId}. Source head ${head}.\n\nPublished as DRAFT to avoid automatically soliciting optional metered review at creation. CI, qualified independent exact-head review and a separately authorised protected READY/merge remain required. External Codex auto-review settings may still trigger at READY. No Battle Bridge pickup, deployment, lease release or unattended refill is claimed.`});
   }
 
   return Object.freeze({
@@ -208,7 +217,11 @@ export function createChatgptGithubGoalExecutorV1(host = {}) {
         if (!positive(pull.number) || pull.head?.sha !== head || pull.head?.ref !== task.branch
           || pull.head?.repo?.full_name !== REPO || pull.base?.repo?.full_name !== REPO
           || pull.base?.ref !== 'main') stop('PR_PUBLICATION_UNPROVEN');
+        // Keep the returned PR number for a non-replaying recovery, even if GitHub
+        // did not actually retain the requested draft state.
         prNumber = pull.number;
+        if (pull.draft !== true || pull.merged !== false)
+          stop('PR_DRAFT_STATE_UNPROVEN');
         await checkpoint('progress','PR_OPEN_AWAITING_CI_AND_INDEPENDENT_REVIEW',
           [`https://github.com/${REPO}/pull/${prNumber}`,`https://github.com/${REPO}/commit/${head}`]);
         return {verdict:'PR_OPEN', taskId:task.taskId, branch:task.branch, head, prNumber, receipts,
@@ -257,6 +270,10 @@ export function createChatgptGithubGoalExecutorV1(host = {}) {
           if (!positive(pull?.number) || pull.head?.sha !== head || pull.head?.ref !== task.branch
             || pull.head?.repo?.full_name !== REPO || pull.base?.repo?.full_name !== REPO || pull.base?.ref !== 'main')
             stop('RECOVERY_PR_IDENTITY_UNPROVEN');
+          // A read-only recovery cannot authenticate a separately approved READY
+          // transition. Preserve the existing PR and hold without republishing.
+          if (pull.draft !== true && pull.merged !== true)
+            stop('RECOVERY_PR_DRAFT_STATE_UNPROVEN');
           const evidence = {phase:'SOURCE_PUBLICATION_RECOVERED',commentSha256:task.commentSha256,
             reservationId:execution.lease.reservationId,branch:task.branch,head,prNumber:pull.number,
             originalExecutionId:`chatgpt-${commentId}`};
@@ -284,10 +301,14 @@ export function createChatgptGithubGoalExecutorV1(host = {}) {
         || pull.head?.ref !== execution.branch || pull.head?.repo?.full_name !== REPO
         || pull.base?.repo?.full_name !== REPO || pull.base?.ref !== 'main')
         return {verdict:'HELD', blocker:'PR_IDENTITY_CHANGED'};
-      if (pull.merged !== true || !SHA.test(pull.merge_commit_sha || ''))
-        return pull.state === 'closed'
-          ? {verdict:'HELD',blocker:'PR_CLOSED_UNMERGED_PRESERVE_SOURCE',prNumber:execution.prNumber}
-          : {verdict:'AWAITING_EXISTING_CI_REVIEW_AND_PROTECTED_MERGE', prNumber:execution.prNumber};
+      if (pull.merged !== true || !SHA.test(pull.merge_commit_sha || '')) {
+        if (pull.state === 'closed')
+          return {verdict:'HELD',blocker:'PR_CLOSED_UNMERGED_PRESERVE_SOURCE',prNumber:execution.prNumber};
+        // Only the separate protected owner can authenticate a READY transition.
+        if (pull.draft !== true)
+          return {verdict:'HELD',blocker:'PR_READY_REVIEW_AUTHORITY_UNPROVEN',prNumber:execution.prNumber};
+        return {verdict:'AWAITING_EXISTING_CI_REVIEW_AND_PROTECTED_MERGE',prNumber:execution.prNumber};
+      }
       // Separate trusted collector proves actual protected workflow/environment,
       // exact reviewed head/base and immutable review artifact. We never approve.
       if (await confirmProtectedMerge({execution, pull}) !== true)

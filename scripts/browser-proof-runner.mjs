@@ -1999,7 +1999,8 @@ async function collectWithBrowser(url = DEFAULT_URL, {
       const body = document.body?.innerText || '';
       const footer = document.querySelector('footer.runtime-diagnostic')?.innerText || '';
       const card = document.querySelector('[data-testid="operator-proof-concierge"], [data-proof-concierge-instance="yes"]');
-      const next = card?.querySelector('[data-testid="operator-proof-concierge-next-proof"], [data-proof-concierge-field="next-proof"] strong')?.textContent || card?.getAttribute('data-proof-concierge-next-proof-rendered') || '';
+      // Read the displayed value, never its label or projection metadata.
+      const next = card?.querySelector('[data-testid="operator-proof-concierge-next-proof"] strong, [data-proof-concierge-field="next-proof"] strong')?.textContent || '';
       const btn = card?.querySelector('[data-testid="operator-proof-concierge-primary-copy"], [data-concierge-button-role="primary-proof-copy"]');
       const drift = card?.getAttribute('data-proof-concierge-render-input-proof-state-contradiction-detected') === 'yes' || card?.getAttribute('data-proof-concierge-initial-render-next-proof') !== card?.getAttribute('data-proof-concierge-post-hydration-current-dom-next-proof');
       return {

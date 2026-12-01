@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { types } from 'node:util';
 
 export const MUSIC_CARD_PROOF_SCENARIO = 'MUSIC_CARDS_ARTWORK_EXACT_LINKS';
 export const MUSIC_CARD_PROOF_SCHEMA = 'stephanos.browser-scenario-evidence.music-cards.v1';
@@ -6,6 +7,100 @@ const SOURCE_BINDING = 'playwright-scenario-source-responses-git-blob-v2';
 const SHA = /^[0-9a-f]{40}$/;
 const HASH = /^[0-9a-f]{64}$/;
 const MAX_CARDS = 20;
+const MAX_IFRAMES = MAX_CARDS * 2;
+
+// These are browser observations, not a new native-context admission contract.
+// Read only own data fields so malformed evidence cannot supply inherited facts,
+// run accessors or coerce objects into an accepted observation.
+function observationRecord(value) {
+  if (!value || typeof value !== 'object' || types.isProxy(value)) return null;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null ? value : null;
+}
+
+function ownData(record, key) {
+  if (!record) return undefined;
+  const descriptor = Object.getOwnPropertyDescriptor(record, key);
+  return descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
+}
+
+function observationList(value, maximum) {
+  if (!value || typeof value !== 'object' || types.isProxy(value) || !Array.isArray(value)) return null;
+  const length = ownData(value, 'length');
+  if (!Number.isSafeInteger(length) || length < 0 || length > maximum) return null;
+  const rows = [];
+  for (let index = 0; index < length; index += 1) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    if (!descriptor || !Object.hasOwn(descriptor, 'value')) return null;
+    rows.push(descriptor.value);
+  }
+  return rows;
+}
+
+function cardObservation(value) {
+  const record = observationRecord(value);
+  if (!record) return null;
+  const links = observationList(ownData(record, 'links'), 8);
+  if (!links) return null;
+  const fields = ['id', 'eligible', 'spotify', 'youtube', 'present', 'artwork', 'artworkLoaded', 'iframeCount'];
+  const result = Object.fromEntries(fields.map((key) => [key, ownData(record, key)]));
+  if (['id', 'spotify', 'youtube', 'artwork'].some((key) => typeof result[key] !== 'string')
+    || ['eligible', 'present', 'artworkLoaded'].some((key) => typeof result[key] !== 'boolean')) return null;
+  result.links = links.map((link) => {
+    const item = observationRecord(link);
+    return { label: ownData(item, 'label'), href: ownData(item, 'href') };
+  });
+  for (const [key, names] of [
+    ['overlay', ['trackId', 'spotifyTrackId', 'source', 'artworkUrl']],
+    ['catalogArtwork', ['provider', 'id', 'status', 'source', 'url', 'linkSource']],
+  ]) {
+    const item = observationRecord(ownData(record, key));
+    result[key] = Object.fromEntries(names.map((name) => [name, ownData(item, name)]));
+  }
+  return result;
+}
+
+// Runs in the page against retained DOM handles. A missing or oversized sample
+// is UNKNOWN; never clip a sample and promote the clipped portion to proof.
+export function observeMusicCardIframeIdentity(original) {
+  const unknown = { state: 'UNKNOWN', originalCount: null, currentCount: null,
+    connectedOriginalCount: 0, sameReferenceCount: 0 };
+  const nodes = document.querySelectorAll('#listening-deck iframe');
+  if (!Array.isArray(original) || original.length > 40 || nodes.length > 40) return unknown;
+  const originalCount = original.length;
+  const currentCount = nodes.length;
+  let connectedOriginalCount = 0;
+  let sameReferenceCount = 0;
+  for (let index = 0; index < originalCount; index += 1) {
+    if (original[index]?.isConnected === true) connectedOriginalCount += 1;
+    if (original[index] === nodes[index]) sameReferenceCount += 1;
+  }
+  const preserved = originalCount > 0 && originalCount === currentCount
+    && connectedOriginalCount === originalCount && sameReferenceCount === originalCount;
+  return { state: originalCount === 0 ? 'UNKNOWN' : preserved ? 'PRESERVED' : 'CHANGED',
+    originalCount, currentCount, connectedOriginalCount, sameReferenceCount };
+}
+
+function inspectIframeIdentityObservation(value) {
+  const record = observationRecord(value);
+  const state = ownData(record, 'state');
+  const originalCount = ownData(record, 'originalCount');
+  const currentCount = ownData(record, 'currentCount');
+  const connectedOriginalCount = ownData(record, 'connectedOriginalCount');
+  const sameReferenceCount = ownData(record, 'sameReferenceCount');
+  const counts = [originalCount, currentCount, connectedOriginalCount, sameReferenceCount];
+  if (!record || counts.some((count) => !Number.isSafeInteger(count) || count < 0 || count > MAX_IFRAMES)
+    || connectedOriginalCount > originalCount || sameReferenceCount > Math.min(originalCount, currentCount)) {
+    return { valid: false, preserved: false, blocker: 'MUSIC_CARD_IFRAME_OBSERVATION_INVALID' };
+  }
+  const preserved = originalCount > 0 && originalCount === currentCount
+    && connectedOriginalCount === originalCount && sameReferenceCount === originalCount;
+  const expectedState = originalCount === 0 ? 'UNKNOWN' : preserved ? 'PRESERVED' : 'CHANGED';
+  if (state !== expectedState) return { valid: false, preserved: false, blocker: 'MUSIC_CARD_IFRAME_OBSERVATION_INVALID' };
+  return { valid: true, preserved, originalCount, currentCount,
+    blocker: originalCount === 0 ? 'MUSIC_CARD_IFRAME_OBSERVATION_UNAVAILABLE'
+      : preserved ? '' : 'MUSIC_CARD_IFRAME_IDENTITY_CHANGED' };
+}
 
 function spotifyId(value) {
   const uri = /^spotify:track:([A-Za-z0-9]{22})$/.exec(String(value || ''));
@@ -88,14 +183,15 @@ export async function readMusicCardDom() {
 // Independent checks on the browser observation. Never return song identities,
 // provider URLs, local storage, console text or private profile data publicly.
 export function inspectMusicCardSnapshot(snapshot = {}) {
-  if (!snapshot || typeof snapshot !== 'object') snapshot = {};
-  const rows = snapshot.cards;
-  if (snapshot.stateValid !== true || !Array.isArray(rows) || rows.length < 1 || rows.length > MAX_CARDS
-    || rows.some((row) => !row || typeof row !== 'object')
-    || snapshot.renderedCount !== rows.length || new Set(rows.map((row) => row.id)).size !== rows.length) {
-    return { ok: false, blocker: 'MUSIC_REAL_CARDS_UNAVAILABLE_OR_OUT_OF_BOUNDS', count: 0, spotifyCount: 0, fingerprint: '' };
+  const record = observationRecord(snapshot);
+  const inputRows = observationList(ownData(record, 'cards'), MAX_CARDS);
+  const rows = inputRows?.map(cardObservation);
+  if (ownData(record, 'stateValid') !== true || !rows || rows.length < 1 || rows.some((row) => !row)
+    || ownData(record, 'renderedCount') !== rows.length || new Set(rows.map((row) => row.id)).size !== rows.length) {
+    return { ok: false, blocker: 'MUSIC_REAL_CARDS_UNAVAILABLE_OR_OUT_OF_BOUNDS', count: 0, spotifyCount: 0, iframeCount: 0, fingerprint: '' };
   }
   let spotifyCount = 0;
+  let iframeCount = 0;
   const signatures = [];
   for (const row of rows) {
     if (typeof row.id !== 'string' || !row.id || row.present !== true || !Array.isArray(row.links)
@@ -104,6 +200,7 @@ export function inspectMusicCardSnapshot(snapshot = {}) {
       || !Number.isSafeInteger(row.iframeCount) || row.iframeCount < 0 || row.iframeCount > 2) {
       return { ok: false, blocker: 'MUSIC_CARD_DOM_INCOMPLETE' };
     }
+    iframeCount += row.iframeCount;
     const expectedSpotify = row.eligible === true ? spotifyId(row.spotify) : '';
     if (row.links.some((link) => !validSearch(link))) return { ok: false, blocker: 'MUSIC_SEARCH_ACTION_INVALID' };
     const expectedYoutube = youtubeId(row.youtube);
@@ -140,38 +237,57 @@ export function inspectMusicCardSnapshot(snapshot = {}) {
   }
   if (spotifyCount < 1) return { ok: false, blocker: 'MUSIC_VERIFIED_SPOTIFY_SAMPLE_MISSING' };
   signatures.sort((a, b) => a[0].localeCompare(b[0]));
-  return { ok: true, blocker: '', count: rows.length, spotifyCount,
+  return { ok: true, blocker: '', count: rows.length, spotifyCount, iframeCount,
     fingerprint: createHash('sha256').update(JSON.stringify(signatures)).digest('hex') };
 }
 
 export function evaluateMusicCardEvidence(evidence = {}, { expectedHead = '', proofTarget = 'PULL_REQUEST_HEAD' } = {}) {
-  if (!evidence || typeof evidence !== 'object') evidence = {};
+  const record = observationRecord(evidence);
+  const before = observationRecord(ownData(record, 'before'));
+  const after = observationRecord(ownData(record, 'after'));
+  const sourceBefore = observationRecord(ownData(record, 'sourceBefore'));
+  const sourceAfter = observationRecord(ownData(record, 'sourceAfter'));
   const blocking = [];
   const require = (condition, blocker) => { if (!condition) blocking.push(blocker); };
-  require(evidence.schemaVersion === MUSIC_CARD_PROOF_SCHEMA, 'MUSIC_CARD_EVIDENCE_SCHEMA_INVALID');
-  require(evidence.collector === 'playwright-existing-music-cards-v1' && evidence.fixtureInjected === false,
+  require(ownData(record, 'schemaVersion') === MUSIC_CARD_PROOF_SCHEMA, 'MUSIC_CARD_EVIDENCE_SCHEMA_INVALID');
+  require(ownData(record, 'collector') === 'playwright-existing-music-cards-v1' && ownData(record, 'fixtureInjected') === false,
     'MUSIC_REAL_CARD_OBSERVATION_REQUIRED');
-  require(evidence.realCardContextAdmitted === true, 'MUSIC_REAL_CARD_CONTEXT_NOT_ADMITTED');
-  require(SHA.test(expectedHead) && evidence.sourceHead === expectedHead && evidence.proofTarget === proofTarget,
+  require(ownData(record, 'realCardContextAdmitted') === true, 'MUSIC_REAL_CARD_CONTEXT_NOT_ADMITTED');
+  require(typeof expectedHead === 'string' && SHA.test(expectedHead)
+    && ownData(record, 'sourceHead') === expectedHead && ownData(record, 'proofTarget') === proofTarget,
     'MUSIC_CARD_HEAD_OR_TARGET_MISMATCH');
   require(['PULL_REQUEST_HEAD', 'MERGED_MAIN'].includes(proofTarget), 'MUSIC_CARD_TARGET_INVALID');
-  for (const binding of [evidence.sourceBefore, evidence.sourceAfter]) {
-    require(binding?.exact === true && binding.sourceHead === expectedHead && HASH.test(binding.fingerprint || '')
-      && binding.responseBinding === SOURCE_BINDING && binding.fileCount >= 2,
+  for (const binding of [sourceBefore, sourceAfter]) {
+    const fingerprint = ownData(binding, 'fingerprint');
+    const fileCount = ownData(binding, 'fileCount');
+    require(ownData(binding, 'exact') === true && ownData(binding, 'sourceHead') === expectedHead
+      && typeof fingerprint === 'string' && HASH.test(fingerprint)
+      && ownData(binding, 'responseBinding') === SOURCE_BINDING && Number.isSafeInteger(fileCount) && fileCount >= 2,
     'MUSIC_CARD_SERVED_SOURCE_UNPROVEN');
   }
-  require(evidence.sourceBefore?.fingerprint === evidence.sourceAfter?.fingerprint, 'MUSIC_CARD_SOURCE_CHANGED_ON_RELOAD');
-  require(evidence.before?.ok === true && evidence.after?.ok === true
-    && Number.isSafeInteger(evidence.before?.count) && evidence.before.count >= 1 && evidence.before.count <= MAX_CARDS
-    && Number.isSafeInteger(evidence.before?.spotifyCount) && evidence.before.spotifyCount >= 1
-    && evidence.before.spotifyCount <= evidence.before.count
-    && evidence.after.count === evidence.before.count && evidence.after.spotifyCount === evidence.before.spotifyCount,
+  require(ownData(sourceBefore, 'fingerprint') === ownData(sourceAfter, 'fingerprint'), 'MUSIC_CARD_SOURCE_CHANGED_ON_RELOAD');
+  const count = ownData(before, 'count');
+  const spotifyCount = ownData(before, 'spotifyCount');
+  const iframeCount = ownData(before, 'iframeCount');
+  require(ownData(before, 'ok') === true && ownData(after, 'ok') === true
+    && Number.isSafeInteger(count) && count >= 1 && count <= MAX_CARDS
+    && Number.isSafeInteger(spotifyCount) && spotifyCount >= 1 && spotifyCount <= count
+    && Number.isSafeInteger(iframeCount) && iframeCount >= 0 && iframeCount <= count * 2
+    && ownData(after, 'count') === count && ownData(after, 'spotifyCount') === spotifyCount
+    && ownData(after, 'iframeCount') === iframeCount,
   'MUSIC_CARD_ACCEPTANCE_FAILED');
-  require(HASH.test(evidence.before?.fingerprint || '') && evidence.before.fingerprint === evidence.after?.fingerprint,
+  const fingerprint = ownData(before, 'fingerprint');
+  require(typeof fingerprint === 'string' && HASH.test(fingerprint) && fingerprint === ownData(after, 'fingerprint'),
     'MUSIC_CARD_RELOAD_PERSISTENCE_FAILED');
-  require(evidence.iframeIdentityPreserved === true, 'MUSIC_CARD_IFRAME_IDENTITY_CHANGED');
-  require(evidence.consoleErrorCount === 0 && evidence.pageErrorCount === 0, 'MUSIC_CARD_BROWSER_ERRORS');
-  if (evidence.blocker) blocking.push(evidence.blocker);
+  const identity = inspectIframeIdentityObservation(ownData(record, 'iframeIdentityObservation'));
+  require(identity.valid && identity.preserved, identity.blocker || 'MUSIC_CARD_IFRAME_IDENTITY_CHANGED');
+  require(identity.valid && identity.originalCount === iframeCount && identity.currentCount === iframeCount,
+    'MUSIC_CARD_IFRAME_SAMPLE_MISMATCH');
+  require(ownData(record, 'iframeIdentityPreserved') === identity.preserved, 'MUSIC_CARD_IFRAME_EVIDENCE_CONFLICT');
+  require(ownData(record, 'consoleErrorCount') === 0 && ownData(record, 'pageErrorCount') === 0, 'MUSIC_CARD_BROWSER_ERRORS');
+  const blocker = ownData(record, 'blocker');
+  if (typeof blocker === 'string' && /^MUSIC_[A-Z_]{1,100}$/.test(blocker)) blocking.push(blocker);
+  else require(blocker === undefined || blocker === '', 'MUSIC_CARD_BLOCKER_INVALID');
   return { accepted: blocking.length === 0, blocking: [...new Set(blocking)] };
 }
 
@@ -201,7 +317,10 @@ export async function collectMusicCardEvidence(page, runtimeUrl, {
     if (navigation?.status() !== 200 || page.url() !== scenarioUrl) throw new Error('MUSIC_CARD_ROUTE_MISMATCH');
     await page.locator('#listening-deck').waitFor({ state: 'attached', timeout: 10000 });
     await page.waitForFunction(() => document.querySelector('#listening-deck .player-deck-card, #listening-deck .music-empty-state'), null, { timeout: 10000 });
-    refs = await page.evaluateHandle(() => [...document.querySelectorAll('#listening-deck iframe')]);
+    refs = await page.evaluateHandle(() => {
+      const frames = document.querySelectorAll('#listening-deck iframe');
+      return frames.length <= 40 ? [...frames] : null;
+    });
     // Let the existing bounded artwork enrichment settle; do not replace DOM.
     let snapshot;
     for (let attempt = 0; attempt < 10; attempt += 1) {
@@ -211,10 +330,8 @@ export async function collectMusicCardEvidence(page, runtimeUrl, {
     }
     evidence.before = inspectMusicCardSnapshot(snapshot);
     await page.waitForTimeout(1000);
-    evidence.iframeIdentityPreserved = await page.evaluate((original) => {
-      const current = [...document.querySelectorAll('#listening-deck iframe')];
-      return original.length === current.length && original.every((node, index) => node === current[index] && node.isConnected);
-    }, refs);
+    evidence.iframeIdentityObservation = await page.evaluate(observeMusicCardIframeIdentity, refs);
+    evidence.iframeIdentityPreserved = inspectIframeIdentityObservation(evidence.iframeIdentityObservation).preserved;
     evidence.sourceBefore = await bindSourceResponses(capturedResponses.slice(captureStart), { scenarioUrl, repoRoot, expectedHead });
     if (!evidence.before.ok) throw new Error(evidence.before.blocker);
     captureStart = capturedResponses.length;

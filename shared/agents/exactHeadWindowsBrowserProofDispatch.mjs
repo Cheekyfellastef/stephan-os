@@ -32,6 +32,7 @@ const SCENARIO_PROMPTS = Object.freeze({
     'Read existing Listening Deck cards only; never seed fixtures or replace provider responses.',
     'Check loaded identity-bound Spotify artwork, exact stored song destinations, honest unresolved cards,',
     'suppression of redundant searches, same iframe DOM nodes during enrichment, reload persistence and browser errors.',
+    'Require a positive observed iframe sample; missing or zero samples remain UNKNOWN and cannot prove preserved identity.',
     'If the browser context has no real stored cards, stop with MUSIC_REAL_CARDS_UNAVAILABLE_OR_OUT_OF_BOUNDS.',
     'An isolated empty browser context must not be promoted to proof of the operator profile.',
     'Do not access arbitrary browser profiles, credentials, URLs, or change ratings or start playback.',
