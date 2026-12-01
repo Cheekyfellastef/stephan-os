@@ -1,3 +1,4 @@
+import { projectStephanosBackendTransport } from '../../../shared/runtime/backendClient.mjs';
 import { buildOperatorGuidanceProjection } from './operatorGuidanceRendering.js';
 import { deriveUiRealityStatus } from './uiRealityStatus.js';
 import { buildMissionRepairLoopModel } from './missionRepairLoopModel.js';
@@ -1891,6 +1892,7 @@ export function buildSupportSnapshot({
   uiRealityStartupStatus = null,
 }) {
   const canonicalTruth = runtimeStatus?.canonicalRouteRuntimeTruth || {};
+  const backendTransport = projectStephanosBackendTransport(runtimeContext?.backendTransport);
   const sharedWorkspaceLearning = runtimeStatus?.sharedWorkspaceLearning || {};
   const sourceDistAlignment = orchestrationTruth?.canonicalSourceDistAlignment || {};
   const canonicalHostedRouteTruth = runtimeContext?.canonicalHostedRouteTruth || canonicalTruth?.hostedRouteTruth || null;
@@ -4684,6 +4686,17 @@ export function buildSupportSnapshot({
     `Backend Target Resolution Source: ${backendTargetResolutionSource}`,
     `Backend Target Resolved URL: ${visibleBackendTargetResolvedUrl}`,
     `Backend Target Fallback Used: ${backendTargetFallbackUsed ? 'yes' : 'no'}`,
+    `Backend Transport Requested URL: ${asText(backendTransport.requestedBaseUrl)}`,
+    `Backend Transport Resolved URL: ${asText(backendTransport.resolvedBaseUrl)}`,
+    `Backend Transport Resolution Source: ${asText(backendTransport.resolutionSource)}`,
+    `Backend Transport Policy Replacement: ${backendTransport.policyReplacementUsed === true ? 'yes' : 'no'}`,
+    `Backend Transport Resolution Fallback: ${backendTransport.resolutionFallbackUsed === true ? 'yes' : 'no'}`,
+    `Backend Transport Request Attempted: ${backendTransport.requestAttempted === true ? 'yes' : 'no'}`,
+    `Backend Transport Attempted URL: ${asText(backendTransport.attemptedUrl)}`,
+    `Backend Transport Response Observed: ${backendTransport.responseObserved === true ? 'yes' : 'no'}`,
+    `Backend Transport HTTP Status: ${asText(backendTransport.status)}`,
+    `Backend Transport Exchange Succeeded: ${backendTransport.requestSucceeded === true ? 'yes' : 'no'}`,
+    `Backend Transport Successful URL: ${asText(backendTransport.successfulBaseUrl)}`,
     `Backend Target Invalid Reason: ${backendTargetInvalidReason}`,
     `Route Winner Kind: ${asText(runtimeContext?.routeCandidateWinner?.routeKind || routeTruthView?.routeKind)}`,
     `Route Winner Transport Kind: ${asText(runtimeContext?.routeCandidateWinner?.transportKind || routeTruthView?.winningTransportKind, 'none')}`,
