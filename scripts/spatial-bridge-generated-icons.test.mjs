@@ -33,8 +33,8 @@ test('local build preserves strict source proof and serves deterministic PWA ico
   // Exercise the actual build orchestration with Vite's empty-output behavior.
   // No dependency install or live checkout build is needed by this regression.
   const viteFixture = join(fixtureRoot, 'fixture-bin', 'vite.mjs');
-  writeFileSync(viteFixture, `import {mkdirSync,rmSync,writeFileSync} from 'node:fs';
-    import {resolve} from 'node:path';
+  writeFileSync(viteFixture, `const {mkdirSync,rmSync,writeFileSync} = await import('node:fs');
+    const {resolve} = await import('node:path');
     const output=resolve(process.cwd(),'../apps/stephanos/dist');
     rmSync(output,{recursive:true,force:true});mkdirSync(output,{recursive:true});
     writeFileSync(resolve(output,'index.html'),'<!doctype html><html>Fixture</html>');`);
