@@ -86,10 +86,6 @@ function Get-TrackedWorktreeAssessment {
             $runtimeDistDirty = $true
             continue
         }
-        # .gitignore modifications are harmless to runtime correctness (policy change)
-        if ($path -eq '.gitignore') { continue }
-        # This script's own modifications are harmless (recursive self-update)
-        if ($path -match 'scripts[/\\]windows[/\\]start-stephanos-backend\.ps1$') { continue }
         $sourceDirt += $line
     }
     return [PSCustomObject]@{

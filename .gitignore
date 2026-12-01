@@ -23,7 +23,7 @@ memory/
 shared/mission-runner/
 
 # Runtime state files (should live in workspace, not source)
-status/
+/status/
 shared/data/
 
 # Backend server runtime data (generated at runtime)
@@ -36,15 +36,10 @@ stephanos-server/data/simulations/
 stephanos-server/data/*.json
 
 # Temporary files and backups
-.tmp/
+/.tmp/
 *.bak
 __pycache__/
 **/__pycache__/
 
 # Environment secrets (never commit)
 .env
-
-# Temporary recovery documentation (operator artifacts, not source)
-docs/operations/*-inventory-*.md
-docs/operations/*-complete-*.md
-scripts/temp-*.mjs
