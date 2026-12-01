@@ -5,11 +5,23 @@ param([switch]$TestOnly, [string]$ExpectedHead = '')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+$canonicalGit = 'C:\Program Files\Git\cmd\git.exe'
+$canonicalNode = 'C:\Program Files\nodejs\node.exe'
+$canonicalPowerShell = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+foreach ($executable in @($canonicalGit, $canonicalNode, $canonicalPowerShell)) {
+    if (!(Test-Path -LiteralPath $executable -PathType Leaf) -or
+        ![string]::Equals((Get-Item -LiteralPath $executable).FullName, $executable, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Canonical recovery verification executable unavailable.'
+    }
+}
+if (![string]::Equals((Get-Process -Id $PID).Path, $canonicalPowerShell, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Recovery verification requires canonical Windows PowerShell.'
+}
 function Get-VerifiedHead {
-    $head = git -C $root rev-parse --verify HEAD
+    $head = & $canonicalGit -C $root rev-parse --verify HEAD
     if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[0-9a-f]{40}$') { throw 'Source revision unavailable.' }
     if ($ExpectedHead -and ($ExpectedHead -notmatch '^[0-9a-f]{40}$' -or $head -ne $ExpectedHead)) { throw 'Source revision mismatch.' }
-    $changes = git -C $root status --porcelain=v1 --untracked-files=all --ignore-submodules=none
+    $changes = & $canonicalGit -C $root status --porcelain=v1 --untracked-files=all --ignore-submodules=none
     if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Source checkout must be clean.' }
     return $head
 }
@@ -26,10 +38,10 @@ $required = @($backend, $backendTest, $gateway, $gatewayTest,
 Push-Location -LiteralPath $root
 try {
     foreach ($path in $required) {
-        git ls-files --error-unmatch -- $path | Out-Null
+        & $canonicalGit ls-files --error-unmatch -- $path | Out-Null
         if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing tracked source file: $path" }
     }
-    node --check $backend
+    & $canonicalNode --check $backend
     if ($LASTEXITCODE -ne 0) { throw 'Backend module syntax check failed.' }
     $source = Get-Content -LiteralPath $backend -Raw
     foreach ($name in 'detectStaleBackend','preserveRuntimeState','replaceBackend','verifyBackendHealth','rollbackFromBackup') {
@@ -46,20 +58,19 @@ try {
         return
     }
     # The backend suite creates a fixed-name fixture under its working directory.
-    $scratch = New-TemporaryFile
-    Remove-Item -LiteralPath $scratch.FullName
-    $fixture = New-Item -Path $scratch.FullName -ItemType Directory
+    $scratchPath = [IO.Path]::GetTempFileName()
+    Remove-Item -LiteralPath $scratchPath
+    $fixture = New-Item -Path $scratchPath -ItemType Directory
     $backendTestPath = (Resolve-Path $backendTest).Path
     Push-Location -LiteralPath $fixture.FullName
     try {
-        node --test $backendTestPath | Out-Host
+        & $canonicalNode --test $backendTestPath | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Backend recovery suite failed.' }
     } finally {
         Pop-Location
         if (!(Get-ChildItem -Force -LiteralPath $fixture.FullName)) { [IO.Directory]::Delete($fixture.FullName) }
     }
-    $shell = (Get-Process -Id $PID).Path
-    & $shell -NoProfile -NonInteractive -File $gatewayTest | Out-Host
+    & $canonicalPowerShell -NoProfile -NonInteractive -File $gatewayTest | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Gateway installer suite failed.' }
     if ((Get-VerifiedHead) -ne $head) { throw 'Source revision changed.' }
     $receipt = [ordered]@{
@@ -68,6 +79,11 @@ try {
         observedAtUtc = [DateTime]::UtcNow.ToString('o')
         checkedFiles = $required
         passedSuites = @($backendTest, $gatewayTest)
+        verificationExecutables = [ordered]@{
+            git = $canonicalGit
+            node = $canonicalNode
+            windowsPowerShell = $canonicalPowerShell
+        }
         productionIntegrationExercised = $false
     } | ConvertTo-Json
     $store = Join-Path $env:LOCALAPPDATA 'Stephanos\BattleBridgeRecoveryLifeboat'
