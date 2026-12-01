@@ -186,3 +186,27 @@ Chat update reports SOURCE_AND_SERVED_SERVICES scope and desktop ignition UNPROV
 The richer existing reader is read-only and returns inert canonical records. Its old pending-debt interface is preserved. A caller summary or include-records flag grants no authority: owner, exact source cohort, requested-span coverage, actual fixed-Git ancestry and mandatory residual obligations are re-derived. Tests use the actual canonical writer, on-disk records, reader and preflight for plugin-only, Commander-custody-only and paid-runtime auxiliary holds, while missing/foreign/wrong-head/failed reads and mandatory debt remain held. Optional degraded startup leaves its canonical pending span intact.
 
 The fresh Windows launcher chain has one exact activation-owner inventory: its CMD entry, PowerShell launcher and approval helper. Natural reload and essential-member removal/rename refusal derive from that same inventory. A whole-delta classifier regression covers this source increment; unknown neighboring scripts remain blocked. This closes repeated classification drift without a wildcard or an ignition waiver.
+
+## Preserved feature restoration rollout
+
+The protected restoration at `009e083ec1a468fca18d537d9f014e80276f5d0e`
+introduced 51 changed paths against `3cc3219e8be6a4320236e3c105d4a1f85366b567`.
+Its source tests and review did not establish complete activation ownership:
+the real update subsequently found six unclassified restored paths. The
+regression now retains that entire authenticated delta and checks its existing
+UI, backend, worker, mailbox and natural-reload owners together.
+
+The root launcher HTML imports `enhancedTiles.css`; its command-deck module
+statically imports `enhancedTiles.mjs`. These three exact browser sources use
+the existing UI4173 refresh and exact-head proof. The Pillow preview generator
+and standalone canvas preview are manual offline inputs with no production
+importer. The root Spatial batch entry only explicitly invokes the already
+classified guarded `start-spatial-window-host.ps1`; neither source adoption
+starts, installs or qualifies the resident host. These three exact offline
+entries require no runtime action. Uninspected neighboring files remain held.
+
+Whole-rollout classification cannot discharge an earlier source span or its
+retained OpenClaw, resident Spatial, plugin, relay or Governor obligations.
+Those existing owners still need their own genuine admission and exact-head
+proof. Complete restoration coverage is a source regression, not evidence of
+loaded browser state, native activation or a successful live update.
