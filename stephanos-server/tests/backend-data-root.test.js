@@ -155,4 +155,3 @@ if (!capsule) {
     assert.equal(fs.existsSync(path.join(capsule.root, 'unrelated', 'data')), false);
   });
 }
-

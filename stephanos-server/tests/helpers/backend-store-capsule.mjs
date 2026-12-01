@@ -255,4 +255,3 @@ export function runBackendStoreTestCapsule(metaUrl, t, { cwds = ['repo'] } = {})
     }
   }
 }
-

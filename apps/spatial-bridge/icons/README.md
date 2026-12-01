@@ -21,11 +21,14 @@ apps/spatial-bridge/icons/icon-192.png
 apps/spatial-bridge/icons/icon-512.png
 ```
 
-The ordinary local `npm run stephanos:build` also runs this generator before the
-Vite build, so the launcher can serve both icons from a clean source checkout.
-Hosted Pages packaging generates the same assets in its output directory. The
-two exact generated paths are ignored locally; adjacent files and icon source
-remain subject to source validation.
+The ordinary local `npm run stephanos:build` runs this generator after the
+Vite build into `apps/stephanos/dist/spatial-bridge/icons`. The local static
+server maps the two existing `/apps/spatial-bridge/icons/icon-192.png` and
+`/apps/spatial-bridge/icons/icon-512.png` URLs to that generated output. This keeps
+the PWA manifest and service worker paths stable without writing binary assets
+into the source tree. Hosted Pages packaging generates the same assets directly
+in its output directory. The legacy source output paths remain ignored, but
+strict canonical source proof continues to reject them if present.
 
 Use a temporary output directory for source verification without dirtying the worktree:
 
