@@ -7,6 +7,8 @@ import { selfRepairAgent } from "./system/agents/self_repair_agent/self_repair_a
 import { validateApps } from "./system/apps/app_validator.js";
 import { renderProjectRegistry as renderLauncherProjectRegistry, launchProject as launchLauncherProject } from "./modules/command-deck/command-deck.js";
 import { prepareLauncherTileLayout } from "./shared/runtime/launcherTileLayout.mjs";
+import { startLearningStatusUpdates } from "./shared/runtime/learningStatusIndicator.mjs";
+import { startMemoryUpdates } from "./shared/runtime/memoryInsightsDisplay.mjs";
 import { createEventBus } from "./system/core/event_bus.js";
 import { createSelfHealingService } from "./system/self_healing/self_healing_service.js";
 import { resolveLauncherRuntimeMode } from "./shared/runtime/launcherRuntimeMode.mjs";
@@ -1165,6 +1167,15 @@ function renderTileFirstLauncher(projects, context) {
 
   const container = document.getElementById("project-registry");
   hardenProjectRegistryHitTargets(container);
+  
+  // Inject learning status and memory insights (up-the-stack visibility)
+  if (typeof startLearningStatusUpdates === 'function') {
+    startLearningStatusUpdates();
+  }
+  if (typeof startMemoryUpdates === 'function') {
+    startMemoryUpdates();
+  }
+  
   const tileCount = container?.querySelectorAll(".app-tile").length || 0;
   const expectedMinimum = Array.isArray(projects) && projects.length > 0 ? 1 : 0;
 
