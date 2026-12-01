@@ -1,5 +1,45 @@
 // One spatial layout owns visible furniture and the matching walking obstacles.
 export const HOLODECK_ROOM = Object.freeze({ halfWidth: 5, frontZ: -6, backZ: 3, height: 3.2 });
+
+// O'Neill Cylinder viewport specifications (replacing 0.3m viewports with panoramic windows)
+// Based on DALL-E concept art: three massive windows revealing twin rotating cylinders
+export const ONEILL_CYLINDER_VIEWPORTS = Object.freeze({
+  // Left viewport: curved cylinder interior landscape
+  left: Object.freeze({
+    id: 'oneill-left',
+    position: [-4.92, 1.6, -2],  // Left wall, centered vertically
+    size: [0.08, 2.8, 6.0],     // 6m wide × 2.8m tall × 8cm thick
+    rotation: [0, Math.PI / 2, 0], // Face inward (toward +X)
+    viewportType: 'curved-interior',
+    sceneDescription: 'Curved agricultural landscape showing farmland zones, settlements, forests at ~7km cylinder radius'
+  }),
+  
+  // Center viewport: twin counter-rotating cylinders across the axis
+  center: Object.freeze({
+    id: 'oneill-center',
+    position: [0, 1.6, -5.92],  // Front wall, centered horizontally
+    size: [0.08, 2.8, 6.0],     // 6m wide × 2.8m tall × 8cm thick
+    rotation: [0, 0, 0],         // Face backward (toward +Z)
+    viewportType: 'twin-cylinders',
+    sceneDescription: 'Twin O\'Neill cylinders rotating in opposite directions across central axis, separated ~14km'
+  }),
+  
+  // Right viewport: curved cylinder interior landscape
+  right: Object.freeze({
+    id: 'oneill-right',
+    position: [4.92, 1.6, -2],  // Right wall, centered vertically
+    size: [0.08, 2.8, 6.0],     // 6m wide × 2.8m tall × 8cm thick
+    rotation: [0, -Math.PI / 2, 0], // Face inward (toward -X)
+    viewportType: 'curved-interior',
+    sceneDescription: 'Curved agricultural landscape showing farmland zones, settlements, forests at ~7km cylinder radius'
+  }),
+  
+  // O\'Neill cylinder physics constants
+  cylinderRadius: 7000,        // 7km radius
+  rotationRPM: 2.8,            // ~2.8 RPM for Earth gravity
+  twinCylinderSeparation: 14000, // 14km between centers
+  angularVelocity: (2.8 / 60) * (2 * Math.PI), // radians per second
+});
 export const HOLODECK_TABLE = Object.freeze({
   center: Object.freeze([0, 0.82, -2.2]),
   halfWidth: 1.25, halfDepth: 0.72, bottom: 0.76, top: 0.88, bevel: 0.22,

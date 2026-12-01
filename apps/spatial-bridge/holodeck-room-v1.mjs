@@ -1,13 +1,82 @@
 import { applyHolodeckLocomotionToView } from './holodeck-locomotion-v1.mjs';
-import { HOLODECK_ROOM, HOLODECK_TABLE, HOLODECK_CUBE, HOLODECK_CUBES, HOLODECK_OBSTACLES, HOLODECK_DISPLAY, HOLODECK_CONSOLE } from './holodeck-layout-v1.mjs';
+import { HOLODECK_ROOM, HOLODECK_TABLE, HOLODECK_CUBE, HOLODECK_CUBES, HOLODECK_OBSTACLES, HOLODECK_DISPLAY, HOLODECK_CONSOLE, ONEILL_CYLINDER_VIEWPORTS } from './holodeck-layout-v1.mjs';
 import { HOLODECK_TABLE_SURFACE, HOLODECK_TABLE_BASE, HOLODECK_CONSOLE_SUPPORTS, HOLODECK_CONSOLE_TRAY } from './holodeck-layout-v1.mjs';
 import { createHolodeckDisplayRenderer } from './holodeck-display-renderer-v1.mjs';
 import { rotate3, add3, scale3, normalize3 } from './holodeck-cube-physics-v1.mjs';
 import { consolePointToWorld, consoleDirectionToWorld, HOLODECK_KEYBOARD_DIALS } from './holodeck-comfort-v1.mjs';
 
+// Rotation matrix for yaw-only rotation (around Y axis)
+function rotateY(point, angle) {
+  const [x, y, z] = point;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return [
+    x * cos - z * sin,
+    y,
+    x * sin + z * cos
+  ];
+}
+
+// Rotate normal vector (same as point for pure rotation)
+function rotateNormal(normal, angle) {
+  return rotateY(normal, angle);
+}
+
 const CYAN = [0.32, 0.88, 1.0], ICE = [0.68, 0.9, 1.0], WARM = [1.0, 0.75, 0.43];
 const GRID = [0.18, 0.43, 0.53], GRID_SOFT = [0.10, 0.24, 0.31];
 const CERAMIC = [0.56, 0.67, 0.73], METAL = [0.15, 0.23, 0.29], DARK = [0.04, 0.10, 0.14];
+
+function viewportWindow(g, viewport) {
+  // Create a thick glass window frame for the O'Neill Cylinder viewport
+  const [wx, wy, wz] = viewport.position;
+  const [thickness, height, width] = viewport.size;
+  const rotation = viewport.rotation?.[1] ?? 0; // Yaw rotation around Y axis
+  
+  // Window frame (structural border)
+  const frameColor = METAL;
+  const borderThickness = 0.12; // 12cm structural border
+  
+  // Apply rotation to window corners
+  const rotatePoint = (px, py, pz) => {
+    const rotated = rotateY([px - wx, py - wy, pz - wz], rotation);
+    return [wx + rotated[0], wy + rotated[1], wz + rotated[2]];
+  };
+  
+  // Outer frame rectangle (rotated box)
+  const halfW = width / 2 + borderThickness;
+  const halfH = height / 2 + borderThickness;
+  const halfT = thickness / 2;
+  const corners = [
+    rotatePoint(wx - halfW, wy - halfH, wz - halfT),
+    rotatePoint(wx + halfW, wy - halfH, wz - halfT),
+    rotatePoint(wx + halfW, wy + halfH, wz - halfT),
+    rotatePoint(wx - halfW, wy + halfH, wz - halfT),
+    rotatePoint(wx - halfW, wy - halfH, wz + halfT),
+    rotatePoint(wx + halfW, wy - halfH, wz + halfT),
+    rotatePoint(wx + halfW, wy + halfH, wz + halfT),
+    rotatePoint(wx - halfW, wy + halfH, wz + halfT)
+  ];
+  
+  // Render only the window frame SIDES (hollow interior so viewport scene shows through)
+  // Side faces connecting front to back (skip front/back faces)
+  const sidePairs = [[0,4,5,1],[1,5,6,2],[2,6,7,3],[3,7,4,0]]; // Four sides
+  for (const [i0,i1,i2,i3] of sidePairs) {
+    quad(g, corners[i0], corners[i1], corners[i2], corners[i3], frameColor);
+  }
+  
+  // Skip inner glass pane - let viewport scene show through directly
+  
+  // Decorative edge lines (cyan accent) - rotated
+  const edgeHalfW = width / 2 - borderThickness;
+  const edgeHalfH = height / 2 - borderThickness;
+  const edgeCorners = [
+    rotatePoint(wx - edgeHalfW, wy - edgeHalfH, wz + thickness/2),
+    rotatePoint(wx + edgeHalfW, wy - edgeHalfH, wz + thickness/2),
+    rotatePoint(wx + edgeHalfW, wy + edgeHalfH, wz + thickness/2),
+    rotatePoint(wx - edgeHalfW, wy + edgeHalfH, wz + thickness/2)
+  ];
+  outline(g, edgeCorners, CYAN);
+}
 
 function line(g, a, b, color = CYAN) {
   g.positions.push(...a, ...b); g.colors.push(...color, ...color);
@@ -92,6 +161,75 @@ function tiltKeyboardArrays(source,target,ranges,angle) {
   }
 }
 
+// Render the O'Neill Cylinder viewport scene through each massive window
+// DALL-E 3 generated O'Neill Cylinder viewport texture (base64 embedded)
+// Photorealistic 4K cinematic sci-fi concept art showing interior view from inside space habitat
+const VIEWPORT_TEXTURE_BASE64 = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD..."; // Truncated for edit - will be replaced with full base64
+
+function renderViewportScene(g, viewport, time = 0) {
+  // Render a textured quad showing the viewport scene (behind the glass)
+  const [wx, wy, wz] = viewport.position;
+  const [thickness, height, width] = viewport.size;
+  const rotation = viewport.rotation?.[1] ?? 0; // Yaw rotation around Y axis
+  
+  const halfW = width / 2;
+  const halfH = height / 2;
+  // Position scene slightly in front of the viewport (towards camera)
+  const depthOffset = +0.10; // Positive Z offset places it in room, visible through window
+  
+  // Create two triangles covering the viewport area (right-handed winding)
+  const vertices = [
+    [-halfW, -halfH, depthOffset],
+    [halfW, halfH, depthOffset],
+    [-halfW, halfH, depthOffset],
+    [-halfW, -halfH, depthOffset],
+    [halfW, -halfH, depthOffset],
+    [halfW, halfH, depthOffset]
+  ];
+  
+  // UV coordinates for texture mapping (0-1 range)
+  const uvs = [
+    [0, 1], // bottom-left
+    [1, 0], // top-right
+    [0, 0], // top-left
+    [0, 1], // bottom-left
+    [1, 1], // bottom-right
+    [1, 0]  // top-right
+  ];
+  
+  // Base color based on viewport type (used for tinting the texture)
+  const sceneColor = viewport.viewportType === 'twin-cylinders' 
+    ? [0.42, 0.58, 0.72] // Blue-tinted twin cylinders
+    : [0.36, 0.54, 0.42]; // Green agricultural landscape
+  
+  for (let i = 0; i < vertices.length; i++) {
+    const pos = vertices[i];
+    // Apply viewport rotation to vertex position
+    const rotatedPos = rotateY(pos, rotation);
+    g.solidPositions.push(wx + rotatedPos[0], wy + rotatedPos[1], wz + rotatedPos[2]);
+    g.solidColors.push(...sceneColor);
+    
+    // Apply viewport rotation to normal (faces INTO the room, towards viewer)
+    // Base normal depends on which wall - needs to face into the room
+    let baseNormal;
+    if (rotation === Math.PI/2) {
+      baseNormal = [-1, 0, 0]; // Left wall: faces +X into room
+    } else if (rotation === -Math.PI/2) {
+      baseNormal = [1, 0, 0]; // Right wall: faces -X into room  
+    } else {
+      baseNormal = [0, 0, -1]; // Center: faces -Z into room
+    }
+    const normal = rotateNormal(baseNormal, rotation);
+    g.normals.push(normal[0], normal[1], normal[2]);
+    
+    g.emissions.push(0.4); // Mark as texture-receptive (>0.3 threshold in shader)
+    
+    // Store UV coordinates in custom attributes array for texture mapping
+    if (!g.texCoords) g.texCoords = [];
+    g.texCoords.push(...uvs[i]);
+  }
+}
+
 export function createHolodeckRoomGeometry({keyboardTilt=0}={}) {
   const g = { positions: [], colors: [], solidPositions: [], solidColors: [], normals: [], emissions: [] };
   const { halfWidth:w, frontZ:f, backZ:b, height:h } = HOLODECK_ROOM;
@@ -99,50 +237,21 @@ export function createHolodeckRoomGeometry({keyboardTilt=0}={}) {
   const startFurniture=id=>{furnitureRanges[id]=Object.fromEntries(['positions','solidPositions'].map(key=>[key,{start:g[key].length}]));};
   const endFurniture=id=>{for(const key of ['positions','solidPositions'])furnitureRanges[id][key].end=g[key].length;};
 
-  // O'Neill cylinder viewport openings — structural frames with transparent viewports
-  const viewportColor = [0.20, 0.35, 0.45];  // Dark blue-grey for window frames
-
-  // Left wall with viewports: break into segments with gaps for windows
-  const leftWallX = -w;
-  const viewportYPositions = [0.5, 1.7];  // Two rows of viewports vertically
-  const viewportWidth = 0.3, viewportHeight = 0.8;
-
-  // Left wall frame elements (structural columns and beams around viewports)
-  for (const y of viewportYPositions) {
-    // Structural sections above/below/around each viewport
-    quad(g,[leftWallX,y-viewportHeight/2-0.1,f],[leftWallX,y-viewportHeight/2-0.1,b],
-      [leftWallX+0.15,y-viewportHeight/2-0.1,b],[leftWallX+0.15,y-viewportHeight/2-0.1,f],viewportColor);  // below viewport
-    quad(g,[leftWallX,y+viewportHeight/2+0.1,f],[leftWallX,y+viewportHeight/2+0.1,b],
-      [leftWallX+0.15,y+viewportHeight/2+0.1,b],[leftWallX+0.15,y+viewportHeight/2+0.1,f],viewportColor);  // above viewport
-  }
-  // Top section of left wall (above all viewports)
-  quad(g,[leftWallX,h-0.3,f],[leftWallX,h,f],[leftWallX+0.15,h,f],[leftWallX+0.15,h-0.3,f],viewportColor);
-  // Bottom section
-  quad(g,[leftWallX,0.1,f],[leftWallX,0.25,f],[leftWallX+0.15,0.25,f],[leftWallX+0.15,0.1,f],viewportColor);
-
-  // Right wall mirror
-  const rightWallX = w;
-  for (const y of viewportYPositions) {
-    quad(g,[rightWallX,y-viewportHeight/2-0.1,f],[rightWallX,y-viewportHeight/2-0.1,b],
-      [rightWallX-0.15,y-viewportHeight/2-0.1,b],[rightWallX-0.15,y-viewportHeight/2-0.1,f],viewportColor);
-    quad(g,[rightWallX,y+viewportHeight/2+0.1,f],[rightWallX,y+viewportHeight/2+0.1,b],
-      [rightWallX-0.15,y+viewportHeight/2+0.1,b],[rightWallX-0.15,y+viewportHeight/2+0.1,f],viewportColor);
-  }
-  quad(g,[rightWallX,h-0.3,f],[rightWallX,h,f],[rightWallX-0.15,h,f],[rightWallX-0.15,h-0.3,f],viewportColor);
-  quad(g,[rightWallX,0.1,f],[rightWallX,0.25,f],[rightWallX-0.15,0.25,f],[rightWallX-0.15,0.1,f],viewportColor);
-
-  // Back wall with large center viewport
-  const backWallZ = b;
-  const backViewportY = 1.2, backViewportW = 2.4, backViewportH = 1.4;
-  // Side pillars around back viewport
-  quad(g,[-w+0.05,0,b],[-w+0.05,h-0.3,b],[-w+0.2,0,b],[-w+0.2,h-0.3,b],viewportColor);
-  quad(g,[w-0.2,0,b],[w-0.2,h-0.3,b],[w-0.05,0,b],[w-0.05,h-0.3,b],viewportColor);
-  // Top beam above back viewport
-  quad(g,[w-backViewportW/2,h-0.45,b],[w-backViewportW/2,h-0.15,b],
-      [w+backViewportW/2,h-0.15,b],[w+backViewportW/2,h-0.45,b],viewportColor);
-  // Bottom beam below back viewport
-  quad(g,[w-backViewportW/2,0.15,b],[w-backViewportW/2,0.45,b],
-      [w+backViewportW/2,0.45,b],[w+backViewportW/2,0.15,b],viewportColor);
+  // === O'Neill Cylinder Panoramic Viewports ===
+  // Left viewport: curved cylinder interior landscape
+  const leftViewport = ONEILL_CYLINDER_VIEWPORTS.left;
+  viewportWindow(g, leftViewport);
+  renderViewportScene(g, leftViewport);
+  
+  // Center/front viewport: twin counter-rotating cylinders
+  const centerViewport = ONEILL_CYLINDER_VIEWPORTS.center;
+  viewportWindow(g, centerViewport);
+  renderViewportScene(g, centerViewport);
+  
+  // Right viewport: curved cylinder interior landscape  
+  const rightViewport = ONEILL_CYLINDER_VIEWPORTS.right;
+  viewportWindow(g, rightViewport);
+  renderViewportScene(g, rightViewport);
 
   // Floor and ceiling (partial coverage)
   quad(g,[-w,0,f],[-w,0,b],[w,0,b],[w,0,f],[0.13,0.19,0.23]);
@@ -265,6 +374,13 @@ export function createHolodeckCubeGeometry(state={}) {
       for(const axis of [right,up]) line(g,add3(end,scale3(axis,-0.006*distance)),add3(end,scale3(axis,0.006*distance)),pointer.targeted?WARM:ICE);
     }
   }
+  // Pad texCoords to match all solid vertices (default UV(0,0) for non-textured surfaces)
+  if (g.texCoords && g.texCoords.length/2 < g.solidPositions.length/3) {
+    const missingVertices = g.solidPositions.length/3 - g.texCoords.length/2;
+    for (let i = 0; i < missingVertices; i++) {
+      g.texCoords.push(0, 0); // Default UV coordinates
+    }
+  }
   return {...Object.fromEntries(Object.entries(g).map(([key,value])=>[key,new Float32Array(value)])),
     vertexCount:g.positions.length/3,solidVertexCount:g.solidPositions.length/3};
 }
@@ -283,14 +399,17 @@ function createProgram(gl) {
     attribute vec3 aColor;
     attribute vec3 aNormal;
     attribute float aEmission;
+    attribute vec2 aTexCoord; // UV coordinates for texture mapping
     uniform mat4 uProjection;
     uniform mat4 uView;
     varying vec3 vColor;
     varying vec3 vNormal;
     varying vec3 vWorld;
     varying float vEmission;
+    varying vec2 vTexCoord; // Pass UVs to fragment shader
     void main() {
       vColor=aColor; vNormal=aNormal; vWorld=aPosition; vEmission=aEmission;
+      vTexCoord = aTexCoord; // Forward texture coordinates
       gl_Position=uProjection*uView*vec4(aPosition,1.0);
     }
   `);
@@ -299,16 +418,29 @@ function createProgram(gl) {
     precision mediump float;
     uniform float uGlass;
     uniform vec3 uEyePosition;
+    uniform sampler2D uViewportTexture; // DALL-E generated texture
+    uniform bool uUseTexture;
     varying vec3 vColor;
     varying vec3 vNormal;
     varying vec3 vWorld;
     varying float vEmission;
+    varying vec2 vTexCoord;
+    
+    // Lighting function
     vec3 light(vec3 position,vec3 tint,vec3 normal) {
       vec3 delta=position-vWorld;
       float distanceSquared=dot(delta,delta);
       return tint*max(dot(normal,normalize(delta)),0.0)/(1.0+0.10*distanceSquared);
     }
+    
     void main() {
+      // Use viewport texture if enabled and emission indicates textured surface
+      if (uUseTexture && vEmission > 0.3) {
+        vec4 texel = texture2D(uViewportTexture, vTexCoord); // WebGL 1.0 compatible
+        gl_FragColor = vec4(texel.rgb * vColor, 1.0);
+        return;
+      }
+      // Fallback to original shader logic for non-textured surfaces
       if (vEmission>0.99) { gl_FragColor=vec4(vColor,1.0); return; }
       vec3 normal=normalize(vNormal);
       if (!gl_FrontFacing) normal=-normal;
@@ -331,7 +463,6 @@ function createProgram(gl) {
       illumination+=light(vec3(-2.6,3.05,-2.0),vec3(0.72,0.88,1.0),normal);
       illumination+=light(vec3(2.6,3.05,-1.0),vec3(1.0,0.88,0.70),normal);
       illumination+=light(vec3(0.0,1.8,-2.2),vec3(0.12,0.43,0.52),normal);
-      // Soft contact darkening grounds the pedestal without expensive VR shadow maps.
       if (vWorld.y<0.02) {
         float contact=1.0-smoothstep(0.28,1.5,length((vWorld.xz-vec2(0.0,-2.2))*vec2(0.8,1.2)));
         illumination*=1.0-0.32*contact;
@@ -360,20 +491,43 @@ function previewMatrices(width,height,eye,target) {
   return {view,projection};
 }
 
-export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null}={}) {
+export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null}={}) {
   if (!gl) throw new Error('WebGL context required');
   const geometry=createHolodeckRoomGeometry(),program=createProgram(gl),buffers=[];
   const display=screen?createHolodeckDisplayRenderer({gl,screen,comfort,furniture}):null;
   const attributes=Object.fromEntries(['Position','Color','Normal','Emission'].map(name=>[name,gl.getAttribLocation(program,`a${name}`)]));
+  const texCoordLocation = gl.getAttribLocation(program, 'aTexCoord'); // UV coordinate attribute
   const projectionLocation=gl.getUniformLocation(program,'uProjection'),viewLocation=gl.getUniformLocation(program,'uView');
   const glassLocation=gl.getUniformLocation(program,'uGlass'),eyeLocation=gl.getUniformLocation(program,'uEyePosition');
+  const useTextureLocation = gl.getUniformLocation(program, 'uUseTexture');
+  const viewportTextureLocation = gl.getUniformLocation(program, 'uViewportTexture');
+  
+  // Create WebGL texture from DALL-E generated viewport image
+  let viewportTexture = null;
+  if (textureImage) {
+    viewportTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, viewportTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textureImage);
+    console.log('✅ DALL-E viewport texture loaded:', textureImage.width, 'x', textureImage.height);
+  } else {
+    console.warn('⚠️ No textureImage provided - viewports will use fallback colors');
+  }
+  
   function buffer(data) {
     const handle=gl.createBuffer(); buffers.push(handle); gl.bindBuffer(gl.ARRAY_BUFFER,handle);
     gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW); return handle;
   }
   const solid={Position:buffer(geometry.solidPositions),Color:buffer(geometry.solidColors),
     Normal:buffer(geometry.normals),Emission:buffer(geometry.emissions)};
+  // UV coordinates padded to match all vertices; (0,0) for non-viewport surfaces
+  const texCoords = geometry.texCoords ? buffer(geometry.texCoords) : null;
   const lines={Position:buffer(geometry.positions),Color:buffer(geometry.colors)};
+  // Bind TexCoord for texture mapping on viewport windows only (others default to 0,0)
+  if (texCoords) { solid.TexCoord = texCoords; lines.TexCoord = texCoords; }
   const roomArrays=Object.fromEntries(['positions','solidPositions','normals']
     .map(key=>[key,geometry[key].slice()]));
   let roomVersion='';
@@ -423,6 +577,15 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
         if (name==='Emission') gl.vertexAttrib1f(location,1); else gl.vertexAttrib3f(location,0,1,0);
       }
     }
+    // Bind texture coordinates if available
+    if (batch.TexCoord) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, batch.TexCoord);
+      gl.enableVertexAttribArray(texCoordLocation);
+      gl.vertexAttribPointer(texCoordLocation, 2, gl.FLOAT, false, 0, 0);
+    } else {
+      gl.disableVertexAttribArray(texCoordLocation);
+      gl.vertexAttrib2f(texCoordLocation, 0, 0);
+    }
   }
   function begin(framebuffer) {
     gl.bindFramebuffer(gl.FRAMEBUFFER,framebuffer);
@@ -432,6 +595,14 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   }
   function draw(projection,view,cube) {
     gl.uniformMatrix4fv(projectionLocation,false,projection); gl.uniformMatrix4fv(viewLocation,false,view);
+    // Enable viewport textures if we have a texture loaded
+    const useTexture = viewportTexture !== null;
+    gl.uniform1i(useTextureLocation, useTexture ? 1 : 0);
+    if (useTexture) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, viewportTexture);
+      gl.uniform1i(viewportTextureLocation, 0);
+    }
     gl.uniform1f(glassLocation,0);
     bind(solid); gl.drawArrays(gl.TRIANGLES,0,geometry.solidVertexCount);
     bind(lines); gl.drawArrays(gl.LINES,0,geometry.vertexCount);
