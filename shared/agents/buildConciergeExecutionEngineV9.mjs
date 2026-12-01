@@ -1,8 +1,14 @@
 import { validateConciergeCommand } from './battleBridgeBuildConciergeV2.mjs';
+import {
+  MAXIMUM_BUILD_LANES,
+  MINIMUM_BUILD_LANES,
+  deriveElasticBuildWidth,
+  selectResourceDisjointCandidates,
+} from './elasticBuildCapacityV1.mjs';
 
 export const BUILD_CONCIERGE_EXECUTION_ENGINE_V9_SCHEMA = 'stephanos.build-concierge.execution-engine.v9';
-export const BUILD_ENGINE_READINESS_V1_SCHEMA = 'stephanos.build-engine-readiness.v1';
 export const CONNECTOR_CAPABILITY_PROBE_V1_SCHEMA = 'stephanos.connector-capability-probe.v1';
+export const BUILD_ENGINE_READINESS_V1_SCHEMA = 'stephanos.build-engine-readiness.v1';
 
 const COMMANDS = Object.freeze({
   source_only_build_goal: ['npm run stephanos:build', 'npm run stephanos:verify'],
@@ -24,16 +30,134 @@ const LANES = Object.freeze({
   unknown: 'unknown-inspection-lane',
 });
 
+const PROGRAM_ISSUES = Object.freeze([1284, 1286, 1287, 1290, 1291, 1292, 1293]);
+const ISSUE_TITLES = Object.freeze({
+  1284: 'Codex-resilience builder lane capability',
+  1286: 'Operator automation layer',
+  1287: 'Verification Harness V1',
+  1290: 'Shared Agent Workspace V1',
+  1291: 'Remote Battle Bridge Bootstrap V1',
+  1292: 'Codex Dispatch Queue V1',
+  1293: 'Automated Codex Dispatcher V1',
+});
+const PRIORITY_ORDER = Object.freeze([1290, 1287, 1291, 1292, 1293, 1284, 1286]);
+
 function text(value, fallback = '') { const normalized = String(value ?? '').trim(); return normalized || fallback; }
 function list(value) { return Array.isArray(value) ? value : []; }
 function unique(values = []) { return [...new Set(values.filter(Boolean).map(String))]; }
 function goalFromReceipt(receipt = {}) { return receipt.goal && typeof receipt.goal === 'object' ? receipt.goal : receipt; }
 function candidateId(receipt = {}, index = 0) { const goal = goalFromReceipt(receipt); return text(goal.id || receipt.receiptId || `live-goal-${index + 1}`); }
-function state(value, fallback = 'unknown') { return text(value, fallback).toLowerCase().replace(/[^a-z0-9]+/g, '_'); }
-function iso(value) {
-  if (!value) return '';
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
+function boolCapability(value) { return value === true ? 'OK' : (value === false ? 'BLOCKED' : 'UNKNOWN'); }
+function issueKey(issue) { return `#${issue}`; }
+function normalizedResourceIds(value) {
+  return unique(list(value).map((entry) => text(entry).toLowerCase()));
+}
+function activeLane(value, index) {
+  if (typeof value === 'string') return { laneId:text(value, `active-lane-${index + 1}`), resourceIds:[] };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { laneId:'', resourceIds:[] };
+  return { laneId:text(value.laneId || value.id), resourceIds:normalizedResourceIds(value.resourceIds) };
+}
+
+export function buildConnectorCapabilityProbeV1(input = {}) {
+  const github = input.github || input.githubConnector || {};
+  const codex = input.codex || {};
+  const read = boolCapability(github.readAvailable ?? github.read ?? github.adapterAvailable);
+  const comment = boolCapability(github.commentAvailable ?? github.comment ?? github.issueCommentWriteAvailable);
+  const branch = boolCapability(github.branchCreateAvailable ?? github.branchCreate ?? github.createBranchAvailable);
+  const fileWrite = boolCapability(github.fileWriteAvailable ?? github.fileWrite ?? github.contentsWriteAvailable);
+  const prCreate = boolCapability(github.prCreateAvailable ?? github.prCreate ?? github.pullRequestCreateAvailable);
+  const codexDispatch = boolCapability(codex.dispatchIntegrationAvailable ?? codex.dispatchAvailable ?? codex.integrationAvailable);
+  const blockers = unique([
+    read !== 'OK' ? 'GitHub read capability is not proven.' : '',
+    comment !== 'OK' ? 'GitHub comment capability is not proven.' : '',
+    branch !== 'OK' ? 'GitHub branch creation capability is not proven.' : '',
+    fileWrite !== 'OK' ? 'GitHub file write capability is not proven.' : '',
+    prCreate !== 'OK' ? 'GitHub PR creation capability is not proven.' : '',
+    codexDispatch !== 'OK' ? 'Codex dispatch integration is not proven.' : '',
+  ]);
+  return Object.freeze({
+    schemaVersion: CONNECTOR_CAPABILITY_PROBE_V1_SCHEMA,
+    github: { read, comment, branch, fileWrite, prCreate },
+    codex: {
+      dispatchIntegration: codexDispatch,
+      capacityState: text(codex.capacityState || codex.meterState, codexDispatch === 'OK' ? 'unknown' : 'blocked-by-no-integration'),
+      lastAttemptUtc: text(codex.lastAttemptUtc || codex.lastDispatchAttemptUtc, 'none'),
+      nextRetryUtc: text(codex.nextRetryUtc || codex.nextDispatchRetryUtc, 'unknown'),
+    },
+    blockers,
+    finalVerdict: blockers.length ? 'CONNECTOR_CAPABILITY_PROBE_BLOCKED_OR_UNKNOWN' : 'CONNECTOR_CAPABILITY_PROBE_READY',
+  });
+}
+
+function classifyProgramIssue(issue, context = {}) {
+  const probe = context.connectorCapabilityProbe || buildConnectorCapabilityProbeV1(context);
+  const workspaceReady = context.sharedWorkspaceReady === true || context.workspace?.ready === true;
+  const verificationReady = context.verificationHarnessReady === true || context.verification?.ready === true;
+  const localWindowsProofReady = context.localWindowsProofReady === true || context.localWindowsProof?.ready === true;
+  const openclawReady = context.openclawReady === true || context.openclaw?.builderReady === true;
+  const codexDispatchReady = probe.codex.dispatchIntegration === 'OK' && !/blocked/i.test(probe.codex.capacityState);
+  const githubWritesReady = ['branch', 'fileWrite', 'prCreate'].every((key) => probe.github[key] === 'OK');
+
+  if (context.doneIssues && list(context.doneIssues).map(Number).includes(Number(issue))) return 'DONE';
+  if (issue === 1290) return githubWritesReady ? 'READY_TO_BUILD' : 'BLOCKED_BY_SAFETY_POLICY';
+  if (issue === 1287) return workspaceReady ? (githubWritesReady ? 'READY_TO_BUILD' : 'BLOCKED_BY_SAFETY_POLICY') : 'NEEDS_CODEX';
+  if (issue === 1291) return verificationReady ? 'NEEDS_LOCAL_WINDOWS_PROOF' : 'NEEDS_CODEX';
+  if (issue === 1292) return workspaceReady ? (githubWritesReady ? 'READY_TO_BUILD' : 'BLOCKED_BY_SAFETY_POLICY') : 'NEEDS_CODEX';
+  if (issue === 1293) return codexDispatchReady ? 'READY_TO_BUILD' : 'BLOCKED_BY_MISSING_INTEGRATION';
+  if (issue === 1284) return openclawReady ? 'READY_TO_BUILD' : 'NEEDS_OPENCLAW';
+  if (issue === 1286) return localWindowsProofReady ? 'READY_TO_BUILD' : 'NEEDS_OPENCLAW';
+  return 'BLOCKED_BY_UNCLEAR_SCOPE';
+}
+
+export function buildBuildEngineReadinessV1(input = {}) {
+  const probe = input.connectorCapabilityProbe || buildConnectorCapabilityProbeV1(input);
+  const issueClassifications = PRIORITY_ORDER.map((issue) => {
+    const classification = classifyProgramIssue(issue, { ...input, connectorCapabilityProbe: probe });
+    const reason = classification === 'READY_TO_BUILD'
+      ? 'Scope is bounded and connector/source path appears available for a guarded implementation slice.'
+      : classification === 'NEEDS_CODEX'
+        ? 'Source implementation is needed before this dependent lane can be proven.'
+        : classification === 'NEEDS_OPENCLAW'
+          ? 'OpenClaw local capability/proof is needed before this lane can advance.'
+          : classification === 'NEEDS_LOCAL_WINDOWS_PROOF'
+            ? 'Battle Bridge scheduled task, service, or worker recovery proof must be captured locally.'
+            : classification === 'BLOCKED_BY_MISSING_INTEGRATION'
+              ? 'Automated Codex dispatch integration is not proven; record blocked-by-no-integration until a real path exists.'
+              : classification === 'BLOCKED_BY_SAFETY_POLICY'
+                ? 'GitHub write capability is not fully proven for branch/file/PR operations.'
+                : classification === 'DONE'
+                  ? 'Done marker supplied by receipts/context.'
+                  : 'Scope is not yet precise enough for a safe build.';
+    return Object.freeze({ issue: issueKey(issue), title: ISSUE_TITLES[issue], classification, reason });
+  });
+  const nextBuild = issueClassifications.find((item) => item.classification === 'READY_TO_BUILD') || null;
+  const blockers = unique([
+    ...list(probe.blockers),
+    ...issueClassifications.filter((item) => !['READY_TO_BUILD', 'DONE'].includes(item.classification)).map((item) => `${item.issue}: ${item.classification}`),
+  ]);
+  return Object.freeze({
+    schemaVersion: BUILD_ENGINE_READINESS_V1_SCHEMA,
+    connectorCapabilityProbe: probe,
+    issueClassifications,
+    priorityOrder: PRIORITY_ORDER.map(issueKey),
+    buildingNow: nextBuild ? `${nextBuild.issue} ${nextBuild.title}` : 'none',
+    nextThreeActions: nextBuild ? [
+      `Build smallest safe source slice for ${nextBuild.issue}.`,
+      'Run deterministic local verification harness/build tests before success is reported.',
+      'Open draft PR and wait for exact-head operator approval before merge.',
+    ] : [
+      'Prove GitHub branch/file/PR write capability or record blocked-by-policy.',
+      'Prepare manual Codex/OpenClaw packet for the highest-priority blocked lane.',
+      'Capture local Windows proof when Battle Bridge-specific checks are required.',
+    ],
+    operatorNeeded: blockers.some((blocker) => /approval|policy|local windows/i.test(blocker)),
+    localWindowsProofNeeded: issueClassifications.some((item) => item.classification === 'NEEDS_LOCAL_WINDOWS_PROOF'),
+    codexNeeded: issueClassifications.some((item) => item.classification === 'NEEDS_CODEX'),
+    openclawNeeded: issueClassifications.some((item) => item.classification === 'NEEDS_OPENCLAW'),
+    blockers,
+    exactNextPromptOrCommand: nextBuild ? 'node --test shared/agents/buildConciergeExecutionEngineV9.test.mjs' : 'Capture CONNECTOR_CAPABILITY_PROBE_V1 and Shared Agent Workspace readiness proof before building.',
+    finalVerdict: nextBuild ? 'BUILD_ENGINE_READINESS_READY_TO_BUILD' : 'BUILD_ENGINE_READINESS_BLOCKED_OR_WAITING',
+  });
 }
 
 export function classifyBuildConciergeGoal(goalInput = {}) {
@@ -54,78 +178,6 @@ export function classifyBuildConciergeGoal(goalInput = {}) {
   return { classification, blockers, confidence: classification === 'unknown' ? 'low' : 'medium' };
 }
 
-export function buildConnectorCapabilityProbeV1(input = {}) {
-  const github = input.github || input.githubConnector || input.connectorCapabilities?.github || {};
-  const read = github.read === true || github.fetchFile === true || github.repositoryRead === true || input.githubReadAvailable === true;
-  const comment = github.comment === true || github.issueComment === true || input.githubCommentAvailable === true;
-  const branch = github.branch === true || github.createBranch === true || input.githubBranchCreateAvailable === true;
-  const write = github.write === true || github.contentsWrite === true || input.githubWriteAvailable === true;
-  const pullRequest = github.pullRequest === true || github.prCreate === true || input.githubPullRequestAvailable === true;
-  const capabilities = {
-    read: read ? 'ok' : 'unknown',
-    comment: comment ? 'ok' : 'unknown_or_blocked',
-    branch: branch ? 'ok' : 'unknown_or_blocked',
-    write: write ? 'ok' : 'unknown_or_blocked',
-    pullRequest: pullRequest ? 'ok' : 'unknown_or_blocked',
-  };
-  const blocked = Object.entries(capabilities).filter(([, value]) => value !== 'ok').map(([key, value]) => `${key}:${value}`);
-  return Object.freeze({
-    schemaVersion: CONNECTOR_CAPABILITY_PROBE_V1_SCHEMA,
-    status: blocked.length ? 'partial_or_unknown' : 'all_declared_ok',
-    capabilities,
-    blockerReasons: blocked,
-    lastProbeAtUtc: iso(input.lastProbeAtUtc || input.probedAtUtc),
-    proofBoundary: 'connector capabilities are declared or observed by safe probes only; no fake GitHub/Codex proof',
-  });
-}
-
-export function buildBuildEngineReadinessV1(input = {}) {
-  const connectorProbe = input.connectorProbe || buildConnectorCapabilityProbeV1(input.connectorCapabilities || input);
-  const codex = input.codex || input.codexCapacity || {};
-  const activeJob = text(input.activeJob || codex.activeJob || 'none');
-  const lastAttemptUtc = iso(input.lastAttemptUtc || codex.lastAttemptUtc || codex.lastDispatchAttemptUtc);
-  const nextRetryUtc = iso(input.nextRetryUtc || codex.nextRetryUtc);
-  const capacityState = state(codex.capacity || codex.status || input.codexCapacityState, 'unknown');
-  const dispatchAvailable = codex.dispatchAvailable === true || input.codexDispatchAvailable === true;
-  const meterBlocked = ['blocked_by_meter', 'meter_blocked', 'quota_exhausted', 'waiting_for_quota_reset'].includes(capacityState);
-  const connectorCanWrite = connectorProbe.capabilities?.branch === 'ok' && connectorProbe.capabilities?.write === 'ok';
-  const automaticResumeEligible = dispatchAvailable && connectorCanWrite && activeJob === 'none' && !meterBlocked;
-  const blockers = unique([
-    ...(dispatchAvailable ? [] : ['Codex dispatch path is not proven available.']),
-    ...(connectorCanWrite ? [] : ['GitHub branch/write connector capability is not fully proven.']),
-    ...(meterBlocked ? ['Codex capacity is blocked by meter/quota state.'] : []),
-    ...(activeJob !== 'none' ? [`Active build job already present: ${activeJob}`] : []),
-    ...list(input.blockers),
-  ]);
-  const status = automaticResumeEligible ? 'ready_to_resume' : (meterBlocked ? 'waiting_for_codex_capacity' : (blockers.length ? 'blocked_or_waiting' : 'ready_model_only'));
-  const fallbackOwner = text(input.fallbackOwner || codex.fallbackOwner || (dispatchAvailable ? 'build-concierge' : 'operator-or-openclaw'));
-  return Object.freeze({
-    schemaVersion: BUILD_ENGINE_READINESS_V1_SCHEMA,
-    status,
-    connectorProbe,
-    codex: {
-      dispatchAvailable,
-      capacityState,
-      activeJob,
-      lastAttemptUtc,
-      nextRetryUtc,
-      automaticResumeEligible,
-      fallbackOwner,
-    },
-    retry: {
-      lastAttemptUtc,
-      nextRetryUtc,
-      automaticResumeEligible,
-      fallbackOwner,
-    },
-    blockers,
-    nextOperatorAction: automaticResumeEligible ? 'Resume the next eligible build lane through the approved adapter; preserve exact-head proof.' : (blockers[0] || 'Keep readiness modeled until a dispatch receipt exists.'),
-    commandExecutionAllowed: false,
-    mergeAllowed: false,
-    codexDispatchAllowed: false,
-  });
-}
-
 export function buildCodexMissionPacket({ receipt = {}, candidate = {} } = {}) {
   const goal = goalFromReceipt(receipt);
   return [
@@ -143,18 +195,16 @@ export function buildConciergeExecutionEngineV9(input = {}) {
   const receipts = list(input.receipts || input.goalReceipts);
   const adapterAvailable = input.dispatchAdapterAvailable === true || input.githubCodexMissionDispatchAvailable === true;
   const sourceApproved = input.sourceApproved === true || input.explicitSourceApproval === true;
-  const requestedActive = list(input.activeExecutionLane || input.activeProofLane).filter(Boolean);
-  const readiness = buildBuildEngineReadinessV1({
-    connectorCapabilities: input.connectorCapabilities || input.connectorProbe || {},
-    codex: input.codex || input.codexCapacity || {},
-    codexDispatchAvailable: adapterAvailable,
-    activeJob: input.activeJob,
-    lastAttemptUtc: input.lastAttemptUtc,
-    nextRetryUtc: input.nextRetryUtc,
-    fallbackOwner: input.fallbackOwner,
-  });
+  const requestedActive = list(input.activeExecutionLanes || input.activeExecutionLane || input.activeProofLane).filter(Boolean).map(activeLane);
+  const minimumParallelLanes = input.minimumParallelLanes ?? MINIMUM_BUILD_LANES;
+  const maximumParallelLanes = input.maximumParallelLanes ?? MAXIMUM_BUILD_LANES;
+  const availableExecutorSlots = input.availableExecutorSlots ?? MAXIMUM_BUILD_LANES;
   const blockers = [];
-  if (requestedActive.length > 1) blockers.push('One active proof lane guardrail blocks multiple active execution lanes unless explicitly isolated.');
+  if (requestedActive.some((lane) => !lane.laneId)) blockers.push('Active execution lane identity is invalid.');
+  if (requestedActive.length > 1 && requestedActive.some((lane) => lane.resourceIds.length === 0)) blockers.push('Multiple active execution lanes require explicit resource scopes.');
+  const activeResources = requestedActive.flatMap((lane) => lane.resourceIds);
+  if (new Set(activeResources).size !== activeResources.length) blockers.push('Multiple active execution lanes conflict on a declared resource scope.');
+  const buildEngineReadiness = buildBuildEngineReadinessV1(input.buildEngineReadiness || input);
   const enrichedCandidates = receipts.map((receipt, index) => {
     const goal = goalFromReceipt(receipt);
     const classified = classifyBuildConciergeGoal(receipt);
@@ -162,43 +212,75 @@ export function buildConciergeExecutionEngineV9(input = {}) {
     const commandProof = commands.map(validateConciergeCommand);
     const unsafeCommandBlockers = commandProof.filter((proof) => !proof.allowed).map((proof) => proof.blocker);
     const manualDispatchRequired = classified.classification !== 'unknown' && !adapterAvailable;
-    const dispatchReady = classified.classification !== 'unknown' && adapterAvailable && sourceApproved && !classified.blockers.length && !unsafeCommandBlockers.length && requestedActive.length <= 1;
+    const dispatchReady = classified.classification !== 'unknown' && adapterAvailable && sourceApproved && !classified.blockers.length && !unsafeCommandBlockers.length;
     const candidate = {
       candidateId: candidateId(receipt, index),
       title: text(goal.title, 'Untitled Build Concierge goal'),
       classification: classified.classification,
       suggestedLane: LANES[classified.classification],
+      resourceIds: normalizedResourceIds(goal.resourceIds),
       requiredProofFamilies: PROOFS[classified.classification] || [],
       declaredAllowlistedProofCommands: commandProof.filter((proof) => proof.allowed).map((proof) => proof.command),
-      dispatchReadiness: dispatchReady ? 'READY_MODEL_ONLY_SOURCE_APPROVED' : (manualDispatchRequired ? 'MANUAL_DISPATCH_REQUIRED' : 'BLOCKED_OR_UNKNOWN'),
-      dispatchReady,
-      buildEngineReadiness: readiness.status,
+      dispatchReadiness: dispatchReady ? 'ELIGIBLE_FOR_RESOURCE_ADMISSION' : (manualDispatchRequired ? 'MANUAL_DISPATCH_REQUIRED' : 'BLOCKED_OR_UNKNOWN'),
+      dispatchReady:false,
       blockerReasons: unique([...classified.blockers, ...unsafeCommandBlockers, ...(adapterAvailable && !sourceApproved && classified.classification !== 'unknown' ? ['Safe dispatch adapter present, but exact source approval for dispatch is absent; readiness is modeled only.'] : [])]),
       nextOperatorAction: manualDispatchRequired ? 'Copy the Codex mission packet into an explicitly approved Codex dispatch surface.' : (dispatchReady ? 'Operator may dispatch through the approved adapter; this projection does not execute dispatch.' : 'Resolve blockers or leave the goal unknown/blocked.'),
       commandExecutionAllowed: false,
       mergeAllowed: false,
-      codexDispatchExecuted: false,
+      codexDispatchExecuted: false
     };
     return { ...candidate, codexMissionPacket: manualDispatchRequired ? buildCodexMissionPacket({ receipt, candidate }) : '' };
   });
+  const eligible = enrichedCandidates.filter((candidate) => candidate.dispatchReadiness === 'ELIGIBLE_FOR_RESOURCE_ADMISSION');
+  const capacity = deriveElasticBuildWidth({
+    minimumLanes:minimumParallelLanes,
+    maximumLanes:maximumParallelLanes,
+    activeLaneCount:requestedActive.length,
+    readyIndependentWorkCount:eligible.length,
+    availableExecutorSlots,
+  });
+  if (capacity.status === 'SAFE_HOLD_INVALID_CAPACITY') blockers.push('Parallel execution capacity evidence is invalid.');
+  if (capacity.status === 'DEGRADED_CAPACITY') blockers.push('Parallel execution capacity is below the healthy five-lane baseline; admissions are held.');
+  const selection = blockers.length || capacity.scaleAction === 'SAFE_HOLD'
+    ? { selected:[], held:eligible.map(({ candidateId }) => ({ candidateId, reasonCode:'CAPACITY_SAFE_HOLD' })), reasonCodes:['CAPACITY_SAFE_HOLD'] }
+    : eligible.length === 1 && requestedActive.length === 0 && eligible[0].resourceIds.length === 0
+      ? { selected:eligible, held:[], reasonCodes:['LEGACY_SINGLE_LANE'] }
+      : selectResourceDisjointCandidates(eligible, { limit:capacity.remainingAdmissionSlots, activeResourceIds:activeResources });
+  if (selection.reasonCodes.includes('DUPLICATE_CANDIDATE_ID')) blockers.push('Candidate identities must be unique before parallel admission.');
+  const selectedIds = new Set(selection.selected.map(({ candidateId }) => candidateId));
+  const heldById = new Map(selection.held.map((entry) => [entry.candidateId, entry]));
+  const admittedCandidates = enrichedCandidates.map((candidate) => {
+    const admitted = selectedIds.has(candidate.candidateId);
+    const held = heldById.get(candidate.candidateId);
+    return {
+      ...candidate,
+      dispatchReady:admitted,
+      dispatchReadiness:admitted ? 'READY_MODEL_ONLY_SOURCE_APPROVED' : candidate.dispatchReadiness === 'ELIGIBLE_FOR_RESOURCE_ADMISSION' ? (held?.reasonCode || 'SAFE_HOLD') : candidate.dispatchReadiness,
+      parallelAdmission:admitted ? 'ADMITTED_MODEL_ONLY' : (held?.reasonCode || 'NOT_ELIGIBLE'),
+    };
+  });
   const dispatchPackets = enrichedCandidates.filter((c) => c.dispatchReadiness === 'MANUAL_DISPATCH_REQUIRED').map((c) => ({ candidateId: c.candidateId, status: 'MANUAL_DISPATCH_REQUIRED', packet: c.codexMissionPacket }));
-  const classifiedGoalCount = enrichedCandidates.filter((c) => c.classification !== 'unknown').length;
-  const allBlockers = unique([...blockers, ...enrichedCandidates.flatMap((c) => c.blockerReasons), ...list(input.includeReadinessBlockers ? readiness.blockers : [])]);
+  const classifiedGoalCount = admittedCandidates.filter((c) => c.classification !== 'unknown').length;
+  const allBlockers = unique([...blockers, ...admittedCandidates.flatMap((c) => c.blockerReasons)]);
   return {
     schemaVersion: BUILD_CONCIERGE_EXECUTION_ENGINE_V9_SCHEMA,
     status: allBlockers.length ? 'blocked_or_manual' : (enrichedCandidates.length ? 'ready_model_only' : 'idle'),
     watchedGoalCount: receipts.length,
     classifiedGoalCount,
-    enrichedCandidateCount: enrichedCandidates.length,
-    dispatchReadyCount: enrichedCandidates.filter((c) => c.dispatchReady).length,
+    enrichedCandidateCount: admittedCandidates.length,
+    dispatchReadyCount: admittedCandidates.filter((c) => c.dispatchReady).length,
     manualDispatchRequiredCount: dispatchPackets.length,
-    activeExecutionLane: requestedActive[0] || enrichedCandidates.find((c) => c.classification !== 'unknown')?.suggestedLane || 'none',
-    buildEngineReadiness: readiness,
-    connectorCapabilityProbe: readiness.connectorProbe,
-    enrichedCandidates,
+    activeExecutionLane: requestedActive[0]?.laneId || admittedCandidates.find((c) => c.classification !== 'unknown')?.suggestedLane || 'none',
+    activeExecutionLanes:requestedActive,
+    elasticCapacity:capacity,
+    parallelDispatchCandidates:selection.selected.map(({ candidateId }) => candidateId),
+    parallelHeld:selection.held,
+    buildEngineReadiness,
+    connectorCapabilityProbe: buildEngineReadiness.connectorCapabilityProbe,
+    enrichedCandidates:admittedCandidates,
     dispatchPackets,
     blockers: allBlockers,
-    nextOperatorAction: dispatchPackets.length ? 'Copy a MANUAL_DISPATCH_REQUIRED Codex mission packet; do not claim Codex ran until a receipt exists.' : (allBlockers[0] || readiness.nextOperatorAction || 'Continue guarded Build Concierge execution modeling; no commands or merges executed.'),
+    nextOperatorAction: dispatchPackets.length ? 'Copy a MANUAL_DISPATCH_REQUIRED Codex mission packet; do not claim Codex ran until a receipt exists.' : (allBlockers[0] || 'Continue guarded Build Concierge execution modeling; no commands or merges executed.'),
     finalVerdict: allBlockers.length ? 'BUILD_CONCIERGE_V9_BLOCKED_OR_MANUAL_DISPATCH_REQUIRED' : 'BUILD_CONCIERGE_V9_READY_MODEL_ONLY',
     commandExecutionAllowed: false,
     mergeAllowed: false,

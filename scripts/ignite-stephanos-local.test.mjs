@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import {
+  assertBoundIgnitionHeadImmediatelyBeforeMutation,
   autoPublishDistWithDeps,
   buildOpenClawReadinessEndpoints,
+  buildTrackedRuntimeActivityDirtBlocker,
   canAutoPublishDist,
   checkpointAndRemoveTransientRootData,
   captureDivergenceRecoveryPacket,
@@ -12,12 +14,15 @@ import {
   classifyPublicationTruth,
   classifySourceUpdateTruth,
   collectApprovedTrackedGeneratedRestorePaths,
+  collectIgnoredRuntimeAggregatePaths,
   collectRuntimeStatePaths,
+  createRuntimeStateCheckpoint,
   evaluateDistFreshnessAgainstOrigin,
   discoverOpenClawStandaloneIdentityWithDeps,
   evaluateOpenClawStartupConnectRecoveryWithDeps,
   evaluateGitPublicationTruthWithDeps,
   evaluateGitStatusForIgnition,
+  projectIgnitionSourceUpdateProof,
   ensureLocalStaticServerRestartWithDeps,
   isGitWorkingTreeClean,
   isMainModule,
@@ -26,11 +31,15 @@ import {
   runGitPullPreflightWithDeps,
   runApprovedLocalMergeRecoveryWithDeps,
   resolveStepExecution,
+  restoreRuntimeStateCheckpoint,
   runIgnitionHousekeep,
+  scanIgnoredRuntimeAggregatePathsForBlockers,
   shouldAutoPublishDist,
   shouldAutoPull,
 } from './ignite-stephanos-local.mjs';
+import { runIgnitionPlan } from './ignite-stephanos-local-lib.mjs';
 import { buildOpenClawStartupRecoveryPacket, classifyOpenClawReadiness } from '../shared/agents/openClawStartupRecovery.mjs';
+import { BATTLE_BRIDGE_POSIX_GIT_EXECUTABLE } from '../shared/agents/battleBridgeExecutionBoundaryV1.mjs';
 import { isStephanosDebugEnabled } from './stephanos-build-utils.mjs';
 
 test('isMainModule matches direct script execution path', () => {
@@ -45,6 +54,32 @@ test('isMainModule does not match different module path', () => {
   const argv = ['node', scriptPath];
   const metaUrl = pathToFileURL(resolve('scripts/verify-stephanos-dist.mjs')).href;
   assert.equal(isMainModule(argv, metaUrl), false);
+});
+
+test('bound ignition child uses fixed Git and rejects head drift before mutation', () => {
+  const expectedHead = 'a'.repeat(40);
+  const calls = [];
+  const proof = assertBoundIgnitionHeadImmediatelyBeforeMutation({
+    expectedHead,
+    cwd: '/canonical/repo',
+    platform: 'linux',
+    environment: { PATH: '/attacker', NODE_OPTIONS: '--require=/attacker/inject.cjs' },
+    spawnSyncFn(command, args, options) {
+      calls.push({ command, args, options });
+      return { status: 0, stdout: `${expectedHead}\n`, stderr: '' };
+    },
+  });
+  assert.deepEqual(proof, { expectedHead, observedHead: expectedHead });
+  assert.equal(calls[0].command, BATTLE_BRIDGE_POSIX_GIT_EXECUTABLE);
+  assert.deepEqual(calls[0].args.slice(-2), ['rev-parse', 'HEAD']);
+  assert.equal(calls[0].options.env.PATH, '/usr/bin:/bin');
+  assert.equal(calls[0].options.env.NODE_OPTIONS, undefined);
+  assert.throws(() => assertBoundIgnitionHeadImmediatelyBeforeMutation({
+    expectedHead,
+    cwd: '/canonical/repo',
+    platform: 'linux',
+    spawnSyncFn: () => ({ status: 0, stdout: `${'b'.repeat(40)}\n`, stderr: '' }),
+  }), /IGNITION_BOUND_EXPECTED_HEAD_MISMATCH/);
 });
 
 test('resolveStepExecution wraps Windows npm commands via cmd.exe', () => {
@@ -330,7 +365,7 @@ test('preflight housekeeping works without shell cp on Windows-style environment
   const steps = [];
   runGitPullPreflightWithDeps({
     captureStep: (label) => {
-      if (label === 'git-status') return { stdout: '?? data/session-cache.json\n', stderr: '' };
+      if (label === 'git-status') return { stdout: '?? data/activity/session-cache.json\n', stderr: '' };
       if (label === 'git-branch') return { stdout: 'main\n', stderr: '' };
       if (label === 'git-upstream') return { stdout: 'origin/main\n', stderr: '' };
       if (label === 'git-ahead-behind') return { stdout: '0\t0\n', stderr: '' };
@@ -591,90 +626,82 @@ test('static server restart failure returns blocked repair packet behavior', asy
   );
 });
 
-test('served metadata mismatch blocks with repair packet when post-start verification runs', async () => {
+test('post-start verification is deferred until the replacement 4173 server is live', async () => {
   let healthCalls = 0;
-  await assert.rejects(
-    () => ensureLocalStaticServerRestartWithDeps({
-      expectedMetadata: {
-        runtimeMarker: 'marker-current',
-        gitCommit: 'new222',
-        buildTimestamp: '2026-06-22T00:00:00.000Z',
-        sourceFingerprint: 'fingerprint-current',
-      },
-      verifyServedAfterStart: true,
-      fetchFn: async (url) => {
-        if (String(url).includes('/__stephanos/health')) {
-          healthCalls += 1;
-          return {
-            ok: true,
-            json: async () => ({
-              runtimeMarker: 'marker-old',
-              gitCommit: 'old111',
-              buildTimestamp: '2026-06-21T00:00:00.000Z',
-              sourceFingerprint: 'fingerprint-old',
-            }),
-          };
-        }
-        return { ok: true, status: 202 };
-      },
-      log: () => {},
-    }),
-    /served-runtime-metadata-mismatch/
-  );
+  const report = await ensureLocalStaticServerRestartWithDeps({
+    expectedMetadata: {
+      runtimeMarker: 'marker-current',
+      gitCommit: 'new222',
+      buildTimestamp: '2026-06-22T00:00:00.000Z',
+      sourceFingerprint: 'fingerprint-current',
+    },
+    verifyServedAfterStart: true,
+    fetchFn: async (url) => {
+      if (String(url).includes('/__stephanos/health')) {
+        healthCalls += 1;
+        return {
+          ok: true,
+          json: async () => ({
+            runtimeMarker: 'marker-old',
+            gitCommit: 'old111',
+            buildTimestamp: '2026-06-21T00:00:00.000Z',
+            sourceFingerprint: 'fingerprint-old',
+          }),
+        };
+      }
+      return { ok: true, status: 202 };
+    },
+    log: () => {},
+  });
 
-  assert.equal(healthCalls, 2);
+  assert.equal(healthCalls, 1);
+  assert.equal(report.serverStopped, true);
+  assert.equal(report.postStartVerificationRequested, true);
+  assert.equal(report.postStartVerificationDeferred, true);
 });
 
 
-test('static server restart blocks when metadata matches but module MIME checks fail', async () => {
-  const logs = [];
+test('static server restart does not probe replacement MIME before the serve handoff', async () => {
   let restartCalls = 0;
   let healthCalls = 0;
-  await assert.rejects(
-    () => ensureLocalStaticServerRestartWithDeps({
-      expectedMetadata: {
-        runtimeMarker: 'marker-current',
-        gitCommit: 'new222',
-        buildTimestamp: '2026-06-22T00:00:00.000Z',
-        sourceFingerprint: 'fingerprint-current',
-      },
-      verifyServedAfterStart: true,
-      fetchFn: async (url, options = {}) => {
-        const target = String(url);
-        if (target.includes('/__stephanos/health')) {
-          healthCalls += 1;
-          return {
-            ok: true,
-            status: 200,
-            json: async () => ({
-              runtimeMarker: 'marker-current',
-              gitCommit: 'new222',
-              buildTimestamp: '2026-06-22T00:00:00.000Z',
-              sourceFingerprint: 'fingerprint-current',
-            }),
-          };
-        }
-        if ((options.method || 'GET') === 'POST' && target.includes('/__stephanos/restart')) {
-          restartCalls += 1;
-          return { ok: true, status: 202, json: async () => ({ accepted: true }) };
-        }
-        if (target.includes('/shared/runtime/runtimeStatusModel.mjs')) {
-          return { ok: true, status: 200, headers: { get: () => 'text/javascript; charset=utf-8' } };
-        }
-        if (target.includes('/shared/runtime/stephanosLocalUrls.mjs')) {
-          return { ok: true, status: 200, headers: { get: () => 'application/octet-stream' } };
-        }
-        throw new Error(`unexpected fetch ${target}`);
-      },
-      log: (message) => logs.push(message),
-    }),
-    /served-runtime-module-mime-mismatch/,
-  );
+  let mimeCalls = 0;
+  const report = await ensureLocalStaticServerRestartWithDeps({
+    expectedMetadata: {
+      runtimeMarker: 'marker-current',
+      gitCommit: 'new222',
+      buildTimestamp: '2026-06-22T00:00:00.000Z',
+      sourceFingerprint: 'fingerprint-current',
+    },
+    verifyServedAfterStart: true,
+    fetchFn: async (url, options = {}) => {
+      const target = String(url);
+      if (target.includes('/__stephanos/health')) {
+        healthCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            runtimeMarker: 'marker-current',
+            gitCommit: 'new222',
+            buildTimestamp: '2026-06-22T00:00:00.000Z',
+            sourceFingerprint: 'fingerprint-current',
+          }),
+        };
+      }
+      if ((options.method || 'GET') === 'POST' && target.includes('/__stephanos/restart')) {
+        restartCalls += 1;
+        return { ok: true, status: 202, json: async () => ({ accepted: true }) };
+      }
+      if (target.includes('/shared/runtime/')) mimeCalls += 1;
+      throw new Error(`unexpected fetch ${target}`);
+    },
+    log: () => {},
+  });
 
   assert.equal(restartCalls, 1);
-  assert.equal(healthCalls, 2);
-  assert.match(logs.join('\n'), /servedRuntimeMatchesExpectedDistMetadata":false/);
-  assert.match(logs.join('\n'), /served-runtime-module-mime-mismatch/);
+  assert.equal(healthCalls, 1);
+  assert.equal(mimeCalls, 0);
+  assert.equal(report.postStartVerificationDeferred, true);
 });
 
 test('approved local merge recovery still hands off to static server restart helper', async () => {
@@ -720,7 +747,7 @@ test('package scripts include plain ignition aliases with expected targets', asy
   const { readFile } = await import('node:fs/promises');
   const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(packageJson.scripts['stephanos:serve'], 'node scripts/ignite-stephanos-local.mjs');
-  assert.equal(packageJson.scripts['stephanos:ignite'], 'node scripts/ignite-stephanos-local.mjs --mode=ignite');
+  assert.equal(packageJson.scripts['stephanos:ignite'], 'node scripts/run-battle-bridge-ignition.mjs');
   assert.equal(packageJson.scripts['stephanos:ignite:auto-publish'], 'node scripts/ignite-stephanos-local-autopublish.mjs');
   assert.equal(packageJson.scripts['stephanos:ignite:pr-clean'], 'node scripts/ignite-stephanos-local.mjs --mode=pr-clean');
   assert.equal(packageJson.scripts['stephanos:ignite:housekeep'], 'node scripts/ignite-stephanos-local.mjs --mode=housekeep');
@@ -800,7 +827,7 @@ test('ignition status evaluator reproduces Battle Bridge generated dist and root
 test('ignition status evaluator classifies backend runtime data dirt separately', () => {
   const evaluation = evaluateGitStatusForIgnition([
     ' M stephanos-server/data/memory/durable-memory.json',
-    '?? data/session-cache.json',
+    '?? data/activity/session-cache.json',
   ].join('\n'));
 
   assert.equal(evaluation.runtimeStateEntries.length, 1);
@@ -810,6 +837,110 @@ test('ignition status evaluator classifies backend runtime data dirt separately'
   assert.deepEqual(collectRuntimeStatePaths(evaluation), [
     'stephanos-server/data/memory/durable-memory.json',
   ]);
+});
+
+test('ignition status evaluator hard-blocks unallowlisted nested data files', () => {
+  const evaluation = evaluateGitStatusForIgnition([
+    '?? data/random.txt',
+    '?? data/unknown.bin',
+  ].join('\n'));
+
+  assert.equal(evaluation.transientRootDataEntries.length, 0);
+  assert.equal(evaluation.forbiddenOrUnknownEntries.length, 2);
+  assert.equal(evaluation.meaningfulEntries.length, 2);
+});
+
+test('ignition status evaluator hard-blocks ignored data outside the explicit runtime allowlist', () => {
+  const evaluation = evaluateGitStatusForIgnition([
+    '!! data/activity/session.json',
+    '!! data/random.txt',
+    '!! data/unknown.bin',
+  ].join('\n'));
+
+  assert.equal(evaluation.transientRootDataEntries.length, 1);
+  assert.equal(evaluation.forbiddenOrUnknownEntries.length, 0);
+  assert.equal(evaluation.meaningfulEntries.length, 2);
+  assert.equal(isGitWorkingTreeClean('!! data/random.txt\n!! data/unknown.bin\n'), false);
+});
+
+test('ignition status evaluator allows canonical ignored runtime logs', () => {
+  const status = '!! logs/\n!! logs/battle-bridge/backend.stdout.log\n';
+  const evaluation = evaluateGitStatusForIgnition(status);
+
+  assert.equal(evaluation.transientRootDataEntries.length, 2);
+  assert.equal(evaluation.meaningfulEntries.length, 0);
+  assert.equal(isGitWorkingTreeClean(status), true);
+  assert.equal(classifyIgnitionDirtPath('logs/battle-bridge/backend.stdout.log'), 'RUNTIME_CHECKPOINT_CLEAN');
+});
+
+test('ignition status evaluator admits only the exact canonical ignored local-runtime estate', () => {
+  const approved = [
+    '.stephanos/local-state-checkpoints/',
+    'package-lock.json',
+    'VR-Research-Lab/internal/',
+    'stephanos-server/data/durable-memory.json',
+    'stephanos-server/data/local-rag/',
+    'stephanos-server/data/provider-secrets.json',
+    'stephanos-server/data/tile-state.json',
+    'stephanos-server/package-lock.json',
+  ];
+  const evaluation = evaluateGitStatusForIgnition(approved.map((path) => `!! ${path}`).join('\n'));
+
+  assert.deepEqual(evaluation.ignoredLocalRuntimeEntries.map((entry) => entry.paths[0]), approved);
+  assert.equal(evaluation.meaningfulEntries.length, 0);
+  assert.equal(isGitWorkingTreeClean(approved.map((path) => `!! ${path}`).join('\n')), true);
+
+  const lookalikes = evaluateGitStatusForIgnition([
+    ' M package-lock.json',
+    '?? stephanos-server/data/provider-secrets.json',
+    '!! stephanos-server/data/provider-secrets-copy.json',
+    '!! .stephanos/local-state-checkpoints/token.json',
+  ].join('\n'));
+  assert.equal(lookalikes.meaningfulEntries.length, 4);
+  assert.equal(lookalikes.forbiddenOrUnknownEntries.length, 3);
+});
+
+test('ignored local-runtime aggregates retain bounded secret-child inspection', () => {
+  const aggregates = collectIgnoredRuntimeAggregatePaths([
+    '!! .stephanos/local-state-checkpoints/',
+    '!! stephanos-server/data/local-rag/',
+    '!! data/random/',
+  ].join('\n'));
+  assert.deepEqual(aggregates, [
+    '.stephanos/local-state-checkpoints/',
+    'stephanos-server/data/local-rag/',
+  ]);
+
+  const evaluation = evaluateGitStatusForIgnition([
+    '!! .stephanos/local-state-checkpoints/',
+    '!! .stephanos/local-state-checkpoints/private-key.json',
+  ].join('\n'));
+  assert.equal(evaluation.ignoredLocalRuntimeEntries.length, 1);
+  assert.equal(evaluation.meaningfulEntries.length, 1);
+});
+
+test('ignition status evaluator aligns exact dream-memory runtime prefixes without allowing secret-shaped children', () => {
+  const allowed = [
+    'memory/.dreams/session.json',
+    'memory/dreaming/deep/session.json',
+    'memory/dreaming/light/session.json',
+    'memory/dreaming/rem/session.json',
+  ];
+  const blocked = [
+    'memory/.dreams/token.json',
+    'memory/dreaming/deep/private-key.json',
+    'memory/dreaming/light/credential.json',
+    'memory/dreaming/rem/password.txt',
+  ];
+  const evaluation = evaluateGitStatusForIgnition([
+    ...allowed.map((path) => `!! ${path}`),
+    ...blocked.map((path) => `!! ${path}`),
+  ].join('\n'));
+
+  assert.deepEqual(evaluation.runtimeStateEntries.map((entry) => entry.paths[0]), allowed);
+  assert.deepEqual(evaluation.meaningfulEntries.map((entry) => entry.paths[0]), blocked);
+  for (const path of allowed) assert.equal(classifyIgnitionDirtPath(path), 'RUNTIME_STATE_PRESERVE');
+  for (const path of blocked) assert.equal(classifyIgnitionDirtPath(path), 'HARD_BLOCK');
 });
 
 test('collectApprovedTrackedGeneratedRestorePaths returns tracked dist paths only', () => {
@@ -860,7 +991,7 @@ test('ignition status evaluator classifies secrets and unknown binary as forbidd
 test('ignition dirt classifier maps required categories', () => {
   assert.equal(classifyIgnitionDirtPath('apps/stephanos/dist/index.html'), 'AUTO_CLEAN_GENERATED');
   assert.equal(classifyIgnitionDirtPath('apps/stephanos/dist/assets/chunk-a.js'), 'AUTO_CLEAN_GENERATED');
-  assert.equal(classifyIgnitionDirtPath('stephanos-server/data/memory/durable-memory.json'), 'RUNTIME_CHECKPOINT_CLEAN');
+  assert.equal(classifyIgnitionDirtPath('stephanos-server/data/memory/durable-memory.json'), 'RUNTIME_STATE_PRESERVE');
   assert.equal(classifyIgnitionDirtPath('data/activity/latest.json'), 'RUNTIME_CHECKPOINT_CLEAN');
   assert.equal(classifyIgnitionDirtPath('data/knowledge-graph/nodes.json'), 'RUNTIME_CHECKPOINT_CLEAN');
   assert.equal(classifyIgnitionDirtPath('tmp/'), 'RUNTIME_CHECKPOINT_CLEAN');
@@ -875,7 +1006,7 @@ test('ignition dirt classifier maps required categories', () => {
 
 
 
-test('ignition keeps root-level OpenClaw workspace files hard-blocked until housekeep can preserve-move them', () => {
+test('ignition keeps the path classifier conservative while untracked OpenClaw workspace dirt is runtime-only', () => {
   const rootOpenClawPaths = [
     '.openclaw',
     'COMMANDS.md',
@@ -892,13 +1023,14 @@ test('ignition keeps root-level OpenClaw workspace files hard-blocked until hous
   ];
 
   for (const path of rootOpenClawPaths) {
-    assert.equal(classifyIgnitionDirtPath(path), 'HARD_BLOCK', `${path} remains root hard-blocked`);
+    assert.equal(classifyIgnitionDirtPath(path), 'HARD_BLOCK', `${path} remains conservative outside status-aware housekeeping`);
   }
 
   const rootStatusPaths = rootOpenClawPaths.map((path) => (path === '.openclaw' || path === 'memory') ? `?? ${path}/` : `?? ${path}`);
   const evaluation = evaluateGitStatusForIgnition(rootStatusPaths.join('\n'));
-  assert.equal(evaluation.forbiddenOrUnknownEntries.length, rootOpenClawPaths.length);
-  assert.equal(evaluation.meaningfulEntries.length, rootOpenClawPaths.length);
+  assert.equal(evaluation.forbiddenOrUnknownEntries.length, 0);
+  assert.equal(evaluation.meaningfulEntries.length, 0);
+  assert.equal(evaluation.runtimeStateEntries.length, rootOpenClawPaths.length);
 });
 
 test('ignition allows OpenClaw files only under sanctioned runtime workspace', () => {
@@ -966,6 +1098,131 @@ test('housekeep auto-cleans allowlisted root runtime data and stays READY', () =
   ]);
 });
 
+test('supervisor preservation mode migrates misplaced OpenClaw dirt while preserving all other runtime dirt', () => {
+  const steps = [];
+  const moveRequests = [];
+  runIgnitionHousekeep({
+    dryRun: false,
+    compact: true,
+    preserveRuntimeDirt: true,
+    captureStepFn: (label) => {
+      if (label === 'git-status') return {
+        stdout: [
+          '?? MEMORY.md',
+          ' M stephanos-server/data/memory/durable-memory.json',
+          '?? data/',
+          '?? apps/stephanos/dist/assets/generated.js',
+        ].join('\n'),
+        stderr: '',
+      };
+      if (label === 'git-untracked-data') return { stdout: 'data/activity/events.json\n', stderr: '' };
+      throw new Error(`unexpected capture label: ${label}`);
+    },
+    runStepFn: (label, command, args) => steps.push({ label, command, args }),
+    moveRootOpenClawWorkspaceDirtFn: ({ paths }) => {
+      moveRequests.push(...paths);
+      return {
+        destinationRoot: 'C:/Users/operator/Documents/Stephanos-openclaw-workspace/root-migration-test',
+        migrationDirectory: 'C:/Users/operator/Documents/Stephanos-openclaw-workspace/root-migration-test',
+        moved: paths.map((path) => ({ path, destinationPath: `C:/Users/operator/Documents/Stephanos-openclaw-workspace/root-migration-test/${path}` })),
+        skipped: [],
+      };
+    },
+  });
+
+  assert.deepEqual(moveRequests, ['MEMORY.md']);
+  assert.deepEqual(steps, []);
+});
+
+test('supervisor preservation mode carries canonical ignored local-runtime truth through housekeeping', () => {
+  const steps = [];
+  const logs = [];
+  const originalLog = console.log;
+  console.log = (message) => logs.push(String(message));
+  try {
+    runIgnitionHousekeep({
+      dryRun: false,
+      compact: true,
+      preserveRuntimeDirt: true,
+      captureStepFn: (label) => {
+        if (label === 'git-status') return {
+          stdout: [
+            '!! .stephanos/build-concierge/',
+            '!! .stephanos/local-state-checkpoints/',
+            '!! VR-Research-Lab/local-manifests/',
+            '!! package-lock.json',
+            '!! stephanos-server/data/durable-memory.json',
+            '!! stephanos-server/data/local-rag/',
+            '!! stephanos-server/data/provider-secrets.json',
+            '!! stephanos-server/data/tile-state.json',
+            '!! stephanos-server/package-lock.json',
+            '!! stephanos-ui/package-lock.json',
+          ].join('\n'),
+          stderr: '',
+        };
+        if (label === 'git-untracked-data') return { stdout: '', stderr: '' };
+        throw new Error(`unexpected capture label: ${label}`);
+      },
+      scanIgnoredRuntimeAggregatePathsFn: () => '',
+      runStepFn: (label, command, args) => steps.push({ label, command, args }),
+    });
+  } finally {
+    console.log = originalLog;
+  }
+
+  assert.deepEqual(steps, []);
+  const status = JSON.parse(logs.find((line) => line.startsWith('[HOUSEKEEP] status=')).replace('[HOUSEKEEP] status=', ''));
+  assert.equal(status.ignitionStatus, 'READY');
+  assert.equal(status.ignitionSourceDirtCount, 0);
+  assert.equal(status.ignitionHardBlockCount, 0);
+  assert.equal(status.ignitionRuntimePreservationEnabled, true);
+});
+
+test('registered VR local manifests are approved ignored local evidence and remain aggregate-scanned', () => {
+  const status = '!! VR-Research-Lab/local-manifests/\n';
+  const evaluation = evaluateGitStatusForIgnition(status);
+  assert.equal(evaluation.meaningfulEntries.length, 0);
+  assert.equal(evaluation.forbiddenOrUnknownEntries.length, 0);
+  assert.equal(evaluation.ignoredLocalRuntimeEntries.length, 1);
+  assert.deepEqual(
+    collectIgnoredRuntimeAggregatePaths(status),
+    ['VR-Research-Lab/local-manifests/'],
+  );
+});
+
+test('housekeeping still blocks tracked and untracked lookalikes of ignored local-runtime paths', () => {
+  const logs = [];
+  const originalLog = console.log;
+  console.log = (message) => logs.push(String(message));
+  try {
+    assert.throws(() => runIgnitionHousekeep({
+      dryRun: false,
+      compact: true,
+      preserveRuntimeDirt: true,
+      captureStepFn: (label) => {
+        if (label === 'git-status') return {
+          stdout: [
+            ' M package-lock.json',
+            '?? stephanos-server/data/provider-secrets.json',
+          ].join('\n'),
+          stderr: '',
+        };
+        if (label === 'git-untracked-data') return { stdout: '', stderr: '' };
+        throw new Error(`unexpected capture label: ${label}`);
+      },
+      runStepFn: () => {},
+    }), /housekeep blocked/);
+  } finally {
+    console.log = originalLog;
+  }
+
+  const status = JSON.parse(logs.find((line) => line.startsWith('[HOUSEKEEP] status=')).replace('[HOUSEKEEP] status=', ''));
+  assert.equal(status.ignitionStatus, 'BLOCKED');
+  assert.equal(status.ignitionSourceDirtCount, 1);
+  assert.equal(status.ignitionHardBlockCount, 1);
+  assert.deepEqual(status.ignitionHardBlockPaths, ['stephanos-server/data/provider-secrets.json']);
+});
+
 test('housekeep hard-blocks unknown data files and surfaces exact hardBlockPaths', () => {
   assert.throws(() => runIgnitionHousekeep({
     dryRun: false,
@@ -978,7 +1235,111 @@ test('housekeep hard-blocks unknown data files and surfaces exact hardBlockPaths
     runStepFn: () => {},
   }), /housekeep blocked/);
 });
-test('housekeep dry-run classifies known OpenClaw workspace dirt without weakening hard-block', () => {
+
+test('housekeep includes ignored data entries in the canonical hard-block gate', () => {
+  const calls = [];
+  assert.throws(() => runIgnitionHousekeep({
+    dryRun: false,
+    compact: true,
+    captureStepFn: (label, command, args) => {
+      calls.push([label, command, ...args]);
+      if (label === 'git-status') return { stdout: '!! data/random.txt\n!! data/unknown.bin\n', stderr: '' };
+      if (label === 'git-untracked-data') return { stdout: '', stderr: '' };
+      throw new Error(`unexpected capture label: ${label}`);
+    },
+    runStepFn: () => {},
+  }), /housekeep blocked/);
+
+  assert.deepEqual(calls[0], ['git-status', 'git', 'status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching']);
+});
+
+test('housekeep tolerates canonical ignored runtime logs without weakening the data gate', () => {
+  const logs = [];
+  const originalLog = console.log;
+  console.log = (message) => logs.push(String(message));
+  try {
+    runIgnitionHousekeep({
+      dryRun: false,
+      compact: true,
+      captureStepFn: (label) => {
+        if (label === 'git-status') return { stdout: '!! logs/\n', stderr: '' };
+        if (label === 'git-untracked-data') return { stdout: '', stderr: '' };
+        throw new Error(`unexpected capture label: ${label}`);
+      },
+      scanIgnoredRuntimeAggregatePathsFn: () => '',
+      runStepFn: () => {},
+    });
+  } finally {
+    console.log = originalLog;
+  }
+  const status = JSON.parse(logs.find((line) => line.startsWith('[HOUSEKEEP] status=')).replace('[HOUSEKEEP] status=', ''));
+  assert.equal(status.ignitionStatus, 'READY');
+  assert.equal(status.ignitionHardBlockCount, 0);
+});
+
+test('housekeep hard-blocks secret-shaped children hidden by an ignored logs aggregate', () => {
+  const calls = [];
+  assert.throws(() => runIgnitionHousekeep({
+    dryRun: false,
+    compact: true,
+    captureStepFn: (label, command, args) => {
+      calls.push([label, command, ...args]);
+      if (label === 'git-status') return { stdout: '!! logs/\n', stderr: '' };
+      if (label === 'git-untracked-data') return { stdout: '', stderr: '' };
+      throw new Error(`unexpected capture label: ${label}`);
+    },
+    scanIgnoredRuntimeAggregatePathsFn: () => 'logs/credential.json\n',
+    runStepFn: () => {},
+  }), /housekeep blocked/);
+
+  assert.deepEqual(calls.map((call) => call[0]), ['git-status', 'git-untracked-data']);
+});
+
+test('ignored runtime aggregate scan stays output-bounded across a large benign log estate', () => {
+  const benignCount = 50_000;
+  let reads = 0;
+  const blockerOutput = scanIgnoredRuntimeAggregatePathsForBlockers({
+    repoRoot: '/canonical/repo',
+    aggregatePaths: ['logs/'],
+    lstatSyncFn: () => ({ isDirectory: () => true, isSymbolicLink: () => false }),
+    opendirSyncFn: () => ({
+      readSync: () => {
+        reads += 1;
+        if (reads <= benignCount) {
+          return { name: `runtime-${reads}.log`, isDirectory: () => false, isFile: () => true, isSymbolicLink: () => false };
+        }
+        if (reads === benignCount + 1) {
+          return { name: 'credential.json', isDirectory: () => false, isFile: () => true, isSymbolicLink: () => false };
+        }
+        return null;
+      },
+      closeSync: () => {},
+    }),
+  });
+
+  assert.equal(reads, benignCount + 1);
+  assert.equal(blockerOutput, 'logs/credential.json\n');
+});
+
+test('ignored runtime aggregate scan fails closed at its deterministic work budget', () => {
+  let reads = 0;
+  assert.throws(() => scanIgnoredRuntimeAggregatePathsForBlockers({
+    repoRoot: '/canonical/repo',
+    aggregatePaths: ['logs/'],
+    maxEntries: 3,
+    lstatSyncFn: () => ({ isDirectory: () => true, isSymbolicLink: () => false }),
+    opendirSyncFn: () => ({
+      readSync: () => {
+        reads += 1;
+        return { name: `runtime-${reads}.log`, isDirectory: () => false, isFile: () => true, isSymbolicLink: () => false };
+      },
+      closeSync: () => {},
+    }),
+  }), (error) => error?.code === 'IGNITION_RUNTIME_AGGREGATE_SCAN_FAILED' && /maximum-entry-budget-exceeded/.test(error.message));
+  assert.equal(reads, 4);
+});
+
+test('housekeep dry-run classifies known OpenClaw workspace dirt as auto-migratable runtime state', () => {
   const logs = [];
   const originalLog = console.log;
   console.log = (message) => logs.push(String(message));
@@ -987,7 +1348,7 @@ test('housekeep dry-run classifies known OpenClaw workspace dirt without weakeni
       dryRun: true,
       compact: true,
       captureStepFn: (label) => {
-        if (label === 'git-status') return { stdout: '?? .openclaw/\n?? COMMANDS.md\n?? MEMORY.md\n?? exec_output.txt\n?? workspace_contents.txt\n?? HEARTBEAT.md\n?? stephanos-ui/src/App.jsx\n', stderr: '' };
+        if (label === 'git-status') return { stdout: '?? .openclaw/\n?? COMMANDS.md\n?? MEMORY.md\n?? exec_output.txt\n?? workspace_contents.txt\n?? HEARTBEAT.md\n', stderr: '' };
         if (label === 'git-untracked-data') return { stdout: '', stderr: '' };
         throw new Error(`unexpected capture label: ${label}`);
       },
@@ -997,7 +1358,7 @@ test('housekeep dry-run classifies known OpenClaw workspace dirt without weakeni
     console.log = originalLog;
   }
   assert.ok(logs.includes('[HOUSEKEEP] root OpenClaw workspace dirt detected'));
-  assert.ok(logs.includes('[HOUSEKEEP] root OpenClaw files still block ignition'));
+  assert.ok(logs.includes('[HOUSEKEEP] root OpenClaw files will be safely preserved and moved during ignition'));
   assert.ok(logs.some((line) => line.includes('Stephanos-openclaw-workspace')));
   assert.ok(logs.some((line) => line.startsWith('[HOUSEKEEP] copyable migration command: $workspace = Join-Path')));
   const statusLine = logs.find((line) => line.startsWith('[HOUSEKEEP] status='));
@@ -1005,14 +1366,65 @@ test('housekeep dry-run classifies known OpenClaw workspace dirt without weakeni
   const status = JSON.parse(statusLine.replace('[HOUSEKEEP] status=', ''));
   assert.equal(status.openClawWorkspaceHygieneStatus, 'blocked-openclaw-workspace-dirt');
   assert.equal(status.openClawWorkspaceDirtDetected, 'yes');
-  assert.deepEqual(status.openClawWorkspaceDirtPaths, ['.openclaw', 'COMMANDS.md', 'MEMORY.md', 'exec_output.txt', 'workspace_contents.txt', 'HEARTBEAT.md']);
-  assert.equal(status.openClawWorkspaceBlocksIgnition, 'yes');
+  assert.deepEqual(status.openClawWorkspaceDirtPaths, ['.openclaw', 'COMMANDS.md', 'HEARTBEAT.md', 'MEMORY.md', 'exec_output.txt', 'workspace_contents.txt']);
+  assert.equal(status.openClawWorkspaceBlocksIgnition, 'no');
   assert.match(status.openClawWorkspaceRecommendedCleanup, /Move-Item/);
   assert.match(status.openClawWorkspaceRecommendedCleanup, /Stephanos-openclaw-workspace/);
-  assert.equal(status.ignitionStatus, 'BLOCKED');
+  assert.equal(status.ignitionStatus, 'READY');
 });
 
 
+
+
+test('untracked OpenClaw child state is runtime-only source truth and not source dirt', () => {
+  const assessment = evaluateGitStatusForIgnition('?? .openclaw/workspace-state.json\n');
+  assert.equal(assessment.meaningfulEntries.length, 0);
+  assert.equal(assessment.forbiddenOrUnknownEntries.length, 0);
+  assert.equal(assessment.runtimeStateEntries.length, 1);
+  assert.equal(assessment.runtimeStateEntries[0].category, 'runtime-state');
+  assert.deepEqual(assessment.runtimeStateEntries[0].paths, ['.openclaw/workspace-state.json']);
+});
+
+test('supervisor-preserve housekeep auto-migrates OpenClaw child state without cleaning other runtime dirt', () => {
+  const logs = [];
+  const movedRequests = [];
+  const steps = [];
+  const originalLog = console.log;
+  console.log = (message) => logs.push(String(message));
+  try {
+    runIgnitionHousekeep({
+      dryRun: false,
+      compact: true,
+      preserveRuntimeDirt: true,
+      captureStepFn: (label) => {
+        if (label === 'git-status') return { stdout: '?? .openclaw/workspace-state.json\n', stderr: '' };
+        if (label === 'git-untracked-data') return { stdout: '', stderr: '' };
+        throw new Error(`unexpected capture label: ${label}`);
+      },
+      runStepFn: (label, command, args) => steps.push({ label, command, args }),
+      moveRootOpenClawWorkspaceDirtFn: ({ paths }) => {
+        movedRequests.push(...paths);
+        return {
+          destinationRoot: 'C:/Users/operator/Documents/Stephanos-openclaw-workspace/root-migration-20260927-210704',
+          migrationDirectory: 'C:/Users/operator/Documents/Stephanos-openclaw-workspace/root-migration-20260927-210704',
+          moved: [{ path: '.openclaw', destinationPath: 'C:/Users/operator/Documents/Stephanos-openclaw-workspace/root-migration-20260927-210704/.openclaw' }],
+          skipped: [],
+        };
+      },
+    });
+  } finally {
+    console.log = originalLog;
+  }
+  assert.deepEqual(movedRequests, ['.openclaw']);
+  assert.deepEqual(steps, []);
+  const statusLine = logs.find((line) => line.startsWith('[HOUSEKEEP] status='));
+  const status = JSON.parse(statusLine.replace('[HOUSEKEEP] status=', ''));
+  assert.equal(status.ignitionStatus, 'READY');
+  assert.equal(status.ignitionHardBlockCount, 0);
+  assert.equal(status.ignitionOpenClawWorkspaceMoved, 1);
+  assert.deepEqual(status.ignitionOpenClawWorkspaceMovedPaths, ['.openclaw']);
+  assert.equal(status.ignitionRuntimePreservationEnabled, true);
+});
 
 
 test('housekeep repair preserves and moves root OpenClaw workspace dirt directories and files without deletion', () => {
@@ -1383,6 +1795,254 @@ test('checkpoint failure blocks safely before pull', () => {
   );
 });
 
+const checkpointMemoryPath = 'stephanos-server/data/memory/durable-memory.json';
+const checkpointEntryPath = 'memory/checkpoint-regression.json';
+const checkpointTestDir = '.stephanos/local-state-checkpoints/2026-12-01T00-00-00-000Z';
+
+function checkpointTestState(paths = [checkpointMemoryPath, checkpointEntryPath]) {
+  return { checkpointDir: checkpointTestDir,
+    manifest: { paths: paths.map(path => ({ path, exists: true })) } };
+}
+
+function checkpointPreflightHarness(t, { status = ` M ${checkpointMemoryPath}\n?? ${checkpointEntryPath}\n`, state } = {}) {
+  const steps = [], captures = [], createdTargets = [], restoredStates = [], logs = [];
+  t.mock.method(console, 'log', (...values) => logs.push(values.join(' ')));
+  t.mock.method(console, 'error', () => {});
+  const deps = {
+    captureStep(label) {
+      captures.push(label);
+      const outputs = {
+        'git-status': status, 'git-branch': 'main\n', 'git-upstream': 'origin/main\n',
+        'git-ahead-behind': '0\t0\n', 'git-current-commit': `${'a'.repeat(40)}\n`,
+        'git-origin-main-commit': `${'a'.repeat(40)}\n`, 'git-current-commit-post-pull': `${'a'.repeat(40)}\n`,
+      };
+      assert.ok(Object.hasOwn(outputs, label), `unexpected capture label: ${label}`);
+      return { stdout: outputs[label], stderr: '' };
+    },
+    createCheckpoint(paths) { createdTargets.push([...paths]); return state; },
+    restoreCheckpoint(value) { restoredStates.push(value); },
+    checkpointRootData() { assert.fail('root data must not be changed by this fixture'); },
+    runStepFn(label, command, args) { steps.push({ label, command, args }); },
+    argvArgs: new Set(),
+  };
+  return { deps, steps, captures, createdTargets, restoredStates, logs };
+}
+
+const invalidCheckpointCases = [
+  ['null', () => null],
+  ['undefined', () => undefined],
+  ['missing directory', () => ({ manifest: checkpointTestState().manifest })],
+  ['array receipt', () => Object.assign([], checkpointTestState())],
+  ['empty directory', () => ({ ...checkpointTestState(), checkpointDir: '' })],
+  ['whitespace directory', () => ({ ...checkpointTestState(), checkpointDir: ' \t' })],
+  ['non-string directory', () => ({ ...checkpointTestState(), checkpointDir: 1 })],
+  ['checkpoint root alone', () => ({ ...checkpointTestState(), checkpointDir: '.stephanos/local-state-checkpoints' })],
+  ['traversal directory', () => ({ ...checkpointTestState(), checkpointDir: `${checkpointTestDir}/../other` })],
+  ['dot directory alias', () => ({ ...checkpointTestState(), checkpointDir: `${checkpointTestDir}/./other` })],
+  ['empty directory segment', () => ({ ...checkpointTestState(), checkpointDir: `${checkpointTestDir}//other` })],
+  ['Windows separator alias', () => ({ ...checkpointTestState(), checkpointDir: checkpointTestDir.replaceAll('/', '\\') })],
+  ['absolute directory', () => ({ ...checkpointTestState(), checkpointDir: `/tmp/${checkpointTestDir}` })],
+  ['Windows absolute directory', () => ({ ...checkpointTestState(), checkpointDir: `C:/${checkpointTestDir}` })],
+  ['directory control character', () => ({ ...checkpointTestState(), checkpointDir: `${checkpointTestDir}\0` })],
+  ['Windows device directory', () => ({ ...checkpointTestState(), checkpointDir: '.stephanos/local-state-checkpoints/NUL' })],
+  ['Windows device with extension', () => ({ ...checkpointTestState(), checkpointDir: '.stephanos/local-state-checkpoints/CON.backup' })],
+  ['Windows console device', () => ({ ...checkpointTestState(), checkpointDir: '.stephanos/local-state-checkpoints/CONIN$' })],
+  ['Windows superscript device', () => ({ ...checkpointTestState(), checkpointDir: '.stephanos/local-state-checkpoints/COM¹' })],
+  ['Windows short-name alias', () => ({ ...checkpointTestState(), checkpointDir: '.stephanos/local-state-checkpoints/CHECKP~1' })],
+  ['missing manifest', () => ({ checkpointDir: checkpointTestDir })],
+  ['array manifest', () => ({ ...checkpointTestState(), manifest: [] })],
+  ['missing manifest paths', () => ({ ...checkpointTestState(), manifest: {} })],
+  ['empty manifest paths', () => ({ ...checkpointTestState(), manifest: { paths: [] } })],
+  ['non-array manifest paths', () => ({ ...checkpointTestState(), manifest: { paths: {} } })],
+  ['null manifest entry', () => ({ ...checkpointTestState(), manifest: { paths: [null, { path: checkpointEntryPath, exists: true }] } })],
+  ['missing exists', () => ({ ...checkpointTestState(), manifest: { paths: [{ path: checkpointMemoryPath }, { path: checkpointEntryPath, exists: true }] } })],
+  ['non-boolean exists', () => ({ ...checkpointTestState(), manifest: { paths: [{ path: checkpointMemoryPath, exists: 'false' }, { path: checkpointEntryPath, exists: true }] } })],
+  ['duplicate target', () => ({ ...checkpointTestState(), manifest: { paths: [{ path: checkpointMemoryPath, exists: true }, { path: checkpointMemoryPath, exists: false }] } })],
+  ['wrong target', () => checkpointTestState([checkpointMemoryPath, 'memory/unrelated.json'])],
+  ['omitted target', () => checkpointTestState([checkpointMemoryPath])],
+  ['extra target', () => checkpointTestState([checkpointMemoryPath, checkpointEntryPath, 'memory/unrelated.json'])],
+  ['mismatched manifest directory', () => ({ ...checkpointTestState(), manifest: { ...checkpointTestState().manifest, checkpointDir: `${checkpointTestDir}-other` } })],
+  ['inherited directory', () => Object.assign(Object.create({ checkpointDir: checkpointTestDir }), { manifest: checkpointTestState().manifest })],
+  ['inherited manifest', () => Object.assign(Object.create({ manifest: checkpointTestState().manifest }), { checkpointDir: checkpointTestDir })],
+  ['inherited paths', () => ({ ...checkpointTestState(), manifest: Object.create({ paths: checkpointTestState().manifest.paths }) })],
+  ['inherited entry path', () => ({ ...checkpointTestState(), manifest: { paths: [Object.assign(Object.create({ path: checkpointMemoryPath }), { exists: true }), { path: checkpointEntryPath, exists: true }] } })],
+  ['inherited entry exists', () => ({ ...checkpointTestState(), manifest: { paths: [Object.assign(Object.create({ exists: true }), { path: checkpointMemoryPath }), { path: checkpointEntryPath, exists: true }] } })],
+];
+
+for (const [label, createState] of invalidCheckpointCases) {
+  test(`invalid runtime checkpoint blocks before runtime restore or pull: ${label}`, t => {
+    const h = checkpointPreflightHarness(t, { state: createState() });
+    assert.throws(() => runGitPullPreflightWithDeps(h.deps), /runtime state checkpoint failed/);
+    assert.deepEqual(h.createdTargets, [[checkpointEntryPath, checkpointMemoryPath]]);
+    assert.deepEqual(h.captures, ['git-status']);
+    assert.deepEqual(h.steps, [], 'no runtime Git restore, fetch or pull may run');
+    assert.deepEqual(h.restoredStates, []);
+    assert.equal(h.logs.includes('[IGNITION] runtime memory checkpointed'), false);
+  });
+}
+
+for (const [label, selectField] of [
+  ['directory', state => [state, 'checkpointDir']],
+  ['manifest', state => [state, 'manifest']],
+  ['manifest directory', state => [state.manifest, 'checkpointDir']],
+  ['paths', state => [state.manifest, 'paths']],
+  ['path entry', state => [state.manifest.paths, '0']],
+  ['entry path', state => [state.manifest.paths[0], 'path']],
+  ['entry exists', state => [state.manifest.paths[0], 'exists']],
+]) {
+  test(`checkpoint accessors are not invoked during admission: ${label}`, t => {
+    const state = checkpointTestState();
+    const [record, key] = selectField(state);
+    let reads = 0;
+    Object.defineProperty(record, key, { get() { reads += 1; throw new Error('checkpoint getter invoked'); } });
+    const h = checkpointPreflightHarness(t, { state });
+    assert.throws(() => runGitPullPreflightWithDeps(h.deps), /runtime state checkpoint failed/);
+    assert.equal(reads, 0);
+    assert.deepEqual(h.steps, []);
+    assert.deepEqual(h.restoredStates, []);
+  });
+}
+
+for (const [label, replace] of [
+  ['receipt', state => state],
+  ['manifest', state => { const value = state.manifest; state.manifest = null; return value; }],
+  ['paths', state => { const value = state.manifest.paths; state.manifest.paths = null; return value; }],
+  ['entry', state => { const value = state.manifest.paths[0]; state.manifest.paths[0] = null; return value; }],
+]) {
+  test(`checkpoint proxies are refused without executing traps: ${label}`, t => {
+    const state = checkpointTestState();
+    const value = replace(state);
+    let traps = 0;
+    const proxy = new Proxy(value, { get() { traps += 1; throw new Error('checkpoint proxy invoked'); },
+      getOwnPropertyDescriptor() { traps += 1; throw new Error('checkpoint proxy invoked'); } });
+    if (label === 'manifest') state.manifest = proxy;
+    else if (label === 'paths') state.manifest.paths = proxy;
+    else if (label === 'entry') state.manifest.paths[0] = proxy;
+    const h = checkpointPreflightHarness(t, { state: label === 'receipt' ? proxy : state });
+    assert.throws(() => runGitPullPreflightWithDeps(h.deps), /runtime state checkpoint failed/);
+    assert.equal(traps, 0);
+    assert.deepEqual(h.steps, []);
+  });
+}
+
+for (const [label, mutate] of [
+  ['drops targets', paths => { paths.length = 0; }],
+  ['replaces targets', paths => { paths.splice(0, paths.length, 'memory/unrelated-one.json', 'memory/unrelated-two.json'); }],
+]) {
+  test(`checkpoint producer cannot change canonical expected targets: ${label}`, t => {
+    const h = checkpointPreflightHarness(t);
+    let originalTargets;
+    h.deps.createCheckpoint = paths => {
+      originalTargets = [...paths];
+      mutate(paths);
+      return checkpointTestState(paths);
+    };
+    assert.throws(() => runGitPullPreflightWithDeps(h.deps), /checkpoint manifest does not cover required runtime paths/);
+    assert.deepEqual(originalTargets, [checkpointEntryPath, checkpointMemoryPath]);
+    assert.deepEqual(h.steps, []);
+    assert.deepEqual(h.restoredStates, []);
+    assert.equal(h.logs.includes('[IGNITION] runtime memory checkpointed'), false);
+  });
+}
+
+test('restoration consumes the admitted snapshot even when the producer retains mutable aliases', t => {
+  const state = checkpointTestState();
+  state.checkpointRoot = '.stephanos/local-state-checkpoints';
+  state.latestPointer = `${state.checkpointRoot}/latest.txt`;
+  state.manifest.checkpointDir = checkpointTestDir;
+  state.manifest.createdAt = '2026-12-01T00:00:00.000Z';
+  const h = checkpointPreflightHarness(t, { state });
+  const runStep = h.deps.runStepFn;
+  let mutated = false;
+  h.deps.runStepFn = (...args) => {
+    runStep(...args);
+    if (mutated) return;
+    mutated = true;
+    state.checkpointDir = 'memory/unrelated';
+    state.manifest.checkpointDir = 'memory/unrelated';
+    state.manifest.paths[0].path = 'memory/unrelated.json';
+    state.manifest.paths[0].exists = false;
+    state.manifest.paths.length = 0;
+  };
+  runGitPullPreflightWithDeps(h.deps);
+  assert.equal(h.restoredStates.length, 1);
+  const admitted = h.restoredStates[0];
+  assert.notEqual(admitted, state);
+  assert.equal(admitted.checkpointDir, checkpointTestDir);
+  assert.equal(admitted.manifest.checkpointDir, checkpointTestDir);
+  assert.equal(admitted.checkpointRoot, '.stephanos/local-state-checkpoints');
+  assert.equal(admitted.latestPointer, '.stephanos/local-state-checkpoints/latest.txt');
+  assert.equal(admitted.manifest.createdAt, '2026-12-01T00:00:00.000Z');
+  assert.deepEqual(admitted.manifest.paths, [{ path: checkpointMemoryPath, exists: true }, { path: checkpointEntryPath, exists: true }]);
+  assert.equal(Object.isFrozen(admitted), true);
+  assert.equal(Object.isFrozen(admitted.manifest), true);
+  assert.equal(Object.isFrozen(admitted.manifest.paths), true);
+  assert.ok(admitted.manifest.paths.every(Object.isFrozen));
+});
+
+for (const [label, status] of [['clean checkout', ''], ['tmp directory', '?? tmp/\n'], ['tmp status alias', '?? tmp\n']]) {
+  test(`zero preservation targets need no checkpoint: ${label}`, t => {
+    const h = checkpointPreflightHarness(t, { status });
+    runGitPullPreflightWithDeps(h.deps);
+    assert.deepEqual(h.createdTargets, []);
+    assert.deepEqual(h.restoredStates, []);
+    assert.deepEqual(h.steps.map(step => step.label), ['git-fetch', 'git-pull-ff-only']);
+    assert.equal(h.logs.includes('[IGNITION] runtime memory checkpointed'), false);
+  });
+}
+
+test('mixed tmp and runtime data still require a checkpoint for the real target', t => {
+  const h = checkpointPreflightHarness(t, { status: `?? tmp/\n M ${checkpointMemoryPath}\n`, state: null });
+  assert.throws(() => runGitPullPreflightWithDeps(h.deps), /missing checkpoint directory/);
+  assert.deepEqual(h.createdTargets, [[checkpointMemoryPath]]);
+  assert.deepEqual(h.steps, []);
+  assert.deepEqual(h.restoredStates, []);
+});
+
+test('canonical checkpoint receipt preserves exact targets and false-exists tombstones after pull', t => {
+  const fileOperations = [];
+  const state = createRuntimeStateCheckpoint([checkpointMemoryPath, checkpointEntryPath], {
+    now: () => new Date('2026-12-01T00:00:00.000Z'),
+    pathExists: path => path !== checkpointMemoryPath,
+    makeDir: path => fileOperations.push(['mkdir', path]),
+    copyFile: (from, to) => fileOperations.push(['copy', from, to]),
+    writeFile: path => fileOperations.push(['write', path]),
+  });
+  assert.deepEqual(state.manifest.paths, [{ path: checkpointMemoryPath, exists: false }, { path: checkpointEntryPath, exists: true }]);
+  const h = checkpointPreflightHarness(t, { status: ` D ${checkpointMemoryPath}\n?? ${checkpointEntryPath}\n`, state });
+  const restores = [];
+  h.deps.restoreCheckpoint = value => {
+    assert.equal(h.steps.at(-1).label, 'git-pull-ff-only');
+    restoreRuntimeStateCheckpoint(value, {
+      pathExists: () => true,
+      makeDir: path => restores.push(['mkdir', path]),
+      copyFile: (from, to) => restores.push(['copy', from, to]),
+      removePath: path => restores.push(['remove', path]),
+    });
+  };
+  runGitPullPreflightWithDeps(h.deps);
+  assert.deepEqual(h.createdTargets, [[checkpointEntryPath, checkpointMemoryPath]]);
+  assert.deepEqual(h.steps.map(step => step.label), ['git-restore-runtime-state-before-pull', 'git-fetch', 'git-pull-ff-only']);
+  assert.deepEqual(restores, [['remove', checkpointMemoryPath], ['mkdir', 'memory'], ['copy', `${checkpointTestDir}/${checkpointEntryPath}`, checkpointEntryPath]]);
+  assert.equal(h.logs.includes('[IGNITION] runtime memory checkpointed'), true);
+});
+
+test('checkpoint rejection stops the actual ignition plan before build verify or serve', async t => {
+  const h = checkpointPreflightHarness(t, { state: { checkpointDir: checkpointTestDir } });
+  const lifecycle = [];
+  await assert.rejects(() => runIgnitionPlan({
+    preflightState: { decision: { state: 'build-current' } },
+    runPreflight: async () => { lifecycle.push('preflight'); runGitPullPreflightWithDeps(h.deps); },
+    runBuild: async () => lifecycle.push('build'),
+    runVerify: async () => lifecycle.push('verify'),
+    runPostVerify: async () => lifecycle.push('post-verify'),
+    runServe: async () => lifecycle.push('serve'),
+  }), /runtime state checkpoint failed/);
+  assert.deepEqual(lifecycle, ['preflight']);
+  assert.deepEqual(h.steps, []);
+  assert.deepEqual(h.restoredStates, []);
+});
+
 test('auto-publish requires explicit env flag', () => {
   assert.equal(shouldAutoPublishDist({}), false);
   assert.equal(shouldAutoPublishDist({ STEPHANOS_IGNITION_AUTOPUBLISH_DIST: '1' }), true);
@@ -1485,7 +2145,7 @@ test('auto-publish reuses existing verify result when current', () => {
 test('auto-publish blocks runtime/root/source dirt categories', () => {
   const status = evaluateGitStatusForIgnition([
     ' M stephanos-server/data/memory/durable-memory.json',
-    '?? data/session.json',
+    '?? data/activity/session.json',
     ' M scripts/ignite-stephanos-local.mjs',
   ].join('\n'));
 
@@ -1546,6 +2206,48 @@ test('preflight blocks when branch has no upstream configured', () => {
     }),
     /no upstream tracking branch/i,
   );
+});
+
+
+test('source truth does not label non-main branch behind origin main as source-current', () => {
+  const result = classifySourceUpdateTruth({ currentBranch: 'issue-1278-whatsapp-agent-commands', currentCommit: 'old123', originMainCommit: 'new456', aheadCount: 0, behindCount: 1 });
+  assert.equal(result.ignitionStatus, 'BLOCKED');
+  assert.equal(result.reason, 'non-main-source-truth');
+  assert.equal(result.runningLatestMain, false);
+  assert.equal(result.branchMatchesMain, false);
+  assert.equal(result.blocker.id, 'non-main-source-truth');
+  assert.match(result.blocker.detail, /non-main branch/);
+  assert.match(result.nextSafeAction, /git switch main/);
+});
+
+test('source truth labels main matching origin main as source-current', () => {
+  const result = classifySourceUpdateTruth({ currentBranch: 'main', currentCommit: 'same123', originMainCommit: 'same123', aheadCount: 0, behindCount: 0 });
+  assert.equal(result.ignitionStatus, 'READY');
+  assert.equal(result.reason, 'source-current');
+  assert.equal(result.runningLatestMain, true);
+  assert.equal(result.branchMatchesMain, true);
+});
+
+test('dirty source still blocks before branch switch advice', () => {
+  assert.throws(() => runGitPullPreflightWithDeps({
+    captureStep: (label) => {
+      if (label === 'git-status') return { stdout: ' M scripts/ignite-stephanos-local.mjs\n', stderr: '' };
+      if (label === 'git-branch') return { stdout: 'issue-1278-whatsapp-agent-commands\n', stderr: '' };
+      if (label === 'git-upstream') return { stdout: 'origin/main\n', stderr: '' };
+      if (label === 'git-ahead-behind') return { stdout: '0\t1\n', stderr: '' };
+      throw new Error(`unexpected capture label: ${label}`);
+    },
+    runStepFn: () => { throw new Error('must not fetch or switch'); },
+  }), /local working tree is dirty/);
+});
+
+test('tracked runtime activity dirt blocker gives preserve-then-restore guidance', () => {
+  const blocker = buildTrackedRuntimeActivityDirtBlocker({ userProfile: '%USERPROFILE%', timestamp: '2026-07-10T00-00-00-000Z' });
+  assert.equal(blocker.id, 'tracked-runtime-activity-dirt');
+  assert.equal(blocker.path, 'stephanos-server/data/activity/events.json');
+  assert.match(blocker.detail, /Runtime activity data is dirty inside source repo/);
+  assert.match(blocker.backupPath, /Documents\\Stephanos-openclaw-workspace\\backups\\main-repo-runtime-events\\2026-07-10T00-00-00-000Z\\events\.json/);
+  assert.match(blocker.nextOperatorAction, /git restore/);
 });
 
 test('shouldAutoPull is true unless skip flag is provided', () => {
@@ -1679,4 +2381,49 @@ test('dist freshness compares served commit to current HEAD before origin main',
   assert.equal(staleDist.ignitionStatus, 'BLOCKED');
   assert.equal(staleDist.expectedSourceCommit, 'feature123');
   assert.equal(staleDist.servedCommit, 'main999');
+});
+
+test('G9 source already current reports ALREADY_CURRENT and latest main yes', () => {
+  const proof = projectIgnitionSourceUpdateProof({
+    localHeadBefore: '3fc4fdf1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    originMainHead: '3fc4fdf1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    localHeadAfter: '3fc4fdf1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    statusAssessment: evaluateGitStatusForIgnition(''),
+  });
+  assert.equal(proof.verdict, 'ALREADY_CURRENT');
+  assert.equal(proof.runningLatestMain, true);
+});
+
+test('G9 source updated reports UPDATED with before origin after proof', () => {
+  const proof = projectIgnitionSourceUpdateProof({
+    localHeadBefore: '1111111111111111111111111111111111111111',
+    originMainHead: '2222222222222222222222222222222222222222',
+    localHeadAfter: '2222222222222222222222222222222222222222',
+    statusAssessment: evaluateGitStatusForIgnition(''),
+  });
+  assert.equal(proof.verdict, 'UPDATED');
+  assert.equal(proof.runningLatestMain, true);
+});
+
+test('G9 dirty source blocks pull proof', () => {
+  const proof = projectIgnitionSourceUpdateProof({
+    statusAssessment: evaluateGitStatusForIgnition(' M scripts/ignite-stephanos-local.mjs\n'),
+  });
+  assert.equal(proof.verdict, 'BLOCKED_DIRTY_TREE');
+  assert.deepEqual(proof.dirtyFiles.source, ['scripts/ignite-stephanos-local.mjs']);
+  assert.match(proof.exactBlocker, /Source dirty tree blocks pull/);
+});
+
+test('G9 generated dist dirtiness does not falsely imply source stale', () => {
+  const proof = projectIgnitionSourceUpdateProof({
+    localHeadBefore: '3fc4fdf1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    originMainHead: '3fc4fdf1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    localHeadAfter: '3fc4fdf1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    statusAssessment: evaluateGitStatusForIgnition(' M apps/stephanos/dist/index.html\n?? apps/stephanos/dist/assets/new.js\n'),
+  });
+  assert.equal(proof.verdict, 'ALREADY_CURRENT');
+  assert.equal(proof.sourceClean, true);
+  assert.equal(proof.buildOutputDirty, true);
+  assert.deepEqual(proof.dirtyFiles.source, []);
+  assert.deepEqual(proof.dirtyFiles.generatedDist, ['apps/stephanos/dist/assets/new.js', 'apps/stephanos/dist/index.html']);
 });
