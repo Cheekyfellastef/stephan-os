@@ -14,7 +14,7 @@ test('apps index includes launcher-discoverable agents app', () => {
 test('agents app entry points to dedicated agents surface route', () => {
   const appManifest = readJson(new URL('../apps/agents/app.json', import.meta.url));
   const html = readFileSync(new URL('../apps/agents/index.html', import.meta.url), 'utf8');
-  assert.equal(appManifest.name, 'Agents');
+  assert.equal(appManifest.name, 'Autonomous Agents');
   assert.equal(appManifest.entry, 'index.html');
   assert.match(html, /surface=agents/);
   assert.match(html, /stephanosLauncherShellUrl/);
