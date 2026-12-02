@@ -1106,13 +1106,29 @@ function Get-GamingSignal {
 }
 
 function Read-OverrideMode {
+    # A truly absent override is a clean first boot. A PRESENT but unreadable,
+    # wrong-schema or wrong-typed override is not proof that the operator ended
+    # a forced gaming session. Keep park-all protection until an explicit
+    # SetAuto/ForceOff writes a fresh, valid override.
     if (-not (Test-Path -LiteralPath $overridePath -PathType Leaf)) { return 'AUTO' }
     try {
-        $state = Get-Content -LiteralPath $overridePath -Raw | ConvertFrom-Json
-        $mode = [string]$state.mode
-        if ($mode -in @('AUTO','FORCE_ON','FORCE_OFF')) { return $mode }
+        $raw = Get-Content -LiteralPath $overridePath -Raw
+        # Windows PowerShell 5.1 unwraps single-object JSON arrays in its pipeline.
+        # A present override must have an object wire root, never an array.
+        # Wrong roots retain FORCE_ON until an explicit valid operator override.
+        if ($raw -isnot [string] -or $raw -notmatch '^\s*\{') { return 'FORCE_ON' }
+        $state = $raw | ConvertFrom-Json
+        if (
+            $state -is [pscustomobject] -and
+            $state.schemaVersion -is [string] -and
+            $state.schemaVersion -eq 'stephanos.gaming-resource-override.v1' -and
+            $state.mode -is [string] -and
+            $state.mode -in @('AUTO','FORCE_ON','FORCE_OFF')
+        ) {
+            return [string]$state.mode
+        }
     } catch {}
-    return 'AUTO'
+    return 'FORCE_ON'
 }
 
 function Write-OverrideMode {
@@ -1165,24 +1181,55 @@ function Read-PrepareLease {
         return [pscustomobject]@{ active = $false; processName = ''; profileName = ''; expiresAtUtc = '' }
     }
     try {
-        $lease = Get-Content -LiteralPath $preparePath -Raw | ConvertFrom-Json
-        if ($lease.schemaVersion -ne 'stephanos.gaming-resource-prepare.v1' -or $lease.active -ne $true) {
-            return [pscustomobject]@{ active = $false; processName = ''; profileName = ''; expiresAtUtc = '' }
+        $raw = Get-Content -LiteralPath $preparePath -Raw
+        # Windows PowerShell 5.1 may enumerate a single-object top-level JSON
+        # array into a scalar when piping ConvertFrom-Json. Reject the root
+        # array before parsing, not only after it has been unwrapped.
+        if ($raw -notmatch '^\s*\{') { throw 'GOVERNOR_PREPARE_LEASE_INVALID_ROOT' }
+        $lease = $raw | ConvertFrom-Json
+        # A persisted reviewer/model reservation is a bounded two-minute
+        # capability. Array-valued or wrong-typed JSON must not be coerced by
+        # PowerShell collection comparisons into a live reservation.
+        if ($lease -isnot [pscustomobject] -or
+            $lease.schemaVersion -isnot [string] -or
+            $lease.schemaVersion -ne 'stephanos.gaming-resource-prepare.v1' -or
+            $lease.active -isnot [bool] -or $lease.active -ne $true -or
+            $lease.processName -isnot [string] -or
+            [string]::IsNullOrWhiteSpace($lease.processName) -or
+            $lease.profileName -isnot [string] -or
+            ($lease.createdAtUtc -isnot [string] -and $lease.createdAtUtc -isnot [datetime]) -or
+            ($lease.expiresAtUtc -isnot [string] -and $lease.expiresAtUtc -isnot [datetime])) {
+            throw 'GOVERNOR_PREPARE_LEASE_INVALID_SCHEMA'
         }
-        $expiry = [DateTime]::MinValue
-        if (-not [DateTime]::TryParse([string]$lease.expiresAtUtc, [ref]$expiry)) {
-            Clear-PrepareLease
-            return [pscustomobject]@{ active = $false; processName = ''; profileName = ''; expiresAtUtc = '' }
+        $created = [DateTimeOffset]::MinValue
+        $expiry = [DateTimeOffset]::MinValue
+        $style = [System.Globalization.DateTimeStyles]::AssumeUniversal
+        $culture = [System.Globalization.CultureInfo]::InvariantCulture
+        # ConvertFrom-Json on modern PowerShell materialises ISO UTC JSON strings
+        # as DateTime values. Keep that scalar typed conversion, but never accept
+        # arrays, objects or date-shaped numeric values as reviewer lease authority.
+        $createdText = if ($lease.createdAtUtc -is [datetime]) {
+            $lease.createdAtUtc.ToUniversalTime().ToString('o', $culture)
+        } else { [string]$lease.createdAtUtc }
+        $expiryText = if ($lease.expiresAtUtc -is [datetime]) {
+            $lease.expiresAtUtc.ToUniversalTime().ToString('o', $culture)
+        } else { [string]$lease.expiresAtUtc }
+        if (-not [DateTimeOffset]::TryParse($createdText, $culture, $style, [ref]$created) -or
+            -not [DateTimeOffset]::TryParse($expiryText, $culture, $style, [ref]$expiry)) {
+            throw 'GOVERNOR_PREPARE_LEASE_INVALID_TIME'
         }
-        if ((Get-Date).ToUniversalTime() -ge $expiry.ToUniversalTime()) {
-            Clear-PrepareLease
-            return [pscustomobject]@{ active = $false; processName = ''; profileName = ''; expiresAtUtc = '' }
+        $nowUtc = [DateTimeOffset]::UtcNow
+        if ($created -gt $nowUtc.AddSeconds(5) -or
+            $expiry -le $created -or
+            $expiry -gt $created.AddMinutes(2) -or
+            $nowUtc -ge $expiry) {
+            throw 'GOVERNOR_PREPARE_LEASE_OUTSIDE_BOUNDED_WINDOW'
         }
         return [pscustomobject]@{
             active = $true
-            processName = [string]$lease.processName
-            profileName = [string]$lease.profileName
-            expiresAtUtc = [string]$lease.expiresAtUtc
+            processName = $lease.processName
+            profileName = $lease.profileName
+            expiresAtUtc = $lease.expiresAtUtc
         }
     }
     catch {
@@ -1231,8 +1278,22 @@ function Resolve-GamingProfile {
     $lightweightOnly = $true
     $parkAllModels = $false
     $cooldown = [Math]::Max([Math]::Max(30, $CooldownSeconds), [Math]::Max(5, $ReleaseGraceSeconds))
+    $reviewerReservation = [bool](
+        $RequestedProfileName -eq 'review-large-context' -and
+        $process -eq 'SovereignReviewer' -and
+        -not $Signal.active
+    )
 
-    if ($Signal.airLinkActive) {
+    if ($reviewerReservation) {
+        # Fixed reviewer reservation only. It never parks a model itself; real
+        # game/headset signals are evaluated before this lease and still win.
+        $name = 'review-large-context'
+        $minFree = 2048
+        $lightweightOnly = $false
+        $parkAllModels = $false
+        $cooldown = 30
+    }
+    elseif ($Signal.airLinkActive) {
         $name = 'vr-maximum'
         $minFree = 12288
         $parkAllModels = $true
@@ -1243,7 +1304,7 @@ function Resolve-GamingProfile {
         $minFree = 10240
     }
 
-    if ($RequestedProfileName) {
+    if ($RequestedProfileName -and -not $reviewerReservation) {
         $name = $RequestedProfileName
         if ($RequestedProfileName -eq 'vr-maximum') {
             $minFree = 12288
@@ -1252,7 +1313,7 @@ function Resolve-GamingProfile {
         if ($RequestedProfileName -eq 'heavy-game-maximum') { $minFree = 10240 }
     }
 
-    $custom = Get-ProfileOverride -RequestedProcessName $process
+    $custom = if ($reviewerReservation) { $null } else { Get-ProfileOverride -RequestedProcessName $process }
     if ($custom) {
         if ([string]$custom.name) { $name = [string]$custom.name }
         if ($null -ne $custom.minFreeVramMiB) {
@@ -1584,6 +1645,44 @@ function Write-GovernorState {
     return [pscustomobject]$payload
 }
 
+function Test-InconsistentGovernorIdleState {
+    param($State)
+    if (-not $State) { return $false }
+    $phase = [string]$State.phase
+    # The same protection classification must apply to watcher reconciliation
+    # and reviewer admission. Unknown phases are unsafe even if flags say idle.
+    if ($phase -notin @('NORMAL','REVIEWING','GAMING','PREPARING','COOLDOWN')) { return $true }
+    # NORMAL and REVIEWING are safe only with an internally consistent idle
+    # observation. A contradictory active/model-denial flag remains protected.
+    if ($phase -in @('NORMAL','REVIEWING')) {
+        return [bool]($State.active -eq $true -or $State.localModelAllowed -eq $false)
+    }
+    return $false
+}
+
+function Test-ReviewerReservationBlockedByCooldown {
+    param($State)
+    if (-not $State) { return $false }
+    $phase = [string]$State.phase
+    # A just-ended game or preparation has not yet published its cooldown.
+    # Do not allow a reviewer lease to erase that pending protected transition.
+    if ($phase -in @('GAMING','PREPARING')) { return $true }
+    # Share the idle consistency test with watcher reconciliation. Otherwise
+    # a watcher could clear a denial that reviewer admission would preserve.
+    if ($phase -ne 'COOLDOWN') {
+        return (Test-InconsistentGovernorIdleState -State $State)
+    }
+    $deadline = [DateTimeOffset]::MinValue
+    $parsed = [DateTimeOffset]::TryParse(
+        [string]$State.cooldownUntilUtc,
+        [System.Globalization.CultureInfo]::InvariantCulture,
+        [System.Globalization.DateTimeStyles]::AssumeUniversal,
+        [ref]$deadline
+    )
+    # A missing or corrupt prior deadline cannot authorise a new reviewer lease.
+    return (-not $parsed -or [DateTimeOffset]::UtcNow -lt $deadline.ToUniversalTime())
+}
+
 function Resolve-EffectiveState {
     param($Signal, $PriorState)
 
@@ -1617,6 +1716,27 @@ function Resolve-EffectiveState {
     }
     $nowUtc = (Get-Date).ToUniversalTime()
 
+    # Corrupt or contradictory persisted state is not permission to run a
+    # local model. Recover with park-all even if the prior profile was the
+    # non-parking SovereignReviewer or generic-safe profile.
+    $recoveryProfileRequired = [bool](
+        $PriorState -and (
+            (Test-InconsistentGovernorIdleState -State $PriorState) -or
+            ($PriorState.localModelAllowed -eq $false -and -not [bool]$profile.parkAllModels)
+        )
+    )
+    if ($recoveryProfileRequired) {
+        $profile = [pscustomobject]@{
+            name = 'protected-cooldown-recovery'
+            processName = ''
+            minFreeVramMiB = 12288
+            lightweightOnly = $true
+            parkAllModels = $true
+            cooldownSeconds = [Math]::Min(600, [Math]::Max(30, $CooldownSeconds))
+            customProfileApplied = $false
+        }
+    }
+
     if ($override -eq 'FORCE_OFF') {
         return [pscustomobject]@{
             phase = 'NORMAL'
@@ -1630,6 +1750,18 @@ function Resolve-EffectiveState {
     }
 
     if ($override -eq 'FORCE_ON') {
+        # An explicit forced gaming session must not reuse a cancelled or expired
+        # SovereignReviewer profile or a custom profile that permits local models.
+        # Keep gaming-safe eviction even when no game or headset signal is live.
+        $profile = [pscustomobject]@{
+            name = 'operator-forced-gaming'
+            processName = if ($Signal.gameProcessName) { [string]$Signal.gameProcessName } else { '' }
+            minFreeVramMiB = 12288
+            lightweightOnly = $true
+            parkAllModels = $true
+            cooldownSeconds = [Math]::Min(600, [Math]::Max(30, $CooldownSeconds))
+            customProfileApplied = $false
+        }
         return [pscustomobject]@{
             phase = 'GAMING'
             active = $true
@@ -1641,12 +1773,71 @@ function Resolve-EffectiveState {
         }
     }
 
+    # A reviewer reservation may not replace an unexpired gaming cooldown.
+    # Keep the prior protected profile and deadline, including a malformed
+    # deadline that must fail closed until separately repaired.
+    if (
+        -not $Signal.active -and
+        $lease.active -and
+        [string]$lease.profileName -eq 'review-large-context' -and
+        [string]$lease.processName -eq 'SovereignReviewer' -and
+        (Test-ReviewerReservationBlockedByCooldown -State $PriorState)
+    ) {
+        $protectedProfile = $profile
+        if ($PriorState.profile) { $protectedProfile = $PriorState.profile }
+        $protectedUntilUtc = [string]$PriorState.cooldownUntilUtc
+        $priorDeadline = [DateTimeOffset]::MinValue
+        $deadlineKnown = [DateTimeOffset]::TryParse(
+            [string]$PriorState.cooldownUntilUtc,
+            [System.Globalization.CultureInfo]::InvariantCulture,
+            [System.Globalization.DateTimeStyles]::AssumeUniversal,
+            [ref]$priorDeadline
+        )
+        if ([string]$PriorState.phase -ne 'COOLDOWN' -or -not $deadlineKnown) {
+            # The watcher may not yet have observed the game exit. Start its
+            # cooldown from the original gaming profile, never the reviewer.
+            $protectedSeconds = 0
+            if (
+                -not [int]::TryParse([string]$protectedProfile.cooldownSeconds, [ref]$protectedSeconds) -or
+                $protectedSeconds -lt 30
+            ) {
+                $protectedSeconds = [Math]::Max(30, $CooldownSeconds)
+            }
+            $protectedUntilUtc = $nowUtc.AddSeconds($protectedSeconds).ToString('o')
+        }
+        return [pscustomobject]@{
+            phase = 'COOLDOWN'
+            active = $true
+            reason = 'gaming-session-cooldown'
+            overrideMode = $override
+            profile = $protectedProfile
+            lease = $lease
+            cooldownUntilUtc = $protectedUntilUtc
+        }
+    }
+
     if ($Signal.active) {
         if ($lease.active) { Clear-PrepareLease; $lease = Read-PrepareLease }
         return [pscustomobject]@{
             phase = 'GAMING'
             active = $true
             reason = [string]$Signal.reason
+            overrideMode = $override
+            profile = $profile
+            lease = $lease
+            cooldownUntilUtc = ''
+        }
+    }
+
+    if (
+        $lease.active -and
+        [string]$profile.name -eq 'review-large-context' -and
+        [string]$profile.processName -eq 'SovereignReviewer'
+    ) {
+        return [pscustomobject]@{
+            phase = 'REVIEWING'
+            active = $false
+            reason = 'reviewer-resource-reservation'
             overrideMode = $override
             profile = $profile
             lease = $lease
@@ -1669,16 +1860,22 @@ function Resolve-EffectiveState {
     $cooldownUntil = [DateTime]::MinValue
     $priorWasProtected = $false
     if ($PriorState) {
-        $priorWasProtected = [string]$PriorState.phase -in @('PREPARING','GAMING','COOLDOWN')
+        $priorPhase = [string]$PriorState.phase
+        $priorInconsistent = (Test-InconsistentGovernorIdleState -State $PriorState)
+        $priorWasProtected = [bool](
+            $priorPhase -in @('PREPARING','GAMING','COOLDOWN') -or
+            $priorInconsistent
+        )
         if ([string]$PriorState.cooldownUntilUtc) {
             [void][DateTime]::TryParse([string]$PriorState.cooldownUntilUtc, [ref]$cooldownUntil)
         }
-        if (
-            $priorWasProtected -and
-            [string]$PriorState.phase -ne 'COOLDOWN' -and
-            $cooldownUntil -eq [DateTime]::MinValue
-        ) {
-            $cooldownUntil = $nowUtc.AddSeconds([int]$profile.cooldownSeconds)
+        if ($priorWasProtected -and ($priorInconsistent -or $cooldownUntil -eq [DateTime]::MinValue)) {
+            # Unknown/contradictory persisted phases must rebuild a bounded
+            # cooldown even if they carry a parseable expired or far-future
+            # deadline; otherwise a watcher may first publish NORMAL and then
+            # admit a reviewer. A consistent COOLDOWN with a valid expired
+            # deadline may still expire as intended.
+            $cooldownUntil = $nowUtc.AddSeconds([Math]::Max(30, [int]$profile.cooldownSeconds))
         }
     }
 
@@ -1901,6 +2098,9 @@ function Invoke-GovernorOneShot {
             Clear-PrepareLease
         }
         elseif ($Action -eq 'PrepareGaming') {
+            if ($ProfileName -eq 'review-large-context') {
+                if ($ProcessName -ne 'SovereignReviewer' -or (Get-GamingSignal).active -or (Test-ReviewerReservationBlockedByCooldown -State (Read-GovernorState))) { throw 'REVIEWER_RESERVATION_BLOCKED_BY_GAMING_COOLDOWN' }
+            }
             if ((Read-OverrideMode) -eq 'FORCE_OFF') { throw 'GAMING_RESOURCE_PREPARE_BLOCKED_BY_FORCE_OFF' }
             Write-PrepareLease -RequestedProcessName $ProcessName -RequestedProfileName $ProfileName | Out-Null
         }
