@@ -1,5 +1,16 @@
 # Maximum Stack Integration Complete
 
+> **Qualification — 2026-12-02:** Completion labels, pass counts, service state, and
+> verification claims below are historical reports from 2026-12-01. Their scope
+> was limited and they have not been requalified for the current revision.
+> Source corrections are under review. This document does not establish
+> current-head native adoption, runtime commissioning, or complete browser/Quest
+> behavior. Use the existing PR's final exact-head evidence for current results
+> and the existing native owner's guarded workflow for status and commissioning.
+> Historical reports do not authorize service replacement or reuse of old PIDs.
+
+**Historical report follows; its completion labels are not a current readiness receipt.**
+
 **Date:** December 1, 2026
 **Status:** ✅ **FULLY INTEGRATED - AS FAR UP THE STACK AS POSSIBLE**
 **Mission:** Take Stephanos AI and Flywheel as far up the stack as possible

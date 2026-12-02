@@ -272,13 +272,20 @@ describe('Operator Inbox V1', () => {
 
     it('puts unacknowledged items before acknowledged items at same priority', () => {
       const items = [
-        createInboxItem({ type: 'attention', title: 'Unacked medium', priority: 'medium' }),
         new OperatorInboxItem({
           id: 'acked-medium',
           type: 'review',
           title: 'Acked medium',
           priority: 'medium',
+          createdAt: '2026-11-29T09:00:00Z',
           acknowledgedAt: '2026-11-29T10:00:00Z',
+        }),
+        new OperatorInboxItem({
+          id: 'unacked-medium',
+          type: 'attention',
+          title: 'Unacked medium',
+          priority: 'medium',
+          createdAt: '2026-11-29T11:00:00Z',
         }),
       ];
 
@@ -287,6 +294,9 @@ describe('Operator Inbox V1', () => {
       assert.ok(result.ok);
       assert.equal(result.items[0].title, 'Unacked medium');
       assert.equal(result.items[1].title, 'Acked medium');
+      assert.deepEqual(result.counts, { total: 2, unacknowledged: 1, acknowledged: 1 });
+      const persisted = importInboxState(exportInboxState(items)).data;
+      assert.deepEqual(persisted.items.map(item => item.id), ['unacked-medium', 'acked-medium']);
     });
 
     it('sorts by creation time within same priority', () => {

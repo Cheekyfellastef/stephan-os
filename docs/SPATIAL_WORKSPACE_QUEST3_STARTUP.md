@@ -1,5 +1,16 @@
 # Stephanos Spatial Workspace - Quest 3 VR Startup Guide
 
+> **Qualification — 2026-12-02:** Completion labels, pass counts, service state, and
+> verification claims below are historical reports from 2026-12-01. Their scope
+> was limited and they have not been requalified for the current revision.
+> Source corrections are under review. This document does not establish
+> current-head native adoption, runtime commissioning, or complete browser/Quest
+> behavior. Use the existing PR's final exact-head evidence for current results
+> and the existing native owner's guarded workflow for status and commissioning.
+> Historical reports do not authorize service replacement or reuse of old PIDs.
+
+**Historical report follows; its completion labels are not a current readiness receipt.**
+
 **Last Updated**: 2026-12-01 22:10 GMT
 **Status**: ✅ All viewport rendering fixes applied, ready for Quest 3 testing
 
@@ -66,8 +77,8 @@ Access URL: `http://localhost:4174/apps/spatial-bridge/quest-entry.html`
 ### Method 1: Browser Tab (Recommended)
 
 1. **Open Quest Browser** from Quest Home menu
-2. **Navigate**: `http://localhost:4174/apps/spatial-bridge/quest-entry.html`
-   - Note: `localhost` in Quest browser refers to the linked PC
+2. **Navigate** using the canonical access URL verified by the existing native owner.
+   - A PC loopback check does not establish access from the headset's own browser.
 3. **Click "Enter Spatial Workspace"** button (will be enabled in VR mode)
 4. **Accept WebXR permissions** when prompted
 
@@ -215,23 +226,19 @@ Three panels appear on left side:
 ### ChatGPT Window Not Connecting
 
 1. **Verify SpatialWindow.exe is running**: Check Task Manager for process
-2. **Restart services**:
-   ```powershell
-   # Stop existing servers
-   taskkill /F /FI "PID eq 37872"  # Web server PID
-   taskkill /F /FI "PID eq 26088"  # Window host PID
-
-   # Restart (from project root)
-   node apps/spatial-bridge/server-simple.mjs
-   node scripts/spatial-window-host.mjs
-   ```
+2. **Use the existing guarded owner workflow for recovery.** Continue with the
+   original native owner for this task and request current status before any
+   service action. That workflow must establish current process identity and
+   preserve active custody before an admitted recovery. Do not reuse historical
+   PIDs or start an alternate/manual server from these notes.
 
 ### Quest Link/Air Link Connection Issues
 
 1. **Check USB cable**: Use high-speed USB 3.0+ cable for Quest Link
 2. **Network same subnet**: Air Link requires both devices on same Wi-Fi network (5GHz recommended)
 3. **Oculus app on PC**: Ensure Meta Quest app is running and logged in
-4. **Restart services**: Both headset and Oculus app
+4. **Follow the existing guarded owner diagnosis** before any service recovery;
+   these historical notes are not a restart procedure.
 
 ### WebGL Preview Black Canvas
 
@@ -287,7 +294,7 @@ The `viewportWindow()` function created **solid opaque boxes** as window frames 
         ┌─────────▼──────────┐
         │ Port 4174          │
         │ Web Server         │
-        │ (server-simple.mjs)│
+        │ Historical server │
         └────────┬───────────┘
                  │ Captures window content
         ┌────────▼──────────────┐

@@ -1,5 +1,16 @@
 # Spatial Workspace Black Rectangles Fix (Phase 3 - 2026-12-01 21:52 GMT)
 
+> **Qualification — 2026-12-02:** Completion labels, pass counts, service state, and
+> verification claims below are historical reports from 2026-12-01. Their scope
+> was limited and they have not been requalified for the current revision.
+> Source corrections are under review. This document does not establish
+> current-head native adoption, runtime commissioning, or complete browser/Quest
+> behavior. Use the existing PR's final exact-head evidence for current results
+> and the existing native owner's guarded workflow for status and commissioning.
+> Historical reports do not authorize service replacement or reuse of old PIDs.
+
+**Historical report follows; its completion labels are not a current readiness receipt.**
+
 **Issue ID**: INC-2026-12-01-003
 **Related to**: INC-2026-12-01-002 (WebGL errors), INC-2026-12-01-viewport-rotation
 **Component**: `apps/spatial-bridge/holodeck-room-v1.mjs` - viewport scene visibility
@@ -115,7 +126,7 @@ Changed vertex order in `renderViewportScene()` to use **right-handed winding** 
 ## Next Steps for User
 
 1. **Connect Quest 3** to PC via Quest Link cable or Air Link (wireless)
-2. **Open spatial workspace** in VR browser at `http://localhost:4174/apps/spatial-bridge/quest-entry.html`
+2. **Open spatial workspace** in the browser using the canonical URL verified by the existing native owner; PC loopback alone does not establish headset access.
 3. **Verify viewport windows**:
    - Should show textured O'Neill Cylinder scenes through hollow frames
    - Not black rectangles

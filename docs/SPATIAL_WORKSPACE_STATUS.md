@@ -1,5 +1,16 @@
 # Stephanos Spatial Workspace - Current Status (2026-12-01)
 
+> **Qualification — 2026-12-02:** Completion labels, pass counts, service state, and
+> verification claims below are historical reports from 2026-12-01. Their scope
+> was limited and they have not been requalified for the current revision.
+> Source corrections are under review. This document does not establish
+> current-head native adoption, runtime commissioning, or complete browser/Quest
+> behavior. Use the existing PR's final exact-head evidence for current results
+> and the existing native owner's guarded workflow for status and commissioning.
+> Historical reports do not authorize service replacement or reuse of old PIDs.
+
+**Historical report follows; its completion labels are not a current readiness receipt.**
+
 ## ✅ OPERATIONAL & READY FOR VR TESTING
 
 ### Executive Summary
@@ -156,8 +167,9 @@ This is **informational only** - the production spatial window host runs on port
 2. `apps/spatial-bridge/quest-entry.html`
    - Enhanced error handling with diagnostic logging
 
-3. `apps/spatial-bridge/server-simple.mjs`
-   - Minimal HTTP server for serving spatial workspace (fallback when port 4173 blocked)
+3. Historical alternate-server observation
+   - This PR does not supply a fallback server procedure. Use the existing native
+     owner's guarded runtime workflow to establish the canonical service and URL.
 
 ### Documentation Created
 - `docs/incidents/2026-12-01-spatial-workspace-webgl-error.md` - Detailed incident report
@@ -168,7 +180,7 @@ This is **informational only** - the production spatial window host runs on port
 ## Next Steps for Full VR Testing
 
 1. **Connect Quest 3** via Quest Link cable or Air Link (wireless)
-2. **Access spatial workspace** through Quest browser at localhost:4174
+2. **Access spatial workspace** through the canonical URL verified by the existing native owner; a PC loopback check does not establish headset access.
 3. **Verify viewport windows** are attached to walls at correct orientations
 4. **Test ChatGPT integration**: Select window → type → verify response appears
 5. **Test voice capability**: Configure headset mic in Windows → use ChatGPT Voice button

@@ -329,6 +329,112 @@ try {
     }
     return { ...contextState, firstTextures, image: await shot('spatial-room-initial') };
   });
+  await check('real WebGL viewport draws keep attributes in bounds, display the NPOT image and preserve light and line colors', async () => {
+    const observed = await page.evaluate(async () => {
+      const { createHolodeckRoomRenderer } = await import('./holodeck-room-v1.mjs');
+      const require = (condition, message) => { if (!condition) throw new Error(message); };
+      const source = Array.from(document.scripts, script => script.textContent)
+        .map(text => text.match(/data:image\/jpeg;base64,[A-Za-z0-9+/=]+/)?.[0]).filter(Boolean);
+      require(source.length === 1, 'The existing embedded viewport image must be uniquely identified.');
+      const embedded = new Image(); embedded.src = source[0]; await embedded.decode();
+      const green = document.createElement('canvas'); green.width = 3; green.height = 5;
+      const paint = green.getContext('2d'); paint.fillStyle = '#00ff00'; paint.fillRect(0, 0, 3, 5);
+
+      function render(textureImage, { eye = [0,1.6,-4], target = [0,1.6,-6], linesOnly = false } = {}) {
+        const canvas = document.createElement('canvas'); canvas.width = 480; canvas.height = 320;
+        const gl = canvas.getContext('webgl', { alpha:false, antialias:false, preserveDrawingBuffer:true });
+        require(Boolean(gl), 'The isolated source fixture requires real WebGL 1.');
+        const sizes = new WeakMap(), draws = [];
+        let background;
+        const nativeUpload = gl.bufferData.bind(gl), nativeDraw = gl.drawArrays.bind(gl);
+        gl.bufferData = (...args) => {
+          nativeUpload(...args);
+          if (args[0] === gl.ARRAY_BUFFER) sizes.set(gl.getParameter(gl.ARRAY_BUFFER_BINDING),
+            gl.getBufferParameter(gl.ARRAY_BUFFER, gl.BUFFER_SIZE));
+        };
+        gl.drawArrays = (primitive, first, count) => {
+          if (linesOnly && primitive !== gl.LINES) return;
+          if (!background) {
+            const cleared = new Uint8Array(4);
+            gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, cleared);
+            background = Array.from(cleared.slice(0, 3));
+          }
+          const program = gl.getParameter(gl.CURRENT_PROGRAM), attributes = [];
+          for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_ATTRIBUTES); i++) {
+            const name = gl.getActiveAttrib(program, i).name, location = gl.getAttribLocation(program, name);
+            if (!gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_ENABLED)) continue;
+            const buffer = gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING);
+            const size = gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_SIZE);
+            const type = gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_TYPE);
+            const stride = gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_STRIDE);
+            const offset = gl.getVertexAttribOffset(location, gl.VERTEX_ATTRIB_ARRAY_POINTER);
+            const bytes = type === gl.FLOAT || type === gl.INT || type === gl.UNSIGNED_INT ? 4
+              : type === gl.SHORT || type === gl.UNSIGNED_SHORT ? 2
+              : type === gl.BYTE || type === gl.UNSIGNED_BYTE ? 1 : 0;
+            require(bytes > 0, 'Unqualified vertex attribute type: ' + name);
+            const required = count === 0 ? 0 : offset + (first + count - 1) * (stride || size * bytes) + size * bytes;
+            require(sizes.get(buffer) >= required, `${name}: ${sizes.get(buffer)} bytes cannot cover ${first}+${count} vertices (${required} bytes).`);
+            attributes.push({ name, sizeBytes:sizes.get(buffer), requiredBytes:required });
+          }
+          if (primitive === gl.LINES) {
+            require(!attributes.some(attribute => attribute.name === 'aTexCoord'), 'Line draws must not consume solid UV coordinates.');
+            require(!gl.getUniform(program, gl.getUniformLocation(program, 'uUseTexture')), 'Line draws must retain their own colors.');
+          }
+          draws.push({ primitive:primitive === gl.LINES ? 'LINES' : 'TRIANGLES', first, count, attributes });
+          nativeDraw(primitive, first, count);
+        };
+        const renderer = createHolodeckRoomRenderer({ gl, textureImage });
+        try {
+          const geometry = renderer.geometry;
+          require(geometry.texCoords.length === geometry.solidVertexCount * 2, 'Every room solid vertex requires its own UV pair.');
+          for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
+            require(gl.getTexParameter(gl.TEXTURE_2D, axis) === gl.CLAMP_TO_EDGE, 'Both NPOT texture axes must clamp in actual WebGL state.');
+          renderer.drawPreview({ eye, target });
+          require(gl.getError() === gl.NO_ERROR, 'Real WebGL draw reported an error.');
+          const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+          gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+          require(gl.getError() === gl.NO_ERROR, 'Real WebGL pixel read reported an error.');
+          const middle = (Math.floor(canvas.height / 2) * canvas.width + Math.floor(canvas.width / 2)) * 4;
+          const centre = Array.from(pixels.slice(middle, middle + 4));
+          const colors = new Set(); let changedPixels = 0, coloredLinePixels = 0;
+          for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+            const i = (y * canvas.width + x) * 4, color = pixels.slice(i, i + 3);
+            if (color.every((value, axis) => value === background[axis])) continue;
+            changedPixels++;
+            if (color[0] > 0 || color[2] > 0) coloredLinePixels++;
+            if (x > 120 && x < 360 && y > 80 && y < 240 && colors.size < 64) colors.add(Array.from(color).join(','));
+          }
+          require(draws.some(draw => draw.primitive === 'LINES'), 'The real line draw must be exercised.');
+          if (!linesOnly) require(draws.some(draw => draw.primitive === 'TRIANGLES'), 'The real solid draw must be exercised.');
+          return { textureSize:[textureImage.width,textureImage.height], solidVertices:geometry.solidVertexCount,
+            uvVertices:geometry.texCoords.length / 2, centre, centralDistinctColors:colors.size,
+            changedPixels, coloredLinePixels, background, draws, png:canvas.toDataURL('image/png') };
+        } finally { renderer.dispose(); }
+      }
+
+      const actual = render(embedded);
+      require(actual.centralDistinctColors >= 8, 'The embedded image must render varied pixels, not a black or uniformly colored viewport.');
+      const npot = render(green);
+      require(npot.centre[1] > 100 && npot.centre[0] < 5 && npot.centre[2] < 5,
+        'The NPOT green texture must reach the centre viewport pixel.');
+      const lights = render(green, { eye:[-2.6,2.8,-1.8], target:[-2.6,3.175,-2] });
+      require(lights.centre[0] > 100 && lights.centre[1] > 150 && lights.centre[2] > 200,
+        'The ceiling luminaire must retain its pale emissive color instead of the green viewport image.');
+      const lines = render(green, { linesOnly:true });
+      require(lines.changedPixels > 20 && lines.coloredLinePixels > 20,
+        'Isolated grid and cube lines must retain red/blue color components instead of sampling the green viewport image.');
+      const png = actual.png;
+      for (const proof of [actual,npot,lights,lines]) delete proof.png;
+      return { syntheticSourceFixture:true, nativeWindowConnected:false, physicalHeadsetVerified:false, actual,npot,lights,lines,png };
+    });
+    const { png, ...detail } = observed;
+    assert.ok(png.startsWith('data:image/png;base64,'));
+    const bytes = Buffer.from(png.slice('data:image/png;base64,'.length), 'base64');
+    assert.ok(bytes.length > 100 && bytes.length < 2 * 1024 * 1024);
+    const path = `${proofRoot}/spatial-viewport-embedded-image.png`;
+    await writeFile(path, bytes); result.screenshots.push(path);
+    return { ...detail, image:{path,sha256:digest(bytes)} };
+  });
   await check('real furniture controls cross the old movement limits while resting cubes follow and reload with the table',async()=>{
     const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,`${a} != ${b}`);
     const readSaved=()=>page.evaluate(()=>({

@@ -159,8 +159,10 @@ export function sortInboxItems(items) {
     if (priorityDiff !== 0) return priorityDiff;
 
     // Unacknowledged items first
-    if (!a.isAcknowledged && b.isAcknowledged) return -1;
-    if (a.isAcknowledged && !b.isAcknowledged) return 1;
+    const aAcknowledged = a.acknowledgedAt !== undefined;
+    const bAcknowledged = b.acknowledgedAt !== undefined;
+    if (!aAcknowledged && bAcknowledged) return -1;
+    if (aAcknowledged && !bAcknowledged) return 1;
 
     return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
   });

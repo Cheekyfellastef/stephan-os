@@ -88,6 +88,7 @@ function triangle(g, a, b, c, color, emissive = 0) {
   for (const point of [a, b, c]) {
     g.solidPositions.push(...point); g.solidColors.push(...color);
     g.normals.push(...cross.map(n => n / length)); g.emissions.push(emissive);
+    if (g.texCoords) g.texCoords.push(0, 0);
   }
 }
 function quad(g, a, b, c, d, color, emissive = 0) {
@@ -224,14 +225,13 @@ function renderViewportScene(g, viewport, time = 0) {
 
     g.emissions.push(0.4); // Mark as texture-receptive (>0.3 threshold in shader)
 
-    // Store UV coordinates in custom attributes array for texture mapping
-    if (!g.texCoords) g.texCoords = [];
+    // Keep UV entries aligned with the solid vertices, including window frames.
     g.texCoords.push(...uvs[i]);
   }
 }
 
 export function createHolodeckRoomGeometry({keyboardTilt=0}={}) {
-  const g = { positions: [], colors: [], solidPositions: [], solidColors: [], normals: [], emissions: [] };
+  const g = { positions: [], colors: [], solidPositions: [], solidColors: [], normals: [], emissions: [], texCoords: [] };
   const { halfWidth:w, frontZ:f, backZ:b, height:h } = HOLODECK_ROOM;
   const furnitureRanges={};
   const startFurniture=id=>{furnitureRanges[id]=Object.fromEntries(['positions','solidPositions'].map(key=>[key,{start:g[key].length}]));};
@@ -374,13 +374,6 @@ export function createHolodeckCubeGeometry(state={}) {
       for(const axis of [right,up]) line(g,add3(end,scale3(axis,-0.006*distance)),add3(end,scale3(axis,0.006*distance)),pointer.targeted?WARM:ICE);
     }
   }
-  // Pad texCoords to match all solid vertices (default UV(0,0) for non-textured surfaces)
-  if (g.texCoords && g.texCoords.length/2 < g.solidPositions.length/3) {
-    const missingVertices = g.solidPositions.length/3 - g.texCoords.length/2;
-    for (let i = 0; i < missingVertices; i++) {
-      g.texCoords.push(0, 0); // Default UV coordinates
-    }
-  }
   return {...Object.fromEntries(Object.entries(g).map(([key,value])=>[key,new Float32Array(value)])),
     vertexCount:g.positions.length/3,solidVertexCount:g.solidPositions.length/3};
 }
@@ -434,8 +427,9 @@ function createProgram(gl) {
     }
 
     void main() {
-      // Use viewport texture if enabled and emission indicates textured surface
-      if (uUseTexture && vEmission > 0.3) {
+      // Only viewport surfaces carry emission 0.4. Lights use 1.0 and keep
+      // their original emissive colors instead of sampling the viewport image.
+      if (uUseTexture && vEmission > 0.3 && vEmission < 0.5) {
         vec4 texel = texture2D(uViewportTexture, vTexCoord); // WebGL 1.0 compatible
         gl_FragColor = vec4(texel.rgb * vColor, 1.0);
         return;
@@ -507,7 +501,8 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   if (textureImage) {
     viewportTexture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, viewportTexture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    // The embedded image is non-power-of-two; WebGL 1 requires clamped axes.
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -523,11 +518,11 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   }
   const solid={Position:buffer(geometry.solidPositions),Color:buffer(geometry.solidColors),
     Normal:buffer(geometry.normals),Emission:buffer(geometry.emissions)};
-  // UV coordinates padded to match all vertices; (0,0) for non-viewport surfaces
+  // Each solid vertex owns a UV pair; non-viewport surfaces use (0,0).
   const texCoords = geometry.texCoords ? buffer(geometry.texCoords) : null;
   const lines={Position:buffer(geometry.positions),Color:buffer(geometry.colors)};
-  // Bind TexCoord for texture mapping on viewport windows only (others default to 0,0)
-  if (texCoords) { solid.TexCoord = texCoords; lines.TexCoord = texCoords; }
+  // Line vertices have a separate layout and never consume the solid UV buffer.
+  if (texCoords) solid.TexCoord = texCoords;
   const roomArrays=Object.fromEntries(['positions','solidPositions','normals']
     .map(key=>[key,geometry[key].slice()]));
   let roomVersion='';
@@ -605,6 +600,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     }
     gl.uniform1f(glassLocation,0);
     bind(solid); gl.drawArrays(gl.TRIANGLES,0,geometry.solidVertexCount);
+    gl.uniform1i(useTextureLocation,0);
     bind(lines); gl.drawArrays(gl.LINES,0,geometry.vertexCount);
     display?.draw(projection,view);
     gl.useProgram(program);
@@ -641,6 +637,10 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     const {projection,view}=previewMatrices(Math.max(1,width),Math.max(1,height),eye,target);
     begin(null); gl.viewport(0,0,width,height); draw(projection,view,updateCube(state));
   }
-  function dispose() { display?.dispose();buffers.forEach(handle=>gl.deleteBuffer(handle)); gl.deleteProgram(program); }
+  function dispose() {
+    display?.dispose();buffers.forEach(handle=>gl.deleteBuffer(handle));
+    if (viewportTexture) gl.deleteTexture(viewportTexture);
+    gl.deleteProgram(program);
+  }
   return Object.freeze({geometry,drawFrame,drawPreview,dispose});
 }

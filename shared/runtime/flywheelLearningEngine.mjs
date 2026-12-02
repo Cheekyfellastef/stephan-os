@@ -37,6 +37,11 @@ export class FlywheelLearningEngine {
    * Capture current state/activity
    */
   captureCurrentState() {
+    this._captureObservation();
+    this.saveToStorage();
+  }
+
+  _captureObservation() {
     const observation = {
       timestamp: new Date().toISOString(),
       windowTitle: document.title,
@@ -51,7 +56,7 @@ export class FlywheelLearningEngine {
     }
 
     this.observations.get(sessionId).push(observation);
-    this.saveToStorage();
+    return observation;
   }
 
   /**
@@ -59,11 +64,11 @@ export class FlywheelLearningEngine {
    */
   recordAction(actionType, context = {}) {
     const now = Date.now();
-    const lastObservation = this._getLastObservation();
+    let lastObservation = this._getLastObservation();
 
     if (!lastObservation || (now - new Date(lastObservation.timestamp).getTime() > 60000)) {
       // New minute window
-      this.captureCurrentState();
+      lastObservation = this._captureObservation();
     }
 
     const action = {
@@ -79,14 +84,13 @@ export class FlywheelLearningEngine {
 
     // Detect immediate patterns (e.g., file editing sequence)
     this._detectImmediatePattern(actionType, context);
+    this.saveToStorage();
   }
 
   /**
    * Track file edit activity
    */
   trackFileEdit(filePath, editType = 'modify') {
-    this.recordAction('file_edit', { filePath, editType });
-
     // Count edits per file
     if (!this._fileEditCounts) {
       this._fileEditCounts = new Map();
@@ -94,20 +98,20 @@ export class FlywheelLearningEngine {
 
     const currentCount = this._fileEditCounts.get(filePath) || 0;
     this._fileEditCounts.set(filePath, currentCount + 1);
+    this.recordAction('file_edit', { filePath, editType });
   }
 
   /**
    * Track time spent in different areas/tools
    */
   trackTimeSpent(areaName, durationMs) {
-    this.recordAction('time_spent', { area: areaName, duration: durationMs });
-
     if (!this._timeByArea) {
       this._timeByArea = new Map();
     }
 
     const current = this._timeByArea.get(areaName) || 0;
     this._timeByArea.set(areaName, current + durationMs);
+    this.recordAction('time_spent', { area: areaName, duration: durationMs });
   }
 
   /**
@@ -225,11 +229,11 @@ export class FlywheelLearningEngine {
   getMetrics() {
     return {
       fileEditFrequency: {
-        total: Array(this._fileEditCounts?.values() || []).reduce((a, b) => a + b, 0),
+        total: Array.from(this._fileEditCounts?.values() || []).reduce((a, b) => a + b, 0),
         uniqueFiles: this._fileEditCounts?.size || 0
       },
       timeDistribution: Object.fromEntries(
-        (this._timeByArea?.entries() || []).map(([area, ms]) => [
+        Array.from(this._timeByArea?.entries() || []).map(([area, ms]) => [
           area,
           { totalMs: ms, formatted: this._formatDuration(ms) }
         ])
@@ -279,13 +283,19 @@ export class FlywheelLearningEngine {
 
   _shouldAnalyzeToday() {
     const today = new Date().toDateString();
-    const lastAnalysis = localStorage.getItem('flywheel_last_analysis');
+    try {
+      const lastAnalysis = localStorage.getItem('flywheel_last_analysis');
 
-    if (lastAnalysis !== today) {
-      localStorage.setItem('flywheel_last_analysis', today);
+      if (lastAnalysis !== today) {
+        localStorage.setItem('flywheel_last_analysis', today);
+        return true;
+      }
+      return false;
+    } catch (error) {
+      // A denied or full browser store must not prevent the launcher from loading.
+      console.warn('[Flywheel] Daily analysis marker unavailable; continuing in memory:', error);
       return true;
     }
-    return false;
   }
 
   _detectActiveContext() {
@@ -311,12 +321,13 @@ export class FlywheelLearningEngine {
   }
 
   _getLastObservation() {
+    let lastObservation = null;
     for (const [sessionId, observations] of this.observations.entries()) {
       if (observations.length > 0) {
-        return observations[observations.length - 1];
+        lastObservation = observations[observations.length - 1];
       }
     }
-    return null;
+    return lastObservation;
   }
 
   _detectFrequentlyEditedFiles() {
@@ -335,6 +346,7 @@ export class FlywheelLearningEngine {
   _detectTimeSinks() {
     const threshold = 30 * 60 * 1000; // 30 minutes in ms
     const sinks = [];
+    const totalTime = Array.from(this._timeByArea?.values() || []).reduce((a, b) => a + b, 0);
 
     for (const [area, totalMs] of (this._timeByArea || []).entries()) {
       if (totalMs >= threshold) {
@@ -342,7 +354,7 @@ export class FlywheelLearningEngine {
           area,
           totalMs,
           formatted: this._formatDuration(totalMs),
-          percentage: Math.round((totalMs / Array(this._timeByArea.values()).reduce((a,b) => a+b, 0)) * 100)
+          percentage: totalTime > 0 ? Math.round((totalMs / totalTime) * 100) : 0
         });
       }
     }

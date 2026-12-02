@@ -5,10 +5,11 @@
  * conversation memory visible without opening Stephanos AI.
  */
 
-import { conversationMemory, getRecentSessions } from './conversationMemory.mjs';
+import { getRecentSessions } from './conversationMemory.mjs';
 
 const MEMORY_INSIGHTS_SELECTOR = '.launcher-memory-insights';
 const MAX_INSIGHTS = 3;
+let memoryUpdateTimer = null;
 
 /**
  * Get recent memory insights for display
@@ -16,11 +17,16 @@ const MAX_INSIGHTS = 3;
 export function getRecentMemoryInsights() {
   const sessions = getRecentSessions(MAX_INSIGHTS);
 
-  return sessions.map(session => ({
-    topic: session.topics && session.topics.length > 0 ? session.topics[0] : 'general',
-    messageCount: session.messages?.length || 0,
-    snippet: (session.messages?.slice(-1)[0]?.content || 'No content').substring(0, 60) + '...'
-  }));
+  return sessions.map(session => {
+    const messages = Array.isArray(session.messages) ? session.messages : [];
+    const topic = Array.isArray(session.topics) ? session.topics[0] : undefined;
+    const content = messages.at(-1)?.content;
+    return {
+      topic: typeof topic === 'string' && topic ? topic : 'general',
+      messageCount: messages.length,
+      snippet: (typeof content === 'string' && content ? content : 'No content').substring(0, 60) + '...'
+    };
+  });
 }
 
 /**
@@ -36,10 +42,6 @@ export function createMemoryInsightsDisplay() {
     container.setAttribute('aria-label', 'Recent memory insights');
 
     // Insert after learning status or at top of launcher
-    const insertPoint = document.querySelector('.launcher-learning-status') ||
-                        document.querySelector('#project-registry') ||
-                        document.body;
-
     if (document.querySelector('.launcher-learning-status')) {
       document.querySelector('.launcher-learning-status').insertAdjacentElement('afterend', container);
     } else if (document.querySelector('#project-registry')) {
@@ -57,27 +59,35 @@ export function createMemoryInsightsDisplay() {
  */
 export function updateMemoryInsights(container) {
   const insights = getRecentMemoryInsights();
+  const element = (tag, className, text) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
 
   if (insights.length === 0) {
-    container.innerHTML = '<div class="memory-empty">💾 Memory will show insights here after conversations</div>';
+    container.replaceChildren(element('div', 'memory-empty', '💾 Memory will show insights here after conversations'));
     return;
   }
 
-  container.innerHTML = `
-    <div class="memory-header">
-      <span class="memory-icon">💾</span>
-      <span class="memory-title">Recent Insights (${insights.length})</span>
-    </div>
-    <div class="memory-list">
-      ${insights.map(INSIGHT => `
-        <div class="memory-item" data-topic="${insight.topic}">
-          <span class="memory-topic">#${insight.topic}</span>
-          <span class="memory-snippet">${insight.snippet}</span>
-          <span class="memory-count">${insight.messageCount} msgs</span>
-        </div>
-      `).join('')}
-    </div>
-  `;
+  const header = element('div', 'memory-header');
+  header.append(
+    element('span', 'memory-icon', '💾'),
+    element('span', 'memory-title', `Recent Insights (${insights.length})`)
+  );
+  const list = element('div', 'memory-list');
+  for (const insight of insights) {
+    const item = element('div', 'memory-item');
+    item.dataset.topic = insight.topic;
+    item.append(
+      element('span', 'memory-topic', `#${insight.topic}`),
+      element('span', 'memory-snippet', insight.snippet),
+      element('span', 'memory-count', `${insight.messageCount} msgs`)
+    );
+    list.append(item);
+  }
+  container.replaceChildren(header, list);
 }
 
 /**
@@ -86,12 +96,15 @@ export function updateMemoryInsights(container) {
 export function startMemoryUpdates(intervalMs = 60_000) {
   createMemoryInsightsDisplay();
 
-  setInterval(() => {
-    const container = document.querySelector(MEMORY_INSIGHTS_SELECTOR);
-    if (container) {
-      updateMemoryInsights(container);
-    }
-  }, intervalMs);
+  if (memoryUpdateTimer === null) {
+    memoryUpdateTimer = setInterval(() => {
+      const container = document.querySelector(MEMORY_INSIGHTS_SELECTOR);
+      if (container) {
+        updateMemoryInsights(container);
+      }
+    }, intervalMs);
+  }
+  return memoryUpdateTimer;
 }
 
 /**

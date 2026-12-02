@@ -9,6 +9,7 @@ import { flywheelLearningEngine } from './flywheelLearningEngine.mjs';
 
 const LEARNING_STATUS_SELECTOR = '.launcher-learning-status';
 const UPDATE_INTERVAL_MS = 30_000; // Update every 30 seconds
+let learningStatusUpdateTimer = null;
 
 /**
  * Create and inject learning status indicator into launcher header
@@ -120,13 +121,15 @@ function updateFlywheelTileBadge(status) {
 export function startLearningStatusUpdates() {
   createLearningStatusIndicator();
 
-  // Update every UPDATE_INTERVAL_MS
-  setInterval(() => {
-    const indicator = document.querySelector(LEARNING_STATUS_SELECTOR);
-    if (indicator) {
-      updateLearningStatus(indicator);
-    }
-  }, UPDATE_INTERVAL_MS);
+  if (learningStatusUpdateTimer === null) {
+    learningStatusUpdateTimer = setInterval(() => {
+      const indicator = document.querySelector(LEARNING_STATUS_SELECTOR);
+      if (indicator) {
+        updateLearningStatus(indicator);
+      }
+    }, UPDATE_INTERVAL_MS);
+  }
+  return learningStatusUpdateTimer;
 }
 
 /**

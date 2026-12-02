@@ -1,5 +1,16 @@
 # Goal Verification: Maximum Stack Integration
 
+> **Qualification — 2026-12-02:** Completion labels, pass counts, service state, and
+> verification claims below are historical reports from 2026-12-01. Their scope
+> was limited and they have not been requalified for the current revision.
+> Source corrections are under review. This document does not establish
+> current-head native adoption, runtime commissioning, or complete browser/Quest
+> behavior. Use the existing PR's final exact-head evidence for current results
+> and the existing native owner's guarded workflow for status and commissioning.
+> Historical reports do not authorize service replacement or reuse of old PIDs.
+
+**Historical report follows; its completion labels are not a current readiness receipt.**
+
 **Goal:** Take stephanos ai and the flywheel as far up the stack as we can take them
 **Date Verified:** 2026-12-01
 **Verification Method:** Code inspection, regression protection checks, integration analysis
@@ -256,11 +267,12 @@ The following would require modifying the launcher framework itself (not possibl
 
 To verify the integration works:
 
-### 1. Start Server
-```bash
-cd "C:\Users\Stephan Callear\Documents\GitHub\stephan-os"
-node index.html --open
-```
+### 1. Confirm the Existing Runtime
+
+Use the original native owner's existing guarded workflow to obtain current
+runtime status and the canonical access URL. Continue commissioning through that
+same owner with active custody preserved. These historical notes are not a
+manual server-start or replacement procedure.
 
 ### 2. Observe Launcher Header
 

@@ -304,8 +304,12 @@ export function getRelatedConversations(topic, options = {}) {
 
 export function getRecentSessions(maxResults = 3) {
   // Get all sessions sorted by updatedAt descending
+  const sessionTime = session => {
+    const timestamp = Date.parse(session.updatedAt || session.createdAt || '');
+    return Number.isFinite(timestamp) ? timestamp : 0;
+  };
   const sessionsArray = Array.from(conversationMemory.store.entries())
     .map(([id, session]) => ({ id, ...session }))
-    .sort((a, b) => (b.updatedAt || 0) - (a.createdAt || 0));
+    .sort((a, b) => sessionTime(b) - sessionTime(a));
   return sessionsArray.slice(0, maxResults);
 }

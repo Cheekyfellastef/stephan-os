@@ -15,6 +15,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 
 const execFileAsync = promisify(execFile);
 
@@ -337,7 +338,7 @@ class LandingPageValidator {
 export { LandingPageValidator, CRITICAL_LANDING_PAGE_FILES };
 
 // Run if executed directly
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const validator = new LandingPageValidator();
 
   validator.validate().then(passed => {
