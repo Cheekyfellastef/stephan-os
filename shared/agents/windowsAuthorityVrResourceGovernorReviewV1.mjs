@@ -28,6 +28,11 @@ const CURRENT_GOVERNOR_SOURCE_CONTRACTS = Object.freeze([
   Object.freeze({ blobSha: 'ae71e1e79ead63efeb5a4d73f4bce6a01ee0f1d9', size: 48838 }),
   Object.freeze({ blobSha: '9513dfe995a35087e1d715ef0c4dff4ca3578295', size: 49674 }),
   Object.freeze({ blobSha: '844e5d11b74a7fa864c0160f76fffd7addfbc221', size: 64032, reviewerReservation: true, corruptOverrideFailClosed: true, scalarOverrideSchema: true, typedPrepareLease: true, dateParsedUtcLease: true, objectRootOverride: true }),
+  // Native probe ownership is a different complete-source contract from the
+  // old synchronous Ollama helpers. It keeps the same caller action estate,
+  // existing production preparation semantics and gaming priority. This registration and
+  // its parent pin still require the separate protected bootstrap review.
+  Object.freeze({ blobSha: 'b8ffb91e1719452b388b4b02ae35a281fbf209c1', size: 103516, nativeCustody: true }),
 ]);
 
 const finding = (code, summary = code) => Object.freeze({
@@ -124,6 +129,176 @@ function parameterPrefix(source) {
   return end >= 0 ? source.slice(0, end) : source.slice(0, 2500);
 }
 
+function governorFunction(source, name) {
+  // Diagnostic inspection of an already byte-registered source only. This is
+  // not a PowerShell parser and never makes an unknown source eligible.
+  const marker = 'function ' + name + ' {';
+  const start = source.indexOf(marker);
+  if (start < 0 || source.indexOf(marker, start + marker.length) >= 0) return '';
+  const next = source.indexOf('\nfunction ', start + marker.length);
+  return source.slice(start, next < 0 ? source.length : next);
+}
+
+function reviewAuthorityRestrictions(source, findings) {
+  const params = parameterPrefix(source);
+  if (/\$(?:Path|Executable|Command|Script|Arguments?|Url|Uri|TaskName|ServiceName)\b/i.test(params)) {
+    findings.push(finding(
+      'vr-governor-caller-command-authority-forbidden',
+      'Governor parameters may not accept caller-selected paths, executables, commands, tasks, services or URLs.',
+    ));
+  }
+
+  for (const [pattern, code, summary] of [
+    [/\b(?:Invoke-Expression|Invoke-Command|Start-Job|ScriptBlock::Create)\b|\biex\b|cmd\.exe/i, 'vr-governor-dynamic-execution-forbidden', 'Dynamic shell or PowerShell execution is forbidden.'],
+    [/\bStart-Process\b|taskkill/i, 'vr-governor-process-mutation-widened', 'The registered real-VR stop helper grants no additional process-start or arbitrary kill authority.'],
+    [/\b(?:Register|New|Start|Stop|Unregister)-ScheduledTask(?:Action|Trigger|Principal|SettingsSet)?\b/i, 'vr-governor-scheduled-task-authority-forbidden', 'Scheduled-task mutation is outside the governor.'],
+    [/\b(?:Start|Stop|Restart|Set|New|Remove)-Service\b|sc\.exe/i, 'vr-governor-service-authority-forbidden', 'Windows service mutation is outside the governor.'],
+    [/\b(?:Set-ItemProperty|New-ItemProperty|Remove-ItemProperty)\b/i, 'vr-governor-registry-mutation-forbidden', 'Registry mutation is outside the governor.'],
+    [/\b(?:Invoke-WebRequest|Invoke-RestMethod|WebClient|HttpClient|curl|wget)\b/i, 'vr-governor-network-authority-forbidden', 'Network authority is outside the governor.'],
+    [/\bgit(?:\.exe)?\s+(?:push|reset|clean|rebase|checkout|switch|merge|stash|fetch)\b/i, 'vr-governor-git-mutation-forbidden', 'Git mutation is outside the governor.'],
+    [/\b(?:Restart-Computer|Stop-Computer|shutdown\.exe)\b/i, 'vr-governor-host-mutation-forbidden', 'Host restart or shutdown authority is outside the governor.'],
+    [/\$env:[A-Z0-9_]+_COMMAND\b/i, 'vr-governor-command-env-forbidden', 'Environment-selected command authority is forbidden.'],
+  ]) forbidPattern(findings, source, pattern, code, summary);
+
+}
+
+function reviewNativeGovernor(source, findings) {
+  // Whole-source identity remains the authority boundary. These scoped checks
+  // document the safety properties the native-custody registration depends on,
+  // so a future registered revision cannot silently inherit the legacy rules.
+  const requirements = [
+    ['', "[ValidateSet('Watch','Reconcile','Status','ObserveAdmission','PrepareGaming','CancelPrepare','SetAuto','ForceOn','ForceOff')][string]$Action = 'Watch'", 'action-estate-widened'],
+    ['', "if ($MyInvocation.InvocationName -ne '.' -and $Action -eq 'ObserveAdmission') {", 'readonly-admission-observation-missing'],
+    ['', "if ($MyInvocation.InvocationName -eq '.') { return }", 'definition-only-import-missing'],
+    ['', "$workspaceRoot = Join-Path $env:USERPROFILE 'Documents\\Stephanos-openclaw-workspace'", 'workspace-root-not-fixed'],
+    ['', "$statePath = Join-Path $stateRoot 'vr-resource-governor-current.json'", 'state-path-not-fixed'],
+    ['', "$overridePath = Join-Path $stateRoot 'gaming-resource-override.json'", 'override-path-not-fixed'],
+    ['', "$preparePath = Join-Path $stateRoot 'gaming-resource-prepare.json'", 'prepare-path-not-fixed'],
+    ['', "$profilesPath = Join-Path $stateRoot 'gaming-resource-profiles.json'", 'profiles-path-not-fixed'],
+    ['', "$telemetryPath = Join-Path $stateRoot 'gaming-resource-governor-events.jsonl'", 'telemetry-path-not-fixed'],
+    ['Get-GovernorNativeMetadataApiV1', '$identity.ImpersonationLevel -ne [Security.Principal.TokenImpersonationLevel]::None', 'native-impersonation-gate-missing'],
+    ['Get-GovernorNativeMetadataApiV1', 'IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)', 'native-normal-token-gate-missing'],
+    ['Get-GovernorNativeMetadataApiV1', '[IntPtr]::Size -ne 8 -or -not [Environment]::Is64BitProcess', 'native-x64-gate-missing'],
+    ['Get-GovernorNativeMetadataApiV1', "$kernel = 'C:\\Windows\\System32\\kernel32.dll'", 'native-kernel-library-not-fixed'],
+    ['Get-GovernorNativeMetadataApiV1', "$ntdll = 'C:\\Windows\\System32\\ntdll.dll'", 'native-nt-library-not-fixed'],
+    ['New-GovernorMutationMutex', '$security.SetAccessRuleProtection($true, $false)', 'native-owner-dacl-unprotected'],
+    ['New-GovernorMutationMutex', "('Global\\Stephanos.VrResourceGovernor.V1.' + $userSid.Value)", 'native-owner-mutex-not-fixed'],
+    ['New-GovernorMutationMutex', '$rules.Count -ne 2', 'native-owner-estate-widened'],
+    ['Enter-GovernorMutationOwner', '$acquired = $mutex.WaitOne(0)', 'native-owner-acquisition-unbounded'],
+    ['Invoke-GovernorNativeProbe', "[ValidateSet('GpuSnapshot','OllamaInventory','OllamaStop')][string]$Operation", 'native-probe-estate-widened'],
+    ['Invoke-GovernorNativeProbe', "$arguments = '--query-gpu=memory.free,memory.used,memory.total,utilization.gpu --format=csv,noheader,nounits'", 'native-gpu-command-widened'],
+    ['Invoke-GovernorNativeProbe', "if ($Operation -eq 'OllamaInventory') { $arguments = 'ps' }", 'native-inventory-command-widened'],
+    ['Invoke-GovernorNativeProbe', "$Model -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$'", 'native-model-identity-unbounded'],
+    ['Invoke-GovernorNativeProbe', "$arguments = 'stop ' + $Model", 'native-model-stop-command-widened'],
+    ['Invoke-GovernorNativeProbe', '$child.StartInfo.UseShellExecute = $false', 'native-shell-execution-enabled'],
+    ['Invoke-GovernorNativeProbe', '$child.StartInfo.RedirectStandardOutput = $true', 'native-stdout-unbounded'],
+    ['Invoke-GovernorNativeProbe', '$child.StartInfo.RedirectStandardError = $true', 'native-stderr-unbounded'],
+    ['Invoke-GovernorNativeProbe', '[math]::Min(1000, 5000 - $script:governorNativeClock.Elapsed.TotalMilliseconds)', 'native-probe-deadline-unbounded'],
+    ['Invoke-GovernorNativeProbe', "if ($total -gt 32768) { $reason = 'OUTPUT_LIMIT'; break }", 'native-probe-output-unbounded'],
+    ['Invoke-GovernorNativeProbe', 'if ($child.HasExited -and $outDone -and $errDone)', 'native-exit-evidence-incomplete'],
+    ['Invoke-GovernorNativeProbe', "if ($child.ExitCode -ne 0) { $reason = 'NONZERO_EXIT'; break }", 'native-nonzero-failclose-missing'],
+    ['Invoke-GovernorNativeProbe', '$exitProven = -not $startAttempted', 'native-start-uncertainty-not-held'],
+    ['Invoke-GovernorNativeProbe', '$exitProven = $child.WaitForExit(500)', 'native-retained-child-cleanup-unbounded'],
+    ['Invoke-GovernorNativeProbe', "throw 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN'", 'native-unproven-exit-not-held'],
+    ['Set-GovernorNativeCustodyHold', 'Assert-GovernorMutationOwner -AllowAbandoned:$Held', 'native-hold-owner-proof-missing'],
+    ['Set-GovernorNativeCustodyHold', '$script:governorNativeProbeExitProven -ne $true', 'native-release-exit-proof-missing'],
+    ['Set-GovernorNativeCustodyHold', '-cne $script:governorNativeAttemptDigest', 'native-release-attempt-proof-missing'],
+    ['Set-GovernorNativeCustodyHold', '$heldState.nativeProbeAttempt.ownerCreationFileTime -ne $epoch.ownerCreationFileTime', 'native-release-birth-proof-missing'],
+    ['Set-GovernorNativeCustodyHold', "$heldState.nativeProbeAttempt.phase='BOUND'", 'native-attempt-binding-missing'],
+    ['Set-GovernorNativeCustodyHold', "@('heavyModelAllowed',$false),@('localModelAllowed',$false)", 'native-held-model-denial-missing'],
+    ['Assert-GovernorNativeCustodyUnheld', '$state.nativeProbeCustodyHeld -isnot [bool] -or $state.nativeProbeCustodyHeld -ne $false', 'native-held-state-failclose-missing'],
+    ['Assert-GovernorRecoveryDeadlineV1', "$elapsed -lt $script:governorRecoveryLastElapsed -or $elapsed -gt 5000) { throw 'GOVERNOR_RECOVERY_OBSERVATION_UNPROVEN' }", 'native-recovery-deadline-unbounded'],
+    ['Get-GovernorProbeCandidatesV1', "$name -ieq 'nvidia-smi.exe' -or $name -ieq 'ollama.exe'", 'native-recovery-domain-widened'],
+    ['Get-GovernorProbeCandidatesV1', 'if(++$count -gt 4096 -or', 'native-recovery-census-unbounded'],
+    ['Get-GovernorProbeCandidatesV1', 'if($pidValue -eq 0 -or $rows.Count -ge 64)', 'native-recovery-candidate-estate-unbounded'],
+    ['Assert-GovernorServePinV1', '$Pin.birth -ne $birth', 'native-recovery-process-birth-missing'],
+    ['Assert-GovernorServePinV1', "$command -cne ('\"'+$path+'\" serve') -and $command -cne ($path+' serve')", 'native-recovery-serve-command-widened'],
+    ['Assert-GovernorRecoveryStateHandleV1', '$info.links -ne 1', 'native-recovery-hardlink-rejection-missing'],
+    ['Assert-GovernorRecoveryStateHandleV1', '$info.low -gt 32768', 'native-recovery-state-unbounded'],
+    ['Invoke-GovernorHeldProbeRecoveryV1', "if($pin.hash -cnotin @('4ccefcbfecc50fb6526471adabbc20869dd614e29e351120b15083cb174b0b8a','61bb47664837c91af44e6bb0a9d3237e89ae9d87ed20ecdccf53284125db74b0'))", 'native-recovery-executable-pins-widened'],
+    ['Invoke-GovernorHeldProbeRecoveryV1', 'Open-GovernorRecoveryParentPinsV1 $stateRoot', 'native-recovery-parent-pins-missing'],
+    ['Invoke-GovernorHeldProbeRecoveryV1', '[IO.FileShare]::None', 'native-recovery-state-exclusion-missing'],
+    ['Invoke-GovernorHeldProbeRecoveryV1', 'originalBytesBase64=[Convert]::ToBase64String($original)', 'native-recovery-original-evidence-missing'],
+    ['Invoke-GovernorHeldProbeRecoveryV1', "historicalOutcome='UNKNOWN'", 'native-recovery-historical-outcome-invented'],
+    ['Invoke-GovernorHeldProbeRecoveryV1', '[IO.FileMode]::CreateNew', 'native-recovery-audit-overwrite-allowed'],
+    ['Invoke-GovernorHeldProbeRecoveryV1', '$audit.Flush($true)', 'native-recovery-durable-audit-missing'],
+    ['Invoke-GovernorHeldProbeRecoveryV1', '(Get-GovernorBytesDigestV1 $check) -cne $digest', 'native-recovery-state-digest-missing'],
+    ['Invoke-GovernorHeldProbeRecoveryV1', "@('nativeProbeCustodyHeld',$false),@('heavyModelAllowed',$false),@('localModelAllowed',$false)", 'native-recovery-grants-model-authority'],
+    ['Invoke-GovernorHeldProbeRecoveryV1', 'catch {return $false}', 'native-recovery-failure-open'],
+    ['Start-GovernorCpuProbeContinuity', '$script:governorCpuPriorStateSha256', 'native-cpu-prior-publication-proof-missing'],
+    ['Start-GovernorCpuProbeContinuity', "$Effective.phase -cne 'NORMAL'", 'native-cpu-nonidle-grant'],
+    ['Start-GovernorCpuProbeContinuity', '($now - $priorAt).TotalMilliseconds -gt 10000)', 'native-cpu-prior-observation-unbounded'],
+    ['Start-GovernorCpuProbeContinuity', 'if ($remaining -le 0 -or $remaining -gt 5000) { return }', 'native-cpu-lease-unbounded'],
+    ['Revoke-GovernorCpuProbeContinuity', '$state.cpuProbeContinuity.allowed = $false', 'native-cpu-revocation-missing'],
+    ['Get-LoadedOllamaModels', 'Invoke-GovernorNativeProbe -Operation OllamaInventory', 'native-inventory-owner-bypass'],
+    ['Get-LoadedOllamaModels', "throw 'OLLAMA_INVENTORY_INVALID'", 'native-inventory-shape-unchecked'],
+    ['Get-LoadedOllamaModels', 'Set-GovernorDependencyUnknown', 'native-inventory-failure-becomes-empty'],
+    ['Get-GpuSnapshot', 'Set-GovernorDependencyUnknown', 'native-gpu-failure-becomes-success'],
+    ['Stop-OllamaModel', 'Invoke-GovernorNativeProbe -Operation OllamaStop -Model $Model', 'native-model-stop-owner-bypass'],
+    ['Read-GovernorState', "throw 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN'", 'native-corrupt-state-custody-erased'],
+    ['Read-GovernorState', "$raw -notmatch '^\\s*\\{'", 'native-state-object-root-unchecked'],
+    ['Read-GovernorState', '$state.phase -isnot [string]', 'native-state-phase-untyped'],
+    ['Read-GovernorState', '$state.active -isnot [bool]', 'native-state-active-untyped'],
+    ['Read-GovernorState', '$state.localModelAllowed -isnot [bool]', 'native-state-permission-untyped'],
+    ['Write-GovernorState', 'Assert-GovernorNativeCustodyUnheld', 'native-publication-custody-bypass'],
+    ['Write-GovernorState', 'heavyModelAllowed = [bool]($script:governorDependencyHealthy -and -not $ShouldParkHeavy)', 'native-heavy-model-denial-missing'],
+    ['Write-GovernorState', 'localModelAllowed = [bool]($script:governorDependencyHealthy -and -not ($Active -and $ParkAllModels))', 'native-local-model-denial-missing'],
+    ['Write-GovernorState', 'zeroLocalModelInvariant = [bool]($script:governorDependencyHealthy -and $ZeroLocalModelInvariant)', 'native-zero-model-proof-missing'],
+    ['Invoke-Reconcile', '$modelsToPark = if ($parkAllModels) { @($loadedBefore) } else { @($heavyBefore) }', 'native-park-all-selection-missing'],
+    ['Invoke-Reconcile', 'Revoke-GovernorCpuProbeContinuity', 'native-reconcile-revocation-missing'],
+    ['Invoke-ImmediateVrModelEviction', 'if (-not (Test-RealAirLinkActive)) { return $false }', 'native-headset-eviction-gate-widened'],
+    ['Stop-OllamaRuntimeForRealVr', 'Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop', 'native-observed-runtime-stop-missing'],
+    ['Invoke-GovernorWatchTick', '[void](Invoke-ImmediateVrModelEviction)', 'native-immediate-headset-eviction-missing'],
+    ['Invoke-GovernorWatchTick', '$guardIntervalSeconds = if ($effective.active -and $effective.profile.parkAllModels) { 0.5 } else { 5 }', 'native-gaming-guard-cadence-widened'],
+    ['Invoke-GovernorWatchTick', '$idleHeartbeatDue = ($now.ToUniversalTime() - $observedUtc).TotalSeconds -ge 5', 'native-idle-heartbeat-stale'],
+    ['Read-OverrideMode', "$raw -notmatch '^\\s*\\{'", 'native-override-object-root-unchecked'],
+    ['Read-OverrideMode', "if (-not (Test-Path -LiteralPath $overridePath -ErrorAction Stop)) { return 'AUTO' }", 'native-override-genuine-absence-unproven'],
+    ['Read-OverrideMode', '$info.PSIsContainer -or $info.Length -lt 2 -or $info.Length -gt 32768', 'native-override-present-object-unbounded'],
+    ['Read-OverrideMode', '($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0', 'native-override-reparse-point-accepted'],
+    ['Read-OverrideMode', '$state.schemaVersion -is [string]', 'native-override-schema-untyped'],
+    ['Read-OverrideMode', "schemaVersion -eq 'stephanos.gaming-resource-override.v1'", 'native-override-schema-unchecked'],
+    ['Read-OverrideMode', '$state.mode -is [string]', 'native-override-mode-untyped'],
+    ['Read-OverrideMode', "$state.mode -in @('AUTO','FORCE_ON','FORCE_OFF')", 'native-override-mode-estate-widened'],
+    ['Read-OverrideMode', "return 'FORCE_ON'", 'native-corrupt-override-failure-open'],
+    ['Read-PrepareLease', '$lease -isnot [pscustomobject]', 'native-lease-shape-untyped'],
+    ['Read-PrepareLease', "$raw -notmatch '^\\s*\\{'", 'native-lease-object-root-unchecked'],
+    ['Read-PrepareLease', '$lease.schemaVersion -isnot [string]', 'native-lease-schema-untyped'],
+    ['Read-PrepareLease', '$lease.active -isnot [bool]', 'native-lease-active-untyped'],
+    ['Read-PrepareLease', '$lease.processName -isnot [string]', 'native-lease-principal-untyped'],
+    ['Read-PrepareLease', '$lease.profileName -isnot [string]', 'native-lease-profile-untyped'],
+    ['Read-PrepareLease', '$lease.createdAtUtc -isnot [string]', 'native-lease-creation-untyped'],
+    ['Read-PrepareLease', '$lease.expiresAtUtc -isnot [string]', 'native-lease-expiry-untyped'],
+    ['Read-PrepareLease', '$lease.createdAtUtc -isnot [datetime]', 'native-lease-parsed-creation-untyped'],
+    ['Read-PrepareLease', '$lease.expiresAtUtc -isnot [datetime]', 'native-lease-parsed-expiry-untyped'],
+    ['Read-PrepareLease', '$expiry -gt $created.AddMinutes(2)', 'native-lease-expiry-unbounded'],
+    ['Read-PrepareLease', '$created -gt $nowUtc.AddSeconds(5)', 'native-lease-creation-in-future'],
+    ['Invoke-GovernorOneShot', 'Exit-GovernorMutationOwner -Owner $script:governorMutationOwner', 'native-owner-release-missing'],
+  ];
+  for (const [name, literal, code] of requirements) {
+    requireLiteral(findings, name ? governorFunction(source, name) : source, literal,
+      'vr-governor-' + code, 'Registered native governor contract requires: ' + (name || 'entry point') + ': ' + code + '.');
+  }
+  const probe = governorFunction(source, 'Invoke-GovernorNativeProbe');
+  requirePattern(findings, probe,
+    /Set-GovernorNativeCustodyHold -Held \$true[\s\S]+\$startAttempted = \$true[\s\S]+\$started = \$child\.Start\(\)/,
+    'vr-governor-native-launch-before-custody', 'Persist and bind custody before attempting any native launch.');
+  requirePattern(findings, probe,
+    /if \(-not \$exitProven\) \{[\s\S]+throw 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN'[\s\S]+\$script:governorNativeProbeExitProven = \$true[\s\S]+Set-GovernorNativeCustodyHold -Held \$false/,
+    'vr-governor-native-release-before-exit-proof', 'An unresolved retained child must prevent custody release.');
+  const recovery = governorFunction(source, 'Invoke-GovernorHeldProbeRecoveryV1');
+  requirePattern(findings, recovery,
+    /\$first=@\(Get-GovernorProbeCandidatesV1 \$clock\)[\s\S]+\$second=@\(Get-GovernorProbeCandidatesV1 \$clock\)[\s\S]+\$audit\.Flush\(\$true\)[\s\S]+\$final=@\(Get-GovernorProbeCandidatesV1 \$clock\)[\s\S]+\$stream\.Write\(\$bytes,0,\$bytes\.Length\)/,
+    'vr-governor-native-recovery-evidence-order-unproven', 'Archive original bytes and re-prove the closed native census before retiring custody.');
+  reviewAuthorityRestrictions(source, findings);
+  // There is exactly one retained Process start/kill site, inside the owned
+  // closed-operation probe. Shell-based legacy invocations are not admissible.
+  if ((source.match(/\$child\.Start\(\)/g) || []).length !== 1
+    || (source.match(/\$child\.Kill\(\)/g) || []).length !== 1
+    || /&\s+\$OllamaExecutable\b/.test(source)) {
+    findings.push(finding('vr-governor-native-process-estate-widened'));
+  }
+}
+
 function reviewGovernor(source, findings) {
   const observed = { blobSha: blobSha(source), size: Buffer.byteLength(source, 'utf8') };
   const sourceContract = CURRENT_GOVERNOR_SOURCE_CONTRACTS.find((entry) =>
@@ -137,6 +312,10 @@ function reviewGovernor(source, findings) {
   if (sourceContract.reviewerReservation && (!sourceContract.typedPrepareLease || !sourceContract.dateParsedUtcLease || !sourceContract.objectRootOverride)) {
     findings.push(finding('vr-governor-reviewer-lease-contract-unqualified',
       'Reviewer-capable source requires a typed UTC creation time and a maximum two-minute prepare lease.'));
+    return;
+  }
+  if (sourceContract.nativeCustody) {
+    reviewNativeGovernor(source, findings);
     return;
   }
   for (const [literal, code, summary] of [
@@ -365,25 +544,7 @@ function reviewGovernor(source, findings) {
     'vr-governor-eviction-health-not-zero-model-bound',
     'Eviction health must include the zero-model invariant.',
   );
-  const params = parameterPrefix(source);
-  if (/\$(?:Path|Executable|Command|Script|Arguments?|Url|Uri|TaskName|ServiceName)\b/i.test(params)) {
-    findings.push(finding(
-      'vr-governor-caller-command-authority-forbidden',
-      'Governor parameters may not accept caller-selected paths, executables, commands, tasks, services or URLs.',
-    ));
-  }
-
-  for (const [pattern, code, summary] of [
-    [/\b(?:Invoke-Expression|Invoke-Command|Start-Job|ScriptBlock::Create)\b|\biex\b|cmd\.exe/i, 'vr-governor-dynamic-execution-forbidden', 'Dynamic shell or PowerShell execution is forbidden.'],
-    [/\bStart-Process\b|taskkill/i, 'vr-governor-process-mutation-widened', 'The registered real-VR stop helper grants no additional process-start or arbitrary kill authority.'],
-    [/\b(?:Register|New|Start|Stop|Unregister)-ScheduledTask(?:Action|Trigger|Principal|SettingsSet)?\b/i, 'vr-governor-scheduled-task-authority-forbidden', 'Scheduled-task mutation is outside the governor.'],
-    [/\b(?:Start|Stop|Restart|Set|New|Remove)-Service\b|sc\.exe/i, 'vr-governor-service-authority-forbidden', 'Windows service mutation is outside the governor.'],
-    [/\b(?:Set-ItemProperty|New-ItemProperty|Remove-ItemProperty)\b/i, 'vr-governor-registry-mutation-forbidden', 'Registry mutation is outside the governor.'],
-    [/\b(?:Invoke-WebRequest|Invoke-RestMethod|WebClient|HttpClient|curl|wget)\b/i, 'vr-governor-network-authority-forbidden', 'Network authority is outside the governor.'],
-    [/\bgit(?:\.exe)?\s+(?:push|reset|clean|rebase|checkout|switch|merge|stash|fetch)\b/i, 'vr-governor-git-mutation-forbidden', 'Git mutation is outside the governor.'],
-    [/\b(?:Restart-Computer|Stop-Computer|shutdown\.exe)\b/i, 'vr-governor-host-mutation-forbidden', 'Host restart or shutdown authority is outside the governor.'],
-    [/\$env:[A-Z0-9_]+_COMMAND\b/i, 'vr-governor-command-env-forbidden', 'Environment-selected command authority is forbidden.'],
-  ]) forbidPattern(findings, source, pattern, code, summary);
+  reviewAuthorityRestrictions(source, findings);
 
   const ollamaInvocations = source.split(/\r?\n/).filter((line) => /&\s+\$OllamaExecutable\b/.test(line));
   if (ollamaInvocations.length !== 2

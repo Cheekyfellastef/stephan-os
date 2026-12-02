@@ -25,6 +25,123 @@ function blobSha(content) {
 // This candidate registration is still a protected self-change and the
 // separate bootstrap regression at the end of this file must keep holding.
 const governor = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/sovereign-reviewer-256k.ps1', import.meta.url), 'utf8');
+const nativeGovernor = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/native-custody-04019.ps1', import.meta.url), 'utf8');
+const NATIVE_GOVERNOR_BLOB = 'b8ffb91e1719452b388b4b02ae35a281fbf209c1';
+const NATIVE_GOVERNOR_SIZE = 103516;
+
+test('native-custody fixture binds the whole source and grants source-review evidence only', () => {
+  assert.equal(blobSha(nativeGovernor), NATIVE_GOVERNOR_BLOB);
+  assert.equal(Buffer.byteLength(nativeGovernor), NATIVE_GOVERNOR_SIZE);
+  const review = analyzeWindowsAuthorityVrResourceGovernorReviewV1(input(nativeGovernor));
+  assert.equal(review.eligible, true);
+  assert.equal(review.clean, true, JSON.stringify(review.findings));
+  assert.deepEqual(review.findings, []);
+  assert.deepEqual(review.reviewedPaths, [PATH]);
+  assert.equal(review.proofRefs.length, 1);
+  assert.ok(review.proofRefs[0].includes('#' + NATIVE_GOVERNOR_BLOB + ':' + NATIVE_GOVERNOR_SIZE));
+  for (const key of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority']) {
+    assert.equal(review[key], false);
+  }
+});
+
+const nativeFaults = [
+  ['normal-token owner', 'IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)', 'IsInRole([Security.Principal.WindowsBuiltInRole]::Guest)', 'native-normal-token-gate-missing'],
+  ['fixed native library', "$kernel = 'C:\\Windows\\System32\\kernel32.dll'", "$kernel = $env:UNTRUSTED_DLL", 'native-kernel-library-not-fixed'],
+  ['cross-process mutex', '$acquired = $mutex.WaitOne(0)', '$acquired = $true', 'native-owner-acquisition-unbounded'],
+  ['fixed probe operation', "[ValidateSet('GpuSnapshot','OllamaInventory','OllamaStop')][string]$Operation", "[string]$Operation", 'native-probe-estate-widened'],
+  ['shell execution', '$child.StartInfo.UseShellExecute = $false', '$child.StartInfo.UseShellExecute = $true', 'native-shell-execution-enabled'],
+  ['bounded output', "if ($total -gt 32768) { $reason = 'OUTPUT_LIMIT'; break }", "if ($total -gt 32768000) { $reason = 'OUTPUT_LIMIT'; break }", 'native-probe-output-unbounded'],
+  ['nonzero probe exit', "if ($child.ExitCode -ne 0) { $reason = 'NONZERO_EXIT'; break }", "if ($false) { $reason = 'NONZERO_EXIT'; break }", 'native-nonzero-failclose-missing'],
+  ['uncertain start', '$exitProven = -not $startAttempted', '$exitProven = $true', 'native-start-uncertainty-not-held'],
+  ['bounded retained-child cleanup', '$exitProven = $child.WaitForExit(500)', '$exitProven = $true', 'native-retained-child-cleanup-unbounded'],
+  ['exit proof before release', '$script:governorNativeProbeExitProven -ne $true', '$false', 'native-release-exit-proof-missing'],
+  ['same attempt before release', '-cne $script:governorNativeAttemptDigest', '-cne ""', 'native-release-attempt-proof-missing'],
+  ['same process birth before release', '$heldState.nativeProbeAttempt.ownerCreationFileTime -ne $epoch.ownerCreationFileTime', '$false', 'native-release-birth-proof-missing'],
+  ['recovery deadline', '$elapsed -lt $script:governorRecoveryLastElapsed -or $elapsed -gt 5000', '$elapsed -gt 500000', 'native-recovery-deadline-unbounded'],
+  ['closed executable pins', "'61bb47664837c91af44e6bb0a9d3237e89ae9d87ed20ecdccf53284125db74b0'", "'unverified-any-image'", 'native-recovery-executable-pins-widened'],
+  ['unknown historical outcome', "historicalOutcome='UNKNOWN'", "historicalOutcome='SUCCESS'", 'native-recovery-historical-outcome-invented'],
+  ['immutable recovery archive', '[IO.FileMode]::CreateNew', '[IO.FileMode]::Create', 'native-recovery-audit-overwrite-allowed'],
+  ['durable recovery archive', '$audit.Flush($true)', '$audit.Flush($false)', 'native-recovery-durable-audit-missing'],
+  ['CPU continuity expiry', '$remaining -le 0 -or $remaining -gt 5000', '$remaining -le 0 -or $remaining -gt 500000', 'native-cpu-lease-unbounded'],
+  ['CPU continuity revocation', '$state.cpuProbeContinuity.allowed = $false', '$state.cpuProbeContinuity.allowed = $true', 'native-cpu-revocation-missing'],
+  ['dependency-bound heavy-model grant', 'heavyModelAllowed = [bool]($script:governorDependencyHealthy -and -not $ShouldParkHeavy)', 'heavyModelAllowed = $true', 'native-heavy-model-denial-missing'],
+  ['dependency-bound local-model grant', 'localModelAllowed = [bool]($script:governorDependencyHealthy -and -not ($Active -and $ParkAllModels))', 'localModelAllowed = $true', 'native-local-model-denial-missing'],
+  ['headset-first eviction', '[void](Invoke-ImmediateVrModelEviction)', '[void]0', 'native-immediate-headset-eviction-missing'],
+  ['bounded prepare lease', '$expiry -gt $created.AddMinutes(2)', '$expiry -gt $created.AddDays(2)', 'native-lease-expiry-unbounded'],
+  ['persisted object root', "$raw -notmatch '^\\s*\\{'", '$false', 'native-state-object-root-unchecked'],
+  ['persisted active type', '$state.active -isnot [bool]', '$false', 'native-state-active-untyped'],
+  ['persisted permission type', '$state.localModelAllowed -isnot [bool]', '$false', 'native-state-permission-untyped'],
+  ['override schema type', '$state.schemaVersion -is [string]', '$true', 'native-override-schema-untyped'],
+  ['override genuine absence', "if (-not (Test-Path -LiteralPath $overridePath -ErrorAction Stop)) { return 'AUTO' }", "if (-not (Test-Path -LiteralPath $overridePath -PathType Leaf)) { return 'AUTO' }", 'native-override-genuine-absence-unproven'],
+  ['prepare lease schema type', '$lease.schemaVersion -isnot [string]', '$false', 'native-lease-schema-untyped'],
+  ['prepare lease date normalization', '$lease.createdAtUtc -isnot [datetime]', '$false', 'native-lease-parsed-creation-untyped'],
+];
+
+for (const [name, before, after, expected] of nativeFaults) {
+  test('native source rejects an unregistered change to ' + name, () => {
+    assert.ok(nativeGovernor.includes(before), 'mutation must apply to actual native source: ' + name);
+    const changed = nativeGovernor.replaceAll(before, after);
+    const review = analyzeWindowsAuthorityVrResourceGovernorReviewV1(input(changed));
+    assert.equal(review.eligible, true);
+    assert.equal(review.clean, false);
+    assert.deepEqual(review.proofRefs, []);
+    assert.ok(review.findings.some(item => item.code === 'vr-governor-source-contract-unregistered'));
+  });
+
+  test('native semantic guard detects an accidentally re-registered change to ' + name, async () => {
+    // Test-only fault injection demonstrates that registering bytes cannot
+    // silently drop the declared native contract. This never changes the
+    // production registry, parent pin, bootstrap verdict or installed source.
+    const changed = nativeGovernor.replaceAll(before, after);
+    const reviewer = await readFile(new URL('./windowsAuthorityVrResourceGovernorReviewV1.mjs', import.meta.url), 'utf8');
+    const originalRegistration = "blobSha: '" + NATIVE_GOVERNOR_BLOB + "', size: " + NATIVE_GOVERNOR_SIZE;
+    assert.equal(reviewer.split(originalRegistration).length, 2);
+    const testModule = reviewer.replace(originalRegistration,
+      "blobSha: '" + blobSha(changed) + "', size: " + Buffer.byteLength(changed));
+    const isolated = await import('data:text/javascript;base64,' + Buffer.from(testModule).toString('base64'));
+    const review = isolated.analyzeWindowsAuthorityVrResourceGovernorReviewV1(input(changed));
+    assert.equal(review.eligible, true);
+    assert.equal(review.clean, false);
+    assert.deepEqual(review.proofRefs, []);
+    assert.ok(review.findings.some(item => item.code === 'vr-governor-' + expected), JSON.stringify(review.findings));
+    for (const key of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority']) {
+      assert.equal(review[key], false);
+    }
+  });
+}
+
+test('native source registration never cleans a changed envelope or added source', () => {
+  for (const alter of [
+    claim => { claim.sources[0].ref = 'b'.repeat(40); },
+    claim => { claim.sources[0].size++; },
+    claim => { claim.sources[0].blobSha = '0'.repeat(40); },
+    claim => { claim.sources.push({ ...claim.sources[0], path: 'scripts/windows/run-sovereign-commander-hidden.ps1' }); },
+    claim => { claim.analysis.counts.P0 = 0; },
+    claim => { claim.analysis.clean = true; },
+  ]) {
+    const claim = input(nativeGovernor);
+    alter(claim);
+    const review = analyzeWindowsAuthorityVrResourceGovernorReviewV1(claim);
+    assert.equal(review.clean, false);
+    assert.deepEqual(review.proofRefs, []);
+    assert.equal(review.mergeAuthority, false);
+    assert.equal(review.runtimeMutationAllowed, false);
+  }
+});
+
+test('native registry does not accept formatting, directives or extra executable statements', () => {
+  for (const changed of [
+    nativeGovernor.replaceAll('\n', '\r\n'),
+    '#Requires -RunAsAdministrator\n' + nativeGovernor,
+    nativeGovernor + '\nStart-Process calc.exe\n',
+    nativeGovernor.replace("$Action = 'Watch'", "$Action = 'ForceOff'"),
+  ]) {
+    const review = analyzeWindowsAuthorityVrResourceGovernorReviewV1(input(changed));
+    assert.equal(review.clean, false);
+    assert.deepEqual(review.proofRefs, []);
+    assert.ok(review.findings.some(item => item.code === 'vr-governor-source-contract-unregistered'));
+  }
+});
 
 // Preserve the exact pre-repair c451 source independently of production edits.
 // The historical transformations below reconstruct the two registered source
@@ -287,7 +404,7 @@ test('revokes superseded reviewer-capable governor blobs with weak lease custody
   const reviewerSource = await readFile(new URL('./windowsAuthorityVrResourceGovernorReviewV1.mjs', import.meta.url), 'utf8');
   const registry = reviewerSource.split('const CURRENT_GOVERNOR_SOURCE_CONTRACTS = Object.freeze([')[1]?.split(']);')[0] || '';
   const rows = registry.split('\n').filter(line => line.includes('Object.freeze({ blobSha:'));
-  assert.equal(rows.length, 3, 'only two non-reviewer histories plus one current array-root-safe reviewer remain');
+  assert.equal(rows.length, 4, 'two legacy non-reviewer contracts, one bounded reviewer contract and one native-custody contract remain');
   for (const sha of [
     '1cbe6687741338d29caa86c7828638137eb99f24',
     'fec5255f808f303a3c0d61de9409c7eb98ceec92',
@@ -313,8 +430,12 @@ test('revokes superseded reviewer-capable governor blobs with weak lease custody
   }
 });
 
-test('current production governor is not qualified by historical source registrations', () => {
-  rejects(productionGovernor);
+test('production governor requires its own complete-source registration', () => {
+  if (blobSha(productionGovernor) === NATIVE_GOVERNOR_BLOB) {
+    assert.equal(analyzeWindowsAuthorityVrResourceGovernorReviewV1(input(productionGovernor)).clean, true);
+  } else {
+    rejects(productionGovernor);
+  }
 });
 
 for (const [name, content] of [['historical main', mainGovernor], ['original idle repair', historicalIdleGovernor]]) {
