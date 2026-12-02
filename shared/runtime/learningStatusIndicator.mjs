@@ -1,6 +1,6 @@
 /**
  * Learning Status Indicator - Launcher-Level Visibility
- * 
+ *
  * Adds real-time learning status visible from the launcher itself,
  * making Flywheel insights "up the stack" without needing to click tiles.
  */
@@ -15,17 +15,17 @@ const UPDATE_INTERVAL_MS = 30_000; // Update every 30 seconds
  */
 export function createLearningStatusIndicator() {
   let indicator = document.querySelector(LEARNING_STATUS_SELECTOR);
-  
+
   if (!indicator) {
     indicator = document.createElement('div');
     indicator.className = 'launcher-learning-status';
     indicator.setAttribute('role', 'status');
     indicator.setAttribute('aria-live', 'polite');
-    
-    const header = document.querySelector('.launcher-header') || 
+
+    const header = document.querySelector('.launcher-header') ||
                    document.querySelector('header') ||
                    document.body;
-    
+
     // Insert after launcher header or at top of body
     if (document.querySelector('.launcher-header')) {
       document.querySelector('.launcher-header').insertAdjacentElement('afterend', indicator);
@@ -33,7 +33,7 @@ export function createLearningStatusIndicator() {
       document.body.insertAdjacentElement('afterbegin', indicator);
     }
   }
-  
+
   updateLearningStatus(indicator);
 }
 
@@ -42,35 +42,35 @@ export function createLearningStatusIndicator() {
  */
 export function updateLearningStatus(indicator) {
   const status = flywheelLearningEngine.getImprovementStatus();
-  
+
   let html = '';
-  
+
   // Show patterns detected
   if (status.patternsDetected > 0) {
     html += `<span class="learning-badge patterns">🔍 ${status.patternsDetected} patterns detected</span>`;
   }
-  
+
   // Show suggestions available (highlighted)
   if (status.suggestionsAvailable > 0) {
     const highPriority = status.highPrioritySuggestions || 0;
-    const priorityBadge = highPriority > 0 
-      ? `<strong>(${highPriority} high)</strong>` 
+    const priorityBadge = highPriority > 0
+      ? `<strong>(${highPriority} high)</strong>`
       : '';
     html += `<span class="learning-badge suggestions">💡 ${status.suggestionsAvailable} improvements available${priorityBadge}</span>`;
   }
-  
+
   // Show implementations
   if (status.metrics?.suggestionsImplemented > 0) {
     html += `<span class="learning-badge implemented">✅ ${status.metrics.suggestionsImplemented} implemented</span>`;
   }
-  
+
   // Empty state
   if (!html.trim()) {
     html = '<span class="learning-badge learning">🧠 Learning in progress...</span>';
   }
-  
+
   indicator.innerHTML = html;
-  
+
   // Update badge on Flywheel tile if exists
   updateFlywheelTileBadge(status);
 }
@@ -79,19 +79,19 @@ export function updateLearningStatus(indicator) {
  * Add live badge to Flywheel launcher tile
  */
 function updateFlywheelTileBadge(status) {
-  const flywheelTile = document.querySelector('[data-project-id="flywheel"]') || 
+  const flywheelTile = document.querySelector('[data-project-id="flywheel"]') ||
                        document.querySelector('.app-tile[data-folder="flywheel"]');
-  
+
   if (flywheelTile && status.suggestionsAvailable > 0) {
     let badge = flywheelTile.querySelector('.flywheel-learning-badge');
-    
+
     if (!badge) {
       badge = document.createElement('span');
       badge.className = 'flywheel-learning-badge';
       badge.setAttribute('title', `${status.suggestionsAvailable} improvements available`);
       flywheelTile.appendChild(badge);
     }
-    
+
     const highPriority = status.highPrioritySuggestions || 0;
     badge.textContent = `💡 ${status.suggestionsAvailable}`;
     badge.style.cssText = `
@@ -106,7 +106,7 @@ function updateFlywheelTileBadge(status) {
       border-radius: 999px;
       box-shadow: 0 2px 8px rgba(245, 189, 79, 0.4);
     `;
-    
+
     if (highPriority > 0) {
       badge.style.background = '#ff6b6b';
       badge.textContent += ` ⚠️`;
@@ -119,7 +119,7 @@ function updateFlywheelTileBadge(status) {
  */
 export function startLearningStatusUpdates() {
   createLearningStatusIndicator();
-  
+
   // Update every UPDATE_INTERVAL_MS
   setInterval(() => {
     const indicator = document.querySelector(LEARNING_STATUS_SELECTOR);
@@ -143,7 +143,7 @@ export const learningStatusStyles = `
     color: #edf4ff;
     flex-wrap: wrap;
   }
-  
+
   .learning-badge {
     padding: 4px 8px;
     border-radius: 999px;
@@ -152,26 +152,26 @@ export const learningStatusStyles = `
     border: 1px solid rgba(67, 233, 168, 0.4);
     transition: all 0.2s ease;
   }
-  
+
   .learning-badge.patterns {
     background: rgba(88, 166, 255, 0.15);
     border-color: rgba(88, 166, 255, 0.4);
   }
-  
+
   .learning-badge.suggestions {
     background: rgba(245, 189, 79, 0.15);
     border-color: rgba(245, 189, 79, 0.4);
   }
-  
+
   .learning-badge.implemented {
     background: rgba(67, 233, 168, 0.15);
     border-color: rgba(67, 233, 168, 0.4);
   }
-  
+
   .learning-badge.learning {
     animation: pulse-learning 2s ease-in-out infinite;
   }
-  
+
   @keyframes pulse-learning {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.7; }

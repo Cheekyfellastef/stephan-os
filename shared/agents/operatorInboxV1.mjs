@@ -1,12 +1,12 @@
 /**
  * Operator Inbox V1 — G7: Read-only workspace attention items
- * 
+ *
  * Goal: Add a read-only/operator-approved inbox flow for workspace attention items.
  * Part of Multi-Session Operating Model commissioning.
- * 
+ *
  * This adapter provides bounded read access to workspace-level attention items
  * without modifying operational main or creating duplicate authority surfaces.
- * 
+ *
  * @version 1.0.0
  * @since 2026-11-29
  */
@@ -71,7 +71,7 @@ export function projectOperatorInbox(items = []) {
     });
   }
 
-  const validItems = items.filter(item => 
+  const validItems = items.filter(item =>
     typeof item === 'object' && item !== null &&
     ['attention', 'review', 'approval', 'diagnostic'].includes(item.type) &&
     item.title && typeof item.title === 'string'
@@ -112,12 +112,12 @@ export function acknowledgeInboxItem(item) {
   if (!(item instanceof OperatorInboxItem)) {
     return { ok: false, error: 'INVALID_ITEM' };
   }
-  
+
   const updated = new OperatorInboxItem({
     ...item.toObject(),
     acknowledgedAt: new Date().toISOString(),
   });
-  
+
   return { ok: true, item: updated.toObject() };
 }
 
@@ -125,13 +125,13 @@ export function acknowledgeInboxItem(item) {
  * Filter inbox items by type
  */
 export function filterInboxItems(items, type) {
-  const validItems = items.filter(item => 
+  const validItems = items.filter(item =>
     typeof item === 'object' && item !== null &&
     ['attention', 'review', 'approval', 'diagnostic'].includes(item.type)
   ).map(item => new OperatorInboxItem(item));
-  
+
   const filtered = validItems.filter(item => item.type === type);
-  
+
   return Object.freeze({
     schemaVersion: OPERATOR_INBOX_SCHEMA,
     version: OPERATOR_INBOX_VERSION,
@@ -151,20 +151,20 @@ export function filterInboxItems(items, type) {
 export function sortInboxItems(items) {
   const projection = projectOperatorInbox(items);
   if (!projection.ok) return projection;
-  
+
   const priorityOrder = { critical: 0, high: 1, medium: 2, low: 3 };
-  
+
   const sorted = [...projection.items].sort((a, b) => {
     const priorityDiff = (priorityOrder[a.priority] ?? 4) - (priorityOrder[b.priority] ?? 4);
     if (priorityDiff !== 0) return priorityDiff;
-    
+
     // Unacknowledged items first
     if (!a.isAcknowledged && b.isAcknowledged) return -1;
     if (a.isAcknowledged && !b.isAcknowledged) return 1;
-    
+
     return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
   });
-  
+
   return Object.freeze({
     ...projection,
     items: sorted,
@@ -177,7 +177,7 @@ export function sortInboxItems(items) {
 export function exportInboxState(items) {
   const projection = sortInboxItems(items);
   if (!projection.ok) return projection;
-  
+
   return JSON.stringify(projection, null, 2);
 }
 
@@ -187,12 +187,12 @@ export function exportInboxState(items) {
 export function importInboxState(jsonString) {
   try {
     const parsed = JSON.parse(jsonString);
-    
+
     // Validate schema version
     if (parsed.schemaVersion !== OPERATOR_INBOX_SCHEMA) {
       return { ok: false, error: 'SCHEMA_MISMATCH' };
     }
-    
+
     return { ok: true, data: parsed };
   } catch (error) {
     return { ok: false, error: `PARSE_FAILED: ${error.message}` };

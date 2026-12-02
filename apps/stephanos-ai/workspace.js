@@ -127,13 +127,13 @@ async function loadCanonicalThread() {
   if (busy) return false;
   memoryStatus.dataset.state = 'checking';
   memoryStatus.textContent = 'Memory · checking';
-  
+
   // Initialize conversation memory session
   if (!currentSessionId) {
     currentSessionId = conversationMemory.createSession();
     console.log('[Stephanos AI] New memory session created:', currentSessionId);
   }
-  
+
   try {
     const result = await requestStephanosBackend({
       path: '/api/ai/shared-thread', timeoutMs: 10000,
@@ -176,26 +176,26 @@ async function loadCanonicalThread() {
 async function loadMemoryContextForMessage(message) {
   // Extract potential topics from message
   const keywords = [
-    'architecture', 'design pattern', 'refactoring', 'bug fix', 
-    'feature', 'documentation', 'deployment', 'testing', 
+    'architecture', 'design pattern', 'refactoring', 'bug fix',
+    'feature', 'documentation', 'deployment', 'testing',
     'performance', 'security', 'API', 'database', 'UI', 'frontend'
   ];
-  
+
   const lowerMsg = message.toLowerCase();
-  const detectedTopics = keywords.filter(keyword => 
+  const detectedTopics = keywords.filter(keyword =>
     lowerMsg.includes(keyword.toLowerCase())
   );
-  
+
   if (detectedTopics.length > 0) {
     // Load context for the primary topic
     const primaryTopic = detectedTopics[0];
     activeMemoryContext = await getMemoryContext(primaryTopic);
-    
+
     if (stephanosAiMemory) {
       stephanosAiMemory.dataset.state = 'active';
       stephanosAiMemory.textContent = `💾 Memory active: ${activeMemoryContext.hasPreviousContext ? `${activeMemoryContext.messages.length} past conversations about "${primaryTopic}"` : 'No prior context'}`;
     }
-    
+
     console.log('[Stephanos AI] Memory context loaded for:', primaryTopic, activeMemoryContext);
   } else {
     if (stephanosAiMemory) {
@@ -351,36 +351,36 @@ async function send(text) {
     memoryStatus.textContent = 'Previous turn unconfirmed · reload before sending';
     return;
   }
-  
+
   // Load memory context based on message content
   await loadMemoryContextForMessage(clean);
-  
+
   // Acquire UI single-flight before await to prevent duplicate dispatch.
   busy = true;
   sendButton.disabled = true;
   const activeTarget = selected;
   const history = historyFor(activeTarget.id);
   let draft = null;
-  
+
   try {
     draft = await createPendingDraft(clean, activeTarget.label);
     writePendingDraft(draft);
-    
+
     // Save user message to persistent memory
     saveToMemory('user', clean);
-    
+
     history.push({ role: 'user', text: clean, turnId: draft.turnId });
     renderMessages({ forceBottom: true });
     prompt.value = '';
     autoGrow();
     showPendingStatus();
     $('routeLabel').textContent = `Routing to ${activeTarget.label}…`;
-    
+
     // Build context-enhanced message if we have memory
     const enhancedMessage = activeMemoryContext && activeMemoryContext.hasPreviousContext
       ? `\n\n[MEMORY CONTEXT - Internal Reference]\nRelevant past conversations loaded: ${activeMemoryContext.messages.length} entries\nUser preferences and decisions: ${JSON.stringify(activeMemoryContext.userPreferences)}\n\nCurrent message: ${clean}`
       : clean;
-    
+
     const result = await queryStephanosAI({
       requestId: draft.requestId,
       messages: [{ role: 'user', content: enhancedMessage }],
@@ -404,20 +404,20 @@ async function send(text) {
         participantTarget: activeTarget.id,
       },
     });
-    
+
     if (result?.success === false) {
       const error = new Error(result.error || 'Conversation request was not accepted');
       error.responseReceived = true;
       throw error;
     }
-    
+
     const routing = routingTruth(result);
     const contributors = routing?.selectedContributors?.map(entry => entry.label).filter(Boolean) || [];
     const replyText = extractReply(result);
-    
+
     // Save assistant response to persistent memory
     saveToMemory('assistant', replyText);
-    
+
     history.push({
       role: 'assistant',
       author: routing?.responder?.label || 'Stephanos AI',

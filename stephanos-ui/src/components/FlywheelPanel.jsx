@@ -166,7 +166,7 @@ export default function FlywheelPanel() {
       <section aria-label="OpenClaw learning engine" data-testid="openclaw-learning-panel" style={{ marginBottom: 24 }}>
         <h3>OpenClaw Learning Engine</h3>
         <p className="muted">Browser-local learning observations and suggestions. Separate from the canonical mission evidence below.</p>
-        <iframe title="OpenClaw Flywheel Learning Panel" src={new URL('../../flywheel/flywheel-panel.html', window.location.href).href} style={{ width: '100%', height: 760, border: '1px solid rgba(125,170,255,.22)', borderRadius: 14, display: 'block' }} />
+        <iframe title="OpenClaw Flywheel Learning Panel" src="../../flywheel/flywheel-panel.html" style={{ width: '100%', height: 760, border: '1px solid rgba(125,170,255,.22)', borderRadius: 14, display: 'block' }} />
       </section>
 
       <div className="flywheel-panel__intro" data-testid="flywheel-pane-dashboard">

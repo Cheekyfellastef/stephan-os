@@ -1,6 +1,6 @@
 /**
  * Flywheel Learning Engine - Pattern Detection & Improvement Suggestions
- * 
+ *
  * Observes user behavior, detects patterns, and generates actionable improvements.
  */
 
@@ -13,7 +13,7 @@ export class FlywheelLearningEngine {
     this.patterns = [];
     this.suggestions = [];
     this.baselineMetrics = null;
-    
+
     this.loadFromStorage();
     this.startObservationCycle();
   }
@@ -49,7 +49,7 @@ export class FlywheelLearningEngine {
     if (!this.observations.has(sessionId)) {
       this.observations.set(sessionId, []);
     }
-    
+
     this.observations.get(sessionId).push(observation);
     this.saveToStorage();
   }
@@ -60,7 +60,7 @@ export class FlywheelLearningEngine {
   recordAction(actionType, context = {}) {
     const now = Date.now();
     const lastObservation = this._getLastObservation();
-    
+
     if (!lastObservation || (now - new Date(lastObservation.timestamp).getTime() > 60000)) {
       // New minute window
       this.captureCurrentState();
@@ -86,12 +86,12 @@ export class FlywheelLearningEngine {
    */
   trackFileEdit(filePath, editType = 'modify') {
     this.recordAction('file_edit', { filePath, editType });
-    
+
     // Count edits per file
     if (!this._fileEditCounts) {
       this._fileEditCounts = new Map();
     }
-    
+
     const currentCount = this._fileEditCounts.get(filePath) || 0;
     this._fileEditCounts.set(filePath, currentCount + 1);
   }
@@ -101,11 +101,11 @@ export class FlywheelLearningEngine {
    */
   trackTimeSpent(areaName, durationMs) {
     this.recordAction('time_spent', { area: areaName, duration: durationMs });
-    
+
     if (!this._timeByArea) {
       this._timeByArea = new Map();
     }
-    
+
     const current = this._timeByArea.get(areaName) || 0;
     this._timeByArea.set(areaName, current + durationMs);
   }
@@ -167,7 +167,7 @@ export class FlywheelLearningEngine {
 
     // Generate improvement suggestions
     this.generateSuggestions();
-    
+
     // Save and notify
     this.saveToStorage();
     console.log('[Flywheel] Pattern analysis complete:', this.patterns.length, 'patterns detected');
@@ -230,7 +230,7 @@ export class FlywheelLearningEngine {
       },
       timeDistribution: Object.fromEntries(
         (this._timeByArea?.entries() || []).map(([area, ms]) => [
-          area, 
+          area,
           { totalMs: ms, formatted: this._formatDuration(ms) }
         ])
       ),
@@ -248,10 +248,10 @@ export class FlywheelLearningEngine {
     if (suggestion) {
       suggestion.implemented = true;
       suggestion.implementedAt = new Date().toISOString();
-      
+
       // Update pattern history for trend calculation
       this._recordImprovement(suggestion.type);
-      
+
       this.saveToStorage();
       return true;
     }
@@ -263,13 +263,13 @@ export class FlywheelLearningEngine {
    */
   getSuggestionsByCategory() {
     return {
-      automation: this.suggestions.filter(s => 
+      automation: this.suggestions.filter(s =>
         ['repetitive_workflow', 'time_sink'].includes(s.type)
       ),
-      architecture: this.suggestions.filter(s => 
+      architecture: this.suggestions.filter(s =>
         s.type === 'file_hotspot'
       ),
-      documentation: this.suggestions.filter(s => 
+      documentation: this.suggestions.filter(s =>
         s.description.includes('document') || s.description.includes('Document')
       )
     };
@@ -280,7 +280,7 @@ export class FlywheelLearningEngine {
   _shouldAnalyzeToday() {
     const today = new Date().toDateString();
     const lastAnalysis = localStorage.getItem('flywheel_last_analysis');
-    
+
     if (lastAnalysis !== today) {
       localStorage.setItem('flywheel_last_analysis', today);
       return true;
@@ -291,12 +291,12 @@ export class FlywheelLearningEngine {
   _detectActiveContext() {
     // Infer what the user is working on based on window/page state
     const url = window.location.href;
-    
+
     if (url.includes('apps/stephanos')) return 'stephanos-ai';
     if (url.includes('cockpit')) return 'mission-cockpit';
     if (url.includes('vr')) return 'spatial-workspace';
     if (url.includes('music')) return 'music-tile';
-    
+
     return 'launcher';
   }
 
@@ -322,44 +322,44 @@ export class FlywheelLearningEngine {
   _detectFrequentlyEditedFiles() {
     const threshold = PATTERN_THRESHOLD;
     const frequent = [];
-    
+
     for (const [file, count] of (this._fileEditCounts || []).entries()) {
       if (count >= threshold) {
         frequent.push({ file, count });
       }
     }
-    
+
     return frequent.sort((a, b) => b.count - a.count);
   }
 
   _detectTimeSinks() {
     const threshold = 30 * 60 * 1000; // 30 minutes in ms
     const sinks = [];
-    
+
     for (const [area, totalMs] of (this._timeByArea || []).entries()) {
       if (totalMs >= threshold) {
-        sinks.push({ 
-          area, 
-          totalMs, 
+        sinks.push({
+          area,
+          totalMs,
           formatted: this._formatDuration(totalMs),
           percentage: Math.round((totalMs / Array(this._timeByArea.values()).reduce((a,b) => a+b, 0)) * 100)
         });
       }
     }
-    
+
     return sinks.sort((a, b) => b.totalMs - a.totalMs);
   }
 
   _detectRepetitiveSequences() {
     // Simple sequence detection: look for repeated action patterns
     const sequences = new Map();
-    
+
     for (const [sessionId, observations] of this.observations.entries()) {
       for (const obs of observations) {
         if (obs.recentActions && obs.recentActions.length >= 2) {
           // Create sequence key from action types
           const sequenceKey = obs.recentActions.slice(0, 3).map(a => a.type).join('-');
-          
+
           const currentCount = sequences.get(sequenceKey) || 0;
           sequences.set(sequenceKey, currentCount + 1);
         }
@@ -401,7 +401,7 @@ export class FlywheelLearningEngine {
     const seconds = Math.floor(ms / 1000);
     const minutes = Math.floor(seconds / 60);
     const hours = Math.floor(minutes / 60);
-    
+
     if (hours > 0) return `${hours}h ${minutes % 60}m`;
     if (minutes > 0) return `${minutes}m ${seconds % 60}s`;
     return `${seconds}s`;
@@ -429,7 +429,7 @@ export class FlywheelLearningEngine {
       const saved = localStorage.getItem(FLYWHEEL_STORE_KEY);
       if (saved) {
         const data = JSON.parse(saved);
-        
+
         // Restore observations
         Object.entries(data.observations || {}).forEach(([sessionId, obs]) => {
           this.observations.set(sessionId, obs);
@@ -438,7 +438,7 @@ export class FlywheelLearningEngine {
         // Restore patterns and suggestions
         this.patterns = data.patterns || [];
         this.suggestions = data.suggestions || [];
-        
+
         // Restore tracking maps
         if (data._fileEditCounts) {
           this._fileEditCounts = new Map(Object.entries(data._fileEditCounts));
@@ -465,7 +465,7 @@ export class FlywheelLearningEngine {
         _timeByArea: this._timeByArea ? Object.fromEntries(this._timeByArea) : null,
         lastSaved: new Date().toISOString()
       };
-      
+
       localStorage.setItem(FLYWHEEL_STORE_KEY, JSON.stringify(data));
     } catch (e) {
       console.warn('[Flywheel] Failed to save to storage:', e);
@@ -477,7 +477,7 @@ export class FlywheelLearningEngine {
    */
   cleanup() {
     const cutoff = Date.now() - (30 * 24 * 60 * 60 * 1000); // 30 days
-    
+
     for (const [sessionId, observations] of this.observations.entries()) {
       if (observations.length > 0) {
         const firstObs = new Date(observations[0].timestamp).getTime();
@@ -486,7 +486,7 @@ export class FlywheelLearningEngine {
         }
       }
     }
-    
+
     this.saveToStorage();
   }
 }

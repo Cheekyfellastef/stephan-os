@@ -426,13 +426,13 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         screen?.render();
         let gl = canvas.getContext('webgl', { xrCompatible: true, alpha: false, antialias: true });
         if (!gl) throw new Error('WebGL context unavailable');
-        
+
         // Check for previous WebGL errors
         const lastError = gl.getError();
         if (lastError !== gl.NO_ERROR) {
           console.warn('⚠️ Previous WebGL error:', lastError);
         }
-        
+
         previewRenderer ??= createHolodeckRoomRenderer({ gl, screen, comfort, furniture, textureImage: viewportTextureImage });
         const scale = Math.min(window.devicePixelRatio || 1, 2);
         const width = Math.max(1, Math.round(canvas.clientWidth * scale));
@@ -445,13 +445,13 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         const camera = inspectKeyboard ? {eye:[2.4,1.6+comfort.getState().heightOffset,-2.4],target:[0,1.3,-5.05]}
           : inspectCube ? { target, eye:target.map((v,i)=>v+distance*[0.5,0.4,1.1][i]) } : {eye:[3.7,2.2,1.7],target:[0,1.5,-4.0]};
         previewRenderer.drawPreview({ cube:{cubes}, ...camera });
-        
+
         // Check for rendering errors
         const renderError = gl.getError();
         if (renderError !== gl.NO_ERROR) {
           console.error('❌ WebGL rendering error:', renderError, 'Possible causes: shader compilation failure, texture not ready, context loss');
         }
-        
+
         return true;
       } catch (error) {
         console.error('❌ Preview failed:', error.message || error);

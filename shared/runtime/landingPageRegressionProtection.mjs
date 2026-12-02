@@ -1,10 +1,10 @@
 /**
  * Landing Page Regression Protection and Automatic Recovery System
- * 
+ *
  * Prevents, detects, and recovers from frontend regressions that could break
  * the Stephanos landing page or critical workspaces. Implements mandatory
  * verification before/after modifications to protected files.
- * 
+ *
  * Incident: 2026-12-01 - Duplicate imports broke command-deck.js
  * Lesson: HTTP 200 does not mean frontend is working
  */
@@ -27,7 +27,7 @@ const MAX_BACKUPS = 10;
  */
 export function isProtectedFile(filePath) {
   const normalized = filePath.replace(/\\/g, '/');
-  
+
   for (const pattern of PROTECTED_FILES) {
     if (pattern.endsWith('/*')) {
       const prefix = pattern.slice(0, -2);
@@ -36,7 +36,7 @@ export function isProtectedFile(filePath) {
       return true;
     }
   }
-  
+
   return false;
 }
 
@@ -46,21 +46,21 @@ export function isProtectedFile(filePath) {
 export async function createBackup(filePath) {
   const fs = await import('fs');
   const path = await import('path');
-  
+
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backupDir = path.join(process.cwd(), BACKUP_DIR);
   const relativePath = path.relative(process.cwd(), filePath);
   const backupPath = path.join(backupDir, relativePath + `.backup-${timestamp}`);
-  
+
   // Create backup directory if needed
   const backupDirPath = path.dirname(backupPath);
   if (!fs.existsSync(backupDirPath)) {
     fs.mkdirSync(backupDirPath, { recursive: true });
   }
-  
+
   // Copy file to backup location
   fs.copyFileSync(filePath, backupPath);
-  
+
   // Cleanup old backups (keep only last MAX_BACKUPS)
   const dirName = path.dirname(filePath).replace(/\\/g, '/');
   const baseFileName = path.basename(filePath);
@@ -68,14 +68,14 @@ export async function createBackup(filePath) {
     .filter(f => f.startsWith(baseFileName + '.backup-'))
     .sort()
     .slice(0 - MAX_BACKUPS);
-  
+
   existingBackups.forEach(oldBackup => {
     const oldBackupPath = path.join(backupDirPath, oldBackup);
     if (oldBackupPath !== backupPath) {
       fs.unlinkSync(oldBackupPath);
     }
   });
-  
+
   console.log(`[Regression Protection] Backup created: ${backupPath}`);
   return backupPath;
 }
@@ -85,14 +85,14 @@ export async function createBackup(filePath) {
  */
 export async function restoreFromBackup(backupPath) {
   const fs = await import('fs');
-  
+
   if (!fs.existsSync(backupPath)) {
     throw new Error(`Backup file not found: ${backupPath}`);
   }
-  
+
   const originalPath = backupPath.replace(/\.backup-[0-9T:-]+$/, '');
   fs.copyFileSync(backupPath, originalPath);
-  
+
   console.log(`[Regression Protection] Restored from backup: ${originalPath}`);
   return true;
 }
@@ -102,10 +102,10 @@ export async function restoreFromBackup(backupPath) {
  */
 export async function validateJavaScriptSyntax(filePath) {
   const fs = await import('fs');
-  
+
   try {
     const content = fs.readFileSync(filePath, 'utf-8');
-    
+
     // Basic checks first
     if (!content || content.trim().length === 0) {
       return {
@@ -113,10 +113,10 @@ export async function validateJavaScriptSyntax(filePath) {
         errors: [{ file: filePath, message: 'File is empty' }]
       };
     }
-    
+
     // Check for common syntax issues
     const errors = [];
-    
+
     // Check balanced braces
     const openBraces = (content.match(/{/g) || []).length;
     const closeBraces = (content.match(/}/g) || []).length;
@@ -127,8 +127,8 @@ export async function validateJavaScriptSyntax(filePath) {
         message: `Unbalanced braces: ${openBraces} open, ${closeBraces} close`
       });
     }
-    
-    // Check balanced parentheses  
+
+    // Check balanced parentheses
     const openParens = (content.match(/\(/g) || []).length;
     const closeParens = (content.match(/\)/g) || []).length;
     if (openParens !== closeParens) {
@@ -138,7 +138,7 @@ export async function validateJavaScriptSyntax(filePath) {
         message: `Unbalanced parentheses: ${openParens} open, ${closeParens} close`
       });
     }
-    
+
     // Check balanced brackets
     const openBrackets = (content.match(/\[/g) || []).length;
     const closeBrackets = (content.match(/\]/g) || []).length;
@@ -149,13 +149,13 @@ export async function validateJavaScriptSyntax(filePath) {
         message: `Unbalanced brackets: ${openBrackets} open, ${closeBrackets} close`
       });
     }
-    
+
     // Try to compile as much as possible
     try {
       // For simple validation, check if it looks like valid JS
       // Full ES module parsing requires babel/transformer which is heavy
       // This basic check catches most real-world errors
-      
+
       // Check for obvious syntax errors
       if (/import\s+from/.test(content)) {
         errors.push({
@@ -164,7 +164,7 @@ export async function validateJavaScriptSyntax(filePath) {
           message: 'Malformed import statement (missing imported names)'
         });
       }
-      
+
       if (/export\s+function\s+\w*\s*\{/.test(content)) {
         errors.push({
           file: filePath,
@@ -175,13 +175,13 @@ export async function validateJavaScriptSyntax(filePath) {
     } catch (compileError) {
       // Ignore - we're doing basic checks above
     }
-    
+
     if (errors.length > 0) {
       return { valid: false, errors };
     }
-    
+
     return { valid: true, errors: [] };
-    
+
   } catch (readError) {
     return {
       valid: false,
@@ -195,31 +195,31 @@ export async function validateJavaScriptSyntax(filePath) {
  */
 export async function detectDuplicateImports(filePath) {
   const fs = await import('fs');
-  
+
   try {
     const content = fs.readFileSync(filePath, 'utf-8');
     const lines = content.split('\n');
-    
+
     const imports = new Map(); // module -> [lineNumbers]
     const duplicates = [];
-    
+
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       const lineNumber = i + 1;
-      
+
       // Match import statements
       const importMatch = line.match(/import\s+.*?\s+from\s+['"]([^'"]+)['"]/);
       if (importMatch) {
         const modulePath = importMatch[1];
-        
+
         if (!imports.has(modulePath)) {
           imports.set(modulePath, []);
         }
-        
+
         imports.get(modulePath).push(lineNumber);
       }
     }
-    
+
     // Find duplicates
     for (const [module, lineNumbers] of imports.entries()) {
       if (lineNumbers.length > 1) {
@@ -230,7 +230,7 @@ export async function detectDuplicateImports(filePath) {
         });
       }
     }
-    
+
     return {
       hasDuplicates: duplicates.length > 0,
       duplicates
@@ -249,26 +249,26 @@ export async function detectDuplicateImports(filePath) {
  */
 export async function detectUnusedImports(filePath) {
   const fs = await import('fs');
-  
+
   try {
     const content = fs.readFileSync(filePath, 'utf-8');
-    
+
     // Extract all imports and their imported names
     const importRegex = /import\s+(?:(?:\{([^}]+)\})|(?:\*\s+as\s+(\w+))|(\w+))\s+from\s+['"]([^'"]+)['"]/g;
     const imports = [];
     let match;
-    
+
     while ((match = importRegex.exec(content)) !== null) {
       const namedImports = match[1]; // { foo, bar }
       const namespaceImport = match[2]; // * as foo
       const defaultImport = match[3]; // foo (default)
       const modulePath = match[4];
-      
+
       if (namedImports) {
         const names = namedImports.split(',')
           .map(n => n.trim().split(' as ').pop().trim())
           .filter(n => n.length > 0);
-        
+
         for (const name of names) {
           imports.push({ name, module: modulePath });
         }
@@ -278,14 +278,14 @@ export async function detectUnusedImports(filePath) {
         imports.push({ name: defaultImport, module: modulePath });
       }
     }
-    
+
     // Check which imports are actually used in the content
     const unusedImports = [];
     for (const imp of imports) {
       // Look for the name being used (not just in import statements)
       const usageRegex = new RegExp(`\\b${imp.name}\\b`, 'g');
       const usages = content.match(usageRegex) || [];
-      
+
       // If only appears once, it's probably just in the import itself
       if (usages.length <= 1) {
         unusedImports.push({
@@ -295,7 +295,7 @@ export async function detectUnusedImports(filePath) {
         });
       }
     }
-    
+
     return {
       hasUnused: unusedImports.length > 0,
       unusedImports
@@ -315,43 +315,43 @@ export async function detectUnusedImports(filePath) {
 export async function verifyWithBrowser(url = 'http://localhost:50780/') {
   try {
     const { chromium } = await import('playwright');
-    
+
     console.log(`[Regression Protection] Launching browser to verify: ${url}`);
-    
+
     const browser = await chromium.launch({ headless: true });
     const page = await browser.newPage();
-    
+
     // Collect console messages and errors
     const consoleMessages = [];
     const pageErrors = [];
-    
+
     page.on('console', msg => {
       consoleMessages.push({
         type: msg.type(),
         text: msg.text()
       });
     });
-    
+
     page.on('pageerror', error => {
       pageErrors.push(error.message);
     });
-    
+
     // Navigate to the page
-    await page.goto(url, { 
+    await page.goto(url, {
       waitUntil: 'networkidle',
-      timeout: 30000 
+      timeout: 30000
     });
-    
+
     // Wait for content to render
     await page.waitForSelector('.shell, .app-tile, #project-registry', { timeout: 5000 });
-    
+
     // Check for critical elements
     const hasProjectTiles = await page.$('#project-registry') !== null;
     const tileCount = await page.$$('.app-tile');
     const hasErrors = pageErrors.length > 0;
-    
+
     await browser.close();
-    
+
     return {
       success: hasProjectTiles && !hasErrors,
       url,
@@ -364,7 +364,7 @@ export async function verifyWithBrowser(url = 'http://localhost:50780/') {
   } catch (browserError) {
     // Playwright might not be installed - fall back to basic check
     console.warn('[Regression Protection] Browser verification unavailable:', browserError.message);
-    
+
     return {
       success: false,
       url,
@@ -379,52 +379,52 @@ export async function verifyWithBrowser(url = 'http://localhost:50780/') {
  */
 export async function runRegressionCheck(modifiedFilePath) {
   console.log(`[Regression Protection] Starting checks for: ${modifiedFilePath}`);
-  
+
   const results = {
     file: modifiedFilePath,
     timestamp: new Date().toISOString(),
     stages: {}
   };
-  
+
   // Stage 1: Syntax validation
   console.log('[Regression Protection] Stage 1: Validating JavaScript syntax...');
   results.stages.syntaxValidation = await validateJavaScriptSyntax(modifiedFilePath);
-  
+
   if (!results.stages.syntaxValidation.valid) {
     results.success = false;
     results.blockingError = 'JavaScript syntax error detected';
     console.error('[Regression Protection] SYNTAX ERROR - Check failed');
     return results;
   }
-  
+
   // Stage 2: Duplicate import detection
   console.log('[Regression Protection] Stage 2: Checking for duplicate imports...');
   results.stages.duplicateImports = await detectDuplicateImports(modifiedFilePath);
-  
+
   if (results.stages.duplicateImports.hasDuplicates) {
     results.success = false;
     results.blockingError = 'Duplicate imports detected';
     console.error('[Regression Protection] DUPLICATE IMPORTS - Check failed');
     return results;
   }
-  
+
   // Stage 3: Unused import detection (warning only)
   console.log('[Regression Protection] Stage 3: Checking for unused imports...');
   results.stages.unusedImports = await detectUnusedImports(modifiedFilePath);
-  
+
   if (results.stages.unusedImports.hasUnused) {
     console.warn('[Regression Protection] Unused imports detected (warning only)');
   }
-  
+
   // Stage 4: Browser verification (if this is a critical file)
-  const isCriticalFile = modifiedFilePath.includes('command-deck') || 
+  const isCriticalFile = modifiedFilePath.includes('command-deck') ||
                          modifiedFilePath === 'index.html' ||
                          modifiedFilePath === 'main.js';
-  
+
   if (isCriticalFile) {
     console.log('[Regression Protection] Stage 4: Browser verification...');
     results.stages.browserVerification = await verifyWithBrowser();
-    
+
     // Only fail if browser ran but found errors
     // If Playwright isn't installed, skip gracefully (SKIPPED status)
     if (!results.stages.browserVerification.success && results.stages.browserVerification.error?.includes('Playwright not available')) {
@@ -438,11 +438,11 @@ export async function runRegressionCheck(modifiedFilePath) {
       return results;
     }
   }
-  
+
   // All checks passed
   results.success = true;
   console.log('[Regression Protection] ✅ All regression checks passed');
-  
+
   return results;
 }
 
@@ -451,14 +451,14 @@ export async function runRegressionCheck(modifiedFilePath) {
  */
 export async function attemptAutomaticRecovery(lastKnownGoodBackup, modifiedFile) {
   console.log('[Regression Protection] Attempting automatic recovery...');
-  
+
   try {
     // Restore from backup
     await restoreFromBackup(lastKnownGoodBackup);
-    
+
     // Verify the restoration worked
     const verification = await runRegressionCheck(modifiedFile);
-    
+
     if (verification.success) {
       console.log('[Regression Protection] ✅ Automatic recovery successful');
       return {
@@ -493,12 +493,12 @@ export async function preFlightCheck(filePath) {
     console.log(`[Regression Protection] File not protected: ${filePath}`);
     return { allowed: true, reason: 'not-protected' };
   }
-  
+
   console.log(`[Regression Protection] Protected file detected: ${filePath}`);
-  
+
   // Create backup before any changes
   const backupPath = await createBackup(filePath);
-  
+
   return {
     allowed: true,
     reason: 'protected-file',
@@ -514,16 +514,16 @@ export async function postModificationCheck(filePath) {
   if (!isProtectedFile(filePath)) {
     return { verified: true, reason: 'not-protected' };
   }
-  
+
   console.log(`[Regression Protection] Running post-modification checks...`);
-  
+
   const result = await runRegressionCheck(filePath);
-  
+
   if (!result.success) {
     console.error('[Regression Protection] ⚠️  POST-MODIFICATION CHECK FAILED');
     console.error('Blocking deployment/publication until fix is applied.');
   }
-  
+
   return result;
 }
 
@@ -558,7 +558,7 @@ export const REGRESSION_PROTECTION_CONFIG = {
   browserTimeout: 30000,
   checkStages: [
     'syntaxValidation',
-    'duplicateImports', 
+    'duplicateImports',
     'unusedImports',
     'browserVerification'
   ]

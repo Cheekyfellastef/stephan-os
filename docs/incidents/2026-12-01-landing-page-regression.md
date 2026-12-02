@@ -1,9 +1,9 @@
 # Incident Report: Landing Page Regression (2026-12-01)
 
-**Incident ID:** INC-2026-12-01-001  
-**Date:** 1 December 2026  
-**Severity:** High  
-**Status:** Resolved with Protection System Implemented  
+**Incident ID:** INC-2026-12-01-001
+**Date:** 1 December 2026
+**Severity:** High
+**Status:** Resolved with Protection System Implemented
 **Duration:** ~2 hours (detection to full protection implementation)
 
 ---
@@ -142,11 +142,11 @@ A comprehensive regression prevention module providing:
 1. **Syntax Validation**
    - Parses JavaScript files before deployment
    - Catches syntax errors that break module loading
-   
+
 2. **Duplicate Import Detection**
    - Scans all import statements
    - Flags modules imported multiple times
-   
+
 3. **Unused Import Detection**
    - Warns about imports not used in file body
    - Helps catch feature-removal cleanup issues
@@ -267,9 +267,9 @@ Add to your pipeline:
 
 ## Recovery Receipt
 
-**Incident:** INC-2026-12-01-001  
-**Resolution Time:** 2026-12-01T19:57 (this document creation)  
-**Recovery Method:** Manual fix + automated protection system implementation  
+**Incident:** INC-2026-12-01-001
+**Resolution Time:** 2026-12-01T19:57 (this document creation)
+**Recovery Method:** Manual fix + automated protection system implementation
 
 **Files Modified:**
 - `modules/command-deck/command-deck.js` - Removed duplicate import, removed orphaned enhancedTiles import
@@ -333,10 +333,10 @@ Add to your pipeline:
 
 ## Sign-off
 
-**Incident Investigated By:** OpenClaw Standalone Agent  
-**Protection System Built By:** OpenClaw Standalone Agent  
-**Operator Notified:** Yes (this conversation)  
-**Standing Authorization Applied:** Yes (operator intent: regression prevention mission)  
+**Incident Investigated By:** OpenClaw Standalone Agent
+**Protection System Built By:** OpenClaw Standalone Agent
+**Operator Notified:** Yes (this conversation)
+**Standing Authorization Applied:** Yes (operator intent: regression prevention mission)
 
 **System Status:** ✅ Commissioned and operational
 

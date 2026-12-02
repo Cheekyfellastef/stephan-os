@@ -1,6 +1,6 @@
 /**
  * Phase 2 Functional Test Suite
- * 
+ *
  * Verifies conversation memory and flywheel learning are functional
  */
 
@@ -16,15 +16,15 @@ console.log('Test 1: Conversation Memory System\n');
 
 try {
   const memory = new ConversationMemory();
-  
+
   // Create a session
   const sessionId = memory.createSession();
   console.log(`✅ Session created: ${sessionId}`);
-  
+
   // Add a test message
   memory.addMessage(sessionId, 'user', 'Can you help me refactor this code?');
   console.log('✅ Message added to memory');
-  
+
   // Check if topics were detected
   const session = memory.getSession(sessionId);
   if (session && session.topics.length > 0) {
@@ -32,7 +32,7 @@ try {
   } else {
     console.log('⚠️  No topics detected (may need more context)');
   }
-  
+
   // Test retrieval
   const context = await memory.getContext('refactoring');
   if (context.messages.length > 0) {
@@ -40,9 +40,9 @@ try {
   } else {
     console.log('⚠️  No context found for topic "refactoring"');
   }
-  
+
   console.log('\n✅ Conversation Memory: FUNCTIONAL\n');
-  
+
 } catch (error) {
   console.error(`❌ Conversation Memory FAILED: ${error.message}\n`);
 }
@@ -52,28 +52,28 @@ console.log('Test 2: Flywheel Learning Engine\n');
 
 try {
   const status = getImprovementStatus();
-  
+
   console.log('Flywheel Status:', {
     patternsDetected: status.patternsDetected,
     suggestionsAvailable: status.suggestionsAvailable,
     highPriority: status.highPrioritySuggestions
   });
-  
+
   if (status.patternsDetected >= 0 && status.suggestionsAvailable >= 0) {
     console.log('✅ Flywheel engine is accessible and reporting metrics');
   } else {
     console.log('❌ Flywheel engine not properly initialized');
   }
-  
+
   // Check if observation cycle is running
   if (flywheelLearningEngine.observationInterval) {
     console.log('✅ Observation cycle active');
   } else {
     console.log('⚠️  Observation cycle not started (runs on browser open in actual usage)');
   }
-  
+
   console.log('\n✅ Flywheel Learning Engine: FUNCTIONAL\n');
-  
+
 } catch (error) {
   console.error(`❌ Flywheel FAILED: ${error.message}\n`);
 }

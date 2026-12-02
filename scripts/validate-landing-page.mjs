@@ -1,6 +1,6 @@
 /**
  * Stephanos Landing Page Regression Detection and Validation
- * 
+ *
  * This script validates the landing page before any deployment or publication.
  * It checks for:
  * - JavaScript syntax errors
@@ -49,7 +49,7 @@ class LandingPageValidator {
       warn: '[WARN]',
       success: '[✓]'
     }[type] || '[INFO]';
-    
+
     console.error(`${prefix} ${message}`); // Use stderr for logging
   }
 
@@ -58,7 +58,7 @@ class LandingPageValidator {
    */
   async checkSyntax(filePath) {
     const fullPath = resolve(this.rootDir, filePath);
-    
+
     if (!existsSync(fullPath)) {
       this.errors.push({
         type: 'file_not_found',
@@ -74,7 +74,7 @@ class LandingPageValidator {
         timeout: 5000,
         maxBuffer: 10 * 1024 * 1024 // 10MB in bytes
       });
-      
+
       this.log(`Syntax OK: ${filePath}`, 'success');
       return true;
     } catch (error) {
@@ -94,7 +94,7 @@ class LandingPageValidator {
    */
   async checkDuplicateImports(filePath) {
     const fullPath = resolve(this.rootDir, filePath);
-    
+
     if (!existsSync(fullPath)) {
       return true; // Already reported as missing
     }
@@ -153,7 +153,7 @@ class LandingPageValidator {
    */
   async checkModuleDependencies(filePath) {
     const fullPath = resolve(this.rootDir, filePath);
-    
+
     if (!existsSync(fullPath)) {
       return true; // Already reported
     }
@@ -161,11 +161,11 @@ class LandingPageValidator {
     try {
       const content = readFileSync(fullPath, 'utf-8');
       const importMatches = content.matchAll(/from\s+['"]([^'"]+)['"]/g);
-      
+
       let missingModules = [];
       for (const match of importMatches) {
         const modulePath = match[1];
-        
+
         // Skip node built-ins and npm packages (no ./ or ../ prefix)
         if (!modulePath.startsWith('.') && !modulePath.startsWith('/')) {
           continue;
@@ -173,7 +173,7 @@ class LandingPageValidator {
 
         // Resolve the module path relative to the current file
         const fileDir = resolve(this.rootDir, filePath.substring(0, filePath.lastIndexOf('/')));
-        
+
         // Try various extensions
         const possiblePaths = [
           `${modulePath}`,
@@ -224,7 +224,7 @@ class LandingPageValidator {
     try {
       const response = await fetch(`${serverUrl}/__stephanos/health`);
       const health = await response.json();
-      
+
       if (response.ok && health.ok) {
         this.log(`Server healthy: ${serverUrl}`, 'success');
         return true;
@@ -252,18 +252,18 @@ class LandingPageValidator {
   async validate() {
     this.log('Starting landing page regression check...');
     this.log(`========================================`);
-    
+
     let allPassed = true;
 
     // Check JavaScript files for syntax and imports
     this.log('\n--- Checking JavaScript Files ---');
     for (const file of CRITICAL_LANDING_PAGE_FILES) {
       this.log(`Checking: ${file}`);
-      
+
       const syntaxOk = await this.checkSyntax(file);
       const noDuplicates = await this.checkDuplicateImports(file);
       const depsOk = await this.checkModuleDependencies(file);
-      
+
       if (!syntaxOk || !noDuplicates) {
         allPassed = false;
       }
@@ -274,7 +274,7 @@ class LandingPageValidator {
     for (const file of CRITICAL_HTML_FILES) {
       this.log(`Checking: ${file}`);
       const fullPath = resolve(this.rootDir, file);
-      
+
       if (!existsSync(fullPath)) {
         this.errors.push({
           type: 'file_not_found',
@@ -290,16 +290,16 @@ class LandingPageValidator {
     // Check server health
     this.log(`========================================`);
     this.log('Checking server health...');
-    
+
     const serverHealthOk = await this.checkServerHealth();
     // Don't fail if server is unreachable - might be running locally only
-    
+
     // Summary
     this.log(`========================================`);
     this.log('Validation Summary:');
     this.log(`Errors: ${this.errors.length}`);
     this.log(`Warnings: ${this.warnings.length}`);
-    
+
     if (this.errors.length > 0) {
       this.log(`\n🚨 VALIDATION FAILED - Errors detected:`);
       for (const error of this.errors) {
@@ -339,7 +339,7 @@ export { LandingPageValidator, CRITICAL_LANDING_PAGE_FILES };
 // Run if executed directly
 if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
   const validator = new LandingPageValidator();
-  
+
   validator.validate().then(passed => {
     process.exit(passed ? 0 : 1);
   }).catch(error => {

@@ -560,8 +560,8 @@ const NO_RUNTIME_EXACT = new Set([
 ]);
 
 const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
-  // The root HTML imports this stylesheet and command-deck.js statically
-  // imports enhancedTiles.mjs. Keep the complete browser dependency increment
+  // The root HTML still imports the stylesheet; enhancedTiles.mjs is retained
+  // after the operator removed launcher inline previews. Keep these exact assets
   // with the existing UI owner; no wildcard admits neighboring launcher code.
   'index.html',
   'modules/command-deck/enhancedTiles.css',

@@ -75,7 +75,7 @@ These files require validation before modification:
    // ❌ WRONG: Duplicate import
    import { funcA } from './module.mjs';
    import { funcB } from './module.mjs';  // ERROR
-   
+
    // ✅ CORRECT: Consolidated
    import { funcA, funcB } from './module.mjs';
    ```
@@ -125,7 +125,7 @@ GitHub Actions workflow must include:
 ```yaml
 - name: Validate Landing Page
   run: pwsh -ExecutionPolicy Bypass -File "scripts/check-landing-page-simple.ps1"
-  
+
 - name: Check Syntax All Critical Files
   run: node scripts/validate-landing-page.mjs
 ```
@@ -229,7 +229,7 @@ See `docs/incidents/2026-12-01-landing-page-regression.md` for the incident that
 
 **These guardrails apply to:**
 - All OpenClaw agents
-- All development sessions  
+- All development sessions
 - All CI/CD pipelines
 - All publication workflows
 
@@ -240,6 +240,6 @@ See `docs/incidents/2026-12-01-landing-page-regression.md` for the incident that
 
 ---
 
-**Standing guardrail effective:** 2026-12-01  
-**Review cycle:** Quarterly or after each regression incident  
+**Standing guardrail effective:** 2026-12-01
+**Review cycle:** Quarterly or after each regression incident
 **Last updated:** 2026-12-01 (post-regression remediation)

@@ -4,7 +4,7 @@ $ErrorActionPreference = "Continue"
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 $CriticalFiles = @(
     "$RepoRoot\main.js",
-    "$RepoRoot\modules\command-deck\command-deck.js", 
+    "$RepoRoot\modules\command-deck\command-deck.js",
     "$RepoRoot\system\apps\app_discovery.js",
     "$RepoRoot\shared\runtime\launcherTileLayout.mjs",
     "$RepoRoot\shared\runtime\stephanosLocalUrls.mjs",
@@ -21,15 +21,15 @@ $Warnings = @()
 foreach ($file in $CriticalFiles) {
     $fileName = Split-Path $file -Leaf
     Write-Host "Checking: $fileName" -NoNewline
-    
+
     if (-not (Test-Path $file)) {
         Write-Host " [MISSING]" -ForegroundColor Red
         $Errors += "File not found: $fileName"
         continue
     }
-    
+
     node --check $file 2>&1 | Out-Null
-    
+
     if ($LASTEXITCODE -eq 0) {
         Write-Host " OK" -ForegroundColor Green
     } else {

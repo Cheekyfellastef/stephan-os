@@ -219,10 +219,10 @@ function trustedOwnerGoalLabelAdmission(issue, events, owner, issueNumber, repos
   if (goalEvents.length === 0) return null;
   const latest = goalEvents[goalEvents.length - 1];
   if (asText(latest?.actor?.login).toLowerCase() !== asText(owner).toLowerCase()) return null;
-  // Owner-labeled issues without explicit admission comments cannot be admitted.
-  // File path references in the body (e.g. from templates) do not grant implementation authority.
-  // An explicit OWNER-authenticated stephanos-goal-admission-v1 comment is required.
-  return null;
+  // Canonical Flywheel proposals carry reference paths under issue-only admission.
+  // Keep this label route discovery-only; explicit admission is evaluated separately.
+  if (/<!--\s*stephanos-flywheel-gap:/i.test(String(issue?.body ?? ''))) return null;
+  return sourceImplementationAdmission(issueNumber, repository, deriveGoalBodyResourceIds(issue?.body, repository));
 }
 
 function trustedOwnerAdmission(comments, owner, issueNumber, repository) {

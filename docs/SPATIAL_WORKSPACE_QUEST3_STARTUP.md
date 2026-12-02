@@ -1,6 +1,6 @@
 # Stephanos Spatial Workspace - Quest 3 VR Startup Guide
 
-**Last Updated**: 2026-12-01 22:10 GMT  
+**Last Updated**: 2026-12-01 22:10 GMT
 **Status**: ✅ All viewport rendering fixes applied, ready for Quest 3 testing
 
 ---
@@ -220,7 +220,7 @@ Three panels appear on left side:
    # Stop existing servers
    taskkill /F /FI "PID eq 37872"  # Web server PID
    taskkill /F /FI "PID eq 26088"  # Window host PID
-   
+
    # Restart (from project root)
    node apps/spatial-bridge/server-simple.mjs
    node scripts/spatial-window-host.mjs

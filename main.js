@@ -1167,7 +1167,7 @@ function renderTileFirstLauncher(projects, context) {
 
   const container = document.getElementById("project-registry");
   hardenProjectRegistryHitTargets(container);
-  
+
   // Inject learning status and memory insights (up-the-stack visibility)
   if (typeof startLearningStatusUpdates === 'function') {
     startLearningStatusUpdates();
@@ -1175,7 +1175,7 @@ function renderTileFirstLauncher(projects, context) {
   if (typeof startMemoryUpdates === 'function') {
     startMemoryUpdates();
   }
-  
+
   const tileCount = container?.querySelectorAll(".app-tile").length || 0;
   const expectedMinimum = Array.isArray(projects) && projects.length > 0 ? 1 : 0;
 

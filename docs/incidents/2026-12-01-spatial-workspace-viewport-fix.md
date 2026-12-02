@@ -31,7 +31,7 @@ line(g, [wx - halfW, ...], [wx + halfW, ...], CYAN);
 ```javascript
 // Use computed corners to render rotated window frame as quads
 quad(g, corners[0], corners[1], corners[2], corners[3], frameColor); // Front face
-quad(g, corners[4], corners[5], corners[6], corners[7], frameColor); // Back face  
+quad(g, corners[4], corners[5], corners[6], corners[7], frameColor); // Back face
 for (let i = 0; i < 4; i++) {
   const j = (i + 1) % 4;
   quad(g, corners[i], corners[i+4], corners[j+4], corners[j], frameColor); // Sides
@@ -65,7 +65,7 @@ outline(g, edgeCorners, CYAN);
 // Left viewport: +90° yaw (faces +X direction, left wall)
 left: { position: [-4.92, 1.6, -2], rotation: [0, Math.PI/2, 0] }
 
-// Center viewport: 0° yaw (faces +Z direction, front wall)  
+// Center viewport: 0° yaw (faces +Z direction, front wall)
 center: { position: [0, 1.6, -5.92], rotation: [0, 0, 0] }
 
 // Right viewport: -90° yaw (faces -X direction, right wall)
@@ -76,7 +76,7 @@ right: { position: [4.92, 1.6, -2], rotation: [0, -Math.PI/2, 0] }
 
 When entering via Quest 3 with Quest Link/Air Link:
 - **Left window**: Rotated 90°, attached to left wall showing curved cylinder interior
-- **Center window**: Unrotated, attached to front wall showing twin counter-rotating cylinders  
+- **Center window**: Unrotated, attached to front wall showing twin counter-rotating cylinders
 - **Right window**: Rotated -90°, attached to right wall showing curved cylinder interior
 
 Each viewport renders the O'Neill Cylinder scene texture (1248×832 DALL-E generated image) through its glass pane.
@@ -90,6 +90,6 @@ Each viewport renders the O'Neill Cylinder scene texture (1248×832 DALL-E gener
 Viewport scenes rendered by `renderViewportScene()` add textured quads at `depthOffset = -0.15` (15cm behind glass), visible through semi-transparent glass panes with color `[0.42, 0.62, 0.73]`.
 
 ---
-**Fix Date**: 2026-12-01  
-**Modified File**: `apps/spatial-bridge/holodeck-room-v1.mjs`  
+**Fix Date**: 2026-12-01
+**Modified File**: `apps/spatial-bridge/holodeck-room-v1.mjs`
 **Related**: Incident INC-2026-12-01-002 (WebGL error fix)

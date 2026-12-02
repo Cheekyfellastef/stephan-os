@@ -1,6 +1,6 @@
 /**
  * Operator Inbox V1 Tests — G7 Goal Verification
- * 
+ *
  * Verifies read-only workspace attention items functionality.
  */
 
@@ -59,7 +59,7 @@ describe('Operator Inbox V1', () => {
 
       const now = new Date();
       const createdAt = new Date(item.createdAt);
-      
+
       assert.ok(createdAt <= now);
       assert.ok(createdAt >= new Date(now.getTime() - 1000));
     });
@@ -74,7 +74,7 @@ describe('Operator Inbox V1', () => {
       });
 
       const obj = item.toObject();
-      
+
       assert.equal(typeof obj, 'object');
       assert.notEqual(item, obj);
       assert.equal(obj.id, 'test-object');
@@ -97,7 +97,7 @@ describe('Operator Inbox V1', () => {
   describe('projectOperatorInbox', () => {
     it('returns error for invalid input', () => {
       const result = projectOperatorInbox('not-an-array');
-      
+
       assert.equal(result.ok, false);
       assert.equal(result.error, 'INVALID_INPUT');
     });
@@ -113,7 +113,7 @@ describe('Operator Inbox V1', () => {
       ];
 
       const result = projectOperatorInbox(items);
-      
+
       assert.ok(result.ok);
       assert.equal(result.items.length, 2);
       assert.equal(result.counts.total, 2);
@@ -127,7 +127,7 @@ describe('Operator Inbox V1', () => {
       ];
 
       const result = projectOperatorInbox(items);
-      
+
       assert.ok(result.ok);
       assert.equal(result.counts.total, 3);
       assert.equal(result.counts.acknowledged, 1);
@@ -136,7 +136,7 @@ describe('Operator Inbox V1', () => {
 
     it('returns frozen object', () => {
       const result = projectOperatorInbox([]);
-      
+
       assert.ok(Object.isFrozen(result));
     });
   });
@@ -153,24 +153,24 @@ describe('Operator Inbox V1', () => {
 
     it('uses default priority of medium', () => {
       const item = createInboxItem({ type: 'diagnostic', title: 'Diagnostic' });
-      
+
       assert.equal(item.priority, 'medium');
     });
 
     it('uses default source of manual', () => {
       const item = createInboxItem({ type: 'attention', title: 'Attention' });
-      
+
       assert.equal(item.source, 'manual');
     });
 
     it('allows custom priority and source', () => {
-      const item = createInboxItem({ 
-        type: 'approval', 
+      const item = createInboxItem({
+        type: 'approval',
         title: 'Approval',
         priority: 'critical',
         source: 'system'
       });
-      
+
       assert.equal(item.priority, 'critical');
       assert.equal(item.source, 'system');
     });
@@ -179,7 +179,7 @@ describe('Operator Inbox V1', () => {
   describe('acknowledgeInboxItem', () => {
     it('returns error for invalid item', () => {
       const result = acknowledgeInboxItem({ not: 'an-item' });
-      
+
       assert.equal(result.ok, false);
       assert.equal(result.error, 'INVALID_ITEM');
     });
@@ -193,7 +193,7 @@ describe('Operator Inbox V1', () => {
       });
 
       const result = acknowledgeInboxItem(item);
-      
+
       assert.ok(result.ok);
       assert.ok(result.item.acknowledgedAt);
       assert.ok(new Date(result.item.acknowledgedAt) <= new Date());
@@ -210,7 +210,7 @@ describe('Operator Inbox V1', () => {
       });
 
       const result = acknowledgeInboxItem(item);
-      
+
       assert.equal(result.item.id, item.id);
       assert.equal(result.item.type, item.type);
       assert.equal(result.item.title, item.title);
@@ -230,7 +230,7 @@ describe('Operator Inbox V1', () => {
       ];
 
       const result = filterInboxItems(items, 'attention');
-      
+
       assert.ok(result.ok);
       assert.equal(result.items.length, 2);
       assert.equal(result.counts.total, 2);
@@ -245,7 +245,7 @@ describe('Operator Inbox V1', () => {
       ];
 
       const result = filterInboxItems(items, 'nonexistent');
-      
+
       assert.ok(result.ok);
       assert.equal(result.items.length, 0);
       assert.equal(result.counts.total, 0);
@@ -262,7 +262,7 @@ describe('Operator Inbox V1', () => {
       ];
 
       const result = sortInboxItems(items);
-      
+
       assert.ok(result.ok);
       assert.equal(result.items[0].title, 'Critical priority');
       assert.equal(result.items[1].title, 'High priority');
@@ -283,7 +283,7 @@ describe('Operator Inbox V1', () => {
       ];
 
       const result = sortInboxItems(items);
-      
+
       assert.ok(result.ok);
       assert.equal(result.items[0].title, 'Unacked medium');
       assert.equal(result.items[1].title, 'Acked medium');
@@ -297,7 +297,7 @@ describe('Operator Inbox V1', () => {
       ];
 
       const result = sortInboxItems(items);
-      
+
       assert.ok(result.ok);
       assert.equal(result.items[0].title, 'First');
       assert.equal(result.items[1].title, 'Third');
@@ -312,7 +312,7 @@ describe('Operator Inbox V1', () => {
       ];
 
       const exported = exportInboxState(items);
-      
+
       assert.equal(typeof exported, 'string');
       assert.ok(exported.length > 0);
     });
@@ -331,7 +331,7 @@ describe('Operator Inbox V1', () => {
 
       const exported = exportInboxState(items);
       const imported = importInboxState(exported);
-      
+
       assert.ok(imported.ok);
       assert.equal(imported.data.schemaVersion, OPERATOR_INBOX_SCHEMA);
       assert.equal(imported.data.items.length, 2);
@@ -339,7 +339,7 @@ describe('Operator Inbox V1', () => {
 
     it('rejects invalid JSON', () => {
       const result = importInboxState('not-valid-json');
-      
+
       assert.equal(result.ok, false);
       assert.ok(result.error.includes('PARSE_FAILED'));
     });
@@ -351,7 +351,7 @@ describe('Operator Inbox V1', () => {
       });
 
       const result = importInboxState(invalidState);
-      
+
       assert.equal(result.ok, false);
       assert.equal(result.error, 'SCHEMA_MISMATCH');
     });

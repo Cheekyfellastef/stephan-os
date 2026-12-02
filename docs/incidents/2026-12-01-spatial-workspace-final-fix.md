@@ -1,7 +1,7 @@
 # Spatial Workspace Black Rectangles Fix (Phase 3 - 2026-12-01 21:52 GMT)
 
-**Issue ID**: INC-2026-12-01-003  
-**Related to**: INC-2026-12-01-002 (WebGL errors), INC-2026-12-01-viewport-rotation  
+**Issue ID**: INC-2026-12-01-003
+**Related to**: INC-2026-12-01-002 (WebGL errors), INC-2026-12-01-viewport-rotation
 **Component**: `apps/spatial-bridge/holodeck-room-v1.mjs` - viewport scene visibility
 
 ---
@@ -27,7 +27,7 @@ Viewport windows were appearing as black rectangular outlines without showing th
 
 ## Solution Applied
 
-**File**: `apps/spatial-bridge/holodeck-room-v1.mjs`  
+**File**: `apps/spatial-bridge/holodeck-room-v1.mjs`
 **Function**: `viewportWindow()` (lines ~30-74)
 
 ### Change 1: Hollow Window Frame
@@ -53,7 +53,7 @@ for (const [i0,i1,i2,i3] of sidePairs) {
 
 ### Change 2: Correct Viewport Scene Positioning
 
-**Before:** `depthOffset = -0.15` (behind viewport center)  
+**Before:** `depthOffset = -0.15` (behind viewport center)
 **After:** `depthOffset = +0.10` (in room, towards viewer through window aperture)
 
 ### Change 3: Fixed Normal Orientation per Wall
@@ -70,7 +70,7 @@ let baseNormal;
 if (rotation === Math.PI/2) {
   baseNormal = [-1, 0, 0]; // Left wall: faces +X into room ✅
 } else if (rotation === -Math.PI/2) {
-  baseNormal = [1, 0, 0]; // Right wall: faces -X into room ✅  
+  baseNormal = [1, 0, 0]; // Right wall: faces -X into room ✅
 } else {
   baseNormal = [0, 0, -1]; // Center: faces -Z into room ✅
 }
@@ -105,9 +105,9 @@ Changed vertex order in `renderViewportScene()` to use **right-handed winding** 
 
 ## Verification Status
 
-✅ **Services running**: Port 4174 (web), Port 4180 (spatial host)  
-✅ **WebGL context stable**: No shader errors, texture loaded (1248×832 DALL-E)  
-✅ **Canvas preview working**: "Preview · small cube resting on table"  
+✅ **Services running**: Port 4174 (web), Port 4180 (spatial host)
+✅ **WebGL context stable**: No shader errors, texture loaded (1248×832 DALL-E)
+✅ **Canvas preview working**: "Preview · small cube resting on table"
 ⏳ **VR testing pending**: Requires Quest 3 connection via Quest Link/Air Link
 
 ---
@@ -138,5 +138,5 @@ Changed vertex order in `renderViewportScene()` to use **right-handed winding** 
 
 ---
 
-**Incident Resolved**: 2026-12-01 21:52 GMT  
+**Incident Resolved**: 2026-12-01 21:52 GMT
 **Ready for VR Testing**: Yes, pending Quest 3 connection

@@ -1,6 +1,6 @@
 /**
  * Memory Insights Display - Launcher-Level Memory Visibility
- * 
+ *
  * Shows recent memory insights on the launcher itself, making
  * conversation memory visible without opening Stephanos AI.
  */
@@ -15,7 +15,7 @@ const MAX_INSIGHTS = 3;
  */
 export function getRecentMemoryInsights() {
   const sessions = getRecentSessions(MAX_INSIGHTS);
-  
+
   return sessions.map(session => ({
     topic: session.topics && session.topics.length > 0 ? session.topics[0] : 'general',
     messageCount: session.messages?.length || 0,
@@ -28,18 +28,18 @@ export function getRecentMemoryInsights() {
  */
 export function createMemoryInsightsDisplay() {
   let container = document.querySelector(MEMORY_INSIGHTS_SELECTOR);
-  
+
   if (!container) {
     container = document.createElement('div');
     container.className = 'launcher-memory-insights';
     container.setAttribute('role', 'region');
     container.setAttribute('aria-label', 'Recent memory insights');
-    
+
     // Insert after learning status or at top of launcher
-    const insertPoint = document.querySelector('.launcher-learning-status') || 
+    const insertPoint = document.querySelector('.launcher-learning-status') ||
                         document.querySelector('#project-registry') ||
                         document.body;
-    
+
     if (document.querySelector('.launcher-learning-status')) {
       document.querySelector('.launcher-learning-status').insertAdjacentElement('afterend', container);
     } else if (document.querySelector('#project-registry')) {
@@ -48,7 +48,7 @@ export function createMemoryInsightsDisplay() {
       document.body.insertAdjacentElement('afterbegin', container);
     }
   }
-  
+
   updateMemoryInsights(container);
 }
 
@@ -57,12 +57,12 @@ export function createMemoryInsightsDisplay() {
  */
 export function updateMemoryInsights(container) {
   const insights = getRecentMemoryInsights();
-  
+
   if (insights.length === 0) {
     container.innerHTML = '<div class="memory-empty">💾 Memory will show insights here after conversations</div>';
     return;
   }
-  
+
   container.innerHTML = `
     <div class="memory-header">
       <span class="memory-icon">💾</span>
@@ -85,7 +85,7 @@ export function updateMemoryInsights(container) {
  */
 export function startMemoryUpdates(intervalMs = 60_000) {
   createMemoryInsightsDisplay();
-  
+
   setInterval(() => {
     const container = document.querySelector(MEMORY_INSIGHTS_SELECTOR);
     if (container) {
@@ -108,7 +108,7 @@ export const memoryInsightsStyles = `
     max-width: 400px;
     margin: 0 auto 16px;
   }
-  
+
   .memory-header {
     display: flex;
     align-items: center;
@@ -117,17 +117,17 @@ export const memoryInsightsStyles = `
     color: #edf4ff;
     font-size: 14px;
   }
-  
+
   .memory-icon {
     font-size: 16px;
   }
-  
+
   .memory-list {
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
-  
+
   .memory-item {
     display: flex;
     align-items: center;
@@ -140,18 +140,18 @@ export const memoryInsightsStyles = `
     color: #edf4ff;
     transition: all 0.2s ease;
   }
-  
+
   .memory-item:hover {
     background: rgba(157, 103, 255, 0.1);
     border-color: rgba(157, 103, 255, 0.6);
   }
-  
+
   .memory-topic {
     color: #9e74ff;
     font-weight: 600;
     flex-shrink: 0;
   }
-  
+
   .memory-snippet {
     color: #8ea2c8;
     overflow: hidden;
@@ -159,13 +159,13 @@ export const memoryInsightsStyles = `
     white-space: nowrap;
     flex: 1;
   }
-  
+
   .memory-count {
     color: var(--muted);
     font-size: 11px;
     flex-shrink: 0;
   }
-  
+
   .memory-empty {
     text-align: center;
     padding: 20px;

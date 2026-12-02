@@ -31,17 +31,17 @@ function viewportWindow(g, viewport) {
   const [wx, wy, wz] = viewport.position;
   const [thickness, height, width] = viewport.size;
   const rotation = viewport.rotation?.[1] ?? 0; // Yaw rotation around Y axis
-  
+
   // Window frame (structural border)
   const frameColor = METAL;
   const borderThickness = 0.12; // 12cm structural border
-  
+
   // Apply rotation to window corners
   const rotatePoint = (px, py, pz) => {
     const rotated = rotateY([px - wx, py - wy, pz - wz], rotation);
     return [wx + rotated[0], wy + rotated[1], wz + rotated[2]];
   };
-  
+
   // Outer frame rectangle (rotated box)
   const halfW = width / 2 + borderThickness;
   const halfH = height / 2 + borderThickness;
@@ -56,16 +56,16 @@ function viewportWindow(g, viewport) {
     rotatePoint(wx + halfW, wy + halfH, wz + halfT),
     rotatePoint(wx - halfW, wy + halfH, wz + halfT)
   ];
-  
+
   // Render only the window frame SIDES (hollow interior so viewport scene shows through)
   // Side faces connecting front to back (skip front/back faces)
   const sidePairs = [[0,4,5,1],[1,5,6,2],[2,6,7,3],[3,7,4,0]]; // Four sides
   for (const [i0,i1,i2,i3] of sidePairs) {
     quad(g, corners[i0], corners[i1], corners[i2], corners[i3], frameColor);
   }
-  
+
   // Skip inner glass pane - let viewport scene show through directly
-  
+
   // Decorative edge lines (cyan accent) - rotated
   const edgeHalfW = width / 2 - borderThickness;
   const edgeHalfH = height / 2 - borderThickness;
@@ -171,12 +171,12 @@ function renderViewportScene(g, viewport, time = 0) {
   const [wx, wy, wz] = viewport.position;
   const [thickness, height, width] = viewport.size;
   const rotation = viewport.rotation?.[1] ?? 0; // Yaw rotation around Y axis
-  
+
   const halfW = width / 2;
   const halfH = height / 2;
   // Position scene slightly in front of the viewport (towards camera)
   const depthOffset = +0.10; // Positive Z offset places it in room, visible through window
-  
+
   // Create two triangles covering the viewport area (right-handed winding)
   const vertices = [
     [-halfW, -halfH, depthOffset],
@@ -186,7 +186,7 @@ function renderViewportScene(g, viewport, time = 0) {
     [halfW, -halfH, depthOffset],
     [halfW, halfH, depthOffset]
   ];
-  
+
   // UV coordinates for texture mapping (0-1 range)
   const uvs = [
     [0, 1], // bottom-left
@@ -196,34 +196,34 @@ function renderViewportScene(g, viewport, time = 0) {
     [1, 1], // bottom-right
     [1, 0]  // top-right
   ];
-  
+
   // Base color based on viewport type (used for tinting the texture)
-  const sceneColor = viewport.viewportType === 'twin-cylinders' 
+  const sceneColor = viewport.viewportType === 'twin-cylinders'
     ? [0.42, 0.58, 0.72] // Blue-tinted twin cylinders
     : [0.36, 0.54, 0.42]; // Green agricultural landscape
-  
+
   for (let i = 0; i < vertices.length; i++) {
     const pos = vertices[i];
     // Apply viewport rotation to vertex position
     const rotatedPos = rotateY(pos, rotation);
     g.solidPositions.push(wx + rotatedPos[0], wy + rotatedPos[1], wz + rotatedPos[2]);
     g.solidColors.push(...sceneColor);
-    
+
     // Apply viewport rotation to normal (faces INTO the room, towards viewer)
     // Base normal depends on which wall - needs to face into the room
     let baseNormal;
     if (rotation === Math.PI/2) {
       baseNormal = [-1, 0, 0]; // Left wall: faces +X into room
     } else if (rotation === -Math.PI/2) {
-      baseNormal = [1, 0, 0]; // Right wall: faces -X into room  
+      baseNormal = [1, 0, 0]; // Right wall: faces -X into room
     } else {
       baseNormal = [0, 0, -1]; // Center: faces -Z into room
     }
     const normal = rotateNormal(baseNormal, rotation);
     g.normals.push(normal[0], normal[1], normal[2]);
-    
+
     g.emissions.push(0.4); // Mark as texture-receptive (>0.3 threshold in shader)
-    
+
     // Store UV coordinates in custom attributes array for texture mapping
     if (!g.texCoords) g.texCoords = [];
     g.texCoords.push(...uvs[i]);
@@ -242,13 +242,13 @@ export function createHolodeckRoomGeometry({keyboardTilt=0}={}) {
   const leftViewport = ONEILL_CYLINDER_VIEWPORTS.left;
   viewportWindow(g, leftViewport);
   renderViewportScene(g, leftViewport);
-  
+
   // Center/front viewport: twin counter-rotating cylinders
   const centerViewport = ONEILL_CYLINDER_VIEWPORTS.center;
   viewportWindow(g, centerViewport);
   renderViewportScene(g, centerViewport);
-  
-  // Right viewport: curved cylinder interior landscape  
+
+  // Right viewport: curved cylinder interior landscape
   const rightViewport = ONEILL_CYLINDER_VIEWPORTS.right;
   viewportWindow(g, rightViewport);
   renderViewportScene(g, rightViewport);
@@ -425,14 +425,14 @@ function createProgram(gl) {
     varying vec3 vWorld;
     varying float vEmission;
     varying vec2 vTexCoord;
-    
+
     // Lighting function
     vec3 light(vec3 position,vec3 tint,vec3 normal) {
       vec3 delta=position-vWorld;
       float distanceSquared=dot(delta,delta);
       return tint*max(dot(normal,normalize(delta)),0.0)/(1.0+0.10*distanceSquared);
     }
-    
+
     void main() {
       // Use viewport texture if enabled and emission indicates textured surface
       if (uUseTexture && vEmission > 0.3) {
@@ -501,7 +501,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   const glassLocation=gl.getUniformLocation(program,'uGlass'),eyeLocation=gl.getUniformLocation(program,'uEyePosition');
   const useTextureLocation = gl.getUniformLocation(program, 'uUseTexture');
   const viewportTextureLocation = gl.getUniformLocation(program, 'uViewportTexture');
-  
+
   // Create WebGL texture from DALL-E generated viewport image
   let viewportTexture = null;
   if (textureImage) {
@@ -516,7 +516,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   } else {
     console.warn('⚠️ No textureImage provided - viewports will use fallback colors');
   }
-  
+
   function buffer(data) {
     const handle=gl.createBuffer(); buffers.push(handle); gl.bindBuffer(gl.ARRAY_BUFFER,handle);
     gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW); return handle;

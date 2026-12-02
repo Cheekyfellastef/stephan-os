@@ -1,6 +1,6 @@
 /**
  * Conversation Memory System for Stephanos AI
- * 
+ *
  * Provides persistent memory across sessions, topic-based retrieval,
  * and user-confirmed learning capability.
  */
@@ -88,10 +88,10 @@ export class ConversationMemory {
     });
 
     session.updatedAt = new Date().toISOString();
-    
+
     // Auto-detect topics from content (simple keyword matching)
     this._detectTopicsFromMessage(sessionId, content);
-    
+
     this.saveToStorage();
     return true;
   }
@@ -113,7 +113,7 @@ export class ConversationMemory {
 
     session.learnedFacts.push(learnedFact);
     session.updatedAt = new Date().toISOString();
-    
+
     this.saveToStorage();
     return true;
   }
@@ -151,7 +151,7 @@ export class ConversationMemory {
    */
   getUserContext() {
     const allFacts = [];
-    
+
     for (const session of this.store.values()) {
       allFacts.push(...session.learnedFacts.map(f => ({
         ...f,
@@ -172,7 +172,7 @@ export class ConversationMemory {
    */
   getContextForConversation(topic) {
     const related = this.getRelatedConversations(topic, { daysBack: 60 });
-    
+
     if (related.length === 0) {
       return {
         hasPreviousContext: false,
@@ -184,7 +184,7 @@ export class ConversationMemory {
     // Extract relevant messages from past conversations
     const contextMessages = [];
     for (const session of related.slice(0, 3)) { // Top 3 most relevant
-      const topicMessages = session.messages.filter(msg => 
+      const topicMessages = session.messages.filter(msg =>
         msg.content.toLowerCase().includes(topic.toLowerCase())
       );
       contextMessages.push(...topicMessages.map(msg => ({
@@ -212,7 +212,7 @@ export class ConversationMemory {
     for (const [id, session] of this.store.entries()) {
       if (new Date(session.createdAt) < cutoffDate) {
         this.store.delete(id);
-        
+
         // Remove from topics index
         for (const topic of session.topics) {
           const topicSessions = this.topicsIndex.get(topic);
@@ -238,7 +238,7 @@ export class ConversationMemory {
 
     // Simple keyword-based topic detection
     const topicKeywords = [
-      'architecture', 'design pattern', 'refactoring', 
+      'architecture', 'design pattern', 'refactoring',
       'bug fix', 'feature request', 'documentation',
       'deployment', 'testing', 'performance', 'security'
     ];
@@ -248,7 +248,7 @@ export class ConversationMemory {
       if (lowerContent.includes(keyword)) {
         if (!session.topics.includes(keyword)) {
           session.topics.push(keyword);
-          
+
           if (!this.topicsIndex.has(keyword)) {
             this.topicsIndex.set(keyword, []);
           }
@@ -269,13 +269,13 @@ export class ConversationMemory {
     score += Math.max(0, 30 - ageDays) / 10; // Decay over time
 
     // Message count about topic increases relevance
-    const topicMessageCount = session.messages.filter(msg => 
+    const topicMessageCount = session.messages.filter(msg =>
       msg.content.toLowerCase().includes(topic.toLowerCase())
     ).length;
     score += topicMessageCount * 0.5;
 
     // Has related learned facts?
-    const hasRelatedFacts = session.learnedFacts.some(fact => 
+    const hasRelatedFacts = session.learnedFacts.some(fact =>
       fact.fact.toLowerCase().includes(topic.toLowerCase())
     );
     if (hasRelatedFacts) score += 3;

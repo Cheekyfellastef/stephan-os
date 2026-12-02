@@ -13,7 +13,7 @@ export const ONEILL_CYLINDER_VIEWPORTS = Object.freeze({
     viewportType: 'curved-interior',
     sceneDescription: 'Curved agricultural landscape showing farmland zones, settlements, forests at ~7km cylinder radius'
   }),
-  
+
   // Center viewport: twin counter-rotating cylinders across the axis
   center: Object.freeze({
     id: 'oneill-center',
@@ -23,7 +23,7 @@ export const ONEILL_CYLINDER_VIEWPORTS = Object.freeze({
     viewportType: 'twin-cylinders',
     sceneDescription: 'Twin O\'Neill cylinders rotating in opposite directions across central axis, separated ~14km'
   }),
-  
+
   // Right viewport: curved cylinder interior landscape
   right: Object.freeze({
     id: 'oneill-right',
@@ -33,7 +33,7 @@ export const ONEILL_CYLINDER_VIEWPORTS = Object.freeze({
     viewportType: 'curved-interior',
     sceneDescription: 'Curved agricultural landscape showing farmland zones, settlements, forests at ~7km cylinder radius'
   }),
-  
+
   // O\'Neill cylinder physics constants
   cylinderRadius: 7000,        // 7km radius
   rotationRPM: 2.8,            // ~2.8 RPM for Earth gravity
