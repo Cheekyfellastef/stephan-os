@@ -805,7 +805,7 @@ test('real concurrent owner makes every one-shot, Watch and caretaker busy witho
   const stateRoot = join(root, 'Documents', 'Stephanos-openclaw-workspace', 'vr');
   await mkdir(stateRoot, { recursive: true });
   await writeFile(join(stateRoot, 'vr-resource-governor-current.json'), JSON.stringify({
-    phase: 'NORMAL', active: false, profile: null, nativeProbeCustodyHeld: false,
+    phase: 'NORMAL', active: false, localModelAllowed: true, profile: null, nativeProbeCustodyHeld: false,
   }));
   const sources = isolatedMutexSources();
   const ready = join(root, 'ready'), release = join(root, 'release');
@@ -1385,4 +1385,140 @@ test('typed governor state preserves held-attempt fields and never normalizes ma
     assert.deepEqual(row, { read: 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN', hold: 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN',
       reconcile: 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN', publication: 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN', unchanged: true });
   }
+});
+
+const realSharingReader = String.raw`
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+public static class GovernorSharingReaderFixture {
+    public static string Captured;
+    public static Task Hold(string path, int milliseconds) {
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Captured = File.ReadAllText(path);
+        return Task.Run(() => { try { Thread.Sleep(milliseconds); } finally { stream.Dispose(); } });
+    }
+}
+'@
+function Read-FixtureIOExceptionCode {
+    param($Failure)
+    $cause=$Failure.Exception
+    for($depth=0;$depth -lt 8 -and $null -ne $cause -and $cause -isnot [IO.IOException];$depth++){$cause=$cause.InnerException}
+    if($cause -is [IO.IOException]){return ($cause.HResult -band 65535)}
+    return -1
+}
+`;
+
+test('real concurrent readers cannot strand short BOUND writes and persistent readers preserve PREPARING custody', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-sharing-bind-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = run(realSharingReader + String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'private-state.json'
+    $CooldownSeconds=90;$ReleaseGraceSeconds=45
+    $script:governorMutationOwner=Enter-GovernorMutationOwner
+    if(-not $script:governorMutationOwner.acquired){throw 'PRIVATE_FIXTURE_OWNER_UNAVAILABLE'}
+    $script:readerTask=$null;$script:readerMilliseconds=0
+    # This IO fixture substitutes epoch observations only. It does not grant
+    # native qualification, run a governor probe or access production state.
+    function Get-GovernorNativeEpochV1 {
+      $script:readerTask=[GovernorSharingReaderFixture]::Hold($statePath,$script:readerMilliseconds)
+      [pscustomobject]@{machineHash=('a'*64);bootIdentifier=('b'*32);ownerProcessId=$PID;ownerCreationFileTime=([Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().ToFileTimeUtc())}
+    }
+    $rows=@()
+    try {
+      foreach($milliseconds in @(100,600)){
+        $script:readerMilliseconds=$milliseconds;$script:readerTask=$null
+        $script:governorNativeProbeOwnedHold=$false;$script:governorNativeAttemptDigest=''
+        $initial=[pscustomobject]@{schemaVersion='stephanos.vr-resource-governor.v1';governorVersion=3;phase='NORMAL';active=$false;localModelAllowed=$true;heavyModelAllowed=$true;nativeProbeCustodyHeld=$false}
+        [IO.File]::WriteAllText($statePath,($initial|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+        $script:governorNativeClock=[Diagnostics.Stopwatch]::StartNew()
+        $completed=$false;$code=-1
+        try{Set-GovernorNativeCustodyHold -Held $true -Operation OllamaInventory -CommandSha256 ('c'*64);$completed=$true}catch{$code=Read-FixtureIOExceptionCode $_}
+        $elapsed=$script:governorNativeClock.Elapsed.TotalMilliseconds
+        if($null -ne $script:readerTask){[void]$script:readerTask.Wait(2000)}
+        $bytes=[IO.File]::ReadAllText($statePath);$after=$bytes|ConvertFrom-Json
+        $rows+=,[pscustomobject]@{milliseconds=$milliseconds;completed=$completed;code=$code;elapsedMs=$elapsed;phase=$after.nativeProbeAttempt.phase;held=$after.nativeProbeCustodyHeld;localAllowed=$after.localModelAllowed;heavyAllowed=$after.heavyModelAllowed;owned=$script:governorNativeProbeOwnedHold;originalPreparingPreserved=($bytes -ceq [GovernorSharingReaderFixture]::Captured)}
+      }
+    } finally {Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}
+    ConvertTo-Json -InputObject $rows -Depth 5 -Compress
+  `, isolatedMutexSources());
+  const [short, persistent] = result;
+  assert.equal(short.completed, true);
+  assert.equal(short.phase, 'BOUND');
+  assert.equal(short.owned, true);
+  assert.equal(persistent.completed, false);
+  assert.equal(persistent.code, 32);
+  assert.equal(persistent.phase, 'PREPARING');
+  assert.equal(persistent.owned, false);
+  assert.equal(persistent.originalPreparingPreserved, true);
+  assert.ok(persistent.elapsedMs < 550, JSON.stringify(persistent));
+  for (const row of result) {
+    assert.equal(row.held, true);
+    assert.equal(row.localAllowed, false);
+    assert.equal(row.heavyAllowed, false);
+  }
+});
+
+test('state write retries preserve the original cycle deadline, refuse other IO errors and retain mandatory first writes', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-sharing-budget-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = run(realSharingReader + String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'private-state.json'
+    $script:governorMutationOwner=Enter-GovernorMutationOwner
+    if(-not $script:governorMutationOwner.acquired){throw 'PRIVATE_FIXTURE_OWNER_UNAVAILABLE'}
+    $script:sleeps=0
+    function Start-Sleep {param($Milliseconds) $script:sleeps++;Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds}
+    $rows=@()
+    try {
+      foreach($mode in @('expired','expires-during-wait','no-cycle')){
+        [IO.File]::WriteAllText($statePath,'original')
+        $reader=[GovernorSharingReaderFixture]::Hold($statePath,600)
+        $script:sleeps=0
+        # Deterministic clock fault injection checks the existing cycle boundary;
+        # sharing itself is an actual Windows handle, not a mocked IO failure.
+        $script:governorNativeClock=if($mode -ceq 'no-cycle'){$null}else{[pscustomobject]@{Elapsed=[pscustomobject]@{TotalMilliseconds=if($mode -ceq 'expired'){5001.0}else{4995.0}}}}
+        function Start-Sleep {param($Milliseconds)
+          $script:sleeps++
+          Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds
+          if($null -ne $script:governorNativeClock){$script:governorNativeClock.Elapsed.TotalMilliseconds=5001.0}
+        }
+        $clock=[Diagnostics.Stopwatch]::StartNew();$code=-1;$completed=$false
+        try{Write-GovernorOwnedStateJsonV1 -Json 'replacement';$completed=$true}catch{$code=Read-FixtureIOExceptionCode $_}
+        $elapsed=$clock.Elapsed.TotalMilliseconds
+        [void]$reader.Wait(2000)
+        $rows+=,[pscustomobject]@{mode=$mode;completed=$completed;code=$code;sleeps=$script:sleeps;elapsedMs=$elapsed;unchanged=([IO.File]::ReadAllText($statePath) -ceq 'original')}
+      }
+      $script:governorNativeClock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalMilliseconds=5001.0}}
+      $script:sleeps=0
+      Write-GovernorOwnedStateJsonV1 -Json 'mandatory-restrictive-cleanup'
+      $mandatory=([IO.File]::ReadAllText($statePath) -ceq 'mandatory-restrictive-cleanup')
+      $script:governorNativeClock=$null
+      [IO.File]::SetAttributes($statePath,[IO.FileAttributes]::ReadOnly)
+      $denied=$false;$script:sleeps=0
+      try{Write-GovernorOwnedStateJsonV1 -Json 'must-not-write'}catch{$denied=$true}
+      finally{[IO.File]::SetAttributes($statePath,[IO.FileAttributes]::Normal)}
+      $nonSharingSleeps=$script:sleeps
+      $nonSharingUnchanged=([IO.File]::ReadAllText($statePath) -ceq 'mandatory-restrictive-cleanup')
+      $savedOwner=$script:governorMutationOwner;$script:governorMutationOwner=$null;$ownerDenied=''
+      try{Write-GovernorOwnedStateJsonV1 -Json 'must-not-write'}catch{$ownerDenied=$_.Exception.Message}
+      finally{$script:governorMutationOwner=$savedOwner}
+      [pscustomobject]@{rows=$rows;mandatory=$mandatory;nonSharingDenied=$denied;nonSharingSleeps=$nonSharingSleeps;nonSharingUnchanged=$nonSharingUnchanged;ownerDenied=$ownerDenied}|ConvertTo-Json -Compress -Depth 5
+    } finally {Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}
+  `, isolatedMutexSources());
+  for (const row of result.rows) {
+    assert.equal(row.completed, false, row.mode);
+    assert.equal(row.code, 32, row.mode);
+    assert.equal(row.unchanged, true, row.mode);
+    assert.ok(row.elapsedMs < 550, JSON.stringify(row));
+  }
+  assert.equal(result.rows[0].sleeps, 0);
+  assert.equal(result.rows[1].sleeps, 1);
+  assert.ok(result.rows[2].sleeps > 0);
+  assert.equal(result.mandatory, true);
+  assert.equal(result.nonSharingDenied, true);
+  assert.equal(result.nonSharingSleeps, 0);
+  assert.equal(result.nonSharingUnchanged, true);
+  assert.equal(result.ownerDenied, 'GOVERNOR_MUTATION_OWNER_UNPROVEN');
 });
