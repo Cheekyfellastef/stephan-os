@@ -137,14 +137,82 @@ test('authentic initial draft non-execution plus full READY/CLEAN proof has a ty
   assert.equal(initialDraftResult(x).valid, true, 'one GitHub raw-log BOM is framing, not a digest rewrite');
 });
 
-test('each missing or changed non-execution predicate refuses the historical failure', () => {
+test('the workflow-name form retains exact title binding and the raw historical failure', () => {
+  const x = initialDraftEstate();
+  x.run.name = 'Independent Merge Security Review';
+  const before = JSON.stringify(x);
+  assert.equal(validatePersonalRepositoryInitialDraftSecurityHold(x.hold, x.f.proof, x.check, x.run, x.expected).valid, true);
+  const result = initialDraftResult(x);
+  assert.equal(result.valid, true, result.blockers.join(','));
+  assert.equal(result.admittedHistoricalDraftSecurityHolds, 1);
+  assert.equal(result.rawMergeStateStatus, 'UNSTABLE');
+  assert.equal(result.evidence[1].disposition, 'reviewed-initial-draft-security-hold');
+  assert.equal(result.evidence[1].conclusion, 'failure');
+  assert.equal(result.evidence[1].historicalDraftSecurityHold.mergeAuthority, false);
+  assert.equal(JSON.stringify(x), before);
+});
+
+test('both historical run-name forms reject missing or mismatched content-addressed titles', () => {
+  for (const workflowName of [false, true]) {
+    for (const mutate of [
+      x => { delete x.run.display_title; },
+      x => { x.run.display_title = ''; },
+      x => { x.run.display_title = 'Independent Merge Security Review'; },
+      x => { x.run.display_title += ' '; },
+      x => { x.run.display_title = x.run.display_title.replace(`pr-${x.expected.prNumber}-`, 'pr-9999-'); },
+      x => { x.run.display_title = x.run.display_title.replace(x.expected.sourceHead, 'f'.repeat(40)); },
+      x => { x.run.display_title = x.run.display_title.replace('legacy-pull-request-target', 'f'.repeat(64)); },
+    ]) {
+      const x = initialDraftEstate();
+      if (workflowName) x.run.name = 'Independent Merge Security Review';
+      mutate(x);
+      assert.equal(validatePersonalRepositoryInitialDraftSecurityHold(x.hold, x.f.proof, x.check, x.run, x.expected).valid, false);
+      assert.equal(initialDraftResult(x).valid, false, mutate.toString());
+    }
+  }
+});
+
+test('mixed historical run-name forms do not hide a second run without a check', () => {
+  for (const workflowName of [false, true]) {
+    const x = initialDraftEstate(), title = x.run.display_title;
+    if (workflowName) x.run.name = 'Independent Merge Security Review';
+    const later = { ...structuredClone(x.run), id: 99, check_suite_id: 9999,
+      name: workflowName ? title : 'Independent Merge Security Review', status: 'queued', conclusion: null };
+    assert.equal(validatePersonalRepositoryInitialDraftSecurityHold(x.hold, x.f.proof, x.check, x.run, x.expected).valid, true);
+    const result = validatePersonalRepositoryCheckRuns([x.e.check, x.check], [x.e.run, x.run, later], [], x.expected,
+      { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: x.f.proof });
+    assert.equal(result.valid, false);
+    assert.equal(result.admittedHistoricalDraftSecurityHolds, 0);
+  }
+});
+
+test('malformed titles cannot hide later runs in either recognized name form', () => {
+  for (const workflowName of [false, true]) {
+    for (const laterWorkflowName of [false, true]) {
+      for (const display_title of [undefined, '', 'other-title']) {
+        const x = initialDraftEstate(), name = laterWorkflowName ? 'Independent Merge Security Review' : x.run.display_title;
+        if (workflowName) x.run.name = 'Independent Merge Security Review';
+        const later = { ...structuredClone(x.run), id: 99, check_suite_id: 9999,
+          name, display_title, status: 'queued', conclusion: null };
+        const result = validatePersonalRepositoryCheckRuns([x.e.check, x.check], [x.e.run, x.run, later], [], x.expected,
+          { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: x.f.proof });
+        assert.equal(result.valid, false);
+        assert.equal(result.admittedHistoricalDraftSecurityHolds, 0);
+      }
+    }
+  }
+});
+
+test('each missing or changed non-execution predicate refuses both historical run-name forms', () => {
   const mutations = [
     x => { x.f.proof.historicalDraftSecurityHolds = []; },
     x => { x.f.proof.historicalDraftSecurityHolds.push(structuredClone(x.hold)); },
     x => { x.hold.checkId = 999; }, x => { x.hold.definition.id += 1; },
     x => { x.hold.definition.path = '.github/workflows/other.yml'; },
     x => { x.hold.run.run_attempt = 2; }, x => { x.run.event = 'workflow_dispatch'; },
-    x => { x.run.name = 'Independent Merge Security Review'; },
+    x => { x.run.name = 'Other Security Review'; },
+    x => { x.run.head_sha = 'f'.repeat(40); },
+    x => { x.run.head_branch = 'other-branch'; },
     x => { x.run.pull_requests[0].base.sha = 'f'.repeat(40); },
     x => { x.hold.jobs.total_count = 2; }, x => { x.hold.jobs.jobs.push(structuredClone(x.hold.jobs.jobs[0])); },
     x => { x.hold.jobs.jobs[0].steps[1].conclusion = 'success'; },
@@ -168,9 +236,13 @@ test('each missing or changed non-execution predicate refuses the historical fai
     x => { x.f.proof.independent.payload.reviewMode = 'qualified-operator-bootstrap'; },
     x => { x.expected.sourceTree = 'f'.repeat(40); },
   ];
-  for (const mutate of mutations) {
-    const x = initialDraftEstate(); mutate(x);
-    assert.equal(initialDraftResult(x).valid, false, mutate.toString());
+  for (const workflowName of [false, true]) {
+    for (const mutate of mutations) {
+      const x = initialDraftEstate();
+      if (workflowName) x.run.name = 'Independent Merge Security Review';
+      mutate(x);
+      assert.equal(initialDraftResult(x).valid, false, mutate.toString());
+    }
   }
 });
 

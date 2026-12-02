@@ -509,20 +509,26 @@ export async function loadReadyReviewForCheckSnapshot(context, {
       && check.check_suite?.id === run.check_suite_id
     ))
   )).map((run) => run.id);
-  const securityRuns = snapshot.workflowRuns.filter((run) => (
+  const securityRunName = independentReviewWorkflowDispatchRunNameV1({ prNumber: identity.prNumber,
+    sourceHead: identity.sourceHead, handoffBindingSha256: 'legacy-pull-request-target' });
+  // Keep both recognized name forms in the ambiguity inventory even when their
+  // title is malformed. Selecting a hold still requires the exact title below.
+  const isHistoricalSecurityRun = (run) => (
     run.event === 'pull_request_target'
     && run.path === INDEPENDENT_REVIEW_WORKFLOW_PATH
-    && run.name === independentReviewWorkflowDispatchRunNameV1({ prNumber: identity.prNumber,
-      sourceHead: identity.sourceHead, handoffBindingSha256: 'legacy-pull-request-target' })
+    && [INDEPENDENT_REVIEW_WORKFLOW_NAME, securityRunName].includes(run.name)
     && run.head_sha === identity.sourceHead
+  );
+  const securityRuns = snapshot.workflowRuns.filter((run) => (
+    isHistoricalSecurityRun(run)
+    && run.display_title === securityRunName
     && snapshot.checkRuns.some(check => check.name === 'independent-security-review'
       && check.conclusion === 'failure' && check.head_sha === identity.sourceHead
       && check.check_suite?.id === run.check_suite_id)
   ));
   if (securityRuns.length > 1) fail('Initial draft security hold is not unique.');
-  if (securityRuns.length && snapshot.workflowRuns.filter(run => run.event === 'pull_request_target'
-    && run.path === INDEPENDENT_REVIEW_WORKFLOW_PATH && run.head_sha === identity.sourceHead
-    && run.name === securityRuns[0].name).length !== 1) fail('Initial draft security run inventory is ambiguous.');
+  if (securityRuns.length && snapshot.workflowRuns.filter(isHistoricalSecurityRun).length !== 1)
+    fail('Initial draft security run inventory is ambiguous.');
   if (!skippedRunIds.length && !securityRuns.length) return null;
   const proof = await loadLifecycle({
     identity: { ...identity, repository: context.repository },

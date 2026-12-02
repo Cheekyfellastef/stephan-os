@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { types } from 'node:util';
 import { inflateRawSync } from 'node:zlib';
 import {
+  INDEPENDENT_REVIEW_WORKFLOW_NAME,
   OPERATOR_MERGE_ENVIRONMENT,
   OPERATOR_MERGE_REVIEWER,
   validateProtectedEnvironment,
@@ -1371,7 +1372,8 @@ export function validatePersonalRepositoryInitialDraftSecurityHold(hold, lifecyc
     if (!bindings || bindings.length !== 1 || get(binding, 'number') !== get(expected, 'prNumber')
       || get(get(binding, 'head'), 'sha') !== sourceHead || get(get(binding, 'head'), 'ref') !== branch
       || get(get(binding, 'base'), 'sha') !== baseSha || get(get(binding, 'base'), 'ref') !== 'main'
-      || get(run, 'name') !== runName || get(run, 'display_title') !== runName
+      || ![INDEPENDENT_REVIEW_WORKFLOW_NAME, runName].includes(get(run, 'name'))
+      || get(run, 'display_title') !== runName
       || get(check, 'name') !== 'independent-security-review' || get(check, 'head_sha') !== sourceHead
       || get(check, 'status') !== 'completed' || get(check, 'conclusion') !== 'failure'
       || get(get(check, 'app'), 'id') !== 15368 || get(get(check, 'app'), 'slug') !== 'github-actions'
@@ -1466,9 +1468,12 @@ export function validatePersonalRepositoryCheckRuns(
   const historicalHolds = draftHoldList(draftHoldOwn(readyProof, 'historicalDraftSecurityHolds'), 1);
   const legacySecurityRunName = independentReviewWorkflowDispatchRunNameV1({ prNumber, sourceHead,
     handoffBindingSha256: 'legacy-pull-request-target' });
+  // Malformed titles must not hide a run in either recognized name form from
+  // the uniqueness guard. Selected hold validation still requires the title.
   const historicalSecurityRuns = (Array.isArray(workflowRuns) ? workflowRuns : []).filter(run =>
     run?.path === DRAFT_SECURITY_PATH && run?.event === 'pull_request_target'
-      && run?.head_sha === sourceHead && run?.name === legacySecurityRunName);
+      && run?.head_sha === sourceHead
+      && [INDEPENDENT_REVIEW_WORKFLOW_NAME, legacySecurityRunName].includes(run?.name));
 
   if (!Array.isArray(checkRuns) || checkRuns.length === 0) {
     blockers.push('personal-repository-check-runs-invalid');

@@ -172,17 +172,73 @@ async function initialDraftPreApprovalFixture() {
 }
 
 test('pre-approval authenticates and refreshes the original prebudget hold through fixed read-only provenance reads', async () => {
-  const f = await initialDraftPreApprovalFixture();
-  const result = await preflightBeforeProtectedApproval(f.context, f.adapters);
-  const historical = result.checkEvidence.find(item => item.name === 'independent-security-review');
-  assert.equal(historical.disposition, 'reviewed-initial-draft-security-hold');
-  assert.equal(historical.conclusion, 'failure');
-  assert.equal(historical.historicalDraftSecurityHold.mergeAuthority, false);
-  assert.equal(f.calls.filter(path => path === '/actions/runs/101').length, 2);
-  assert.equal(f.calls.filter(path => path === 'log:2101').length, 2);
-  assert.equal(result.operatorApproval, false);
-  assert.equal(result.mutationAuthority, false);
-  assert.equal(f.state.review.mergeStateStatus, 'UNSTABLE');
+  for (const workflowName of [false, true]) {
+    const f = await initialDraftPreApprovalFixture();
+    if (workflowName) f.snapshot.workflowRuns[1].name = f.transport.run.name = 'Independent Merge Security Review';
+    const result = await preflightBeforeProtectedApproval(f.context, f.adapters);
+    const historical = result.checkEvidence.find(item => item.name === 'independent-security-review');
+    assert.equal(historical.disposition, 'reviewed-initial-draft-security-hold');
+    assert.equal(historical.conclusion, 'failure');
+    assert.equal(historical.historicalDraftSecurityHold.mergeAuthority, false);
+    assert.equal(f.calls.filter(path => path === '/actions/runs/101').length, 2);
+    assert.equal(f.calls.filter(path => path === 'log:2101').length, 2);
+    assert.equal(result.operatorApproval, false);
+    assert.equal(result.mutationAuthority, false);
+    assert.equal(f.state.review.mergeStateStatus, 'UNSTABLE');
+  }
+});
+
+test('historical hold collection requires exact display title before provenance reads', async () => {
+  for (const workflowName of [false, true]) {
+    for (const mutate of [
+      run => { delete run.display_title; },
+      run => { run.display_title = 'Independent Merge Security Review'; },
+      run => { run.display_title += ' '; },
+      run => { run.display_title = run.display_title.replace(run.head_sha, 'f'.repeat(40)); },
+      run => { run.display_title = run.display_title.replace('legacy-pull-request-target', 'f'.repeat(64)); },
+      run => { run.name = 'Other Security Review'; },
+    ]) {
+      const f = await initialDraftPreApprovalFixture(), run = f.snapshot.workflowRuns[1];
+      if (workflowName) run.name = 'Independent Merge Security Review';
+      mutate(run);
+      const result = await loadReadyReviewForCheckSnapshot(f.context, {
+        snapshot: { checkRuns: [f.snapshot.checkRuns[1]], workflowRuns: [run], commitStatuses: [] },
+        expected: { ...f.context.dispatch.identity, repository: f.context.repository, mergeStateStatus: 'UNSTABLE' },
+        cleanIndependentReviewProved: true,
+        loadLifecycle: async () => assert.fail('mismatched title must not load lifecycle proof'),
+        api: async () => assert.fail('mismatched title must not read provenance'),
+      });
+      assert.equal(result, null, mutate.toString());
+      assert.deepEqual(f.calls, []);
+    }
+  }
+});
+
+test('historical hold collection counts mixed run-name forms before loading provenance', async () => {
+  for (const workflowName of [false, true]) {
+    const f = await initialDraftPreApprovalFixture(), run = f.snapshot.workflowRuns[1];
+    if (workflowName) run.name = f.transport.run.name = 'Independent Merge Security Review';
+    f.snapshot.workflowRuns.push({ ...structuredClone(run), id: 102, check_suite_id: 9999,
+      name: workflowName ? run.display_title : 'Independent Merge Security Review', status: 'queued', conclusion: null });
+    await assert.rejects(preflightBeforeProtectedApproval(f.context, f.adapters), /Initial draft security run inventory is ambiguous/);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test('historical hold collection retains malformed runs in either name form in its ambiguity inventory', async () => {
+  for (const workflowName of [false, true]) {
+    for (const laterWorkflowName of [false, true]) {
+      for (const display_title of [undefined, '', 'other-title']) {
+        const f = await initialDraftPreApprovalFixture(), run = f.snapshot.workflowRuns[1];
+        const name = laterWorkflowName ? 'Independent Merge Security Review' : run.display_title;
+        if (workflowName) run.name = f.transport.run.name = 'Independent Merge Security Review';
+        f.snapshot.workflowRuns.push({ ...structuredClone(run), id: 102, check_suite_id: 9999,
+          name, display_title, status: 'queued', conclusion: null });
+        await assert.rejects(preflightBeforeProtectedApproval(f.context, f.adapters), /Initial draft security run inventory is ambiguous/);
+        assert.deepEqual(f.calls, []);
+      }
+    }
+  }
 });
 
 test('pre-approval refuses refreshed run, artifact, log, source or lifecycle drift instead of reusing an initial disposition', async () => {
