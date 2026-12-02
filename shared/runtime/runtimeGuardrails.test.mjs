@@ -17,6 +17,7 @@ test('launcher memory, learning, recovery and spatial regressions run in isolate
     'tests/phase2-functional-test.mjs',
     'scripts/validate-landing-page.test.mjs',
     'tests/spatial-workspace-chamber-v2.test.mjs',
+    'shared/agents/mainMovementTolerantProtectedMergeIntegrationV1.test.mjs',
   ];
   // The fixed list excludes this entry; start a new runner rather than inherit
   // the parent's internal worker context, which suppresses nested --test runs.
