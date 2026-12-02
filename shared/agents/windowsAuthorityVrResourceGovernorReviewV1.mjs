@@ -287,7 +287,13 @@ function reviewNativeGovernor(source, findings) {
     'vr-governor-native-release-before-exit-proof', 'An unresolved retained child must prevent custody release.');
   const recovery = governorFunction(source, 'Invoke-GovernorHeldProbeRecoveryV1');
   requirePattern(findings, recovery,
-    /\$first=@\(Get-GovernorProbeCandidatesV1 \$clock\)[\s\S]+\$second=@\(Get-GovernorProbeCandidatesV1 \$clock\)[\s\S]+\$audit\.Flush\(\$true\)[\s\S]+\$final=@\(Get-GovernorProbeCandidatesV1 \$clock\)[\s\S]+\$stream\.Write\(\$bytes,0,\$bytes\.Length\)/,
+    new RegExp([
+      String.raw`\$first=@\(Get-GovernorProbeCandidatesV1 \$clock\)`,
+      String.raw`[\s\S]+\$second=@\(Get-GovernorProbeCandidatesV1 \$clock\)`,
+      String.raw`[\s\S]+\$audit\.Flush\(\$true\)`,
+      String.raw`[\s\S]+\$final=@\(Get-GovernorProbeCandidatesV1 \$clock\)`,
+      String.raw`[\s\S]+\$stream\.Write\(\$bytes,0,\$bytes\.Length\)`,
+    ].join('')),
     'vr-governor-native-recovery-evidence-order-unproven', 'Archive original bytes and re-prove the closed native census before retiring custody.');
   reviewAuthorityRestrictions(source, findings);
   // There is exactly one retained Process start/kill site, inside the owned
