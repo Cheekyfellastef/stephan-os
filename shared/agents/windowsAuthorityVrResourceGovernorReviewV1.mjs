@@ -32,7 +32,7 @@ const CURRENT_GOVERNOR_SOURCE_CONTRACTS = Object.freeze([
   // old synchronous Ollama helpers. It keeps the same caller action estate,
   // existing production preparation semantics and gaming priority. This registration and
   // its parent pin still require the separate protected bootstrap review.
-  Object.freeze({ blobSha: 'b8ffb91e1719452b388b4b02ae35a281fbf209c1', size: 103516, nativeCustody: true }),
+  Object.freeze({ blobSha: '3abfb9a08a718efbffd67bc6e040da4f813725d7', size: 106099, nativeCustody: true }),
 ]);
 
 const finding = (code, summary = code) => Object.freeze({
@@ -185,6 +185,22 @@ function reviewNativeGovernor(source, findings) {
     ['New-GovernorMutationMutex', "('Global\\Stephanos.VrResourceGovernor.V1.' + $userSid.Value)", 'native-owner-mutex-not-fixed'],
     ['New-GovernorMutationMutex', '$rules.Count -ne 2', 'native-owner-estate-widened'],
     ['Enter-GovernorMutationOwner', '$acquired = $mutex.WaitOne(0)', 'native-owner-acquisition-unbounded'],
+    ['Write-GovernorOwnedStateJsonV1', '[IO.File]::WriteAllText($statePath, $Json, [Text.UTF8Encoding]::new($false))', 'native-publication-retry-target-widened'],
+    ['Write-GovernorOwnedStateJsonV1', 'Assert-GovernorMutationOwner -AllowAbandoned:$AllowAbandoned', 'native-publication-retry-owner-missing'],
+    ['Write-GovernorOwnedStateJsonV1', '$remaining = 250.0 - $writeClock.Elapsed.TotalMilliseconds', 'native-publication-retry-budget-widened'],
+    ['Write-GovernorOwnedStateJsonV1', '$remaining = [Math]::Min($remaining, 5000.0 - $elapsed)', 'native-publication-retry-cycle-budget-widened'],
+    ['Write-GovernorOwnedStateJsonV1', 'if ($remaining -lt 1 -or $sharingFailures -ge 25) { throw $firstFailure }', 'native-publication-retry-attempts-unbounded'],
+    ['Write-GovernorOwnedStateJsonV1', 'Start-Sleep -Milliseconds ([int][Math]::Min(10, [Math]::Floor($remaining)))', 'native-publication-retry-sleep-unbounded'],
+    ['Write-GovernorOwnedStateJsonV1', 'if ($cause -isnot [IO.IOException] -or', 'native-publication-retry-error-type-unchecked'],
+    ['Write-GovernorOwnedStateJsonV1', '($cause.HResult -band 0x7fff0000) -ne 0x00070000', 'native-publication-retry-error-facility-unchecked'],
+    ['Write-GovernorOwnedStateJsonV1', '($cause.HResult -band 0xffff) -notin @(32,33)', 'native-publication-retry-error-estate-widened'],
+    ['Write-GovernorOwnedStateJsonV1', '$depth -lt 8 -and $null -ne $cause -and $cause -isnot [IO.IOException]', 'native-publication-retry-exception-chain-unbounded'],
+    ['Write-GovernorOwnedStateJsonV1', '$elapsed -lt 0 -or $elapsed -lt $lastCycleElapsed', 'native-publication-retry-clock-regression-unchecked'],
+    ['Revoke-GovernorCpuProbeContinuity', 'Write-GovernorOwnedStateJsonV1 -Json ($state | ConvertTo-Json -Depth 8) -AllowAbandoned', 'native-cpu-revocation-publication-owner-bypass'],
+    ['Start-GovernorCpuProbeContinuity', 'Write-GovernorOwnedStateJsonV1 -Json ($state | ConvertTo-Json -Depth 8)', 'native-cpu-continuity-publication-owner-bypass'],
+    ['Set-GovernorNativeCustodyHold', 'Write-GovernorOwnedStateJsonV1 -Json ($heldState | ConvertTo-Json -Depth 8) -AllowAbandoned:$Held', 'native-preparing-publication-owner-bypass'],
+    ['Set-GovernorNativeCustodyHold', 'Write-GovernorOwnedStateJsonV1 -Json ($heldState|ConvertTo-Json -Depth 8) -AllowAbandoned:$Held', 'native-bound-publication-owner-bypass'],
+    ['Write-GovernorState', 'Write-GovernorOwnedStateJsonV1 -Json $publishedJson', 'native-final-publication-owner-bypass'],
     ['Invoke-GovernorNativeProbe', "[ValidateSet('GpuSnapshot','OllamaInventory','OllamaStop')][string]$Operation", 'native-probe-estate-widened'],
     ['Invoke-GovernorNativeProbe', "$arguments = '--query-gpu=memory.free,memory.used,memory.total,utilization.gpu --format=csv,noheader,nounits'", 'native-gpu-command-widened'],
     ['Invoke-GovernorNativeProbe', "if ($Operation -eq 'OllamaInventory') { $arguments = 'ps' }", 'native-inventory-command-widened'],
@@ -279,6 +295,23 @@ function reviewNativeGovernor(source, findings) {
       'vr-governor-' + code, 'Registered native governor contract requires: ' + (name || 'entry point') + ': ' + code + '.');
   }
   const probe = governorFunction(source, 'Invoke-GovernorNativeProbe');
+  const publication = governorFunction(source, 'Write-GovernorOwnedStateJsonV1');
+  requirePattern(findings, publication,
+    /Start-Sleep[\s\S]+continue[\s\S]+WriteAllText/,
+    'vr-governor-native-publication-retry-recheck-missing',
+    'Retry must re-enter owner and deadline validation after every sleep.');
+  forbidPattern(findings, publication, /ConvertTo-Json|Get-Date|\$Json\s*=/,
+    'vr-governor-native-publication-observation-renewed',
+    'Retry must write the already-serialized observation without renewing its timestamp or attempt.');
+  requirePattern(findings, governorFunction(source, 'Set-GovernorNativeCustodyHold'),
+    new RegExp([
+      String.raw`\$heldState\.nativeProbeAttempt\.phase='BOUND'`,
+      String.raw`[\s\S]+Write-GovernorOwnedStateJsonV1 -Json \(\$heldState\|ConvertTo-Json -Depth 8\) -AllowAbandoned:\$Held`,
+      String.raw`[\s\S]+\$script:governorNativeAttemptDigest=Get-GovernorBytesDigestV1`,
+      String.raw`[\s\S]+\$script:governorNativeProbeOwnedHold = \$Held`,
+    ].join('')),
+    'vr-governor-native-bound-publication-order-unproven',
+    'The owned-hold flag and attempt digest must follow successful BOUND publication.');
   requirePattern(findings, probe,
     /Set-GovernorNativeCustodyHold -Held \$true[\s\S]+\$startAttempted = \$true[\s\S]+\$started = \$child\.Start\(\)/,
     'vr-governor-native-launch-before-custody', 'Persist and bind custody before attempting any native launch.');

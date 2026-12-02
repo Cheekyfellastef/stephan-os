@@ -431,6 +431,59 @@ function Assert-GovernorMutationOwner {
         ($script:governorMutationOwner.abandoned -and -not $AllowAbandoned)) { throw 'GOVERNOR_MUTATION_OWNER_UNPROVEN' }
 }
 
+function Write-GovernorOwnedStateJsonV1 {
+    param([Parameter(Mandatory=$true)][string]$Json, [switch]$AllowAbandoned)
+    # Keep the exact already-serialized observation. A brief read/share-read
+    # handle can otherwise strand PREPARING before the BOUND write, or prevent
+    # restrictive cleanup. This does not renew an observation or a probe budget.
+    $writeClock = [Diagnostics.Stopwatch]::StartNew()
+    $firstFailure = $null
+    $sharingFailures = 0
+    $sleepBeforeRetry = $false
+    $lastCycleElapsed = -1.0
+    while ($true) {
+        Assert-GovernorMutationOwner -AllowAbandoned:$AllowAbandoned
+        if ($null -ne $firstFailure) {
+            $remaining = 250.0 - $writeClock.Elapsed.TotalMilliseconds
+            $cycle = Get-Variable -Name governorNativeClock -Scope Script -ErrorAction SilentlyContinue
+            if ($null -ne $cycle -and $null -ne $cycle.Value) {
+                try { $elapsed = $cycle.Value.Elapsed.TotalMilliseconds }
+                catch { throw $firstFailure }
+                if ($elapsed -isnot [double] -or [double]::IsNaN($elapsed) -or [double]::IsInfinity($elapsed) -or
+                    $elapsed -lt 0 -or $elapsed -lt $lastCycleElapsed) { throw $firstFailure }
+                $lastCycleElapsed = $elapsed
+                $remaining = [Math]::Min($remaining, 5000.0 - $elapsed)
+            }
+            if ($remaining -lt 1 -or $sharingFailures -ge 25) { throw $firstFailure }
+            if ($sleepBeforeRetry) {
+                Start-Sleep -Milliseconds ([int][Math]::Min(10, [Math]::Floor($remaining)))
+                $sleepBeforeRetry = $false
+                # Recheck ownership and both deadlines after sleeping. Never
+                # issue a late retry merely because time remained before sleep.
+                continue
+            }
+        }
+        try {
+            [IO.File]::WriteAllText($statePath, $Json, [Text.UTF8Encoding]::new($false))
+            return
+        } catch {
+            # PowerShell wraps static .NET failures in MethodInvocationException.
+            # Retry only the actual Win32 sharing/lock IOException, never an
+            # access denial, missing directory, disk fault or identity failure.
+            $cause = $_.Exception
+            for ($depth=0; $depth -lt 8 -and $null -ne $cause -and $cause -isnot [IO.IOException]; $depth++) {
+                $cause = $cause.InnerException
+            }
+            if ($cause -isnot [IO.IOException] -or
+                ($cause.HResult -band 0x7fff0000) -ne 0x00070000 -or
+                ($cause.HResult -band 0xffff) -notin @(32,33)) { throw }
+            if ($null -eq $firstFailure) { $firstFailure = $_ }
+            $sharingFailures++
+            $sleepBeforeRetry = $true
+        }
+    }
+}
+
 
 # A fresh idle reconciliation may preserve ONLY an already-admitted cooperative
 # CPU job. Model grants and initial admission remain restrictive during probes.
@@ -449,7 +502,7 @@ function Revoke-GovernorCpuProbeContinuity {
     foreach ($pair in @(@('localModelAllowed',$false),@('heavyModelAllowed',$false),@('dependencyObservationKnown',$false),@('evictionHealthy',$false),@('ollamaLoadMode','unknown'))) {
         $state | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] -Force
     }
-    [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    Write-GovernorOwnedStateJsonV1 -Json ($state | ConvertTo-Json -Depth 8) -AllowAbandoned
     $script:governorCpuProbeCycleId = ''
 }
 
@@ -523,7 +576,7 @@ function Start-GovernorCpuProbeContinuity {
         bootIdentifier = $epoch.bootIdentifier
     }
     $state | Add-Member -NotePropertyName cpuProbeContinuity -NotePropertyValue ([pscustomobject]$record) -Force
-    [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    Write-GovernorOwnedStateJsonV1 -Json ($state | ConvertTo-Json -Depth 8)
     $script:governorCpuProbeCycleId = $cycle
 }
 
@@ -681,13 +734,13 @@ function Set-GovernorNativeCustodyHold {
         $heldState | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] -Force
     }
     Ensure-StateRoot
-    [IO.File]::WriteAllText($statePath, ($heldState | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    Write-GovernorOwnedStateJsonV1 -Json ($heldState | ConvertTo-Json -Depth 8) -AllowAbandoned:$Held
     if($Held -and -not $script:governorNativeProbeOwnedHold){
         $epoch=Get-GovernorNativeEpochV1
         Assert-GovernorNativeEpochV1 $epoch
         foreach($key in @('machineHash','bootIdentifier','ownerProcessId','ownerCreationFileTime')){$heldState.nativeProbeAttempt.$key=$epoch.$key}
         $heldState.nativeProbeAttempt.phase='BOUND'
-        [IO.File]::WriteAllText($statePath, ($heldState|ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        Write-GovernorOwnedStateJsonV1 -Json ($heldState|ConvertTo-Json -Depth 8) -AllowAbandoned:$Held
         $script:governorNativeAttemptDigest=Get-GovernorBytesDigestV1 ([Text.UTF8Encoding]::new($false).GetBytes(($heldState.nativeProbeAttempt|ConvertTo-Json -Depth 8 -Compress)))
         $script:governorNativeProbeExitProven=$false
     }
@@ -1628,11 +1681,7 @@ function Write-GovernorState {
         publisherStartedAtUtc = $publisherStartedAtUtc
     }
     $publishedJson = $payload | ConvertTo-Json -Depth 8
-    [System.IO.File]::WriteAllText(
-        $statePath,
-        $publishedJson,
-        (New-Object System.Text.UTF8Encoding($false))
-    )
+    Write-GovernorOwnedStateJsonV1 -Json $publishedJson
     # Complete publication removes the bounded overlap record. It is never renewed here.
     $script:governorCpuProbeCycleId = ''
     $script:governorCpuPriorStateSha256 = Get-GovernorBytesDigestV1 ([Text.UTF8Encoding]::new($false).GetBytes($publishedJson))

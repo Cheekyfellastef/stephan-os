@@ -26,8 +26,8 @@ function blobSha(content) {
 // separate bootstrap regression at the end of this file must keep holding.
 const governor = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/sovereign-reviewer-256k.ps1', import.meta.url), 'utf8');
 const nativeGovernor = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/native-custody-04019.ps1', import.meta.url), 'utf8');
-const NATIVE_GOVERNOR_BLOB = 'b8ffb91e1719452b388b4b02ae35a281fbf209c1';
-const NATIVE_GOVERNOR_SIZE = 103516;
+const NATIVE_GOVERNOR_BLOB = '3abfb9a08a718efbffd67bc6e040da4f813725d7';
+const NATIVE_GOVERNOR_SIZE = 106099;
 
 test('native-custody fixture binds the whole source and grants source-review evidence only', () => {
   assert.equal(blobSha(nativeGovernor), NATIVE_GOVERNOR_BLOB);
@@ -75,6 +75,18 @@ const nativeFaults = [
   ['override genuine absence', "if (-not (Test-Path -LiteralPath $overridePath -ErrorAction Stop)) { return 'AUTO' }", "if (-not (Test-Path -LiteralPath $overridePath -PathType Leaf)) { return 'AUTO' }", 'native-override-genuine-absence-unproven'],
   ['prepare lease schema type', '$lease.schemaVersion -isnot [string]', '$false', 'native-lease-schema-untyped'],
   ['prepare lease date normalization', '$lease.createdAtUtc -isnot [datetime]', '$false', 'native-lease-parsed-creation-untyped'],
+  ['retry fixed target and serialized bytes', '[IO.File]::WriteAllText($statePath, $Json, [Text.UTF8Encoding]::new($false))', '[IO.File]::WriteAllText($preparePath, $Json, [Text.UTF8Encoding]::new($false))', 'native-publication-retry-target-widened'],
+  ['retry mutation owner', 'Assert-GovernorMutationOwner -AllowAbandoned:$AllowAbandoned', '[void]0', 'native-publication-retry-owner-missing'],
+  ['retry local budget', '$remaining = 250.0 - $writeClock.Elapsed.TotalMilliseconds', '$remaining = 2500.0 - $writeClock.Elapsed.TotalMilliseconds', 'native-publication-retry-budget-widened'],
+  ['retry shared native-cycle budget', '$remaining = [Math]::Min($remaining, 5000.0 - $elapsed)', '$remaining = [Math]::Min($remaining, 50000.0 - $elapsed)', 'native-publication-retry-cycle-budget-widened'],
+  ['retry maximum attempts', '$sharingFailures -ge 25)', '$sharingFailures -ge 250)', 'native-publication-retry-attempts-unbounded'],
+  ['retry IO error type', 'if ($cause -isnot [IO.IOException] -or', 'if ($false -or', 'native-publication-retry-error-type-unchecked'],
+  ['retry Win32 error facility', '($cause.HResult -band 0x7fff0000) -ne 0x00070000', '$false', 'native-publication-retry-error-facility-unchecked'],
+  ['retry closed error codes', '($cause.HResult -band 0xffff) -notin @(32,33)', '($cause.HResult -band 0xffff) -notin @(5,32,33)', 'native-publication-retry-error-estate-widened'],
+  ['retry post-sleep validation', '                continue\n            }\n        }\n        try {', '            }\n        }\n        try {', 'native-publication-retry-recheck-missing'],
+  ['retry original observation', '$writeClock = [Diagnostics.Stopwatch]::StartNew()', '$Json = $Json.Replace("updatedAtUtc", "renewedAtUtc")\n    $writeClock = [Diagnostics.Stopwatch]::StartNew()', 'native-publication-observation-renewed'],
+  ['BOUND publication remains mandatory', 'Write-GovernorOwnedStateJsonV1 -Json ($heldState|ConvertTo-Json -Depth 8) -AllowAbandoned:$Held', '[void]0', 'native-bound-publication-owner-bypass'],
+  ['final publication remains owned', 'Write-GovernorOwnedStateJsonV1 -Json $publishedJson', '[IO.File]::WriteAllText($statePath, $publishedJson)', 'native-final-publication-owner-bypass'],
 ];
 
 for (const [name, before, after, expected] of nativeFaults) {
