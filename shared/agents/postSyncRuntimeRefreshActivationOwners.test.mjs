@@ -380,11 +380,12 @@ test('the complete 51-file preserved feature restoration has existing activation
   assert.deepEqual(calls, plan.targetIds);
 });
 
-test('restored launcher dependencies use the browser owner through their actual static callers', async () => {
+test('retained launcher assets keep the browser owner without restoring inline previews', async () => {
   const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
   const commandDeck = readFileSync(new URL('../../modules/command-deck/command-deck.js', import.meta.url), 'utf8');
   assert.match(html, /href="modules\/command-deck\/enhancedTiles\.css"/);
-  assert.match(commandDeck, /from '\.\/enhancedTiles\.mjs'/);
+  assert.doesNotMatch(commandDeck, /enhancedTiles\.mjs|supportsInlineWorkspace|renderEnhancedTileBadge|toggleInlineWorkspace|Inline preview/);
+  assert.match(commandDeck, /layout\.decorateTile\(tile, safeProject, blockLaunch \? null : \(\) => launchProject\(safeProject, context, \{ type: 'user-click', origin: 'app-tile' \}\)\);/);
   for (const member of restoredBrowserDependencies) {
     const plan = classifyPostSyncRefresh([member]);
     assert.deepEqual(plan.targetIds, ['stephanos-ui-4173'], member);

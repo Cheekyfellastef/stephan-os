@@ -219,6 +219,9 @@ function trustedOwnerGoalLabelAdmission(issue, events, owner, issueNumber, repos
   if (goalEvents.length === 0) return null;
   const latest = goalEvents[goalEvents.length - 1];
   if (asText(latest?.actor?.login).toLowerCase() !== asText(owner).toLowerCase()) return null;
+  // Canonical Flywheel proposals carry reference paths under issue-only admission.
+  // Keep this label route discovery-only; explicit admission is evaluated separately.
+  if (/<!--\s*stephanos-flywheel-gap:/i.test(String(issue?.body ?? ''))) return null;
   return sourceImplementationAdmission(issueNumber, repository, deriveGoalBodyResourceIds(issue?.body, repository));
 }
 

@@ -12,11 +12,6 @@ import {
   buildSpatialWorkspaceTelemetryLandingLinesV1,
   projectSpatialWorkspaceTelemetryForConsumersV1,
 } from '../../shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs';
-import {
-  supportsInlineWorkspace,
-  renderEnhancedTileBadge,
-  toggleInlineWorkspace
-} from './enhancedTiles.mjs';
 
 
 const CANON_MUSIC_TILE_ID = 'music-tile';
@@ -682,19 +677,6 @@ export function renderProjectRegistry(projects, context, options = {}) {
 
     layout.decorateTile(tile, safeProject, blockLaunch ? null : () => launchProject(safeProject, context, { type: 'user-click', origin: 'app-tile' }));
 
-    if (!blockLaunch && tile.dataset.arranging !== 'true' && supportsInlineWorkspace(safeProject)) {
-      const projectId = String(safeProject.id || safeProject.folder || safeProject.name).trim().toLowerCase();
-      renderEnhancedTileBadge(tile, safeProject, projectId);
-      const preview = document.createElement('button');
-      preview.type = 'button';
-      preview.textContent = 'Inline preview';
-      preview.setAttribute('aria-label', 'Inline preview for ' + safeProject.name);
-      preview.addEventListener('click', event => {
-        event.stopPropagation();
-        toggleInlineWorkspace(tile, context);
-      });
-      tile.appendChild(preview);
-    }
 
     container.appendChild(tile);
   });
