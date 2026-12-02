@@ -90,10 +90,43 @@ function input(overrides = {}) {
 test('router preserves exact governor specialist source pin after metadata fail-closed correction', async () => {
   const reviewerSource = await readFile(new URL('./windowsAuthorityVrResourceGovernorReviewV1.mjs', import.meta.url), 'utf8');
   const routerSource = await readFile(new URL('./windowsAuthoritySpecialistReviewV1.mjs', import.meta.url), 'utf8');
-  assert.equal(gitBlobSha(reviewerSource), '5e059ea759e3f96c10ccfdc874b020a3fb6d7cae');
-  assert.ok(routerSource.includes("const VR_RESOURCE_GOVERNOR_BLOB_SHA = '5e059ea759e3f96c10ccfdc874b020a3fb6d7cae';"));
+  assert.equal(gitBlobSha(reviewerSource), '7a4904d4f27066ae37b0ea50112174b58b0869b7');
+  assert.ok(routerSource.includes("const VR_RESOURCE_GOVERNOR_BLOB_SHA = '7a4904d4f27066ae37b0ea50112174b58b0869b7';"));
   assert.ok(reviewerSource.includes('counts.P0 === 1'));
   assert.ok(reviewerSource.includes("analysis.verdict === 'findings'"));
+});
+
+test('router admits only the registered native governor source without granting runtime authority', async () => {
+  const path = 'scripts/windows/run-vr-resource-governor.ps1';
+  const content = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/native-custody-04019.ps1', import.meta.url), 'utf8');
+  const repository = 'Cheekyfellastef/stephan-os';
+  const claim = {
+    repository,
+    sourceHead: HEAD,
+    analysis: {
+      findings: [{ severity: 'P0', code: 'unsupported-high-risk-surface', path }],
+      counts: { P0: 1, P1: 0, P2: 0 },
+      verdict: 'findings',
+    },
+    sources: [{
+      schemaVersion: 'stephanos.windows-authority-source.v1', repository, path,
+      ref: HEAD, exists: true, size: Buffer.byteLength(content), blobSha: gitBlobSha(content), content,
+    }],
+  };
+  const accepted = analyzeWindowsAuthoritySpecialistReview(claim);
+  assert.equal(accepted.eligible, true);
+  assert.equal(accepted.clean, true, JSON.stringify(accepted.findings));
+  assert.deepEqual(accepted.reviewedPaths, [path]);
+  for (const key of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority']) {
+    assert.equal(accepted[key], false);
+  }
+  const changed = content + '\nStart-Process calc.exe\n';
+  const rejected = analyzeWindowsAuthoritySpecialistReview({ ...claim, sources: [{
+    ...claim.sources[0], content: changed, size: Buffer.byteLength(changed), blobSha: gitBlobSha(changed),
+  }] });
+  assert.equal(rejected.clean, false);
+  assert.deepEqual(rejected.proofRefs, []);
+  assert.ok(rejected.findings.some(item => item.code === 'vr-governor-source-contract-unregistered'));
 });
 
 test('routes exact #2164 two-path Windows escalation through the bounded mailbox rollover profile', () => {
@@ -152,7 +185,7 @@ test('registry source pins the current bounded mailbox recovery blobs and grants
   assert.match(source, /2c4bcfe69f030071e0bbd278f7fd55b7da9a0cba/);
   assert.match(source, /b86ac43ed02f9742bc3213b1e847707f79a6153f/);
   assert.match(source, /f66cc26ef865bb840522b16cbb53f830f9499838/);
-  assert.match(source, /5e059ea759e3f96c10ccfdc874b020a3fb6d7cae/);
+  assert.match(source, /7a4904d4f27066ae37b0ea50112174b58b0869b7/);
   assert.match(source, /1b103fda85c371a218f38f20fe5163ca3f5042bf/);
   assert.match(source, /sourceMutationAllowed:\s*false/);
   assert.match(source, /mergeAuthority:\s*false/);
