@@ -44,6 +44,14 @@ await import('./windowsAuthorityCanonicalMailboxNativeEvidenceReviewV1.test.mjs'
 const HEAD = '7acff57ddff6a506244af99d518b9b73bf1208f6';
 const BASE = 'e31861d2d74e564cd7e15434774a3a0313721baa';
 
+// Preserve the established two-provider review independently of the separately
+// qualified PR3550 runtime. Its complete new estate has its own pinned tests.
+function legacyStarfieldSourceUrl(filename) {
+  return new URL(filename === 'launch-starfield-vr.ps1'
+    ? './fixtures/starfield-vr-four-card-3550/launch-starfield-vr-legacy-main9867.ps1.txt'
+    : '../../scripts/windows/' + filename, import.meta.url);
+}
+
 function gitBlobSha(content) {
   const bytes = Buffer.from(content, 'utf8');
   return createHash('sha1').update(`blob ${bytes.length}\0`, 'utf8').update(bytes).digest('hex');
@@ -216,7 +224,7 @@ test('routes exact Lifeboat principal repair through the SID specialist before t
 
 test('routes exact Starfield VR launcher escalation through the qualified one-path specialist', async () => {
   const path = WINDOWS_AUTHORITY_STARFIELD_VR_LAUNCHER_PATHS_V1[0];
-  const content = await readFile(new URL('../../scripts/windows/launch-starfield-vr.ps1', import.meta.url), 'utf8');
+  const content = await readFile(legacyStarfieldSourceUrl('launch-starfield-vr.ps1'), 'utf8');
   const result = analyzeWindowsAuthoritySpecialistReview({
     repository: 'Cheekyfellastef/stephan-os',
     sourceHead: HEAD,
@@ -246,7 +254,7 @@ test('composes exact Starfield VR splash and launcher escalations without wideni
   const launcherPath = WINDOWS_AUTHORITY_STARFIELD_VR_LAUNCHER_PATHS_V1[0];
   const [splashContent, launcherContent] = await Promise.all([
     readFile(new URL('../../scripts/windows/launch-starfield-vr-with-splash.ps1', import.meta.url), 'utf8'),
-    readFile(new URL('../../scripts/windows/launch-starfield-vr.ps1', import.meta.url), 'utf8'),
+    readFile(legacyStarfieldSourceUrl('launch-starfield-vr.ps1'), 'utf8'),
   ]);
   const sources = [[splashPath, splashContent], [launcherPath, launcherContent]].map(([path, content]) => ({
     schemaVersion: 'stephanos.windows-authority-source.v1',
@@ -344,7 +352,7 @@ test('composite reviewer rejects inherited P0 summaries behind unrelated three-k
   ]) {
     const content = await Promise.all([
       readFile(new URL('../../scripts/windows/launch-starfield-vr-with-splash.ps1', import.meta.url), 'utf8'),
-      readFile(new URL('../../scripts/windows/' + partnerFile, import.meta.url), 'utf8'),
+      readFile(legacyStarfieldSourceUrl(partnerFile), 'utf8'),
     ]);
     const paths = [splashPath, partnerPath];
     const sources = content.map((bytes, index) => ({
@@ -365,14 +373,14 @@ test('composite reviewer rejects inherited P0 summaries behind unrelated three-k
     const review = (analysis) => analyzeWindowsAuthoritySpecialistReview({
       repository: 'Cheekyfellastef/stephan-os', sourceHead: HEAD, analysis, sources,
     });
-    assert.equal(review(baseAnalysis).clean, true, 'unchanged real source must remain eligible');
+    assert.equal(review(baseAnalysis).clean, true, 'reviewed legacy source must remain eligible');
     const inheritedCounts = Object.assign(Object.create({ P0: 2, P1: 0, P2: 0 }), {
       other1: 0, other2: 0, other3: 0,
     });
     const denied = review({ ...baseAnalysis, counts: inheritedCounts });
-    assert.equal(denied.eligible, true, 'malformed exact path set must be explicitly rejected');
+    assert.equal(denied.eligible, false, 'inherited authority claims must be refused before any sibling can inspect them');
     assert.equal(denied.clean, false);
-    assert.equal(denied.finalVerdict, 'WINDOWS_AUTHORITY_COMPOSITE_ESCALATION_ENVELOPE_INVALID');
+    assert.equal(denied.finalVerdict, 'WINDOWS_AUTHORITY_SPECIALIST_UNTRUSTED_NESTED_EVIDENCE');
     assert.deepEqual(denied.proofRefs, [], 'no positive source proof from inherited count claims');
     for (const key of ['sourceMutationAllowed', 'mergeAuthority',
       'runtimeMutationAllowed', 'providerQualificationAuthority']) {
@@ -479,7 +487,7 @@ test('composite specialist suppresses every positive source proof if either chil
   ]) {
     const [splash, partner] = await Promise.all([
       readFile(new URL('../../scripts/windows/launch-starfield-vr-with-splash.ps1', import.meta.url), 'utf8'),
-      readFile(new URL('../../scripts/windows/' + file, import.meta.url), 'utf8'),
+      readFile(legacyStarfieldSourceUrl(file), 'utf8'),
     ]);
     const paths = [splashPath, partnerPath];
     const sources = [splash, partner].map((content, index) => ({
@@ -533,7 +541,7 @@ test('composite review refuses contradictory typed counts and verdict before del
     const paths = [splashPath, partnerPath];
     const [splash, partner] = await Promise.all([
       readFile(new URL('../../scripts/windows/launch-starfield-vr-with-splash.ps1', import.meta.url), 'utf8'),
-      readFile(new URL('../../scripts/windows/' + filename, import.meta.url), 'utf8'),
+      readFile(legacyStarfieldSourceUrl(filename), 'utf8'),
     ]);
     const sources = [splash, partner].map((content, index) => ({
       schemaVersion: 'stephanos.windows-authority-source.v1',
@@ -552,8 +560,9 @@ test('composite review refuses contradictory typed counts and verdict before del
     });
     assert.equal(review().clean, true, 'baseline confirms registered positive proof paths');
 
-    // Positive two-P0 reviews cannot execute unrelated accessors or a
-    // shadowed Array#find while splitting evidence into child reviews.
+    // Presentation accessors stay inert and compatible. Method overrides on
+    // the authority-bearing finding array are now refused before all siblings,
+    // including those that call map/filter before deciding their eligibility.
     for (const kind of ['array-find', 'analysis-extra', 'input-extra']) {
       let getterCalls = 0;
       const unsafeFindings = analysis.findings.map((entry) => ({ ...entry }));
@@ -575,8 +584,15 @@ test('composite review refuses contradictory typed counts and verdict before del
       }
       const safe = analyzeWindowsAuthoritySpecialistReview(unsafeInput);
       assert.equal(getterCalls, 0, kind + ' must not invoke untrusted getter');
-      assert.equal(safe.eligible, true, kind);
-      assert.equal(safe.clean, true, kind + ' must preserve literal P0 evidence');
+      if (kind === 'array-find') {
+        assert.equal(safe.eligible, false, kind);
+        assert.equal(safe.clean, false, kind + ' must be refused before dispatch');
+        assert.deepEqual(safe.proofRefs, [], kind + ' cannot emit a partial proof');
+        assert.equal(safe.finalVerdict, 'WINDOWS_AUTHORITY_SPECIALIST_UNTRUSTED_NESTED_EVIDENCE');
+      } else {
+        assert.equal(safe.eligible, true, kind);
+        assert.equal(safe.clean, true, kind + ' must preserve literal P0 evidence');
+      }
       for (const authority of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority']) {
         assert.equal(safe[authority], false, kind + ' cannot grant ' + authority);
       }
@@ -714,10 +730,10 @@ test('composite review refuses contradictory typed counts and verdict before del
           return forged;
         });
         const denied = review({ findings });
-        assert.equal(denied.eligible, true, 'inherited ' + field + ' at index ' + index);
+        assert.equal(denied.eligible, false, 'inherited ' + field + ' must be refused before routing at index ' + index);
         assert.equal(denied.clean, false, 'inherited ' + field + ' at index ' + index);
         assert.deepEqual(denied.proofRefs, []);
-        assert.equal(denied.finalVerdict, 'WINDOWS_AUTHORITY_COMPOSITE_ESCALATION_ENVELOPE_INVALID');
+        assert.equal(denied.finalVerdict, 'WINDOWS_AUTHORITY_SPECIALIST_UNTRUSTED_NESTED_EVIDENCE');
       }
     }
     for (const [reason, forged] of [
@@ -736,10 +752,10 @@ test('composite review refuses contradictory typed counts and verdict before del
         repository: 'Cheekyfellastef/stephan-os', sourceHead: HEAD,
         analysis: forged, sources,
       });
-      assert.equal(denied.eligible, true, reason);
+      assert.equal(denied.eligible, false, reason + ' must be refused before routing');
       assert.equal(denied.clean, false, reason);
       assert.deepEqual(denied.proofRefs, [], reason);
-      assert.equal(denied.finalVerdict, 'WINDOWS_AUTHORITY_COMPOSITE_ESCALATION_ENVELOPE_INVALID', reason);
+      assert.equal(denied.finalVerdict, 'WINDOWS_AUTHORITY_SPECIALIST_UNTRUSTED_NESTED_EVIDENCE', reason);
     }
     for (const [reason, override] of [
       // Both composite routes must reject one-element-array coercion before child review.
@@ -772,10 +788,13 @@ test('composite review refuses contradictory typed counts and verdict before del
       ['missing verdict', { verdict: undefined }],
     ]) {
       const result = review(override);
-      assert.equal(result.eligible, true, reason);
+      const rejectedAtEntry = reason.startsWith('coerced ') || ['array counts', 'wrong-typed clean claim'].includes(reason);
+      assert.equal(result.eligible, !rejectedAtEntry, reason);
       assert.equal(result.clean, false, reason);
       assert.deepEqual(result.proofRefs, [], reason);
-      assert.equal(result.finalVerdict, 'WINDOWS_AUTHORITY_COMPOSITE_ESCALATION_ENVELOPE_INVALID', reason);
+      assert.equal(result.finalVerdict, rejectedAtEntry
+        ? 'WINDOWS_AUTHORITY_SPECIALIST_UNTRUSTED_NESTED_EVIDENCE'
+        : 'WINDOWS_AUTHORITY_COMPOSITE_ESCALATION_ENVELOPE_INVALID', reason);
       assert.equal(result.schemaVersion, 'stephanos.windows-authority-specialist-review.v1', reason);
       for (const property of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority']) {
         assert.equal(result[property], false, reason + ': ' + property);

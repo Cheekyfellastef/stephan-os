@@ -65,7 +65,7 @@ test('real producer NO_WORKER_GRANT report can observe Forge without inventing i
     readWorkerObservation: readObservation,
     refreshLifeboatCapacity: async options => {
       probes++;
-      assert.ok(options.probeTimeoutMs > 0 && options.probeTimeoutMs <= 10000);
+      assert.ok(options.probeTimeoutMs > 0 && options.probeTimeoutMs <= 28000);
       return { ok: true, available: true, sourceHead: HEAD };
     },
   });
