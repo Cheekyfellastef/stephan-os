@@ -27,6 +27,10 @@ const SOURCE_PATHS = [
   'scripts/windows/install-starfield-vr-desktop-shortcut.ps1',
   'scripts/windows/launch-starfield-vr-with-splash.ps1',
   'scripts/windows/launch-starfield-vr.ps1',
+  'scripts/starfield-vr-provider-slot.mjs',
+  'shared/agents/starfieldVrLaunchPolicy.mjs',
+  'scripts/starfield-vr-updates.mjs',
+  'shared/agents/starfieldVrUpdatesV1.mjs',
 ];
 const INSTALLER_SOURCE = readFileSync(new URL('../../scripts/windows/install-starfield-vr-desktop-shortcut.ps1', import.meta.url), 'utf8');
 const PRODUCER_SCHEMA = /schemaVersion = '(stephanos\.starfield-vr-shortcut-install\.v[0-9]+)'/.exec(INSTALLER_SOURCE)?.[1];

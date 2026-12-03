@@ -172,7 +172,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
 </script>
 
 <script type="module">
-    import { createHolodeckEntryLifecycle, enterHolodeckBaseline, inspectHolodeckBaselineCapabilities } from './holodeck-baseline-v0.mjs';
+    import { createHolodeckEntryLifecycle, enterHolodeckBaseline, createHolodeckCapabilityObserver } from './holodeck-baseline-v0.mjs';
     import { createHolodeckRoomRenderer } from './holodeck-room-v1.mjs';
     import { createHolodeckCubeScene } from './holodeck-cube-scene-v1.mjs';
     import { createHolodeckCubeStore } from './holodeck-cube-store-v1.mjs';
@@ -198,6 +198,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     let previewRenderer = null;
     let previewReady = false;
     let immersiveActive = false;
+    let workspaceEntry = null;
     let inspectKeyboard = false;
     function refreshComfortUI(state) {
       for(const mode of ['seated','standing'])document.getElementById('comfort-'+mode).setAttribute('aria-pressed',String(state.mode===mode));
@@ -419,13 +420,48 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     let inspectCube = false;
     let previewFrame = null;
     let previewTime = null;
+    let previewGeneration = 0;
+    let previewContextLost = false;
+    let previewPageHidden = false;
+    function canDrawPreview() {
+      return previewReady && !previewContextLost && !previewPageHidden && !document.hidden
+        && !immersiveActive && !workspaceEntry?.isBusy();
+    }
+    function stopPreviewFrame() {
+      previewGeneration += 1;
+      if (previewFrame !== null) cancelAnimationFrame(previewFrame);
+      previewFrame = null;
+      previewTime = null;
+    }
+    function suspendLostPreview() {
+      previewContextLost = true;
+      stopPreviewFrame();
+      // Loss already invalidated these GL handles. Keep the shared scene and
+      // input owners intact; only a restored context may build new resources.
+      previewRenderer = null;
+      document.getElementById('preview-status').textContent = 'Room preview unavailable: graphics context lost; waiting for restoration.';
+    }
+    canvas.addEventListener('webglcontextlost', event => {
+      event.preventDefault();
+      suspendLostPreview();
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      const gl = canvas.getContext('webgl');
+      if (!previewContextLost || !gl || gl.isContextLost()) return;
+      previewContextLost = false;
+      // A pending, active or stopping XR session still owns this canvas.
+      // Restoration is not permission to resume it or to take its renderer.
+      playPreview();
+    });
     function drawPreview() {
-      if (!previewReady || immersiveActive || document.hidden) return false;
+      if (!canDrawPreview()) return false;
+      let gl;
       try {
         // The flat holographic pages remain useful even without a WebGL room.
         screen?.render();
-        let gl = canvas.getContext('webgl', { xrCompatible: true, alpha: false, antialias: true });
+        gl = canvas.getContext('webgl', { xrCompatible: true, alpha: false, antialias: true });
         if (!gl) throw new Error('WebGL context unavailable');
+        if (gl.isContextLost()) { suspendLostPreview(); return false; }
 
         // Check for previous WebGL errors
         const lastError = gl.getError();
@@ -445,6 +481,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         const camera = inspectKeyboard ? {eye:[2.4,1.6+comfort.getState().heightOffset,-2.4],target:[0,1.3,-5.05]}
           : inspectCube ? { target, eye:target.map((v,i)=>v+distance*[0.5,0.4,1.1][i]) } : {eye:[3.7,2.2,1.7],target:[0,1.5,-4.0]};
         previewRenderer.drawPreview({ cube:{cubes}, ...camera });
+        if (gl.isContextLost()) { suspendLostPreview(); return false; }
 
         // Check for rendering errors
         const renderError = gl.getError();
@@ -452,8 +489,10 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           console.error('❌ WebGL rendering error:', renderError, 'Possible causes: shader compilation failure, texture not ready, context loss');
         }
 
+        canvas.style.border = '';
         return true;
       } catch (error) {
+        if (gl?.isContextLost()) { suspendLostPreview(); return false; }
         console.error('❌ Preview failed:', error.message || error);
         document.getElementById('preview-status').textContent = `Room preview unavailable: ${error.message || 'WebGL error'}`;
         canvas.style.border = '2px solid #ff6b6b';
@@ -463,7 +502,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     window.addEventListener('resize', drawPreview);
     function animatePreview(time) {
       previewFrame = null;
-      if (immersiveActive || document.hidden) { previewTime = null; return; }
+      if (!canDrawPreview()) { previewTime = null; return; }
       const cubes = cubeScene.advance(previewTime === null ? 0 : (time - previewTime) / 1000);
       const cube = selectedCube().getState();
       cubeScene.checkpoint(time,cubes.every(c=>c.sleeping));
@@ -471,19 +510,24 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       if(drawPreview())document.getElementById('preview-status').textContent = cube.sleeping
         ? `Preview · ${cube.id} cube resting on ${cube.position[1] > 0.5 ? 'table' : 'floor'}`
         : `Preview · ${cube.id} cube falling under gravity`;
-      if (cubes.some(c=>!c.sleeping)) previewFrame = requestAnimationFrame(animatePreview);
+      if (canDrawPreview() && cubes.some(c=>!c.sleeping)) schedulePreviewFrame();
+    }
+    function schedulePreviewFrame() {
+      const generation = previewGeneration;
+      previewFrame = requestAnimationFrame(time => {
+        if (generation === previewGeneration) animatePreview(time);
+      });
     }
     function playPreview() {
-      if (previewFrame !== null) cancelAnimationFrame(previewFrame);
-      previewTime = null;
-      previewFrame = requestAnimationFrame(animatePreview);
+      stopPreviewFrame();
+      if (canDrawPreview()) schedulePreviewFrame();
     }
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) { comfort.flush();furniture.flush();stopMicTest();cubeScene.stop(); previewTime = null; }
+      if (document.hidden) { comfort.flush();furniture.flush();stopMicTest();cubeScene.stop();stopPreviewFrame(); }
       else if (!immersiveActive) playPreview();
     });
-    window.addEventListener('pagehide', event => {workspaceEntry.stop();comfort.flush();furniture.flush();stopMicTest();cubeScene.stop();void client.pagehide(event);});
-    window.addEventListener('pageshow', event => {if(event.persisted&&!immersiveActive){playPreview();void refreshCapabilities();}});
+    window.addEventListener('pagehide', event => {previewPageHidden=true;stopPreviewFrame();workspaceEntry.stop();comfort.flush();furniture.flush();stopMicTest();cubeScene.stop();void client.pagehide(event);});
+    window.addEventListener('pageshow', event => {previewPageHidden=false;if(event.persisted&&!immersiveActive)playPreview();});
     document.getElementById('preview-cube').addEventListener('change', playPreview);
     for (const [id,action] of Object.entries({
       'cube-drop': () => { const cube=selectedCube(),reset=cube.reset(); if(reset.resetPlaced===false)return reset; cube.grab('preview'); const p=cube.getState().position; cube.moveHeld([p[0],1.6,p[2]]); cube.release(); },
@@ -507,15 +551,18 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       vrLabStatus.textContent = routeTruth;
       commandDeckStatus.textContent = routeTruth;
     }
-    async function refreshCapabilities({ preserveReason = false } = {}) {
-      const capability = await inspectHolodeckBaselineCapabilities();
+    let capabilityObserver;
+    function applyCapabilities(capability, { preserveReason = false } = {}) {
       lastCapability = capability;
       webxrStatus.textContent = capability.immersiveSupported ? 'yes · immersive-vr' : capability.webxrAvailable ? 'yes · immersive unavailable' : 'no';
       deviceStatus.textContent = capability.device;
       if (!preserveReason && !workspaceEntry.isBusy()) sessionReason.textContent = capability.reason;
       enterButton.disabled = workspaceEntry.isBusy() || !capability.immersiveSupported;
     }
-    const workspaceEntry = createHolodeckEntryLifecycle({
+    async function refreshCapabilities(options) {
+      return capabilityObserver?.refresh(options);
+    }
+    workspaceEntry = createHolodeckEntryLifecycle({
       enterRoom: enterHolodeckBaseline,
       createTelemetry: createSpatialWorkspaceTelemetryRecorderV1,
       onTelemetryStatus: ({ state, detail }) => {
@@ -526,8 +573,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           enterButton.disabled = true;
           sessionReason.textContent = 'Requesting bounded immersive-vr session.';
           immersiveActive = true;
-          if (previewFrame !== null) cancelAnimationFrame(previewFrame);
-          previewFrame = null;
+          stopPreviewFrame();
           for (const id of ['cube-drop','cube-throw','cube-reset','cube-inspect','preview-cube']) document.getElementById(id).disabled = true;
           previewRenderer?.dispose();
           previewRenderer = null;
@@ -548,11 +594,12 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         void refreshCapabilities({ preserveReason: true });
       },
     });
+    capabilityObserver = createHolodeckCapabilityObserver({ onCapability: applyCapabilities });
     enterButton.addEventListener('click', () => {
       // The adapter calls requestSession now, within this click. Remote telemetry
       // and its timeouts never precede or delay the browser's user-activation gate.
       void workspaceEntry.enter({
-        canvas, cubeScene,screen,comfort,furniture,
+        canvas, cubeScene,screen,comfort,furniture, textureImage: viewportTextureImage,
         onCubeStatus: ({ state }) => {
           document.getElementById('cube-status').textContent = `Glass cubes · ${state === 'held' ? 'held — release to drop or throw' : state}`;
         },
@@ -583,7 +630,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     window.addEventListener('offline', refreshExternalRouteTruth);
     refreshExternalRouteTruth();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('./service-worker.js', { scope: './' }).catch((error) => { sessionReason.textContent = `Offline shell registration failed: ${error.message}`; });
-    refreshCapabilities();
+    void capabilityObserver.start();
   </script>
 </body>
 </html>

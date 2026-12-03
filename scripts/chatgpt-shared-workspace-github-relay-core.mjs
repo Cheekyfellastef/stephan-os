@@ -143,6 +143,14 @@ function compactProjectChatBootstrap(bootstrap = null) {
     ready: bootstrap.ready === true,
     finalVerdict: text(bootstrap.finalVerdict),
     blockers: Object.freeze(Array.isArray(bootstrap.blockers) ? bootstrap.blockers.map(String).slice(0, 12) : []),
+    zeroFaffPolicy: bootstrap.zeroFaffPolicy && typeof bootstrap.zeroFaffPolicy === 'object'
+      ? Object.freeze({
+        lawId: text(bootstrap.zeroFaffPolicy.lawId),
+        lawsVersion: text(bootstrap.zeroFaffPolicy.lawsVersion),
+        fullDescription: text(bootstrap.zeroFaffPolicy.fullDescription),
+        operatorImplication: text(bootstrap.zeroFaffPolicy.operatorImplication),
+      })
+      : null,
     runbookOrder: Object.freeze(Array.isArray(bootstrap.runbookOrder)
       ? bootstrap.runbookOrder.slice(0, 8).map((entry) => Object.freeze({
         order: Number.isInteger(entry?.order) ? entry.order : null,
@@ -151,7 +159,9 @@ function compactProjectChatBootstrap(bootstrap = null) {
       : []),
     requiredBefore: Object.freeze(Array.isArray(bootstrap.requiredBefore) ? bootstrap.requiredBefore.map(String).slice(0, 16) : []),
     discovery: bootstrap.discovery && typeof bootstrap.discovery === 'object' ? Object.freeze({ ...bootstrap.discovery }) : null,
-    currentState: bootstrap.currentState && typeof bootstrap.currentState === 'object' ? Object.freeze({ ...bootstrap.currentState }) : null,
+    // READ_CURRENT_STATUS already carries this state in the enclosing projection.
+    // Keep one copy so ordinary fleet evidence cannot crowd out startup policy.
+    currentStateRef: '#/projection',
     capabilityRegistry: Object.freeze({
       schemaVersion: text(registry.schemaVersion),
       registryVersion: text(registry.registryVersion),
@@ -494,14 +504,20 @@ export function renderChatGptSharedWorkspaceResponse(payload = {}) {
       selfApprovalAllowed: false,
     },
   });
-  return `${CHATGPT_SHARED_WORKSPACE_RESPONSE_MARKER}
+  const render = (json) => `${CHATGPT_SHARED_WORKSPACE_RESPONSE_MARKER}
 ## ChatGPT Shared Workspace Response Outbox
 
 \`\`\`json
-${JSON.stringify(safePayload, null, 1)}
+${json}
 \`\`\`
 
 The Shared Agent Workspace remains authoritative. This is a bounded sanitized projection and audit handoff only.`;
+  const readable = render(JSON.stringify(safePayload, null, 1));
+  // Preserve every sanitized field before the existing size validator runs.
+  // Removing JSON whitespace grants no authority and does not relax the limit.
+  return Buffer.byteLength(readable, 'utf8') <= MAX_COMMENT_BYTES
+    ? readable
+    : render(JSON.stringify(safePayload));
 }
 
 function capture(spawnSyncFn, command, args) {

@@ -99,7 +99,7 @@ supply admission or another owner.
 
 `paired_session_adapter.py` extends the existing Journal, Monitor, WindowsActions
 and Store. The consumed legacy journal, capture and invocation markers remain
-unchanged. Reopening a paired journal creates only a cleanup-owner token; it
+unchanged. Reopening an unfinished paired journal creates only a cleanup-owner token; it
 cannot replay launch, Save loaded, stock-receipt publication or injection. A
 known historical legacy runner can still perform its existing normal cleanup.
 
@@ -135,3 +135,38 @@ prove that a remote loading thread has retired. Missing handles, uncertain
 journal writes and an unbound delayed Steam launch retain custody. Cleanup-only
 reopen requires an exact terminal process/session receipt. Process retirement
 never upgrades failed cleanup, proxy restoration or normal-exit evidence.
+
+## Repeatable paired diagnostic attempts
+
+After a paired attempt has conclusively finished, an explicit start through the
+same Hybrid card can reserve a new attempt under
+`paired-source-v1/attempts/NNNN-<run-id>/`. The common operator and starter locks
+remain unchanged. Each attempt has its own journal, starter record, prepared
+package and one-shot invocation markers. Completed attempts are read-only
+predecessors; no old journal, capture or verdict is reset or upgraded.
+
+The shared custody validator authenticates a contiguous chain of at most 32
+attempts. Each successor freezes the preceding journal/marker hashes and proxy
+restoration evidence. Current process absence, restored proxy and unchanged
+history must be observed under the common lock before reservation. An orphan,
+gap, uncertain child, changed predecessor or interrupted reservation holds the
+lane. A never-started attempt remains distinct from a game that exited and
+restored its proxy. At the bound, the lane requires reviewed reconciliation;
+it never overwrites or automatically prunes history.
+
+Children accept only the closed identifier of the latest reserved attempt,
+alongside the existing exact source, parent, owner, process and one-shot checks.
+The identifier selects storage; it supplies no authority. Reopening an unfinished
+attempt permits only its existing cleanup path. Package/file/process protection
+continues until actual retirement.
+
+This change does not automate scene readiness. The current splash confirmation
+remains an actual button action after the save has loaded. An agent may operate
+Continue and inspect the game through an authorized desktop connection, but
+must not synthesize a human-confirmation receipt or treat menu FPS as gameplay.
+A future unattended state machine needs separately reviewed, fresh loaded-world
+evidence. The paired diagnostic still supplies no real-image OpenXR performance
+measurement; that requires the subsequent GPU image transfer integration.
+
+Reusable invariant: repeatability comes from a new bounded attempt linked to
+immutable retired predecessors, never from reopening consumed execution rights.

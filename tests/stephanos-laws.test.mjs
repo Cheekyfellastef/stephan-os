@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 import {
   stephanosLaws,
@@ -8,6 +8,7 @@ import {
   STEPHANOS_LAWS_VERSION,
   validateStephanosLawShape,
   getStephanosLawById,
+  getStephanosZeroFaffPolicy,
 } from '../shared/runtime/stephanosLaws.mjs';
 
 const REQUIRED_LAWS = [
@@ -23,6 +24,7 @@ const REQUIRED_LAWS = [
   STEPHANOS_LAW_IDS.DEVICE_EMBODIMENT,
   STEPHANOS_LAW_IDS.REALITY_SYNC,
   STEPHANOS_LAW_IDS.CANONICAL_WORKSPACE_PRESENTATION,
+  STEPHANOS_LAW_IDS.ZERO_FAFF_AUTOMATION,
 ];
 
 test('Stephanos laws source loads and has active version marker', () => {
@@ -43,6 +45,33 @@ test('each law has required runtime-render fields', () => {
     const validation = validateStephanosLawShape(law);
     assert.equal(validation.valid, true, `Law ${law?.id || 'unknown'} missing: ${validation.missingFields.join(', ')}`);
   });
+});
+
+test('project-wide no-faff policy carries canonical behavior and preserves consequential approval boundaries', () => {
+  const law = getStephanosLawById(STEPHANOS_LAW_IDS.ZERO_FAFF_AUTOMATION);
+  const policy = getStephanosZeroFaffPolicy();
+  assert.equal(policy.lawId, 'law-best-click-is-no-click-project-wide');
+  assert.equal(policy.lawsVersion, STEPHANOS_LAWS_VERSION);
+  assert.equal(policy.invariantType, 'hard');
+  assert.equal(policy.severity, 'critical');
+  assert.equal(policy.status, 'active');
+  for (const field of ['title', 'shortStatement', 'fullDescription', 'operatorImplication', 'engineeringImplication']) {
+    assert.equal(policy[field], law[field], field);
+  }
+  assert.match(policy.fullDescription, /retry bounded recoverable failures/);
+  assert.match(policy.fullDescription, /Manual configuration is a break-glass fallback/);
+  assert.match(policy.fullDescription, /preserve explicit approval boundaries for consequential actions/);
+  assert.match(policy.operatorImplication, /only when automatic recovery is impossible/);
+  assert.equal(Object.isFrozen(policy), true);
+});
+
+test('repository-wide and documentation instructions bind the same canonical no-faff law', () => {
+  for (const path of ['AGENTS.md', 'docs/AGENTS.md']) {
+    const instructions = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+    assert.match(instructions, /Every Stephanos agent, chat and controller must load `shared\/runtime\/stephanosLaws\.mjs`/);
+    assert.ok(instructions.includes(STEPHANOS_LAW_IDS.ZERO_FAFF_AUTOMATION));
+    assert.match(instructions, /Preserve every existing safety, custody and protected execution boundary/);
+  }
 });
 
 test('law related file mappings remain valid enough to catch drift', () => {

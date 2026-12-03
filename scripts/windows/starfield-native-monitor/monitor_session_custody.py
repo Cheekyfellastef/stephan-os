@@ -14,10 +14,143 @@ PAIRED_DLL_SHA256 = "9a4c08bc6b8ce26280b56b551880f799ecab3df3df97cdc0375391dad37
 PAIRED_LOADER_SHA256 = "694a704d2a00f18892bd24e53e0df49862275113323d1f7f662a085d2fdfee04"
 PAIRED_SESSION_NAME = "native-paired-source-monitor-session-v1.json"
 PREDECESSOR_SCHEMA = "stephanos.starfield-monitor-predecessor.v1"
+REPEAT_PREDECESSOR_SCHEMA = "stephanos.starfield-monitor-attempt-predecessor.v1"
+ATTEMPT_NAME = re.compile(r"([0-9]{4})-([0-9a-f]{32})\Z")
+MAX_REPEAT_ATTEMPTS = 32
 
 
 class CustodyError(RuntimeError):
     pass
+
+
+def repeated_attempt_paths(core, attempt):
+    """A closed identifier selects a child of the original paired namespace."""
+    match = ATTEMPT_NAME.fullmatch(attempt) if isinstance(attempt, str) else None
+    if match is None or not 1 <= int(match[1]) <= MAX_REPEAT_ATTEMPTS:
+        raise CustodyError("MONITOR_ATTEMPT_ID_INVALID")
+    directory = core.plain_path(core.RUN_DIRECTORY / PAIRED_PROFILE / "attempts" / attempt)
+    return {"directory": directory, "outer": directory / "session.json",
+            "starter": directory / "starter.json", "stockMarker": directory / "stock-child-consumed.json",
+            "loadMarker": directory / "loader-child-consumed.json"}
+
+
+def repeated_attempt_snapshot(core):
+    """Bounded observation only. An orphan, gap or ambiguous sequence is a hold."""
+    root = core.plain_path(core.RUN_DIRECTORY / PAIRED_PROFILE / "attempts")
+    if not root.exists():
+        return ()
+    if not root.is_dir():
+        raise CustodyError("MONITOR_ATTEMPT_NAMESPACE_INVALID")
+    entries = []
+    for entry in root.iterdir():
+        if len(entries) >= MAX_REPEAT_ATTEMPTS:
+            raise CustodyError("MONITOR_ATTEMPT_HISTORY_LIMIT")
+        core.plain_path(entry)
+        if not entry.is_dir() or ATTEMPT_NAME.fullmatch(entry.name) is None:
+            raise CustodyError("MONITOR_ATTEMPT_NAMESPACE_INVALID")
+        entries.append(entry.name)
+    result = []
+    for sequence, name in enumerate(sorted(entries), 1):
+        paths = repeated_attempt_paths(core, name)
+        if int(ATTEMPT_NAME.fullmatch(name)[1]) != sequence:
+            raise CustodyError("MONITOR_ATTEMPT_SEQUENCE_AMBIGUOUS")
+        value = {"attemptId": name}
+        for key in ("outer", "starter", "stockMarker", "loadMarker"):
+            path = core.plain_path(paths[key])
+            value[key] = core.bounded_bytes(path, 1024 * 1024 if key in {"outer", "starter"} else 8192) if path.exists() else None
+        if value["outer"] is None:
+            raise CustodyError("MONITOR_ATTEMPT_JOURNAL_ORPHANED")
+        result.append(value)
+    return tuple(result)
+
+
+def initial_paired_snapshot(first):
+    return {key: first.get(value) for key, value in {
+        "outer": "pairedOuter", "starter": "pairedStarter", "stockMarker": "pairedStockMarker",
+        "loadMarker": "pairedLoadMarker"}.items()}
+
+
+def validate_repeated_chain(core, helper, first, repeated, *, runner_hashes, terminal_tail=True):
+    """Authenticate historical terminal nodes separately from a current attempt.
+
+    No verdict from this function is executable authority. The existing owner
+    must retain its lock, process/file pins and all per-effect admission checks.
+    Each successor freezes its predecessor's restoration receipt, since the
+    current proxy receipt necessarily changes during a later isolated session.
+    """
+    if type(terminal_tail) is not bool or not isinstance(repeated, tuple) or len(repeated) > MAX_REPEAT_ATTEMPTS:
+        raise CustodyError("MONITOR_ATTEMPT_HISTORY_INVALID")
+    prior = initial_paired_snapshot(first)
+    if prior["outer"] is None:
+        raise CustodyError("MONITOR_ATTEMPT_INITIAL_PAIRED_REQUIRED")
+    initial_outer = core.strict_json(prior["outer"])
+    if not isinstance(initial_outer, dict):
+        raise CustodyError("MONITOR_ATTEMPT_IDENTITY_MISMATCH")
+    validate_predecessor(core, helper, first, initial_outer.get("predecessor"), runner_hashes=runner_hashes)
+    prior_id = "initial-paired"
+    for sequence, snapshot in enumerate(repeated, 1):
+        if not isinstance(snapshot, dict):
+            raise CustodyError("MONITOR_ATTEMPT_HISTORY_INVALID")
+        name = snapshot.get("attemptId")
+        match = ATTEMPT_NAME.fullmatch(name) if isinstance(name, str) else None
+        if match is None or int(match[1]) != sequence or snapshot.get("outer") is None:
+            raise CustodyError("MONITOR_ATTEMPT_SEQUENCE_AMBIGUOUS")
+        outer = core.strict_json(snapshot["outer"])
+        if (not isinstance(outer, dict) or outer.get("attemptId") != name
+                or outer.get("runId") != match[2] or outer.get("sessionProfile") != PAIRED_PROFILE
+                or outer.get("predecessor") != initial_outer.get("predecessor")):
+            raise CustodyError("MONITOR_ATTEMPT_IDENTITY_MISMATCH")
+        if snapshot.get("starter") is not None:
+            starter = core.strict_json(snapshot["starter"])
+            if not isinstance(starter, dict) or starter.get("attemptId") != name:
+                raise CustodyError("MONITOR_ATTEMPT_STARTER_IDENTITY_MISMATCH")
+        proof = outer.get("attemptPredecessor")
+        if (not isinstance(proof, dict) or proof.get("schema") != REPEAT_PREDECESSOR_SCHEMA
+                or proof.get("attemptId") != prior_id or proof.get("identity") != predecessor_identity(prior)
+                or "restoreReceipt" not in proof
+                or (proof["restoreReceipt"] is not None and not isinstance(proof["restoreReceipt"], dict))
+                or proof.get("historicalNormalExitUpgraded") is not False):
+            raise CustodyError("MONITOR_ATTEMPT_PREDECESSOR_CHANGED")
+        historical = dict(prior, restoreReceipt=core.json_bytes(proof["restoreReceipt"]))
+        validate_attempt(core, helper, historical, runner_hashes=runner_hashes, paired=True)
+        prior, prior_id = snapshot, name
+    if terminal_tail:
+        validate_attempt(core, helper, dict(prior, restoreReceipt=first.get("restoreReceipt")),
+                         runner_hashes=runner_hashes, paired=True)
+    return prior_id, prior
+
+
+def repeated_predecessor(core, helper, first, repeated, *, runner_hashes):
+    """Return exact predecessor evidence after the whole chain is terminal."""
+    prior_id, prior = validate_repeated_chain(core, helper, first, repeated,
+                                            runner_hashes=runner_hashes)
+    restore = core.strict_json(first["restoreReceipt"]) if first.get("restoreReceipt") is not None else None
+    return {"schema": REPEAT_PREDECESSOR_SCHEMA, "attemptId": prior_id,
+            "identity": predecessor_identity(prior), "restoreReceipt": restore,
+            "historicalNormalExitUpgraded": False}
+
+
+def admit_repeated(core, helper, owner_token, *, runner_hashes, host_factory=None):
+    """Observe terminal history under the original lock before reserving a run."""
+    first, repeated = custody_snapshot(core, helper), repeated_attempt_snapshot(core)
+    owner = core.strict_json(owner_token)
+    if (not isinstance(owner, dict) or type(owner.get("pid")) is not int
+            or owner["pid"] != os.getpid() or not isinstance(owner.get("owner"), str)
+            or HEX32.fullmatch(owner["owner"]) is None or first["outerLock"] != owner_token):
+        raise CustodyError("MONITOR_SUCCESSOR_COMMON_LOCK_NOT_OWNED")
+    if any(first[key] is not None for key in ("starterLock", "heldProxy")):
+        raise CustodyError("MONITOR_ATTEMPT_CUSTODY_HELD")
+    if len(repeated) >= MAX_REPEAT_ATTEMPTS:
+        raise CustodyError("MONITOR_ATTEMPT_HISTORY_LIMIT")
+    proof = repeated_predecessor(core, helper, first, repeated, runner_hashes=runner_hashes)
+    host = (host_factory or helper.WindowsHost)()
+    games = host.games()
+    if not isinstance(games, list) or games or host.proxy_state() != "restored":
+        raise CustodyError("MONITOR_SUCCESSOR_CURRENT_EXCLUSION_UNPROVEN")
+    if custody_snapshot(core, helper) != first or repeated_attempt_snapshot(core) != repeated:
+        raise CustodyError("MONITOR_CUSTODY_CHANGED_DURING_OBSERVATION")
+    return {"sequence": len(repeated) + 1, "attemptPredecessor": proof,
+            "predecessor": core.strict_json(first["pairedOuter"])["predecessor"]}
 
 
 def custody_paths(core, helper):
@@ -207,8 +340,9 @@ def admit_successor(core, helper, owner_token, *, runner_hashes, host_factory=No
 
 
 def provider_custody(core, helper, host_factory=None, *, runner_hashes):
-    """Observe both fixed attempts under their common locks; never mutate."""
+    """Observe the bounded attempt chain under its common locks; never mutate."""
     first = custody_snapshot(core, helper)
+    repeated = repeated_attempt_snapshot(core)
     if all(value is None for value in first.values()):
         if custody_snapshot(core, helper) != first:
             raise CustodyError("MONITOR_CUSTODY_CHANGED_DURING_OBSERVATION")
@@ -222,13 +356,7 @@ def provider_custody(core, helper, host_factory=None, *, runner_hashes):
                                             "pairedStockMarker", "pairedLoadMarker")):
         if first["pairedDirectory"] is None or first["pairedOuter"] is None:
             raise CustodyError("MONITOR_PAIRED_CUSTODY_ORPHANED")
-        paired = {key: first[value] for key, value in {
-            "outer": "pairedOuter", "starter": "pairedStarter", "stockMarker": "pairedStockMarker",
-            "loadMarker": "pairedLoadMarker"}.items()}
-        paired["restoreReceipt"] = first.get("restoreReceipt")
-        outer, _starter, _restore = validate_attempt(core, helper, paired,
-                                                    runner_hashes=runner_hashes, paired=True)
-        validate_predecessor(core, helper, first, outer.get("predecessor"), runner_hashes=runner_hashes)
+        validate_repeated_chain(core, helper, first, repeated, runner_hashes=runner_hashes)
     host = (host_factory or helper.WindowsHost)()
     # A later legitimate VorpX/MutaR selection can change dxgi.dll. Completed
     # monitor custody is proved by its terminal owner/restore records, absent
@@ -237,7 +365,7 @@ def provider_custody(core, helper, host_factory=None, *, runner_hashes):
     games = host.games()
     if not isinstance(games, list) or games:
         raise CustodyError("MONITOR_GAME_STILL_PRESENT_OR_UNOBSERVED")
-    if custody_snapshot(core, helper) != first:
+    if custody_snapshot(core, helper) != first or repeated_attempt_snapshot(core) != repeated:
         raise CustodyError("MONITOR_CUSTODY_CHANGED_DURING_OBSERVATION")
     return {"allowed": True, "providerSlotReleased": True, "reason": "MONITOR_CUSTODY_RELEASED",
             "observationsCurrent": True, "noMutationPerformed": True}

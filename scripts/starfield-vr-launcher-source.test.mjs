@@ -209,7 +209,8 @@ test('AER observe mode auto-records behind the splash and rolls back to the publ
   const observe = await readFile(aerObserveUrl, 'utf8');
   const guardian = await readFile(aerGuardianUrl, 'utf8');
 
-  assert.match(splash, /STABILIZED AER \/ AUTO RECORD \(REQUIRED\)/);
+  assert.match(splash, /\$aerObserveCheckbox\.Text = 'STABILIZED AER REQUIRED'/);
+  assert.match(splash, /AER stabilizer: OBSERVE \/ AUTO RECORD/);
   assert.match(splash, /Launch Stabilized MutaR/);
   assert.match(splash, /\$mutarButton\.Enabled = \(\$mutarProfileConfigured -and \$mutarPackageStaged -and \$monitorState\.DurableCustodyReleased\)/);
   assert.match(splash, /\$aerReadyAfterSlot = Test-AerObserveReady[\s\S]*?Start-AerObserveProcess/);

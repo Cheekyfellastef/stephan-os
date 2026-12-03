@@ -235,6 +235,12 @@ const NATURAL_EXACT = new Set([
   // The fixed mailbox starts this delivery observation in a fresh Node child.
   'scripts/starfield-vr-delivery-truth-probe.mjs',
   'scripts/windows/launch-starfield-vr-with-splash.ps1',
+  // The splash and fixed mailbox invoke these exact entries in fresh children.
+  // Adoption checks source only; provider changes, updates and shortcut install
+  // remain with their existing guarded callers and are never invoked by sync.
+  'scripts/starfield-vr-provider-slot.mjs',
+  'scripts/starfield-vr-updates.mjs',
+  'scripts/windows/install-starfield-vr-desktop-shortcut.ps1',
   // The existing third splash card owns this attended monitor continuation.
   // Sync adopts source only; it never starts a monitor session or a game.
   'scripts/windows/starfield-native-monitor/splash_monitor_bridge.py',
@@ -386,8 +392,21 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // Standalone validation tools; source adoption never invokes them.
+  'scripts/check-landing-page-simple.ps1',
+  'scripts/test-landing-page-browser.ps1',
+  'scripts/validate-landing-page.mjs',
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.offlineBuild,
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.offlinePackage,
+  // The fixed hosted Windows CI job consumes these exact build inputs and
+  // retains unqualified artifacts. Sync never compiles, installs, qualifies
+  // or launches them; the existing native recipe and gaming gates are separate.
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/LICENSE.upstream',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/build_ci.py',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/candidate-manifest.json',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/dependency-lock.json',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/physical-gamepad-mode.patch.b64',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/test_build_inputs.py',
   // Manual artwork inputs have no production importer. Source adoption must
   // neither run the Pillow generator nor open its standalone canvas preview.
   'media/generate_preview.py',

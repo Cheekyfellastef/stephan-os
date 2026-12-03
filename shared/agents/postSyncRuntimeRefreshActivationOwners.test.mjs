@@ -450,3 +450,190 @@ test('unreviewed restoration neighbors block the whole rollout before any activa
   assert.equal(result.ok, false);
   assert.equal(result.classification, 'BLOCKED_UNCLASSIFIED_RUNTIME_PATH');
 });
+
+test('standalone landing validators have exact no-runtime adoption and unknown neighbors stay blocked', () => {
+  const paths=['scripts/check-landing-page-simple.ps1','scripts/test-landing-page-browser.ps1','scripts/validate-landing-page.mjs'];
+  const plan=classifyPostSyncRefresh(paths);
+  assert.equal(plan.classification,'NO_RUNTIME_REFRESH_REQUIRED');
+  assert.deepEqual(plan.targetIds,[]);
+  for(const path of paths.map(p=>p.replace(/\.(ps1|mjs)$/,'-other.$1'))) {
+    assert.equal(classifyPostSyncRefresh([...paths,path]).classification,'BLOCKED_UNCLASSIFIED_RUNTIME_PATH',path);
+  }
+});
+
+const starfieldFreshEntries = [
+  'scripts/starfield-vr-provider-slot.mjs',
+  'scripts/starfield-vr-updates.mjs',
+  'scripts/windows/install-starfield-vr-desktop-shortcut.ps1',
+];
+
+test('Starfield provider, updater and shortcut sources retain their exact fresh-process activation owner', () => {
+  for (const paths of [...starfieldFreshEntries.map(path => [path]), starfieldFreshEntries]) {
+    const plan = classifyPostSyncRefresh(paths);
+    assert.equal(plan.classification, 'REFRESH_READY');
+    assert.equal(plan.unknownPathCount, 0);
+    assert.equal(plan.noRuntimePathCount, 0);
+    assert.deepEqual(plan.targetIds, ['natural-reload']);
+  }
+});
+
+test('Starfield source adoption confirms current HEAD without invoking its installer, provider or updater', async () => {
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({
+    beforeHead: 'a'.repeat(40), afterHead: 'b'.repeat(40), changedPaths: starfieldFreshEntries,
+    adapters: new Proxy({}, {
+      get(_target, name) {
+        return async () => {
+          calls.push(name);
+          assert.equal(name, 'confirmNaturalReload');
+          return { ok: true, exactHeadProofOk: true, sourceHead: 'b'.repeat(40) };
+        };
+      },
+    }),
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, ['confirmNaturalReload']);
+  assert.deepEqual(result.results.map(row => row.targetId), ['natural-reload']);
+});
+
+test('Starfield fresh-entry ownership does not admit neighboring or unsafe paths', async () => {
+  const neighbors = [
+    'scripts/starfield-vr-provider-slot-v2.mjs',
+    'scripts/starfield-vr-updates-other.mjs',
+    'scripts/windows/install-starfield-vr-desktop-shortcut-other.ps1',
+    'scripts/starfield-vr-provider-slot.mjs/uninspected.mjs',
+    'scripts/starfield-vr-updates.mjs.backup',
+  ];
+  for (const neighbor of neighbors) {
+    const changedPaths = [...starfieldFreshEntries, neighbor];
+    const plan = classifyPostSyncRefresh(changedPaths);
+    assert.equal(plan.classification, 'BLOCKED_UNCLASSIFIED_RUNTIME_PATH', neighbor);
+    assert.deepEqual(plan.internal.unknownPaths, [neighbor]);
+    assert.equal(plan.automaticExecutionAllowed, false);
+    const result = await executePostSyncRefreshPlan({
+      beforeHead: 'a'.repeat(40), afterHead: 'b'.repeat(40), changedPaths,
+      adapters: new Proxy({}, { get() { throw Error('Unknown source must block before adapter access'); } }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.classification, 'BLOCKED_UNCLASSIFIED_RUNTIME_PATH');
+  }
+  assert.equal(classifyPostSyncRefresh([...starfieldFreshEntries, '../scripts/starfield-vr-updates.mjs']).classification,
+    'BLOCKED_UNSAFE_CHANGED_PATH');
+});
+
+test('Starfield fresh-entry adoption still requires an exact current-head confirmation', async () => {
+  for (const proof of [
+    { ok: true, exactHeadProofOk: true, sourceHead: 'c'.repeat(40) },
+    { ok: true, exactHeadProofOk: false, sourceHead: 'b'.repeat(40) },
+  ]) {
+    const result = await executePostSyncRefreshPlan({
+      beforeHead: 'a'.repeat(40), afterHead: 'b'.repeat(40), changedPaths: starfieldFreshEntries,
+      adapters: { confirmNaturalReload: async () => proof },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.exactHeadProofOk, false);
+    assert.equal(result.plan.unknownPathCount, 0);
+  }
+});
+
+test('Starfield fresh-entry ownership preserves retained OpenClaw, Spatial, plugin, relay and governor obligations', () => {
+  const plan = classifyPostSyncRefresh([...starfieldFreshEntries,
+    'integrations/openclaw/stephanos-builder-provider/index.js',
+    'scripts/spatial-window-host.mjs',
+    'plugins/sovereign-commander/plugin.json',
+  ], { sovereignRelayRefreshRequired: true, governorRefreshRequired: true, spatialAdoptionRequired: true });
+  assert.equal(plan.unknownPathCount, 0);
+  assert.equal(plan.classification, 'APPROVAL_REQUIRED_OPENCLAW');
+  assert.equal(plan.openClawApprovalRequired, true);
+  assert.equal(plan.spatialAdoptionRequired, true);
+  assert.equal(plan.pluginHostActivationRequired, true);
+  assert.equal(plan.sovereignRelayRefreshRequired, true);
+  assert.equal(plan.governorRefreshRequired, true);
+  assert(plan.targetIds.includes('sovereign-commander'));
+  const retained = classifyPostSyncRefresh(starfieldFreshEntries, { spatialAdoptionRequired: true });
+  assert.equal(retained.classification, 'BLOCKED_SPATIAL_ADOPTION_REQUIRED');
+  assert.equal(retained.spatialAdoptionRequired, true);
+});
+
+const starfieldHostedBuildInputs = [
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/LICENSE.upstream',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/build_ci.py',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/candidate-manifest.json',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/dependency-lock.json',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/physical-gamepad-mode.patch.b64',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/test_build_inputs.py',
+];
+
+test('hosted physical-gamepad package has exact build-only ownership for every merged input', () => {
+  const rollout = [...starfieldHostedBuildInputs,
+    'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/README.md',
+    '.github/workflows/starfield-native-build-proof.yml',
+  ];
+  for (const paths of [...starfieldHostedBuildInputs.map(path => [path]), rollout]) {
+    const plan = classifyPostSyncRefresh(paths);
+    assert.equal(plan.classification, 'NO_RUNTIME_REFRESH_REQUIRED');
+    assert.equal(plan.unknownPathCount, 0);
+    assert.equal(plan.noRuntimePathCount, paths.length);
+    assert.deepEqual(plan.targetIds, []);
+  }
+});
+
+test('hosted physical-gamepad source adoption invokes no build, install, provider or runtime adapter', async () => {
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({
+    beforeHead: 'a'.repeat(40), afterHead: 'b'.repeat(40), changedPaths: starfieldHostedBuildInputs,
+    adapters: new Proxy({}, {
+      get(_target, name) {
+        return async () => { calls.push(name); throw Error('Offline CI inputs must not invoke an adapter'); };
+      },
+    }),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.classification, 'NO_RUNTIME_REFRESH_REQUIRED');
+  assert.deepEqual(result.results, []);
+  assert.deepEqual(calls, []);
+});
+
+test('hosted physical-gamepad ownership refuses unreviewed siblings, versions and unsafe paths', async () => {
+  const neighbors = [
+    'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/build_ci_other.py',
+    'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/candidate-manifest-other.json',
+    'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/new-loader.dll',
+    'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/test_extra.py',
+    'VR-Research-Lab/native/starfield2vr-physical-gamepad-v2/build_ci.py',
+  ];
+  for (const neighbor of neighbors) {
+    const changedPaths = [...starfieldHostedBuildInputs, neighbor];
+    const plan = classifyPostSyncRefresh(changedPaths);
+    assert.equal(plan.classification, 'BLOCKED_UNCLASSIFIED_RUNTIME_PATH', neighbor);
+    assert.deepEqual(plan.internal.unknownPaths, [neighbor]);
+    const result = await executePostSyncRefreshPlan({
+      beforeHead: 'a'.repeat(40), afterHead: 'b'.repeat(40), changedPaths,
+      adapters: new Proxy({}, { get() { throw Error('Unknown native input must block before adapter access'); } }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.classification, 'BLOCKED_UNCLASSIFIED_RUNTIME_PATH');
+  }
+  assert.equal(classifyPostSyncRefresh([...starfieldHostedBuildInputs,
+    '../VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/build_ci.py']).classification,
+  'BLOCKED_UNSAFE_CHANGED_PATH');
+});
+
+test('hosted physical-gamepad inputs preserve invocation owners and all retained runtime obligations', () => {
+  const mixed = classifyPostSyncRefresh([...starfieldHostedBuildInputs, ...starfieldFreshEntries,
+    'scripts/windows/starfield-native-build/native_build.py']);
+  assert.equal(mixed.classification, 'REFRESH_READY');
+  assert.equal(mixed.noRuntimePathCount, starfieldHostedBuildInputs.length);
+  assert.deepEqual(mixed.targetIds, ['natural-reload']);
+  const held = classifyPostSyncRefresh([...starfieldHostedBuildInputs, ...starfieldFreshEntries,
+    'integrations/openclaw/stephanos-builder-provider/index.js',
+    'scripts/spatial-window-host.mjs', 'plugins/sovereign-commander/plugin.json',
+  ], { sovereignRelayRefreshRequired: true, governorRefreshRequired: true, spatialAdoptionRequired: true });
+  assert.equal(held.unknownPathCount, 0);
+  assert.equal(held.classification, 'APPROVAL_REQUIRED_OPENCLAW');
+  for (const key of ['openClawApprovalRequired', 'spatialAdoptionRequired', 'pluginHostActivationRequired',
+    'sovereignRelayRefreshRequired', 'governorRefreshRequired']) assert.equal(held[key], true, key);
+  const spatial = classifyPostSyncRefresh(starfieldHostedBuildInputs, { spatialAdoptionRequired: true });
+  assert.equal(spatial.classification, 'BLOCKED_SPATIAL_ADOPTION_REQUIRED');
+  assert.equal(spatial.spatialAdoptionRequired, true);
+});

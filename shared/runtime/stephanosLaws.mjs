@@ -13,7 +13,7 @@ const REQUIRED_LAW_FIELDS = Object.freeze([
   'status',
 ]);
 
-export const STEPHANOS_LAWS_VERSION = '2026-10-06.zero-faff-v1';
+export const STEPHANOS_LAWS_VERSION = '2026-12-03.zero-faff-propagation-v1';
 
 export const STEPHANOS_LAW_IDS = Object.freeze({
   UNIVERSAL_ENTRY: 'law-universal-entry-not-system-brain',
@@ -255,8 +255,8 @@ export const stephanosLaws = Object.freeze([
     invariantType: 'hard',
     operatorImplication: 'Opening a supported Stephanos surface should normally be enough. The operator should be asked to act only when automatic recovery is impossible, a safety boundary requires approval, or the requested intent itself needs judgment.',
     engineeringImplication: 'Centralize route discovery and recovery policy in shared runtime contracts; do not add tile-specific setup steps when canonical state can determine the answer automatically. Any repeated manual configuration request should be treated as a candidate product defect or automation-debt signal.',
-    relatedFiles: ['shared/runtime/stephanosHomeNode.mjs', 'shared/runtime/backendClient.mjs', 'shared/runtime/tileDataContract.mjs', 'stephanos-ui/src/ai/apiConfig.js', 'shared/agents/operatorAutomationLayer.mjs'],
-    testCoverageHint: 'tests/hosted-execution-bridge.test.mjs + shared runtime routing tests',
+    relatedFiles: ['shared/runtime/stephanosHomeNode.mjs', 'shared/runtime/backendClient.mjs', 'shared/runtime/tileDataContract.mjs', 'stephanos-ui/src/ai/apiConfig.js', 'shared/agents/operatorAutomationLayer.mjs', 'shared/agents/stephanosIdentityPresenceKernelV1.mjs', 'shared/agents/universalProjectChatBootstrapV1.mjs', 'scripts/chatgpt-shared-workspace-github-relay-core.mjs'],
+    testCoverageHint: 'tests/stephanos-laws.test.mjs + shared/agents/stephanosIdentityPresenceKernelV1.test.mjs + scripts/chatgpt-universal-project-chat-bootstrap-wiring.test.mjs + tests/hosted-execution-bridge.test.mjs',
     severity: 'critical',
     status: 'active',
   },
@@ -282,6 +282,26 @@ export function getStephanosLawCategories() {
 
 export function getStephanosLawById(lawId) {
   return stephanosLaws.find((law) => law.id === lawId) || null;
+}
+
+// One bounded projection of the existing law for prompts and startup receipts.
+// It conveys operating doctrine, never execution permission or approval evidence.
+export function getStephanosZeroFaffPolicy() {
+  const law = getStephanosLawById(STEPHANOS_LAW_IDS.ZERO_FAFF_AUTOMATION);
+  if (!law || law.status !== 'active' || law.invariantType !== 'hard'
+    || !validateStephanosLawShape(law).valid) return null;
+  return Object.freeze({
+    lawId: law.id,
+    lawsVersion: STEPHANOS_LAWS_VERSION,
+    title: law.title,
+    invariantType: law.invariantType,
+    severity: law.severity,
+    status: law.status,
+    shortStatement: law.shortStatement,
+    fullDescription: law.fullDescription,
+    operatorImplication: law.operatorImplication,
+    engineeringImplication: law.engineeringImplication,
+  });
 }
 
 export function validateStephanosLawShape(law) {

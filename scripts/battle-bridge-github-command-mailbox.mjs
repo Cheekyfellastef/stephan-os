@@ -509,6 +509,39 @@ function safeBoolean(value) {
   return typeof value === 'boolean' ? value : null;
 }
 
+function starfieldVrReadinessBlockerProjector(receipt, execution) {
+  const boundReadiness = receipt?.schemaVersion === 'stephanos.battle-bridge-github-command-receipt.v1'
+    && receipt.operation === 'READ_STARFIELD_VR_LAUNCH_READINESS'
+    && Boolean(projectMailboxReceiptRequestId(receipt.requestId))
+    && execution?.operation === receipt.operation && execution?.requestId === receipt.requestId;
+  // This fixed policy code contains "session" but no session identifier. Keep
+  // the exception inside the original readiness blocker context; all other
+  // values and telemetry fields retain the global privacy filter.
+  return (value) => boundReadiness && value === 'meta-air-link-session-not-active'
+    ? value : safeTelemetryText(value, 200);
+}
+
+function safeStarfieldVrProviderReadinessProjection(value, projectBlocker) {
+  if (!Array.isArray(value)) return Object.freeze([]);
+  const providers = ['vorpx', 'mutar-openxr', 'starfield2vr'];
+  const codes = (items, project = (item) => safeTelemetryText(item, 200)) => Object.freeze(Array.isArray(items)
+    ? items.filter((item) => typeof item === 'string' && project(item) === item && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(item)).slice(0, 30)
+    : []);
+  return Object.freeze(providers.flatMap((provider) => {
+    const records = value.filter((item) => item && typeof item === 'object' && item.provider === provider);
+    if (records.length !== 1) return [];
+    const item = records[0];
+    return [Object.freeze({
+      provider,
+      launchReady: item.launchReady === true && item.selectedProvider === provider && item.verdict === 'STARFIELD_VR_LAUNCH_READY',
+      launchAllowed: false,
+      blockers: codes(item.blockers, projectBlocker),
+      warnings: codes(item.warnings),
+      receiptWritten: item.receiptWritten === true,
+    })];
+  }));
+}
+
 function safeSha256(value) {
   const normalized = String(value || '').trim().toLowerCase();
   return SHA256_HEX_PATTERN.test(normalized) ? normalized : '';
@@ -2571,6 +2604,7 @@ function controlPlaneCaretakerReadbackProjection(receipt = {}, operationResult =
 
 export function createSanitizedMailboxReceiptProjection(receipt = {}) {
   const { execution, operationResult } = mailboxReceiptResultParts(receipt);
+  const projectReadinessBlocker = starfieldVrReadinessBlockerProjector(receipt, execution);
   const workerTelemetry = projectWorkerTelemetry(operationResult?.workerTelemetry);
   const { requested: requestedPullRequestHead, observed: observedPullRequestHead } = projectedPullRequestHeads(receipt, operationResult);
   return Object.freeze({
@@ -2625,9 +2659,11 @@ export function createSanitizedMailboxReceiptProjection(receipt = {}) {
       finalVerdict: safeTelemetryText(operationResult?.finalVerdict, 160).toUpperCase(),
       launchReady: safeBoolean(operationResult?.launchReady),
       launchAllowed: safeBoolean(operationResult?.launchAllowed),
+      providerMutationAllowed: safeBoolean(operationResult?.providerMutationAllowed),
       selectedProvider: safeTelemetryText(operationResult?.selectedProvider, 120),
+      providerReadiness: safeStarfieldVrProviderReadinessProjection(operationResult?.providerReadiness, projectReadinessBlocker),
       blockers: Array.isArray(operationResult?.blockers)
-        ? operationResult.blockers.map((item) => safeTelemetryText(item, 200)).filter(Boolean).slice(0, 30)
+        ? operationResult.blockers.map(projectReadinessBlocker).filter(Boolean).slice(0, 30)
         : [],
       warnings: Array.isArray(operationResult?.warnings)
         ? operationResult.warnings.map((item) => safeTelemetryText(item, 200)).filter(Boolean).slice(0, 30)
@@ -3113,6 +3149,7 @@ export function serializeBoundedReceiptJson(receipt, maxBytes = MAX_GITHUB_RECEI
   const fullJson = JSON.stringify(receipt, null, 2);
   const fullBytes = Buffer.byteLength(fullJson, 'utf8');
   const { execution, operationResult } = mailboxReceiptResultParts(receipt);
+  const projectReadinessBlocker = starfieldVrReadinessBlockerProjector(receipt, execution);
   const { requested: requestedPullRequestHead, observed: observedPullRequestHead } = projectedPullRequestHeads(receipt, operationResult);
   const compactReceipt = {
     schemaVersion: safeTelemetryText(receipt?.schemaVersion, 120),
@@ -3164,9 +3201,11 @@ export function serializeBoundedReceiptJson(receipt, maxBytes = MAX_GITHUB_RECEI
         finalVerdict: safeTelemetryText(operationResult?.finalVerdict, 160).toUpperCase(),
         launchReady: safeBoolean(operationResult?.launchReady),
         launchAllowed: safeBoolean(operationResult?.launchAllowed),
+        providerMutationAllowed: safeBoolean(operationResult?.providerMutationAllowed),
         selectedProvider: safeTelemetryText(operationResult?.selectedProvider, 120),
+        providerReadiness: safeStarfieldVrProviderReadinessProjection(operationResult?.providerReadiness, projectReadinessBlocker),
         blockers: Array.isArray(operationResult?.blockers)
-          ? operationResult.blockers.map((item) => safeTelemetryText(item, 200)).filter(Boolean).slice(0, 30)
+          ? operationResult.blockers.map(projectReadinessBlocker).filter(Boolean).slice(0, 30)
           : [],
         warnings: Array.isArray(operationResult?.warnings)
           ? operationResult.warnings.map((item) => safeTelemetryText(item, 200)).filter(Boolean).slice(0, 30)

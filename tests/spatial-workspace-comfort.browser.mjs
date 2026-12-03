@@ -36,6 +36,7 @@ async function sourceSnapshot() {
   return Object.fromEntries(await Promise.all(files.map(async name => [name, digest(await readFile(`${sourceRoot}/${name}`))])));
 }
 const result = { startedAt: new Date().toISOString(), checks: [], pageErrors: [], consoleErrors: [],
+  graphicsWarnings: [], initialWebGL: null,
   failedRequests: [], badResponses: [], blockedRequests: [], servedFiles: [], screenshots: [],
   serviceWorkerTested: false, nativeWindowConnected: false, physicalHeadsetVerified: false,
   syntheticDesktopFixture: null,
@@ -228,8 +229,21 @@ try {
   page.setDefaultTimeout(5000); page.setDefaultNavigationTimeout(20_000);
   await page.addInitScript(()=>{
     const prototype=globalThis.WebGLRenderingContext?.prototype,original=prototype?.texImage2D;
-    const proof={supported:typeof original==='function',wall:null,keyboard:null};
+    const proof={supported:typeof original==='function',wall:null,keyboard:null,
+      uploads:{wall:0,keyboard:0},events:[],recovery:null,
+      contextGeneration:0,renderedGeneration:-1,renderedFrames:0};
     window.__spatialInitialTextureProof=proof;
+    for(const type of ['webglcontextlost','webglcontextrestored','webglcontextcreationerror'])
+      document.addEventListener(type,event=>{
+        if(event.target?.id!=='holodeck-canvas')return;
+        if(type==='webglcontextlost')proof.contextGeneration++;
+        const observed={type,isTrusted:event.isTrusted,statusMessage:event.statusMessage||'',
+          defaultPrevented:event.defaultPrevented,dispatchCompleted:false,time:performance.now()};
+        proof.events.push(observed);
+        // A native dispatch can checkpoint microtasks between capture and the
+        // canvas handler. Observe cancellation in a later task, after dispatch.
+        setTimeout(()=>{observed.defaultPrevented=event.defaultPrevented;observed.dispatchCompleted=true;},0);
+      },true);
     if(!proof.supported)return;
     prototype.texImage2D=function(...args){
       // Preserve the real GL operation and its arguments. Observe only the
@@ -239,6 +253,7 @@ try {
       if(!(source instanceof HTMLCanvasElement))return result;
       const kind=source.width===3072&&source.height===954?'wall':
         source.width===2048&&source.height===512?'keyboard':null;
+      if(kind&&this.canvas?.id==='holodeck-canvas')proof.uploads[kind]++;
       if(!kind||proof[kind])return result;
       const observed={sourceWidth:source.width,sourceHeight:source.height,targetCanvasId:this.canvas?.id??'',
         sampledPixels:0,nontransparentPixels:0,distinctColours:0};
@@ -255,9 +270,54 @@ try {
       }catch(error){observed.readError=String(error?.name??'Canvas inspection failed');}
       return result;
     };
+    const originalDraw=prototype.drawArrays;
+    prototype.drawArrays=function(...args){
+      const recovery=proof.recovery,ours=this.canvas?.id==='holodeck-canvas';
+      if(recovery&&ours&&this.isContextLost())recovery.drawsWhileLost++;
+      const result=originalDraw.apply(this,args);
+      if(ours&&!this.isContextLost()&&!proof.framePending){
+        proof.framePending=true;
+        const generation=proof.contextGeneration;
+        queueMicrotask(()=>{
+          proof.framePending=false;
+          if(!this.isContextLost()&&generation===proof.contextGeneration){
+            proof.renderedGeneration=generation;proof.renderedFrames++;
+          }
+        });
+      }
+      if(!recovery||!ours||!recovery.capture||recovery.capturePending||this.isContextLost())return result;
+      recovery.capturePending=true;
+      // Observe pixels after the actual frame's draws, before compositing may
+      // discard a non-preserved drawing buffer. Never replace a GL operation.
+      queueMicrotask(()=>{
+        recovery.capturePending=false;
+        if(!recovery.capture||this.isContextLost())return;
+        try{
+          const width=this.drawingBufferWidth,height=this.drawingBufferHeight;
+          if(width<1||height<1||width*height>4_194_304)throw new Error('Recovery pixel budget invalid');
+          const pixels=new Uint8Array(width*height*4),colours=new Set();
+          this.readPixels(0,0,width,height,this.RGBA,this.UNSIGNED_BYTE,pixels);
+          let sampledPixels=0,nontransparentPixels=0;
+          const step=Math.max(1,Math.floor(width*height/16384));
+          for(let pixel=0;pixel<width*height;pixel+=step){
+            const offset=pixel*4;sampledPixels++;
+            if(pixels[offset+3]>0)nontransparentPixels++;
+            if(colours.size<64)colours.add(Array.from(pixels.slice(offset,offset+4)).join(','));
+          }
+          recovery.frame={width,height,sampledPixels,nontransparentPixels,distinctColours:colours.size,
+            contextGeneration:proof.contextGeneration};
+          recovery.capture=false;
+        }catch(error){recovery.readError=String(error?.message||error);recovery.capture=false;}
+      });
+      return result;
+    };
   });
   page.on('pageerror', error => result.pageErrors.push(String(error.stack || error)));
-  page.on('console', message => { if (message.type() === 'error') result.consoleErrors.push(message.text()); });
+  page.on('console', message => {
+    if (message.type() === 'error') result.consoleErrors.push(message.text());
+    if (message.type() === 'warning' && /webgl|graphics|gpu|angle|swiftshader/i.test(message.text())
+      && result.graphicsWarnings.length < 32) result.graphicsWarnings.push(message.text());
+  });
   page.on('requestfailed', request => result.failedRequests.push({ url: request.url(), error: request.failure()?.errorText }));
   page.on('response', response => { if (response.status() >= 400) result.badResponses.push({ url: response.url(), status: response.status() }); });
   await check('page initializes all comfort controls', async () => {
@@ -307,13 +367,31 @@ try {
     return { path, sha256: digest(await readFile(path)) };
   }
   await check('WebGL context is available and captures the existing room for visual review', async () => {
+    // A browser may lose the context during startup. The existing wait budget
+    // requires an actual frame from the current context generation, never a
+    // waiting label or an older frame, before the unchanged graphics assertions.
+    try {
+      await page.waitForFunction(() => {
+        const proof=window.__spatialInitialTextureProof;
+        if(!proof||proof.renderedFrames<1||proof.renderedGeneration!==proof.contextGeneration)return false;
+        const gl=document.querySelector('#holodeck-canvas').getContext('webgl');
+        return Boolean(gl)&&!gl.isContextLost();
+      });
+    } finally {
+      result.initialWebGL = await page.locator('#holodeck-canvas').evaluate(canvas => {
+        const gl = canvas.getContext('webgl'), proof=window.__spatialInitialTextureProof;
+        const debug=gl&&!gl.isContextLost()?gl.getExtension('WEBGL_debug_renderer_info'):null;
+        return { width: canvas.width, height: canvas.height, webgl: Boolean(gl), lost: gl?.isContextLost(),
+          vendor: gl?.getParameter(gl.VENDOR), renderer: gl?.getParameter(gl.RENDERER),
+          unmaskedVendor:debug?gl.getParameter(debug.UNMASKED_VENDOR_WEBGL):null,
+          unmaskedRenderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):null,
+          glError: gl?.getError(), attributes: gl?.getContextAttributes(),
+          renderedFrames:proof?.renderedFrames,contextGeneration:proof?.contextGeneration,
+          renderedGeneration:proof?.renderedGeneration,events:proof?.events||[] };
+      });
+    }
+    const contextState = result.initialWebGL;
     assert.doesNotMatch(await page.locator('#preview-status').innerText(), /unavailable/i);
-    const contextState = await page.locator('#holodeck-canvas').evaluate(canvas => {
-      const gl = canvas.getContext('webgl');
-      return { width: canvas.width, height: canvas.height, webgl: Boolean(gl), lost: gl?.isContextLost(),
-        vendor: gl?.getParameter(gl.VENDOR), renderer: gl?.getParameter(gl.RENDERER),
-        glError: gl?.getError(), attributes: gl?.getContextAttributes() };
-    });
     assert.equal(contextState.webgl, true); assert.equal(contextState.lost, false); assert.equal(contextState.glError, 0);
     assert.ok(contextState.width > 600 && contextState.height > 200);
     const firstTextures=await page.evaluate(()=>window.__spatialInitialTextureProof);
@@ -434,6 +512,287 @@ try {
     const path = `${proofRoot}/spatial-viewport-embedded-image.png`;
     await writeFile(path, bytes); result.screenshots.push(path);
     return { ...detail, image:{path,sha256:digest(bytes)} };
+  });
+  await check('actual Enter click carries the embedded cylinder image into both simulated immersive views', async () => {
+    // Only WebXR/session timing is simulated. The production page, click handler,
+    // entry adapter, renderer, decoded JPEG and WebGL draws remain real.
+    const immersivePage = await context.newPage();
+    const errors = [], syntheticTelemetry = { intercepted: [], nativeNetworkForwarding:false };
+    // The real entry lifecycle emits telemetry. Fulfil only its closed protocol
+    // in this fixture page, so no simulated session reaches the live backend.
+    await immersivePage.route('http://127.0.0.1:8787/**', async route => {
+      const request = route.request(), target = new URL(request.url());
+      const health = target.pathname === '/api/health' && request.method() === 'GET';
+      const telemetry = target.pathname === '/api/shared-workspace/spatial-telemetry'
+        && ['POST','OPTIONS'].includes(request.method());
+      if (target.search || target.hash || !(health || telemetry) || syntheticTelemetry.intercepted.length >= 8)
+        return route.fallback();
+      let phase = null;
+      if (request.method() === 'POST') {
+        const payload = request.postDataJSON();
+        if (!['start','end','sample','error'].includes(payload.phase)) return route.fallback();
+        phase = payload.phase;
+      }
+      syntheticTelemetry.intercepted.push({ path:target.pathname,method:request.method(),phase });
+      return route.fulfill({ status:request.method() === 'OPTIONS' ? 204 : 200,
+        headers:{ 'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'GET, POST, OPTIONS',
+          'Access-Control-Allow-Headers':'Content-Type','Access-Control-Allow-Private-Network':'true' },
+        contentType:'application/json', body:request.method() === 'OPTIONS' ? '' : JSON.stringify(health
+          ? { synthetic:true,backendIdentity:{sourceHead:'f'.repeat(40)} }
+          : { synthetic:true,reason:'SYNTHETIC_TEST_ONLY_NOT_PUBLISHED' }),
+      });
+    });
+    immersivePage.on('pageerror', error => errors.push(error.message));
+    immersivePage.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    try {
+      await immersivePage.addInitScript(() => {
+        const proof = { syntheticSession: true, physicalHeadsetVerified: false,
+          requests: 0, ends: 0, frames: 0, userActivation: false, uploads: [], viewports: [] };
+        const nativeUpload = WebGLRenderingContext.prototype.texImage2D;
+        const nativeViewport = WebGLRenderingContext.prototype.viewport;
+        WebGLRenderingContext.prototype.texImage2D = function (...args) {
+          const result = nativeUpload.apply(this, args);
+          const source = args.length === 6 ? args[5] : null;
+          if (proof.requests && source instanceof HTMLImageElement) proof.uploads.push({
+            width: source.naturalWidth, height: source.naturalHeight, complete: source.complete,
+            embeddedJpeg: source.currentSrc.startsWith('data:image/jpeg;base64,'),
+            canvas: this.canvas.id, glError: this.getError(),
+          });
+          return result;
+        };
+        WebGLRenderingContext.prototype.viewport = function (...args) {
+          if (proof.requests) proof.viewports.push(args);
+          return nativeViewport.apply(this, args);
+        };
+        Object.defineProperty(WebGLRenderingContext.prototype, 'makeXRCompatible', {
+          configurable: true, value: () => Promise.resolve(),
+        });
+        let callback;
+        const session = new EventTarget();
+        Object.assign(session, { inputSources: [], visibilityState: 'visible', renderState: {},
+          updateRenderState(value) { Object.assign(this.renderState, value); },
+          requestReferenceSpace() { return Promise.resolve({}); },
+          requestAnimationFrame(next) { callback = next; return 1; },
+          cancelAnimationFrame() { callback = null; },
+          async end() { proof.ends++; this.dispatchEvent(new Event('end')); },
+        });
+        globalThis.XRWebGLLayer = class {
+          constructor(_session, gl) { this.gl = gl; this.framebuffer = null; }
+          getViewport(view) { return { x: view.eye * Math.floor(this.gl.drawingBufferWidth / 2),
+            y: 0, width: Math.floor(this.gl.drawingBufferWidth / 2), height: this.gl.drawingBufferHeight }; }
+        };
+        const xr = new EventTarget();
+        Object.assign(xr, { isSessionSupported: async mode => mode === 'immersive-vr',
+          requestSession(mode) {
+            if (mode !== 'immersive-vr') throw Error('Unexpected synthetic mode');
+            proof.requests++; proof.userActivation = navigator.userActivation.isActive;
+            return Promise.resolve(session);
+          },
+        });
+        Object.defineProperty(navigator, 'xr', { configurable: true, value: xr });
+        Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [] });
+        window.__spatialImmersiveFixture = { proof, session,
+          step(wall = 'left') {
+            const canvas = document.querySelector('#holodeck-canvas'), gl = canvas.getContext('webgl');
+            const width = Math.floor(gl.drawingBufferWidth / 2), height = gl.drawingBufferHeight;
+            const near = .05, far = 50, f = 1 / Math.tan(Math.PI / 6);
+            const projection = new Float32Array([f / (width / height),0,0,0,0,f,0,0,0,0,
+              (far + near) / (near - far),-1,0,0,2 * far * near / (near - far),0]);
+            const side = wall === 'left' ? 1 : -1;
+            const views = [0,1].map(eye => ({ eye, projectionMatrix: projection,
+              transform: { inverse: { matrix: new Float32Array([0,0,side,0,0,1,0,0,-side,0,0,0,
+                -2 * side + (eye === 0 ? .032 : -.032),-1.6,0,1]) } },
+            }));
+            const pose = { views, transform: { position: { x:0,y:1.6,z:-2 }, orientation: { x:0,y:side * Math.SQRT1_2,z:0,w:Math.SQRT1_2 } } };
+            if (typeof callback !== 'function') throw Error('Production adapter did not schedule an immersive frame');
+            callback(16 * (proof.frames + 1), { session, getViewerPose: () => pose, getPose: () => null }); proof.frames++;
+            const pixels = new Uint8Array(gl.drawingBufferWidth * height * 4);
+            gl.readPixels(0, 0, gl.drawingBufferWidth, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+            const eyes = [0,1].map(eye => {
+              const colors = new Set();
+              for (let y = Math.floor(height * .35); y < height * .65; y += 2)
+                for (let x = Math.floor(width * .35); x < width * .65; x += 2) {
+                  const index = (y * gl.drawingBufferWidth + eye * width + x) * 4;
+                  colors.add(Array.from(pixels.slice(index, index + 3)).join(','));
+                }
+              return { eye, centralDistinctColors: colors.size };
+            });
+            return { ...proof, wall, eyes, glError: gl.getError(), width: gl.drawingBufferWidth, height,
+              png: canvas.toDataURL('image/png') };
+          },
+        };
+      });
+      await immersivePage.goto(url, { waitUntil: 'networkidle' });
+      await immersivePage.locator('#enter-holodeck').click();
+      await immersivePage.waitForFunction(() => document.querySelector('#session-status').textContent === 'immersive-vr');
+      const observed = await immersivePage.evaluate(() => window.__spatialImmersiveFixture.step('left'));
+      const right = await immersivePage.evaluate(() => window.__spatialImmersiveFixture.step('right'));
+      assert.equal(observed.requests, 1);
+      assert.equal(observed.userActivation, true, 'The real Enter click must request XR before losing browser activation.');
+      assert.equal(observed.frames, 1);
+      assert.equal(observed.uploads.length, 1, 'The actual immersive adapter must upload the existing image exactly once.');
+      assert.deepEqual(observed.uploads[0], { width:1248,height:832,complete:true,
+        embeddedJpeg:true,canvas:'holodeck-canvas',glError:0 });
+      assert.equal(observed.viewports.length, 2);
+      assert.equal(observed.glError, 0);
+      assert.equal(right.glError, 0);
+      assert.equal(right.frames, 2);
+      assert.equal(right.viewports.length, 4);
+      for (const eye of [...observed.eyes, ...right.eyes]) assert.ok(eye.centralDistinctColors >= 8,
+        `Immersive eye ${eye.eye} must show image detail instead of flat fallback colours.`);
+      const bytes = Buffer.from(observed.png.split(',')[1], 'base64');
+      const path = `${proofRoot}/spatial-immersive-cylinder-synthetic-session.png`;
+      await writeFile(path, bytes); result.screenshots.push(path);
+      const rightPath = `${proofRoot}/spatial-immersive-cylinder-right-synthetic-session.png`;
+      const rightBytes = Buffer.from(right.png.split(',')[1], 'base64');
+      await writeFile(rightPath, rightBytes); result.screenshots.push(rightPath);
+      const endPublished = immersivePage.waitForResponse(response =>
+        response.url() === 'http://127.0.0.1:8787/api/shared-workspace/spatial-telemetry'
+        && response.request().method() === 'POST' && response.request().postDataJSON().phase === 'end');
+      await immersivePage.evaluate(() => window.__spatialImmersiveFixture.session.end());
+      await endPublished;
+      await immersivePage.waitForFunction(() => document.querySelector('#session-status').textContent === 'fallback');
+      const ends = await immersivePage.evaluate(() => window.__spatialImmersiveFixture.proof.ends);
+      assert.equal(ends, 1);
+      assert.deepEqual(errors, []);
+      const { png, ...detail } = observed;
+      const { png:rightPng, ...rightDetail } = right;
+      assert.deepEqual(syntheticTelemetry.intercepted.filter(item => item.method === 'POST').map(item => item.phase), ['start','end']);
+      result.immersiveCylinder = { ...detail, right:rightDetail, ends, errors, syntheticTelemetry, physicalHeadsetVerified:false,
+        rightImage:{path:rightPath,sha256:digest(rightBytes)},
+        image: { path,sha256:digest(bytes) } };
+      return result.immersiveCylinder;
+    } finally { await immersivePage.close(); }
+  });
+
+  await check('the actual preview restores repeated real WebGL losses without resetting scene, comfort or input state',async()=>{
+    const readState=()=>page.evaluate(()=>({
+      height:document.querySelector('#comfort-height').value,
+      tilt:document.querySelector('#comfort-tilt').value,
+      mode:document.querySelector('#comfort-standing').getAttribute('aria-pressed'),
+      comfort:JSON.parse(localStorage.getItem('stephanos.spatial.holodeck.comfort.v1')),
+      furniture:JSON.parse(localStorage.getItem('stephanos.spatial.furniture.v1')),
+      cubes:JSON.parse(localStorage.getItem('stephanos.spatial-workspace.cubes.v1'))?.cubes.map(
+        ({id,position,orientation,velocity,angularVelocity,sleeping})=>({id,position,orientation,velocity,angularVelocity,sleeping})),
+      windowSelection:document.querySelector('#desktop-window').value,
+      windowStatus:document.querySelector('#window-status').textContent,
+      inputStatus:document.querySelector('#window-input-status').textContent,
+      sessionStatus:document.querySelector('#session-status').textContent,
+    }));
+    let original;
+    const cycles=[];
+    result.contextRestoration={syntheticLoss:true,nativeWindowConnected:false,physicalHeadsetVerified:false,cycles};
+    try {
+      // An untouched sleeping scene intentionally has no new saved snapshot.
+      // Exercise its existing controls to persist a real changed state, then
+      // the settled default pose; do not seed storage or wait for a fake save.
+      await page.locator('#cube-drop').click();
+      await page.locator('#cube-reset').click();
+      await page.waitForFunction(()=>{
+        const saved=JSON.parse(localStorage.getItem('stephanos.spatial-workspace.cubes.v1'));
+        return saved?.cubes?.length===2&&saved.cubes.every(cube=>cube.sleeping);
+      });
+      original=await readState();
+      result.contextRestoration.setup={controls:['cube-drop','cube-reset'],cubes:original.cubes};
+      assert.deepEqual(original.cubes.map(cube=>cube.id).sort(),HOLODECK_CUBES.map(cube=>cube.id).sort());
+      for(const cube of original.cubes){
+        const definition=HOLODECK_CUBES.find(value=>value.id===cube.id);
+        cube.position.forEach((value,axis)=>assert.ok(Math.abs(value-definition.center[axis])<1e-6));
+        assert.deepEqual(cube.orientation,[0,0,0,1]);
+        assert.deepEqual(cube.velocity,[0,0,0]);assert.deepEqual(cube.angularVelocity,[0,0,0]);
+        assert.equal(cube.sleeping,true);
+      }
+      for(const cycle of [1,2]){
+        const before=await page.evaluate(()=>{
+          const canvas=document.querySelector('#holodeck-canvas'),gl=canvas.getContext('webgl');
+          if(!gl||gl.isContextLost())throw new Error('A healthy real preview context is required before forced loss');
+          const extension=gl.getExtension('WEBGL_lose_context');
+          if(!extension)throw new Error('The real WEBGL_lose_context extension is required');
+          const proof=window.__spatialInitialTextureProof;
+          proof.recovery={drawsWhileLost:0,capture:false,capturePending:false,frame:null};
+          const before={uploads:{...proof.uploads},generation:proof.contextGeneration,eventCount:proof.events.length};
+          window.__spatialForcedLoss={canvas,gl,extension,restoreRequested:false};
+          extension.loseContext();
+          return before;
+        });
+        const witness={cycle,before};cycles.push(witness);
+        await page.waitForFunction(()=>{
+          const fixture=window.__spatialForcedLoss,proof=window.__spatialInitialTextureProof;
+          return fixture.gl.isContextLost()&&proof.events.at(-1)?.type==='webglcontextlost'
+            &&proof.events.at(-1).dispatchCompleted
+            &&proof.events.at(-1).defaultPrevented
+            &&/context lost/.test(document.querySelector('#preview-status').textContent);
+        });
+        await range('comfort-height',cycle===1?17:23);
+        await range('comfort-tilt',cycle===1?37:42);
+        const retained=await readState();
+        witness.lost=await page.evaluate(()=>({
+          event:window.__spatialInitialTextureProof.events.at(-1),
+          uploads:{...window.__spatialInitialTextureProof.uploads},
+          drawsWhileLost:window.__spatialInitialTextureProof.recovery.drawsWhileLost,
+          lost:window.__spatialForcedLoss.gl.isContextLost(),
+        }));
+        assert.equal(witness.lost.lost,true);assert.equal(witness.lost.event.isTrusted,true);
+        assert.equal(witness.lost.event.defaultPrevented,true);
+        assert.equal(witness.lost.drawsWhileLost,0);assert.deepEqual(witness.lost.uploads,before.uploads);
+        assert.deepEqual(retained.cubes,original.cubes);assert.deepEqual(retained.furniture,original.furniture);
+        for(const key of ['mode','windowSelection','windowStatus','inputStatus','sessionStatus'])
+          assert.deepEqual(retained[key],original[key],key+' remains owned while graphics are lost');
+        await page.evaluate(()=>{
+          const fixture=window.__spatialForcedLoss;
+          window.__spatialInitialTextureProof.recovery.capture=true;
+          fixture.restoreRequested=true;fixture.extension.restoreContext();
+        });
+        await page.waitForFunction(()=>{
+          const fixture=window.__spatialForcedLoss,proof=window.__spatialInitialTextureProof;
+          return !fixture.gl.isContextLost()&&proof.recovery.frame
+            &&proof.renderedGeneration===proof.contextGeneration
+            &&proof.recovery.frame.contextGeneration===proof.contextGeneration
+            &&!document.querySelector('#preview-status').textContent.includes('unavailable');
+        });
+        witness.restored=await page.evaluate(()=>{
+          const fixture=window.__spatialForcedLoss,proof=window.__spatialInitialTextureProof;
+          return {sameCanvas:fixture.canvas===document.querySelector('#holodeck-canvas'),
+            sameContext:fixture.gl===fixture.canvas.getContext('webgl'),lost:fixture.gl.isContextLost(),
+            glError:fixture.gl.getError(),uploads:{...proof.uploads},events:proof.events,
+            generation:proof.contextGeneration,...proof.recovery};
+        });
+        assert.equal(witness.restored.sameCanvas,true);assert.equal(witness.restored.sameContext,true);
+        assert.equal(witness.restored.lost,false);assert.equal(witness.restored.glError,0);
+        assert.equal(witness.restored.drawsWhileLost,0);assert.equal(witness.restored.readError,undefined);
+        assert.equal(witness.restored.generation,before.generation+1);
+        assert.ok(witness.restored.events.slice(before.eventCount).some(event=>event.type==='webglcontextrestored'&&event.isTrusted));
+        for(const kind of ['wall','keyboard'])assert.ok(witness.restored.uploads[kind]>before.uploads[kind],kind+' GPU texture is rebuilt');
+        assert.ok(witness.restored.frame.sampledPixels>1000);
+        assert.ok(witness.restored.frame.nontransparentPixels>witness.restored.frame.sampledPixels*.9);
+        assert.ok(witness.restored.frame.distinctColours>=8,'The restored actual preview must render varied room pixels');
+        assert.deepEqual(await readState(),retained,'Restoring graphics preserves the updated shared state and existing input ownership');
+      }
+      return {...result.contextRestoration,image:await shot('spatial-context-restored')};
+    } finally {
+      // Retain the failed generation and real GPU observations even when a
+      // wait or assertion failed; cleanup must not erase the only witness.
+      result.contextRestoration.final=await page.evaluate(()=>{
+        const canvas=document.querySelector('#holodeck-canvas'),gl=canvas?.getContext('webgl');
+        const proof=window.__spatialInitialTextureProof;
+        const debug=gl&&!gl.isContextLost()?gl.getExtension('WEBGL_debug_renderer_info'):null;
+        return {webgl:Boolean(gl),lost:gl?.isContextLost(),glError:gl?.getError(),
+          vendor:gl?.getParameter(gl.VENDOR),renderer:gl?.getParameter(gl.RENDERER),
+          unmaskedVendor:debug?gl.getParameter(debug.UNMASKED_VENDOR_WEBGL):null,
+          unmaskedRenderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):null,
+          previewStatus:document.querySelector('#preview-status')?.textContent,
+          uploads:proof?.uploads,events:proof?.events,recovery:proof?.recovery,
+          contextGeneration:proof?.contextGeneration,renderedGeneration:proof?.renderedGeneration,
+          renderedFrames:proof?.renderedFrames};
+      }).catch(error=>({readError:String(error.message||error)}));
+      await page.evaluate(()=>{
+        const fixture=window.__spatialForcedLoss,proof=window.__spatialInitialTextureProof;
+        if(fixture?.gl.isContextLost()&&!fixture.restoreRequested&&proof.events.at(-1)?.defaultPrevented)
+          fixture.extension.restoreContext();
+        delete window.__spatialForcedLoss;
+      });
+      if(original){await range('comfort-height',Number(original.height));await range('comfort-tilt',Number(original.tilt));}
+    }
   });
   await check('real furniture controls cross the old movement limits while resting cubes follow and reload with the table',async()=>{
     const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,`${a} != ${b}`);

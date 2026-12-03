@@ -28,8 +28,8 @@ import types
 SCHEMA = "stephanos.native-eye-output.splash.v1"
 CUSTODY_SCHEMA = "stephanos.native-eye-output.provider-custody.v1"
 CORE_NAME = "run_native_eye_output_monitor.py"
-CORE_SHA256 = "81a2e4ab5c97093c4f8d25d8d33ea455d06549ac249d68c2a508625c46c73dec"
-CUSTODY_SHA256 = "48e619bcf61538e8a336813d200ce46517171d16227c0c6fcb8b01946ba44836"
+CORE_SHA256 = "7e2e4aa7ddbe1ce1473fa69b8714c94d6b6e303182491fecf9d0b93c4946598b"
+CUSTODY_SHA256 = "8efb66679706d38bd995eea84d03996cdce16179062945bbfdc0b95c9767ffb0"
 MAX_COMMAND_BYTES = 8192
 MAX_EVENT_BYTES = 32768
 MODES = {"ready", "waiting", "existing", "done", "cleanup", "blocked"}
@@ -37,7 +37,7 @@ COMMANDS = {"prepare", "confirm", "finish", "cancel", "close"}
 HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 DECIMAL = re.compile(r"[1-9][0-9]{0,19}\Z")
-REVIEWED_RUNNER_HASHES = {CORE_SHA256, "26cc78b3eb8b8eac551f305a028de3ec5c6f8f80d9e9809544f742ff47ec4c2c", "f40df00ff7378b8d3c62714bfb32702226746735f73d804a2c5f3e3727f7ba6c", "6e296ff22f3de9fc1ec0ef4a6751cc7cc85b315a2641a8d20c0e1d9bb6c1d4b3"}
+REVIEWED_RUNNER_HASHES = {CORE_SHA256, "81a2e4ab5c97093c4f8d25d8d33ea455d06549ac249d68c2a508625c46c73dec", "26cc78b3eb8b8eac551f305a028de3ec5c6f8f80d9e9809544f742ff47ec4c2c", "f40df00ff7378b8d3c62714bfb32702226746735f73d804a2c5f3e3727f7ba6c", "6e296ff22f3de9fc1ec0ef4a6751cc7cc85b315a2641a8d20c0e1d9bb6c1d4b3"}
 
 
 class ProtocolError(RuntimeError):
@@ -234,7 +234,19 @@ class SplashSession:
             return None, None
         path = Path(value)
         match = re.fullmatch(r"Starfield-VR-monitor-result-([0-9a-f]{12})\.zip", path.name)
-        if not match or path.parent not in (self.result_root, self.result_root / "paired-source-v1"):
+        allowed = {self.result_root, self.result_root / "paired-source-v1"}
+        attempt = state.get("attemptId")
+        if isinstance(attempt, str):
+            model = custody_model()
+            try:
+                selected = model.repeated_attempt_paths(types.SimpleNamespace(
+                    RUN_DIRECTORY=self.result_root, plain_path=lambda value: value), attempt)
+            except model.CustodyError:
+                return None, None
+            if state.get("runId") != attempt.split("-")[1]:
+                return None, None
+            allowed = {selected["directory"]}
+        if not match or path.parent not in allowed:
             return None, None
         directory = path.parent / ("result-" + match[1])
         if len(str(directory)) > 1024:
@@ -280,7 +292,8 @@ class SplashSession:
         if not isinstance(outcome, str) or len(outcome) > 100 or self.busy:
             outcome = None
         return {"mode": self.mode, "busy": self.busy, "allowedActions": self.actions(),
-                "runId": run_id, "process": process, "confirmationToken": self.confirmation_token,
+                "runId": run_id, "attemptId": state.get("attemptId"),
+                "process": process, "confirmationToken": self.confirmation_token,
                 "outcome": outcome, "cleanupComplete": cleaned, "normalExitProven": normal,
                 "analysisAccepted": analysis_ok, "bundleEvidenceIntegrityVerified": state.get("bundleEvidenceIntegrityVerified") is True,
                 "unresolvedChild": pending, "playableVRProven": False,
