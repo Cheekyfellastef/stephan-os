@@ -235,6 +235,12 @@ const NATURAL_EXACT = new Set([
   // The fixed mailbox starts this delivery observation in a fresh Node child.
   'scripts/starfield-vr-delivery-truth-probe.mjs',
   'scripts/windows/launch-starfield-vr-with-splash.ps1',
+  // The splash and fixed mailbox invoke these exact entries in fresh children.
+  // Adoption checks source only; provider changes, updates and shortcut install
+  // remain with their existing guarded callers and are never invoked by sync.
+  'scripts/starfield-vr-provider-slot.mjs',
+  'scripts/starfield-vr-updates.mjs',
+  'scripts/windows/install-starfield-vr-desktop-shortcut.ps1',
   // The existing third splash card owns this attended monitor continuation.
   // Sync adopts source only; it never starts a monitor session or a game.
   'scripts/windows/starfield-native-monitor/splash_monitor_bridge.py',
