@@ -1,5 +1,6 @@
 """Cross-attempt exclusion, predecessor continuity and typed custody evidence."""
 import os
+import copy
 from pathlib import Path
 import tempfile
 import unittest
@@ -170,6 +171,141 @@ class SuccessorCustodyTests(unittest.TestCase):
             with self.subTest(alias=alias), self.assertRaises(self.model.CustodyError):
                 self.model.validate_released_custody(self.core, self.helper, outer, starter, restore,
                     paired=alias, runner_hashes=self.hashes)
+
+
+class RepeatedAttemptTests(unittest.TestCase):
+    setUp = SuccessorCustodyTests.setUp
+    reserve = SuccessorCustodyTests.reserve
+    admit = SuccessorCustodyTests.admit
+    host_factory = SuccessorCustodyTests.host_factory
+    paired_completed = SuccessorCustodyTests.paired_completed
+
+    def append_completed(self, sequence=1):
+        first = self.model.custody_snapshot(self.core, self.helper)
+        repeated = self.model.repeated_attempt_snapshot(self.core)
+        proof = self.model.repeated_predecessor(self.core, self.helper, first, repeated,
+                                               runner_hashes=self.hashes)
+        attempt = '%04d-%032x' % (sequence, sequence)
+        outer = copy.deepcopy(self.core.strict_json(first['pairedOuter']))
+        starter = copy.deepcopy(self.core.strict_json(first['pairedStarter']))
+        outer.update(attemptId=attempt, runId=attempt.split('-')[1], attemptPredecessor=proof)
+        starter.update(attemptId=attempt)
+        paths = self.model.repeated_attempt_paths(self.core, attempt)
+        paths['directory'].mkdir(parents=True)
+        for key, record in (('outer', outer), ('starter', starter)):
+            paths[key].write_bytes(self.core.json_bytes(record))
+        return paths, outer, starter
+
+    def observe(self, terminal=True):
+        return self.model.validate_repeated_chain(self.core, self.helper,
+            self.model.custody_snapshot(self.core, self.helper), self.model.repeated_attempt_snapshot(self.core),
+            runner_hashes=self.hashes, terminal_tail=terminal)
+
+    def test_complete_chain_is_read_only_and_releases_provider(self):
+        self.paired_completed()
+        self.append_completed()
+        paths, _, _ = self.append_completed(2)
+        before = {str(p): p.read_bytes() for p in self.core.RUN_DIRECTORY.rglob('*') if p.is_file()}
+        self.assertEqual(self.observe()[0], paths['directory'].name)
+        self.assertTrue(self.fixture.observe()['allowed'])
+        after = {str(p): p.read_bytes() for p in self.core.RUN_DIRECTORY.rglob('*') if p.is_file()}
+        self.assertEqual(before, after)
+
+    def test_admission_requires_current_exclusion_and_exact_common_lock(self):
+        self.paired_completed()
+        self.append_completed()
+        self.fixture.paths['outerLock'].write_bytes(self.owner)
+        def admission():
+            return self.model.admit_repeated(self.core, self.helper, self.owner,
+                runner_hashes=self.hashes, host_factory=self.host_factory)
+        self.assertEqual(admission()['sequence'], 2)
+        self.fixture.games = [dict(fixtures.fixtures.PROCESS)]
+        with self.assertRaisesRegex(self.model.CustodyError, 'CURRENT_EXCLUSION'):
+            admission()
+        self.fixture.games = []
+        self.fixture.paths['outerLock'].unlink()
+        with self.assertRaisesRegex(self.model.CustodyError, 'COMMON_LOCK_NOT_OWNED'):
+            admission()
+
+    def test_uncertain_tail_is_recoverable_but_never_a_predecessor(self):
+        self.paired_completed()
+        paths, outer, _ = self.append_completed()
+        outer.update(stage='CLEANUP_REQUIRED', cleanupComplete=False, activeChild={'role': 'load'})
+        paths['outer'].write_bytes(self.core.json_bytes(outer))
+        self.assertEqual(self.observe(False)[0], outer['attemptId'])
+        with self.assertRaisesRegex(self.model.CustodyError, 'CLEANUP_UNPROVEN'):
+            self.observe()
+        with self.assertRaises(fixtures.b.ProtocolError):
+            self.fixture.observe()
+
+    def test_changed_predecessor_bytes_or_frozen_receipt_hold_chain(self):
+        self.paired_completed()
+        paths, outer, _ = self.append_completed()
+        original = self.fixture.paths['pairedOuter'].read_bytes()
+        record = self.core.strict_json(original)
+        record['advisoryNote'] = 'changed after successor reservation'
+        self.fixture.paths['pairedOuter'].write_bytes(self.core.json_bytes(record))
+        with self.assertRaisesRegex(self.model.CustodyError, 'PREDECESSOR_CHANGED'):
+            self.observe()
+        self.fixture.paths['pairedOuter'].write_bytes(original)
+        outer['attemptPredecessor']['restoreReceipt']['sourceSha256'] = '0' * 64
+        paths['outer'].write_bytes(self.core.json_bytes(outer))
+        with self.assertRaisesRegex(self.model.CustodyError, 'RESTORE_RECEIPT_UNPROVEN'):
+            self.observe()
+
+    def test_orphan_gap_duplicate_ordinal_and_excess_history_fail_closed(self):
+        for names in (['0001-' + '1' * 32], ['0002-' + '1' * 32],
+                      ['0001-' + '1' * 32, '0001-' + '2' * 32],
+                      ['%04d-%032x' % (i, i) for i in range(1, 34)]):
+            with self.subTest(names=len(names)), tempfile.TemporaryDirectory() as temporary:
+                original = self.core.RUN_DIRECTORY
+                self.core.RUN_DIRECTORY = Path(temporary)
+                try:
+                    for name in names:
+                        folder = Path(temporary) / self.model.PAIRED_PROFILE / 'attempts' / name
+                        folder.mkdir(parents=True)
+                        if len(names) != 1 or names[0].startswith('0002'):
+                            (folder / 'session.json').write_bytes(b'{}')
+                    with self.assertRaises(self.model.CustodyError):
+                        self.model.repeated_attempt_snapshot(self.core)
+                finally:
+                    self.core.RUN_DIRECTORY = original
+
+    def test_path_selector_is_closed_and_not_launch_authority(self):
+        for value in (None, True, '../other', '0000-' + 'a' * 32, '0033-' + 'a' * 32,
+                      '0001-' + 'A' * 32, '0001-' + 'a' * 32 + '/..'):
+            with self.subTest(value=value), self.assertRaises(self.model.CustodyError):
+                self.model.repeated_attempt_paths(self.core, value)
+        self.assertFalse(self.core.RUN_DIRECTORY.exists())
+
+    def test_attempt_and_starter_identity_cannot_be_substituted(self):
+        self.paired_completed()
+        paths, outer, starter = self.append_completed()
+        for key, value in (('attemptId', '0002-' + 'f' * 32), ('runId', 'f' * 32),
+                           ('sessionProfile', 'other')):
+            with self.subTest(key=key):
+                paths['outer'].write_bytes(self.core.json_bytes({**outer, key: value}))
+                with self.assertRaisesRegex(self.model.CustodyError, 'IDENTITY_MISMATCH'):
+                    self.observe(False)
+        paths['outer'].write_bytes(self.core.json_bytes(outer))
+        starter['attemptId'] = '0002-' + 'f' * 32
+        paths['starter'].write_bytes(self.core.json_bytes(starter))
+        with self.assertRaisesRegex(self.model.CustodyError, 'STARTER_IDENTITY_MISMATCH'):
+            self.observe(False)
+
+    def test_never_started_tail_does_not_invent_a_restoration_or_game_exit(self):
+        self.paired_completed()
+        paths, outer, _ = self.append_completed()
+        outer.update(starterSessionId=None, process=None, captureAttempted=False,
+            saveLoadedConfirmed=False, childCalls=[], cleanupReceipt={
+                'stage': 'NO_STARTER_SESSION_NO_GAME_PROXY_RESTORED', 'proxyRestored': True,
+                'normalExitProven': False, 'gameExitObserved': False})
+        paths['starter'].unlink()
+        paths['outer'].write_bytes(self.core.json_bytes(outer))
+        self.observe()
+        second, _, _ = self.append_completed(2)
+        self.assertEqual(self.observe()[0], second['directory'].name)
+        self.assertFalse(self.core.strict_json(paths['outer'].read_bytes())['cleanupReceipt']['normalExitProven'])
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows namespace retention fixture')
