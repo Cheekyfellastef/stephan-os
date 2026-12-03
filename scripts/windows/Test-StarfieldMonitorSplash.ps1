@@ -73,8 +73,14 @@ function Invoke-ActualSplashUiSmoke {
     $isolatedRoot = Join-Path $fixtureRoot 'actual-ui'
     $profileRoot = Join-Path $isolatedRoot 'profile'
     $tempRoot = Join-Path $isolatedRoot 'temp'
+    $runtimeLocalAppData = Join-Path $tempRoot 'runtime-appdata\Local'
+    $runtimeRoamingAppData = Join-Path $tempRoot 'runtime-appdata\Roaming'
     $vrRoot = Join-Path $profileRoot 'Documents\Stephanos-openclaw-workspace\vr'
-    foreach ($directory in @($vrRoot, $tempRoot, (Join-Path $profileRoot 'AppData\Local'), (Join-Path $profileRoot 'AppData\Roaming'))) {
+    # Windows PowerShell writes StartupProfileData-NonInteractive to LOCALAPPDATA.
+    # Keep that ordinary host cache in the owned temporary area, while the entire
+    # disposable USERPROFILE (including every provider/profile/save path) remains
+    # under the unchanged-state assertion. No snapshot entries are excluded.
+    foreach ($directory in @($vrRoot, $tempRoot, $runtimeLocalAppData, $runtimeRoamingAppData)) {
         [void][IO.Directory]::CreateDirectory($directory)
     }
     $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -116,8 +122,12 @@ function Invoke-ActualSplashUiSmoke {
         # The cache is test-authored data; no real profile or save is exported.
         $profileAfter = Get-UiProfileSnapshot
         [IO.File]::WriteAllText((Join-Path $artifactRoot 'profile-after.json'), $profileAfter, $utf8)
-        $comparisonArguments = @{ ReferenceObject = @($profileBefore | ConvertFrom-Json)
-            DifferenceObject = @($profileAfter | ConvertFrom-Json); Property = @('path', 'directory', 'sha256') }
+        # PS5 ConvertFrom-Json emits a JSON array as one pipeline object. Assign
+        # it directly so Compare-Object receives rows instead of nested arrays.
+        $beforeRows = $profileBefore | ConvertFrom-Json
+        $afterRows = $profileAfter | ConvertFrom-Json
+        $comparisonArguments = @{ ReferenceObject = $beforeRows
+            DifferenceObject = $afterRows; Property = @('path', 'directory', 'sha256') }
         $changes = @(Compare-Object @comparisonArguments)
         $comparison = [ordered]@{
             schemaVersion = 'stephanos.starfield-vr-hosted-ui-profile-diff.v1'
@@ -325,7 +335,7 @@ if (-not $uiSmokePassed) { exit 1 }
     foreach ($entry in @{
         USERPROFILE = $profileRoot; HOMEDRIVE = [IO.Path]::GetPathRoot($profileRoot).TrimEnd('\')
         HOMEPATH = $profileRoot.Substring([IO.Path]::GetPathRoot($profileRoot).Length - 1)
-        LOCALAPPDATA = (Join-Path $profileRoot 'AppData\Local'); APPDATA = (Join-Path $profileRoot 'AppData\Roaming')
+        LOCALAPPDATA = $runtimeLocalAppData; APPDATA = $runtimeRoamingAppData
         TEMP = $tempRoot; TMP = $tempRoot
         PSModuleAnalysisCachePath = (Join-Path $tempRoot 'PowerShellCommandAnalysisCache')
         STEPHANOS_UI_SMOKE_ADMISSION = $admission; STEPHANOS_UI_SMOKE_SPLASH = $sourcePath; STEPHANOS_UI_SMOKE_ARTIFACTS = $artifactRoot
