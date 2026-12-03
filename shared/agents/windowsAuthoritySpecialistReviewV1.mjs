@@ -25,7 +25,7 @@ const WSL2_BLOB_SHA = '492fb7cd3fa8d33cded13c97bba2a1041b029d30';
 const LIFEBOAT_PRINCIPAL_SID_BLOB_SHA = '4aa91a912958f1baf637584a391bfd7f925797e8';
 const NATIVE_CAPACITY_PUBLISHER_BLOB_SHA = '0b608e1f88d9a04e947f629a46f0cd2f6c2c331a';
 const STARFIELD_VR_SPLASH_BLOB_SHA = '4f6ff4fc53748cbe2dc52b11885e6051b72fa48d';
-const STARFIELD_VR_LAUNCHER_BLOB_SHA = 'ac71f26c4ec25d8407a8c23710235d971d092869';
+const STARFIELD_VR_LAUNCHER_BLOB_SHA = 'fa20c41943ffe32fae52c6726a31ee6d7cb37dac';
 const STARFIELD_VR_AER_OBSERVE_BLOB_SHA = 'f66cc26ef865bb840522b16cbb53f830f9499838';
 const MAILBOX_CADENCE_BLOB_SHA = 'd1319d542b219c786a36e8063f4080369f1f9a51';
 const IGNITION_CONVERGENCE_BLOB_SHA = '8115a382c5c7b9a0bfe5611d4931fcbd969d1162';
@@ -538,6 +538,9 @@ export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
 
   // PR3550's full consumer estate is reviewed only after independent source
   // qualification of this existing specialist has landed on trusted main.
+  const starfieldPairedResult = starfieldVrLauncher.analyzeWindowsAuthorityStarfieldPairedReviewV1(input);
+  if (starfieldPairedResult.eligible) return starfieldPairedResult;
+
   const starfieldVrFourCardResult = starfieldVrLauncher.analyzeWindowsAuthorityStarfieldVrFourCardReviewV1(input);
   if (starfieldVrFourCardResult.eligible) return starfieldVrFourCardResult;
 

@@ -10,6 +10,10 @@ import {
   WINDOWS_AUTHORITY_STARFIELD_VR_FOUR_CARD_SOURCE_PATHS_V1,
   WINDOWS_AUTHORITY_STARFIELD_VR_FOUR_CARD_BLOBS_V1,
   analyzeWindowsAuthorityStarfieldVrFourCardReviewV1,
+  WINDOWS_AUTHORITY_STARFIELD_PAIRED_PATHS_V1,
+  WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1,
+  WINDOWS_AUTHORITY_STARFIELD_PAIRED_BLOBS_V1,
+  analyzeWindowsAuthorityStarfieldPairedReviewV1,
 } from './windowsAuthorityStarfieldVrLauncherReviewV1.mjs';
 import { analyzeWindowsAuthoritySpecialistReview } from './windowsAuthoritySpecialistReviewV1.mjs';
 
@@ -727,4 +731,110 @@ test('new full-source profile cannot broaden historical one-file launcher eligib
   const result = analyzeWindowsAuthorityStarfieldVrLauncherReviewV1(input(fourCardFixtures.get(launcherPath)));
   assert.equal(result.clean, false);
   assert.equal(analyzeWindowsAuthorityStarfieldVrLauncherReviewV1(input()).clean, true);
+});
+
+const pairedFixture = JSON.parse(await readFile(new URL('./fixtures/starfield-paired-monitor-3607.json', import.meta.url), 'utf8'));
+function pairedInput() {
+  const candidate = fourCardInput();
+  candidate.prNumber = 3607;
+  candidate.branch = 'codex/starfield-virtual-game-test';
+  candidate.analysis.findings = WINDOWS_AUTHORITY_STARFIELD_PAIRED_PATHS_V1.map(path => ({severity: 'P0', code: 'unsupported-high-risk-surface', path}));
+  candidate.analysis.counts = {P0: 9, P1: 0, P2: 0};
+  candidate.analysis.finalVerdict = 'INDEPENDENT_SECURITY_REVIEW_FINDINGS';
+  candidate.sources = WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1.map(path => fourCardSource(path, pairedFixture[path]));
+  return candidate;
+}
+function pairedRefused(candidate, code) {
+  for (const analyze of [analyzeWindowsAuthorityStarfieldPairedReviewV1, analyzeWindowsAuthoritySpecialistReview]) {
+    const result = analyze(candidate);
+    assert.equal(result.clean, false);
+    assert.deepEqual(result.proofRefs, []);
+    if (code && analyze === analyzeWindowsAuthorityStarfieldPairedReviewV1)
+      assert.ok(result.findings.some(row => row.code === 'starfield-paired-' + code), JSON.stringify(result.findings));
+  }
+}
+test('paired monitor profile authenticates thirteen sources without granting game or merge authority', () => {
+  for (const analyze of [analyzeWindowsAuthorityStarfieldPairedReviewV1, analyzeWindowsAuthoritySpecialistReview]) {
+    const candidate = pairedInput(), result = analyze(candidate);
+    assert.equal(result.eligible, true);
+    assert.equal(result.clean, true, JSON.stringify(result.findings));
+    assert.equal(result.proofRefs.length, 13);
+    assert.deepEqual(result.reviewedPaths, WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1);
+    for (const field of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed',
+      'providerQualificationAuthority', 'qualifiedReviewerEnrollmentAuthority', 'nativeDeviceCommissioned',
+      'playableVRProven', 'gameImageTransferProven', 'performanceMeasurementProven']) assert.equal(result[field], false, field);
+    for (const row of candidate.sources) assert.equal(row.blobSha, WINDOWS_AUTHORITY_STARFIELD_PAIRED_BLOBS_V1[row.path]);
+  }
+});
+test('paired monitor planning asks for all helpers but produces no positive proof', () => {
+  const candidate = pairedInput(); candidate.sources = [];
+  const result = analyzeWindowsAuthoritySpecialistReview(candidate);
+  assert.equal(result.eligible, true); assert.equal(result.clean, false);
+  assert.deepEqual(result.reviewedPaths, WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1);
+  assert.deepEqual(result.proofRefs, []);
+});
+const pairedIdentityMutations = {
+  repository: x => { x.repository = 'other/stephan-os'; },
+  pr: x => { x.prNumber = 3550; },
+  branch: x => { x.branch = 'codex/other'; },
+  head: x => { x.sourceHead = 'A'.repeat(40); },
+  sameBase: x => { x.baseSha = x.sourceHead; },
+  baseMovedBefore: x => { x.lineageEvidence.liveMainBeforeSha = 'c'.repeat(40); },
+  baseMovedAfter: x => { x.lineageEvidence.liveMainAfterSha = 'c'.repeat(40); },
+  staleComparison: x => { x.lineageEvidence.comparison.behindBy = 1; },
+  wrongMergeBase: x => { x.lineageEvidence.comparison.mergeBaseCommitSha = 'c'.repeat(40); },
+  sourceCommitDrift: x => { x.lineageEvidence.sourceCommitSha = 'c'.repeat(40); },
+  absentLineage: x => { delete x.lineageEvidence; },
+  duplicateParent: x => { x.lineageEvidence.parents.push(x.lineageEvidence.parents[0]); },
+  seriousFinding: x => { x.analysis.findings[0].code = 'arbitrary-command-execution'; },
+  lowerSeverity: x => { x.analysis.findings[0].severity = 'P2'; },
+  duplicateFinding: x => { x.analysis.findings[1] = {...x.analysis.findings[0]}; },
+  missingFinding: x => { x.analysis.findings.pop(); },
+  extraFinding: x => { x.analysis.findings.push({severity: 'P0', code: 'unsupported-high-risk-surface', path: 'other.py'}); },
+  contradictoryCounts: x => { x.analysis.counts.P1 = 1; },
+  stringCount: x => { x.analysis.counts.P0 = '9'; },
+  falseClean: x => { x.analysis.clean = true; },
+  falseVerdict: x => { x.analysis.finalVerdict = 'INDEPENDENT_SECURITY_REVIEW_CLEAN'; },
+};
+for (const [name, mutate] of Object.entries(pairedIdentityMutations)) test('paired monitor refuses ' + name, () => {
+  const candidate = pairedInput(); mutate(candidate); pairedRefused(candidate);
+});
+for (const path of WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1) {
+  test('paired monitor refuses changed or missing complete source: ' + path, () => {
+    const changed = pairedInput();
+    changed.sources = changed.sources.map(row => row.path === path ? fourCardSource(path, row.content + '\n# altered source\n') : row);
+    pairedRefused(changed, 'source-not-independently-reviewed');
+    const missing = pairedInput(); missing.sources = missing.sources.filter(row => row.path !== path);
+    pairedRefused(missing, 'source-estate-invalid');
+  });
+}
+for (const [name, mutate] of Object.entries({
+  duplicate: x => x.sources.push({...x.sources[0]}),
+  foreign: x => { x.sources[0].path = 'scripts/windows/other.py'; },
+  ref: x => { x.sources[0].ref = 'c'.repeat(40); },
+  hash: x => { x.sources[0].blobSha = 'c'.repeat(40); },
+  length: x => { x.sources[0].size++; },
+  schema: x => { x.sources[0].schemaVersion = 'caller-claims'; },
+  content: x => { x.sources.at(-1).content = {}; },
+})) test('paired monitor refuses malformed source ' + name, () => { const x = pairedInput(); mutate(x); pairedRefused(x); });
+test('paired monitor refuses executable evidence without invoking any accessor or Proxy trap', () => {
+  let hits = 0;
+  const getter = pairedInput(); Object.defineProperty(getter.sources[0], 'content', {get() { hits++; throw Error('must not execute'); }});
+  pairedRefused(getter);
+  const proxy = pairedInput(); proxy.sources[0] = new Proxy({}, {ownKeys() {hits++; throw Error('must not execute'); }});
+  pairedRefused(proxy);
+  const cyclic = pairedInput(); cyclic.sources[0].cycle = cyclic; pairedRefused(cyclic);
+  assert.equal(hits, 0);
+});
+for (const [suffix, before, after, code] of [
+  ['monitor_session_custody.py', 'MAX_REPEAT_ATTEMPTS = 32', 'MAX_REPEAT_ATTEMPTS = 32000', 'attempt-bound'],
+  ['paired_session_adapter.py', 'self.lock = core.RUN_DIRECTORY / "operator.lock"', 'self.lock = self.directory / "operator.lock"', 'common-lock'],
+  ['paired_session_adapter.py', 'raise core.Blocked("Completed attempt records are immutable.")', 'pass', 'immutable-terminal'],
+  ['paired_session_adapter.py', 'record.get("runtimeAdmissionGranted") is not False', 'record.get("runtimeAdmissionGranted") is not True', 'runtime-admission-separate'],
+  ['splash_monitor_bridge.py', 'raise ProtocolError("The save confirmation is stale or belongs to another game.")', 'pass', 'fresh-save-confirmation'],
+]) test('paired source pin and concrete invariant reject ' + code, () => {
+  const candidate = pairedInput(); const row = candidate.sources.find(row => row.path.endsWith('/' + suffix));
+  assert.ok(row.content.includes(before));
+  Object.assign(row, fourCardSource(row.path, row.content.replace(before, after)));
+  pairedRefused(candidate, code);
 });

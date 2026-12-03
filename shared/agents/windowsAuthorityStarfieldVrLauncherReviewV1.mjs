@@ -1037,3 +1037,251 @@ export function analyzeWindowsAuthorityStarfieldVrFourCardReviewV1(input = {}) {
   }
   return fourCardResult(true, findings, proofRefs);
 }
+
+
+// Exact source-review coverage for the original paired monitor owner. This is
+// an extension of the existing Starfield specialist, not reviewer enrollment,
+// game admission, an OpenXR image-transfer proof or a performance result.
+export const WINDOWS_AUTHORITY_STARFIELD_PAIRED_PATHS_V1 = Object.freeze([
+  "scripts/windows/launch-starfield-vr-with-splash.ps1",
+  "scripts/windows/starfield-native-monitor/README.md",
+  "scripts/windows/starfield-native-monitor/monitor_session_custody.py",
+  "scripts/windows/starfield-native-monitor/paired_session_adapter.py",
+  "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py",
+  "scripts/windows/starfield-native-monitor/splash_monitor_bridge.py",
+  "scripts/windows/starfield-native-monitor/test_monitor_session_custody.py",
+  "scripts/windows/starfield-native-monitor/test_paired_session_adapter.py",
+  "scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py"
+]);
+export const WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1 = Object.freeze([
+  "scripts/windows/launch-starfield-vr-with-splash.ps1",
+  "scripts/windows/starfield-native-monitor/README.md",
+  "scripts/windows/starfield-native-monitor/monitor_session_custody.py",
+  "scripts/windows/starfield-native-monitor/paired_session_adapter.py",
+  "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py",
+  "scripts/windows/starfield-native-monitor/splash_monitor_bridge.py",
+  "scripts/windows/starfield-native-monitor/test_monitor_session_custody.py",
+  "scripts/windows/starfield-native-monitor/test_paired_session_adapter.py",
+  "scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py",
+  "scripts/windows/starfield-native-monitor/start_native_eye_output_session.py",
+  "scripts/windows/starfield-native-monitor/analyze_native_eye_output_session.py",
+  "VR-Research-Lab/native/starfield-paired-observer-v1/reconstruct_paired_loader.py",
+  "scripts/windows/starfield-native-monitor/analyze_paired_source_session.py"
+]);
+export const WINDOWS_AUTHORITY_STARFIELD_PAIRED_BLOBS_V1 = Object.freeze({
+  "scripts/windows/launch-starfield-vr-with-splash.ps1": "e0b371bb9c7a2546171836be24752060fdecf8ad",
+  "scripts/windows/starfield-native-monitor/README.md": "5f76e629f3d7fa24770d5b379059d877ac603776",
+  "scripts/windows/starfield-native-monitor/monitor_session_custody.py": "0b2b6674eca9590dd0d33a73b67c6f6fdfc8ae8e",
+  "scripts/windows/starfield-native-monitor/paired_session_adapter.py": "41b74b64c3b749e04c703c990d25110dcc5d929a",
+  "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py": "0632f60f563624f1ba79b69b37f9d88d85f08576",
+  "scripts/windows/starfield-native-monitor/splash_monitor_bridge.py": "d4e3ef99c8bceac2c920ac348995d49a39d5f857",
+  "scripts/windows/starfield-native-monitor/test_monitor_session_custody.py": "2e718883e07dd237503236089eb8aea521836473",
+  "scripts/windows/starfield-native-monitor/test_paired_session_adapter.py": "2bfe5055d50a40d15dd780d150e6632b840c36d9",
+  "scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py": "8a196edd9669dc2d85cb216fb1198456d7d8b372",
+  "scripts/windows/starfield-native-monitor/start_native_eye_output_session.py": "12b2ed9066ad555f0e64b42d570bd40c7ceb57c2",
+  "scripts/windows/starfield-native-monitor/analyze_native_eye_output_session.py": "7ee0c52dea2c660a758620f56fee6a4966792f50",
+  "VR-Research-Lab/native/starfield-paired-observer-v1/reconstruct_paired_loader.py": "b3a7d4c2bd7bb18a379ae2746a4c129f1d6a60a4",
+  "scripts/windows/starfield-native-monitor/analyze_paired_source_session.py": "dc7619d5091e032335750b60eb8be96a73b77c58"
+});
+
+function pairedReviewResult(eligible, findings = [], proofs = []) {
+  const clean = eligible && findings.length === 0;
+  return Object.freeze({schemaVersion: 'stephanos.windows-authority-specialist-review.v1', eligible, clean,
+    findings: Object.freeze(findings),
+    reviewedPaths: eligible ? WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1 : Object.freeze([]),
+    proofRefs: Object.freeze(clean ? proofs : []), ...FOUR_CARD_AUTHORITY_BOUNDARY,
+    playableVRProven: false, gameImageTransferProven: false, performanceMeasurementProven: false,
+    finalVerdict: !eligible ? 'WINDOWS_AUTHORITY_STARFIELD_PAIRED_NOT_ELIGIBLE'
+      : clean ? 'WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_CLEAN' : 'WINDOWS_AUTHORITY_STARFIELD_PAIRED_FINDINGS'});
+}
+
+function pairedExactEscalation(analysis) {
+  const paths = WINDOWS_AUTHORITY_STARFIELD_PAIRED_PATHS_V1;
+  return fourCardRecord(analysis, ['schemaVersion', 'findings', 'counts', 'verdict', 'finalVerdict'])
+    && analysis.schemaVersion === 'stephanos.independent-security-analysis.v1'
+    && analysis.verdict === 'findings' && analysis.finalVerdict === 'INDEPENDENT_SECURITY_REVIEW_FINDINGS'
+    && (!Object.hasOwn(analysis, 'clean') || analysis.clean === false)
+    && fourCardRecord(analysis.counts, ['P0', 'P1', 'P2']) && Object.keys(analysis.counts).length === 3
+    && analysis.counts.P0 === paths.length && analysis.counts.P1 === 0 && analysis.counts.P2 === 0
+    && Array.isArray(analysis.findings) && analysis.findings.length === paths.length
+    && analysis.findings.every(row => fourCardRecord(row, ['severity', 'code', 'path'])
+      && row.severity === 'P0' && row.code === 'unsupported-high-risk-surface' && paths.includes(row.path))
+    && new Set(analysis.findings.map(row => row.path)).size === paths.length;
+}
+
+// These invariants explain the pinned profile. Complete independently reviewed
+// byte identities remain mandatory: finding these strings in altered or dead
+// code cannot grant eligibility to another implementation.
+const PAIRED_REVIEW_INVARIANTS = Object.freeze({
+  "scripts/windows/starfield-native-monitor/monitor_session_custody.py": [
+    [
+      "attempt-bound",
+      "MAX_REPEAT_ATTEMPTS = 32\n"
+    ],
+    [
+      "orphan-hold",
+      "MONITOR_ATTEMPT_SEQUENCE_AMBIGUOUS"
+    ],
+    [
+      "history-hold",
+      "MONITOR_ATTEMPT_HISTORY_LIMIT"
+    ],
+    [
+      "closed-attempt-id",
+      "ATTEMPT_NAME.fullmatch(attempt)"
+    ]
+  ],
+  "scripts/windows/starfield-native-monitor/paired_session_adapter.py": [
+    [
+      "common-lock",
+      "self.lock = core.RUN_DIRECTORY / \"operator.lock\""
+    ],
+    [
+      "runtime-admission-separate",
+      "record.get(\"runtimeAdmissionGranted\") is not False"
+    ],
+    [
+      "create-only-reservation",
+      "self.write_uncertain = True\n                core.plain_path(self.directory.parent).mkdir(exist_ok=True)\n                core.plain_path(self.directory).mkdir()"
+    ],
+    [
+      "immutable-terminal",
+      "raise core.Blocked(\"Completed attempt records are immutable.\")"
+    ],
+    [
+      "predecessor-recheck",
+      "raise core.Blocked(\"The terminal predecessor changed before attempt reservation.\")"
+    ],
+    [
+      "no-recovery-replay",
+      "raise core.Blocked(\"A recovery owner cannot launch, confirm, capture or select another profile.\")"
+    ],
+    [
+      "new-package-only",
+      "core.plain_path(directory).mkdir()  # create-only; no repair or replacement"
+    ]
+  ],
+  "scripts/windows/starfield-native-monitor/splash_monitor_bridge.py": [
+    [
+      "closed-ui-commands",
+      "COMMANDS = {\"prepare\", \"confirm\", \"finish\", \"cancel\", \"close\"}"
+    ],
+    [
+      "fresh-save-confirmation",
+      "raise ProtocolError(\"The save confirmation is stale or belongs to another game.\")"
+    ]
+  ],
+  "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py": [
+    [
+      "closed-internal-actions",
+      "INTERNAL_ACTIONS = {\"modules\", \"stock\", \"scene\", \"load\"}"
+    ],
+    [
+      "historical-hash-not-authority",
+      "# Historical validation only; these hashes do not authorize a current child."
+    ]
+  ],
+  "scripts/windows/launch-starfield-vr-with-splash.ps1": [
+    [
+      "real-save-action",
+      "$hybridButton.Text = 'My save is loaded'"
+    ],
+    [
+      "headset-truth",
+      "$hybridHeadsetLabel.Text = 'HEADSET PLAYTEST NOT READY'"
+    ]
+  ]
+});
+
+export function analyzeWindowsAuthorityStarfieldPairedReviewV1(input = {}) {
+  if (!fourCardInertData(input) || !fourCardRecord(input,
+    ['repository', 'prNumber', 'branch', 'sourceHead', 'baseSha', 'analysis', 'sources', 'lineageEvidence'])
+    || input.repository !== FOUR_CARD_REPOSITORY || input.prNumber !== 3607
+    || input.branch !== 'codex/starfield-virtual-game-test'
+    || typeof input.sourceHead !== 'string' || !EXACT_HEAD.test(input.sourceHead)
+    || typeof input.baseSha !== 'string' || !EXACT_HEAD.test(input.baseSha) || input.sourceHead === input.baseSha
+    || !pairedExactEscalation(input.analysis)
+    || !fourCardExactLineage(input.lineageEvidence, input.sourceHead, input.baseSha)) return pairedReviewResult(false);
+  const paths = WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1;
+  const findings = [], proofs = [], byPath = new Map();
+  const reject = (code, summary, path = paths[0]) => findings.push(finding('starfield-paired-' + code, summary, path));
+  if (!Array.isArray(input.sources) || input.sources.length !== paths.length)
+    reject('source-estate-invalid', 'The complete thirteen-file monitor and fixed helper estate is required.');
+  for (const row of Array.isArray(input.sources) ? input.sources : []) {
+    if (!fourCardRecord(row, ['path']) || !paths.includes(row.path) || byPath.has(row.path)) {
+      reject('source-estate-invalid', 'Missing, duplicate and unrelated source records are not admitted.'); continue;
+    }
+    byPath.set(row.path, row);
+  }
+  for (const path of paths) {
+    const row = byPath.get(path);
+    if (!exactSource(row, FOUR_CARD_REPOSITORY, input.sourceHead, path)) {
+      reject('source-evidence-invalid', 'One exact-head, bounded, content-authenticated source record is required.', path); continue;
+    }
+    if (row.blobSha !== WINDOWS_AUTHORITY_STARFIELD_PAIRED_BLOBS_V1[path])
+      reject('source-not-independently-reviewed', 'The complete source differs from the independently reviewed paired-monitor profile.', path);
+    for (const [code, snippet] of PAIRED_REVIEW_INVARIANTS[path] || []) {
+      if (!row.content.includes(snippet)) reject(code, 'The reviewed paired-monitor invariant is absent: ' + code, path);
+    }
+    proofs.push('proofs/windows-authority-starfield-paired/' + path + '@' + input.sourceHead + '#' + row.blobSha + ':' + row.size);
+  }
+  // Bind the actual Python import chain and splash loader to the same complete
+  // source records; a historical validation hash cannot authorize current code.
+  for (const [owner, dependency, prefix, suffix] of [
+  [
+    "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py",
+    "scripts/windows/starfield-native-monitor/monitor_session_custody.py",
+    "CUSTODY_SHA256 = \"",
+    "\""
+  ],
+  [
+    "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py",
+    "scripts/windows/starfield-native-monitor/paired_session_adapter.py",
+    "PAIRED_ADAPTER_SHA256 = \"",
+    "\""
+  ],
+  [
+    "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py",
+    "scripts/windows/starfield-native-monitor/start_native_eye_output_session.py",
+    "HELPER_SHA256 = \"",
+    "\""
+  ],
+  [
+    "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py",
+    "scripts/windows/starfield-native-monitor/analyze_native_eye_output_session.py",
+    "ANALYZER_SHA256 = \"",
+    "\""
+  ],
+  [
+    "scripts/windows/starfield-native-monitor/splash_monitor_bridge.py",
+    "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py",
+    "CORE_SHA256 = \"",
+    "\""
+  ],
+  [
+    "scripts/windows/starfield-native-monitor/splash_monitor_bridge.py",
+    "scripts/windows/starfield-native-monitor/monitor_session_custody.py",
+    "CUSTODY_SHA256 = \"",
+    "\""
+  ],
+  [
+    "scripts/windows/starfield-native-monitor/paired_session_adapter.py",
+    "VR-Research-Lab/native/starfield-paired-observer-v1/reconstruct_paired_loader.py",
+    "RECONSTRUCTOR_SHA256 = \"",
+    "\""
+  ],
+  [
+    "scripts/windows/starfield-native-monitor/paired_session_adapter.py",
+    "scripts/windows/starfield-native-monitor/analyze_paired_source_session.py",
+    "ANALYZER_SHA256 = \"",
+    "\""
+  ]
+]) {
+    const consumer = byPath.get(owner), dependencyRow = byPath.get(dependency);
+    if (typeof consumer?.content === 'string' && typeof dependencyRow?.content === 'string') {
+      const expected = prefix + createHash('sha256').update(dependencyRow.content).digest('hex') + suffix;
+      if (!consumer.content.includes(expected)) reject('source-pin-chain-invalid', 'The current consumer must authenticate this exact helper.', owner);
+    }
+  }
+  return pairedReviewResult(true, findings, proofs);
+}

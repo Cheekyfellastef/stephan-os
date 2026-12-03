@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHolodeckFurniture, FURNITURE_MOVEMENT_BOUNDS,
+import { createHolodeckFurniture, createHolodeckFurnitureInteraction, FURNITURE_MOVEMENT_BOUNDS,
   SPATIAL_FURNITURE_STORAGE_KEY } from '../apps/spatial-bridge/holodeck-furniture-v1.mjs';
 import { createHolodeckCubeScene } from '../apps/spatial-bridge/holodeck-cube-scene-v1.mjs';
 import { createHolodeckCubeStore, CUBE_STORAGE_KEY } from '../apps/spatial-bridge/holodeck-cube-store-v1.mjs';
@@ -11,7 +11,7 @@ import { resolveHolodeckMovement } from '../apps/spatial-bridge/holodeck-collisi
 import { createHolodeckComfort } from '../apps/spatial-bridge/holodeck-comfort-v1.mjs';
 import { createHolodeckRoomGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
 import { buildHolodeckKeycaps, KEYCAP_VERTEX_STRIDE } from '../apps/spatial-bridge/holodeck-keycaps-v1.mjs';
-import { HOLODECK_ROOM, HOLODECK_CONSOLE, HOLODECK_TABLE } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
+import { HOLODECK_ROOM, HOLODECK_CONSOLE, HOLODECK_TABLE, HOLODECK_TABLE_BASE } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 
 const close=(actual,expected,tolerance=1e-6)=>
   assert.ok(Math.abs(actual-expected)<=tolerance,`${actual} != ${expected}`);
@@ -29,8 +29,9 @@ const setup=()=>{
 
 test('furniture moves well beyond the former small offset boxes and preserves exact room poses',()=>{
   const storage=memory(),furniture=createHolodeckFurniture({storage});
-  const placements={table:[2.5,.7,2.4],keyboard:[-2.3,.8,5.2]};
-  for(const [id,offset] of Object.entries(placements))furniture.setOffset(id,offset,{save:true});
+  const requested={table:[2.5,.7,2.4],keyboard:[-2.3,.8,5.2]};
+  for(const [id,offset] of Object.entries(requested))furniture.setOffset(id,offset,{save:true});
+  const placements={...requested,table:[2.5,0,2.4]};
   assert.deepEqual(furniture.getState(),placements);
   assert.deepEqual(createHolodeckFurniture({storage}).getState(),placements);
 });
@@ -40,7 +41,7 @@ test('clear paths still reach the real far walls, ceiling and floor after assemb
   for(const offset of [[0,0,4.48],[3.75,0,4.48],[3.75,2.312,4.48]])furniture.setOffset('table',offset);
   vec(furniture.getOffset('table'),[3.75,2.312,4.48]);
   furniture.setOffset('table',[3.75,-.035,4.48]);
-  vec(furniture.getOffset('table'),[3.75,-.035,4.48]);
+  vec(furniture.getOffset('table'),[3.75,0,4.48]);
   const ceiling=FURNITURE_MOVEMENT_BOUNDS.keyboard[1][1];
   for(const offset of [[-3.11,0,0],[-3.11,ceiling,0],[-3.11,ceiling,7.54]])furniture.setOffset('keyboard',offset);
   vec(furniture.getOffset('keyboard'),[-3.11,ceiling,7.54]);
@@ -69,7 +70,7 @@ test('every extreme translation keeps real table and 0–90 degree keyboard soli
     }
   }
   // Boundaries come from the physical table rim and foot, not its spawn point.
-  vec(FURNITURE_MOVEMENT_BOUNDS.table.flat(),[-3.75,3.75,-.035,2.312,-3.08,4.48]);
+  vec(FURNITURE_MOVEMENT_BOUNDS.table.flat(),[-3.75,3.75,0,2.312,-3.08,4.48]);
 });
 
 test('legacy below-floor poses clamp independently without erasing the other saved furniture',()=>{
@@ -78,7 +79,7 @@ test('legacy below-floor poses clamp independently without erasing the other sav
     table:[-.46,-.14,.23],keyboard:[.34,.18,.86],
   }}));
   const migrated=createHolodeckFurniture({storage});
-  vec(migrated.getOffset('table'),[-.46,-.035,.23]);
+  vec(migrated.getOffset('table'),[-.46,0,.23]);
   vec(migrated.getOffset('keyboard'),[.34,.18,.86]);
   migrated.flush();
   assert.deepEqual(createHolodeckFurniture({storage}).getState(),migrated.getState());
@@ -113,7 +114,7 @@ test('boundary notices describe explicit blocked nudges without announcing every
   const scene=createHolodeckCubeScene({furniture});
   furniture.setOffset('table',[0,100,0]);messages.length=0;
   furniture.nudge('table',1,.1);
-  assert.match(messages.at(-1),/supported cube reached a solid surface/);
+  assert.match(messages.at(-1),/grip lifting and floor-resting release/);
   assert.equal(scene.getStates().every(state=>state.sleeping),true);
 });
 
@@ -131,8 +132,8 @@ test('the same accepted table translation carries resting cubes once before UI n
   for(let i=0;i<20;i++){furniture.getState();scene.getStates();furniture.setOffset('table',delta);scene.advance(0);}
   run(scene);
   assert.deepEqual(scene.getStates(),after,'reads, identical writes and frame steps do not apply displacement twice');
-  furniture.nudge('table',1,-.3);
-  for(let i=0;i<before.length;i++)vec(scene.getStates()[i].position,offsetPosition(before[i].position,[2.2,.4,2.4]));
+  furniture.flush();
+  for(let i=0;i<before.length;i++)vec(scene.getStates()[i].position,offsetPosition(before[i].position,[2.2,0,2.4]));
 });
 
 test('a settled stack follows its table up, sideways and down without acquiring input ownership or throw velocity',()=>{
@@ -209,12 +210,13 @@ test('static solid contact limits shared cargo displacement instead of clipping 
 test('moved table and supported poses survive reload; cube recall uses the current table',()=>{
   const {storage,furniture,scene}=setup(),delta=[2.2,.6,2.7];
   furniture.setOffset('table',delta,{save:true});
+  const restingDelta=furniture.getOffset('table');close(restingDelta[1],0);
   const saved=scene.getStates(),nextFurniture=createHolodeckFurniture({storage});
   const next=createHolodeckCubeScene({furniture:nextFurniture,store:createHolodeckCubeStore({storage})});
   for(let i=0;i<saved.length;i++)vec(next.getStates()[i].position,saved[i].position);
   const body=next.getBody('small');body.grab('setup');body.moveHeld([0,2,0]);body.release();
   body.reset();
-  vec(body.getState().position,[HOLODECK_TABLE.center[0]+delta[0],.9166+delta[1],HOLODECK_TABLE.center[2]+delta[2]]);
+  vec(body.getState().position,[HOLODECK_TABLE.center[0]+restingDelta[0],.9166,HOLODECK_TABLE.center[2]+restingDelta[2]]);
 });
 
 test('cargo persists at release without storage writes during intermediate held-frame translations',()=>{
@@ -225,7 +227,7 @@ test('cargo persists at release without storage writes during intermediate held-
   for(let i=1;i<=20;i++)furniture.setOffset('table',[i*.01,0,0]);
   assert.deepEqual(writes,[]);
   furniture.flush();
-  assert.equal(writes.length,2);assert.equal(new Set(writes).size,2,'one furniture record and one cube record');
+  assert.deepEqual(writes,[CUBE_STORAGE_KEY],'one atomic record contains furniture and cubes');
   const restored=createHolodeckCubeScene({furniture:createHolodeckFurniture({storage}),store:createHolodeckCubeStore({storage})});
   close(restored.getBody('small').getState().position[0],.2);
 });
@@ -312,7 +314,7 @@ test('keyboard walking footprint includes moved rear supports and respects known
   assert.ok(start.z+move.z<=-2.28);
   furniture.setOffset('table',[-3.75,2,0]);
   const table=furniture.obstacles().find(item=>item.id==='furniture:table');
-  close(table.minY,2.035);
+  close(table.minY,2);
   const beneath=resolveHolodeckMovement({x:-3.75,z:-4},{x:0,z:3},{obstacles:[table],bodyBottomY:0,bodyTopY:1.7});
   close(beneath.z,3);
 });
@@ -325,7 +327,7 @@ test('legacy tabletop cargo and stacks migrate before depenetration, persist on 
     if(mode==='off-table')saved[0].position=[2,.0286,1];
     const store=createHolodeckCubeStore({storage});store.load();assert.equal(store.save(saved),true);
     storage.setItem(SPATIAL_FURNITURE_STORAGE_KEY,JSON.stringify({version:1,offsets:{table:[0,-.14,0],keyboard:[.34,.18,.86]}}));
-    const expected=saved.map((state,index)=>mode==='off-table'&&index===0?state.position:offsetPosition(state.position,[0,.105,0]));
+    const expected=saved.map((state,index)=>mode==='off-table'&&index===0?state.position:offsetPosition(state.position,[0,.14,0]));
     for(let visit=0;visit<3;visit++) {
       const furniture=createHolodeckFurniture({storage});
       const scene=createHolodeckCubeScene({furniture,store:createHolodeckCubeStore({storage})});
@@ -429,4 +431,243 @@ test('a controller keeps ownership after a rejected reset and can still release 
   assert.equal(body.getState().heldBy,hand.id);
   interaction.update({time:48,hands:[{...moved,grab:false}]});
   assert.equal(body.getState().heldBy,null);
+});
+
+test('one shared table floor plane grounds rendered geometry, collision and movement bounds',()=>{
+  close(HOLODECK_TABLE_BASE.bottom,0);
+  close(FURNITURE_MOVEMENT_BOUNDS.table[1][0],0);
+  const furniture=createHolodeckFurniture({storage:memory()}),geometry=createHolodeckRoomGeometry();
+  const range=geometry.furnitureRanges.table.solidPositions;
+  let renderedBottom=Infinity;
+  for(let i=range.start+1;i<range.end;i+=3)renderedBottom=Math.min(renderedBottom,geometry.solidPositions[i]);
+  close(renderedBottom,0);
+  close(Math.min(...furniture.solids('table').map(solid=>solidBounds(solid).min[1])),0);
+  close(furniture.obstacles().find(item=>item.id==='furniture:table').minY,0);
+});
+
+test('actual saved raised table restores to the floor with stacked cargo, retaining horizontal, keyboard and comfort poses',()=>{
+  const storage=memory(),comfort=createHolodeckComfort({storage});
+  comfort.setHeightOffset(.31);comfort.setKeyboardTilt(10.5);
+  const furniture=createHolodeckFurniture({storage,comfort});
+  furniture.setOffset('keyboard',[1.15,-.02,1.30]);
+  const source=createHolodeckCubeScene({furniture,store:createHolodeckCubeStore({storage})});
+  const small=source.getBody('small'),large=source.getBody('large'),largeState=large.getState();
+  small.restore({...small.getState(),position:[largeState.position[0],largeState.position[1]+.057+.0285+.0001,largeState.position[2]],sleeping:true});
+  furniture.setOffset('table',[-.07,.18,3.04]);
+  const raised=source.getStates(),savedComfort=comfort.getState();
+  source.checkpoint(0,true);
+  storage.setItem(CUBE_STORAGE_KEY,JSON.stringify({version:1,cubes:JSON.parse(storage.getItem(CUBE_STORAGE_KEY)).cubes}));
+  storage.setItem(SPATIAL_FURNITURE_STORAGE_KEY,JSON.stringify({version:1,offsets:furniture.getState()}));
+  for(let visit=0;visit<3;visit++) {
+    const restored=createHolodeckFurniture({storage,comfort});
+    const scene=createHolodeckCubeScene({furniture:restored,store:createHolodeckCubeStore({storage})});
+    vec(restored.getOffset('table'),[-.07,0,3.04]);
+    vec(restored.getOffset('keyboard'),[1.15,-.02,1.30]);
+    assert.deepEqual(comfort.getState(),savedComfort);
+    scene.getStates().forEach((state,i)=>{
+      vec(state.position,offsetPosition(raised[i].position,[0,-.18,0]));
+      assert.equal(state.heldBy,null);vec(state.velocity,[0,0,0]);
+    });
+    assert.equal(restored.flush(),true);
+  }
+});
+
+test('cold restore lowering stops at a stationary cube under the foot without moving it or losing table cargo',()=>{
+  const storage=memory(),furniture=createHolodeckFurniture({storage});
+  const scene=createHolodeckCubeScene({furniture,store:createHolodeckCubeStore({storage})});
+  furniture.setOffset('table',[.4,.5,2]);
+  const small=scene.getBody('small');
+  assert.equal(small.restore({...small.getState(),position:[.4,.0286,-.2],sleeping:true}),true);
+  const stationary=small.getState(),cargo=scene.getBody('large').getState();
+  scene.checkpoint(0,true);
+  storage.setItem(CUBE_STORAGE_KEY,JSON.stringify({version:1,cubes:JSON.parse(storage.getItem(CUBE_STORAGE_KEY)).cubes}));
+  storage.setItem(SPATIAL_FURNITURE_STORAGE_KEY,JSON.stringify({version:1,offsets:furniture.getState()}));
+  const messages=[],restored=createHolodeckFurniture({storage,onStatus:message=>messages.push(message)});
+  const next=createHolodeckCubeScene({furniture:restored,store:createHolodeckCubeStore({storage})});
+  const accepted=restored.getOffset('table');
+  close(accepted[0],.4);close(accepted[2],2);assert.ok(accepted[1]>0&&accepted[1]<.5);
+  assert.deepEqual(next.getBody('small').getState(),stationary);
+  vec(next.getBody('large').getState().position,offsetPosition(cargo.position,[0,accepted[1]-.5,0]));
+  assert.match(messages.at(-1),/Table lowering stopped above the floor at a solid object/);
+  const again=createHolodeckFurniture({storage});
+  const repeated=createHolodeckCubeScene({furniture:again,store:createHolodeckCubeStore({storage})});
+  vec(again.getOffset('table'),accepted);
+  assert.deepEqual(repeated.getBody('small').getState(),stationary);
+});
+
+test('floor-resting release obeys keyboard collisions and cannot move the independent keyboard',()=>{
+  const messages=[],furniture=createHolodeckFurniture({storage:memory(),onStatus:message=>messages.push(message)});
+  furniture.setOffset('table',[0,1.5,0]);furniture.setOffset('table',[0,1.5,-2.4]);
+  const keyboard=furniture.getOffset('keyboard'),before=furniture.getOffset('table');
+  furniture.flush();
+  const accepted=furniture.getOffset('table');
+  close(accepted[0],before[0]);close(accepted[2],before[2]);
+  assert.ok(accepted[1]>0&&accepted[1]<before[1]);
+  vec(furniture.getOffset('keyboard'),keyboard);
+  assert.match(messages.at(-1),/Table lowering stopped above the floor/);
+});
+
+test('shared height policy leaves keyboard adjustment independent and vertical table nudges inert',()=>{
+  const furniture=createHolodeckFurniture({storage:memory()});
+  assert.equal(furniture.canAdjustHeight('table'),false);
+  assert.equal(furniture.canAdjustHeight('keyboard'),true);
+  assert.equal(furniture.canAdjustHeight('unknown'),false);
+  furniture.setOffset('table',[.2,.4,1]);
+  const held=furniture.getOffset('table');
+  furniture.nudge('table',1,.1);vec(furniture.getOffset('table'),held);
+  furniture.nudge('keyboard',1,.05);vec(furniture.getOffset('table'),held);
+  close(furniture.getOffset('keyboard')[1],.05);
+  furniture.nudge('table',0,.1);
+  vec(furniture.getOffset('table'),[.3,0,1]);
+});
+
+test('actual Quest table grip can lift with mass lag and release grounds without changing held horizontal placement',()=>{
+  const storage=memory(),furniture=createHolodeckFurniture({storage});
+  const scene=createHolodeckCubeScene({furniture,store:createHolodeckCubeStore({storage})});
+  const interaction=createHolodeckFurnitureInteraction({furniture,cubeScene:scene});
+  const gripSpace={},raySpace={},buttons=[{}, {pressed:false}];
+  const input={targetRayMode:'tracked-pointer',gamepad:{mapping:'xr-standard',connected:true,buttons},targetRaySpace:raySpace,gripSpace};
+  let point=[1.22,.84,-2.2];
+  const tracked=position=>({transform:{position:{x:position[0],y:position[1],z:position[2]},orientation:{x:0,y:0,z:0,w:1}}});
+  const frame={session:{inputSources:[input]},getPose:()=>tracked(point)};
+  const update=time=>interaction.update({time,frame,referenceSpace:{},pose:tracked([0,1.5,0]),navigation:{x:0,y:0,z:0,yaw:0}});
+  update(0);buttons[1].pressed=true;update(16);
+  assert.equal(interaction.getHeldId(),'table');
+  point=[1.62,1.14,-1.8];for(const time of [32,48,64,80])update(time);
+  const held=furniture.getOffset('table');
+  assert.ok(held[1]>0&&held[1]<.3);
+  buttons[1].pressed=false;update(96);
+  vec(furniture.getOffset('table'),[held[0],0,held[2]]);
+  assert.equal(interaction.isHolding(),false);
+  const restored=createHolodeckFurniture({storage});
+  vec(restored.getOffset('table'),[held[0],0,held[2]]);
+});
+
+test('floor release is reentrancy-safe and persists furniture and supported cargo only once',()=>{
+  const backing=memory(),writes=[],storage={getItem:backing.getItem,setItem(key,value){writes.push(key);backing.setItem(key,value);}};
+  const furniture=createHolodeckFurniture({storage});
+  const scene=createHolodeckCubeScene({furniture,store:createHolodeckCubeStore({storage})});
+  furniture.setOffset('table',[.2,.3,.5]);
+  const before=scene.getStates();let nested;
+  furniture.observeMotion({flushed(){nested=furniture.flush();}});
+  assert.equal(furniture.flush(),true);assert.equal(nested,false);
+  assert.equal(writes.filter(key=>key===SPATIAL_FURNITURE_STORAGE_KEY).length,0,'paired workspace retires legacy furniture writes');
+  assert.equal(writes.filter(key=>key===CUBE_STORAGE_KEY).length,1);
+  scene.getStates().forEach((state,i)=>vec(state.position,offsetPosition(before[i].position,[0,-.3,0])));
+  furniture.flush();
+  assert.equal(writes.length,1);
+});
+
+function legacyRaisedCheckpoint() {
+  const storage=memory(),furniture=createHolodeckFurniture({storage});
+  const scene=createHolodeckCubeScene({furniture,store:createHolodeckCubeStore({storage})});
+  furniture.setOffset('table',[.2,.3,.5]);scene.checkpoint(0,true);
+  const cubes=JSON.parse(storage.getItem(CUBE_STORAGE_KEY)).cubes;
+  storage.setItem(CUBE_STORAGE_KEY,JSON.stringify({version:1,cubes}));
+  storage.setItem(SPATIAL_FURNITURE_STORAGE_KEY,JSON.stringify({version:1,offsets:furniture.getState()}));
+  return storage;
+}
+function restoreShared(storage,onStatus=()=>{}) {
+  const furniture=createHolodeckFurniture({storage,onStatus}),store=createHolodeckCubeStore({storage,onStatus});
+  const scene=createHolodeckCubeScene({furniture,store});return {furniture,store,scene};
+}
+
+test('legacy floor migration is one atomic shared checkpoint and never writes the retired furniture key',()=>{
+  const backing=legacyRaisedCheckpoint(),legacy=backing.getItem(SPATIAL_FURNITURE_STORAGE_KEY),writes=[];
+  const storage={getItem:backing.getItem,setItem(key,value){writes.push(key);if(key===SPATIAL_FURNITURE_STORAGE_KEY)throw new Error('legacy furniture quota');backing.setItem(key,value);}};
+  const h=restoreShared(storage),record=JSON.parse(backing.getItem(CUBE_STORAGE_KEY));
+  assert.deepEqual(writes,[CUBE_STORAGE_KEY]);assert.equal(record.version,2);
+  vec(record.furniture.offsets.table,[.2,0,.5]);
+  assert.equal(backing.getItem(SPATIAL_FURNITURE_STORAGE_KEY),legacy);
+  h.scene.getStates().forEach((state,i)=>vec(record.cubes[i].position,state.position));
+  for(let visit=0;visit<3;visit++) {
+    const next=restoreShared(storage);vec(next.furniture.getOffset('table'),[.2,0,.5]);
+    next.scene.getStates().forEach((state,i)=>vec(state.position,record.cubes[i].position));
+  }
+});
+
+test('a failed atomic migration keeps the entire original pair and later reloads recover without floating cargo',()=>{
+  for(const failMode of ['primary-quota','all-quota']) {
+    const backing=legacyRaisedCheckpoint(),beforePrimary=backing.getItem(CUBE_STORAGE_KEY),beforeFurniture=backing.getItem(SPATIAL_FURNITURE_STORAGE_KEY);
+    let failing=true;const messages=[];
+    const storage={getItem:backing.getItem,setItem(key,value){if(failing&&(failMode==='all-quota'||key===CUBE_STORAGE_KEY))throw new Error('quota');backing.setItem(key,value);}};
+    const h=restoreShared(storage,message=>messages.push(message));
+    assert.equal(h.furniture.flush(),false);
+    assert.equal(backing.getItem(CUBE_STORAGE_KEY),beforePrimary);
+    assert.equal(backing.getItem(SPATIAL_FURNITURE_STORAGE_KEY),beforeFurniture);
+    assert.ok(messages.some(message=>message.includes('session-only')));
+    failing=false;
+    const next=restoreShared(storage),record=JSON.parse(backing.getItem(CUBE_STORAGE_KEY));
+    assert.equal(record.version,2);vec(next.furniture.getOffset('table'),[.2,0,.5]);
+    const again=restoreShared(storage);
+    again.scene.getStates().forEach((state,i)=>vec(state.position,record.cubes[i].position));
+  }
+});
+
+test('failed live table release leaves a coherent raised atomic snapshot instead of publishing half a pair',()=>{
+  const backing=memory();let fail=false;
+  const storage={getItem:backing.getItem,setItem(key,value){if(fail&&key===CUBE_STORAGE_KEY)throw new Error('primary quota');backing.setItem(key,value);}};
+  const h=restoreShared(storage);h.furniture.setOffset('table',[.2,.3,.5]);h.scene.checkpoint(0,true);
+  const raised=backing.getItem(CUBE_STORAGE_KEY);assert.equal(JSON.parse(raised).version,2);
+  fail=true;assert.equal(h.furniture.flush(),false);assert.equal(backing.getItem(CUBE_STORAGE_KEY),raised);
+  fail=false;const next=restoreShared(storage),grounded=JSON.parse(backing.getItem(CUBE_STORAGE_KEY));
+  vec(grounded.furniture.offsets.table,[.2,0,.5]);
+  next.scene.getStates().forEach((state,i)=>vec(state.position,grounded.cubes[i].position));
+});
+
+test('furniture construction and scene loading share one captured pair; both legacy and primary CAS changes refuse promotion',()=>{
+  for(const changed of ['primary','legacy-furniture']) {
+    const storage=legacyRaisedCheckpoint(),furniture=createHolodeckFurniture({storage});
+    if(changed==='primary') {
+      const other=restoreShared(storage);other.furniture.setOffset('table',[1,0,1],{save:true});
+    }else storage.setItem(SPATIAL_FURNITURE_STORAGE_KEY,JSON.stringify({version:1,offsets:{table:[.2,.3,.5],keyboard:[.5,0,0]}}));
+    const primary=storage.getItem(CUBE_STORAGE_KEY),legacy=storage.getItem(SPATIAL_FURNITURE_STORAGE_KEY);
+    const store=createHolodeckCubeStore({storage}),scene=createHolodeckCubeScene({furniture,store});
+    assert.equal(furniture.flush(),false);
+    assert.equal(scene.checkpoint(0,true),false);
+    store.load();store.load();assert.equal(scene.checkpoint(0,true),false,'reloading the same store cannot renew a stale CAS baseline');
+    assert.equal(storage.getItem(CUBE_STORAGE_KEY),primary);assert.equal(storage.getItem(SPATIAL_FURNITURE_STORAGE_KEY),legacy);
+  }
+});
+
+test('malformed or newer shared snapshots never resurrect stale legacy furniture or overwrite the primary',()=>{
+  const validStorage=legacyRaisedCheckpoint(),valid=restoreShared(validStorage);
+  const record=JSON.parse(validStorage.getItem(CUBE_STORAGE_KEY));
+  const invalids=[{...record,version:3},{...record,furniture:null},
+    {...record,furniture:{version:1,offsets:{table:[0,99,0],keyboard:[0,0,0]}}},
+    {...record,cubes:[]}];
+  for(const value of invalids) {
+    const storage=memory(),raw=JSON.stringify(value);
+    storage.setItem(CUBE_STORAGE_KEY,raw);
+    storage.setItem(SPATIAL_FURNITURE_STORAGE_KEY,JSON.stringify({version:1,offsets:{table:[2,.7,2],keyboard:[1,.2,1]}}));
+    const h=restoreShared(storage);vec(h.furniture.getOffset('table'),[0,0,0]);vec(h.furniture.getOffset('keyboard'),[0,0,0]);
+    h.furniture.setOffset('table',[.1,.2,.3]);assert.equal(h.furniture.flush(),false);
+    assert.equal(h.scene.checkpoint(0,true),false);assert.equal(storage.getItem(CUBE_STORAGE_KEY),raw);
+  }
+});
+
+test('cube-only v2 saves preserve furniture and obsolete legacy writers cannot overwrite current canonical poses',()=>{
+  const storage=legacyRaisedCheckpoint(),oldFurniture=createHolodeckFurniture({storage});
+  const current=restoreShared(storage),primary=JSON.parse(storage.getItem(CUBE_STORAGE_KEY));
+  const standalone=createHolodeckCubeStore({storage}),cubes=standalone.load();
+  assert.equal(standalone.save(cubes),true);
+  assert.deepEqual(JSON.parse(storage.getItem(CUBE_STORAGE_KEY)).furniture,primary.furniture);
+  const legacy=storage.getItem(SPATIAL_FURNITURE_STORAGE_KEY),canonical=storage.getItem(CUBE_STORAGE_KEY);
+  oldFurniture.setOffset('keyboard',[.2,.1,.3]);assert.equal(oldFurniture.flush(),false);
+  const unpairedV2=createHolodeckFurniture({storage});unpairedV2.setOffset('keyboard',[.1,.1,.1]);
+  assert.equal(unpairedV2.flush(),false);
+  assert.equal(storage.getItem(SPATIAL_FURNITURE_STORAGE_KEY),legacy);assert.equal(storage.getItem(CUBE_STORAGE_KEY),canonical);
+  // A canonical v2 writer ignores retired-key drift, while preserving its own CAS.
+  storage.setItem(SPATIAL_FURNITURE_STORAGE_KEY,'obsolete legacy writer');
+  current.furniture.nudge('keyboard',0,.1);assert.equal(current.furniture.flush({restTable:false}),true);
+});
+
+test('keyboard-only and held-furniture checkpoints include exact furniture even when cube positions do not change',()=>{
+  const storage=memory(),h=restoreShared(storage);
+  h.furniture.setOffset('table',[.2,.3,.5]);h.scene.checkpoint(0,true);
+  const before=h.scene.getStates();h.furniture.nudge('keyboard',1,.05);
+  vec(h.furniture.getOffset('table'),[.2,.3,.5]);
+  const record=JSON.parse(storage.getItem(CUBE_STORAGE_KEY));
+  vec(record.furniture.offsets.table,[.2,.3,.5]);close(record.furniture.offsets.keyboard[1],.05);
+  record.cubes.forEach((state,i)=>vec(state.position,before[i].position));
 });

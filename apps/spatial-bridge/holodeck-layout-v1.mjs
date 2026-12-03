@@ -51,7 +51,7 @@ export const HOLODECK_TABLE_SURFACE = Object.freeze({
   bottom: HOLODECK_TABLE.top, top: HOLODECK_TABLE.top + 0.008,
 });
 export const HOLODECK_TABLE_BASE = Object.freeze({
-  halfWidth: 0.68, halfDepth: 0.44, bevel: 0.20, bottom: 0.035, top: 0.13,
+  halfWidth: 0.68, halfDepth: 0.44, bevel: 0.20, bottom: 0, top: 0.13,
 });
 export const HOLODECK_CUBE = Object.freeze({ id: 'small', center: Object.freeze([0, 0.9166, -2.2]), size: 0.057 });
 export const HOLODECK_CUBES = Object.freeze([
