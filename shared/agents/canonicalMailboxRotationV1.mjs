@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mailboxActionsExecutionQuiescent, mailboxActionEvidenceSummary } from './canonicalMailboxRotationActionEvidenceV1.mjs';
 import { CANONICAL_MAILBOX_ISSUE, RETIRED_CANONICAL_MAILBOX_ISSUES } from './canonicalMailboxAuthorityV1.mjs';
+import { historicalMailboxTerminalIds } from './mailboxHistoricalTerminalAttestationV1.mjs';
 
 export const MAILBOX_ROTATION_OPERATION = 'MANAGE_CANONICAL_MAILBOX_ROTATION';
 export const MAILBOX_ROTATION_SCHEMA = 'stephanos.canonical-mailbox-rotation.v1';
@@ -72,10 +73,12 @@ export function auditMailboxRotationComments(comments, { issueNumber, barrierCom
   if (!Array.isArray(comments) || !positive(issueNumber) || !positive(barrierCommentId)) throw new Error('MAILBOX_ROTATION_INVENTORY_INVALID');
   const commands = new Map(), terminal = new Map(), accepted = new Map();
   const observations = [];
+  const historicalObservations = [];
   for (const comment of comments) {
     const parsed = parseMailboxRotationComment(comment, issueNumber);
     if (!parsed) continue;
     observations.push(parsed);
+    historicalObservations.push({ ...parsed, comment });
     if (parsed.type === 'command') {
       const entries = commands.get(parsed.value.requestId) || [];
       entries.push(parsed); commands.set(parsed.value.requestId, entries);
@@ -85,8 +88,9 @@ export function auditMailboxRotationComments(comments, { issueNumber, barrierCom
     } else if (parsed.value.state === 'ACCEPTED') accepted.set(parsed.value.requestId, parsed);
   }
   const terminalIds = [], pendingBeforeBarrier = [], pendingAfterBarrier = [];
+  const historicalTerminalIds = historicalMailboxTerminalIds(historicalObservations);
   for (const [id, entries] of commands) {
-    const completed = (terminal.get(id) || []).some(receipt => entries.some(command =>
+    const completed = historicalTerminalIds.has(id) || (terminal.get(id) || []).some(receipt => entries.some(command =>
       receipt.value.operation === command.value.operation
       && (receipt.value.expectedHead || '') === (command.value.expectedHead || '')));
     if (completed) terminalIds.push(id);
@@ -146,6 +150,30 @@ export function mailboxRotationCommandAllowed(command, commentId, record, { appr
   // Only two fixed read-only classes can produce successor commissioning proof.
   if (CANONICAL_MAILBOX_ISSUE === record.successorIssue) return ['READ_DEPLOYMENT_STATUS', 'READ_CAPABILITY_REGISTRY'].includes(command?.operation);
   return false;
+}
+
+// Admission can only reject an earlier outer-guard certificate. It cannot
+// certify drain, reserve a request, or promote DRAINING to FROZEN in the child.
+export function mailboxRotationVerifyAdmissionReady(state, { now, sourceHead } = {}) {
+  const record = state?.mailboxRotation;
+  try { validateMailboxRotationRecord(record); } catch { return false; }
+  if (!record || record.phase !== 'FROZEN' || record.drained !== true
+    || CANONICAL_MAILBOX_ISSUE !== record.successorIssue
+    || record.globalFencePublished !== true || record.outboxPendingCount !== 0
+    || !MAILBOX_ROTATION_SHA.test(sourceHead || '')
+    || !Number.isFinite(Date.parse(now)) || !Number.isFinite(Date.parse(record.settledAt))
+    || Date.parse(now) - Date.parse(record.settledAt) < 0
+    || Date.parse(now) - Date.parse(record.settledAt) > 120000
+    || !Array.isArray(state.acceptedRequestIds) || state.acceptedRequestIds.length
+    || !Array.isArray(state.pendingReceiptPublications) || state.pendingReceiptPublications.length) return false;
+  const inventory = state.mailboxRotationInventory;
+  if (inventory?.issueNumber !== record.predecessorIssue
+    || !/^[a-f0-9]{64}$/.test(inventory.inventoryDigest || '')
+    || !['pendingBeforeBarrier', 'pendingAfterBarrier', 'acceptedIds']
+      .every(key => Array.isArray(inventory[key]) && inventory[key].length === 0)) return false;
+  return mailboxActionsExecutionQuiescent(state.mailboxRotationActions, {
+    now, mainHead: sourceHead, activationHead: record.cutoverHead,
+  });
 }
 
 // Called only by the existing outer guard AFTER the child and its segmented

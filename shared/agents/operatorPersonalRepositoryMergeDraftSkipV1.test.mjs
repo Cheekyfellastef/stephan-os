@@ -1,9 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validatePersonalRepositoryCheckRuns } from './operatorPersonalRepositoryMergeV1.mjs';
+import { readFileSync } from 'node:fs';
+import { validatePersonalRepositoryCheckRuns, validatePersonalRepositoryInitialDraftSecurityHold,
+  validatePersonalRepositoryCheckRunsWithBoundedReread } from './operatorPersonalRepositoryMergeV1.mjs';
 import { readyLifecycleFixture, clock } from './fixtures/protectedReadyReviewLifecycleV1.fixture.mjs';
 
 function estate(f) {
+  // Match the actual authenticated JSON envelope. ZIP buffers are test transport
+  // conveniences, not authority fields; metadata/payload/archive hashes stay.
+  f.proof = JSON.parse(JSON.stringify(f.proof));
+  delete f.proof.handoff.artifact.zip;
+  delete f.proof.review.artifact.zip;
+  delete f.proof.independent.zip;
   const run = { id: 50, run_attempt: 1, name: 'Stephanos Exact-Head Review',
     path: '.github/workflows/stephanos-exact-head-review.yml', event: 'pull_request_target',
     repository: { full_name: f.identity.repository }, head_sha: f.identity.sourceHead, head_branch: f.identity.branch,
@@ -67,4 +75,290 @@ test('missing tree, failed producer, forged clean result and changed source stil
     assert.equal(validatePersonalRepositoryCheckRuns([e.check], [e.run], [], e.expected,
       { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: f.proof }).valid, false);
   }
+});
+
+// Controlled API-shaped fixtures, never hosted review/READY evidence. The
+// canonical workflow bytes are unchanged; only its immutable Git LF form is
+// used here, independently of Windows working-copy line endings.
+function initialDraftEstate() {
+  const f = readyLifecycleFixture(), e = estate(f);
+  const name = `stephanos-independent-review-pr-${f.identity.prNumber}-head-${f.identity.sourceHead}-binding-legacy-pull-request-target`;
+  const run = { ...structuredClone(e.run), id: 60, name, display_title: name, workflow_id: f.proof.independent.definition.id,
+    head_repository: { full_name: f.identity.repository },
+    path: '.github/workflows/independent-merge-security-review.yml', check_suite_id: 2060,
+    conclusion: 'failure', created_at: clock(-120), updated_at: clock(-110) };
+  const check = { ...e.check, id: 61, name: 'independent-security-review', conclusion: 'failure',
+    check_suite: { id: 2060 }, details_url: `https://github.com/${f.identity.repository}/actions/runs/60/job/61` };
+  const names = ['Set up job', 'Hold draft reviews before installation GitHub API reads',
+    'Gate hosted review on its own GitHub installation API budget', 'Check out trusted exact-base reviewer',
+    'Check out trusted current-main reviewer', 'Run actions/setup-node@v4',
+    'Resolve exact immutable coordinator handoff artifact', 'Download exact immutable coordinator handoff receipt',
+    'Build exact workflow-dispatch review preflight', 'Prove bounded specialist policy',
+    'Review the complete exact-head and exact-base diff without mutation authority',
+    'Upload the exact-run immutable independent review result', 'Surface terminal exact-head findings or pre-artifact failure',
+    'Upload exact-run pre-artifact failure receipt', 'Complete job'];
+  const job = { id: 61, run_id: 60, run_attempt: 1, head_sha: f.identity.sourceHead,
+    name: 'independent-security-review', status: 'completed', conclusion: 'failure',
+    steps: names.map((name, i) => ({ name, number: i + 1, status: 'completed',
+      conclusion: i === 1 ? 'failure' : i === 0 || i === names.length - 1 ? 'success' : 'skipped' })) };
+  const content = readFileSync(new URL('../../.github/workflows/independent-merge-security-review.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const log = ['env:', '  REVIEW_EVENT_KIND: pull_request_target', '  REVIEW_DRAFT_JSON: true', '##[endgroup]',
+    '##[warning]INDEPENDENT_REVIEW_DRAFT_PRE_BUDGET_HOLD', '##[error]Process completed with exit code 1.',
+    'Cleaning up orphan processes'].map(line => `2026-10-22T11:58:09.0000000Z ${line}`).join('\n') + '\n';
+  const hold = { checkId: 61, definition: structuredClone(f.proof.independent.definition), run,
+    jobs: { total_count: 1, jobs: [job] }, artifacts: { total_count: 0, artifacts: [] },
+    workflowSource: { repository: f.identity.repository, baseSha: f.identity.baseSha,
+      path: run.path, gitBlob: '98b1b08881b6640edca788ff0a38be99cf32522a', content },
+    log: { runId: 60, jobId: 61, runAttempt: 1, body: log } };
+  f.proof.historicalDraftSecurityHolds = [hold];
+  return { f, e, run, check, hold, expected: { ...e.expected, mergeStateStatus: 'UNSTABLE' } };
+}
+
+function initialDraftResult(x) {
+  return validatePersonalRepositoryCheckRuns([x.e.check, x.check], [x.e.run, x.run], [], x.expected,
+    { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: x.f.proof });
+}
+
+test('authentic initial draft non-execution plus full READY/CLEAN proof has a typed failure disposition and distinct UNSTABLE cause', () => {
+  const x = initialDraftEstate(), before = JSON.stringify(x);
+  const positive = validatePersonalRepositoryInitialDraftSecurityHold(x.hold, x.f.proof, x.check, x.run, x.expected);
+  assert.equal(positive.valid, true, positive.blocker);
+  const result = initialDraftResult(x);
+  assert.equal(result.valid, true, result.blockers.join(','));
+  assert.equal(result.admittedReviewEscalations, 0);
+  assert.equal(result.admittedHistoricalDraftSecurityHolds, 1);
+  assert.equal(result.rawMergeStateStatus, 'UNSTABLE');
+  assert.equal(result.evidence[0].disposition, 'reviewed-ready-lifecycle');
+  assert.equal(result.evidence[1].disposition, 'reviewed-initial-draft-security-hold');
+  assert.equal(result.evidence[1].conclusion, 'failure');
+  assert.equal(result.evidence[1].historicalDraftSecurityHold.reviewExecuted, false);
+  assert.equal(JSON.stringify(x), before);
+  x.hold.log.body = '\ufeff' + x.hold.log.body;
+  assert.equal(initialDraftResult(x).valid, true, 'one GitHub raw-log BOM is framing, not a digest rewrite');
+});
+
+test('the workflow-name form retains exact title binding and the raw historical failure', () => {
+  const x = initialDraftEstate();
+  x.run.name = 'Independent Merge Security Review';
+  const before = JSON.stringify(x);
+  assert.equal(validatePersonalRepositoryInitialDraftSecurityHold(x.hold, x.f.proof, x.check, x.run, x.expected).valid, true);
+  const result = initialDraftResult(x);
+  assert.equal(result.valid, true, result.blockers.join(','));
+  assert.equal(result.admittedHistoricalDraftSecurityHolds, 1);
+  assert.equal(result.rawMergeStateStatus, 'UNSTABLE');
+  assert.equal(result.evidence[1].disposition, 'reviewed-initial-draft-security-hold');
+  assert.equal(result.evidence[1].conclusion, 'failure');
+  assert.equal(result.evidence[1].historicalDraftSecurityHold.mergeAuthority, false);
+  assert.equal(JSON.stringify(x), before);
+});
+
+test('both historical run-name forms reject missing or mismatched content-addressed titles', () => {
+  for (const workflowName of [false, true]) {
+    for (const mutate of [
+      x => { delete x.run.display_title; },
+      x => { x.run.display_title = ''; },
+      x => { x.run.display_title = 'Independent Merge Security Review'; },
+      x => { x.run.display_title += ' '; },
+      x => { x.run.display_title = x.run.display_title.replace(`pr-${x.expected.prNumber}-`, 'pr-9999-'); },
+      x => { x.run.display_title = x.run.display_title.replace(x.expected.sourceHead, 'f'.repeat(40)); },
+      x => { x.run.display_title = x.run.display_title.replace('legacy-pull-request-target', 'f'.repeat(64)); },
+    ]) {
+      const x = initialDraftEstate();
+      if (workflowName) x.run.name = 'Independent Merge Security Review';
+      mutate(x);
+      assert.equal(validatePersonalRepositoryInitialDraftSecurityHold(x.hold, x.f.proof, x.check, x.run, x.expected).valid, false);
+      assert.equal(initialDraftResult(x).valid, false, mutate.toString());
+    }
+  }
+});
+
+test('mixed historical run-name forms do not hide a second run without a check', () => {
+  for (const workflowName of [false, true]) {
+    const x = initialDraftEstate(), title = x.run.display_title;
+    if (workflowName) x.run.name = 'Independent Merge Security Review';
+    const later = { ...structuredClone(x.run), id: 99, check_suite_id: 9999,
+      name: workflowName ? title : 'Independent Merge Security Review', status: 'queued', conclusion: null };
+    assert.equal(validatePersonalRepositoryInitialDraftSecurityHold(x.hold, x.f.proof, x.check, x.run, x.expected).valid, true);
+    const result = validatePersonalRepositoryCheckRuns([x.e.check, x.check], [x.e.run, x.run, later], [], x.expected,
+      { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: x.f.proof });
+    assert.equal(result.valid, false);
+    assert.equal(result.admittedHistoricalDraftSecurityHolds, 0);
+  }
+});
+
+test('malformed titles cannot hide later runs in either recognized name form', () => {
+  for (const workflowName of [false, true]) {
+    for (const laterWorkflowName of [false, true]) {
+      for (const display_title of [undefined, '', 'other-title']) {
+        const x = initialDraftEstate(), name = laterWorkflowName ? 'Independent Merge Security Review' : x.run.display_title;
+        if (workflowName) x.run.name = 'Independent Merge Security Review';
+        const later = { ...structuredClone(x.run), id: 99, check_suite_id: 9999,
+          name, display_title, status: 'queued', conclusion: null };
+        const result = validatePersonalRepositoryCheckRuns([x.e.check, x.check], [x.e.run, x.run, later], [], x.expected,
+          { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: x.f.proof });
+        assert.equal(result.valid, false);
+        assert.equal(result.admittedHistoricalDraftSecurityHolds, 0);
+      }
+    }
+  }
+});
+
+test('each missing or changed non-execution predicate refuses both historical run-name forms', () => {
+  const mutations = [
+    x => { x.f.proof.historicalDraftSecurityHolds = []; },
+    x => { x.f.proof.historicalDraftSecurityHolds.push(structuredClone(x.hold)); },
+    x => { x.hold.checkId = 999; }, x => { x.hold.definition.id += 1; },
+    x => { x.hold.definition.path = '.github/workflows/other.yml'; },
+    x => { x.hold.run.run_attempt = 2; }, x => { x.run.event = 'workflow_dispatch'; },
+    x => { x.run.name = 'Other Security Review'; },
+    x => { x.run.head_sha = 'f'.repeat(40); },
+    x => { x.run.head_branch = 'other-branch'; },
+    x => { x.run.pull_requests[0].base.sha = 'f'.repeat(40); },
+    x => { x.hold.jobs.total_count = 2; }, x => { x.hold.jobs.jobs.push(structuredClone(x.hold.jobs.jobs[0])); },
+    x => { x.hold.jobs.jobs[0].steps[1].conclusion = 'success'; },
+    x => { x.hold.jobs.jobs[0].steps[2].conclusion = 'failure'; },
+    x => { x.hold.jobs.jobs[0].steps[10].conclusion = 'success'; },
+    x => { x.hold.jobs.jobs[0].steps.pop(); },
+    x => { x.hold.artifacts.total_count = 1; }, x => { x.hold.artifacts.artifacts.push({ id: 1 }); },
+    x => { x.hold.workflowSource.baseSha = 'f'.repeat(40); },
+    x => { x.hold.workflowSource.gitBlob = 'f'.repeat(40); },
+    x => { x.hold.workflowSource.content += '\n'; },
+    x => { x.hold.workflowSource.content = x.hold.workflowSource.content.replaceAll('\n', '\r\n'); },
+    x => { x.hold.log.body = ''; }, x => { x.hold.log.body = 'x'.repeat(250001); },
+    x => { x.hold.log.body = x.hold.log.body.replace('REVIEW_DRAFT_JSON: true', 'REVIEW_DRAFT_JSON: false'); },
+    x => { x.hold.log.body = x.hold.log.body.replace('REVIEW_DRAFT_JSON: true', 'REVIEW_DRAFT_JSON: "false"'); },
+    x => { x.hold.log.body = x.hold.log.body.replace('REVIEW_EVENT_KIND: pull_request_target', 'REVIEW_EVENT_KIND: workflow_dispatch'); },
+    x => { x.hold.log.body = x.hold.log.body.replace('##[warning]', 'echo ::warning::'); },
+    x => { x.hold.log.body += x.hold.log.body; },
+    x => { x.hold.log.body = x.hold.log.body.replace('Cleaning up orphan processes\n', ''); },
+    x => { x.hold.run.updated_at = clock(30); },
+    x => { x.f.proof.review.run.conclusion = 'failure'; },
+    x => { x.f.proof.independent.payload.reviewMode = 'qualified-operator-bootstrap'; },
+    x => { x.expected.sourceTree = 'f'.repeat(40); },
+  ];
+  for (const workflowName of [false, true]) {
+    for (const mutate of mutations) {
+      const x = initialDraftEstate();
+      if (workflowName) x.run.name = 'Independent Merge Security Review';
+      mutate(x);
+      assert.equal(initialDraftResult(x).valid, false, mutate.toString());
+    }
+  }
+});
+
+test('a historical draft hold never suppresses other failures or explains an unknown UNSTABLE state', () => {
+  for (const [status, conclusion] of [['in_progress', null], ['completed', 'failure'], ['completed', 'skipped']]) {
+    const x = initialDraftEstate();
+    const extra = { ...x.check, id: 62, name: 'unrelated-check', status, conclusion,
+      details_url: `https://github.com/${x.expected.repository}/actions/runs/60/job/62` };
+    assert.equal(validatePersonalRepositoryCheckRuns([x.e.check, x.check, extra], [x.e.run, x.run], [], x.expected,
+      { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: x.f.proof }).valid, false);
+  }
+  const x = initialDraftEstate();
+  assert.equal(validatePersonalRepositoryCheckRuns([x.e.check, x.check], [x.e.run, x.run],
+    [{ sha: x.expected.sourceHead, state: 'failure' }], x.expected,
+    { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: x.f.proof }).valid, false);
+  assert.equal(validatePersonalRepositoryCheckRuns([x.e.check], [x.e.run], [], x.expected,
+    { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: x.f.proof }).valid, false,
+  'a successful lifecycle/engine skip alone cannot explain GitHub UNSTABLE');
+  for (const mergeStateStatus of ['CLEAN', 'UNSTABLE']) {
+    assert.equal(validatePersonalRepositoryCheckRuns([x.e.check, x.check, { ...x.check }], [x.e.run, x.run], [],
+      { ...x.expected, mergeStateStatus }, { cleanIndependentReviewProved: true,
+        readyReviewLifecycleEvidence: x.f.proof }).valid, false, 'duplicate hold rows never gain authority');
+    assert.equal(validatePersonalRepositoryCheckRuns([x.e.check, x.check], [x.e.run, x.run,
+      { ...x.run, id: 99, check_suite_id: 9999, status: 'queued', conclusion: null }], [],
+    { ...x.expected, mergeStateStatus }, { cleanIndependentReviewProved: true,
+      readyReviewLifecycleEvidence: x.f.proof }).valid, false, 'a later run without a check yet is not invisible');
+  }
+});
+
+test('new non-execution evidence refuses inherited facts, accessors and proxies without invoking them', () => {
+  let calls = 0;
+  const cases = [x => { x.hold.log = Object.create(x.hold.log); },
+    x => { Object.defineProperty(x.hold, 'jobs', { get() { calls++; return {}; } }); },
+    x => { x.hold.workflowSource.content = { toString() { calls++; return ''; } }; },
+    x => { x.hold.jobs = new Proxy({}, { get() { calls++; }, getPrototypeOf() { calls++; } }); },
+    x => { Object.defineProperty(x.f.proof.review, 'run', { get() { calls++; return {}; } }); }];
+  for (const mutate of cases) {
+    const x = initialDraftEstate(); mutate(x);
+    assert.equal(validatePersonalRepositoryInitialDraftSecurityHold(x.hold, x.f.proof, x.check, x.run, x.expected).valid, false);
+  }
+  assert.equal(calls, 0);
+});
+
+test('transient check collection reloads raw review/hold proof for each new snapshot', async () => {
+  for (const changed of [false, true]) {
+    const x = initialDraftEstate(); let now = 0, reviewReads = 0;
+    const result = await validatePersonalRepositoryCheckRunsWithBoundedReread({
+      expected: x.expected, options: { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: x.f.proof },
+      monotonicNow: () => now, waitBeforeReread: async ms => { now += ms; },
+      readSnapshot: async attempt => ({ checkRuns: [x.e.check, x.check],
+        workflowRuns: attempt === 1 ? [] : [x.e.run, x.run], commitStatuses: [] }),
+      readReviewEvidence: async (_snapshot, attempt) => {
+        reviewReads++;
+        if (changed && attempt === 2) x.hold.artifacts = { total_count: 1, artifacts: [{ id: 99 }] };
+        return x.f.proof;
+      },
+    });
+    assert.equal(reviewReads, 2);
+    assert.equal(result.valid, !changed);
+    if (changed) assert.ok(result.blockers.includes('personal-repository-check-run-not-exact-green'));
+  }
+});
+
+test('the whole classifier admits inert dense JSON arrays before any legacy lifecycle callback', () => {
+  let calls = 0;
+  const poison = (array, method) => {
+    const prototype = Object.create(Array.prototype);
+    Object.defineProperty(prototype, method, { get() { calls++; return Array.prototype[method]; } });
+    Object.setPrototypeOf(array, prototype);
+  };
+  const mutations = [
+    x => { poison(x.f.proof.independent.payload.receipt.findings, 'map'); },
+    x => { poison(x.f.proof.review.artifact.payload.engineReceipt.findings, 'every'); },
+    x => { Object.defineProperty(x.f.proof.independent.payload.receipt.findings, 'map', {
+      get() { calls++; return Array.prototype.map; } }); },
+    x => { x.f.proof.independent.payload.receipt.findings = new Array(1); },
+    x => { x.f.proof.independent.payload.receipt.findings = new Array(1000000000); },
+    x => { x.f.proof.independent.payload.receipt.findings.extra = 1; },
+    x => { x.f.proof.independent.payload.receipt.findings.toJSON = () => { calls++; return []; }; },
+    x => { const review = x.f.proof.review; Object.defineProperty(x.f.proof, 'review', {
+      get() { calls++; return review; } }); },
+  ];
+  for (const mutate of mutations) {
+    const x = initialDraftEstate(); mutate(x);
+    assert.equal(initialDraftResult(x).valid, false, mutate.toString());
+  }
+  assert.equal(calls, 0, 'neither the earlier engine-skip branch nor the new hold branch may execute supplied callbacks');
+  const ordinary = initialDraftEstate();
+  Object.freeze(ordinary.f.proof.independent.payload.receipt.findings);
+  Object.freeze(ordinary.f.proof.review.artifact.payload.engineReceipt.findings);
+  assert.equal(initialDraftResult(ordinary).valid, true);
+});
+
+test('all historical ordering instants must be canonical finite UTC values before comparison', () => {
+  for (const field of ['created_at', 'updated_at']) {
+    for (const value of ['not-a-time', '', '0', '2026-02-30T00:00:00Z', '2026-10-22 11:58:00Z',
+      '2026-10-22T11:58:00+00:00', '2026-10-22T11:58:00.1234Z', '2026-10-22T11:58:00Z\n', undefined, null, 0, Infinity]) {
+      const x = initialDraftEstate(); x.run[field] = value;
+      const direct = validatePersonalRepositoryInitialDraftSecurityHold(x.hold, x.f.proof, x.check, x.run, x.expected);
+      assert.equal(direct.valid, false, field + ':' + String(value));
+      assert.equal(initialDraftResult(x).valid, false);
+    }
+  }
+  for (const mutate of [
+    x => { x.run.created_at = clock(-100); },
+    x => { x.run.updated_at = clock(-80); },
+    x => { x.f.proof.independent.run.created_at = '0'; },
+    x => { x.f.proof.handoff.run.created_at = 'not-a-time'; },
+    x => { x.f.proof.review.run.created_at = '0'; },
+    x => { x.e.run.created_at = '0'; },
+    x => { x.e.run.created_at = 'not-a-time'; },
+  ]) {
+    const x = initialDraftEstate(); mutate(x);
+    assert.equal(initialDraftResult(x).valid, false);
+  }
+  const milliseconds = initialDraftEstate();
+  milliseconds.run.created_at = '2026-10-22T11:58:00.123Z';
+  assert.equal(initialDraftResult(milliseconds).valid, true, 'canonical milliseconds retain their actual ordering');
 });

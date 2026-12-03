@@ -115,6 +115,12 @@ function isolatedRepair({ verifiedAge = null, repairOk = true } = {}) {
     workerHeartbeatPath: 'test-worker-heartbeat',
     workspaceRoot: 'workspace-fixture',
     probe: async () => true,
+    probeStephanosUiBuildIdentity: async (head) => {
+      assert.equal(head, HEAD);
+      return true;
+    },
+    probeSovereignCommander: async () => true,
+    probeBackendHealth: async () => true,
     readCanonicalMissionWorkerHeartbeatAgeMs: () => verifiedAge,
     runBoundedDependencyMaintenance: async (actionId, head, missionId) => {
       actions.push({ actionId, head, missionId });

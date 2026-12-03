@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyPostSyncRefresh, executePostSyncRefreshPlan } from './postSyncRuntimeRefreshCoordinator.mjs';
+import { classifyPostSyncRefresh, executePostSyncRefreshPlan, parseGitChangedPathStatus, LOCAL_LAUNCHER_FRESH_ENTRY_PATHS } from './postSyncRuntimeRefreshCoordinator.mjs';
 
 const onDemand = [
   'scripts/report-starfield-vr-telemetry.mjs',
@@ -150,4 +151,302 @@ test('complete owner-comment rollout retains existing relay adoption and refuses
   assert(plan.targetIds.includes('sovereign-commander'));
   assert.equal(classifyPostSyncRefresh([...controlTowerOwnerCommentRollout, 'scripts/unclassified-current-debt.mjs']).classification,
     'BLOCKED_UNCLASSIFIED_RUNTIME_PATH');
+});
+
+const unattendedIgnitionRollout = [
+  'windows/Launch-Stephanos-Local.ps1',
+  'windows/Launch-Stephanos-Local.cmd',
+  'windows/Invoke-Stephanos-Ignite-With-Approval.ps1',
+  'shared/agents/stephanosChatUpdate.mjs',
+  'shared/agents/stephanosChatUpdate.test.mjs',
+  'scripts/run-battle-bridge-ignition.mjs',
+  'scripts/run-battle-bridge-ignition.test.mjs',
+  'scripts/windows-ignition-browser-surfaces.test.mjs',
+  'scripts/windows-ignition-preflight-recovery.test.mjs',
+  'scripts/windows-launcher-defaults.test.mjs',
+  'docs/architecture/ignition-source-activation-routing.md',
+  'scripts/battle-bridge-github-sync-and-refresh.mjs',
+  'scripts/battle-bridge-ignition-sync-preflight.mjs',
+  'shared/agents/postSyncRuntimeRefreshCoordinator.mjs',
+  'shared/agents/postSyncRuntimeRefreshActivationOwners.test.mjs',
+];
+
+test('one exact fresh launcher owner covers the real guarded invocation chain', () => {
+  assert.deepEqual(LOCAL_LAUNCHER_FRESH_ENTRY_PATHS, [
+    'windows/Launch-Stephanos-Local.cmd',
+    'windows/Launch-Stephanos-Local.ps1',
+    'windows/Invoke-Stephanos-Ignite-With-Approval.ps1',
+  ]);
+  const cmd = readFileSync(new URL('../../windows/Launch-Stephanos-Local.cmd', import.meta.url), 'utf8');
+  const launcher = readFileSync(new URL('../../windows/Launch-Stephanos-Local.ps1', import.meta.url), 'utf8');
+  const helper = readFileSync(new URL('../../windows/Invoke-Stephanos-Ignite-With-Approval.ps1', import.meta.url), 'utf8');
+  assert(cmd.includes('POWERSHELL_TARGET=%SCRIPT_DIR%Launch-Stephanos-Local.ps1'));
+  assert(launcher.includes('windows/Invoke-Stephanos-Ignite-With-Approval.ps1'));
+  assert(helper.includes('npm run stephanos:ignite'));
+  for (const member of LOCAL_LAUNCHER_FRESH_ENTRY_PATHS) {
+    const plan = classifyPostSyncRefresh([member]);
+    assert.equal(plan.classification, 'REFRESH_READY', member);
+    assert.deepEqual(plan.targetIds, ['natural-reload'], member);
+  }
+});
+
+test('the complete unattended ignition source increment has canonical activation owners', () => {
+  assert.equal(unattendedIgnitionRollout.length, 15);
+  const plan = classifyPostSyncRefresh(unattendedIgnitionRollout);
+  assert.equal(plan.classification, 'REFRESH_READY');
+  assert.equal(plan.unknownPathCount, 0);
+  assert(plan.targetIds.includes('natural-reload'));
+  for (const neighbor of [
+    'windows/Launch-Stephanos-Local-copy.cmd',
+    'windows/Invoke-Stephanos-Ignite-With-Approval-override.ps1',
+    'windows/Unattended-Launcher.ps1',
+  ]) {
+    assert.equal(classifyPostSyncRefresh([...unattendedIgnitionRollout, neighbor]).classification,
+      'BLOCKED_UNCLASSIFIED_RUNTIME_PATH');
+  }
+});
+
+test('every essential launcher-chain member remains protected against removal or rename', () => {
+  for (const member of LOCAL_LAUNCHER_FRESH_ENTRY_PATHS) {
+    for (const line of ['D\t' + member, 'R100\t' + member + '\twindows/unqualified-launcher.ps1']) {
+      const parsed = parseGitChangedPathStatus(line);
+      assert.equal(parsed.ok, false, line);
+      assert.equal(parsed.blocker, 'POST_SYNC_REQUIRED_LOCAL_LAUNCHER_REMOVED', line);
+    }
+  }
+  const copied = parseGitChangedPathStatus(
+    'C100\twindows/Launch-Stephanos-Local.cmd\twindows/unqualified-copy.cmd');
+  assert.equal(copied.ok, true);
+  assert.equal(classifyPostSyncRefresh(copied.paths).classification, 'BLOCKED_UNCLASSIFIED_RUNTIME_PATH');
+});
+
+// Regression test for PR3577 post-sync refresh classification repair.
+const pr3577UnknownPaths = [
+  'scripts/fixtures/sovereign-specialist-authority-closure-v1.mjs',
+  'scripts/independent-merge-security-review-v2.mjs',
+  'scripts/recovery-mesh-guardian-github-observation.mjs',
+  'scripts/starfield-vr-aer-native-build-readiness.mjs',
+  'scripts/stephanos-github-operator-briefing.mjs',
+  'scripts/stephanos-native-capacity-publisher.mjs',
+  'shared/skill-forge/skillGrowthProjectionV1.mjs',
+  // Additional skill-forge modules also imported by UI components.
+  'shared/skill-forge/seedSkillCandidates.mjs',
+  'shared/skill-forge/skillForgeSchema.mjs',
+];
+test('PR3577 nine unknown paths are now classified with correct activation owners', () => {
+  const plan = classifyPostSyncRefresh(pr3577UnknownPaths);
+  assert.equal(plan.unknownPathCount, 0, 'all 9 paths must be known');
+  assert.equal(plan.unsafePathCount, 0, 'no unsafe paths');
+  assert.equal(plan.classification, 'REFRESH_READY', 'overall classification');
+
+  // CI scripts: no runtime refresh required
+  const ciScript = classifyPostSyncRefresh(['scripts/fixtures/sovereign-specialist-authority-closure-v1.mjs']);
+  assert.equal(ciScript.classification, 'NO_RUNTIME_REFRESH_REQUIRED');
+  assert.deepEqual(ciScript.targetIds, []);
+
+  const mergeSecurityReview = classifyPostSyncRefresh(['scripts/independent-merge-security-review-v2.mjs']);
+  assert.equal(mergeSecurityReview.classification, 'NO_RUNTIME_REFRESH_REQUIRED');
+  assert.deepEqual(mergeSecurityReview.targetIds, []);
+
+  // Recovery Guardian is a sovereign-commander runtime executable.
+  const recoveryGuardian = classifyPostSyncRefresh(['scripts/recovery-mesh-guardian-github-observation.mjs']);
+  assert.equal(recoveryGuardian.classification, 'REFRESH_READY');
+  assert(recoveryGuardian.targetIds.includes('sovereign-commander'));
+  // Note: sovereignRelayRefreshRequired is false because this path is in
+  // SOVEREIGN_COMMANDER_RUNTIME_EXACT but not in SOVEREIGN_RELAY_RUNTIME_EXACT.
+  assert.equal(recoveryGuardian.sovereignRelayRefreshRequired, false);
+
+  // Starfield VR AER native build readiness is a bounded qualification script.
+  const starfieldBuildReadiness = classifyPostSyncRefresh(['scripts/starfield-vr-aer-native-build-readiness.mjs']);
+  assert.equal(starfieldBuildReadiness.classification, 'REFRESH_READY');
+  assert.deepEqual(starfieldBuildReadiness.targetIds, ['natural-reload']);
+
+  // Operational runtime executables: natural-reload
+  const githubBriefing = classifyPostSyncRefresh(['scripts/stephanos-github-operator-briefing.mjs']);
+  assert.equal(githubBriefing.classification, 'REFRESH_READY');
+  assert.deepEqual(githubBriefing.targetIds, ['natural-reload']);
+
+  const capacityPublisher = classifyPostSyncRefresh(['scripts/stephanos-native-capacity-publisher.mjs']);
+  assert.equal(capacityPublisher.classification, 'REFRESH_READY');
+  assert.deepEqual(capacityPublisher.targetIds, ['natural-reload']);
+
+  // Skill Forge modules are browser-consumed via stephanos-ui imports:
+  // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs, seedSkillCandidates.mjs,
+  //   and skillForgeSchema.mjs
+  // - They must trigger UI refresh target to update served projections.
+  const skillGrowth = classifyPostSyncRefresh(['shared/skill-forge/skillGrowthProjectionV1.mjs']);
+  assert.equal(skillGrowth.classification, 'REFRESH_READY');
+  assert.deepEqual(skillGrowth.targetIds, ['stephanos-ui-4173']);
+
+  const seedCandidates = classifyPostSyncRefresh(['shared/skill-forge/seedSkillCandidates.mjs']);
+  assert.equal(seedCandidates.classification, 'REFRESH_READY');
+  assert.deepEqual(seedCandidates.targetIds, ['stephanos-ui-4173']);
+
+  const skillSchema = classifyPostSyncRefresh(['shared/skill-forge/skillForgeSchema.mjs']);
+  assert.equal(skillSchema.classification, 'REFRESH_READY');
+  assert.deepEqual(skillSchema.targetIds, ['stephanos-ui-4173']);
+});
+
+// Complete authenticated restoration delta, 3cc3219e8be6a4320236e3c105d4a1f85366b567
+// -> 009e083ec1a468fca18d537d9f014e80276f5d0e (PR3586), not only the six
+// paths that the first real post-sync attempt reported as unclassified.
+const preservedFeaturesRestorationRollout = [
+  'apps/agents/app.json',
+  'apps/index.json',
+  'apps/music-tile/data/trackLibrary.js',
+  'apps/music-tile/index.html',
+  'apps/music-tile/main.js',
+  'apps/project-dashboard/app.json',
+  'apps/project-dashboard/index.html',
+  'apps/spatial-bridge/holodeck-room-v1.mjs',
+  'apps/spatial-bridge/holodeck-screen-v1.mjs',
+  'apps/stephanos-ai/inline-workspace.md',
+  'docs/architecture/autonomous-improvement-elevation-v1.md',
+  'docs/chatgpt-bridge-commissioning-checklist.md',
+  'docs/chatgpt-github-relay-commissioning-proof.md',
+  'docs/operations/goal-1506-commissioning-status.json',
+  'docs/p01-authority-duplication-error.md',
+  'docs/p01-p05-commissioning-status.md',
+  'docs/p01-source-mutation-lease-commissioning.md',
+  'docs/p01-summary.md',
+  'docs/p02-backend-recovery.md',
+  'docs/p04-p05-completion.md',
+  'docs/runtime-adjudicator.md',
+  'docs/source-mutation-lease-validation-fix.md',
+  'goals/1506.md',
+  'index.html',
+  'media/generate_preview.py',
+  'media/oneill-description.md',
+  'media/preview-oneill-cylinder.html',
+  'modules/command-deck/command-deck.js',
+  'modules/command-deck/enhancedTiles.css',
+  'modules/command-deck/enhancedTiles.mjs',
+  'shared/agents/autonomousImprovementControllerV1.mjs',
+  'shared/agents/flywheelAutonomousControllerV1.mjs',
+  'shared/agents/postSyncRuntimeRefreshActivationOwners.test.mjs',
+  'shared/agents/postSyncRuntimeRefreshCoordinator.mjs',
+  'shared/agents/stephanosAIAutonomousAgentV1.mjs',
+  'start-spatial-helper.bat',
+  'stephanos-server/services/permanentBackendRecoveryV1.mjs',
+  'stephanos-server/services/permanentBackendRecoveryV1.test.mjs',
+  'stephanos-ui/src/App.jsx',
+  'stephanos-ui/src/components/AutonomousAgentsTile.jsx',
+  'stephanos-ui/src/components/CockpitPanel.jsx',
+  'stephanos-ui/src/state/aiStore.js',
+  'stephanos-ui/src/state/supportSnapshot.js',
+  'system_map.md',
+  'tests/agents-launcher-entry.test.mjs',
+  'tests/command-deck-protected-canon.test.mjs',
+  'tests/fixtures/spatialCanvasDrawing.mjs',
+  'tests/spatial-workspace-consented-window-share-v1.test.mjs',
+  'tests/spatial-workspace-console-ux-v1.test.mjs',
+  'tests/spatial-workspace-panels-v1.test.mjs',
+  'tests/spatial-workspace-window-picker-v1.test.mjs',
+];
+const restoredBrowserDependencies = [
+  'index.html',
+  'modules/command-deck/enhancedTiles.css',
+  'modules/command-deck/enhancedTiles.mjs',
+];
+const restoredOfflineEntries = [
+  'media/generate_preview.py',
+  'media/preview-oneill-cylinder.html',
+  'start-spatial-helper.bat',
+];
+
+test('the complete 51-file preserved feature restoration has existing activation owners', async () => {
+  assert.equal(preservedFeaturesRestorationRollout.length, 51);
+  assert.equal(new Set(preservedFeaturesRestorationRollout).size, 51);
+  const plan = classifyPostSyncRefresh(preservedFeaturesRestorationRollout);
+  assert.equal(plan.classification, 'REFRESH_READY');
+  assert.equal(plan.unknownPathCount, 0);
+  assert.equal(plan.unsafePathCount, 0);
+  assert.deepEqual(plan.targetIds, [
+    'stephanos-ui-4173', 'stephanos-backend-8787', 'mission-orchestrator-worker',
+    'github-command-mailbox', 'natural-reload',
+  ]);
+  const calls = [];
+  const complete = target => async () => {
+    calls.push(target);
+    return { ok: true, exactHeadProofOk: true, sourceHead: 'b'.repeat(40) };
+  };
+  const result = await executePostSyncRefreshPlan({ beforeHead: 'a'.repeat(40), afterHead: 'b'.repeat(40),
+    changedPaths: preservedFeaturesRestorationRollout, adapters: {
+      refreshUi: complete('stephanos-ui-4173'), restartBackend: complete('stephanos-backend-8787'),
+      restartMissionWorker: complete('mission-orchestrator-worker'), restartGitHubMailbox: complete('github-command-mailbox'),
+      confirmNaturalReload: complete('natural-reload'),
+    } });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, plan.targetIds);
+});
+
+test('retained launcher assets keep the browser owner without restoring inline previews', async () => {
+  const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  const commandDeck = readFileSync(new URL('../../modules/command-deck/command-deck.js', import.meta.url), 'utf8');
+  assert.match(html, /href="modules\/command-deck\/enhancedTiles\.css"/);
+  assert.doesNotMatch(commandDeck, /enhancedTiles\.mjs|supportsInlineWorkspace|renderEnhancedTileBadge|toggleInlineWorkspace|Inline preview/);
+  assert.match(commandDeck, /layout\.decorateTile\(tile, safeProject, blockLaunch \? null : \(\) => launchProject\(safeProject, context, \{ type: 'user-click', origin: 'app-tile' \}\)\);/);
+  for (const member of restoredBrowserDependencies) {
+    const plan = classifyPostSyncRefresh([member]);
+    assert.deepEqual(plan.targetIds, ['stephanos-ui-4173'], member);
+    assert.equal(plan.noRuntimePathCount, 0, member);
+  }
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({ beforeHead: 'a'.repeat(40), afterHead: 'b'.repeat(40),
+    changedPaths: restoredBrowserDependencies, adapters: {
+      refreshUi: async () => { calls.push('ui'); return { ok: true, exactHeadProofOk: true, sourceHead: 'b'.repeat(40) }; },
+    } });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, ['ui']);
+});
+
+test('manual preview inputs and the explicit Spatial wrapper execute nothing during source adoption', async () => {
+  const wrapper = readFileSync(new URL('../../start-spatial-helper.bat', import.meta.url), 'utf8');
+  assert.match(wrapper, /-File "%~dp0scripts\\windows\\start-spatial-window-host\.ps1"/);
+  const plan = classifyPostSyncRefresh([...restoredOfflineEntries, 'scripts/windows/start-spatial-window-host.ps1']);
+  assert.equal(plan.classification, 'NO_RUNTIME_REFRESH_REQUIRED');
+  assert.deepEqual(plan.targetIds, []);
+  const result = await executePostSyncRefreshPlan({ beforeHead: 'a'.repeat(40), afterHead: 'b'.repeat(40),
+    changedPaths: restoredOfflineEntries, adapters: new Proxy({}, {
+      get() { return async () => { throw Error('Offline artwork and explicit launch sources must not invoke an adapter'); }; },
+    }) });
+  assert.equal(result.ok, true);
+  assert.equal(result.classification, 'NO_RUNTIME_REFRESH_REQUIRED');
+});
+
+test('restoration ownership cannot discharge retained Spatial, relay, governor or OpenClaw obligations', () => {
+  const plan = classifyPostSyncRefresh([...preservedFeaturesRestorationRollout,
+    'scripts/spatial-window-host.mjs', 'shared/vr/spatialDesktopSurfaceContractV1.mjs',
+    'integrations/openclaw/stephanos-builder-provider/index.js'], {
+    sovereignRelayRefreshRequired: true, governorRefreshRequired: true, spatialAdoptionRequired: true,
+  });
+  assert.equal(plan.classification, 'APPROVAL_REQUIRED_OPENCLAW');
+  assert.equal(plan.openClawApprovalRequired, true);
+  assert.equal(plan.spatialAdoptionRequired, true);
+  assert.equal(plan.spatialAdoptionPathCount, 2);
+  assert.equal(plan.sovereignRelayRefreshRequired, true);
+  assert.equal(plan.governorRefreshRequired, true);
+  assert(plan.targetIds.includes('sovereign-commander'));
+  // A wrapper-only change likewise cannot erase a prior resident-host debt.
+  const retained = classifyPostSyncRefresh(restoredOfflineEntries, { spatialAdoptionRequired: true });
+  assert.equal(retained.classification, 'BLOCKED_SPATIAL_ADOPTION_REQUIRED');
+  assert.equal(retained.spatialAdoptionRequired, true);
+});
+
+test('unreviewed restoration neighbors block the whole rollout before any activation', async () => {
+  const neighbors = [
+    'index-copy.html', 'modules/command-deck/enhancedTiles-v2.mjs',
+    'modules/command-deck/enhancedTiles-theme.css', 'media/generate_preview_v2.py',
+    'media/preview-oneill-other.html', 'start-spatial-helper-override.bat',
+  ];
+  for (const neighbor of neighbors) {
+    const plan = classifyPostSyncRefresh([...preservedFeaturesRestorationRollout, neighbor]);
+    assert.equal(plan.classification, 'BLOCKED_UNCLASSIFIED_RUNTIME_PATH', neighbor);
+  }
+  const result = await executePostSyncRefreshPlan({ beforeHead: 'a'.repeat(40), afterHead: 'b'.repeat(40),
+    changedPaths: [...preservedFeaturesRestorationRollout, neighbors[0]], adapters: new Proxy({}, {
+      get() { throw Error('An unknown restoration source must block before any adapter'); },
+    }) });
+  assert.equal(result.ok, false);
+  assert.equal(result.classification, 'BLOCKED_UNCLASSIFIED_RUNTIME_PATH');
 });

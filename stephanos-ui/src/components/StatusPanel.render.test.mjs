@@ -354,6 +354,25 @@ test('startup loading state does not blank the page', async () => {
   assert.match(rendered, /Checking backend\.\.\./);
 });
 
+test('Flywheel learning panel renders without window and keeps its document-relative route', async () => {
+  const { renderApp } = await importBundledModule(path.join(srcRoot, 'test/renderAppEntry.jsx'), appAliases);
+  assert.equal(typeof window, 'undefined');
+  globalThis.__STEPHANOS_TEST_AI_STORE__ = createBaseStore({
+    uiLayout: {
+      commandDeck: true,
+      statusPanel: true,
+      providerControlsPanel: true,
+      flywheelPanel: true,
+    },
+  });
+
+  const rendered = renderApp();
+
+  assert.match(rendered, /title="OpenClaw Flywheel Learning Panel" src="\.\.\/\.\.\/flywheel\/flywheel-panel\.html"/);
+  assert.match(rendered, /Browser-local learning observations and suggestions/);
+  assert.match(rendered, /All 23 gates remain unverified until the canonical feed publishes them/);
+});
+
 
 test('StatusPanel renders guardrails diagnostics without crashing on partial runtime data', async () => {
   const { renderStatusPanel } = await importBundledModule(path.join(srcRoot, 'test/renderStatusPanelEntry.jsx'), statusPanelAliases);

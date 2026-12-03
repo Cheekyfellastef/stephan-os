@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { preflightBeforeProtectedApproval } from './operator-protected-personal-repository-merge.mjs';
+import { preflightBeforeProtectedApproval, loadReadyReviewForCheckSnapshot } from './operator-protected-personal-repository-merge.mjs';
 import { PERSONAL_REPOSITORY_REQUIRED_WORKFLOWS, validatePersonalRepositoryConversationState, validatePersonalRepositoryEvidence } from '../shared/agents/operatorPersonalRepositoryMergeV1.mjs';
-import { readyLifecycleFixture } from '../shared/agents/fixtures/protectedReadyReviewLifecycleV1.fixture.mjs';
+import { readyLifecycleFixture, clock } from '../shared/agents/fixtures/protectedReadyReviewLifecycleV1.fixture.mjs';
 
 function preApprovalFixture({ lifecycleIdentity = null } = {}) {
   const repository = 'Cheekyfellastef/stephan-os';
@@ -77,6 +77,12 @@ test('pre-approval success rechecks live identity and has no approval or mutatio
 
 test('pre-approval resolves an exact historical draft skip only through fresh authentic READY-review proof', async () => {
   const lifecycle = readyLifecycleFixture();
+  // Production returns JSON metadata/payload/archive hashes, not fixture-only
+  // transport ZIP buffers. Keep all sealed authority fields and assertions.
+  lifecycle.proof = JSON.parse(JSON.stringify(lifecycle.proof));
+  delete lifecycle.proof.handoff.artifact.zip;
+  delete lifecycle.proof.review.artifact.zip;
+  delete lifecycle.proof.independent.zip;
   const skipped = (fixture) => {
     fixture.state.review.mergeStateStatus = 'CLEAN';
     fixture.snapshot.workflowRuns[0].conclusion = 'skipped';
@@ -115,6 +121,151 @@ test('pre-approval resolves an exact historical draft skip only through fresh au
   await assert.rejects(preflightBeforeProtectedApproval(changed.context, changed.adapters), (error) =>
     error.details?.blockers?.includes('personal-repository-check-run-not-exact-green'));
   assert.equal(changedReads, 2);
+});
+
+async function initialDraftPreApprovalFixture() {
+  const lifecycle = readyLifecycleFixture(), f = preApprovalFixture({ lifecycleIdentity: lifecycle.identity });
+  const proof = JSON.parse(JSON.stringify(lifecycle.proof));
+  delete proof.handoff.artifact.zip; delete proof.review.artifact.zip; delete proof.independent.zip;
+  f.snapshot.workflowRuns[0].conclusion = 'skipped'; f.snapshot.checkRuns[0].conclusion = 'skipped';
+  const run = f.snapshot.workflowRuns[1], check = f.snapshot.checkRuns[1];
+  const name = `stephanos-independent-review-pr-${lifecycle.identity.prNumber}-head-${lifecycle.identity.sourceHead}-binding-legacy-pull-request-target`;
+  Object.assign(run, { name, display_title: name, head_branch: lifecycle.identity.branch,
+    head_repository: { full_name: lifecycle.identity.repository },
+    workflow_id: proof.independent.definition.id, conclusion: 'failure', created_at: clock(-120), updated_at: clock(-110) });
+  check.conclusion = 'failure';
+  const source = (await readFile(new URL('../.github/workflows/independent-merge-security-review.yml', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  // GitHub's own setup/teardown frame surrounds the unchanged workflow steps.
+  const stepNames = ['Set up job', ...[...source.matchAll(/^      - (name|uses): (.+)$/gm)]
+    .map(match => match[1] === 'name' ? match[2] : 'Run ' + match[2]), 'Complete job'];
+  const job = { id: check.id, run_id: run.id, run_attempt: 1, head_sha: run.head_sha,
+    name: 'independent-security-review', status: 'completed', conclusion: 'failure',
+    steps: stepNames.map((name, i) => ({ name, number: i + 1, status: 'completed',
+      conclusion: i === 1 ? 'failure' : i === 0 || i === stepNames.length - 1 ? 'success' : 'skipped' })) };
+  const log = ['env:', '  REVIEW_EVENT_KIND: pull_request_target', '  REVIEW_DRAFT_JSON: true', '##[endgroup]',
+    '##[warning]INDEPENDENT_REVIEW_DRAFT_PRE_BUDGET_HOLD', '##[error]Process completed with exit code 1.',
+    'Cleaning up orphan processes'].map(line => `2026-10-22T11:58:09.0000000Z ${line}`).join('\n') + '\n';
+  const transport = { run: structuredClone(run), jobs: { total_count: 1, jobs: [job] },
+    artifacts: { total_count: 0, artifacts: [] }, proof, log,
+    source: { path: run.path, sha: '98b1b08881b6640edca788ff0a38be99cf32522a', encoding: 'base64',
+      content: Buffer.from(source).toString('base64') } };
+  const calls = [];
+  const api = async path => {
+    calls.push(path);
+    if (path === '/actions/workflows/independent-merge-security-review.yml') return structuredClone(proof.independent.definition);
+    if (path === `/actions/runs/${run.id}`) return structuredClone(transport.run);
+    if (path.startsWith(`/actions/runs/${run.id}/attempts/1/jobs?`)) return structuredClone(transport.jobs);
+    if (path.startsWith(`/actions/runs/${run.id}/artifacts?`)) return structuredClone(transport.artifacts);
+    if (path === `/contents/.github/workflows/independent-merge-security-review.yml?ref=${lifecycle.identity.baseSha}`)
+      return structuredClone(transport.source);
+    throw Error('unexpected non-fixed GET: ' + path);
+  };
+  f.adapters.readReadyReview = (context, options) => loadReadyReviewForCheckSnapshot(context, {
+    ...options, api, readJobLog: async id => { assert.equal(id, check.id); calls.push('log:' + id); return transport.log; },
+    loadLifecycle: async input => {
+      assert.deepEqual(input.skippedRunIds, [100, 101]);
+      assert.equal(input.selectedReview, context.dispatch.identity);
+      return structuredClone(transport.proof);
+    },
+  });
+  return { ...f, transport, calls };
+}
+
+test('pre-approval authenticates and refreshes the original prebudget hold through fixed read-only provenance reads', async () => {
+  for (const workflowName of [false, true]) {
+    const f = await initialDraftPreApprovalFixture();
+    if (workflowName) f.snapshot.workflowRuns[1].name = f.transport.run.name = 'Independent Merge Security Review';
+    const result = await preflightBeforeProtectedApproval(f.context, f.adapters);
+    const historical = result.checkEvidence.find(item => item.name === 'independent-security-review');
+    assert.equal(historical.disposition, 'reviewed-initial-draft-security-hold');
+    assert.equal(historical.conclusion, 'failure');
+    assert.equal(historical.historicalDraftSecurityHold.mergeAuthority, false);
+    assert.equal(f.calls.filter(path => path === '/actions/runs/101').length, 2);
+    assert.equal(f.calls.filter(path => path === 'log:2101').length, 2);
+    assert.equal(result.operatorApproval, false);
+    assert.equal(result.mutationAuthority, false);
+    assert.equal(f.state.review.mergeStateStatus, 'UNSTABLE');
+  }
+});
+
+test('historical hold collection requires exact display title before provenance reads', async () => {
+  for (const workflowName of [false, true]) {
+    for (const mutate of [
+      run => { delete run.display_title; },
+      run => { run.display_title = 'Independent Merge Security Review'; },
+      run => { run.display_title += ' '; },
+      run => { run.display_title = run.display_title.replace(run.head_sha, 'f'.repeat(40)); },
+      run => { run.display_title = run.display_title.replace('legacy-pull-request-target', 'f'.repeat(64)); },
+      run => { run.name = 'Other Security Review'; },
+    ]) {
+      const f = await initialDraftPreApprovalFixture(), run = f.snapshot.workflowRuns[1];
+      if (workflowName) run.name = 'Independent Merge Security Review';
+      mutate(run);
+      const result = await loadReadyReviewForCheckSnapshot(f.context, {
+        snapshot: { checkRuns: [f.snapshot.checkRuns[1]], workflowRuns: [run], commitStatuses: [] },
+        expected: { ...f.context.dispatch.identity, repository: f.context.repository, mergeStateStatus: 'UNSTABLE' },
+        cleanIndependentReviewProved: true,
+        loadLifecycle: async () => assert.fail('mismatched title must not load lifecycle proof'),
+        api: async () => assert.fail('mismatched title must not read provenance'),
+      });
+      assert.equal(result, null, mutate.toString());
+      assert.deepEqual(f.calls, []);
+    }
+  }
+});
+
+test('historical hold collection counts mixed run-name forms before loading provenance', async () => {
+  for (const workflowName of [false, true]) {
+    const f = await initialDraftPreApprovalFixture(), run = f.snapshot.workflowRuns[1];
+    if (workflowName) run.name = f.transport.run.name = 'Independent Merge Security Review';
+    f.snapshot.workflowRuns.push({ ...structuredClone(run), id: 102, check_suite_id: 9999,
+      name: workflowName ? run.display_title : 'Independent Merge Security Review', status: 'queued', conclusion: null });
+    await assert.rejects(preflightBeforeProtectedApproval(f.context, f.adapters), /Initial draft security run inventory is ambiguous/);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test('historical hold collection retains malformed runs in either name form in its ambiguity inventory', async () => {
+  for (const workflowName of [false, true]) {
+    for (const laterWorkflowName of [false, true]) {
+      for (const display_title of [undefined, '', 'other-title']) {
+        const f = await initialDraftPreApprovalFixture(), run = f.snapshot.workflowRuns[1];
+        const name = laterWorkflowName ? 'Independent Merge Security Review' : run.display_title;
+        if (workflowName) run.name = f.transport.run.name = 'Independent Merge Security Review';
+        f.snapshot.workflowRuns.push({ ...structuredClone(run), id: 102, check_suite_id: 9999,
+          name, display_title, status: 'queued', conclusion: null });
+        await assert.rejects(preflightBeforeProtectedApproval(f.context, f.adapters), /Initial draft security run inventory is ambiguous/);
+        assert.deepEqual(f.calls, []);
+      }
+    }
+  }
+});
+
+test('pre-approval refuses refreshed run, artifact, log, source or lifecycle drift instead of reusing an initial disposition', async () => {
+  for (const mutate of [
+    f => { f.transport.run.run_attempt = 2; },
+    f => { f.transport.artifacts = { total_count: 1, artifacts: [{ id: 12 }] }; },
+    f => { f.transport.log = f.transport.log.replace('REVIEW_DRAFT_JSON: true', 'REVIEW_DRAFT_JSON: false'); },
+    f => { f.transport.source.sha = 'f'.repeat(40); },
+    f => { f.transport.proof.review.run.conclusion = 'failure'; },
+  ]) {
+    const f = await initialDraftPreApprovalFixture(); const read = f.adapters.readIdentity; let reads = 0;
+    f.adapters.readIdentity = async context => { if (++reads === 2) mutate(f); return read(context); };
+    await assert.rejects(preflightBeforeProtectedApproval(f.context, f.adapters), mutate.toString());
+    assert.equal(f.events.filter(event => event === 'checks').length, 2);
+  }
+});
+
+test('the collector refuses ambiguous old holds and incomplete artifact/source responses', async () => {
+  for (const mutate of [
+    f => { f.snapshot.workflowRuns.push({ ...f.snapshot.workflowRuns[1], id: 102 }); },
+    f => { f.transport.artifacts = { total_count: 1, artifacts: [] }; },
+    f => { f.transport.source.path = '.github/workflows/other.yml'; },
+    f => { f.transport.source.content = 'not base64?'; },
+  ]) {
+    const f = await initialDraftPreApprovalFixture(); mutate(f);
+    await assert.rejects(preflightBeforeProtectedApproval(f.context, f.adapters), mutate.toString());
+  }
 });
 
 test('pre-approval stops on a consumed attempt before collecting or approving anything', async () => {

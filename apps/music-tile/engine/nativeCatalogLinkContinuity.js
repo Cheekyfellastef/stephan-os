@@ -8,6 +8,7 @@ import {
   hasExactYouTubeTrack,
 } from './automaticMediaOverlay.js';
 import { resolveSpotifyReference } from '../utils/spotifyEmbed.js';
+import { requestStephanosBackend } from '../../../shared/runtime/backendClient.mjs';
 
 const STORAGE_KEY = 'stephanos.musicTile.dashboardState.v1';
 const AUTO_LINK_MAX_TRACKS_PER_PASS = 20;
@@ -105,26 +106,23 @@ function plannedVerifiedMatch(track, payload) {
 async function requestAutomaticYouTubeResolution(track, {
   fetchImpl = globalThis.fetch,
   timeoutMs = AUTO_LINK_SEARCH_TIMEOUT_MS,
+  runtimeContext = {},
 } = {}) {
   if (typeof fetchImpl !== 'function') return null;
   const artist = String(track?.artist || '').trim();
   const title = String(track?.title || track?.name || '').trim();
   if (!artist || !title) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(1, Number(timeoutMs || AUTO_LINK_SEARCH_TIMEOUT_MS)) + 1000);
   try {
-    const url = `/api/music/youtube/resolve-track?artist=${encodeURIComponent(artist)}&title=${encodeURIComponent(title)}`;
-    const response = await fetchImpl(url, { signal: controller.signal });
-    const payload = await response.json();
+    const path = `/api/music/youtube/resolve-track?artist=${encodeURIComponent(artist)}&title=${encodeURIComponent(title)}`;
+    const { json: payload } = await requestStephanosBackend({ path, fetchImpl, runtimeContext,
+      timeoutMs: Math.max(1, Number(timeoutMs || AUTO_LINK_SEARCH_TIMEOUT_MS)) + 1000 });
     const result = payload?.result;
-    if (!response.ok || payload?.ok !== true || !result
+    if (payload?.ok !== true || !result
       || String(result.provider || '').toLowerCase() !== 'youtube'
       || String(result.verificationStatus || '') !== 'metadata_verified') return null;
     return result;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -135,12 +133,13 @@ async function resolveTrackLink(track, {
   timeoutMs = AUTO_LINK_SEARCH_TIMEOUT_MS,
   now = Date.now(),
   retryDelays = AUTO_LINK_RETRY_DELAYS_MS,
+  runtimeContext = {},
 } = {}) {
   let payload = null;
   try {
     payload = await requestNativeCatalogSearch(
       `${String(track.artist || '').trim()} ${String(track.title || track.name || '').trim()}`,
-      { fetchImpl, limit: 10, timeoutMs },
+      { fetchImpl, limit: 10, timeoutMs, runtimeContext },
     );
   } catch {
     payload = null;
@@ -162,7 +161,7 @@ async function resolveTrackLink(track, {
     }
   }
 
-  const youtube = await requestAutomaticYouTubeResolution(track, { fetchImpl, timeoutMs });
+  const youtube = await requestAutomaticYouTubeResolution(track, { fetchImpl, timeoutMs, runtimeContext });
   if (youtube) {
     const applied = applyYouTubeEnrichment({
       trackId: String(track.id || ''),
@@ -217,6 +216,7 @@ export async function runCatalogLinkContinuityPass({
   timeoutMs = AUTO_LINK_SEARCH_TIMEOUT_MS,
   retryDelays = AUTO_LINK_RETRY_DELAYS_MS,
   now = Date.now(),
+  runtimeContext = {},
 } = {}) {
   const snapshot = readSnapshot(storage);
   if (!snapshot || !Array.isArray(snapshot.listeningDeck)) {
@@ -240,6 +240,7 @@ export async function runCatalogLinkContinuityPass({
         timeoutMs,
         now,
         retryDelays,
+        runtimeContext,
       });
       if (result.resolved) resolvedCount += 1;
     }
