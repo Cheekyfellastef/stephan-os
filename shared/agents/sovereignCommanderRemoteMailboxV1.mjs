@@ -1,4 +1,10 @@
+import { projectSovereignCapabilityCatalogTruth } from './sovereignCommanderCapabilityParityV1.mjs';
+import { SPATIAL_PREPARE_ACTION, parseSpatialPreparationOutputV1 } from './sovereignSpatialWorkspaceV1.mjs';
 import { createHash } from 'node:crypto';
+import { projectMaintenanceCustodyVisibilityV1, maintenanceCustodyVisibilityLightV1 } from './maintenanceCustodyVisibilityV1.mjs';
+import { parseWindowsCalibrationRemoteV1 } from './sovereignWindowsCalibrationRemoteV1.mjs';
+import { validateSovereignWindowsReviewIdentityV1 } from './sovereignCommanderV1.mjs';
+import { existsSync, lstatSync, opendirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
@@ -6,7 +12,16 @@ import { resolve } from 'node:path';
 import { ensureSovereignCommanderRuntime } from '../../scripts/sovereign-commander-ignition-autoheal.mjs';
 import { CANONICAL_CONTROLLER_FLEET } from './controllerFleetTelemetryV1.mjs';
 import { inspectOriginalSourceCustodyCensusV1 } from './originalSourceCustodyInspectionV1.mjs';
+import { projectOriginalR7WitnessCommissioningAuditV1 } from './originalR7WitnessCommissioningAuditV1.mjs';
 import { parseRescueIslandBoundaryStdoutV1, parseRescueIslandBoundaryHeldStdoutV1 } from './rescueIslandBoundaryReceiptV1.mjs';
+import { SOVEREIGN_MAINTENANCE_OWNER_VERSION, SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER, readSovereignMaintenanceTerminalReceiptV1,
+  sovereignMaintenanceCustodyUnprovenV1 } from './sovereignMaintenanceAdmissionV1.mjs';
+import {
+  captureCoreRepairContinuationV1, captureCoreRepairContinuationStatusV1,
+  captureCoreRepairStatusRequestV1, captureCoreRepairPrepareRequestV1, sameCoreRepairContinuationV1,
+} from './sovereignMaintenanceAdmissionV1.mjs';
+import { FLEET_SUPERVISOR_ACTION, projectFleetSupervisorReceiptV1 } from './sovereignCommanderFleetGoalSupervisorReceiptV1.mjs';
+import { battleBridgeCanonicalRepositoryArgs, inspectBattleBridgeGitTopology, resolveBattleBridgeGitExecution, validateBattleBridgeLocalGitConfiguration } from './battleBridgeExecutionBoundaryV1.mjs';
 
 export const SOVEREIGN_COMMANDER_REMOTE_OPERATION = 'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION';
 export const SOVEREIGN_COMMANDER_REMOTE_PLAN_MAX_STEPS = 6;
@@ -16,18 +31,24 @@ export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS = Object.freeze([
   'search-project',
   'battle-bridge-status',
   'battle-bridge-observe',
+  'diagnose-ignition',
   'original-source-custody-census',
+  'original-r7-witness-readiness',
   'meter-status',
   'controller-lane-status',
   'visibility-snapshot',
+  'inspect-canonical-git-worktree-config',
+  'repair-canonical-git-worktree-config',
   'rescue-island-readonly-boundary',
   'cpu-pressure-snapshot',
   'publish-controller-activity',
   'repair-ui-4173',
+  SPATIAL_PREPARE_ACTION,
   'restart-stephanos-runtime',
   'status-recovery-mesh',
   'status-worker-watchdog',
   'status-stephanos-core-daemon',
+  'sovereign-windows-reviewer-calibration',
   'qwen35-canary',
   'vr-resource-governor',
   'gaming-resource-status',
@@ -61,11 +82,16 @@ export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS = Object.freeze([
   'repair-stephanos',
   'prove-vr-atlas-runtime',
   'prove-flywheel-runtime',
+  'observe-open-stephanos-tabs',
   'prove-stephanos-ai-commander',
   'reconcile-remote-commander-parity',
   'sync-vr-reference-sources',
   'preservation-converge-pr-branch',
 ]);
+
+export function strictNativeFailureExitStatusV1(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
+}
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/i;
 const PROOF_HASH_PATTERN = /^[0-9a-f]{64}$/i;
@@ -89,16 +115,19 @@ const ALLOWED_FIELDS = new Set([
   'targetBranch',
   'targetHead',
   'controllerActivity',
+  'reviewIdentity',
 ]);
 const GIT = 'C:\\Program Files\\Git\\cmd\\git.exe';
 const CPU_SNAPSHOT_POWERSHELL = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 const CPU_SNAPSHOT_SCRIPT = 'scripts/windows/read-battle-bridge-cpu-pressure.ps1';
 const ORIGINAL_CUSTODY_CENSUS_SCRIPT = 'scripts/windows/inspect-original-source-custody-readonly.ps1';
+const ORIGINAL_R7_READINESS_SCRIPT = 'scripts/windows/inspect-original-r7-witness-readiness-readonly.ps1';
 const HEALTH_URL = 'http://127.0.0.1:18791/health';
 const MCP_URL = 'http://127.0.0.1:18791/mcp';
 const PROTOCOL_VERSION = '2025-11-25';
 export const SOVEREIGN_COMMANDER_REMOTE_NETWORK_TIMEOUT_MS = 210_000;
 export const SOVEREIGN_COMMANDER_REMOTE_REPAIR_NETWORK_TIMEOUT_MS = 240_000;
+export const SOVEREIGN_SPATIAL_PREPARE_NETWORK_TIMEOUT_MS = 300_000;
 // Keep multi-step mailbox work comfortably inside the parent outbox guard's
 // 15-minute child lifetime so a slow plan returns a terminal receipt instead
 // of being killed by the guard with its ACCEPTED command still unresolved.
@@ -123,9 +152,15 @@ function validateRemoteControllerActivity(value) {
   if (value.schemaVersion !== 'stephanos.sovereign-controller-activity-publish.v1') {
     return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_SCHEMA_INVALID', { requested: true });
   }
+  if (typeof value.controllerId !== 'string') {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_CONTROLLER_INVALID', { requested: true });
+  }
   const controllerId = text(value.controllerId);
   if (!CANONICAL_CONTROLLER_IDS.has(controllerId)) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_CONTROLLER_INVALID', { requested: true });
+  }
+  if (typeof value.runId !== 'string') {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_RUN_INVALID', { requested: true });
   }
   const runId = text(value.runId);
   if (!/^[A-Za-z0-9._-]{1,80}$/.test(runId)) {
@@ -133,6 +168,9 @@ function validateRemoteControllerActivity(value) {
   }
   if (typeof value.observedEnabled !== 'boolean') {
     return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_ENABLEMENT_INVALID', { requested: true });
+  }
+  if (typeof value.executionState !== 'string') {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_STATE_INVALID', { requested: true });
   }
   const executionState = text(value.executionState).toUpperCase();
   if (!CONTROLLER_ACTIVITY_EXECUTION_STATES.has(executionState)) {
@@ -147,9 +185,9 @@ function validateRemoteControllerActivity(value) {
     const candidate = normalized[key];
     const legacyCountCandidate = typeof candidate === 'number'
       ? candidate
-      : (typeof candidate === 'string' && /^\\d+$/.test(candidate.trim()) ? Number(candidate) : null);
+      : (typeof candidate === 'string' && /^[0-9]+$/.test(candidate.trim()) ? Number(candidate) : null);
     if (Number.isSafeInteger(legacyCountCandidate) && legacyCountCandidate >= 0 && legacyCountCandidate <= 15) {
-      if (normalized[countKey] !== undefined && Number(normalized[countKey]) !== legacyCountCandidate) {
+      if (normalized[countKey] !== undefined && normalized[countKey] !== legacyCountCandidate) {
         return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_COUNT_INVALID', { requested: true });
       }
       normalized[countKey] = legacyCountCandidate;
@@ -167,10 +205,15 @@ function validateRemoteControllerActivity(value) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_ARRAY_INVALID', { requested: true });
   }
   const laneCounts = [normalized.activeLaneCount, normalized.parkedLaneCount].filter((item) => item !== undefined);
-  if (laneCounts.some((item) => !Number.isSafeInteger(Number(item)) || Number(item) < 0 || Number(item) > 15)) {
+  if (laneCounts.some((item) => !Number.isSafeInteger(item) || item < 0 || item > 15)) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_COUNT_INVALID', { requested: true });
   }
-  const materialActionsSucceeded = Number(normalized.materialActionsSucceeded ?? 0);
+  const materialActionsSucceeded = normalized.materialActionsSucceeded === undefined
+    ? 0 : normalized.materialActionsSucceeded;
+  if (!Number.isSafeInteger(materialActionsSucceeded)
+    || materialActionsSucceeded < 0 || materialActionsSucceeded > 100_000) {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_COUNT_INVALID', { requested: true });
+  }
   const materialLaneCount = Array.isArray(normalized.materialLanes) ? normalized.materialLanes.length : 0;
   const proofRefCount = Array.isArray(normalized.proofRefs) ? normalized.proofRefs.length : 0;
   if ((materialActionsSucceeded > 0 || materialLaneCount > 0) && proofRefCount === 0) {
@@ -180,8 +223,15 @@ function validateRemoteControllerActivity(value) {
     value.materialActionsSucceeded, value.goalsAdvanced, value.sourceChanges,
     value.reviewsAdvanced, value.mergesCompleted, value.safeEligibleWorkRemaining,
   ].filter((item) => item !== undefined);
-  if (counts.some((item) => !Number.isSafeInteger(Number(item)) || Number(item) < 0 || Number(item) > 100_000)) {
+  if (counts.some((item) => !Number.isSafeInteger(item) || item < 0 || item > 100_000)) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_COUNT_INVALID', { requested: true });
+  }
+  // Outcome counters are completed-material claims, not status-only telemetry.
+  // They must not bypass proof by reporting zero material actions and lanes.
+  const materialOutcomeClaimed = ['goalsAdvanced', 'sourceChanges', 'reviewsAdvanced', 'mergesCompleted']
+    .some((key) => (normalized[key] ?? 0) > 0);
+  if (materialOutcomeClaimed && materialActionsSucceeded === 0 && materialLaneCount === 0) {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_MATERIAL_PROOF_REQUIRED', { requested: true });
   }
   return Object.freeze({
     ok: true,
@@ -292,7 +342,7 @@ function run(spawnSyncFn, executable, args, options = {}) {
     ...options,
   });
   return Object.freeze({
-    ok: !result?.error && Number(result?.status) === 0,
+    ok: !result?.error && result?.status === 0,
     status: Number.isInteger(result?.status) ? result.status : null,
     stdout: String(result?.stdout || ''),
     stderr: String(result?.stderr || ''),
@@ -324,9 +374,11 @@ function sovereignCommanderRepairEnvelopeRequired(command = {}) {
 }
 
 export function sovereignCommanderRemoteNetworkTimeoutMs(command = {}, requestedTimeoutMs) {
-  const fallbackMs = sovereignCommanderRepairEnvelopeRequired(command)
-    ? SOVEREIGN_COMMANDER_REMOTE_REPAIR_NETWORK_TIMEOUT_MS
-    : SOVEREIGN_COMMANDER_REMOTE_NETWORK_TIMEOUT_MS;
+  const fallbackMs = command.remoteAction === SPATIAL_PREPARE_ACTION
+    ? SOVEREIGN_SPATIAL_PREPARE_NETWORK_TIMEOUT_MS
+    : sovereignCommanderRepairEnvelopeRequired(command)
+      ? SOVEREIGN_COMMANDER_REMOTE_REPAIR_NETWORK_TIMEOUT_MS
+      : SOVEREIGN_COMMANDER_REMOTE_NETWORK_TIMEOUT_MS;
   return boundedRemoteNetworkTimeoutMs(requestedTimeoutMs, fallbackMs);
 }
 
@@ -435,6 +487,194 @@ async function postMcp(fetchFn, token, message, sessionId = '', timeoutMs = SOVE
   });
 }
 
+// A parsed health rejection occurs before credentials or any MCP POST. Preserve
+// that local fact in process memory only; it is not an authenticated owner
+// refusal and cannot be reconstructed from a blocker, JSON or a saved receipt.
+const maintenancePreDispatchRefusals = new WeakMap();
+function maintenanceProtocolRefusal(request) {
+  const blocked = fail('SOVEREIGN_MAINTENANCE_OWNER_PROTOCOL_REQUIRED');
+  if (request && typeof request === 'object' && !Array.isArray(request)
+    && Object.isFrozen(request) && request.arguments && Object.isFrozen(request.arguments)
+    && SOVEREIGN_COMMANDER_REMOTE_ACTIONS.includes(request.actionId)
+    && request.arguments.actionId === request.actionId) {
+    maintenancePreDispatchRefusals.set(blocked, Object.freeze({ request, actionId: request.actionId }));
+  }
+  return blocked;
+}
+
+export function consumeSovereignMaintenancePreDispatchRefusalV1(blocked, request) {
+  const binding = maintenancePreDispatchRefusals.get(blocked);
+  maintenancePreDispatchRefusals.delete(blocked);
+  return Boolean(binding && binding.request === request && binding.actionId === request.actionId
+    && request.arguments.actionId === binding.actionId
+    && blocked.ok === false && blocked.blocker === 'SOVEREIGN_MAINTENANCE_OWNER_PROTOCOL_REQUIRED');
+}
+
+// Private local callers reuse the existing bounded authenticated MCP transport.
+// No health snapshot grants admission, no local child fallback, and no attempt
+// to start/recycle an unavailable owner is permitted on this delegation path.
+function captureCorrelatedMaintenanceRequest(request) {
+  try {
+    if (!request || typeof request !== 'object' || Array.isArray(request)
+      || Object.getPrototypeOf(request) !== Object.prototype) return null;
+    const keys = Reflect.ownKeys(request);
+    if (keys.some(key => !['actionId', 'arguments', 'timeoutMs', 'coreContinuation'].includes(key))
+      || !['actionId', 'arguments', 'coreContinuation'].every(key => Object.hasOwn(request, key))
+      || keys.some(key => !Object.hasOwn(Object.getOwnPropertyDescriptor(request, key), 'value'))) return null;
+    const coreContinuation = captureCoreRepairContinuationV1(request.coreContinuation);
+    const args = request.arguments;
+    if (!coreContinuation || request.actionId !== coreContinuation.actionId
+      || !args || typeof args !== 'object' || Object.getPrototypeOf(args) !== Object.prototype
+      || Reflect.ownKeys(args).length !== 1
+      || Object.getOwnPropertyDescriptor(args, 'actionId')?.value !== coreContinuation.actionId
+      || (Object.hasOwn(request, 'timeoutMs') && (!Number.isSafeInteger(request.timeoutMs)
+        || request.timeoutMs < 1 || request.timeoutMs > 270_000))) return null;
+    return Object.freeze({ actionId: coreContinuation.actionId,
+      arguments: Object.freeze({ actionId: coreContinuation.actionId }), coreContinuation,
+      ...(Object.hasOwn(request, 'timeoutMs') ? { timeoutMs: request.timeoutMs } : {}) });
+  } catch { return null; }
+}
+
+export async function callSovereignMaintenanceOwnerV1(request, options = {}) {
+  const correlated = request && typeof request === 'object' && 'coreContinuation' in request;
+  const captured = correlated ? captureCorrelatedMaintenanceRequest(request) : null;
+  if (correlated && !captured) return fail('SOVEREIGN_CORE_REPAIR_CORRELATION_INVALID');
+  // Snapshot the closed original identity before transport awaits. Legacy
+  // callers retain their existing request object and protocol refusal witness.
+  const executionRequest = captured || request;
+  const fetchFn = options.fetchFn || globalThis.fetch;
+  const readFileFn = options.readFileFn || readFile;
+  let token = '', sessionId = '';
+  try {
+    const healthExchange = await fetchTextWithDeadline(fetchFn, HEALTH_URL + '?view=protocol', { method: 'GET' }, 3_000);
+    const health = JSON.parse(healthExchange.bodyText || 'null');
+    if (!healthExchange.response.ok || health?.ok !== true || health.service !== 'stephanos-sovereign-commander'
+        || health.observationScope !== 'TRANSPORT_PROTOCOL_ONLY' || health.maintenanceAdmissionProven !== false
+        || health.maintenanceOwnerAdmissionVersion !== SOVEREIGN_MAINTENANCE_OWNER_VERSION) {
+      return maintenanceProtocolRefusal(request);
+    }
+    token = text(await readFileFn(fixedTokenPath(options.env || process.env), 'utf8'));
+    if (token.length < 32) return fail('SOVEREIGN_MAINTENANCE_OWNER_TOKEN_UNAVAILABLE');
+    const init = await postMcp(fetchFn, token, { jsonrpc: '2.0', id: 1, method: 'initialize',
+      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'sovereign-existing-owner-delegation', version: '1' } } }, '', 3_000);
+    if (!init.ok || !init.sessionId || init.body?.error) return fail('SOVEREIGN_MAINTENANCE_OWNER_INITIALIZE_FAILED');
+    sessionId = init.sessionId;
+    const initialized = await postMcp(fetchFn, token, { jsonrpc: '2.0', method: 'notifications/initialized' }, init.sessionId, 3_000);
+    const listed = await postMcp(fetchFn, token, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, init.sessionId, 3_000);
+    if (!initialized.ok || !listed.ok || !listed.body?.result?.tools?.some(tool => tool.name === 'maintenance_action')) {
+      return fail('SOVEREIGN_MAINTENANCE_OWNER_TOOL_UNAVAILABLE');
+    }
+    if (captured) {
+      // A legacy MCP accepts unknown maintenance fields and generates a new
+      // session identity. Never send a correlated executable POST until this
+      // same authenticated session proves the new protocol and the original
+      // durable PREPARED tuple. The owner still revalidates its native CAS.
+      const tools = listed.body.result.tools;
+      if (!['maintenance_request_status', 'maintenance_request_prepare']
+        .every(name => tools.some(tool => tool.name === name)))
+        return fail('SOVEREIGN_CORE_REPAIR_OWNER_PROTOCOL_REQUIRED');
+      const observed = await postMcp(fetchFn, token, { jsonrpc: '2.0', id: 3, method: 'tools/call',
+        params: { name: 'maintenance_request_status', arguments: { continuation: captured.coreContinuation } } },
+      sessionId, 15_000);
+      const status = observed.ok && !observed.body?.error
+        ? captureCoreRepairContinuationStatusV1(observed.body?.result?.structuredContent) : null;
+      if (!status || !sameCoreRepairContinuationV1(status.continuation, captured.coreContinuation))
+        return fail('SOVEREIGN_CORE_REPAIR_OWNER_PROTOCOL_REQUIRED');
+      if (status.state !== 'PREPARED' || status.sameRequestDeliveryAllowed !== true
+        || status.historyAuthenticated !== true || status.observerSourceHead !== captured.coreContinuation.sourceHead)
+        return fail('SOVEREIGN_CORE_REPAIR_ORIGINAL_REQUEST_NOT_PREPARED', { coreRequestStatus: status });
+    }
+    const timeoutMs = Number.isSafeInteger(executionRequest.timeoutMs) ? Math.min(285_000, executionRequest.timeoutMs + 15_000) : 285_000;
+    const called = await postMcp(fetchFn, token, { jsonrpc: '2.0', id: captured ? 4 : 3, method: 'tools/call',
+      params: { name: 'maintenance_action', arguments: { ...executionRequest.arguments, actionId: executionRequest.actionId,
+        ...(captured ? { coreContinuation: captured.coreContinuation } : {}) } } }, init.sessionId, timeoutMs);
+    const result = called.body?.result?.structuredContent;
+    const coreRequestStatus = captured ? captureCoreRepairContinuationStatusV1(result?.coreRequestStatus) : null;
+    if (!called.ok || !result || result.command?.plan?.processId !== executionRequest.actionId
+      || (captured && (result.command.commandId !== captured.coreContinuation.requestId
+        || result.command.missionId !== captured.coreContinuation.missionId
+        || !sameCoreRepairContinuationV1(result.coreContinuation, captured.coreContinuation)
+        || !coreRequestStatus
+        || !sameCoreRepairContinuationV1(coreRequestStatus.continuation, captured.coreContinuation)))) {
+      return fail('SOVEREIGN_MAINTENANCE_OWNER_RECEIPT_INVALID');
+    }
+    if (result.ok === true) {
+      const expected = createHash('sha256').update(JSON.stringify({ commandId: result.command.commandId,
+        missionId: result.command.missionId, operation: result.command.operation, plan: result.command.plan,
+        contentText: result.contentText, structuredContent: result.structuredContent })).digest('hex');
+      if (result.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED' || result.proofHash !== expected) {
+        return fail('SOVEREIGN_MAINTENANCE_OWNER_RECEIPT_INVALID');
+      }
+    }
+    return captured ? Object.freeze({ ...result, coreContinuation: captured.coreContinuation, coreRequestStatus }) : result;
+  } catch { return fail('SOVEREIGN_MAINTENANCE_OWNER_UNAVAILABLE'); }
+  finally {
+    if (sessionId && token) {
+      try { await fetchTextWithDeadline(fetchFn, MCP_URL, { method: 'DELETE', headers: {
+        authorization: `Bearer ${token}`, 'mcp-session-id': sessionId,
+      } }, 3_000); } catch {}
+    }
+  }
+}
+
+// A separate fixed observation reuses the same authenticated owner transport.
+// It never invokes maintenance_action, restarts the owner, reserves custody,
+// retries a delivery or treats a latest IDLE health projection as history.
+async function exchangeCoreMaintenanceRequest(request, options, toolName) {
+  const query = (toolName === 'maintenance_request_prepare'
+    ? captureCoreRepairPrepareRequestV1 : captureCoreRepairStatusRequestV1)(request);
+  if (!query)
+    return fail('SOVEREIGN_MAINTENANCE_REQUEST_STATUS_ARGUMENTS_INVALID');
+  const fetchFn = options.fetchFn || globalThis.fetch;
+  const readFileFn = options.readFileFn || readFile;
+  let token = '', sessionId = '';
+  try {
+    const exchange = await fetchTextWithDeadline(fetchFn, HEALTH_URL + '?view=protocol', { method: 'GET' }, 3_000);
+    const health = JSON.parse(exchange.bodyText || 'null');
+    if (!exchange.response.ok || health?.ok !== true || health.service !== 'stephanos-sovereign-commander'
+      || health.observationScope !== 'TRANSPORT_PROTOCOL_ONLY' || health.maintenanceAdmissionProven !== false
+      || health.maintenanceOwnerAdmissionVersion !== SOVEREIGN_MAINTENANCE_OWNER_VERSION)
+      return fail('SOVEREIGN_MAINTENANCE_REQUEST_STATUS_PROTOCOL_REQUIRED');
+    token = text(await readFileFn(fixedTokenPath(options.env || process.env), 'utf8'));
+    if (token.length < 32) return fail('SOVEREIGN_MAINTENANCE_REQUEST_STATUS_TOKEN_UNAVAILABLE');
+    const init = await postMcp(fetchFn, token, { jsonrpc: '2.0', id: 1, method: 'initialize',
+      params: { protocolVersion: '2025-06-18', capabilities: {},
+        clientInfo: { name: 'sovereign-original-core-request-observer', version: '1' } } }, '', 3_000);
+    if (!init.ok || !init.sessionId || init.body?.error)
+      return fail('SOVEREIGN_MAINTENANCE_REQUEST_STATUS_INITIALIZE_FAILED');
+    sessionId = init.sessionId;
+    const initialized = await postMcp(fetchFn, token, { jsonrpc: '2.0', method: 'notifications/initialized' }, sessionId, 3_000);
+    const listed = await postMcp(fetchFn, token, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, sessionId, 3_000);
+    if (!initialized.ok || !listed.ok
+      || !listed.body?.result?.tools?.some(tool => tool.name === toolName))
+      return fail('SOVEREIGN_MAINTENANCE_REQUEST_STATUS_TOOL_UNAVAILABLE');
+    const called = await postMcp(fetchFn, token, { jsonrpc: '2.0', id: 3, method: 'tools/call',
+      params: { name: toolName, arguments: query } }, sessionId, 15_000);
+    const status = called.ok && !called.body?.error
+      ? captureCoreRepairContinuationStatusV1(called.body?.result?.structuredContent) : null;
+    if (!status || (query.continuation && !sameCoreRepairContinuationV1(query.continuation, status.continuation)))
+      return fail('SOVEREIGN_MAINTENANCE_REQUEST_STATUS_RECEIPT_INVALID');
+    return status;
+  } catch { return fail('SOVEREIGN_MAINTENANCE_REQUEST_STATUS_UNAVAILABLE'); }
+  finally {
+    if (sessionId && token) {
+      try { await fetchTextWithDeadline(fetchFn, MCP_URL, { method: 'DELETE', headers: {
+        authorization: `Bearer ${token}`, 'mcp-session-id': sessionId,
+      } }, 3_000); } catch {}
+    }
+  }
+}
+
+export async function querySovereignMaintenanceRequestStatusV1(request = {}, options = {}) {
+  return exchangeCoreMaintenanceRequest(request, options, 'maintenance_request_status');
+}
+
+// Preparation is the existing owner's fixed metadata CAS, separate from its
+// executable endpoint. The caller cannot choose a tool, payload or native path.
+export async function prepareSovereignMaintenanceRequestV1(request, options = {}) {
+  return exchangeCoreMaintenanceRequest(request, options, 'maintenance_request_prepare');
+}
+
 function safeAiCommanderAcceptanceProjection(value = {}, processId = '') {
   if (processId !== 'prove-stephanos-ai-commander') return null;
   const raw = String(value?.structuredContent?.stdout || '');
@@ -490,6 +730,39 @@ function safeAiCommanderAcceptanceProjection(value = {}, processId = '') {
     remoteCommanderRequired: false,
     arbitraryShellAllowed: false, sourceMutationAllowed: false,
     mergeAuthority: false, coreAwakeProven: false, physicalWorkerPickupProven: false,
+  });
+}
+
+export function safeBrowserObservationProjection(value = {}, processId = '') {
+  if (processId !== 'observe-open-stephanos-tabs') return null;
+  const stdout = String(value?.structuredContent?.stdout || '');
+  const line = stdout.split(/\r?\n/).find((entry) => entry.startsWith('SOVEREIGN_BROWSER_OBSERVATION_RESULT='));
+  let observed;
+  try { observed = JSON.parse(line.slice('SOVEREIGN_BROWSER_OBSERVATION_RESULT='.length)); } catch { return null; }
+  if (observed?.schemaVersion !== 'stephanos.sovereign-browser-observation.v1'
+    || observed.readOnly !== true || observed.observationOnly !== true
+    || observed.servedHeadVerified !== false || observed.functionalAcceptanceVerified !== false
+    || !['BROWSER_OBSERVATION_CAPTURED', 'BROWSER_OBSERVATION_DIAGNOSTIC', 'BROWSER_OBSERVATION_PARTIAL', 'BROWSER_OBSERVATION_BLOCKED'].includes(observed.finalVerdict)) return null;
+  const count = (number) => Number.isSafeInteger(number) && number >= 0 && number <= 8 ? number : null;
+  const blocker = text(observed.blocker);
+  const observedAtUtc = text(observed.observedAtUtc);
+  const evidenceHash = text(observed.evidenceHash).toLowerCase();
+  return Object.freeze({
+    schemaVersion: 'stephanos.sovereign-browser-observation.v1',
+    ok: browserObservationCompleteForAction(observed),
+    finalVerdict: observed.finalVerdict,
+    blocker: /^[A-Z0-9_]{0,96}$/.test(blocker) ? blocker : '',
+    observedAtUtc: browserObservationTimestampValid(observedAtUtc) ? observedAtUtc : '',
+    connectedTabCount: count(observed.connectedTabCount),
+    admittedTabCount: count(observed.admittedTabCount),
+    observedTabCount: count(observed.observedTabCount),
+    screenshotCount: count(observed.screenshotCount),
+    diagnosticTabCount: count(observed.diagnosticTabCount),
+    evidenceHash: PROOF_HASH_PATTERN.test(evidenceHash) ? evidenceHash : '',
+    observationOnly: true,
+    servedHeadVerified: false,
+    functionalAcceptanceVerified: false,
+    readOnly: true,
   });
 }
 
@@ -555,6 +828,38 @@ function safeRuntimeProofProjection(value = {}, processId = '') {
     receiptCaptured: Boolean(proof.receiptPath),
     blocker: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(blocker) ? blocker : '',
   });
+}
+
+function browserObservationTimestampValid(value) {
+  return typeof value === 'string'
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
+    && Number.isFinite(Date.parse(value))
+    && new Date(value).toISOString() === value;
+}
+
+export function browserObservationCompleteForAction(proof = null) {
+  const common = proof?.ok === true
+    && proof?.schemaVersion === 'stephanos.sovereign-browser-observation.v1'
+    && proof?.readOnly === true
+    && proof?.observationOnly === true
+    && proof?.servedHeadVerified === false
+    && proof?.functionalAcceptanceVerified === false
+    && typeof proof?.evidenceHash === 'string' && /^[a-f0-9]{64}$/.test(proof.evidenceHash)
+    && browserObservationTimestampValid(proof?.observedAtUtc)
+    && (proof?.blocker === undefined || proof.blocker === '')
+    && Number.isSafeInteger(proof?.diagnosticTabCount)
+    && proof.diagnosticTabCount >= 1 && proof.diagnosticTabCount <= 8
+    && proof?.connectedTabCount === proof.diagnosticTabCount
+    && proof?.admittedTabCount === proof.diagnosticTabCount;
+  // Match the fixed native host: one admitted foreground screenshot or a scan
+  // with no screenshots. Every reported tab count remains required evidence.
+  const visual = proof?.finalVerdict === 'BROWSER_OBSERVATION_CAPTURED'
+    && proof?.observedTabCount === 1
+    && proof?.screenshotCount === 1;
+  const diagnostic = proof?.finalVerdict === 'BROWSER_OBSERVATION_DIAGNOSTIC'
+    && proof?.observedTabCount === 0
+    && proof?.screenshotCount === 0;
+  return common && (visual || diagnostic);
 }
 
 function runtimeProofCompleteForAction(actionId = '', proof = null, expectedHead = '') {
@@ -632,14 +937,54 @@ function safeBattleBridgeObservationProjection(value = {}, processId = '') {
       })];
     }),
   );
-  const safeService = (service = {}) => Object.freeze({
-    reachable: service?.reachable === true,
-    ready: service?.ready === true,
-    httpStatus: safeIntegerOrNull(service?.httpStatus, 599) ?? 0,
-  });
+  const safeBackendConnection = (value, probe) => {
+    const identity = value?.backendIdentity;
+    const origin = 'https://stephanos-control-tower.timelesspearl.chatgpt.site';
+    const observed = probe.reachable && probe.ready && probe.httpStatus >= 200 && probe.httpStatus < 300
+      && value?.schemaVersion === 'stephanos.battle-bridge-backend-connection.v1'
+      && value?.observed === true
+      && value?.healthSchemaVersion === 'stephanos.backend-health.v1'
+      && value?.service === 'stephanos-server'
+      && identity?.schemaVersion === 'stephanos.backend-runtime-identity.v1'
+      && identity?.runtimeId === 'stephanos-battle-bridge-backend'
+      && typeof identity?.sourceHead === 'string' && /^[a-f0-9]{40}$/.test(identity.sourceHead)
+      && value?.controlTowerOrigin === origin
+      && value?.browserAccessProven === false
+      && value?.loadedSourceBytesProven === false
+      && value?.executionAuthority === false;
+    return Object.freeze({
+      schemaVersion: 'stephanos.battle-bridge-backend-connection.v1',
+      observed,
+      healthSchemaVersion: observed ? 'stephanos.backend-health.v1' : '',
+      service: observed ? 'stephanos-server' : '',
+      backendIdentity: observed ? Object.freeze({
+        schemaVersion: 'stephanos.backend-runtime-identity.v1',
+        runtimeId: 'stephanos-battle-bridge-backend',
+        sourceHead: identity.sourceHead,
+      }) : null,
+      controlTowerOrigin: origin,
+      controlTowerOriginConfigured: observed && typeof value.controlTowerOriginConfigured === 'boolean'
+        ? value.controlTowerOriginConfigured : null,
+      browserAccessProven: false,
+      loadedSourceBytesProven: false,
+      executionAuthority: false,
+    });
+  };
+  const safeService = (service = {}, id) => {
+    const probe = {
+      reachable: service?.reachable === true,
+      ready: service?.ready === true,
+      httpStatus: safeIntegerOrNull(service?.httpStatus, 599) ?? 0,
+    };
+    return Object.freeze({ ...probe,
+      ...(id === 'backend' ? { connection: safeBackendConnection(
+        Number.isInteger(service?.httpStatus) ? service?.connection : null, probe,
+      ) } : {}),
+    });
+  };
   const services = Object.freeze(Object.fromEntries(
     ['ui', 'backend', 'openclaw', 'sovereign-commander', 'ollama']
-      .map((id) => [id, safeService(parsed?.services?.[id])]),
+      .map((id) => [id, safeService(parsed?.services?.[id], id)]),
   ));
   const gpuName = safeShortText(parsed?.gpu?.name, /^[A-Za-z0-9][A-Za-z0-9 ._()+/\-]{0,119}$/, 120);
   const installedModels = safeModels(parsed?.ollama?.installedModels, false);
@@ -685,6 +1030,89 @@ function safeBattleBridgeObservationProjection(value = {}, processId = '') {
   });
 }
 
+
+function safeIgnitionDiagnosisProjection(value = {}, processId = '') {
+  if (processId !== 'diagnose-ignition') return null;
+  const envelope = findMaintenanceExecutionEnvelope(value);
+  const stdout = String(envelope?.structuredContent?.stdout || value?.structuredContent?.stdout || '');
+  const marker = 'SOVEREIGN_COMMANDER_IGNITION_DIAGNOSIS_RESULT=';
+  const line = stdout.split(/\r?\n/).find((entry) => entry.startsWith(marker));
+  if (!line) return null;
+  let parsed = null;
+  try { parsed = JSON.parse(line.slice(marker.length)); } catch {}
+  if (!parsed
+    || parsed.schemaVersion !== 'stephanos.sovereign-commander-ignition-diagnosis.v1'
+    || typeof parsed.ok !== 'boolean'
+    || parsed.readOnly !== true
+    || parsed.sourceMutationAllowed !== false
+    || parsed.arbitraryShellAllowed !== false
+    || parsed.mergeAuthority !== false
+    || parsed.pcRestartAllowed !== false
+    || parsed.rawLogsReturned !== false
+    || parsed.rawPathsReturned !== false
+    || parsed.secretMaterialIncluded !== false) return null;
+  const safeToken = (input, max = 160) => {
+    const candidate = text(input).slice(0, max);
+    return /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(candidate) ? candidate : '';
+  };
+  const safeTime = (input) => {
+    const milliseconds = Date.parse(text(input));
+    return Number.isFinite(milliseconds) ? new Date(milliseconds).toISOString() : '';
+  };
+  const safeService = (service = {}, requiredForIgnition = true) => Object.freeze({
+    ready: service?.ready === true,
+    requiredForIgnition,
+  });
+  const sourceHead = text(parsed.sourceHead).toLowerCase();
+  const nextRepairAction = text(parsed.nextRepairAction);
+  const allowedRepair = ['', 'restart-stephanos-runtime', 'repair-ui-4173'];
+  if ((sourceHead && !SHA_PATTERN.test(sourceHead))
+    || !allowedRepair.includes(nextRepairAction)) return null;
+  const phases = Object.freeze((Array.isArray(parsed?.supervisor?.phases) ? parsed.supervisor.phases : [])
+    .slice(0, 12).flatMap((phase) => {
+      const id = text(phase?.id).slice(0, 80);
+      const state = text(phase?.state).toLowerCase();
+      if (!id || !['pending','running','ready','degraded','blocked','failed'].includes(state)) return [];
+      return [Object.freeze({ id, state, blockerId: safeToken(phase?.blockerId) })];
+    }));
+  return Object.freeze({
+    schemaVersion: parsed.schemaVersion,
+    ok: parsed.ok === true,
+    observedAtUtc: safeTime(parsed.observedAtUtc),
+    sourceHead,
+    sourceExact: parsed.sourceExact === true,
+    readinessVerdict: safeToken(parsed.readinessVerdict, 80),
+    services: Object.freeze({
+      backend8787: safeService(parsed?.services?.backend8787),
+      stephanosUi4173: safeService(parsed?.services?.stephanosUi4173),
+      openClaw18789: safeService(parsed?.services?.openClaw18789, false),
+      sharedWorkspace: safeService(parsed?.services?.sharedWorkspace),
+    }),
+    supervisor: Object.freeze({
+      observed: parsed?.supervisor?.observed === true,
+      stale: parsed?.supervisor?.stale !== false,
+      observedAtUtc: safeTime(parsed?.supervisor?.observedAtUtc),
+      currentPhase: text(parsed?.supervisor?.currentPhase).slice(0, 80),
+      trafficLight: ['blue','green','amber','red','unknown'].includes(text(parsed?.supervisor?.trafficLight).toLowerCase())
+        ? text(parsed?.supervisor?.trafficLight).toLowerCase() : 'unknown',
+      blockerId: safeToken(parsed?.supervisor?.blockerId),
+      phases,
+    }),
+    repairRequired: parsed.repairRequired === true,
+    autoRepairEligible: parsed.autoRepairEligible === true,
+    nextRepairAction,
+    blocker: safeToken(parsed.blocker),
+    readOnly: true,
+    sourceMutationAllowed: false,
+    arbitraryShellAllowed: false,
+    mergeAuthority: false,
+    pcRestartAllowed: false,
+    rawLogsReturned: false,
+    rawPathsReturned: false,
+    secretMaterialIncluded: false,
+    finalVerdict: safeToken(parsed.finalVerdict),
+  });
+}
 
 function safeMeterStatusProjection(value = {}, processId = '') {
   if (processId !== 'meter-status') return null;
@@ -965,8 +1393,9 @@ export function safeCpuPressureSnapshotProjection(value = {}, processId = '') {
     || parsed.secretMaterialIncluded !== false
     || parsed.unknownMeansGreen !== false
     || parsed.finalVerdict !== 'BATTLE_BRIDGE_CPU_PRESSURE_SAMPLED') return null;
-  const sampleSeconds = Number(parsed.sampleSeconds);
-  const processorCount = Number(parsed.processorCount);
+  // Do not coerce missing, string or boolean native process evidence into numbers.
+  const sampleSeconds = parsed.sampleSeconds;
+  const processorCount = parsed.processorCount;
   const capturedAt = text(parsed.capturedAtUtc);
   if (!Number.isFinite(Date.parse(capturedAt))
     || !Number.isFinite(sampleSeconds) || sampleSeconds < 4 || sampleSeconds > 20
@@ -974,18 +1403,18 @@ export function safeCpuPressureSnapshotProjection(value = {}, processId = '') {
     || !Array.isArray(parsed.rows) || parsed.rows.length > 20) return null;
   const safeRows = [];
   for (const row of parsed.rows) {
-    const pid = Number(row?.pid);
-    const parentPid = Number(row?.parentPid);
+    const pid = row?.pid;
+    const parentPid = row?.parentPid;
     const processName = text(row?.processName);
     const startedAtUtc = text(row?.startedAtUtc);
     const script = text(row?.script);
-    const cpuPercent = row?.cpuPercent === null ? null : Number(row?.cpuPercent);
+    const cpuPercent = row?.cpuPercent;
     if (!Number.isSafeInteger(pid) || pid < 1 || pid > 2_147_483_647
       || !Number.isSafeInteger(parentPid) || parentPid < 0 || parentPid > 2_147_483_647
       || !CPU_SNAPSHOT_PROCESS_NAMES.has(processName.toLowerCase())
       || (startedAtUtc && !Number.isFinite(Date.parse(startedAtUtc)))
       || (script && !CPU_SNAPSHOT_SCRIPT_NAMES.has(script.toLowerCase()))
-      || (cpuPercent !== null && (!Number.isFinite(cpuPercent) || cpuPercent < 0 || cpuPercent > 100))
+      || (cpuPercent !== null && (typeof cpuPercent !== 'number' || !Number.isFinite(cpuPercent) || cpuPercent < 0 || cpuPercent > 100))
       || typeof row?.sampleMatched !== 'boolean') return null;
     safeRows.push(Object.freeze({
       pid,
@@ -1045,11 +1474,10 @@ function safeVisibilitySnapshotProjection(value = {}, processId = '') {
     const ms = Date.parse(candidate);
     return Number.isFinite(ms) ? new Date(ms).toISOString() : '';
   };
-  const bounded = (input, max = 1_000_000) => {
-    if (input === null || input === undefined || input === '') return null;
-    const number = Number(input);
-    return Number.isSafeInteger(number) && number >= 0 && number <= max ? number : null;
-  };
+  const bounded = (input, max = 1_000_000) => (
+    typeof input === 'number' && Number.isSafeInteger(input)
+      && input >= 0 && input <= max ? input : null
+  );
   const safeState = (input, max = 160) => {
     const candidate = text(input).toUpperCase().slice(0, max);
     return /^[A-Z0-9._:-]{0,160}$/.test(candidate) ? candidate : '';
@@ -1268,6 +1696,8 @@ function safeVisibilitySnapshotProjection(value = {}, processId = '') {
     const candidate = safeState(input, 20);
     return ['GREEN', 'AMBER', 'RED', 'GREY'].includes(candidate) ? candidate : 'GREY';
   };
+  const maintenanceCustody = projectMaintenanceCustodyVisibilityV1(parsed.maintenanceCustody);
+  const maintenanceLight = maintenanceCustodyVisibilityLightV1(maintenanceCustody);
   const health = Object.freeze({
     repository: safeLight(parsed?.health?.repository),
     core: safeLight(parsed?.health?.core),
@@ -1275,6 +1705,7 @@ function safeVisibilitySnapshotProjection(value = {}, processId = '') {
     services: safeLight(parsed?.health?.services),
     laneRefill: safeLight(parsed?.health?.laneRefill),
     transport: safeLight(parsed?.health?.transport),
+    maintenanceCustody: maintenanceLight,
   });
   const capturedAtUtc = safeTime(parsed.capturedAtUtc);
   const finalVerdict = safeState(parsed.finalVerdict, 120);
@@ -1297,6 +1728,7 @@ function safeVisibilitySnapshotProjection(value = {}, processId = '') {
     core,
     headSync,
     selfHeal,
+    maintenanceCustody,
     controllers,
     meters,
     relay,
@@ -1312,42 +1744,20 @@ function safeVisibilitySnapshotProjection(value = {}, processId = '') {
     pcRestartAuthority: false,
     remoteCommanderRequired: false,
     unknownMeansGreen: false,
-    finalVerdict,
+    finalVerdict: maintenanceLight === 'RED' ? 'SOVEREIGN_VISIBILITY_SNAPSHOT_ATTENTION_REQUIRED'
+      : maintenanceLight === 'AMBER' && finalVerdict === 'SOVEREIGN_VISIBILITY_SNAPSHOT_READY'
+        ? 'SOVEREIGN_VISIBILITY_SNAPSHOT_DEGRADED_OR_INCOMPLETE' : finalVerdict,
   });
 }
 
 function safeCapabilityParityProjection(value = {}, processId = '') {
   if (processId !== 'reconcile-remote-commander-parity') return null;
-  const stdout = String(value?.structuredContent?.stdout || '');
   const prefix = 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RESULT=';
-  const line = stdout.split(/\r?\n/).find((entry) => entry.startsWith(prefix));
+  const line = String(value?.structuredContent?.stdout || '').split(/\r?\n/).find(entry => entry.startsWith(prefix));
   if (!line) return null;
-  let parsed = null;
-  try { parsed = JSON.parse(line.slice(prefix.length)); } catch {}
-  if (!parsed || parsed.ok !== true) return null;
-  const bounded = (input) => {
-    const number = Number(input);
-    return Number.isSafeInteger(number) && number >= 0 && number <= 10000 ? number : null;
-  };
-  const retainedCapabilityCount = bounded(parsed.retainedCapabilityCount);
-  const parityPresentCount = bounded(parsed.parityPresentCount);
-  const buildableGapCount = bounded(parsed.buildableGapCount);
-  const boundaryHoldCount = bounded(parsed.boundaryHoldCount);
-  if ([retainedCapabilityCount, parityPresentCount, buildableGapCount, boundaryHoldCount].some((entry) => entry === null)) return null;
-  const finalVerdict = text(parsed.finalVerdict);
-  if (!['SOVEREIGN_COMMANDER_CAPABILITY_PARITY_GREEN', 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_GAPS_TRACKED'].includes(finalVerdict)) return null;
-  return Object.freeze({
-    canonicalOwnerGoal: text(parsed.canonicalOwnerGoal) === '#2573' ? '#2573' : '',
-    retainedCapabilityCount,
-    parityPresentCount,
-    buildableGapCount,
-    boundaryHoldCount,
-    zeroGapInvariantSatisfied: buildableGapCount === 0,
-    closureRequired: buildableGapCount > 0,
-    daemonMayReportGreen: buildableGapCount === 0,
-    mustContinueUntilZero: true,
-    finalVerdict,
-  });
+  let parsed;
+  try { parsed = JSON.parse(line.slice(prefix.length)); } catch { return null; }
+  return parsed?.ok === true ? projectSovereignCapabilityCatalogTruth(parsed) : null;
 }
 
 function safeStarfieldVrTelemetryArchiveProjection(value = {}, processId = '') {
@@ -1556,7 +1966,7 @@ function safePreservationConvergenceProjection(value = {}, command = {}) {
   const executionEnvelope = findMaintenanceExecutionEnvelope(value);
   const source = Object.keys(executionEnvelope).length > 0 ? executionEnvelope : value;
   const processId = text(source?.command?.plan?.processId);
-  const status = Number(source?.structuredContent?.status);
+  const status = source?.structuredContent?.status;
   const stdout = String(source?.structuredContent?.stdout || '');
   const marker = 'SOVEREIGN_PRESERVATION_CONVERGENCE_RESULT=';
   const line = stdout.split(/\r?\n/).find((entry) => entry.startsWith(marker));
@@ -1660,8 +2070,8 @@ function safeControllerActivityPublicationProjection(value = {}, processId = '')
   const statusId = text(parsed?.statusId);
   const proofId = text(parsed?.proofId);
   const executionState = text(parsed?.executionState).toUpperCase();
-  const materialLaneCount = Number(parsed?.materialLaneCount);
-  const materialActionsSucceeded = Number(parsed?.materialActionsSucceeded);
+  const materialLaneCount = parsed?.materialLaneCount;
+  const materialActionsSucceeded = parsed?.materialActionsSucceeded;
   if (!parsed
     || parsed.schemaVersion !== 'stephanos.sovereign-controller-activity-publish.v1'
     || parsed.ok !== true
@@ -1701,7 +2111,7 @@ function safeMaintenanceProjection(value = {}) {
   const source = Object.keys(executionEnvelope).length > 0 ? executionEnvelope : value;
   const proofHash = text(source?.proofHash).toLowerCase();
   const processId = text(source?.command?.plan?.processId);
-  const status = Number(source?.structuredContent?.status);
+  const status = source?.structuredContent?.status;
   const errorCode = text(source?.structuredContent?.errorCode);
   return Object.freeze({
     ok: source?.ok === true,
@@ -1711,6 +2121,7 @@ function safeMaintenanceProjection(value = {}) {
     status: Number.isInteger(status) ? status : null,
     errorCode: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(errorCode) ? errorCode : '',
     runtimeProof: safeRuntimeProofProjection(source, processId),
+    browserObservation: safeBrowserObservationProjection(source, processId),
     aiCommanderAcceptance: safeAiCommanderAcceptanceProjection(source, processId),
     observation: safeBattleBridgeObservationProjection(source, processId),
     meterStatus: safeMeterStatusProjection(source, processId),
@@ -1721,12 +2132,80 @@ function safeMaintenanceProjection(value = {}) {
   });
 }
 
+const FLEET_MAINTENANCE_OWNER_BLOCKERS = new Set([
+  SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER,
+  'SOVEREIGN_MAINTENANCE_OWNER_BUSY',
+  'SOVEREIGN_MAINTENANCE_OWNER_UNAVAILABLE',
+]);
+
+function safeFleetMaintenanceFailureProjection(value = {}, expectedAction = '') {
+  if (expectedAction !== FLEET_SUPERVISOR_ACTION) return null;
+  let source = value;
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
+    // Wrappers may nest, but another command cannot lend its child's identity.
+    if (Object.hasOwn(source, 'command')) break;
+    source = depth < 4 ? source.structuredContent : null;
+  }
+  const command = source?.command;
+  if (source?.ok !== false || command?.dispatchAllowed !== true
+    || command.operation !== 'MAINTENANCE_ACTION'
+    || command.plan?.kind !== 'fixed-process'
+    || command.plan.processId !== expectedAction) return null;
+  const execution = source.structuredContent;
+  let errorCode = '';
+  let executionBlocker;
+  if (source.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED') {
+    if (!FLEET_MAINTENANCE_OWNER_BLOCKERS.has(source.blocker)) return null;
+    // A pre-launch owner denial has no execution output. A post-execution
+    // custody hold is distinct: it must carry the canonical negative evidence,
+    // and never supplies a successful fleet terminal receipt or custody release.
+    if (Object.hasOwn(source, 'structuredContent')) {
+      if (source.blocker !== SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER
+        || !execution || typeof execution !== 'object' || Array.isArray(execution)
+        || typeof execution.ok !== 'boolean'
+        || !(execution.status === null || Number.isInteger(execution.status))
+        || typeof execution.signal !== 'string' || typeof execution.errorCode !== 'string'
+        || execution.ok !== (execution.status === 0 && !execution.signal && !execution.errorCode)
+        || typeof execution.stdout !== 'string' || typeof execution.stderr !== 'string'
+        || !sovereignMaintenanceCustodyUnprovenV1(execution,
+          readSovereignMaintenanceTerminalReceiptV1(execution.stdout, expectedAction), expectedAction)) return null;
+      if (['ETIMEDOUT', 'ABORT_ERR'].includes(execution.errorCode)) errorCode = execution.errorCode;
+    } else if (Object.hasOwn(source, 'status')) return null;
+    executionBlocker = source.blocker;
+  } else if (source.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_FAILED') {
+    if (!execution || execution.ok !== false || execution.status !== null
+      || !['ETIMEDOUT', 'ABORT_ERR'].includes(execution.errorCode)
+      || typeof execution.stdout !== 'string' || typeof execution.stderr !== 'string') return null;
+    errorCode = execution.errorCode;
+    executionBlocker = SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER;
+  } else return null;
+  return Object.freeze({ processId: expectedAction, status: null, errorCode, executionBlocker });
+}
+
+function safeFleetSupervisorExecutionProjection(value = {}) {
+  const source = findMaintenanceExecutionEnvelope(value);
+  const execution = source?.structuredContent;
+  if (source?.command?.plan?.processId !== FLEET_SUPERVISOR_ACTION
+    || !execution || ![0, 2].includes(execution.status)
+    || execution.ok !== (execution.status === 0)
+    || (execution.signal !== undefined && execution.signal !== '')
+    || (execution.errorCode !== undefined && execution.errorCode !== '')
+    || source.ok !== (execution.status === 0)
+    || source.finalVerdict !== (source.ok
+      ? 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED' : 'SOVEREIGN_COMMANDER_EXECUTION_FAILED')
+    || (source.ok && !PROOF_HASH_PATTERN.test(text(source.proofHash)))) return null;
+  const receipt = readSovereignMaintenanceTerminalReceiptV1(execution.stdout, FLEET_SUPERVISOR_ACTION);
+  if (sovereignMaintenanceCustodyUnprovenV1(execution, receipt, FLEET_SUPERVISOR_ACTION)) return null;
+  return projectFleetSupervisorReceiptV1(receipt, execution.status);
+}
+
 function findMaintenanceExecutionEnvelope(value = {}) {
   let candidate = value;
   for (let depth = 0; depth < 5; depth += 1) {
     if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return {};
     const processId = text(candidate?.command?.plan?.processId);
-    const status = Number(candidate?.structuredContent?.status);
+    const status = candidate?.structuredContent?.status;
     if (processId && Number.isInteger(status)) return candidate;
     candidate = candidate.structuredContent;
   }
@@ -1797,7 +2276,7 @@ function safeMaintenanceFailureProjection(value = {}, expectedAction = '') {
   });
 }
 
-function safeStarfieldVrResourcePreflightProjection(value = {}) {
+export function safeStarfieldVrResourcePreflightProjection(value = {}) {
   const failureEnvelope = findFailedMaintenanceExecutionEnvelope(value);
   const executionEnvelope = findMaintenanceExecutionEnvelope(value);
   const source = Object.keys(failureEnvelope).length > 0
@@ -1806,7 +2285,9 @@ function safeStarfieldVrResourcePreflightProjection(value = {}) {
   const structured = source?.structuredContent && typeof source.structuredContent === 'object'
     ? source.structuredContent
     : {};
-  const status = Number(structured?.status);
+  const rawStatus = structured?.status;
+  // A missing, boolean or textual native child status is not proof of exit zero.
+  const status = Number.isSafeInteger(rawStatus) ? rawStatus : null;
   const stdout = String(structured?.stdout || '').trim();
   const stderr = String(structured?.stderr || '').trim();
   let parsed = null;
@@ -1942,57 +2423,118 @@ function safeVrVirtualAirLinkAcceptanceProjection(value = {}) {
   });
 }
 
-function safeCoreDaemonStatusProjection(value = {}) {
-  const raw = text(value?.structuredContent?.stdout);
-  let parsed = null;
-  try { parsed = raw ? JSON.parse(raw) : null; } catch {}
-  if (!parsed || parsed?.schemaVersion !== 'stephanos.core-daemon-status.v1') {
-    return Object.freeze({ available: false });
-  }
-  const sourceHead = text(parsed.sourceHead).toLowerCase();
-  const heartbeatAgeSeconds = Number(parsed.heartbeatAgeSeconds);
+export function projectSovereignCoreDaemonStatusV1(value, { includeCustodyEvidence = true } = {}) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return null;
+  // One closed leaf serves native parsing, persistence and historical readback.
+  // Read only own data properties; getters and inherited claims are not proof.
+  const field = (key) => Object.getOwnPropertyDescriptor(value, key)?.value;
+  const has = (key) => Object.hasOwn(Object.getOwnPropertyDescriptor(value, key) || {}, 'value');
+  const token = (key, pattern, fallback = '') => typeof field(key) === 'string'
+    && pattern.test(field(key)) ? field(key) : fallback;
+  const boundedNumber = (key, maximum) => typeof field(key) === 'number'
+    && Number.isFinite(field(key)) && field(key) >= 0 && field(key) <= maximum ? field(key) : null;
+  const optionalBoolean = (key) => typeof field(key) === 'boolean' ? { [key]: field(key) } : {};
+  const sourceHead = typeof field('sourceHead') === 'string' ? field('sourceHead').trim().toLowerCase() : '';
+  const processCount = field('processInventoryComplete') === true
+    && Number.isSafeInteger(field('processCount')) && field('processCount') >= 0 && field('processCount') <= 100
+    ? field('processCount') : null;
+  const custody = includeCustodyEvidence ? {
+    ...Object.assign({}, ...[
+      'processInventoryComplete', 'reportedDaemonHealthy', 'singleWriterProven',
+      'writerProcessObserved', 'lockOwnerMatchesWriter', 'rescueGenerationPresent',
+      'heartbeatFresh', 'busyGraceActive',
+    ].map(optionalBoolean)),
+    ...(has('processObservationBlocker')
+      ? { processObservationBlocker: token('processObservationBlocker', /^[A-Z0-9_:-]{0,120}$/) } : {}),
+    ...(has('rescueAttemptCount') ? {
+      rescueAttemptCount: Number.isSafeInteger(field('rescueAttemptCount'))
+        && field('rescueAttemptCount') >= 0 && field('rescueAttemptCount') <= 1_000_000
+        ? field('rescueAttemptCount') : null,
+    } : {}),
+    ...(has('flywheelCycleAgeSeconds') ? { flywheelCycleAgeSeconds: boundedNumber('flywheelCycleAgeSeconds', 31_536_000) } : {}),
+  } : {};
   return Object.freeze({
-    available: true,
-    ok: parsed.ok === true,
-    processCount: Number.isSafeInteger(Number(parsed.processCount)) && Number(parsed.processCount) >= 0 && Number(parsed.processCount) <= 100
-      ? Number(parsed.processCount)
-      : null,
-    daemonHealthy: parsed.daemonHealthy === true,
-    reportedDaemonHealthy: parsed.reportedDaemonHealthy === true,
-    // Public projection contains only bounded custody verdicts, never PIDs,
-    // paths or raw command lines. Absent fields remain unproven.
-    singleWriterProven: parsed.singleWriterProven === true,
-    writerProcessObserved: parsed.writerProcessObserved === true,
-    lockOwnerMatchesWriter: parsed.lockOwnerMatchesWriter === true,
-    rescueGenerationPresent: parsed.rescueGenerationPresent === true,
-    rescueAttemptCount: Number.isSafeInteger(parsed.rescueAttemptCount)
-      && parsed.rescueAttemptCount >= 0 && parsed.rescueAttemptCount <= 1_000_000
-      ? parsed.rescueAttemptCount : null,
-    readiness: /^[A-Z_]{1,40}$/.test(text(parsed.readiness)) ? text(parsed.readiness) : 'UNKNOWN',
-    wakeState: /^[A-Z_]{1,40}$/.test(text(parsed.wakeState)) ? text(parsed.wakeState) : 'UNKNOWN',
-    awake: parsed.awake === true,
-    repairRequired: parsed.repairRequired === true,
-    repairReason: /^[A-Z0-9_:-]{0,160}$/.test(text(parsed.repairReason)) ? text(parsed.repairReason) : '',
-    controlPlaneFinalVerdict: /^[A-Z0-9_:-]{0,160}$/.test(text(parsed.controlPlaneFinalVerdict))
-      ? text(parsed.controlPlaneFinalVerdict)
-      : '',
+    available: field('available') === true,
+    daemonHealthy: field('daemonHealthy') === true,
+    readiness: token('readiness', /^[A-Z_]{1,40}$/, 'UNKNOWN'),
+    ...(typeof field('ok') === 'boolean' ? { ok: field('ok') === true && processCount === 1 } : {}),
+    ...(has('processCount') ? { processCount } : {}),
+    ...(has('wakeState') ? { wakeState: token('wakeState', /^[A-Z_]{1,40}$/, 'UNKNOWN') } : {}),
+    ...optionalBoolean('awake'),
+    ...optionalBoolean('repairRequired'),
+    ...(has('repairReason') ? { repairReason: token('repairReason', /^[A-Z0-9_:-]{0,160}$/) } : {}),
+    ...(has('controlPlaneFinalVerdict')
+      ? { controlPlaneFinalVerdict: token('controlPlaneFinalVerdict', /^[A-Z0-9_:-]{0,160}$/) } : {}),
     sourceHead: SHA_PATTERN.test(sourceHead) ? sourceHead : '',
-    heartbeatAgeSeconds: Number.isFinite(heartbeatAgeSeconds) && heartbeatAgeSeconds >= 0 ? heartbeatAgeSeconds : null,
-    heartbeatFresh: parsed.heartbeatFresh === true || (Number.isFinite(heartbeatAgeSeconds) && heartbeatAgeSeconds >= 0 && heartbeatAgeSeconds <= 60),
-    busyGraceActive: parsed.busyGraceActive === true,
-    flywheelCycleAgeSeconds: Number.isFinite(Number(parsed.flywheelCycleAgeSeconds)) && Number(parsed.flywheelCycleAgeSeconds) >= 0
-      ? Number(parsed.flywheelCycleAgeSeconds)
-      : null,
-    sovereignCommanderHealthy: parsed.sovereignCommanderHealthy === true,
-    backendHealthy: parsed.backendHealthy === true,
-    missionWorkerHealthy: parsed.missionWorkerHealthy === true,
-    gamingActive: parsed.gamingActive === true,
+    heartbeatAgeSeconds: boundedNumber('heartbeatAgeSeconds', 31_536_000),
+    ...custody,
+    sovereignCommanderHealthy: field('sovereignCommanderHealthy') === true,
+    backendHealthy: field('backendHealthy') === true,
+    missionWorkerHealthy: field('missionWorkerHealthy') === true,
+    gamingActive: field('gamingActive') === true,
     uiRequired: false,
     sourceMutationAllowed: false,
     schedulerAuthority: false,
     mergeAuthority: false,
     vendorMeterRequired: false,
     remoteCommanderRequired: false,
+  });
+}
+
+function safeCoreDaemonStatusProjection(value = {}) {
+  const raw = text(value?.structuredContent?.stdout);
+  let parsed = null;
+  try { parsed = raw ? JSON.parse(raw) : null; } catch {}
+  if (!parsed || Array.isArray(parsed) || parsed.schemaVersion !== 'stephanos.core-daemon-status.v1') {
+    return Object.freeze({ available: false });
+  }
+  // Only a freshly parsed native response may supply the legacy age fallback.
+  // Historical zero may itself be an old null coercion, so the shared leaf
+  // never derives a missing heartbeatFresh flag during receipt reprojection.
+  return projectSovereignCoreDaemonStatusV1({
+    ...parsed, available: true, processCount: parsed.processCount ?? null,
+    processInventoryComplete: parsed.processInventoryComplete === true,
+    ...(!Object.hasOwn(parsed, 'heartbeatFresh') ? {
+      heartbeatFresh: typeof parsed.heartbeatAgeSeconds === 'number'
+        && Number.isFinite(parsed.heartbeatAgeSeconds)
+        && parsed.heartbeatAgeSeconds >= 0 && parsed.heartbeatAgeSeconds <= 60,
+    } : {}),
+  });
+}
+
+function coreDaemonStatusExecutionEnvelope({ shape, observedBranch, observedHead, result, maintenance }) {
+  // Both Core outcomes cross the same producer boundary before the first
+  // receipt projection. These identities come from the validated command and
+  // the existing Git admission, never the observed Core's possibly stale head.
+  const identity = {
+    operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION,
+    requestId: text(shape.command.requestId),
+    expectedHead: shape.expectedHead,
+    sourceHead: observedHead,
+    branch: observedBranch,
+    expectedHeadMatch: observedHead === shape.expectedHead,
+  };
+  if (shape.command.remoteAction !== 'status-stephanos-core-daemon'
+    || observedBranch !== 'main' || !SHA_PATTERN.test(observedHead) || !identity.expectedHeadMatch
+    || result.remoteAction !== shape.command.remoteAction
+    || Object.hasOwn(result, 'result')
+    || Object.entries(identity).some(([key, value]) => Object.hasOwn(result, key) && result[key] !== value)) {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_RECEIPT_INVALID', {
+      remoteAction: shape.command.remoteAction, publicReceiptSafe: true, secretMaterialReturned: false,
+    });
+  }
+  const operationResult = Object.freeze({
+    ...result,
+    expectedHead: identity.expectedHead, sourceHead: identity.sourceHead,
+    branch: identity.branch, expectedHeadMatch: identity.expectedHeadMatch,
+  });
+  return Object.freeze({
+    ...operationResult,
+    verdict: result.ok === true ? 'COMMAND_EXECUTION_COMPLETE' : 'BLOCKED',
+    operation: identity.operation, requestId: identity.requestId,
+    ...(maintenance ? { maintenance } : {}),
+    result: operationResult,
   });
 }
 
@@ -2069,13 +2611,18 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
     }
     const invalidAction = remotePlan.find((actionId) => (
       actionId === 'status'
+      || actionId === SPATIAL_PREPARE_ACTION
+      || actionId === 'sovereign-windows-reviewer-calibration'
       || actionId === 'search-project'
       || actionId === 'battle-bridge-observe'
       || actionId === 'original-source-custody-census'
+      || actionId === 'original-r7-witness-readiness'
       || actionId === 'meter-status'
       || actionId === 'controller-lane-status'
       || actionId === 'cpu-pressure-snapshot'
       || actionId === 'publish-controller-activity'
+      || actionId === CANONICAL_GIT_WORKTREE_CONFIG_INSPECT_ACTION
+      || actionId === CANONICAL_GIT_WORKTREE_CONFIG_ACTION
       || actionId === 'preservation-converge-pr-branch'
       || !SOVEREIGN_COMMANDER_REMOTE_ACTIONS.includes(actionId)
     ));
@@ -2104,6 +2651,26 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_ACTION_NOT_ALLOWED', {
       requested: true,
       remoteAction,
+    });
+  }
+  // Only the fixed reviewed calibration may accept per-review identity.
+  // The outer authenticated mailbox HEAD and repository must agree; a
+  // caller-supplied identity cannot create high-risk reviewer authority.
+  if (remoteAction === 'sovereign-windows-reviewer-calibration'
+    || Object.hasOwn(command, 'reviewIdentity')) {
+    if (remoteAction !== 'sovereign-windows-reviewer-calibration') {
+      return fail('SOVEREIGN_WINDOWS_CALIBRATION_IDENTITY_ACTION_MISMATCH', { requested: true });
+    }
+    const identity = validateSovereignWindowsReviewIdentityV1(command.reviewIdentity);
+    if (!identity || identity.sourceHead !== expectedHead
+      || identity.repository !== text(command.repository)
+      || identity.branch !== text(command.branch)) {
+      return fail('SOVEREIGN_WINDOWS_CALIBRATION_IDENTITY_UNBOUND', { requested: true });
+    }
+    return Object.freeze({
+      ok: true, requested: true, expectedHead,
+      command: Object.freeze({ ...command, expectedHead, remoteAction,
+        reviewIdentity: identity }),
     });
   }
   if (remoteAction === 'starfield-vr-telemetry-archive') {
@@ -2263,18 +2830,14 @@ export function diagnoseRescueIslandNativeReceiptInvalidV1({
     return 'ISLAND_NATIVE_ACTION_NOT_ALLOWED';
   if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)
       || Object.keys(envelope).length === 0) {
-    // Do not silently flatten an MCP result that failed before a native
-    // process was launched. No private exception, argv, SID, path or stderr
-    // may enter public GitHub diagnostics. Always keep worker start denied.
+    // Classify only fixed native Commander runner denials. Raw process,
+    // path, task identity and untrusted exception data remain private.
     let observation = rawMaintenance;
     for (let depth = 0; depth < 5; depth += 1) {
       if (!observation || typeof observation !== 'object'
         || Array.isArray(observation)) break;
       if (observation.ok === false
         && observation.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED') {
-        // Only fixed known Commander command-planning blockers are eligible
-        // for projection. Never copy its raw blocker, plan, cwd or OS paths.
-        // No classification is evidence the running Commander was reloaded.
         const known = observation.command?.blockers;
         if (Array.isArray(known) && known.every(item => typeof item === 'string')) {
           if (known.includes('trusted-repository-root-required'))
@@ -2318,6 +2881,422 @@ export function diagnoseRescueIslandNativeReceiptInvalidV1({
       || projection?.status !== 0))
     return 'ISLAND_NATIVE_SUCCESS_ENVELOPE_INVALID';
   return 'ISLAND_NATIVE_BOUNDARY_INCONSISTENT';
+}
+
+
+const CANONICAL_GIT_WORKTREE_CONFIG_INSPECT_ACTION = 'inspect-canonical-git-worktree-config';
+const CANONICAL_GIT_WORKTREE_CONFIG_ACTION = 'repair-canonical-git-worktree-config';
+
+// A registration namespace is not a registration. Inspect at most one entry
+// under the already-authenticated canonical .git directory; never resolve or
+// expose linked paths, delete metadata, or infer writer/lease ownership.
+export function inspectCanonicalLinkedWorktreeMetadataV1(repositoryRoot, {
+  lstatFn = lstatSync,
+  openDirectoryFn = opendirSync,
+} = {}) {
+  const metadataPath = resolve(repositoryRoot, '.git', 'worktrees');
+  const result = state => Object.freeze({ state,
+    linkedWorktreesExcluded: state === 'ABSENT' || state === 'EMPTY' });
+  let before;
+  try { before = lstatFn(metadataPath); }
+  catch (error) { return result(error?.code === 'ENOENT' ? 'ABSENT' : 'UNPROVEN'); }
+  if (!before.isDirectory() || before.isSymbolicLink()) return result('UNPROVEN');
+  let directory;
+  try {
+    directory = openDirectoryFn(metadataPath);
+    if (directory.readSync() !== null) return result('PRESENT');
+    const after = lstatFn(metadataPath);
+    if (!after.isDirectory() || after.isSymbolicLink()
+        || ['dev', 'ino', 'mode', 'mtimeMs', 'ctimeMs'].some(key => before[key] !== after[key])) {
+      return result('UNPROVEN');
+    }
+    return result('EMPTY');
+  } catch { return result('UNPROVEN'); }
+  finally { if (directory) { try { directory.closeSync(); } catch { /* read verdict remains conservative */ } } }
+}
+
+function linkedMetadataBlocker(evidence) {
+  return evidence?.linkedWorktreesExcluded === true
+    && ['ABSENT', 'EMPTY'].includes(evidence.state) ? ''
+    : evidence?.state === 'PRESENT'
+      ? 'CANONICAL_GIT_WORKTREE_CONFIG_LINKED_WORKTREES_PRESENT'
+      : 'CANONICAL_GIT_WORKTREE_CONFIG_LINKED_METADATA_UNPROVEN';
+}
+
+function finiteGitConfigRepairFailure(blocker, details = {}) {
+  return Object.freeze({
+    ok: false,
+    blocker,
+    mutationPerformed: false,
+    ...details,
+  });
+}
+
+export function inspectCanonicalGitWorktreeConfigV1({
+  repositoryRoot = fixedRepositoryRoot(),
+  expectedHead = '',
+  platform = process.platform,
+  environment = process.env,
+  spawnSyncFn = spawnSync,
+  inspectTopologyFn = inspectBattleBridgeGitTopology,
+  existsFn = existsSync,
+  inspectLinkedMetadataFn = inspectCanonicalLinkedWorktreeMetadataV1,
+  remainingTimeoutMsFn = () => 10_000,
+} = {}) {
+  const normalizedHead = text(expectedHead).toLowerCase();
+  const held = (blocker, details = {}) => Object.freeze({
+    ok: false,
+    blocker,
+    inspectionComplete: false,
+    safeForFixedUnset: false,
+    mutationPerformed: false,
+    readOnly: true,
+    sourceMutationAllowed: false,
+    gitConfigurationMutationAllowed: false,
+    arbitraryShellAllowed: false,
+    rawPathsReturned: false,
+    rawConfigValuesReturned: false,
+    publicReceiptSafe: true,
+    secretMaterialReturned: false,
+    ...details,
+  });
+  if (!SHA_PATTERN.test(normalizedHead)) {
+    return held('CANONICAL_GIT_WORKTREE_CONFIG_EXPECTED_HEAD_REQUIRED');
+  }
+
+  let git;
+  try {
+    git = resolveBattleBridgeGitExecution({ platform, environment });
+  } catch {
+    return held('CANONICAL_GIT_WORKTREE_CONFIG_GIT_UNAVAILABLE');
+  }
+  const canonicalPrefix = [
+    ...git.fixedConfigArgs,
+    ...battleBridgeCanonicalRepositoryArgs(repositoryRoot),
+  ];
+  const nextProbeTimeoutMs = () => {
+    let remaining = 0;
+    try { remaining = Number(remainingTimeoutMsFn()); } catch { return 0; }
+    if (!Number.isFinite(remaining) || remaining <= 0) return 0;
+    return Math.max(1, Math.min(10_000, Math.floor(remaining)));
+  };
+  const deadlineResult = () => Object.freeze({
+    ok: false,
+    status: null,
+    stdout: '',
+    deadlineExceeded: true,
+  });
+  const captureCanonical = (args) => {
+    const timeout = nextProbeTimeoutMs();
+    if (timeout <= 0) return deadlineResult();
+    const result = spawnSyncFn(git.executable, [...canonicalPrefix, ...args], {
+      cwd: repositoryRoot,
+      env: git.environment,
+      encoding: 'utf8',
+      shell: false,
+      windowsHide: true,
+      timeout,
+      maxBuffer: 64 * 1024,
+    });
+    return Object.freeze({
+      ok: !result?.error && result?.status === 0,
+      status: Number.isInteger(result?.status) ? result.status : null,
+      stdout: String(result?.stdout || ''),
+      deadlineExceeded: false,
+    });
+  };
+  const head = captureCanonical(['rev-parse', 'HEAD']);
+  const branch = captureCanonical(['branch', '--show-current']);
+  if (head.deadlineExceeded || branch.deadlineExceeded) {
+    return held('CANONICAL_GIT_WORKTREE_CONFIG_INSPECTION_DEADLINE_EXCEEDED');
+  }
+  if (!head.ok || text(head.stdout).toLowerCase() !== normalizedHead
+      || !branch.ok || text(branch.stdout) !== 'main') {
+    return held('CANONICAL_GIT_WORKTREE_CONFIG_SOURCE_IDENTITY_CHANGED');
+  }
+
+  if (nextProbeTimeoutMs() <= 0) {
+    return held('CANONICAL_GIT_WORKTREE_CONFIG_INSPECTION_DEADLINE_EXCEEDED');
+  }
+  const topology = inspectTopologyFn(repositoryRoot);
+  if (topology?.ok !== true) {
+    return held('CANONICAL_GIT_WORKTREE_CONFIG_TOPOLOGY_UNPROVEN');
+  }
+
+  const metadataBlocker = linkedMetadataBlocker(inspectLinkedMetadataFn(repositoryRoot));
+  if (metadataBlocker) return held(metadataBlocker);
+  const records = Object.freeze([
+    Object.freeze({ root: repositoryRoot, locked: false, prunable: false }),
+  ]);
+
+  const localConfig = captureCanonical(['config', '--local', '--null', '--list']);
+  if (localConfig.deadlineExceeded) {
+    return held('CANONICAL_GIT_WORKTREE_CONFIG_INSPECTION_DEADLINE_EXCEEDED', {
+      registeredWorktreeCount: records.length,
+    });
+  }
+  if (!localConfig.ok) return held('CANONICAL_GIT_WORKTREE_CONFIG_READ_FAILED');
+  const policy = validateBattleBridgeLocalGitConfiguration(localConfig.stdout);
+  const riskCategories = Object.freeze(
+    (Array.isArray(policy?.diagnostic?.riskCategories) ? policy.diagnostic.riskCategories : [])
+      .slice(0, 16),
+  );
+
+  const configured = captureCanonical([
+    'config', '--local', '--null', '--get-all', 'extensions.worktreeConfig',
+  ]);
+  let extensionValues = [];
+  let extensionValueState = 'ABSENT';
+  if (configured.deadlineExceeded) {
+    return held('CANONICAL_GIT_WORKTREE_CONFIG_INSPECTION_DEADLINE_EXCEEDED', {
+      registeredWorktreeCount: records.length,
+      riskCategories,
+    });
+  }
+  if (configured.ok) {
+    const raw = configured.stdout.endsWith('\0')
+      ? configured.stdout.slice(0, -1) : configured.stdout;
+    extensionValues = raw.split('\0');
+    if (extensionValues.length > 1) extensionValueState = 'MULTIPLE';
+    else if (extensionValues[0]?.toLowerCase() === 'true') extensionValueState = 'TRUE';
+    else if (extensionValues[0]?.toLowerCase() === 'false') extensionValueState = 'FALSE';
+    else extensionValueState = 'OTHER';
+  } else if (configured.status !== 1) {
+    return held('CANONICAL_GIT_WORKTREE_CONFIG_VALUE_UNPROVEN', {
+      registeredWorktreeCount: records.length,
+      riskCategories,
+    });
+  }
+
+  let worktreeConfigFileCount = 0;
+  let nonEmptyWorktreeConfigFileCount = 0;
+  let worktreeConfigEntryCount = 0;
+  let allWorktreeConfigsObserved = true;
+  const worktreeConfigPath = resolve(repositoryRoot, '.git', 'config.worktree');
+  if (existsFn(worktreeConfigPath)) {
+    worktreeConfigFileCount = 1;
+    const config = captureCanonical([
+      'config', '--file', worktreeConfigPath, '--null', '--list',
+    ]);
+    if (config.deadlineExceeded) {
+      return held('CANONICAL_GIT_WORKTREE_CONFIG_INSPECTION_DEADLINE_EXCEEDED', {
+        registeredWorktreeCount: records.length,
+        riskCategories,
+        worktreeConfigFileCount,
+        nonEmptyWorktreeConfigFileCount,
+        worktreeConfigEntryCount,
+      });
+    }
+    if (!config.ok) {
+      return held('CANONICAL_GIT_WORKTREE_CONFIG_CONTENT_UNPROVEN', {
+        registeredWorktreeCount: records.length,
+        riskCategories,
+        worktreeConfigFileCount,
+      });
+    }
+    const entries = config.stdout.split('\0').filter(Boolean);
+    worktreeConfigEntryCount = entries.length;
+    if (entries.length > 0) nonEmptyWorktreeConfigFileCount = 1;
+  }
+
+  const linkedWorktreeCount = Math.max(0, records.length - 1);
+  const lockedWorktreeCount = records.filter(record => record.locked).length;
+  const prunableWorktreeCount = records.filter(record => record.prunable).length;
+  const originCount = text(policy?.diagnostic?.originCount) || 'UNKNOWN';
+  const originMatch = text(policy?.diagnostic?.originMatch) || 'UNKNOWN';
+  const soleExpectedRisk = policy?.blocker === 'CANONICAL_GIT_CONFIGURATION_INVALID'
+    && riskCategories.length === 1
+    && riskCategories[0] === 'EXTENSIONS_WORKTREE_CONFIG';
+  const safeForFixedUnset = topology?.ok === true
+    && originCount === 'ONE'
+    && originMatch === 'CANONICAL'
+    && soleExpectedRisk
+    && extensionValues.length === 1
+    && extensionValueState === 'TRUE'
+    && records.length === 1
+    && linkedWorktreeCount === 0
+    && lockedWorktreeCount === 0
+    && prunableWorktreeCount === 0
+    && allWorktreeConfigsObserved
+    && worktreeConfigEntryCount === 0;
+
+  const observation = Object.freeze({
+    schemaVersion: 'stephanos.canonical-git-worktree-config-inspection.v1',
+    ok: true,
+    inspectionComplete: true,
+    sourceHead: normalizedHead,
+    canonicalTopologyProven: true,
+    canonicalGitConfigurationValid: policy?.ok === true,
+    originCount,
+    originMatch,
+    riskCategories,
+    extensionValueCount: extensionValues.length,
+    extensionValueState,
+    registeredWorktreeCount: records.length,
+    linkedWorktreeCount,
+    lockedWorktreeCount,
+    prunableWorktreeCount,
+    worktreeConfigFileCount,
+    nonEmptyWorktreeConfigFileCount,
+    worktreeConfigEntryCount,
+    allWorktreeConfigsObserved,
+    safeForFixedUnset,
+    mutationPerformed: false,
+    readOnly: true,
+    sourceMutationAllowed: false,
+    gitConfigurationMutationAllowed: false,
+    arbitraryShellAllowed: false,
+    rawPathsReturned: false,
+    rawConfigValuesReturned: false,
+    publicReceiptSafe: true,
+    secretMaterialReturned: false,
+    finalVerdict: policy?.ok === true
+      ? 'CANONICAL_GIT_WORKTREE_CONFIG_INSPECTION_CANONICAL'
+      : safeForFixedUnset
+        ? 'CANONICAL_GIT_WORKTREE_CONFIG_INSPECTION_REPAIR_ELIGIBLE'
+        : 'CANONICAL_GIT_WORKTREE_CONFIG_INSPECTION_REPAIR_HELD',
+  });
+  return observation;
+}
+
+export function repairCanonicalGitWorktreeConfigV1({
+  repositoryRoot = fixedRepositoryRoot(),
+  expectedHead = '',
+  platform = process.platform,
+  environment = process.env,
+  spawnSyncFn = spawnSync,
+  inspectTopologyFn = inspectBattleBridgeGitTopology,
+  existsFn = existsSync,
+  inspectLinkedMetadataFn = inspectCanonicalLinkedWorktreeMetadataV1,
+} = {}) {
+  const normalizedHead = text(expectedHead).toLowerCase();
+  if (!SHA_PATTERN.test(normalizedHead)) {
+    return finiteGitConfigRepairFailure('CANONICAL_GIT_WORKTREE_CONFIG_EXPECTED_HEAD_REQUIRED');
+  }
+
+  let git;
+  try {
+    git = resolveBattleBridgeGitExecution({ platform, environment });
+  } catch {
+    return finiteGitConfigRepairFailure('CANONICAL_GIT_WORKTREE_CONFIG_GIT_UNAVAILABLE');
+  }
+  const prefix = [
+    ...git.fixedConfigArgs,
+    ...battleBridgeCanonicalRepositoryArgs(repositoryRoot),
+  ];
+  const capture = (args) => {
+    const result = spawnSyncFn(git.executable, [...prefix, ...args], {
+      cwd: repositoryRoot,
+      env: git.environment,
+      encoding: 'utf8',
+      shell: false,
+      windowsHide: true,
+      timeout: 10_000,
+      maxBuffer: 64 * 1024,
+    });
+    return Object.freeze({
+      ok: !result?.error && result?.status === 0,
+      status: Number.isInteger(result?.status) ? result.status : null,
+      stdout: String(result?.stdout || ''),
+    });
+  };
+
+  const beforeHead = capture(['rev-parse', 'HEAD']);
+  const branch = capture(['branch', '--show-current']);
+  if (!beforeHead.ok || text(beforeHead.stdout).toLowerCase() !== normalizedHead
+      || !branch.ok || text(branch.stdout) !== 'main') {
+    return finiteGitConfigRepairFailure('CANONICAL_GIT_WORKTREE_CONFIG_SOURCE_IDENTITY_CHANGED');
+  }
+
+  const topology = inspectTopologyFn(repositoryRoot);
+  if (topology?.ok !== true) {
+    return finiteGitConfigRepairFailure('CANONICAL_GIT_WORKTREE_CONFIG_TOPOLOGY_UNPROVEN');
+  }
+
+  const metadataBlocker = linkedMetadataBlocker(inspectLinkedMetadataFn(repositoryRoot));
+  if (metadataBlocker) return finiteGitConfigRepairFailure(metadataBlocker);
+
+  const beforeConfig = capture(['config', '--local', '--null', '--list']);
+  if (!beforeConfig.ok) {
+    return finiteGitConfigRepairFailure('CANONICAL_GIT_WORKTREE_CONFIG_READ_FAILED');
+  }
+  const beforeProof = validateBattleBridgeLocalGitConfiguration(beforeConfig.stdout);
+  if (beforeProof.ok === true) {
+    return Object.freeze({
+      ok: true,
+      blocker: '',
+      mutationPerformed: false,
+      finalVerdict: 'CANONICAL_GIT_CONFIGURATION_ALREADY_VALID',
+      riskCategoriesBefore: Object.freeze([]),
+      canonicalAfter: true,
+    });
+  }
+
+  const categories = Array.isArray(beforeProof?.diagnostic?.riskCategories)
+    ? beforeProof.diagnostic.riskCategories : [];
+  if (beforeProof.blocker !== 'CANONICAL_GIT_CONFIGURATION_INVALID'
+      || beforeProof?.diagnostic?.originCount !== 'ONE'
+      || beforeProof?.diagnostic?.originMatch !== 'CANONICAL'
+      || categories.length !== 1
+      || categories[0] !== 'EXTENSIONS_WORKTREE_CONFIG') {
+    return finiteGitConfigRepairFailure('CANONICAL_GIT_WORKTREE_CONFIG_SCOPE_MISMATCH', {
+      riskCategoriesBefore: Object.freeze(categories.slice(0, 8)),
+    });
+  }
+
+  const configured = capture(['config', '--local', '--null', '--get-all', 'extensions.worktreeConfig']);
+  const configuredRaw = configured.ok ? configured.stdout : '';
+  const configuredValues = configured.ok
+    ? (configuredRaw.endsWith('\0') ? configuredRaw.slice(0, -1) : configuredRaw).split('\0') : [];
+  if (!configured.ok || configuredValues.length !== 1
+      || configuredValues[0].toLowerCase() !== 'true') {
+    return finiteGitConfigRepairFailure('CANONICAL_GIT_WORKTREE_CONFIG_VALUE_UNEXPECTED');
+  }
+
+  const worktreeConfigPath = resolve(repositoryRoot, '.git', 'config.worktree');
+  let worktreeEntries = [];
+  if (existsFn(worktreeConfigPath)) {
+    const worktreeConfig = capture(['config', '--file', worktreeConfigPath, '--null', '--list']);
+    if (!worktreeConfig.ok) {
+      return finiteGitConfigRepairFailure('CANONICAL_GIT_WORKTREE_CONFIG_CONTENT_UNPROVEN');
+    }
+    worktreeEntries = worktreeConfig.stdout.split('\0').filter(Boolean);
+  }
+  if (worktreeEntries.length !== 0) {
+    return finiteGitConfigRepairFailure('CANONICAL_GIT_WORKTREE_CONFIG_CONTENT_PRESENT');
+  }
+
+  // Recheck after the config/value probes: a newly registered worker holds
+  // this repair. This is not a claim of hostile privileged-writer exclusion.
+  const finalMetadataBlocker = linkedMetadataBlocker(inspectLinkedMetadataFn(repositoryRoot));
+  if (finalMetadataBlocker) return finiteGitConfigRepairFailure(finalMetadataBlocker);
+  const unset = capture(['config', '--local', '--unset-all', 'extensions.worktreeConfig']);
+  if (!unset.ok) {
+    return finiteGitConfigRepairFailure('CANONICAL_GIT_WORKTREE_CONFIG_UNSET_FAILED');
+  }
+
+  const afterConfig = capture(['config', '--local', '--null', '--list']);
+  const afterHead = capture(['rev-parse', 'HEAD']);
+  if (!afterConfig.ok || !afterHead.ok || text(afterHead.stdout).toLowerCase() !== normalizedHead) {
+    return finiteGitConfigRepairFailure('CANONICAL_GIT_WORKTREE_CONFIG_POSTCONDITION_UNPROVEN', {
+      mutationPerformed: true,
+    });
+  }
+  const afterProof = validateBattleBridgeLocalGitConfiguration(afterConfig.stdout);
+  if (afterProof.ok !== true) {
+    return finiteGitConfigRepairFailure('CANONICAL_GIT_WORKTREE_CONFIG_POSTCONDITION_INVALID', {
+      mutationPerformed: true,
+    });
+  }
+
+  return Object.freeze({
+    ok: true,
+    blocker: '',
+    mutationPerformed: true,
+    finalVerdict: 'CANONICAL_GIT_WORKTREE_CONFIG_REPAIRED',
+    riskCategoriesBefore: Object.freeze(['EXTENSIONS_WORKTREE_CONFIG']),
+    canonicalAfter: true,
+  });
 }
 
 export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}, options = {}) {
@@ -2409,6 +3388,140 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     });
   }
 
+
+  if (shape.command.remoteAction === CANONICAL_GIT_WORKTREE_CONFIG_INSPECT_ACTION) {
+    const inspection = inspectCanonicalGitWorktreeConfigV1({
+      repositoryRoot,
+      expectedHead: observedHead,
+      platform: process.platform,
+      environment: env,
+      spawnSyncFn,
+      remainingTimeoutMsFn: () => remainingPlanTimeoutMs(10_000),
+    });
+    if (!inspection.ok) {
+      if (inspection.blocker === 'CANONICAL_GIT_WORKTREE_CONFIG_INSPECTION_DEADLINE_EXCEEDED') {
+        return planDeadlineFailure({
+          inspectionComplete: false,
+          registeredWorktreeCount: inspection.registeredWorktreeCount ?? null,
+          riskCategories: inspection.riskCategories || Object.freeze([]),
+        });
+      }
+      return fail(inspection.blocker, {
+        remoteAction: CANONICAL_GIT_WORKTREE_CONFIG_INSPECT_ACTION,
+        sourceHead: observedHead,
+        expectedHeadMatch: true,
+        registeredWorktreeCount: inspection.registeredWorktreeCount ?? null,
+        riskCategories: inspection.riskCategories || Object.freeze([]),
+        gitConfigurationMutationPerformed: false,
+        sourceMutationAllowed: false,
+        arbitraryShellAllowed: false,
+        mergeAuthority: false,
+        pcRestartAuthority: false,
+        publicReceiptSafe: true,
+        secretMaterialReturned: false,
+      });
+    }
+    const result = Object.freeze({
+      ok: true,
+      finalVerdict: inspection.finalVerdict,
+      remoteAction: CANONICAL_GIT_WORKTREE_CONFIG_INSPECT_ACTION,
+      sourceHead: observedHead,
+      expectedHeadMatch: true,
+      canonicalGitWorktreeConfigInspection: inspection,
+      proofHash: createHash('sha256').update(JSON.stringify({
+        sourceHead: observedHead,
+        remoteAction: CANONICAL_GIT_WORKTREE_CONFIG_INSPECT_ACTION,
+        canonicalGitConfigurationValid: inspection.canonicalGitConfigurationValid,
+        riskCategories: inspection.riskCategories,
+        extensionValueCount: inspection.extensionValueCount,
+        extensionValueState: inspection.extensionValueState,
+        registeredWorktreeCount: inspection.registeredWorktreeCount,
+        linkedWorktreeCount: inspection.linkedWorktreeCount,
+        lockedWorktreeCount: inspection.lockedWorktreeCount,
+        prunableWorktreeCount: inspection.prunableWorktreeCount,
+        worktreeConfigFileCount: inspection.worktreeConfigFileCount,
+        nonEmptyWorktreeConfigFileCount: inspection.nonEmptyWorktreeConfigFileCount,
+        worktreeConfigEntryCount: inspection.worktreeConfigEntryCount,
+        allWorktreeConfigsObserved: inspection.allWorktreeConfigsObserved,
+        safeForFixedUnset: inspection.safeForFixedUnset,
+      })).digest('hex'),
+      readOnly: true,
+      gitConfigurationMutationPerformed: false,
+      sourceMutationAllowed: false,
+      arbitraryShellAllowed: false,
+      mergeAuthority: false,
+      pcRestartAuthority: false,
+      vendorMeterRequired: false,
+      externalSaasRelayRequired: false,
+      publicReceiptSafe: true,
+      secretMaterialReturned: false,
+    });
+    return Object.freeze({
+      ...result,
+      verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION,
+      requestId: text(shape.command.requestId),
+      result,
+    });
+  }
+
+  if (shape.command.remoteAction === CANONICAL_GIT_WORKTREE_CONFIG_ACTION) {
+    const repair = repairCanonicalGitWorktreeConfigV1({
+      repositoryRoot,
+      expectedHead: observedHead,
+      platform: process.platform,
+      environment: env,
+      spawnSyncFn,
+    });
+    if (!repair.ok) {
+      return fail(repair.blocker, {
+        remoteAction: CANONICAL_GIT_WORKTREE_CONFIG_ACTION,
+        sourceHead: observedHead,
+        expectedHeadMatch: true,
+        riskCategoriesBefore: repair.riskCategoriesBefore || Object.freeze([]),
+        gitConfigurationMutationPerformed: repair.mutationPerformed === true,
+        sourceMutationAllowed: false,
+        arbitraryShellAllowed: false,
+        mergeAuthority: false,
+        pcRestartAuthority: false,
+        publicReceiptSafe: true,
+        secretMaterialReturned: false,
+      });
+    }
+    const result = Object.freeze({
+      ok: true,
+      finalVerdict: repair.finalVerdict,
+      remoteAction: CANONICAL_GIT_WORKTREE_CONFIG_ACTION,
+      sourceHead: observedHead,
+      expectedHeadMatch: true,
+      gitConfigurationMutationPerformed: repair.mutationPerformed === true,
+      gitConfigurationMutationScope: 'extensions.worktreeConfig-only',
+      riskCategoriesBefore: repair.riskCategoriesBefore,
+      canonicalGitConfigurationValid: repair.canonicalAfter === true,
+      proofHash: createHash('sha256').update(JSON.stringify({
+        sourceHead: observedHead,
+        remoteAction: CANONICAL_GIT_WORKTREE_CONFIG_ACTION,
+        mutationPerformed: repair.mutationPerformed === true,
+        canonicalAfter: repair.canonicalAfter === true,
+      })).digest('hex'),
+      sourceMutationAllowed: false,
+      arbitraryShellAllowed: false,
+      mergeAuthority: false,
+      pcRestartAuthority: false,
+      vendorMeterRequired: false,
+      externalSaasRelayRequired: false,
+      publicReceiptSafe: true,
+      secretMaterialReturned: false,
+    });
+    return Object.freeze({
+      ...result,
+      verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION,
+      requestId: text(shape.command.requestId),
+      result,
+    });
+  }
+
   // The canonical owner-attested GitHub mailbox already supplies fixed authority.
   // Sample directly in this existing process, not by recycling the long-lived
   // Commander: diagnostic observation must never start a repair guardian.
@@ -2469,6 +3582,71 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       inspection,
       proofHash: createHash('sha256')
         .update(JSON.stringify({ sourceHead: observedHead, inspection })).digest('hex'),
+      readOnly: true, publicReceiptSafe: true, secretMaterialReturned: false,
+      originalLeaseReleased: false, privilegedWindowsWitnessCommissioned: false,
+      sourceMutationAllowed: false, arbitraryShellAllowed: false,
+      mergeAuthority: false, vendorMeterRequired: false,
+    });
+    return Object.freeze({
+      ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION,
+      requestId: text(shape.command.requestId), result,
+    });
+  }
+
+  if (shape.command.remoteAction === 'original-r7-witness-readiness') {
+    // Only the exact committed sampler may run. No caller inputs, script paths,
+    // admin action or arbitrary shell is accepted by this route.
+    const committed = run(spawnSyncFn, GIT, [
+      '-C', repositoryRoot, 'show', observedHead + ':' + ORIGINAL_R7_READINESS_SCRIPT,
+    ], { timeout: 10_000, maxBuffer: 12 * 1024 });
+    const sourceBytes = committed.stdout;
+    const rootBase64 = Buffer.from(repositoryRoot, 'utf16le').toString('base64');
+    const fixedPrelude = '$script:PSScriptRoot = Join-Path ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String("'
+      + rootBase64 + '"))) "scripts\\windows"\r\n';
+    const encoded = committed.ok && sourceBytes.length > 0 && sourceBytes.length <= 12_000
+      ? Buffer.from(fixedPrelude + sourceBytes, 'utf16le').toString('base64') : '';
+    if (!encoded || encoded.length > 32_000) return fail(
+      'SOVEREIGN_R7_READINESS_COMMITTED_SOURCE_UNAVAILABLE',
+      { publicReceiptSafe: true, secretMaterialReturned: false },
+    );
+    const sampled = run(spawnSyncFn, CPU_SNAPSHOT_POWERSHELL, [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-EncodedCommand', encoded,
+    ], { timeout: 25_000, maxBuffer: 16 * 1024 });
+    let raw = null;
+    try {
+      if (sampled.ok && sampled.stdout.length <= 8_000) raw = JSON.parse(sampled.stdout);
+    } catch {}
+    const readiness = projectOriginalR7WitnessCommissioningAuditV1(raw);
+    if (!sampled.ok || readiness.observable !== true
+      || readiness.finalVerdict !== 'ORIGINAL_R7_WINDOWS_WITNESS_NOT_COMMISSIONED') {
+      return fail('SOVEREIGN_R7_READINESS_UNTRUSTED_OR_STALE', {
+        publicReceiptSafe: true, secretMaterialReturned: false,
+      });
+    }
+    const observation = Object.freeze({
+      observedAtUtc: raw.observedAtUtc,
+      servicePresent: readiness.servicePresent,
+      serviceStatus: readiness.serviceStatus,
+      publisherTaskPresent: readiness.publisherTaskPresent,
+      publisherTaskState: readiness.publisherTaskState,
+      publisherLastResultClass: readiness.publisherLastResultClass,
+      publisherOriginalWriterAuthenticated: false,
+      blockers: readiness.blockers,
+      historicalOutcome: 'UNKNOWN',
+      authenticatedWitness: false,
+      physicalPickupProven: false,
+      leaseReleaseAuthority: false,
+      sourceMutationAuthority: false,
+      finalVerdict: readiness.finalVerdict,
+    });
+    const result = Object.freeze({
+      ok: true, remoteAction: 'original-r7-witness-readiness',
+      finalVerdict: 'SOVEREIGN_R7_READINESS_OBSERVED_HOLD',
+      sourceHead: observedHead, witnessReadiness: observation,
+      proofHash: createHash('sha256')
+        .update(JSON.stringify({ sourceHead: observedHead, observation })).digest('hex'),
       readOnly: true, publicReceiptSafe: true, secretMaterialReturned: false,
       originalLeaseReleased: false, privilegedWindowsWitnessCommissioned: false,
       sourceMutationAllowed: false, arbitraryShellAllowed: false,
@@ -2953,10 +4131,30 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
           secretMaterialReturned: false,
         });
       }
+      const fleetMaintenanceFailure = safeFleetMaintenanceFailureProjection(
+        actionCall.body?.result?.structuredContent, actionId);
+      if (fleetMaintenanceFailure) {
+        return fail('SOVEREIGN_COMMANDER_REMOTE_PLAN_STEP_FAILED', {
+          stepIndex: index, remoteAction: actionId, remotePlan: shape.command.remotePlan,
+          stepCount: completedSteps.length, completedSteps: Object.freeze(completedSteps),
+          ...fleetMaintenanceFailure,
+          publicReceiptSafe: true, secretMaterialReturned: false,
+        });
+      }
       const boundedFailure = safeMaintenanceFailureProjection(
         actionCall.body?.result?.structuredContent,
         actionId,
       );
+      const fleetSupervisor = actionId === FLEET_SUPERVISOR_ACTION
+        ? safeFleetSupervisorExecutionProjection(actionCall.body?.result?.structuredContent) : null;
+      if (actionId === FLEET_SUPERVISOR_ACTION && !fleetSupervisor) {
+        return fail('SOVEREIGN_COMMANDER_REMOTE_PLAN_RECEIPT_INVALID', {
+          stepIndex: index, remoteAction: actionId, remotePlan: shape.command.remotePlan,
+          stepCount: completedSteps.length, completedSteps: Object.freeze(completedSteps),
+          executionBlocker: 'FLEET_SUPERVISOR_TERMINAL_RECEIPT_INVALID',
+          publicReceiptSafe: true, secretMaterialReturned: false,
+        });
+      }
       if (boundedFailure) {
         return fail('SOVEREIGN_COMMANDER_REMOTE_PLAN_STEP_FAILED', {
           stepIndex: index,
@@ -2966,7 +4164,8 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
           status: boundedFailure.status,
           processId: boundedFailure.processId,
           errorCode: boundedFailure.errorCode,
-          executionBlocker: boundedFailure.executionBlocker,
+          executionBlocker: fleetSupervisor ? 'FLEET_SUPERVISOR_REPORTED_BLOCKED' : boundedFailure.executionBlocker,
+          ...(fleetSupervisor ? { fleetSupervisor } : {}),
           completedSteps: Object.freeze(completedSteps),
           publicReceiptSafe: true,
           secretMaterialReturned: false,
@@ -2975,6 +4174,8 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       const projection = safeMaintenanceProjection(sovereignCommanderCompletionEnvelope(actionCall));
       const runtimeProofRequired = ['prove-vr-atlas-runtime', 'prove-flywheel-runtime'].includes(actionId);
       const aiProofRequired = actionId === 'prove-stephanos-ai-commander';
+      const browserObservationRequired = actionId === 'observe-open-stephanos-tabs';
+      const browserObservationComplete = !browserObservationRequired || browserObservationCompleteForAction(projection.browserObservation);
       const runtimeProofComplete = !runtimeProofRequired
         || runtimeProofCompleteForAction(actionId, projection.runtimeProof, shape.expectedHead);
       const proofComplete = projection.ok === true
@@ -2982,8 +4183,12 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
         && PROOF_HASH_PATTERN.test(projection.proofHash)
         && projection.processId === actionId
         && projection.status === 0
+        && (actionId !== FLEET_SUPERVISOR_ACTION || fleetSupervisor?.ok === true)
         && runtimeProofComplete
-        && (!aiProofRequired || projection.aiCommanderAcceptance?.toolCalled === true);
+        && browserObservationComplete
+        && (!aiProofRequired || projection.aiCommanderAcceptance?.toolCalled === true)
+        && (actionId !== 'reconcile-remote-commander-parity'
+          || projection.capabilityParity?.canonicalOwnerGoal === '#2573');
       if (!proofComplete) {
         return fail('SOVEREIGN_COMMANDER_REMOTE_PLAN_RECEIPT_INVALID', {
           stepIndex: index,
@@ -2994,6 +4199,8 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
           processIdMatch: projection.processId === actionId,
           successfulStatus: projection.status === 0,
           runtimeProof: projection.runtimeProof,
+          capabilityParityPresent: projection.capabilityParity?.canonicalOwnerGoal === '#2573',
+          browserObservation: projection.browserObservation,
           completedSteps: Object.freeze(completedSteps),
           publicReceiptSafe: true,
           secretMaterialReturned: false,
@@ -3007,7 +4214,9 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
         status: projection.status,
         errorCode: projection.errorCode,
         runtimeProof: projection.runtimeProof,
+        browserObservation: projection.browserObservation,
         aiCommanderAcceptance: projection.aiCommanderAcceptance,
+        ...(fleetSupervisor ? { fleetSupervisor } : {}),
       }));
     }
 
@@ -3073,33 +4282,141 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
               'utf8',
             ).toString('base64url'),
           }
-          : { actionId: shape.command.remoteAction },
+          : shape.command.remoteAction === 'sovereign-windows-reviewer-calibration'
+            ? { actionId: shape.command.remoteAction, reviewIdentity: shape.command.reviewIdentity }
+            : shape.command.remoteAction === SPATIAL_PREPARE_ACTION
+              ? { actionId: SPATIAL_PREPARE_ACTION, expectedMain: shape.expectedHead }
+            : { actionId: shape.command.remoteAction },
     },
   }, sessionId);
   if (!actionCall.ok) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_MAINTENANCE_FAILED', { status: actionCall.status });
   }
+  if (shape.command.remoteAction === SPATIAL_PREPARE_ACTION) {
+    const raw = actionCall.body?.result?.structuredContent;
+    const envelope = findMaintenanceExecutionEnvelope(raw);
+    const execution = envelope?.structuredContent;
+    const receipt = parseSpatialPreparationOutputV1(execution?.stdout, shape.expectedHead);
+    const proofHash = envelope?.proofHash;
+    const qualified = receipt && envelope?.command?.plan?.processId === SPATIAL_PREPARE_ACTION
+      && typeof envelope.ok === 'boolean' && envelope.ok === receipt.ok
+      && typeof proofHash === 'string' && PROOF_HASH_PATTERN.test(proofHash)
+      && Number.isInteger(execution?.status) && execution.status === (receipt.ok ? 0 : 2)
+      && !execution.signal && !execution.errorCode
+      && (receipt.ok ? envelope.finalVerdict === 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+        : ['SOVEREIGN_COMMANDER_EXECUTION_BLOCKED', 'SOVEREIGN_COMMANDER_EXECUTION_FAILED'].includes(envelope.finalVerdict));
+    if (!qualified) {
+      const admittedFailures = new Set(['FIXED_RUNTIME_PROFILE_NOT_QUALIFIED',
+        'FIXED_RUNTIME_CURRENT_INSTALLATION_MISSING', 'FIXED_RUNTIME_PROFILE_NOT_COMPILED',
+        'FIXED_RUNTIME_QUALIFICATION_UNPROVEN', 'FIXED_RUNTIME_EXPECTED_MAIN_MISMATCH',
+        'SOVEREIGN_MAINTENANCE_OWNER_BUSY', 'SOVEREIGN_MAINTENANCE_OWNER_UNAVAILABLE',
+        SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER]);
+      let current = raw, observedBlocker = '';
+      for (let depth = 0; depth < 5 && current && typeof current === 'object'; depth += 1) {
+        if (admittedFailures.has(current.blocker)) { observedBlocker = current.blocker; break; }
+        current = current.structuredContent;
+      }
+      return fail('SOVEREIGN_COMMANDER_REMOTE_SPATIAL_PREPARATION_UNPROVEN', {
+        remoteAction: SPATIAL_PREPARE_ACTION,
+        executionBlocker: observedBlocker || 'SPATIAL_PREPARE_RECEIPT_INVALID',
+        publicReceiptSafe: true, secretMaterialReturned: false,
+      });
+    }
+    const result = Object.freeze({ ok: receipt.ok,
+      finalVerdict: receipt.ok ? 'SPATIAL_WORKSPACE_READY_FOR_OPERATOR_LAUNCH' : 'SPATIAL_WORKSPACE_PREPARATION_BLOCKED',
+      remoteAction: SPATIAL_PREPARE_ACTION, sourceHead: shape.expectedHead,
+      processId: SPATIAL_PREPARE_ACTION, status: execution.status, proofHash,
+      blocker: receipt.blocker, executionBlocker: receipt.blocker, spatialPreparation: receipt,
+      vendorMeterRequired: false, arbitraryShellAllowed: false, mergeAuthority: false,
+      pcRestartAuthority: false, publicReceiptSafe: true, secretMaterialReturned: false });
+    return Object.freeze({ ...result,
+      verdict: receipt.ok ? 'COMMAND_EXECUTION_COMPLETE' : 'COMMAND_EXECUTION_BLOCKED',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION, requestId: text(shape.command.requestId), result });
+  }
+  const fleetMaintenanceFailure = safeFleetMaintenanceFailureProjection(
+    actionCall.body?.result?.structuredContent, shape.command.remoteAction);
+  if (fleetMaintenanceFailure) {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_MAINTENANCE_FAILED', {
+      remoteAction: shape.command.remoteAction, ...fleetMaintenanceFailure,
+      publicReceiptSafe: true, secretMaterialReturned: false,
+    });
+  }
   const dedicatedBoundedFailureAction = ['vr-virtual-airlink-acceptance', 'starfield-vr-resource-preflight',
     'rescue-island-readonly-boundary', 'starfield-vr-telemetry-archive']
     .includes(shape.command.remoteAction);
-  const boundedFailure = dedicatedBoundedFailureAction
+  const boundedFailure = (dedicatedBoundedFailureAction
+    || shape.command.remoteAction === 'sovereign-windows-reviewer-calibration')
     ? null
     : safeMaintenanceFailureProjection(actionCall.body?.result?.structuredContent, shape.command.remoteAction);
+  const fleetSupervisor = shape.command.remoteAction === FLEET_SUPERVISOR_ACTION
+    ? safeFleetSupervisorExecutionProjection(actionCall.body?.result?.structuredContent) : null;
+  if (shape.command.remoteAction === FLEET_SUPERVISOR_ACTION && !fleetSupervisor) {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_FLEET_RECEIPT_INVALID', {
+      remoteAction: shape.command.remoteAction,
+      executionBlocker: 'FLEET_SUPERVISOR_TERMINAL_RECEIPT_INVALID',
+      publicReceiptSafe: true, secretMaterialReturned: false,
+    });
+  }
   if (boundedFailure) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_MAINTENANCE_FAILED', {
       remoteAction: shape.command.remoteAction,
       status: boundedFailure.status,
       processId: boundedFailure.processId,
       errorCode: boundedFailure.errorCode,
-      executionBlocker: boundedFailure.executionBlocker,
+      executionBlocker: fleetSupervisor ? 'FLEET_SUPERVISOR_REPORTED_BLOCKED' : boundedFailure.executionBlocker,
+      ...(fleetSupervisor ? { fleetSupervisor } : {}),
       publicReceiptSafe: true,
       secretMaterialReturned: false,
     });
   }
-  const rawMaintenance = dedicatedBoundedFailureAction
+  const rawMaintenance = (dedicatedBoundedFailureAction
+    || shape.command.remoteAction === 'sovereign-windows-reviewer-calibration')
     ? (actionCall.body?.result?.structuredContent || {})
     : sovereignCommanderCompletionEnvelope(actionCall);
   const projection = safeMaintenanceProjection(rawMaintenance);
+  if (shape.command.remoteAction === 'sovereign-windows-reviewer-calibration') {
+    const calibration = parseWindowsCalibrationRemoteV1(
+      findMaintenanceExecutionEnvelope(rawMaintenance), shape.expectedHead,
+      shape.command.reviewIdentity.baseSha);
+    if (!calibration) {
+      // The calibration may fail before it can emit a typed, signed-source
+      // candidate/HOLD projection. Keep receipt admission fail-closed while
+      // exposing only the pre-existing strict token-filtered native failure.
+      // Never echo native stdout, stderr, command arguments, identities or paths.
+      const nativeFailure = safeMaintenanceFailureProjection(
+        rawMaintenance, shape.command.remoteAction);
+      return fail('SOVEREIGN_WINDOWS_CALIBRATION_RECEIPT_INVALID', {
+        remoteAction: shape.command.remoteAction,
+        ...(nativeFailure ? {
+          // The canonical public mailbox reads operationResult.status.
+          // Missing native exit status remains absent, never coerced to zero.
+          ...(Number.isInteger(nativeFailure.status)
+            ? { status: nativeFailure.status } : {}),
+          errorCode: nativeFailure.errorCode,
+          executionBlocker: nativeFailure.executionBlocker,
+        } : {}),
+        publicReceiptSafe: true, secretMaterialReturned: false,
+      });
+    }
+    // DONE means candidate exam completed, not that a specialist was admitted.
+    if (calibration.status !== 'WINDOWS_CALIBRATION_CANDIDATE_PASSED_UNATTESTED') {
+      return fail('SOVEREIGN_WINDOWS_CALIBRATION_HELD', {
+        remoteAction: shape.command.remoteAction, calibration,
+        publicReceiptSafe: true, secretMaterialReturned: false,
+      });
+    }
+    const result = Object.freeze({
+      ok: true, finalVerdict: 'SOVEREIGN_WINDOWS_CALIBRATION_CANDIDATE_OBSERVED',
+      remoteAction: shape.command.remoteAction, sourceHead: shape.expectedHead,
+      proofHash: projection.proofHash, calibration,
+      qualifiedWindowsSpecialist: false, mergeAuthority: false, leaseReleaseAuthority: false,
+      vendorMeterRequired: false, publicReceiptSafe: true, secretMaterialReturned: false,
+    });
+    return Object.freeze({ ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION,
+      requestId: text(shape.command.requestId), result });
+  }
+
   const coreDaemonStatus = shape.command.remoteAction === 'status-stephanos-core-daemon'
     ? safeCoreDaemonStatusProjection(rawMaintenance)
     : null;
@@ -3108,7 +4425,15 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     const publication = projection.controllerActivityPublication;
     const requested = shape.command.controllerActivity;
     const requestedMaterialLaneCount = Array.isArray(requested?.materialLanes) ? requested.materialLanes.length : 0;
-    const requestedMaterialActionsSucceeded = Number(requested?.materialActionsSucceeded ?? 0);
+    const requestedMaterialActionsSucceeded = requested?.materialActionsSucceeded ?? 0;
+    // A material completion needs evidence that THIS run's proof was written.
+    // A canonical status ID cannot substitute for missing or foreign proof.
+    const materialProofRequired = requestedMaterialActionsSucceeded > 0 || requestedMaterialLaneCount > 0;
+    const proofRunFragment = (requested?.runId || '').replace(/^-+|-+$/g, '') || 'unknown';
+    const requestedProofId = 'controller-' + requested?.controllerId?.slice(0, 12) + '-run-' + proofRunFragment;
+    const publicationProofBound = materialProofRequired
+      ? publication?.proofWritten === true && publication?.proofId === requestedProofId
+      : publication?.proofWritten === false && publication?.proofId === '';
     const publicationProofComplete = projection.ok === true
       && projection.finalVerdict === 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
       && PROOF_HASH_PATTERN.test(projection.proofHash)
@@ -3116,6 +4441,8 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       && projection.status === 0
       && publication?.ok === true
       && publication?.statusWritten === true
+      && publication?.statusId === `controller-${requested?.controllerId}-activity`
+      && publicationProofBound
       && publication?.controllerId === requested?.controllerId
       && publication?.runId === requested?.runId
       && publication?.executionState === requested?.executionState
@@ -3175,12 +4502,15 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       && coreDaemonStatus.sourceHead === shape.expectedHead
       && coreDaemonStatus.readiness !== 'RELOAD_REQUIRED';
     if (!coreHealthy) {
-      return fail('SOVEREIGN_COMMANDER_REMOTE_CORE_DAEMON_NOT_READY', {
-        remoteAction: shape.command.remoteAction,
-        sourceHead: shape.expectedHead,
-        coreDaemonStatus,
-        publicReceiptSafe: true,
-        secretMaterialReturned: false,
+      return coreDaemonStatusExecutionEnvelope({
+        shape, observedBranch, observedHead,
+        result: fail('SOVEREIGN_COMMANDER_REMOTE_CORE_DAEMON_NOT_READY', {
+          remoteAction: shape.command.remoteAction,
+          sourceHead: shape.expectedHead,
+          coreDaemonStatus,
+          publicReceiptSafe: true,
+          secretMaterialReturned: false,
+        }),
       });
     }
   }
@@ -3379,6 +4709,57 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION,
       requestId: text(shape.command.requestId),
       result: visibilityResult,
+    });
+  }
+
+  if (shape.command.remoteAction === 'diagnose-ignition') {
+    const ignitionDiagnosis = safeIgnitionDiagnosisProjection(rawMaintenance, projection.processId);
+    const diagnosisProofComplete = projection.ok === true
+      && projection.finalVerdict === 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+      && PROOF_HASH_PATTERN.test(projection.proofHash)
+      && projection.processId === shape.command.remoteAction
+      && projection.status === 0
+      && ignitionDiagnosis
+      && ignitionDiagnosis.readOnly === true
+      && ignitionDiagnosis.sourceMutationAllowed === false
+      && ignitionDiagnosis.arbitraryShellAllowed === false
+      && ignitionDiagnosis.rawLogsReturned === false
+      && ignitionDiagnosis.rawPathsReturned === false
+      && ignitionDiagnosis.secretMaterialIncluded === false
+      && ignitionDiagnosis.mergeAuthority === false
+      && ignitionDiagnosis.pcRestartAllowed === false;
+    if (!diagnosisProofComplete) {
+      return fail('SOVEREIGN_COMMANDER_REMOTE_IGNITION_DIAGNOSIS_RECEIPT_INVALID', {
+        remoteAction: shape.command.remoteAction,
+        proofHashPresent: PROOF_HASH_PATTERN.test(projection.proofHash),
+        processIdMatch: projection.processId === shape.command.remoteAction,
+        successfulStatus: projection.status === 0,
+        publicReceiptSafe: true,
+        secretMaterialReturned: false,
+      });
+    }
+    const result = Object.freeze({
+      ok: true,
+      finalVerdict: 'SOVEREIGN_COMMANDER_REMOTE_IGNITION_DIAGNOSIS_COMPLETE',
+      remoteAction: shape.command.remoteAction,
+      sourceHead: shape.expectedHead,
+      proofHash: projection.proofHash,
+      ignitionDiagnosis,
+      vendorMeterRequired: false,
+      externalSaasRelayRequired: false,
+      arbitraryShellAllowed: false,
+      sourceMutationAllowed: false,
+      mergeAuthority: false,
+      pcRestartAuthority: false,
+      publicReceiptSafe: true,
+      secretMaterialReturned: false,
+    });
+    return Object.freeze({
+      ...result,
+      verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION,
+      requestId: text(shape.command.requestId),
+      result,
     });
   }
 
@@ -3664,7 +5045,7 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       && projection.finalVerdict === 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED';
     const failureEnvelope = findFailedMaintenanceExecutionEnvelope(rawMaintenance);
     const failedProcessId = text(failureEnvelope?.command?.plan?.processId);
-    const failedStatus = Number(failureEnvelope?.structuredContent?.status);
+    const failedStatus = strictNativeFailureExitStatusV1(failureEnvelope?.structuredContent?.status);
     const boundedFailureProven = preflight?.ok === false
       && failureEnvelope?.ok === false
       && failureEnvelope?.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_FAILED'
@@ -3728,7 +5109,7 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       && projection.finalVerdict === 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED';
     const failureEnvelope = findFailedMaintenanceExecutionEnvelope(rawMaintenance);
     const failedProcessId = text(failureEnvelope?.command?.plan?.processId);
-    const failedStatus = Number(failureEnvelope?.structuredContent?.status);
+    const failedStatus = strictNativeFailureExitStatusV1(failureEnvelope?.structuredContent?.status);
     const boundedFailureProven = acceptance?.ok === false
       && acceptance.finalVerdict === 'SOVEREIGN_COMMANDER_VIRTUAL_AIR_LINK_ACCEPTANCE_FAILED'
       && failureEnvelope?.ok === false
@@ -3786,6 +5167,7 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
 
   const runtimeProofRequired = ['prove-vr-atlas-runtime', 'prove-flywheel-runtime'].includes(shape.command.remoteAction);
   const aiProofRequired = shape.command.remoteAction === 'prove-stephanos-ai-commander';
+  const browserObservationRequired = shape.command.remoteAction === 'observe-open-stephanos-tabs';
   if (aiProofRequired) {
     const acceptance = projection.aiCommanderAcceptance;
     const actionEnvelopeComplete = projection.ok === true
@@ -3856,17 +5238,41 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     && PROOF_HASH_PATTERN.test(projection.proofHash)
     && projection.processId === shape.command.remoteAction
     && projection.status === 0
+    && (shape.command.remoteAction !== FLEET_SUPERVISOR_ACTION || fleetSupervisor?.ok === true)
     && runtimeProofComplete
     && observationComplete
-    && (!aiProofRequired || projection.aiCommanderAcceptance?.toolCalled === true);
+    && (!browserObservationRequired || browserObservationCompleteForAction(projection.browserObservation))
+    && (!aiProofRequired || projection.aiCommanderAcceptance?.toolCalled === true)
+    && (shape.command.remoteAction !== 'reconcile-remote-commander-parity'
+      || projection.capabilityParity?.canonicalOwnerGoal === '#2573');
   if (!proofComplete) {
+    // Closed diagnostic only: exact execution proof still fails. The GitHub
+    // byte-budget compressor retains finalVerdict but can omit executionBlocker.
+    // Both carry the same fixed non-secret reason, never native stdout/stderr.
+    const receiptFailure = projection.processId && projection.processId !== shape.command.remoteAction
+      ? 'COMMANDER_ACTION_PROCESS_ID_MISMATCH'
+      : projection.ok !== true || projection.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+        ? 'COMMANDER_ACTION_COMPLETION_UNVERIFIED'
+        : !PROOF_HASH_PATTERN.test(projection.proofHash)
+          ? 'COMMANDER_ACTION_PROOF_HASH_MISSING'
+          : !projection.processId
+            ? 'COMMANDER_ACTION_PROCESS_ID_UNVERIFIED'
+            : !Number.isSafeInteger(projection.status)
+              ? 'COMMANDER_ACTION_EXIT_UNVERIFIED'
+              : projection.status !== 0
+                ? 'COMMANDER_ACTION_NATIVE_EXIT_NONZERO'
+                : 'COMMANDER_ACTION_TYPED_PROOF_UNVERIFIED';
     return fail('SOVEREIGN_COMMANDER_REMOTE_RECEIPT_INVALID', {
       remoteAction: shape.command.remoteAction,
+      finalVerdict: receiptFailure,
+      executionBlocker: receiptFailure,
       proofHashPresent: PROOF_HASH_PATTERN.test(projection.proofHash),
       processIdMatch: projection.processId === shape.command.remoteAction,
       successfulStatus: projection.status === 0,
       runtimeProof: projection.runtimeProof,
       observation: projection.observation,
+      capabilityParityPresent: projection.capabilityParity?.canonicalOwnerGoal === '#2573',
+      browserObservation: projection.browserObservation,
       publicReceiptSafe: true,
       secretMaterialReturned: false,
     });
@@ -3884,10 +5290,12 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     runtimeProof: projection.runtimeProof,
     aiCommanderAcceptance: projection.aiCommanderAcceptance,
     observation: projection.observation,
+    browserObservation: projection.browserObservation,
     meterStatus: projection.meterStatus,
     controllerLaneStatus: projection.controllerLaneStatus,
     controllerActivityPublication: projection.controllerActivityPublication,
     capabilityParity: projection.capabilityParity,
+    ...(fleetSupervisor ? { fleetSupervisor } : {}),
     ...(coreDaemonStatus ? { coreDaemonStatus } : {}),
     vendorMeterRequired: false,
     externalSaasRelayRequired: false,
@@ -3897,6 +5305,13 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     publicReceiptSafe: true,
     secretMaterialReturned: false,
   });
+  if (coreDaemonStatus) {
+    // Keep the existing proofComplete decision above. Matching source identity
+    // binds this observation; it does not supply native proof or loaded bytes.
+    return coreDaemonStatusExecutionEnvelope({
+      shape, observedBranch, observedHead, result: maintenanceResult, maintenance: projection,
+    });
+  }
   return Object.freeze({
     ...maintenanceResult,
     verdict: 'COMMAND_EXECUTION_COMPLETE',

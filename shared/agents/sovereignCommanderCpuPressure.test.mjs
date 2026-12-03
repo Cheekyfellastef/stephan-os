@@ -1,11 +1,13 @@
+import { CANONICAL_MAILBOX_ISSUE as activeMailboxIssueForTest } from './canonicalMailboxAuthorityV1.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { safeCpuPressureSnapshotProjection, SOVEREIGN_COMMANDER_REMOTE_ACTIONS, executeSovereignCommanderRemoteOnBattleBridge } from './sovereignCommanderRemoteMailboxV1.mjs';
-import { runVerifiedOrphanCpuRelief, CONTINUOUS_REPAIR_MAX_COMPOSED_TIMEOUT_MS } from '../../scripts/sovereign-commander-stephanos-repair.mjs';
+import { prepareCpuReliefObservation, runVerifiedOrphanCpuRelief, CONTINUOUS_REPAIR_MAX_COMPOSED_TIMEOUT_MS } from '../../scripts/sovereign-commander-stephanos-repair.mjs';
 import { buildSovereignCommanderRepairReport } from './sovereignCommanderRepairReportV1.mjs';
 const cpuReliefSource = await readFile(new URL('../../scripts/windows/relieve-verified-orphan-cpu-pressure.ps1', import.meta.url), 'utf8');
 
+import { serializeBoundedReceiptJson } from '../../scripts/battle-bridge-github-command-mailbox.mjs';
 
 const registry = await readFile(new URL('./sovereignCommanderV1.mjs', import.meta.url), 'utf8');
 const mcp = await readFile(new URL('../../scripts/sovereign-commander-mcp.mjs', import.meta.url), 'utf8');
@@ -84,7 +86,7 @@ const CPU_COMMAND = Object.freeze({
   requestId: 'test-fixed-cpu-snapshot',
   operation: 'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION',
   repository: 'Cheekyfellastef/stephan-os',
-  issueNumber: 3149,
+  issueNumber: activeMailboxIssueForTest,
   branch: 'main',
   operatorApproval: 'operator-approved',
   expectedHead: CPU_HEAD,
@@ -181,9 +183,31 @@ function verifiedCpuReply(patch = {}) {
     ...patch,
   };
 }
+function cpuSource({ branch = 'refs/heads/main', head = CPU_HEAD, remote = CPU_HEAD,
+  blob = Buffer.from(cpuReliefSource.replaceAll('\r\n', '\n')), unavailable = false } = {}) {
+  return prepareCpuReliefObservation((_exe, args) => {
+    if (args.includes('symbolic-ref')) return { status: 0, stdout: Buffer.from(branch) };
+    if (args.includes('rev-parse')) return { status: 0, stdout: Buffer.from(head + '\n' + remote) };
+    assert.deepEqual(args.slice(-3), ['cat-file', 'blob', head + ':scripts/windows/relieve-verified-orphan-cpu-pressure.ps1']);
+    return { status: unavailable ? 1 : 0, stdout: blob };
+  });
+}
+
+test('unverified branch, stale head, unreadable or modified probe bytes never launch a child', () => {
+  for (const input of [{ branch: 'refs/heads/other' }, { remote: 'b'.repeat(40) },
+    { head: 'invalid' }, { unavailable: true }, { blob: Buffer.from('modified') }]) {
+    let launched = false;
+    const result = runVerifiedOrphanCpuRelief({ prepare: () => cpuSource(input),
+      runStep() { launched = true; } });
+    assert.equal(launched, false);
+    assert.equal(result.blocker, 'CPU_RELIEF_SOURCE_UNPROVEN');
+  }
+});
+
 function fixedCpuReliefResult(packet) {
   const calls = [];
   const report = runVerifiedOrphanCpuRelief({
+    prepare: () => cpuSource(),
     runStep: step => {
       calls.push(step);
       return { ok: true, status: 0, stdout: JSON.stringify(packet) };
@@ -203,16 +227,17 @@ test('CPU orphan caretaker runs only the fixed named script from the existing bo
   assert.match(cpuReliefSource, /Before\.ExecutablePath -ieq \[string\]\$After\.ExecutablePath/);
   assert.match(cpuReliefSource, /Test-MatchingCimProcess \$candidate \$followup/);
   assert.match(cpuReliefSource, /\$handleStartUtc/);
-  assert.match(cpuReliefSource, /\$handle\.Kill\(\)/);
+  assert.doesNotMatch(cpuReliefSource, /\.Kill\s*\(/);
+  assert.match(cpuReliefSource, /CPU_RELIEF_TASK_LAUNCH_PROVENANCE_UNPROVEN/);
   assert.match(cpuReliefSource, /\$gamingNames/);
   assert.match(cpuReliefSource, /\$candidateCpuPct -lt \$minimumCandidateCpuPct/);
   assert.doesNotMatch(cpuReliefSource, /\b(?:Stop-Process|taskkill|Invoke-Expression|Register-ScheduledTask|Restart-Computer)\b/i);
   const {report,calls}=fixedCpuReliefResult(verifiedCpuReply());
   assert.equal(calls.length, 1);
   assert.equal(calls[0].id,'verified-orphan-cpu-relief');
-  assert.equal(calls[0].timeoutMs,25000);
-  assert.deepEqual(calls[0].args.slice(-2),['-File',calls[0].args.at(-1)]);
-  assert.match(calls[0].args.at(-1),/relieve-verified-orphan-cpu-pressure\.ps1$/);
+  assert.equal(calls[0].timeoutMs,22000);
+  assert.equal(calls[0].args.includes('-File'),false);
+  assert.equal(Buffer.from(calls[0].args.at(-1),'base64').toString('utf16le'),cpuReliefSource.replaceAll('\r\n','\n'));
   assert.equal(report.unresolvedCpuPressure,true);
   assert.equal(report.terminated,false);
   const cleared=fixedCpuReliefResult(verifiedCpuReply({
@@ -247,33 +272,73 @@ test('CPU relief fails closed on forged authority and never grants arbitrary Win
     assert.equal(report.terminated,false);
   }
 });
-test('verified one-process cleanup becomes repaired only after independent CPU reduction proof',()=>{
-  const good=fixedCpuReliefResult(verifiedCpuReply({
-    oneProcessTerminated:true, verifiedOrphanPid:23440,
-    verifiedOrphanStartedAtUtc:'2026-10-12T01:02:03.000Z',
-    fixedScriptBasename:'run-battle-bridge-recovery-lifeboat-bank-v1.ps1',
-    finalVerdict:'CPU_RELIEF_ORPHAN_TERMINATED_CPU_IMPROVED',
-    cpuReductionVerified:true, afterSystemCpuPct:47,
-  })).report;
-  assert.equal(good.terminated,true);
-  assert.equal(good.cpuReductionVerified,true);
-  const report=buildSovereignCommanderRepairReport({
-    repair:{ok:true,sourceHead:'a'.repeat(40),steps:[],cpuRelief:good},
-    cycleId:'cpu-cycle-one',
-    completedAtUtc:'2026-10-20T13:35:00.000Z',
-  });
-  assert.equal(report.outcome,'REPAIRED');
-  assert.equal(report.status.cpuRelief.oneProcessTerminated,true);
-  assert.equal(report.status.cpuRelief.cpuReductionVerified,true);
-  assert.equal(report.status.cpuRelief.arbitraryProcessTerminationAllowed,false);
-  const unresolved=fixedCpuReliefResult(verifiedCpuReply({
-    oneProcessTerminated:true, verifiedOrphanPid:37608,
-    verifiedOrphanStartedAtUtc:'2026-10-12T01:02:03.000Z',
-    fixedScriptBasename:'run-battle-bridge-recovery-lifeboat-active-v1.ps1',
-    finalVerdict:'CPU_RELIEF_ORPHAN_TERMINATED_CPU_RECHECK_REQUIRED',
-    cpuReductionVerified:false, afterSystemCpuPct:96,
-  })).report;
-  assert.equal(buildSovereignCommanderRepairReport({
-    repair:{ok:true,sourceHead:'a'.repeat(40),steps:[],cpuRelief:unresolved},
-  }).outcome,'NEEDS_REPAIR');
+test('observation cannot claim that it terminated an orphan or verified CPU relief', () => {
+  const result = fixedCpuReliefResult(verifiedCpuReply({ oneProcessTerminated: true,
+    cpuReductionVerified: true, finalVerdict: 'CPU_RELIEF_ORPHAN_TERMINATED_CPU_IMPROVED' })).report;
+  assert.equal(result.ok,false);
+  assert.equal(result.terminated,false);
+  assert.equal(result.cpuReductionVerified,false);
+});
+
+function publicCpuReceipt(cpu) {
+  return {
+    schemaVersion: 'stephanos.battle-bridge-github-command-receipt.v1',
+    requestId: 'cpu-public-proof-test-0001',
+    operation: 'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION',
+    repository: 'Cheekyfellastef/stephan-os',
+    issueNumber: activeMailboxIssueForTest, branch: 'main',
+    state: 'DONE',
+    expectedHead: CPU_HEAD, processSourceHead: CPU_HEAD,
+    proofRefs: [],
+    result: {
+      ok: true, verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: 'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION',
+      requestId: 'cpu-public-proof-test-0001',
+      result: {
+        ok: true,
+        finalVerdict: 'SOVEREIGN_COMMANDER_REMOTE_CPU_SNAPSHOT_COMPLETE',
+        remoteAction: 'cpu-pressure-snapshot',
+        sourceHead: CPU_HEAD,
+        proofHash: 'b'.repeat(64),
+        publicReceiptSafe: true,
+        secretMaterialReturned: false,
+        cpuPressure: cpu,
+        rawOutput: 'C:\\private\\must-not-appear',
+      },
+    },
+  };
+}
+
+test('public CPU receipt retains 12 validated rows, exact process identity and explicit truncation even under 9 KiB core fallback', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({
+    ...sample().rows[0],
+    pid: 5900 + i,
+    parentPid: 7000,
+    cpuPercent: Number((20 - i / 2).toFixed(2)),
+  }));
+  const serialized = serializeBoundedReceiptJson(publicCpuReceipt(sample({ rows })));
+  const publicReceipt = JSON.parse(serialized);
+  const cpu = publicReceipt.result.result.cpuPressure;
+  assert.equal(publicReceipt.state, 'DONE');
+  assert.equal(publicReceipt.result.result.finalVerdict, 'SOVEREIGN_COMMANDER_REMOTE_CPU_SNAPSHOT_COMPLETE');
+  assert.equal(cpu?.schemaVersion, 'stephanos.battle-bridge-cpu-pressure.v1');
+  assert.equal(cpu?.rows.length, 12);
+  assert.equal(cpu?.observedRowCount, 20);
+  assert.equal(cpu?.rowsTruncated, true);
+  assert.equal(cpu?.rows[0].pid, 5900);
+  assert.equal(cpu?.rows[0].cpuPercent, 20);
+  assert.equal(cpu?.processTerminationAllowed, false);
+  assert.equal(cpu?.rawCommandLinesReturned, false);
+  assert.equal(serialized.includes('must-not-appear'), false);
+  assert.ok(Buffer.byteLength(serialized, 'utf8') <= 9 * 1024);
+});
+
+test('public CPU receipt fails closed on untrusted script/path and unknown capture', () => {
+  const bad = sample({ rows: [{ ...sample().rows[0], script: 'C:\\private\\secret.ps1' }] });
+  const rejected = JSON.parse(serializeBoundedReceiptJson(publicCpuReceipt(bad)));
+  assert.equal(rejected.result.result.cpuPressure, null);
+  const missing = JSON.parse(serializeBoundedReceiptJson(publicCpuReceipt(null)));
+  assert.equal(missing.result.result.cpuPressure, null);
+  const permissionEscalated = JSON.parse(serializeBoundedReceiptJson(publicCpuReceipt(sample({ processTerminationAllowed: true }))));
+  assert.equal(permissionEscalated.result.result.cpuPressure, null);
 });

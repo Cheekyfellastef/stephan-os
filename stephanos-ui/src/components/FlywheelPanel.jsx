@@ -68,12 +68,18 @@ export default function FlywheelPanel() {
     bridgeTransportTruth?.bridgeHostedExecutionTarget,
     bridgeTransportTruth?.bridgeOperatorTransportUrl,
     homeBridgeUrl,
-    runtimeStatusModel?.runtimeContext?.homeNodeBridge,
+    runtimeStatusModel?.runtimeContext?.homeNodeBridge?.configured,
+    runtimeStatusModel?.runtimeContext?.homeNodeBridge?.accepted,
+    runtimeStatusModel?.runtimeContext?.homeNodeBridge?.backendUrl,
+    runtimeStatusModel?.runtimeContext?.homeNodeBridge?.executionUrl,
+    runtimeStatusModel?.runtimeContext?.homeNodeBridge?.reachability,
+    runtimeStatusModel?.runtimeContext?.homeNodeBridge?.reason,
   ]);
 
   useEffect(() => {
     let cancelled = false;
     let timer = null;
+    const controller = new AbortController();
 
     const refresh = async () => {
       try {
@@ -82,6 +88,7 @@ export default function FlywheelPanel() {
           datasets: ['dashboard'],
           runtimeContext,
           timeoutMs: 10000,
+          signal: controller.signal,
         });
         if (cancelled) return;
         const dashboardDataset = hydration?.datasets?.dashboard || null;
@@ -123,6 +130,7 @@ export default function FlywheelPanel() {
     void refresh();
     return () => {
       cancelled = true;
+      controller.abort();
       if (timer !== null) window.clearTimeout(timer);
     };
   }, [runtimeContext]);
@@ -155,6 +163,12 @@ export default function FlywheelPanel() {
       isOpen={uiLayout.flywheelPanel}
       onToggle={() => togglePanel('flywheelPanel')}
     >
+      <section aria-label="OpenClaw learning engine" data-testid="openclaw-learning-panel" style={{ marginBottom: 24 }}>
+        <h3>OpenClaw Learning Engine</h3>
+        <p className="muted">Browser-local learning observations and suggestions. Separate from the canonical mission evidence below.</p>
+        <iframe title="OpenClaw Flywheel Learning Panel" src="../../flywheel/flywheel-panel.html" style={{ width: '100%', height: 760, border: '1px solid rgba(125,170,255,.22)', borderRadius: 14, display: 'block' }} />
+      </section>
+
       <div className="flywheel-panel__intro" data-testid="flywheel-pane-dashboard">
         <div className="flywheel-live-strip">
           <strong

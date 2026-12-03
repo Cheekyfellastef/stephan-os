@@ -9,6 +9,7 @@ import {
   probeStephanosHomeNode,
   resolveStephanosBackendBaseUrl,
   validateStephanosHomeBridgeUrl,
+  STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL,
 } from '../shared/runtime/stephanosHomeNode.mjs';
 import { STEPHANOS_SESSION_MEMORY_STORAGE_KEY } from '../shared/runtime/stephanosSessionMemory.mjs';
 import { validateStephanosRuntime } from '../system/apps/app_validator.js';
@@ -368,7 +369,9 @@ test('validateStephanosRuntime treats a reachable home node as reachable even wh
     setItem() {},
     removeItem() {},
   };
+  const fetchCalls = [];
   globalThis.fetch = async (url, options = {}) => {
+    fetchCalls.push({ url, method: options.method || 'GET' });
     if (options.method === 'HEAD') {
       if (url === 'http://192.168.0.198:5173/') {
         return { ok: true, status: 200, text: async () => '' };
@@ -376,7 +379,8 @@ test('validateStephanosRuntime treats a reachable home node as reachable even wh
       return { ok: false, status: 404, text: async () => '' };
     }
 
-    if (url === 'http://192.168.0.198:8787/api/health') {
+    if (url === 'http://192.168.0.198:8787/api/health'
+      || url === STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/health') {
       return {
         ok: true,
         status: 200,
@@ -397,7 +401,7 @@ test('validateStephanosRuntime treats a reachable home node as reachable even wh
       };
     }
 
-    if (url === 'http://192.168.0.198:8787/api/ai/providers/health') {
+    if (url === STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/ai/providers/health') {
       return {
         ok: true,
         status: 200,
@@ -418,6 +422,16 @@ test('validateStephanosRuntime treats a reachable home node as reachable even wh
     const status = await validateStephanosRuntime('apps/stephanos/dist/index.html', {}, { previousValidationState: 'unknown' });
 
     assert.equal(status.state, 'healthy');
+    const transport = status.runtimeStatusModel.runtimeContext.backendTransport;
+    assert.equal(transport.requestedBaseUrl, 'http://192.168.0.198:8787');
+    assert.equal(transport.resolvedBaseUrl, STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL);
+    assert.equal(transport.attemptedUrl, STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/health');
+    assert.equal(transport.requestAttempted, true);
+    assert.equal(transport.responseObserved, true);
+    assert.equal(transport.requestSucceeded, true);
+    assert.equal(transport.policyReplacementUsed, true);
+    assert.equal(transport.resolutionFallbackUsed, false);
+    assert.ok(fetchCalls.some(call => call.method === 'GET' && call.url === transport.attemptedUrl));
     assert.equal(status.runtimeStatusModel.routeKind, 'home-node');
     assert.equal(status.runtimeStatusModel.homeNodeReachable, true);
     assert.equal(status.runtimeStatusModel.runtimeContext.homeNode.backendUrl, 'http://192.168.0.198:8787');
@@ -1132,7 +1146,9 @@ test('validateStephanosRuntime counts backend-published routes for hosted forens
     setItem() {},
     removeItem() {},
   };
+  const fetchCalls = [];
   globalThis.fetch = async (url, options = {}) => {
+    fetchCalls.push({ url, method: options.method || 'GET' });
     if (options.method === 'HEAD') {
       if (url === 'http://192.168.0.198:5173/') {
         return { ok: true, status: 200, text: async () => '' };
@@ -1140,7 +1156,8 @@ test('validateStephanosRuntime counts backend-published routes for hosted forens
       return { ok: false, status: 404, text: async () => '' };
     }
 
-    if (url === 'http://192.168.0.198:8787/api/health') {
+    if (url === 'http://192.168.0.198:8787/api/health'
+      || url === STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/health') {
       const payload = {
         service: 'stephanos-server',
         published_backend_base_url: 'http://192.168.0.198:8787',
@@ -1164,7 +1181,7 @@ test('validateStephanosRuntime counts backend-published routes for hosted forens
       };
     }
 
-    if (url === 'http://192.168.0.198:8787/api/ai/providers/health') {
+    if (url === STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/ai/providers/health') {
       return {
         ok: true,
         status: 200,
@@ -1183,6 +1200,16 @@ test('validateStephanosRuntime counts backend-published routes for hosted forens
   try {
     const status = await validateStephanosRuntime('apps/stephanos/dist/index.html', {}, { previousValidationState: 'unknown' });
 
+    const transport = status.runtimeStatusModel.runtimeContext.backendTransport;
+    assert.equal(transport.requestedBaseUrl, 'http://192.168.0.198:8787');
+    assert.equal(transport.resolvedBaseUrl, STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL);
+    assert.equal(transport.attemptedUrl, STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/health');
+    assert.equal(transport.requestAttempted, true);
+    assert.equal(transport.responseObserved, true);
+    assert.equal(transport.requestSucceeded, true);
+    assert.equal(transport.policyReplacementUsed, true);
+    assert.equal(transport.resolutionFallbackUsed, false);
+    assert.ok(fetchCalls.some(call => call.method === 'GET' && call.url === transport.attemptedUrl));
     assert.equal(status.runtimeStatusModel.routeForensics.runtimeRoutePublished, true);
     assert.equal(status.runtimeStatusModel.routeForensics.firstBadTransition, '');
     assert.equal(status.runtimeStatusModel.routeForensics.evidence.backendRoutePublished, true);
@@ -1358,5 +1385,41 @@ test('validateStephanosRuntime surfaces explicit manual home-node failure reason
     globalThis.fetch = originalFetch;
     globalThis.window = originalWindow;
     globalThis.localStorage = originalLocalStorage;
+  }
+});
+
+
+test('validator records actual failed or non-service HTTPS probes without promoting backend health', async () => {
+  const original = { fetch: globalThis.fetch, window: globalThis.window, localStorage: globalThis.localStorage };
+  try {
+    for (const outcome of ['network-error', 'other-service', 'empty-response']) {
+      const calls = [];
+      globalThis.window = { location: { origin: 'https://operator.github.io' } };
+      globalThis.localStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
+      const upstream = Object.freeze(Object.assign(new Error('controlled network failure'), { baseUrl: 'https://forged.example' }));
+      globalThis.fetch = async (url, options = {}) => {
+        calls.push({ url, method: options.method || 'GET' });
+        if (url === STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/health') {
+          if (outcome === 'network-error') throw upstream;
+          return { ok: true, status: 200, text: async () => outcome === 'empty-response' ? '' : '{"service":"unrelated-service"}' };
+        }
+        return { ok: false, status: 404, text: async () => '', json: async () => ({}) };
+      };
+      const result = await validateStephanosRuntime('apps/stephanos/dist/index.html');
+      const transport = result.runtimeStatusModel.runtimeContext.backendTransport;
+      assert.equal(transport.resolvedBaseUrl, STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL);
+      assert.equal(transport.attemptedUrl, STEPHANOS_PROJECT_HOSTED_EXECUTION_BRIDGE_URL + '/api/health');
+      assert.equal(transport.requestAttempted, true);
+      assert.equal(transport.responseObserved, outcome !== 'network-error');
+      assert.equal(transport.requestSucceeded, outcome !== 'network-error');
+      assert.equal(result.runtimeStatusModel.backendAvailable, false);
+      assert.doesNotMatch(result.runtimeStatusModel.runtimeContext.backendTargetInvalidReason, /Same-origin static-host/);
+      assert.match(result.runtimeStatusModel.runtimeContext.backendTargetInvalidReason, outcome === 'network-error' ? /no response was observed/ : /did not verify a Stephanos service/);
+      assert.notEqual(result.runtimeStatusModel.runtimeContext.actualTargetUsed, 'https://forged.example');
+      assert.equal(result.runtimeStatusModel.runtimeContext.backendTargetResolvedUrl, '');
+      assert.equal(calls.some(call => call.method === 'POST'), false);
+    }
+  } finally {
+    globalThis.fetch = original.fetch; globalThis.window = original.window; globalThis.localStorage = original.localStorage;
   }
 });

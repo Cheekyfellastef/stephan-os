@@ -25,11 +25,88 @@ import {
   writeAtomicJson,
 } from './sharedAgentWorkspaceStore.mjs';
 import { createSharedWorkspaceMessage, validateSharedWorkspaceMessage } from './sharedAgentWorkspace.mjs';
+import { getDefaultSharedWorkspaceRoot, resolveSharedWorkspaceRuntimeConfig } from './sharedWorkspaceRuntimeConfig.mjs';
 
 const REPO_ROOT = resolve('.');
 async function tempWorkspace() {
   return mkdtemp(join(tmpdir(), 'stephanos-shared-workspace-test-'));
 }
+
+test('store resolution shares canonical root policy and redacts every rejected path', async () => {
+  const outside = await tempWorkspace();
+  try {
+    for (const root of [
+      join(REPO_ROOT, 'rejected-workspace'),
+      join(outside, '.ssh', 'workspace'),
+      join(outside, 'credentials', 'workspace'),
+      `${outside}/approved/../escaped-workspace`,
+      '%UNRESOLVED_WORKSPACE%/workspace',
+      `${outside}\0rejected`,
+    ]) {
+      const canonical = resolveSharedWorkspaceRuntimeConfig({ root, repoRoot: REPO_ROOT, env: {} });
+      const stored = resolveSharedWorkspacePath({ root, repoRoot: REPO_ROOT, env: {}, segments: ['status'] });
+      assert.equal(canonical.ok, false, root);
+      assert.equal(stored.ok, false, root);
+      assert.equal(stored.path, '');
+      assert.equal(stored.workspaceRoot, 'UNKNOWN');
+      assert.equal(stored.safeDisplayPath, 'UNKNOWN');
+      assert.equal(JSON.stringify(stored).includes(root), false);
+      assert.equal('root' in stored, false);
+    }
+    const rejectedSegment = resolveSharedWorkspacePath({ root: outside, repoRoot: REPO_ROOT, segments: ['..', 'escape.json'] });
+    assert.equal(rejectedSegment.ok, false);
+    assert.equal(rejectedSegment.reason, 'UNSAFE_WORKSPACE_PATH');
+    assert.equal(JSON.stringify(rejectedSegment).includes(outside), false);
+  } finally { await rm(outside, { recursive: true, force: true }); }
+});
+
+test('store readers and writers honor the same injected environment and explicit-root precedence', async () => {
+  const outside = await tempWorkspace();
+  const ambient = join(outside, 'ambient');
+  const selected = join(outside, 'selected');
+  const explicit = join(outside, 'explicit');
+  const previous = process.env.STEPHANOS_SHARED_AGENT_WORKSPACE;
+  try {
+    await mkdir(ambient);
+    process.env.STEPHANOS_SHARED_AGENT_WORKSPACE = ambient;
+    const env = { STEPHANOS_SHARED_AGENT_WORKSPACE: selected };
+    assert.equal(resolveSharedWorkspacePath({ env, repoRoot: REPO_ROOT }).root, selected);
+    assert.equal(resolveSharedWorkspacePath({ root: explicit, env, repoRoot: REPO_ROOT }).root, explicit);
+    const homeEnv = { HOME: join(outside, 'operator-home') };
+    assert.equal(resolveSharedWorkspacePath({ env: homeEnv, repoRoot: REPO_ROOT }).root, getDefaultSharedWorkspaceRoot({ env: homeEnv }));
+    const layout = await ensureSharedWorkspaceLayout({ env, repoRoot: REPO_ROOT });
+    assert.equal(layout.root, selected);
+    const status = createSharedWorkspaceStatusRecord({ statusId: 'injected-env-status', timestampUtc: new Date().toISOString(), status: 'CURRENT' });
+    const written = await writeAtomicJson(undefined, ['status', 'injected-env.json'], status, { env, repoRoot: REPO_ROOT });
+    assert.equal(written.ok, true);
+    assert.equal(written.path, join(selected, 'status', 'injected-env.json'));
+    assert.equal(JSON.parse(await readFile(written.path, 'utf8')).statusId, status.statusId);
+    const aggregate = await aggregateLatestSharedWorkspaceStatus(undefined, { env, repoRoot: REPO_ROOT });
+    assert.equal(aggregate.latest.status.statusId, status.statusId);
+    assert.deepEqual(await readdir(ambient), [], 'injected reader/writer configuration must not mutate the ambient workspace');
+  } finally {
+    if (previous === undefined) delete process.env.STEPHANOS_SHARED_AGENT_WORKSPACE;
+    else process.env.STEPHANOS_SHARED_AGENT_WORKSPACE = previous;
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test('canonical root rejection happens before writer layout creation', async () => {
+  const outside = await tempWorkspace();
+  try {
+    const repoRoot = join(outside, 'fake-repository');
+    const targets = [join(repoRoot, 'workspace'), join(outside, '.ssh', 'workspace'), `${outside}/safe/../escaped`];
+    const status = createSharedWorkspaceStatusRecord({ statusId: 'rejected-env-status', timestampUtc: new Date().toISOString(), status: 'CURRENT' });
+    for (const root of targets) {
+      const layout = await ensureSharedWorkspaceLayout({ root, repoRoot });
+      assert.equal(layout.ok, false);
+      assert.deepEqual(layout.created, []);
+      const written = await writeAtomicJson(root, ['status', 'rejected.json'], status, { repoRoot });
+      assert.equal(written.ok, false);
+    }
+    assert.deepEqual(await readdir(outside), []);
+  } finally { await rm(outside, { recursive: true, force: true }); }
+});
 
 test('directory layout creation creates only allowed workspace tree', async () => {
   const root = await tempWorkspace();
@@ -159,6 +236,41 @@ test('atomic JSON write retries transient Windows-style rename contention withou
     const parsed = JSON.parse(await readFile(join(root, 'status', 'status-atomic-retry.json'), 'utf8'));
     assert.equal(parsed.status, 'READY');
     assert.deepEqual(await readdir(join(root, 'status')), ['status-atomic-retry.json']);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('Windows persistent rename denial also preserves post-sync runtime refresh current status', async () => {
+  const root = await tempWorkspace();
+  try {
+    const filename = 'post-sync-runtime-refresh-current.json';
+    const target = join(root, 'status', filename);
+    const original = createSharedWorkspaceStatusRecord({
+      statusId: 'post-sync-runtime-refresh-current',
+      timestampUtc: '2026-07-07T00:00:00Z',
+      status: 'REFRESH_READY',
+    });
+    await writeAtomicJson(root, ['status', filename], original, { repoRoot: REPO_ROOT });
+    const replacement = createSharedWorkspaceStatusRecord({
+      statusId: 'post-sync-runtime-refresh-current',
+      timestampUtc: '2026-07-07T00:01:00Z',
+      status: 'REFRESH_COMPLETE',
+    });
+    let renameAttempts = 0;
+    const result = await writeAtomicJson(root, ['status', filename], replacement, {
+      repoRoot: REPO_ROOT,
+      platform: 'win32',
+      atomicRenameRetryDelaysMs: [],
+      renameFn: async () => {
+        renameAttempts += 1;
+        const error = new Error('destination handle denies atomic replacement');
+        error.code = 'EPERM';
+        throw error;
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(renameAttempts, 1);
+    assert.equal(JSON.parse(await readFile(target, 'utf8')).status, 'REFRESH_COMPLETE');
+    assert.deepEqual(await readdir(join(root, 'status')), [filename]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

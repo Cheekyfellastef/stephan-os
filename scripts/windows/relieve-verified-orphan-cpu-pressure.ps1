@@ -1,22 +1,16 @@
 [CmdletBinding()]
 param()
 
-# Fixed, unattended Sovereign CPU relief: one demonstrably orphaned, CPU-hot,
-# historical Recovery Lifeboat process only. No caller-controlled paths/PIDs.
+# Observe one CPU-hot historical Recovery Lifeboat candidate per cycle.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $schema = 'stephanos.battle-bridge-verified-cpu-relief.v1'
 $verdict = 'CPU_RELIEF_HELD'
 $blocker = ''
-$selectedPid = 0
-$selectedStart = ''
 $preCpu = $null
 $postCpu = $null
 $selectedScript = ''
-$terminated = $false
 $handle = $null
-$cpuAfter = $null
-$cpuReductionVerified = $false
 $sampleSeconds = 5
 $minimumProcessAgeMinutes = 15
 $minimumWholeCpuPct = 80
@@ -154,24 +148,9 @@ try {
                         if ($candidateCpuPct -lt $minimumCandidateCpuPct) {
                             $verdict = 'CPU_RELIEF_TARGET_NOT_HOT'
                         } else {
-                            # The Process object owns a verified handle to this exact
-                            # original process, not a potentially reused bare PID.
-                            $selectedPid = $processId
-                            $selectedStart = $handleStartUtc.ToString('o')
-                            $handle.Kill()
-                            if (-not $handle.WaitForExit(7000)) {
-                                $blocker = 'CPU_RELIEF_TERMINATION_UNVERIFIED'
-                            } else {
-                                $terminated = $true
-                                Start-Sleep -Seconds 2
-                                $cpuAfter = Get-TotalCpuLoad
-                                $cpuReductionVerified = ($postCpu - $cpuAfter) -ge 5
-                                $verdict = if ($cpuReductionVerified) {
-                                    'CPU_RELIEF_ORPHAN_TERMINATED_CPU_IMPROVED'
-                                } else {
-                                    'CPU_RELIEF_ORPHAN_TERMINATED_CPU_RECHECK_REQUIRED'
-                                }
-                            }
+                            # A matching command line and Process handle identify a candidate,
+                            # but neither establishes who launched the process or its bank.
+                            $blocker = 'CPU_RELIEF_TASK_LAUNCH_PROVENANCE_UNPROVEN'
                         }
                     }
                 }
@@ -198,12 +177,12 @@ try {
     minimumCandidateCpuPct = $minimumCandidateCpuPct
     beforeSystemCpuPct = $preCpu
     sampledSystemCpuPct = $postCpu
-    verifiedOrphanPid = $selectedPid
-    verifiedOrphanStartedAtUtc = $selectedStart
+    verifiedOrphanPid = 0
+    verifiedOrphanStartedAtUtc = ''
     fixedScriptBasename = $selectedScript
-    oneProcessTerminated = $terminated
-    afterSystemCpuPct = $cpuAfter
-    cpuReductionVerified = $cpuReductionVerified
+    oneProcessTerminated = $false
+    afterSystemCpuPct = $null
+    cpuReductionVerified = $false
     arbitraryPidAllowed = $false
     arbitraryPathAllowed = $false
     arbitraryShellAllowed = $false

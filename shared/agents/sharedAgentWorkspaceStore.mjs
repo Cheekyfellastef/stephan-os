@@ -2,7 +2,7 @@ import { lstat, mkdir, open, readFile, readdir, realpath, rename, unlink, writeF
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { buildClosedLoopLearningPlanV1 } from './closedLoopLearningV1.mjs';
-import { getDefaultSharedWorkspaceRoot } from './sharedWorkspaceRuntimeConfig.mjs';
+import { resolveSharedWorkspaceRuntimeConfig, SHARED_WORKSPACE_BLOCKERS } from './sharedWorkspaceRuntimeConfig.mjs';
 import {
   SHARED_WORKSPACE_DIRECTORIES,
   createSharedWorkspaceMessage,
@@ -164,16 +164,20 @@ function isWorkspaceRuntimeRecordKind(kind) {
 }
 
 export function resolveSharedWorkspacePath(input = {}) {
-  const rootInput = text(input.root || process.env.STEPHANOS_SHARED_AGENT_WORKSPACE || getDefaultSharedWorkspaceRoot(input));
-  if (!rootInput || rootInput.includes('\0')) return { ok: false, reason: 'UNSAFE_WORKSPACE_PATH', path: '' };
-  if (/%[A-Z_]+%/i.test(rootInput)) return { ok: false, reason: 'WORKSPACE_PATH_MISSING', path: '' };
-  const root = resolve(rootInput);
-  const repoRoot = input.repoRoot ? resolve(input.repoRoot) : process.cwd();
-  if (isWithin(repoRoot, root)) return { ok: false, reason: 'WORKSPACE_PATH_INSIDE_REPOSITORY', path: root };
+  const runtime = resolveSharedWorkspaceRuntimeConfig(input);
+  const unavailable = (reason) => ({ ok: false, reason, path: '', workspaceRoot: 'UNKNOWN', safeDisplayPath: 'UNKNOWN' });
+  if (!runtime.ok) {
+    const reason = runtime.reason === SHARED_WORKSPACE_BLOCKERS.INSIDE_REPO
+      ? 'WORKSPACE_PATH_INSIDE_REPOSITORY'
+      : [SHARED_WORKSPACE_BLOCKERS.UNCONFIGURED, SHARED_WORKSPACE_BLOCKERS.MISSING].includes(runtime.reason)
+        ? 'WORKSPACE_PATH_MISSING' : 'UNSAFE_WORKSPACE_PATH';
+    return unavailable(reason);
+  }
+  const root = runtime.root;
   const segments = Array.isArray(input.segments) ? input.segments : [];
-  if (segments.some((segment) => !SAFE_SEGMENT.test(text(segment)))) return { ok: false, reason: 'UNSAFE_WORKSPACE_PATH', path: root };
+  if (segments.some((segment) => !SAFE_SEGMENT.test(text(segment)))) return unavailable('UNSAFE_WORKSPACE_PATH');
   const target = resolve(root, ...segments.map(String));
-  if (!isWithin(root, target)) return { ok: false, reason: 'UNSAFE_WORKSPACE_PATH', path: target };
+  if (!isWithin(root, target)) return unavailable('UNSAFE_WORKSPACE_PATH');
   return { ok: true, reason: 'WORKSPACE_PATH_RESOLVED', root, path: target };
 }
 
@@ -369,7 +373,11 @@ export async function renameAtomicJsonWithRetry(sourcePath, targetPath, options 
         continue;
       }
       const pinnedStatus = basename(dirname(targetPath)) === 'status'
-        && ['controller-lane-status-current.json', 'stephanos-build-truth-current.json'].includes(basename(targetPath));
+        && [
+          'controller-lane-status-current.json',
+          'stephanos-build-truth-current.json',
+          'post-sync-runtime-refresh-current.json',
+        ].includes(basename(targetPath));
       if (transient && platform === 'win32' && pinnedStatus) {
         await replaceAtomicJsonInPlaceOnWindows(sourcePath, targetPath, options);
         return attempts;
@@ -383,7 +391,7 @@ export async function renameAtomicJsonWithRetry(sourcePath, targetPath, options 
 export async function writeAtomicJson(rootInput, segments, record, options = {}) {
   const validation = validateSharedWorkspaceRecord(record, options);
   if (!validation.valid) return { ok: false, reason: validation.refusalReason, validation };
-  const resolved = resolveSharedWorkspacePath({ root: rootInput, repoRoot: options.repoRoot, segments });
+  const resolved = resolveSharedWorkspacePath({ root: rootInput, env: options.env, repoRoot: options.repoRoot, segments });
   if (!resolved.ok) return { ok: false, reason: resolved.reason };
   await mkdir(dirname(resolved.path), { recursive: true });
   const initialAncestors = await validateSharedWorkspaceWriteAncestors(resolved);
@@ -391,7 +399,7 @@ export async function writeAtomicJson(rootInput, segments, record, options = {})
   const tempPath = `${resolved.path}.${process.pid}.${randomUUID()}.tmp`;
   const payload = `${JSON.stringify(record, null, 2)}\n`;
   try {
-    await writeFile(tempPath, payload, { flag: 'wx', mode: 0o600 });
+    await writeFile(tempPath, payload, { flag: 'wx', mode: 0o600, ...(options.durable ? { flush: true } : {}) });
     const publicationAncestors = await validateSharedWorkspaceWriteAncestors(resolved);
     if (!publicationAncestors.ok) {
       try { await unlink(tempPath); } catch {}
@@ -408,7 +416,7 @@ export async function writeAtomicJson(rootInput, segments, record, options = {})
 export async function appendWorkspaceJsonl(rootInput, segments, record, options = {}) {
   const validation = validateSharedWorkspaceRecord(record, options);
   if (!validation.valid) return { ok: false, reason: validation.refusalReason, validation };
-  const resolved = resolveSharedWorkspacePath({ root: rootInput, repoRoot: options.repoRoot, segments });
+  const resolved = resolveSharedWorkspacePath({ root: rootInput, env: options.env, repoRoot: options.repoRoot, segments });
   if (!resolved.ok) return { ok: false, reason: resolved.reason };
   await mkdir(dirname(resolved.path), { recursive: true });
   const ancestors = await validateSharedWorkspaceWriteAncestors(resolved);
@@ -419,7 +427,7 @@ export async function appendWorkspaceJsonl(rootInput, segments, record, options 
 }
 
 async function latestJson(root, directory, options) {
-  const resolved = resolveSharedWorkspacePath({ root, repoRoot: options.repoRoot, segments: [directory] });
+  const resolved = resolveSharedWorkspacePath({ root, env: options.env, repoRoot: options.repoRoot, segments: [directory] });
   if (!resolved.ok) return null;
   let names = [];
   try { names = await readdir(resolved.path); } catch { return null; }
@@ -436,9 +444,9 @@ async function latestJson(root, directory, options) {
 }
 
 export async function listLatestSharedWorkspaceParticipantStatuses(rootInput, options = {}) {
-  const layout = await ensureSharedWorkspaceLayout({ root: rootInput, repoRoot: options.repoRoot });
+  const layout = await ensureSharedWorkspaceLayout({ root: rootInput, env: options.env, repoRoot: options.repoRoot });
   if (!layout.ok) return { ok: false, reason: layout.reason, records: [], finalVerdict: 'SHARED_WORKSPACE_PARTICIPANT_STATUS_BLOCKED' };
-  const resolved = resolveSharedWorkspacePath({ root: layout.root, repoRoot: options.repoRoot, segments: ['status'] });
+  const resolved = resolveSharedWorkspacePath({ root: layout.root, env: options.env, repoRoot: options.repoRoot, segments: ['status'] });
   if (!resolved.ok) return { ok: false, reason: resolved.reason, records: [], finalVerdict: 'SHARED_WORKSPACE_PARTICIPANT_STATUS_BLOCKED' };
   let names = [];
   try { names = await readdir(resolved.path); } catch { return { ok: true, reason: 'STATUS_DIRECTORY_EMPTY', records: [], finalVerdict: 'SHARED_WORKSPACE_PARTICIPANT_STATUS_READY' }; }
@@ -465,7 +473,7 @@ export async function listLatestSharedWorkspaceParticipantStatuses(rootInput, op
 }
 
 export async function aggregateLatestSharedWorkspaceStatus(rootInput, options = {}) {
-  const layout = await ensureSharedWorkspaceLayout({ root: rootInput, repoRoot: options.repoRoot });
+  const layout = await ensureSharedWorkspaceLayout({ root: rootInput, env: options.env, repoRoot: options.repoRoot });
   if (!layout.ok) return { ok: false, reason: layout.reason, finalVerdict: 'SHARED_WORKSPACE_AGGREGATION_BLOCKED' };
   const [goal, status, proof, capability] = await Promise.all([
     latestJson(layout.root, 'goals', options),
