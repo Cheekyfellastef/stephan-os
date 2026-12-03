@@ -787,6 +787,16 @@ try {
             Assert-Throws { Send-FixtureFrame $frame } ('Accepted wrong ' + $case)
         }
     }
+    Invoke-Fixture 'monitor child uses native modules without changing the developer host' {
+        $inheritedModulePath = $env:PSModulePath
+        try {
+            $env:PSModulePath = 'fixture-incompatible-developer-modules'
+            $info = New-MonitorProcessStartInfo -Executable 'fixture-only-not-started.exe' -Arguments @()
+            $expectedModules = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
+            Assert-True ($info.EnvironmentVariables['PSModulePath'] -ceq $expectedModules) 'Child inherited incompatible developer modules'
+            Assert-True ($env:PSModulePath -ceq 'fixture-incompatible-developer-modules') 'Child setup changed parent module discovery'
+        } finally { $env:PSModulePath = $inheritedModulePath }
+    }
     Invoke-Fixture 'typed booleans and unbound confirmation cannot change authority' {
         foreach ($field in @('busy', 'cleanupComplete', 'normalExitProven', 'analysisAccepted', 'bundleEvidenceIntegrityVerified', 'unresolvedChild', 'playableVRProven', 'safeToClose', 'providerSlotReleased')) {
             Reset-MonitorFixture

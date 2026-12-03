@@ -202,3 +202,34 @@ measurement; that requires the subsequent GPU image transfer integration.
 
 Reusable invariant: repeatability comes from a new bounded attempt linked to
 immutable retired predecessors, never from reopening consumed execution rights.
+
+### Exceptional prelaunch owner reconciliation
+
+`Journal.reconcile_prelaunch_owner` is an internal integration port, with no CLI
+or automatic stale-lock fallback. A separately qualified canonical native host
+must authenticate an exact-controller-exit receipt, independently observe current
+idle/restored state, retain separate reconciliation exclusion and preserve all
+original failed-attempt inputs. This source does not implement that native host
+or grant termination/lock-reclamation authority.
+
+The host reserves a durable fixed `prelaunch-reconciliation.json` marker before
+deleting the authenticated old lock object. Ordinary acquisition, helper dispatch
+and release honor both retained in-memory custody and that marker. Marker absence
+never proves recovery success. Only the same retained transaction may create its
+replacement token using the existing create-only lock operation; losing a race
+preserves the winner's lock and leaves the old journal untouched.
+
+The old journal write barrier has an explicit handoff under the separate
+exclusion: revalidate and release only that barrier, perform the cleanup-only CAS
+update, then pin and verify the resulting object. Source, namespace and receipt
+pins remain held. The host durably records consumption before removing its exact
+marker. Any uncertain reservation, deletion, acquisition, journal write, receipt
+write or closure retains the same transaction and blocks further dispatch.
+
+Seventeen synthetic transition tests cover these obligations. They are model
+proof, not Windows handle/deletion/mutex/crash qualification. The native host,
+protected admission and installed recovery remain outstanding.
+
+Reusable invariant: recovery transfers authenticated cleanup custody only after
+actual owner exit. A failed read or partial durable write retains custody; it
+cannot erase an unresolved lock or convert a failed attempt into launch authority.

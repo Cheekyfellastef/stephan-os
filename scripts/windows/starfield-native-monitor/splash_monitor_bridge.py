@@ -28,7 +28,7 @@ import types
 SCHEMA = "stephanos.native-eye-output.splash.v1"
 CUSTODY_SCHEMA = "stephanos.native-eye-output.provider-custody.v1"
 CORE_NAME = "run_native_eye_output_monitor.py"
-CORE_SHA256 = "dc42a84de86186bea432f394c0e34ab2aa9b80811debbbc89c10a5c8e152d8be"
+CORE_SHA256 = "d563499d6aa670e9e1ab25cf7f917afcf879659972f50b235ae8160fd8c7cf2f"
 CUSTODY_SHA256 = "c489920c3159f5d00877a8ef7ff636af8f09882ab37b7c4cbb4db9fc09966d5d"
 MAX_COMMAND_BYTES = 8192
 MAX_EVENT_BYTES = 32768

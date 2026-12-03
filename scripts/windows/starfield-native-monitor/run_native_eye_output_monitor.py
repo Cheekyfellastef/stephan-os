@@ -6,6 +6,7 @@ analyzer must be beside this file. The splash adapter owns the operator UI.
 from __future__ import annotations
 
 import argparse
+import base64
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
@@ -67,6 +68,11 @@ class UncertainChild(Blocked):
     """A dispatched child has not returned; it must never be repeated."""
 
 
+# An incomplete canonical recovery retains its exact exclusion/handle graph.
+# It is never converted into automatic expired-lock or PID-only takeover.
+_HELD_PRELAUNCH_RECONCILIATIONS = {}
+
+
 def utc():
     return datetime.now(timezone.utc).isoformat()
 
@@ -81,6 +87,22 @@ def plain_path(path):
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
             raise Blocked("A required path is a symlink/reparse point: " + str(item))
     return path
+
+
+def prelaunch_reconciliation_held():
+    """Shared conservative hold; absence never proves recovery completion.
+
+    The qualified host reserves this fixed canonical marker before deleting the
+    dead owner's lock and removes its exact object only after durable consumption.
+    Other processes need no receipt parser to honor the same held transaction.
+    """
+    if _HELD_PRELAUNCH_RECONCILIATIONS:
+        return True
+    try:
+        plain_path(RUN_DIRECTORY / "prelaunch-reconciliation.json").stat()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def bounded_bytes(path, maximum):
@@ -190,8 +212,24 @@ class Journal:
         self.write_uncertain = False
         self.state = None
         self.dll_sha256 = DLL_SHA256
+        self.reconciliation_custody = None
+        self.reconciled_open_pending = False
 
     def acquire(self):
+        if self.reconciliation_custody is not None or prelaunch_reconciliation_held():
+            raise Blocked("The same prelaunch reconciliation is still unresolved.")
+        if self.reconciled_open_pending:
+            self.reconciled_open_pending = False
+            was_uncertain = self.write_uncertain
+            # Any failed I/O or parse during pickup must retain the replacement
+            # token. A failed read is not permission for release() to erase it.
+            self.write_uncertain = True
+            if (was_uncertain or self.token is None
+                    or bounded_bytes(self.lock, 8192) != self.token
+                    or sha256(bounded_bytes(self.path, 1024 * 1024)) != self.version):
+                raise Blocked("The reconciled cleanup owner changed before pickup.")
+            self.write_uncertain = False
+            return False  # Existing failed attempt, never fresh launch admission.
         self.acquire_lock()
         self.admit_new_state()
         return self.open_state()
@@ -203,15 +241,141 @@ class Journal:
         return {}
 
     def acquire_lock(self):
+        if prelaunch_reconciliation_held():
+            raise Blocked("A canonical prelaunch reconciliation holds shared custody.")
+        self._create_owner_lock(json_bytes({"owner": uuid.uuid4().hex, "pid": os.getpid(), "utc": utc()}))
+        if prelaunch_reconciliation_held():
+            self.write_uncertain = True
+            raise Blocked("Prelaunch reconciliation began during owner acquisition; the new lock is held.")
+
+    def _create_owner_lock(self, token, reconciliation_graph=None):
+        if prelaunch_reconciliation_held() and not (
+                reconciliation_graph is self.reconciliation_custody
+                and reconciliation_graph is not None
+                and len(_HELD_PRELAUNCH_RECONCILIATIONS) == 1
+                and next(iter(_HELD_PRELAUNCH_RECONCILIATIONS.values())) is reconciliation_graph):
+            raise Blocked("Only the retained transaction may create its replacement owner token.")
         plain_path(self.lock.parent.parent)
         self.lock.parent.mkdir(exist_ok=True)
         plain_path(self.lock.parent)
-        self.token = json_bytes({"owner": uuid.uuid4().hex, "pid": os.getpid(), "utc": utc()})
+        self.token = token
         try:
             write_new(self.lock, self.token)
         except FileExistsError as exc:
             self.token = None
             raise Blocked("This monitor window is already running, or a previous operation is unresolved. The lock is preserved.") from exc
+
+    def reconcile_prelaunch_owner(self, recovery, host, inspection, receipt):
+        """Internal canonical-host transition after authenticated exact-owner exit.
+
+        No CLI, automatic expiry, PID-only inference or receipt-file admission.
+        The separately qualified host authenticates the originating retirement
+        result and retains reconciliation exclusion across the lock gap. Its
+        deletion port acts on the authenticated old file OBJECT, not a pathname.
+        Missing ports/authority refuse before effects. See the recovery contract.
+        """
+        if (self.token is not None or self.state is not None or self.version is not None
+                or self.write_uncertain or self.reconciliation_custody is not None
+                or _HELD_PRELAUNCH_RECONCILIATIONS):
+            raise Blocked("Prelaunch reconciliation requires an unused canonical journal and no held transaction.")
+        plan = recovery.read_inspection(inspection)
+        attempt = plan["attemptId"]
+        if (not isinstance(attempt, str) or re.fullmatch(r"(?:000[1-9]|00[12][0-9]|003[0-2])-[0-9a-f]{32}", attempt) is None
+                or plan["runId"] != attempt.split("-")[1]):
+            raise Blocked("Prelaunch reconciliation attempt differs.")
+        expected = plain_path(RUN_DIRECTORY / "paired-source-v1" / "attempts" / attempt)
+        if (self.directory != expected or self.path != expected / "session.json"
+                or self.lock != plain_path(RUN_DIRECTORY / "operator.lock")):
+            raise Blocked("Reconciliation cannot select another journal or lock.")
+        retained = host.reconciliation_exclusion(inspection, receipt)
+        graph = (self, host, retained, inspection, receipt)
+        reserved = False
+        completed = False
+        try:
+            authenticated_hash = host.authenticate_retirement_result(retained, inspection, receipt)
+            binding = recovery.validate_exit_receipt(receipt, inspection, authenticated_hash)
+            if (binding.get("scope") != "cleanup-only" or binding.get("attemptId") != attempt
+                    or binding.get("freshLaunchAllowed") is not False or binding.get("normalExitProven") is not False):
+                raise Blocked("The authenticated retirement result is not cleanup-only.")
+            host.verify_reconciliation_environment(retained, inspection)
+            inputs = host.read_reconciliation_inputs(retained)
+            for name in ("outer", "starter", "startStdout", "lock"):
+                if type(inputs.get(name)) is not bytes or inputs[name] != base64.b64decode(plan["rawEvidence"][name], validate=True):
+                    raise Blocked("Original prelaunch reconciliation evidence changed: " + name)
+            original = strict_json(inputs["outer"])
+            old_lock = strict_json(inputs["lock"])
+            if (original.get("schema") != SCHEMA or original.get("workspace") != str(WORKSPACE)
+                    or original.get("runId") != plan["runId"] or original.get("attemptId") != attempt
+                    or original.get("sessionProfile") != "paired-source-v1"
+                    or original.get("stage") != "CLEANUP_REQUIRED" or original.get("outcome") != "BLOCKED_BEFORE_PROBE"
+                    or original.get("captureAttempted") is not False or original.get("saveLoadedConfirmed") is not False
+                    or original.get("process") is not None or original.get("activeChild") is not None
+                    or original.get("recoveryOwner") is not None
+                    or old_lock.get("owner") != plan["lockOwner"]
+                    or old_lock.get("owner") != original.get("operatorLockOwner")
+                    or type(old_lock.get("pid")) is not int or old_lock["pid"] != original.get("windowProcessId")
+                    or old_lock["pid"] != plan["controllers"]["python"]["pid"]):
+                raise Blocked("The original failed owner identity cannot be reconciled.")
+            token = json_bytes({"owner": uuid.uuid4().hex, "pid": os.getpid(), "utc": utc()})
+            transition = {"schema": "stephanos.starfield-prelaunch-journal-reconciliation.v1",
+                "attemptId": attempt, "snapshotSha256": inspection.sha256,
+                "retirementReceiptSha256": authenticated_hash, "oldLockSha256": sha256(inputs["lock"]),
+                "newLockSha256": sha256(token), "newOwner": strict_json(token),
+                "scope": "cleanup-only", "originalOutcome": original["outcome"],
+                "freshLaunchAllowed": False, "normalExitProven": False}
+            # A partial reservation write is itself uncertain durable custody.
+            reserved = True
+            self.write_uncertain = True
+            self.reconciliation_custody = graph
+            _HELD_PRELAUNCH_RECONCILIATIONS[inspection.sha256] = graph
+            host.reserve_reconciliation_new(retained, transition, token)
+            host.verify_reconciliation_marker(retained, transition)
+            host.verify_reconciliation_environment(retained, inspection)
+            host.remove_exact_dead_lock(retained, inputs["lock"])
+            # Independent exclusion spans this gap. Existing O_EXCL remains the
+            # final arbiter: losing to another owner never permits deleting it.
+            self._create_owner_lock(token, graph)
+            host.verify_replacement_lock(retained, token)
+            # Explicit narrow handoff: revalidate the original pinned object,
+            # release ONLY its journal write barrier under separate exclusion.
+            # All other evidence/namespace/source/receipt pins stay retained.
+            host.begin_cleanup_journal_write(retained, inputs["outer"])
+            if self.open_state() is not False:
+                raise Blocked("Recovery unexpectedly created a new monitor attempt.")
+            host.pin_cleanup_journal_result(retained, self.version)
+            preserved = lambda value: {key: item for key, item in value.items() if key not in {"updatedUtc", "recoveryOwner"}}
+            owner = self.state.get("recoveryOwner")
+            if (json_bytes(preserved(self.state)) != json_bytes(preserved(original))
+                    or not isinstance(owner, dict) or owner.get("scope") != "cleanup-only"
+                    or owner.get("owner") != strict_json(token)["owner"] or owner.get("pid") != os.getpid()
+                    or owner.get("runId") != original["runId"]
+                    or owner.get("runnerSha256") != sha256(bounded_bytes(Path(__file__), 256 * 1024))):
+                raise Blocked("Reconciliation failed to preserve the failed attempt or bind cleanup-only custody.")
+            host.commit_reconciliation_new(retained, {**transition,
+                "state": "CLEANUP_ONLY_OWNER_BOUND", "newOuterSha256": self.version})
+            host.remove_consumed_reconciliation_marker(retained, transition)
+            completed = True
+        except BaseException:
+            if reserved:
+                self.write_uncertain = True
+                # Retain before secondary reporting; even a reporting failure
+                # cannot release the graph or admit another automatic attempt.
+                host.retain_reconciliation(retained, inspection, self.token)
+            raise
+        finally:
+            if not reserved or completed:
+                try:
+                    host.close_reconciliation(retained)
+                except BaseException:
+                    self.write_uncertain = True
+                    self.reconciliation_custody = graph
+                    _HELD_PRELAUNCH_RECONCILIATIONS[inspection.sha256] = graph
+                    raise
+        self.reconciliation_custody = None
+        _HELD_PRELAUNCH_RECONCILIATIONS.pop(inspection.sha256)
+        self.write_uncertain = False
+        self.reconciled_open_pending = True
+        return binding
     def open_state(self):
         self.directory.mkdir(exist_ok=True)
         plain_path(self.directory)
@@ -264,7 +428,7 @@ class Journal:
         self.save()
 
     def release(self):
-        if self.token is None or self.write_uncertain:
+        if self.token is None or self.write_uncertain or self.reconciliation_custody is not None or prelaunch_reconciliation_held():
             return
         if self.state and self.state.get("activeChild") is not None:
             return
@@ -792,6 +956,8 @@ class WindowsActions:
         return pending
 
     def _run(self, role, argv, seconds):
+        if self.journal.reconciliation_custody is not None or prelaunch_reconciliation_held():
+            raise Blocked("Prelaunch reconciliation must finish before any helper dispatch.")
         pending = self._refresh_children()
         if pending and (any(entry["role"] != "load" for entry in pending) or role not in ("status", "finish")):
             raise UncertainChild("An earlier helper is unresolved; its invocation will not be repeated.")
