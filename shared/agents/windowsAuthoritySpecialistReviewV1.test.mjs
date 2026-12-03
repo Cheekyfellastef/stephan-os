@@ -487,7 +487,7 @@ test('composite specialist suppresses every positive source proof if either chil
   ]) {
     const [splash, partner] = await Promise.all([
       readFile(new URL('../../scripts/windows/launch-starfield-vr-with-splash.ps1', import.meta.url), 'utf8'),
-      readFile(new URL('../../scripts/windows/' + file, import.meta.url), 'utf8'),
+      readFile(legacyStarfieldSourceUrl(file), 'utf8'),
     ]);
     const paths = [splashPath, partnerPath];
     const sources = [splash, partner].map((content, index) => ({
