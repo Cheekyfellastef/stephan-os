@@ -386,6 +386,10 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // Standalone validation tools; source adoption never invokes them.
+  'scripts/check-landing-page-simple.ps1',
+  'scripts/test-landing-page-browser.ps1',
+  'scripts/validate-landing-page.mjs',
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.offlineBuild,
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.offlinePackage,
   // Manual artwork inputs have no production importer. Source adoption must
