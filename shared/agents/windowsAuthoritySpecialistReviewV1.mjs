@@ -451,6 +451,432 @@ function analyzeStarfieldVrAerCompositeReview(input = {}) {
   });
 }
 
+// Original #2961 consumer #3549. This additive source-only profile is inactive
+// until this existing router is independently admitted on protected main. It
+// cannot review itself, qualify native execution, enroll a reviewer or merge.
+export const WINDOWS_AUTHORITY_IGNITION_DESKTOP_ESCALATION_PATHS_V1 = Object.freeze([
+  'integrations/openclaw/stephanos-ignite-command/lib/recovery-wake.test.mjs',
+  'scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1',
+  'scripts/windows/install-stephanos-native-capacity-publisher.ps1',
+  'scripts/windows/observe-post-sync-openclaw-gateway.ps1',
+  'scripts/windows/read-sovereign-maintenance-owner-v2.ps1',
+  'scripts/windows/retarget-stephanos-local-shortcut.ps1',
+  'scripts/windows/stephanos-core-process-observation.ps1',
+  'shared/agents/openClawBattleBridgeRecoveryExecutorV1.test.mjs',
+]);
+
+export const WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_BLOBS_V1 = Object.freeze({
+  "integrations/openclaw/stephanos-ignite-command/lib/recovery-wake.mjs": "de39daec4b4bf57987b9bae69012f3c213ac123e",
+  "integrations/openclaw/stephanos-ignite-command/lib/recovery-wake.test.mjs": "577a945c3007740be2dde6cff547c8feb7676a00",
+  "scripts/battle-bridge-github-sync-openclaw-adoption.mjs": "1bc67c792535ff3d1a23495373ea6a7965056dee",
+  "scripts/battle-bridge-github-sync-policy.mjs": "3095cf4bdcbc8ad4f93da0c56e7c6097b749aad2",
+  "scripts/battle-bridge-ignition-supervisor.mjs": "0b3544256e7171a0ae99ca723d5c4a22849a1032",
+  "scripts/battle-bridge-post-sync-refresh.mjs": "61965dca7d1343d23f869d132d64a2906dd6aa47",
+  "scripts/stephanos-native-capacity-publisher-source-gate.mjs": "737dedbb1c6dbd7f9cdbd7e3b340866272156616",
+  "scripts/stephanos-native-capacity-publisher.mjs": "a9df8610c3dd757fbc80d4fc41547a166ca5786e",
+  "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1": "723c964235e6fea252bb44293bc24c42cb224199",
+  "scripts/windows/install-stephanos-native-capacity-publisher.ps1": "c7b2d736d7d43f13ca4b2d3c147fe96a0e3051e3",
+  "scripts/windows/observe-post-sync-openclaw-gateway.ps1": "5c500cd5db0e35e351fd80e8c62c41d17e8e108d",
+  "scripts/windows/read-sovereign-maintenance-owner-v2.ps1": "132956a8a6f6e66fde1a63d6c5aea986ef2bd12c",
+  "scripts/windows/retarget-stephanos-local-shortcut.ps1": "139f057581ae872e99d9648d1be4f72663ea2b09",
+  "scripts/windows/run-sovereign-commander-hidden.ps1": "ae9dbc718509626154b8c7b2a5e4a4ff4689d550",
+  "scripts/windows/run-stephanos-scheduled-task-windowless.vbs": "1147f37d72eebbd29d8ae0ae562ac3a2e84a6df3",
+  "scripts/windows/status-stephanos-core-daemon.ps1": "523aca4b93fe9adf434fd157137c7cb4ef52fbca",
+  "scripts/windows/stephanos-core-process-observation.ps1": "318505c945bb3ef810d64a4de9ef0f6e79417f9e",
+  "shared/agents/battleBridgeMobileRecoveryLifeboatV1.mjs": "1fd81951ddd007db0f10a0bde66c9b71a80a7003",
+  "shared/agents/openClawBattleBridgeRecoveryExecutorV1.mjs": "e692c1b50b66d29f4d707f871f9f6de8bb901c01",
+  "shared/agents/openClawBattleBridgeRecoveryExecutorV1.test.mjs": "19e6669dcdb172e70dbcbf3cc4ea4c6c4ff12531",
+  "shared/agents/postSyncPluginSourceAdoptionV1.mjs": "a36c1d091733122a150d56e5701758ebc225e49a",
+  "shared/agents/postSyncRuntimeRefreshCoordinator.mjs": "16b1bd6adcb12834585bcee36aa55e1fdb5d37e0",
+  "shared/agents/sharedAgentWorkspaceStore.mjs": "e024569140ac13b69ed981e487437162dcb01018",
+  "windows/Invoke-Stephanos-Ignite-With-Approval.ps1": "936e4e82bc4b68197188f1d5894cb93830f26b46",
+  "windows/Launch-Stephanos-Local.ps1": "5c31b14875855a7a60b7b042a908ec1761760177"
+});
+export const WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_PATHS_V1 = Object.freeze(Object.keys(WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_BLOBS_V1));
+
+const IGNITION_DESKTOP_REPOSITORY = 'Cheekyfellastef/stephan-os';
+const IGNITION_DESKTOP_BRANCH = 'codex/ignition-remaining-blockers-20261119';
+const IGNITION_DESKTOP_SHA = /^[a-f0-9]{40}$/;
+const IGNITION_DESKTOP_SOURCE_FIELDS = Object.freeze([
+  'schemaVersion', 'repository', 'path', 'ref', 'exists', 'size', 'blobSha', 'content',
+]);
+const IGNITION_DESKTOP_LINEAGE_FIELDS = Object.freeze([
+  'schemaVersion', 'repository', 'sourceHead', 'sourceCommitSha', 'baseSha',
+  'liveMainBeforeSha', 'liveMainAfterSha', 'parents', 'comparison',
+]);
+
+function ignitionDesktopRecord(value, fields) {
+  if (!value || typeof value !== 'object' || types.isProxy(value) || Array.isArray(value)
+    || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const keys = Reflect.ownKeys(value);
+  return keys.length === fields.length && fields.every((key) => {
+    const slot = Object.getOwnPropertyDescriptor(value, key);
+    return slot && Object.hasOwn(slot, 'value') && slot.enumerable === true;
+  });
+}
+
+function ignitionDesktopArray(value, length) {
+  if (types.isProxy(value) || !Array.isArray(value) || value.length !== length
+    || Reflect.ownKeys(value).length !== length + 1) return false;
+  for (let index = 0; index < length; index++) {
+    const slot = Object.getOwnPropertyDescriptor(value, String(index));
+    if (!slot || !Object.hasOwn(slot, 'value') || slot.enumerable !== true) return false;
+  }
+  return true;
+}
+
+function ignitionDesktopLineage(input) {
+  const lineage = input.lineageEvidence;
+  if (!IGNITION_DESKTOP_SHA.test(input.sourceHead) || !IGNITION_DESKTOP_SHA.test(input.baseSha)
+    || input.sourceHead === input.baseSha
+    || !ignitionDesktopRecord(lineage, IGNITION_DESKTOP_LINEAGE_FIELDS)
+    || lineage.schemaVersion !== 'stephanos.windows-authority-reconciliation-lineage.v1'
+    || lineage.repository !== input.repository || lineage.sourceHead !== input.sourceHead
+    || lineage.sourceCommitSha !== input.sourceHead || lineage.baseSha !== input.baseSha
+    || lineage.liveMainBeforeSha !== input.baseSha || lineage.liveMainAfterSha !== input.baseSha
+    || !ignitionDesktopArray(lineage.parents, 2)
+    || typeof lineage.parents[0] !== 'string' || !IGNITION_DESKTOP_SHA.test(lineage.parents[0])
+    || lineage.parents[0] === input.sourceHead || lineage.parents[0] === input.baseSha
+    || lineage.parents[1] !== input.baseSha
+    || !ignitionDesktopRecord(lineage.comparison, ['status', 'aheadBy', 'behindBy', 'baseCommitSha', 'mergeBaseCommitSha'])) return false;
+  const comparison = lineage.comparison;
+  return comparison.status === 'ahead' && Number.isSafeInteger(comparison.aheadBy)
+    && comparison.aheadBy >= 1 && comparison.behindBy === 0
+    && comparison.baseCommitSha === input.baseSha && comparison.mergeBaseCommitSha === input.baseSha;
+}
+
+function ignitionDesktopEscalations(analysis) {
+  if (!ownCompositeReviewData(analysis, ['findings', 'counts', 'verdict'])
+    || !ignitionDesktopRecord(analysis.counts, ['P0', 'P1', 'P2'])
+    || analysis.counts.P0 !== WINDOWS_AUTHORITY_IGNITION_DESKTOP_ESCALATION_PATHS_V1.length
+    || analysis.counts.P1 !== 0 || analysis.counts.P2 !== 0 || analysis.verdict !== 'findings'
+    || (Object.hasOwn(analysis, 'clean') && analysis.clean !== false)
+    || !ignitionDesktopArray(analysis.findings, WINDOWS_AUTHORITY_IGNITION_DESKTOP_ESCALATION_PATHS_V1.length)) return false;
+  const paths = new Set();
+  for (let index = 0; index < analysis.findings.length; index++) {
+    const row = analysis.findings[index];
+    if (!ownCompositeReviewData(row, ['severity', 'code', 'path'])
+      || row.severity !== 'P0' || row.code !== 'unsupported-high-risk-surface'
+      || typeof row.path !== 'string' || !WINDOWS_AUTHORITY_IGNITION_DESKTOP_ESCALATION_PATHS_V1.includes(row.path)
+      || paths.has(row.path)) return false;
+    paths.add(row.path);
+  }
+  return true;
+}
+
+function ignitionDesktopFinding(path, code) {
+  return Object.freeze({ severity: 'P0', code, path,
+    summary: 'The original Ignition repair must retain its independently inspected fixed source contract.' });
+}
+
+function inspectIgnitionDesktopSources(contents) {
+  const findings = [];
+  const requireText = (path, value, code) => {
+    if (!contents[path].includes(value)) findings.push(ignitionDesktopFinding(path, code));
+  };
+  const forbid = (path, pattern, code) => {
+    if (pattern.test(contents[path])) findings.push(ignitionDesktopFinding(path, code));
+  };
+  const requireOrder = (path, values, code) => {
+    let after = 0;
+    for (const value of values) {
+      const index = contents[path].indexOf(value, after);
+      if (index < 0) { findings.push(ignitionDesktopFinding(path, code)); return; }
+      after = index + value.length;
+    }
+  };
+  const native = 'scripts/windows/install-stephanos-native-capacity-publisher.ps1';
+  const hiddenArguments = "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ";
+  requireText(native, hiddenArguments, 'ignition-desktop-publisher-console-visible');
+  // Prove the ONLY installer change against its established reviewed body.
+  // This comparison never substitutes old bytes into the source evidence.
+  const originalNative = contents[native].replace(hiddenArguments, '-NoProfile -NonInteractive -EncodedCommand ');
+  if (gitBlobSha(originalNative) !== '8d3c7a8c528a62011967b986e3d87b8675810b5a') {
+    findings.push(ignitionDesktopFinding(native, 'ignition-desktop-publisher-unreviewed-delta'));
+  }
+  requireText(native, '-LogonType Interactive -RunLevel Limited', 'ignition-desktop-publisher-principal-widened');
+  requireOrder(native, ['STEPHANOS_NATIVE_PUBLISHER_SOURCE_GATE_PASS', 'Register-ScheduledTask'], 'ignition-desktop-publisher-source-gate-order');
+
+  const lifeboat = 'scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1';
+  const gatewayAction = "return [pscustomobject]@{ taskName = $openClawGatewayTask; expectedExecute = $wscriptExe; expectedArguments = ('//B //NoLogo \"{0}\" openclaw-gateway' -f $canonicalLauncher) }";
+  requireText(lifeboat, gatewayAction, 'ignition-desktop-gateway-windowless-action-missing');
+  const originalLifeboat = contents[lifeboat]
+    .replace("$openClawGatewayTask = 'OpenClaw Gateway'\n", "$openClawGatewayTask = 'OpenClaw Gateway'\n$openClawGatewayPath = Join-Path $env:USERPROFILE '.openclaw\\gateway.cmd'\n")
+    .replace(gatewayAction, "return [pscustomobject]@{ taskName = $openClawGatewayTask; expectedExecute = $openClawGatewayPath; expectedArguments = '' }");
+  if (gitBlobSha(originalLifeboat) !== 'cbe71f4f42e33620452145f6daf297b9877535b4') {
+    findings.push(ignitionDesktopFinding(lifeboat, 'ignition-desktop-gateway-unreviewed-delta'));
+  }
+  for (const value of ['$actions.Count -eq 1', '$taskPrincipalSid -eq $currentUserSid',
+    "[string]$task.Principal.RunLevel -eq 'Limited'", "[string]$task.Settings.MultipleInstances -eq 'IgnoreNew'",
+    'githubSyncStartAllowed = $false']) requireText(lifeboat, value, 'ignition-desktop-gateway-authority-guard-missing');
+  requireOrder(lifeboat, ['if (-not $before.actionIdentityValid)', 'if (-not $before.authorityIdentityValid)',
+    "if ([string]$before.state -ceq 'Running')", 'Start-ScheduledTask -TaskName $TaskName'], 'ignition-desktop-gateway-wake-before-proof');
+
+  const wrapper = 'scripts/windows/run-stephanos-scheduled-task-windowless.vbs';
+  for (const value of ['If WScript.Arguments.Count <> 1 Then', 'Case "openclaw-gateway"',
+    'targetPath = shell.ExpandEnvironmentStrings("%USERPROFILE%\\.openclaw\\gateway.cmd")',
+    'If Not fileSystem.FileExists(targetPath) Then', 'exitCode = shell.Run(command, 0, True)', 'Case Else']) {
+    requireText(wrapper, value, 'ignition-desktop-gateway-wrapper-contract-missing');
+  }
+
+  const owner = 'scripts/windows/read-sovereign-maintenance-owner-v2.ps1';
+  for (const value of ['OpenProcess(0x101000, false, pid)', 'WaitForSingleObject(process, 0)',
+    'DateTime.FromFileTimeUtc(created).Ticks / 10L != expectedCreatedUtcTicks / 10L',
+    'String.Equals(image.ToString(), expectedImage, StringComparison.OrdinalIgnoreCase)',
+    'finally { CloseHandle(process); }', '@"C:\\Program Files\\nodejs\\node.exe"',
+    '@"C:\\Program Files\\Tailscale\\tailscaled.exe"', "-Filter 'LocalPort = 18791 AND State = 2'"])
+    requireText(owner, value, 'ignition-desktop-owner-native-identity-guard-missing');
+  for (const value of ["$_.LocalAddress -in @('127.0.0.1','::1')", '$owners.Count -ne 1'])
+    requireText(owner, value, 'ignition-desktop-owner-loopback-proof-missing');
+  for (const value of ['$octets[0] -eq 100 -and $octets[1] -ge 64 -and $octets[1] -le 127',
+    '$octets[0] -eq 253 -and $octets[1] -eq 122', '$octets[2] -eq 17 -and $octets[3] -eq 92',
+    '$octets[4] -eq 161 -and $octets[5] -eq 224', "if (-not $tailnetAddress) { throw 'OWNER_LISTENER_NOT_PRIVATE' }",
+    '$tailPid -lt 1 -or $tailPid -eq $owners[0]', "[string]$tail[0].Name -cne 'tailscaled.exe'",
+    "if ($tailCode -cne '') { throw 'OWNER_LISTENER_UNPROVEN' }",
+    'OWNER_NATIVE_FALLBACK_REQUIRES_LIMITED_TOKEN', 'OWNER_COMMAND_LINE_MISMATCH', 'observationOnly=$true']) {
+    requireText(owner, value, 'ignition-desktop-owner-tailnet-or-command-proof-missing');
+  }
+  forbid(owner, /\b(?:WriteProcessMemory|ReadProcessMemory|TerminateProcess|OpenProcessToken|AdjustTokenPrivileges|Start-Process|Stop-Process|Register-ScheduledTask|Invoke-Expression)\b/,
+    'ignition-desktop-owner-mutating-api-forbidden');
+
+  const core = 'scripts/windows/stephanos-core-process-observation.ps1';
+  const ownerSha256 = createHash('sha256').update(contents[owner], 'utf8').digest('hex');
+  requireText(core, "if ($sourceDigest -cne '" + ownerSha256 + "')", 'ignition-desktop-core-helper-source-binding-mismatch');
+  for (const value of ['CORE_PROCESS_NATIVE_FALLBACK_REQUIRES_LIMITED_TOKEN', '$attempted -lt 64',
+    '$ownerNativeBytes.Length -gt 16384', '[Text.UTF8Encoding]::new($false, $true)',
+    'CORE_PROCESS_COMMAND_LINE_UNAVAILABLE', 'CORE_PROCESS_COMMAND_LINE_MISMATCH',
+    'processCount = if ($complete) { [int]$coreMatches.Count } else { $null }']) {
+    requireText(core, value, 'ignition-desktop-core-readonly-guard-missing');
+  }
+  requireOrder(core, ['CORE_PROCESS_NATIVE_FALLBACK_REQUIRES_LIMITED_TOKEN',
+    "$ownerNativePath = Join-Path $PSScriptRoot 'read-sovereign-maintenance-owner-v2.ps1'",
+    "if ($sourceDigest -cne '" + ownerSha256 + "')", '. ([ScriptBlock]::Create($canonicalSource))'],
+  'ignition-desktop-core-helper-loaded-before-qualification');
+  forbid(core, /\b(?:Start-Process|Stop-Process|Register-ScheduledTask|Remove-Item|Invoke-Expression)\b/,
+    'ignition-desktop-core-mutation-forbidden');
+
+  const shortcut = 'scripts/windows/retarget-stephanos-local-shortcut.ps1';
+  for (const value of ['$operator.SessionId -le 0 -or $operator.Administrator -ne $false',
+    'STEPHANOS_LOCAL_SHORTCUT_OPERATOR_PROFILE_MISMATCH', 'STEPHANOS_LOCAL_SHORTCUT_NON_CANONICAL_ADAPTER',
+    'STEPHANOS_LOCAL_SHORTCUT_REPARSE_PATH', 'STEPHANOS_LOCAL_SHORTCUT_PREIMAGE_MISMATCH',
+    'STEPHANOS_LOCAL_SHORTCUT_PREIMAGE_CHANGED', '[IO.FileMode]::CreateNew',
+    'STEPHANOS_LOCAL_SHORTCUT_BACKUP_UNPROVEN', 'STEPHANOS_LOCAL_SHORTCUT_READBACK_UNPROVEN',
+    "$proof.publicationState -cne 'healthy-synced'", '$proof.head -cne $ExpectedHead',
+    '$start.EnvironmentVariables.Clear()', '$start.UseShellExecute = $false; $start.CreateNoWindow = $true',
+    "Arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"' + $launcher + '\" -Mode launcher-root -BootMode cockpit'",
+    "if ($existingOwner -cin @('ONECLICK_PRIMARY', 'ATTENDED_LAUNCHER'))", 'existingShortcutPreserved = $true',
+    'STEPHANOS_LOCAL_SHORTCUT_EXISTING_TARGET_UNRECOGNIZED', 'launcherExecuted = $false',
+    'tasksChanged = $false', 'wrapperChanged = $false', 'otherLinksChanged = $false',
+    'atomicityClaimed = $false; executionQualificationClaimed = $false']) {
+    requireText(shortcut, value, 'ignition-desktop-shortcut-guard-missing');
+  }
+  requireOrder(shortcut, ['if (-not $Apply)', 'Assert-StephanosRetargetSource $context $ExpectedHead',
+    '$backup = Write-StephanosRetargetBackup $context $preimage',
+    'Assert-StephanosRetargetSource $context $ExpectedHead', 'STEPHANOS_LOCAL_SHORTCUT_PREIMAGE_CHANGED',
+    'Save-StephanosRetargetView $context', 'STEPHANOS_LOCAL_SHORTCUT_READBACK_UNPROVEN',
+    'Assert-StephanosRetargetSource $context $ExpectedHead'], 'ignition-desktop-shortcut-mutation-order-invalid');
+  forbid(shortcut, /\b(?:Invoke-Expression|Invoke-Command|Start-Job|Register-ScheduledTask|Stop-ScheduledTask|Remove-Item)\b|-Verb\s+RunAs/,
+    'ignition-desktop-shortcut-generic-authority-forbidden');
+
+  const launcher = 'windows/Launch-Stephanos-Local.ps1';
+  requireText(launcher, "$childWindowStyle = 'Hidden'", 'ignition-desktop-approval-host-console-visible');
+  requireText(launcher, '-WindowStyle $childWindowStyle -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog',
+    'ignition-desktop-approval-log-capture-missing');
+  const approval = 'windows/Invoke-Stephanos-Ignite-With-Approval.ps1';
+  for (const value of ['if (-not [bool]$Unattended) { return $true }', '$form.ShowDialog()',
+    '$form.TopMost = $true', 'Show-SourceMergeCompletionApproval', "return 'cancel'",
+    "Test-IgnitionAttendedActionAvailable -RequiredAction 'SOURCE_MERGE_COMPLETION'"]) {
+    requireText(approval, value, 'ignition-desktop-attended-approval-boundary-missing');
+  }
+
+  const observation = 'scripts/windows/observe-post-sync-openclaw-gateway.ps1';
+  for (const value of ['param()', "Get-NetTCPConnection -State Listen -LocalPort 18789",
+    "$_.LocalAddress -notin @('127.0.0.1', '::1')", '$ownerIds.Count -ne 1',
+    '$gateway.ExecutablePath -ine $expectedExecutable', '[uint32]$gateway.SessionId -eq 0',
+    '$arguments.Count -ne 5', "$arguments[2] -cne 'gateway'",
+    "$arguments[3] -cne '--port'", "$arguments[4] -cne '18789'",
+    '$owner.Sid -cne $currentSid', '$gatewayAfter.CreationDate.ToUniversalTime().Ticks -ne $birth.Ticks',
+    '$gatewayAfter.CommandLine -cne $gateway.CommandLine', '$gatewayAfter.SessionId -ne $gateway.SessionId',
+    "$birth.ToString('yyyy-MM-ddTHH:mm:ss.fffffffZ')", 'ownerSidSha256 = Get-TextDigest $currentSid']) {
+    requireText(observation, value, 'ignition-desktop-adoption-native-identity-guard-missing');
+  }
+  for (const value of ['$configBefore.Length -gt 8MB', '$configBytes = [IO.File]::ReadAllBytes($configPath)',
+    '$configAfter.CreationTimeUtc.Ticks -ne $configBefore.CreationTimeUtc.Ticks',
+    '$configAfter.LastWriteTimeUtc.Ticks -ne $configBefore.LastWriteTimeUtc.Ticks',
+    '[Text.Encoding]::UTF8.GetString($configBytes)', '$configDigest = Get-BytesDigest $configBytes',
+    'configSha256 = $configDigest', '$matches.Count -ne 1',
+    "if ($version -cne '2026.11.6')", 'OPENCLAW_GATEWAY_REPARSE_POINT_UNPROVEN']) {
+    requireText(observation, value, 'ignition-desktop-adoption-config-byte-binding-missing');
+  }
+  forbid(observation, /\b(?:Start-Process|Stop-Process|Register-ScheduledTask|Set-Content|Add-Content|WriteAllBytes|WriteAllText|Remove-Item|Invoke-Expression|Invoke-WebRequest)\b/,
+    'ignition-desktop-adoption-observer-mutation-forbidden');
+
+  const adoption = 'scripts/battle-bridge-github-sync-openclaw-adoption.mjs';
+  for (const value of ['shell: false, windowsHide: true', "stdio: ['ignore', 'pipe', 'pipe']",
+    "const payload = JSON.parse(result.stdout.trim());", "platform === 'win32' && !unsafeEnvironment(env)",
+    "run('C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe'",
+    "const gitExecutable = 'C:\\\\Program Files\\\\Git\\\\cmd\\\\git.exe';",
+    "'OPENCLAW_CONFIG_PATH', 'OPENCLAW_STATE_DIR', 'OPENCLAW_PROFILE', 'OPENCLAW_GATEWAY_URL'",
+    "'OPENCLAW_GATEWAY_PORT', 'OPENCLAW_HOME'", 'const matches = (pattern, value) => typeof value === \'string\' && pattern.test(value);',
+    "INSPECTOR_SHA256 = 'a719805a664ca6e5713033462993e188a7748658159c0cb6c83e78bb55deffb4'",
+    "LIFECYCLE_CLIENT_SHA256 = 'e983f3a3a065d6cf598dba9bf98f4db394caef094e57e0fd6ebe4bb33dae0c41'",
+    'digest(await readFile(inspector)) !== INSPECTOR_SHA256',
+    'digest(await readFile(clientFile)) !== LIFECYCLE_CLIENT_SHA256']) {
+    requireText(adoption, value, 'ignition-desktop-adoption-fixed-transport-guard-missing');
+  }
+  for (const value of ["branch.stdout.trim() !== 'main'", 'head.stdout.trim() !== expectedHead',
+    'classifyDirt(status.stdout.split(/\\r?\\n/)).blocksSync',
+    "const manifestBytes = await readFile(manifestPath);", 'const manifestSha256 = digest(manifestBytes);',
+    "const manifest = JSON.parse(manifestBytes.toString('utf8'));",
+    "capture.t([{ pluginId: fixedPlugin, rootDir: packageRoot }])",
+    'inspectCheckout() !== sourceTree', 'digest(await readFile(manifestPath)) !== manifestSha256',
+    "const scope = getPostSyncOpenClawAdoptionScope(changedPaths);",
+    "['repoRoot', 'workspaceRoot'].some(key => path.resolve(paths[key] || '') !== path.resolve(expectedPaths[key] || ''))"]) {
+    requireText(adoption, value, 'ignition-desktop-adoption-canonical-source-guard-missing');
+  }
+  for (const value of ["'locks', 'post-sync-runtime-refresh.lock'", 'owner.pid === pid',
+    '!await ownsPostSyncLock(paths, process.pid)', '!await ownsPostSyncLock(paths, process.ppid)',
+    'activeOwnerCalls.has(paths.workspaceRoot)', 'finally { activeOwnerCalls.delete(paths.workspaceRoot); }',
+    "stored.phase !== 'complete'", "return BLOCKED('OPENCLAW_ADOPTION_OUTCOME_UNCERTAIN');",
+    "attempt.phase !== 'dispatching'", 'attempt.ownerPid !== process.ppid',
+    'attempt.sourceHead !== expectedHead', 'attempt.attemptId !== attemptId',
+    'attempt.expectedPackageSourceDigest !== expectedDigest',
+    'Date.parse(attempt.startedAtUtc) < Date.now() - 180_000',
+    "!equalData(gateway.gateway, attempt.gateway)", "phase: 'in-flight'"]) {
+    requireText(adoption, value, 'ignition-desktop-adoption-owner-attempt-guard-missing');
+  }
+  requireOrder(adoption, ['try { await persist(attempt); }',
+    'const payload = await adapter.reloadPlugin(', 'const receipt = reloadReceipt(',
+    'const lastGateway = await adapter.observeGateway();', 'const lastSource = await adapter.observeSource(afterHead);',
+    "await persist({ schemaVersion: JOURNAL_SCHEMA, phase: 'complete'"],
+  'ignition-desktop-adoption-transaction-order-invalid');
+  requireOrder(adoption, ["attempt.phase !== 'dispatching'", 'const source = await observeCanonicalOpenClawPackageSource(',
+    "phase: 'in-flight'", 'const host = await importHost(pathToFileURL(clientFile).href);',
+    "call('plugins.reload', { plugins: [{ pluginId: fixedPlugin, sourceDigests: { [fixedPlugin]: expectedDigest } }] })"],
+  'ignition-desktop-adoption-dispatch-before-consumption');
+  for (const value of ['row.acceptingCalls !== true || row.replacementPending !== false || row.disposing !== false',
+    '(requireIdle && row.total !== 0)', 'matches(UUID, row.instanceId)', 'matches(UUID, row.operationId)',
+    'payload.restartRequired !== false', 'payload.warnings.length', 'row.generation <= before.generation',
+    'row.sourceDigests[fixedPlugin] !== expectedDigest', 'if (!idle || !equalData(before, idle))',
+    '!equalData(firstGateway.gateway, lastGateway.gateway)', '!equalData(firstSource, lastSource)',
+    'after.generation !== receipt.generation || after.instanceId === before.instanceId']) {
+    requireText(adoption, value, 'ignition-desktop-adoption-terminal-proof-guard-missing');
+  }
+  forbid(adoption, /call\(['"](?:gateway\.restart|config\.|sessions\.|plugins\.install)|(?:allowConsent|force|restartRequired):\s*true/,
+    'ignition-desktop-adoption-authority-widened');
+
+  const projector = 'shared/agents/postSyncPluginSourceAdoptionV1.mjs';
+  for (const value of ["POST_SYNC_OPENCLAW_PLUGIN_ID = 'stephanos-builder-provider'",
+    "POST_SYNC_OPENCLAW_PACKAGE_PATH = 'integrations/openclaw/stephanos-builder-provider'",
+    "POST_SYNC_OPENCLAW_HOST_VERSION = '2026.11.6'", 'types.isProxy(value)',
+    "Object.hasOwn(descriptors[key], 'value')", 'const entries = dataArray(paths, 4000);',
+    "typeof value === 'string' && pattern.test(value)", "typeof id !== 'string' || !Object.hasOwn(ADOPTION_INPUTS, id)",
+    "'sync-policy': 'scripts/battle-bridge-github-sync-policy.mjs'",
+    "'adoption-contract': 'shared/agents/postSyncPluginSourceAdoptionV1.mjs'",
+    'const entries = dataArray(paths, Object.keys(ADOPTION_INPUTS).length);',
+    'filename === source', 'ids.map(id => ADOPTION_INPUTS[id])',
+    'ids.length !== pathCount', '!== pathSetSha256', 'p.loadedPackageSourceDigest !== p.expectedPackageSourceDigest',
+    'runtime.instanceIdBefore === runtime.instanceIdAfter', 'runtime.generationAfter <= runtime.generationBefore',
+    'complete - start > 180_000', 'verified < complete', 'verified < nowMs - 15_000']) {
+    requireText(projector, value, 'ignition-desktop-adoption-proof-shape-guard-missing');
+  }
+  forbid(projector, /from ['"]node:(?:child_process|fs)|\b(?:spawnSync|execFile|writeFile|fetch)\s*\(/,
+    'ignition-desktop-adoption-proof-gained-execution');
+
+  const coordinator = 'shared/agents/postSyncRuntimeRefreshCoordinator.mjs';
+  for (const value of ['getPostSyncOpenClawAdoptionScope(plan.internal.openClawPaths)',
+    "if (scope && typeof adapters.adoptOpenClawSource === 'function')",
+    'adoption.exactHeadProofOk === true && adoption.sourceHead === afterHead',
+    '{ ...scope, nowMs: Date.now(), requireFresh: true }', 'if (!openClawAdoptionProof) return Object.freeze({',
+    'const missingOpenClawProof = plan.openClawPathCount > 0 && !openClawAdoptionProof;',
+    "if (record.openClawPathCount && !openClawAdoption) remaining.push('openclaw-approval');"]) {
+    requireText(coordinator, value, 'ignition-desktop-adoption-coordinator-proof-required');
+  }
+  const refresh = 'scripts/battle-bridge-post-sync-refresh.mjs';
+  for (const value of ['changedPaths: plan.internal.openClawPaths',
+    'adapter: createFixedOpenClawAdoptionAdapter({ spawnSyncFn })',
+    'const lock = await acquireLock(paths.workspaceRoot, now, { bootStartedAtMs });',
+    'await rm(lock.lockPath, { force: true }).catch(() => {});']) {
+    requireText(refresh, value, 'ignition-desktop-adoption-original-owner-lock-missing');
+  }
+  requireOrder(refresh, ['const lock = await acquireLock(', 'const execution = await executePostSyncRefreshPlan(',
+    'await rm(lock.lockPath, { force: true })'], 'ignition-desktop-adoption-executed-outside-owner-lock');
+  const policy = 'scripts/battle-bridge-github-sync-policy.mjs';
+  requireText(policy, 'projectPostSyncOpenClawAdoptionProof(record.openClawAdoptionProof, span.afterHead,',
+    'ignition-desktop-adoption-durable-debt-proof-missing');
+  requireText(policy, '(record.openClawPathCount > 0 && !openClawAdoption)',
+    'ignition-desktop-adoption-durable-debt-proof-missing');
+  const writer = 'shared/agents/sharedAgentWorkspaceStore.mjs';
+  requireText(writer, 'const FORBIDDEN_KEY = /secret|token|session|env|password|credential|privatekey|private_key|api[_-]?key|cache|log/i;',
+    'ignition-desktop-adoption-writer-redaction-widened');
+  requireText(writer, "flag: 'wx', mode: 0o600, ...(options.durable ? { flush: true } : {})",
+    'ignition-desktop-adoption-durable-writer-contract-missing');
+
+  const wakeTest = 'integrations/openclaw/stephanos-ignite-command/lib/recovery-wake.test.mjs';
+  requireText(wakeTest, 'realpathSync', 'ignition-desktop-wake-realpath-fixture-missing');
+  requireText(wakeTest, "process.platform === 'win32' ? 'junction' : 'dir'", 'ignition-desktop-wake-junction-fixture-missing');
+  const recoveryTest = 'shared/agents/openClawBattleBridgeRecoveryExecutorV1.test.mjs';
+  for (const value of ['openclaw-gateway', 'githubSyncStartAllowed', 'arbitraryShellAllowed', 'callerSelectedTaskAllowed']) {
+    requireText(recoveryTest, value, 'ignition-desktop-recovery-negative-proof-missing');
+  }
+  return Object.freeze(findings);
+}
+
+// This seam returns semantic findings only. It cannot mint a clean review,
+// override production source pins or enable a new specialist dispatch route.
+export function inspectWindowsAuthorityIgnitionDesktopSourcesForTest(contents) {
+  if (!ignitionDesktopRecord(contents, WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_PATHS_V1)
+    || WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_PATHS_V1.some((path) => typeof contents[path] !== 'string'
+      || Buffer.byteLength(contents[path], 'utf8') < 1 || Buffer.byteLength(contents[path], 'utf8') > 256 * 1024)) {
+    throw new TypeError('IGNITION_DESKTOP_SEMANTIC_TEST_SOURCE_ESTATE_INVALID');
+  }
+  return inspectIgnitionDesktopSources(contents);
+}
+
+function analyzeIgnitionDesktopRepair(input) {
+  if (input.repository !== IGNITION_DESKTOP_REPOSITORY || input.prNumber !== 3549
+    || input.branch !== IGNITION_DESKTOP_BRANCH || !ignitionDesktopLineage(input)
+    || !ignitionDesktopEscalations(input.analysis)) return null;
+  const findings = [];
+  const contents = {};
+  if (!ignitionDesktopArray(input.sources, WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_PATHS_V1.length)) {
+    findings.push(ignitionDesktopFinding(WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_PATHS_V1[0], 'ignition-desktop-source-estate-incomplete'));
+  } else {
+    for (let index = 0; index < input.sources.length; index++) {
+      const source = input.sources[index];
+      if (!ignitionDesktopRecord(source, IGNITION_DESKTOP_SOURCE_FIELDS)
+        || typeof source.path !== 'string' || !Object.hasOwn(WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_BLOBS_V1, source.path)
+        || Object.hasOwn(contents, source.path)
+        || source.schemaVersion !== 'stephanos.windows-authority-source.v1'
+        || source.repository !== input.repository || source.ref !== input.sourceHead || source.exists !== true
+        || typeof source.content !== 'string' || !Number.isSafeInteger(source.size)
+        || source.size < 1 || source.size > 256 * 1024 || source.size !== Buffer.byteLength(source.content, 'utf8')
+        || source.blobSha !== WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_BLOBS_V1[source.path]
+        || source.blobSha !== gitBlobSha(source.content)) {
+        findings.push(ignitionDesktopFinding(WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_PATHS_V1[0], 'ignition-desktop-source-evidence-invalid'));
+        continue;
+      }
+      contents[source.path] = source.content;
+    }
+    if (Object.keys(contents).length !== WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_PATHS_V1.length && findings.length === 0) {
+      findings.push(ignitionDesktopFinding(WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_PATHS_V1[0], 'ignition-desktop-source-estate-incomplete'));
+    }
+    if (findings.length === 0) findings.push(...inspectIgnitionDesktopSources(contents));
+  }
+  const clean = findings.length === 0;
+  return Object.freeze({
+    schemaVersion: 'stephanos.windows-authority-specialist-review.v1', eligible: true, clean,
+    reviewedSourceHead: input.sourceHead, reviewedBaseSha: input.baseSha,
+    reviewedPaths: WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_PATHS_V1,
+    findings: Object.freeze(findings),
+    proofRefs: Object.freeze(clean ? input.sources.map((source) =>
+      `proofs/windows-authority/ignition-desktop-3549/${source.path}@${input.sourceHead}#${source.blobSha}:${source.size}`) : []),
+    ...REVIEW_AUTHORITY_BOUNDARY,
+    finalVerdict: clean ? 'WINDOWS_AUTHORITY_IGNITION_DESKTOP_REPAIR_CLEAN' : 'WINDOWS_AUTHORITY_IGNITION_DESKTOP_REPAIR_FINDINGS',
+  });
+}
+
+
 export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
   // A caller-controlled root Proxy can execute traps inside any downstream
   // specialist before composite evidence classification begins. A revoked
@@ -515,6 +941,9 @@ export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
       finalVerdict: 'WINDOWS_AUTHORITY_SPECIALIST_UNTRUSTED_NESTED_EVIDENCE',
     });
   }
+
+  const ignitionDesktopRepair = analyzeIgnitionDesktopRepair(input);
+  if (ignitionDesktopRepair) return ignitionDesktopRepair;
 
   // Original #2315 source-only review, never an installed native-signer qualification.
   const mailboxNative = canonicalMailboxNative.analyzeWindowsAuthorityCanonicalMailboxNativeEvidenceReviewV1(input);
