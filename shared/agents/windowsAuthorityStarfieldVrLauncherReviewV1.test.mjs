@@ -13,6 +13,9 @@ import {
   WINDOWS_AUTHORITY_STARFIELD_PAIRED_PATHS_V1,
   WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1,
   WINDOWS_AUTHORITY_STARFIELD_PAIRED_BLOBS_V1,
+  WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_PATHS_V1,
+  WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_SOURCE_PATHS_V1,
+  WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_BLOBS_V1,
   analyzeWindowsAuthorityStarfieldPairedReviewV1,
 } from './windowsAuthorityStarfieldVrLauncherReviewV1.mjs';
 import { analyzeWindowsAuthoritySpecialistReview } from './windowsAuthoritySpecialistReviewV1.mjs';
@@ -837,4 +840,95 @@ for (const [suffix, before, after, code] of [
   assert.ok(row.content.includes(before));
   Object.assign(row, fourCardSource(row.path, row.content.replace(before, after)));
   pairedRefused(candidate, code);
+});
+
+const prelaunchFixture = JSON.parse(await readFile(new URL('./fixtures/starfield-prelaunch-monitor-3612.json', import.meta.url), 'utf8'));
+test('paired profile selection refuses non-record roots without throwing or producing proof', () => {
+  for (const candidate of [null, undefined, false, true, 0, 1, NaN, '', '3612', 1n, Symbol('input'),
+    [], [3612], () => {}, new Map(), new Set(), {}, Object.create(null)]) {
+    for (const analyze of [analyzeWindowsAuthorityStarfieldPairedReviewV1, analyzeWindowsAuthoritySpecialistReview]) {
+      let result;
+      assert.doesNotThrow(() => { result = analyze(candidate); });
+      assert.equal(result.eligible, false);
+      assert.equal(result.clean, false);
+      assert.deepEqual(result.proofRefs, []);
+    }
+  }
+});
+function prelaunchInput() {
+  const candidate = pairedInput();
+  candidate.prNumber = 3612;
+  candidate.branch = 'codex/starfield-prelaunch-custody-fix';
+  candidate.analysis.findings = WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_PATHS_V1.map(path => ({severity: 'P0', code: 'unsupported-high-risk-surface', path}));
+  candidate.analysis.counts = {P0: 12, P1: 0, P2: 0};
+  candidate.sources = WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_SOURCE_PATHS_V1.map(path => fourCardSource(path, prelaunchFixture[path]));
+  return candidate;
+}
+
+test('prelaunch profile authenticates all eighteen reviewed sources without runtime or recovery authority', () => {
+  for (const analyze of [analyzeWindowsAuthorityStarfieldPairedReviewV1, analyzeWindowsAuthoritySpecialistReview]) {
+    const candidate = prelaunchInput(), result = analyze(candidate);
+    assert.equal(result.eligible, true);
+    assert.equal(result.clean, true, JSON.stringify(result.findings));
+    assert.deepEqual(result.reviewedPaths, WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_SOURCE_PATHS_V1);
+    assert.equal(result.proofRefs.length, 18);
+    for (const row of candidate.sources) assert.equal(row.blobSha, WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_BLOBS_V1[row.path]);
+    for (const field of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed',
+      'providerQualificationAuthority', 'qualifiedReviewerEnrollmentAuthority', 'nativeDeviceCommissioned',
+      'playableVRProven', 'gameImageTransferProven', 'performanceMeasurementProven']) assert.equal(result[field], false, field);
+  }
+});
+
+test('prelaunch planning returns full source estate without positive evidence', () => {
+  const candidate = prelaunchInput(); candidate.sources = [];
+  const result = analyzeWindowsAuthoritySpecialistReview(candidate);
+  assert.equal(result.eligible, true);
+  assert.equal(result.clean, false);
+  assert.deepEqual(result.reviewedPaths, WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_SOURCE_PATHS_V1);
+  assert.deepEqual(result.proofRefs, []);
+});
+
+for (const [name, mutate] of Object.entries(pairedIdentityMutations)) test('prelaunch profile refuses ' + name, () => {
+  const candidate = prelaunchInput(); mutate(candidate); pairedRefused(candidate);
+});
+
+for (const path of WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_SOURCE_PATHS_V1) {
+  test('prelaunch refuses altered or missing reviewed bytes: ' + path, () => {
+    const changed = prelaunchInput();
+    changed.sources = changed.sources.map(row => row.path === path ? fourCardSource(path, row.content + '\n# altered source\n') : row);
+    pairedRefused(changed, 'source-not-independently-reviewed');
+    const missing = prelaunchInput(); missing.sources = missing.sources.filter(row => row.path !== path);
+    pairedRefused(missing, 'source-estate-invalid');
+  });
+}
+
+test('the two profiles cannot substitute source bytes, branch, findings or authority', () => {
+  for (const field of ['sources', 'branch', 'analysis']) {
+    const candidate = prelaunchInput(); candidate[field] = pairedInput()[field]; pairedRefused(candidate);
+    const previous = pairedInput(); previous[field] = prelaunchInput()[field]; pairedRefused(previous);
+  }
+  const selfChange = prelaunchInput();
+  selfChange.analysis.findings[0].code = 'approval-boundary-v2-self-change-requires-qualified-review';
+  pairedRefused(selfChange);
+});
+
+test('prelaunch rejects executable or malformed evidence without invoking it', () => {
+  let hits = 0;
+  const getter = prelaunchInput();
+  Object.defineProperty(getter, 'prNumber', {get() {hits++; throw Error('selector getter');}});
+  pairedRefused(getter);
+  const proxy = prelaunchInput();
+  proxy.sources[0] = new Proxy({}, {ownKeys() {hits++; throw Error('source proxy');}});
+  pairedRefused(proxy);
+  const cyclic = prelaunchInput(); cyclic.sources[0].cycle = cyclic; pairedRefused(cyclic);
+  assert.equal(hits, 0);
+  for (const mutate of [
+    c => c.sources.push({...c.sources[0]}),
+    c => {c.sources[0].ref = 'c'.repeat(40);},
+    c => {c.sources[0].blobSha = 'c'.repeat(40);},
+    c => {c.sources[0].size++;},
+    c => {c.sources[0].schemaVersion = 'caller-claim';},
+    c => {c.sources[0].repository = 'other/repo';},
+    c => {c.sources[0].content = {};},
+  ]) {const candidate = prelaunchInput(); mutate(candidate); pairedRefused(candidate);}
 });
