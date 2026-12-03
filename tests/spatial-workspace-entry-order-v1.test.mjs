@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import {
   createHolodeckEntryLifecycle,
+  createHolodeckCapabilityObserver,
   enterHolodeckBaseline,
 } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
 
@@ -115,17 +116,20 @@ test('pending and active entries reject overlapping clicks, including a late cap
   const h = fixture({ request: () => grant.promise });
   const first = h.entry.enter();
   assert.equal((await h.entry.enter()).busy, true);
-  let refresh;
   const enterButton = { disabled: false };
-  const source = html.slice(html.indexOf('    async function refreshCapabilities('), html.indexOf('    const workspaceEntry ='));
+  const source = html.slice(html.indexOf('    function applyCapabilities('), html.indexOf('    async function refreshCapabilities('));
   const context = vm.createContext({ workspaceEntry: h.entry, enterButton, lastCapability: null,
-    inspectHolodeckBaselineCapabilities: () => capability.promise,
     webxrStatus: {}, deviceStatus: {}, sessionReason: {} });
-  vm.runInContext(source + '\nrefresh = refreshCapabilities;', context);
-  refresh = context.refresh();
+  vm.runInContext(source + '\napply = applyCapabilities;', context);
+  const observer = createHolodeckCapabilityObserver({
+    navigatorRef: {}, windowRef: new EventTarget(), documentRef: { hidden: false },
+    inspect: () => capability.promise, onCapability: context.apply,
+  });
+  const refresh = observer.start();
   capability.resolve({ immersiveSupported: true, device: 'Quest/browser', reason: 'available' });
   await refresh;
   assert.equal(enterButton.disabled, true);
+  observer.stop();
   grant.resolve(h.session);
   assert.equal((await first).ok, true);
   assert.equal((await h.entry.enter()).busy, true);
