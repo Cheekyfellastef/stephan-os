@@ -81,7 +81,7 @@
     </section>
     <section class="panel" aria-label="Move and save furniture">
       <h2>Movable table &amp; keyboard</h2>
-      <p class="muted">In VR, hold Quest grip over the table rim or keyboard body and move gently. They respond with plastic-mass inertia and stay exactly where released. Xbox: aim, hold LB and use the left stick. Release to save both positions across visits. Height and tilt profiles stay separate.</p>
+      <p class="muted">In VR, hold Quest grip over the table rim or keyboard body and move gently. They respond with plastic-mass inertia. The table lowers safely to the floor after release; the keyboard stays where released. Xbox: aim, hold LB and use the left stick. Release to save both positions across visits. Height and tilt profiles stay separate.</p>
       <div class="controls">
         <label for="furniture-target">Move</label>
         <select id="furniture-target"><option value="keyboard">Keyboard assembly · 3.8 kg</option><option value="table">Table · 10 kg</option></select>
@@ -222,8 +222,12 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     function refreshFurnitureUI(){
       const state=furniture.getState(),selected=document.getElementById('furniture-target').value;
       const offset=state[selected];if(!offset)return;
+      const heightAdjustable=furniture.canAdjustHeight(selected);
+      for(const id of ['furniture-up','furniture-down'])document.getElementById(id).disabled=!heightAdjustable;
+      const release=heightAdjustable?'Held in place after release.':
+        offset[1]>1e-7?'Release lowers the table safely; a solid object can block lowering.':'Table rests on the floor after release.';
       document.getElementById('furniture-position').textContent=selected+' position: '+
-        offset.map(v=>(v>=0?'+':'')+Math.round(v*100)+' cm').join(' / ')+'. Held in place after release.';
+        offset.map(v=>(v>=0?'+':'')+Math.round(v*100)+' cm').join(' / ')+'. '+release;
     }
     document.getElementById('furniture-target').addEventListener('change',refreshFurnitureUI);
     for(const [id,axis,delta] of [
