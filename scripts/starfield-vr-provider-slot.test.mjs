@@ -245,3 +245,74 @@ test('manifest cannot redirect the live slot away from Starfield dxgi.dll', asyn
     /live-slot-path-not-fixed/,
   );
 });
+
+async function addQualifiedStarfield2Vr(fx) {
+  const root = path.join(fx.providers, 'starfield2vr', 'v1.3.0');
+  await mkdir(root, { recursive: true });
+  const files = [];
+  for (const [role, name, content] of [
+    ['injection-proxy', 'dxgi.dll', 'starfield2vr-driver'],
+    ['openxr-loader', 'openxr_loader.dll', 'starfield2vr-loader'],
+  ]) {
+    const filePath = path.join(root, name);
+    await writeFile(filePath, content);
+    files.push({ role, path: filePath, sha256: await sha256File(filePath) });
+  }
+  const provider = {
+    repository: 'Kingmemarley/Starfield2VR', status: 'verified-source', version: 'v1.3.0',
+    candidateDigest: 'd'.repeat(64), files,
+    qualification: {
+      schemaVersion: 'stephanos.starfield-vr-provider-qualification.v1',
+      verdict: 'STARFIELD_VR_PROVIDER_QUALIFIED', provider: 'starfield2vr',
+      repository: 'Kingmemarley/Starfield2VR', version: 'v1.3.0', candidateDigest: 'd'.repeat(64),
+      gameExecutableSha256: fx.gameExecutableHash, gameVersion: '1.16.244', distribution: 'steam',
+      openxrRuntime: 'meta', transport: 'meta-air-link',
+      files: files.map(({ role, sha256 }) => ({ role, sha256 })),
+      checks: { compatibility: true, dependencies: true, localPatches: true, startup: true, saveLoad: true, rollback: true },
+      verifiedAtUtc: '2026-12-01T10:00:00Z', evidencePacketSha256: 'e'.repeat(64),
+    },
+  };
+  fx.manifest.gameVersion = '1.16.244';
+  fx.manifest.distribution = 'steam';
+  fx.manifest.providers.starfield2vr = provider;
+  await writeFile(fx.manifestPath, JSON.stringify(fx.manifest));
+  return provider;
+}
+
+test('self-consistent Starfield2VR JSON cannot write DLLs without an authenticated native qualification route', async () => {
+  const fx = await fixture();
+  const provider = await addQualifiedStarfield2Vr(fx);
+  provider.qualification.nativeAuthorityVerified = true;
+  await writeFile(fx.manifestPath, JSON.stringify(fx.manifest));
+  const beforeDxgi = await sha256File(fx.liveDxgi);
+  const beforeLoader = await sha256File(fx.liveLoader);
+  await assert.rejects(() => applyProviderSlot({ manifestPath: fx.manifestPath, provider: 'starfield2vr', apply: true }), /starfield2vr-native-qualification-unavailable/);
+  assert.equal(await sha256File(fx.liveDxgi), beforeDxgi);
+  assert.equal(await sha256File(fx.liveLoader), beforeLoader);
+  assert.equal(await sha256File(fx.mutarDxgi), fx.mutarHash);
+  const child = spawnSync(process.execPath, [providerSlotScript, '--manifest', fx.manifestPath, '--provider', 'starfield2vr', '--apply'], { encoding: 'utf8' });
+  assert.notEqual(child.status, 0);
+  assert.match(child.stdout + child.stderr, /starfield2vr-native-qualification-unavailable/);
+  assert.equal(await sha256File(fx.liveDxgi), beforeDxgi);
+  await applyProviderSlot({ manifestPath: fx.manifestPath, provider: 'mutar-openxr', apply: true });
+  assert.equal(await sha256File(fx.liveDxgi), fx.mutarHash);
+});
+
+test('downloaded or mismatched Starfield2VR candidates cannot enter the live slot', async () => {
+  for (const change of [
+    (spec) => { spec.status = 'STAGED_AWAITING_QUALIFICATION'; },
+    (spec) => { delete spec.qualification; },
+    (spec) => { spec.qualification.checks.saveLoad = false; },
+    (spec) => { spec.qualification.gameExecutableSha256 = '0'.repeat(64); },
+    (spec) => { spec.qualification.files[0].sha256 = '0'.repeat(64); },
+    (spec) => { spec.repository = 'mutars/starfield2vr'; },
+  ]) {
+    const fx = await fixture();
+    const spec = await addQualifiedStarfield2Vr(fx);
+    change(spec);
+    await writeFile(fx.manifestPath, JSON.stringify(fx.manifest));
+    const before = await sha256File(fx.liveDxgi);
+    await assert.rejects(() => applyProviderSlot({ manifestPath: fx.manifestPath, provider: 'starfield2vr', apply: true }), /starfield2vr-/);
+    assert.equal(await sha256File(fx.liveDxgi), before);
+  }
+});

@@ -134,6 +134,21 @@ on:
       - 'scripts/windows/read-battle-bridge-cpu-pressure.ps1'
       - 'scripts/windows/read-starfield-vr-performance-diagnosis.ps1'
       - 'scripts/starfield-vr-flight-recorder.test.mjs'
+      - 'shared/agents/starfieldVrLaunchPolicy*'
+      - 'shared/agents/starfieldVrUpdatesV1*'
+      - 'shared/agents/starfieldVrBattleBridgeMailboxV1*'
+      - 'shared/agents/starfieldVrBattleBridgeReadinessV1.test.mjs'
+      - 'shared/agents/starfieldVrReadinessPublishedReceiptV1.test.mjs'
+      - 'shared/agents/windowsAuthorityStarfieldVrLauncherReviewV1*'
+      - 'shared/agents/windowsAuthorityStarfieldVrSplashReviewV1*'
+      - 'scripts/starfield-vr-provider-slot*'
+      - 'scripts/starfield-vr-updates*'
+      - 'scripts/starfield-vr-provider-cockpit.test.mjs'
+      - 'scripts/starfield-vr-launcher-source.test.mjs'
+      - 'scripts/battle-bridge-starfield-vr-readiness-sanitizer-contract.test.mjs'
+      - 'scripts/windows/launch-starfield-vr.ps1'
+      - 'scripts/windows/install-starfield-vr-desktop-shortcut.ps1'
+      - 'package.json'
       - 'scripts/windows/launch-starfield-vr-with-splash.ps1'
       - 'scripts/windows/Test-StarfieldMonitorSplash.ps1'
       - 'scripts/windows/starfield-native-monitor/**'
@@ -279,6 +294,21 @@ on:
       - 'scripts/windows/read-battle-bridge-cpu-pressure.ps1'
       - 'scripts/windows/read-starfield-vr-performance-diagnosis.ps1'
       - 'scripts/starfield-vr-flight-recorder.test.mjs'
+      - 'shared/agents/starfieldVrLaunchPolicy*'
+      - 'shared/agents/starfieldVrUpdatesV1*'
+      - 'shared/agents/starfieldVrBattleBridgeMailboxV1*'
+      - 'shared/agents/starfieldVrBattleBridgeReadinessV1.test.mjs'
+      - 'shared/agents/starfieldVrReadinessPublishedReceiptV1.test.mjs'
+      - 'shared/agents/windowsAuthorityStarfieldVrLauncherReviewV1*'
+      - 'shared/agents/windowsAuthorityStarfieldVrSplashReviewV1*'
+      - 'scripts/starfield-vr-provider-slot*'
+      - 'scripts/starfield-vr-updates*'
+      - 'scripts/starfield-vr-provider-cockpit.test.mjs'
+      - 'scripts/starfield-vr-launcher-source.test.mjs'
+      - 'scripts/battle-bridge-starfield-vr-readiness-sanitizer-contract.test.mjs'
+      - 'scripts/windows/launch-starfield-vr.ps1'
+      - 'scripts/windows/install-starfield-vr-desktop-shortcut.ps1'
+      - 'package.json'
       - 'scripts/windows/launch-starfield-vr-with-splash.ps1'
       - 'scripts/windows/Test-StarfieldMonitorSplash.ps1'
       - 'scripts/windows/starfield-native-monitor/**'
@@ -302,6 +332,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Starfield provider, update and four-card regressions
+        run: node --test shared/agents/starfieldVrLaunchPolicy.test.mjs scripts/starfield-vr-provider-slot.test.mjs scripts/starfield-vr-updates.test.mjs scripts/starfield-vr-provider-cockpit.test.mjs
       - name: Syntax proof
         run: |
           node --check shared/agents/sovereignCommanderCapabilityParityV1.mjs
@@ -403,6 +435,30 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Parse Starfield launch and shortcut scripts under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($file in @('scripts/windows/launch-starfield-vr.ps1', 'scripts/windows/install-starfield-vr-desktop-shortcut.ps1')) {
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count -gt 0) {
+              foreach ($parseError in $parseErrors) { Write-Host ('{0}:{1}: {2}' -f $file, $parseError.Extent.StartLineNumber, $parseError.Message) }
+              throw "PowerShell parse errors: $file"
+            }
+          }
+      - name: Starfield provider, update and four-card regressions on Windows
+        run: node --test shared/agents/starfieldVrLaunchPolicy.test.mjs scripts/starfield-vr-provider-slot.test.mjs scripts/starfield-vr-updates.test.mjs scripts/starfield-vr-provider-cockpit.test.mjs
+      - name: Windows VR diagnosis empty and single-value array regression
+        run: node --test scripts/starfield-vr-flight-recorder.test.mjs
+      - name: Existing Starfield splash monitor protocol under Windows PowerShell
+        shell: powershell
+        run: ./scripts/windows/Test-StarfieldMonitorSplash.ps1
+      - name: Starfield monitor bootstrap and checkout byte identity
+        run: node --test scripts/starfield-vr-monitor-splash.test.mjs scripts/starfield-native-monitor-source.test.mjs
+      - name: Starfield monitor controller and evidence regressions
+        run: python -I -S -B -m unittest discover -s scripts/windows/starfield-native-monitor -p "test_*.py" -v
       - name: Actual Windows classifier, custody hold and shared admission regressions
         run: node --test --test-concurrency=1 stephanos-server/services/githubLifeboatLane7Service.test.js stephanos-server/services/githubLifeboatLane7ClaimAckKeeper.test.js stephanos-server/services/missionOrchestratorWorkerConsumer.test.js stephanos-server/services/missionOrchestratorWorkerService.test.js stephanos-server/services/missionOrchestratorStore.test.js stephanos-server/services/missionOrchestratorStore.atomic-write.test.js scripts/battle-bridge-goal-discovery-heartbeat.test.mjs shared/agents/stephanosCoreDaemonV1.test.mjs scripts/sovereign-commander-custody-recycle.test.mjs shared/agents/stephanosCoreProcessObservationV1.test.mjs shared/agents/sovereignCommanderWindows.test.mjs shared/agents/sovereignMaintenanceAdmissionV1.test.mjs scripts/sovereign-goal-builder-worker-evidence.test.mjs shared/agents/windowsAuthorityStephanosCoreDaemonReviewV1.test.mjs scripts/sovereign-commander-control-plane-repair.test.mjs
       - name: Canonical worktree metadata and fixed repair regressions on Windows
@@ -417,15 +473,6 @@ jobs:
         run: node --test --test-concurrency=1 shared/agents/sovereignSearchSessionsV1.test.mjs shared/agents/sovereignMcpSessionHistoryV1.test.mjs shared/agents/sovereignCommanderPrivateSessionsV1.test.mjs shared/agents/sovereignCommanderSessionLifecycleV1.test.mjs shared/agents/sovereignMcpSessionConfigV1.test.mjs shared/agents/sovereignCommanderSessionConfigV1.test.mjs shared/agents/sovereignFileCopyV1.test.mjs shared/agents/sovereignFileCopyNativeV1.test.mjs shared/agents/sovereignCommanderFileCopyV1.test.mjs shared/agents/sovereignFileMoveV1.test.mjs shared/agents/sovereignCommanderFileMoveV1.test.mjs shared/agents/sovereignProcessSessionsV1.test.mjs shared/agents/sovereignCommanderProcessSessionsV1.test.mjs shared/agents/sovereignFeedbackIntakeV1.test.mjs shared/agents/sovereignPdfWriteV1.test.mjs shared/agents/sovereignCommanderFeedbackPdfV1.test.mjs
       - name: Captured private-tool package closure and installer contracts
         run: node --test scripts/sovereign-fixed-runtime-directory-package-v1.test.mjs scripts/sovereign-fixed-runtime-install-source-package-v1.test.mjs scripts/sovereign-fixed-runtime-installer-v1.test.mjs
-      - name: Windows VR diagnosis empty and single-value array regression
-        run: node --test scripts/starfield-vr-flight-recorder.test.mjs
-      - name: Existing Starfield splash monitor protocol under Windows PowerShell
-        shell: powershell
-        run: ./scripts/windows/Test-StarfieldMonitorSplash.ps1
-      - name: Starfield monitor bootstrap and checkout byte identity
-        run: node --test scripts/starfield-vr-monitor-splash.test.mjs scripts/starfield-native-monitor-source.test.mjs
-      - name: Starfield monitor controller and evidence regressions
-        run: python -I -S -B -m unittest discover -s scripts/windows/starfield-native-monitor -p "test_*.py" -v
       - name: Parse Spatial preparation and installation scripts
         shell: powershell
         run: |

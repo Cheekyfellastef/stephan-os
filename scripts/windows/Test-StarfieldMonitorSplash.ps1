@@ -18,7 +18,8 @@ $functionNames = @('Enter-StarfieldSplashOwner', 'Exit-StarfieldSplashOwner', 'N
     'Read-MonitorCustodyReceipt', 'Test-MonitorProviderCustody', 'Add-MonitorDetail',
     'Get-MonitorDiagnosticField', 'Get-MonitorCleanupDiagnostics', 'Invoke-MonitorWaitingGameFocus', 'Update-HybridButton',
     'Set-MonitorProviderControls', 'Stop-MonitorTransport', 'Send-MonitorCommand',
-    'Test-MonitorBooleanFields', 'Receive-MonitorEvent')
+    'Test-MonitorBooleanFields', 'Receive-MonitorEvent', 'Test-ProviderProfileConfigured',
+    'Test-ProviderPackageStaged', 'Test-MutarPackageStaged', 'Get-UpdatesDisplayText', 'ConvertFrom-UpdatesProjection')
 $definitions = @{}
 foreach ($name in $functionNames) {
     $found = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true))
@@ -92,7 +93,9 @@ function Reset-MonitorFixture {
     $script:vorpxProfileConfigured = $true
     $script:mutarProfileConfigured = $true
     $script:mutarPackageStaged = $true
-    foreach ($name in @('hybridButton', 'statusLabel', 'statusHint', 'progressFill', 'detailsBox', 'detailsButton', 'closeButton', 'vorpxButton', 'mutarButton', 'simulationPanel')) {
+    $script:starfield2VrProfileConfigured = $true
+    $script:starfield2VrPackageStaged = $true
+    foreach ($name in @('hybridButton', 'statusLabel', 'statusHint', 'progressFill', 'detailsBox', 'detailsButton', 'closeButton', 'vorpxButton', 'mutarButton', 'starfield2VrButton', 'simulationPanel')) {
         Set-Variable -Scope Script -Name $name -Value (New-FakeControl)
     }
     $script:hybridCard = [pscustomobject]@{ Status = (New-FakeControl) }
@@ -169,6 +172,65 @@ try {
         Assert-True ([Stephanos.Starfield.MonitorPipe]::QuoteArgument('a"b') -ceq '"a\"b"') 'Embedded quote escaping changed'
         Assert-True ([Stephanos.Starfield.MonitorPipe]::QuoteArgument('C:\folder with spaces\') -ceq '"C:\folder with spaces\\"') 'Trailing slash escaping changed'
         Assert-True ([Stephanos.Starfield.MonitorPipe]::FocusBoundGame(0, '') -ceq 'game-identity-missing') 'The native focus helper lost its fail-closed process identity check'
+    }
+    Invoke-Fixture 'fourth provider never escapes shared custody or profile holds' {
+        Reset-MonitorFixture
+        $monitorState.Process = $null
+        Set-MonitorProviderControls
+        Assert-True ($vorpxButton.Enabled -and $mutarButton.Enabled -and $starfield2VrButton.Enabled) 'Ready fourth provider is unavailable'
+        $monitorState.DurableCustodyReleased = $false
+        Set-MonitorProviderControls
+        Assert-True (-not $vorpxButton.Enabled -and -not $mutarButton.Enabled -and -not $starfield2VrButton.Enabled) 'Fourth provider escaped durable custody'
+        $monitorState.DurableCustodyReleased = $true
+        $starfield2VrProfileConfigured = $false
+        Set-MonitorProviderControls
+        Assert-True ($vorpxButton.Enabled -and $mutarButton.Enabled -and -not $starfield2VrButton.Enabled) 'Unconfigured fourth profile enabled or blocked other routes'
+        $starfield2VrProfileConfigured = $true
+        $processState.ProviderBusy = $true
+        Set-MonitorProviderControls
+        Assert-True (-not $starfield2VrButton.Enabled) 'Fourth provider escaped an active launch'
+    }
+    Invoke-Fixture 'serialized qualification cannot enable Starfield2VR before the native owner is commissioned' {
+        $providerCachePath = Join-Path $fixtureRoot 'provider-cache.json'
+        $packagePath = Join-Path $fixtureRoot 'provider-payload-fixture.bin'
+        [System.IO.File]::WriteAllText($packagePath, 'fixture, never executable')
+        $proof = [ordered]@{ schemaVersion = 'stephanos.starfield-vr-provider-qualification.v1'; verdict = 'STARFIELD_VR_PROVIDER_QUALIFIED';
+            provider = 'starfield2vr'; repository = 'Kingmemarley/Starfield2VR'; candidateDigest = ('a' * 64) }
+        $package = [ordered]@{ status = 'verified-source'; repository = 'Kingmemarley/Starfield2VR'; candidateDigest = ('a' * 64);
+            qualification = $proof; files = @([ordered]@{ path = $packagePath }) }
+        $cache = [ordered]@{ providers = [ordered]@{ 'mutar-openxr' = $package } }
+        [System.IO.File]::WriteAllText($providerCachePath, ($cache | ConvertTo-Json -Depth 12))
+        Assert-True (-not (Test-ProviderPackageStaged -Provider 'starfield2vr')) 'MutaR-only cache enabled Starfield2VR'
+        $cache.providers['starfield2vr'] = $package
+        [System.IO.File]::WriteAllText($providerCachePath, ($cache | ConvertTo-Json -Depth 12))
+        Assert-True (-not (Test-ProviderPackageStaged -Provider 'starfield2vr')) 'Self-declared qualification enabled the fourth provider'
+        Assert-True (Test-ProviderPackageStaged -Provider 'mutar-openxr') 'The native qualification hold incorrectly blocked existing MutaR'
+        $package.status = 'STAGED_AWAITING_QUALIFICATION'
+        [System.IO.File]::WriteAllText($providerCachePath, ($cache | ConvertTo-Json -Depth 12))
+        Assert-True (-not (Test-ProviderPackageStaged -Provider 'starfield2vr')) 'Unqualified candidate enabled fourth provider'
+        $package.status = 'verified-source'
+        $proof.candidateDigest = 'b' * 64
+        [System.IO.File]::WriteAllText($providerCachePath, ($cache | ConvertTo-Json -Depth 12))
+        Assert-True (-not (Test-ProviderPackageStaged -Provider 'starfield2vr')) 'Qualification from another candidate enabled fourth provider'
+    }
+    Invoke-Fixture 'updates projection refuses foreign providers, duplicate identities and boolean substitutions' {
+        $entry = [ordered]@{ provider = 'starfield2vr'; label = 'Starfield2VR'; currentVersion = 'v1'; candidateVersion = 'v2';
+            status = 'AWAITING_QUALIFICATION'; detail = 'Current version retained'; releaseNotes = 'Fixture notes';
+            pinned = $false; experimentalOptIn = $false; canRollback = $false }
+        $result = [ordered]@{ schemaVersion = 'stephanos.starfield-vr-updates-status.v1'; ok = $true; status = 'READY';
+            detail = 'Fixture projection'; providers = @($entry) }
+        $parsed = ConvertFrom-UpdatesProjection -Line ($result | ConvertTo-Json -Depth 8 -Compress)
+        Assert-True (-not $parsed.providers[0].canRollback -and $parsed.providers[0].provider -ceq 'starfield2vr') 'Update projection changed candidate identity or rollback status'
+        $entry.canRollback = 'false'
+        Assert-Throws { ConvertFrom-UpdatesProjection -Line ($result | ConvertTo-Json -Depth 8 -Compress) } 'Truthy string enabled rollback'
+        $entry.canRollback = $false
+        $entry.provider = 'foreign-provider'
+        Assert-Throws { ConvertFrom-UpdatesProjection -Line ($result | ConvertTo-Json -Depth 8 -Compress) } 'Foreign update provider accepted'
+        $entry.provider = 'starfield2vr'
+        $result.providers = @($entry, $entry)
+        Assert-Throws { ConvertFrom-UpdatesProjection -Line ($result | ConvertTo-Json -Depth 8 -Compress) } 'Duplicate update identity accepted'
+        Assert-Throws { ConvertFrom-UpdatesProjection -Line ('x' * 32769) } 'Unbounded update output accepted'
+        Assert-True ((Get-UpdatesDisplayText -Value ('a' + [char]0 + 'b' + ('x' * 100)) -Limit 5) -ceq 'abxxx') 'Update display text is not bounded or control-safe'
     }
     Invoke-Fixture 'ready handshake cannot synthesize preparation or confirmation' {
         Reset-MonitorFixture
@@ -344,7 +406,7 @@ try {
         Assert-True ($monitorState.Process.StandardInput.ToString().Length -eq 0) 'Diagnostic read dispatched a command'
         Assert-True ($detailsBox.Visible -and $detailsBox.Text -match 'Local cleanup diagnostic') 'Offline diagnostic did not appear'
         Assert-True ($statusHint.Text -match 'Cleanup held:') 'Cleanup reason was not presented'
-        Assert-True (-not $vorpxButton.Enabled -and -not $mutarButton.Enabled) 'A diagnostic read released provider custody'
+        Assert-True (-not $vorpxButton.Enabled -and -not $mutarButton.Enabled -and -not $starfield2VrButton.Enabled) 'A diagnostic read released provider custody'
     }
     Invoke-Fixture 'wrong channel, sequence and child identities are rejected' {
         foreach ($case in @('channel', 'sequence', 'child', 'bridge', 'runner')) {
@@ -399,7 +461,7 @@ try {
         Send-FixtureFrame $frame
         $monitorState.Process = $null
         Set-MonitorProviderControls
-        Assert-True (-not $vorpxButton.Enabled -and -not $mutarButton.Enabled -and -not $simulationPanel.Enabled) 'Fresh handshake erased prior custody'
+        Assert-True (-not $vorpxButton.Enabled -and -not $mutarButton.Enabled -and -not $starfield2VrButton.Enabled -and -not $simulationPanel.Enabled) 'Fresh handshake erased prior custody'
     }
     Invoke-Fixture 'durable custody presence cannot fall through to baseline after reopening' {
         Reset-MonitorFixture

@@ -85,3 +85,27 @@ body.has-messages .welcome{display:none}
 @media(max-width:760px){
  body.has-messages .conversation-stage{height:calc(100dvh - 16px)}
 }
+
+/* Memory status indicator */
+.stephanos-ai-memory{
+display: inline-flex;
+align-items: center;
+gap: 6px;
+border-radius: 999px;
+padding: 8px 10px;
+border: 1px solid var(--line);
+background: rgba(8, 21, 42, .68);
+font-size: 10px;
+color: var(--muted);
+transition: all 0.3s ease;
+}
+.stephanos-ai-memory[data-state="active"]{
+color: #7ce8bf;
+border-color: rgba(92, 230, 185, .45);
+background: rgba(92, 230, 185, .08);
+}
+.stephanos-ai-memory[data-state="idle"]{
+color: var(--muted);
+border-color: rgba(142, 162, 200, .2);
+}
+.stephanos-ai-memory[hidden]{display:none}

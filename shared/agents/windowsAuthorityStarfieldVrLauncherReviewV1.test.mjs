@@ -33,14 +33,29 @@ const analysis = {
   findings: [{ severity: 'P0', code: 'unsupported-high-risk-surface', path }],
   counts: { P0: 1, P1: 0, P2: 0 },
 };
+const currentLauncherForObservationFixture = await readFile(new URL('../../scripts/windows/launch-starfield-vr.ps1', import.meta.url), 'utf8');
+function currentObservationHelper(name) {
+  const start = currentLauncherForObservationFixture.indexOf('function ' + name + ' {');
+  const end = currentLauncherForObservationFixture.indexOf('\nfunction ', start + 1);
+  assert.ok(start >= 0 && end > start);
+  return currentLauncherForObservationFixture.slice(start, end).trimEnd();
+}
 const cleanLauncher = [
+  currentObservationHelper('Get-StarfieldGameObservation'),
+  currentObservationHelper('Get-StarfieldDistributionObservation'),
   "$decisionScript = Join-Path $repositoryRoot 'scripts\\starfield-vr-launch-decision.mjs'",
   "$performanceModeScript = Join-Path $repositoryRoot 'scripts\\windows\\starfield-vr-performance-mode.ps1'",
   "$gamingResourceGovernorScript = Join-Path $repositoryRoot 'scripts\\windows\\run-vr-resource-governor.ps1'",
   "$powershellExecutable = Join-Path $PSHOME 'powershell.exe'",
   "'stephanos.starfield-vr-launch-profile.v1'",
   "'meta-air-link'",
-  "@('mutar-openxr', 'vorpx')",
+  "if ($selectedProvider -notin @('mutar-openxr', 'vorpx', 'starfield2vr')) {",
+  "  $profileBlockers += 'provider-not-allowlisted'",
+  '}',
+  "if ($selectedProvider -eq 'starfield2vr') {",
+  '  $gameExecutableObservation = Get-StarfieldGameObservation -GameRoot $gameInstallationRoot',
+  '  $gameDistributionObservation = Get-StarfieldDistributionObservation -GameRoot $gameInstallationRoot',
+  '}',
   "Get-Process -Name 'OculusDash'",
   "Get-ItemPropertyValue -LiteralPath 'HKLM:\\SOFTWARE\\Khronos\\OpenXR\\1' -Name 'ActiveRuntime'",
   'Get-FileHash -LiteralPath $Path -Algorithm SHA256',
@@ -60,6 +75,14 @@ const cleanLauncher = [
   '}',
   'catch {',
   "  Complete-BlockedLaunch -Blockers @('canonical-launch-decision-unreadable')",
+  '}',
+  '$expectedAction = switch ($selectedProvider) {',
+  "  'mutar-openxr' { 'LAUNCH_MUTAR_OPENXR' }",
+  "  'vorpx' { 'LAUNCH_VORPX' }",
+  "  'starfield2vr' { 'LAUNCH_STARFIELD2VR' }",
+  '}',
+  'if ($decision.ok -and [string]$decision.action -ne $expectedAction) {',
+  "  Complete-BlockedLaunch -Blockers @('launch-decision-provider-action-mismatch')",
   '}',
   'if ($ReadinessOnly) {',
   '  if (-not $decision.ok) { exit 2 }',
@@ -138,6 +161,22 @@ test('clean exact Starfield launcher escalation is specialist eligible and clean
   assert.equal(result.clean, true, JSON.stringify(result.findings));
   assert.deepEqual(result.reviewedPaths, [path]);
   assert.equal(result.finalVerdict, 'WINDOWS_AUTHORITY_STARFIELD_VR_LAUNCHER_SPECIALIST_CLEAN');
+});
+
+test('fourth-provider review rejects aliasing, inert gates and widened observation paths', () => {
+  for (const [before, after, code] of [
+    ["'starfield2vr' { 'LAUNCH_STARFIELD2VR' }", "'starfield2vr' { 'LAUNCH_MUTAR_OPENXR' }", 'starfield-launcher-provider-action-map-invalid'],
+    ["if ($selectedProvider -notin @('mutar-openxr', 'vorpx', 'starfield2vr')) {", "# if ($selectedProvider -notin @('mutar-openxr', 'vorpx', 'starfield2vr')) {\nif ($false) {", 'starfield-launcher-provider-allowlist-not-executable'],
+    ["if ($decision.ok -and [string]$decision.action -ne $expectedAction) {", "# if ($decision.ok -and [string]$decision.action -ne $expectedAction) {\nif ($false) {", 'starfield-launcher-provider-action-gate-missing'],
+    ["if ($selectedProvider -eq 'starfield2vr') {", 'if ($false) {', 'starfield-launcher-game-observation-not-bound'],
+    ["$gamePath = Join-Path $GameRoot 'Starfield.exe'", "$gamePath = Join-Path $GameRoot 'arbitrary.exe'", 'starfield-launcher-game-observation-estate-not-closed'],
+    ["$manifestItem.Length -gt 1048576", '$manifestItem.Length -gt 1073741824', 'starfield-launcher-game-observation-estate-not-closed'],
+  ]) {
+    assert.ok(cleanLauncher.includes(before), before);
+    const result = analyzeWindowsAuthorityStarfieldVrLauncherReviewV1(input(cleanLauncher.replace(before, after)));
+    assert.equal(result.clean, false, before);
+    assert.ok(result.findings.some((finding) => finding.code === code), JSON.stringify(result.findings));
+  }
 });
 
 test('current Meta Air Link isolation helper must set the compatibility disable flag to one', async () => {

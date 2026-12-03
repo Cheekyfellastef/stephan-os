@@ -312,7 +312,7 @@ function reviewLauncher(source, path, findings) {
     ["$powershellExecutable = Join-Path $PSHOME 'powershell.exe'", 'starfield-launcher-powershell-boundary-missing', 'MutaR helper execution must remain bound to the current canonical PowerShell host.'],
     ["'stephanos.starfield-vr-launch-profile.v1'", 'starfield-launcher-profile-schema-missing', 'Verified launch profile schema must remain explicit.'],
     ["'meta-air-link'", 'starfield-launcher-air-link-boundary-missing', 'Meta Air Link must remain the fixed transport boundary.'],
-    ["@('mutar-openxr', 'vorpx')", 'starfield-launcher-provider-allowlist-missing', 'Provider selection must remain closed to Mutar OpenXR or vorpX.'],
+    ["if ($selectedProvider -notin @('mutar-openxr', 'vorpx', 'starfield2vr')) {", 'starfield-launcher-provider-allowlist-missing', 'Provider selection must remain closed to Mutar OpenXR, vorpX and independently qualified Starfield2VR.'],
     ["Get-Process -Name 'OculusDash'", 'starfield-launcher-air-link-proof-missing', 'Air Link readiness must remain bound to OculusDash observation.'],
     ["'HKLM:\\SOFTWARE\\Khronos\\OpenXR\\1'", 'starfield-launcher-openxr-observation-missing', 'OpenXR runtime observation must remain bound to the Khronos registry location.'],
     ["Get-FileHash -LiteralPath $Path -Algorithm SHA256", 'starfield-launcher-file-hash-proof-missing', 'Observed launch files must remain SHA-256 bound.'],
@@ -333,6 +333,39 @@ function reviewLauncher(source, path, findings) {
   }
 
   const executableRows = parsePowerShellExecutableLines(source);
+  const providerGate = "if ($selectedProvider -notin @('mutar-openxr', 'vorpx', 'starfield2vr')) {";
+  requireExecutableStatement(findings, executableRows, providerGate, 0,
+    'starfield-launcher-provider-allowlist-not-executable', 'The closed provider allowlist must execute at the top level.', path);
+  requireExecutableStatementWithin(findings, executableRows, "$profileBlockers += 'provider-not-allowlisted'", 1, [providerGate],
+    'starfield-launcher-provider-allowlist-not-enforced', 'An unknown provider must add the blocking decision input.', path);
+  requireUniqueExecutableAssignment(findings, executableRows, 'expectedAction', '$expectedAction = switch ($selectedProvider) {',
+    'starfield-launcher-provider-action-map-not-immutable', 'Canonical action identity must be mapped once from the selected provider.', path);
+  for (const statement of ["'mutar-openxr' { 'LAUNCH_MUTAR_OPENXR' }", "'vorpx' { 'LAUNCH_VORPX' }", "'starfield2vr' { 'LAUNCH_STARFIELD2VR' }"]) {
+    requireExecutableStatementWithin(findings, executableRows, statement, 1, ['$expectedAction = switch ($selectedProvider) {'],
+      'starfield-launcher-provider-action-map-invalid', 'Every provider must retain its own exact canonical launch action.', path);
+  }
+  const actionGate = 'if ($decision.ok -and [string]$decision.action -ne $expectedAction) {';
+  requireExecutableStatement(findings, executableRows, actionGate, 0,
+    'starfield-launcher-provider-action-gate-missing', 'A successful decision for another provider must be blocked before readiness or launch.', path);
+  requireExecutableStatementWithin(findings, executableRows, "Complete-BlockedLaunch -Blockers @('launch-decision-provider-action-mismatch')", 1, [actionGate],
+    'starfield-launcher-provider-action-gate-not-enforced', 'Provider/action mismatch must terminate through the existing blocked-launch path.', path);
+  for (const [signature, digest] of [
+    ['function Get-StarfieldGameObservation {', 'd63d1e4adf6d9ceeab4cbc2c9d1209dc84bc3e2937e413c3a512bade86125611'],
+    ['function Get-StarfieldDistributionObservation {', 'a661fe44f07c4a3961bddbed6457dcdaa3ea6db60beb7feb3a9edad58506e909'],
+  ]) {
+    const helper = extractPowerShellFunction(source, signature);
+    if (createHash('sha256').update(helper).digest('hex') !== digest) {
+      findings.push(finding('starfield-launcher-game-observation-estate-not-closed',
+        'Starfield2VR observations must retain the reviewed read-only fixed executable and bounded Steam manifest helpers.', path));
+    }
+  }
+  for (const statement of [
+    '$gameExecutableObservation = Get-StarfieldGameObservation -GameRoot $gameInstallationRoot',
+    '$gameDistributionObservation = Get-StarfieldDistributionObservation -GameRoot $gameInstallationRoot',
+  ]) {
+    requireExecutableStatementWithin(findings, executableRows, statement, 1, ["if ($selectedProvider -eq 'starfield2vr') {"],
+      'starfield-launcher-game-observation-not-bound', 'The fixed observations must feed the canonical decision for the fourth provider.', path);
+  }
   requireUniqueExecutableAssignment(
     findings, executableRows, 'performanceModeScript',
     "$performanceModeScript = Join-Path $repositoryRoot 'scripts\\windows\\starfield-vr-performance-mode.ps1'",

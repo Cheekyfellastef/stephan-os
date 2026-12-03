@@ -110,6 +110,39 @@ function Get-OptionalProperty {
     return $property.Value
 }
 
+function Get-StarfieldGameObservation {
+    param([Parameter(Mandatory)][string]$GameRoot)
+    $gamePath = Join-Path $GameRoot 'Starfield.exe'
+    $observation = Get-FileObservation -Path $gamePath
+    $observation['version'] = ''
+    if ($observation.exists) {
+        $version = (Get-Item -LiteralPath $gamePath).VersionInfo
+        $observation['version'] = '{0}.{1}.{2}' -f $version.FileMajorPart, $version.FileMinorPart, $version.FileBuildPart
+    }
+    return $observation
+}
+
+function Get-StarfieldDistributionObservation {
+    param([Parameter(Mandatory)][string]$GameRoot)
+    # Steam distribution is observed from its fixed local app manifest. An
+    # arbitrary profile string or a folder called Starfield is not evidence.
+    $commonRoot = Split-Path -Parent $GameRoot
+    if ([System.IO.Path]::GetFileName($commonRoot) -ine 'common') { return 'unknown' }
+    $steamAppsRoot = Split-Path -Parent $commonRoot
+    if ([System.IO.Path]::GetFileName($steamAppsRoot) -ine 'steamapps') { return 'unknown' }
+    $manifestPath = Join-Path $steamAppsRoot 'appmanifest_1716740.acf'
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { return 'unknown' }
+    $manifestItem = Get-Item -LiteralPath $manifestPath
+    if ($manifestItem.Length -gt 1048576 -or ($manifestItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return 'unknown' }
+    $manifestText = Get-Content -LiteralPath $manifestPath -Raw
+    $appIdMatches = [regex]::Matches($manifestText, '(?m)^\s*"appid"\s+"1716740"\s*$')
+    $installMatches = [regex]::Matches($manifestText, '(?m)^\s*"installdir"\s+"([^"\\/]+)"\s*$')
+    if ($appIdMatches.Count -ne 1 -or $installMatches.Count -ne 1) { return 'unknown' }
+    $installDirectory = $installMatches[0].Groups[1].Value
+    if (-not [string]::Equals($installDirectory, [System.IO.Path]::GetFileName($GameRoot), [System.StringComparison]::OrdinalIgnoreCase)) { return 'unknown' }
+    return 'steam'
+}
+
 function Resolve-MetaClient {
     $roots = @($env:ProgramW6432, $env:ProgramFiles, ${env:ProgramFiles(x86)}) |
         Where-Object { $_ } |
@@ -301,7 +334,7 @@ if ((Get-OptionalProperty -Object $profile -Name 'transport') -ne 'meta-air-link
     $profileBlockers += 'transport-not-meta-air-link'
 }
 $selectedProvider = [string](Get-OptionalProperty -Object $profile -Name 'selectedProvider')
-if ($selectedProvider -notin @('mutar-openxr', 'vorpx')) {
+if ($selectedProvider -notin @('mutar-openxr', 'vorpx', 'starfield2vr')) {
     $profileBlockers += 'provider-not-allowlisted'
 }
 $gameProfile = Get-OptionalProperty -Object $profile -Name 'game'
@@ -357,6 +390,12 @@ if ($declaredProviderFiles) {
 
 $profileObservation = Get-FileObservation -Path $ProfilePath
 $gameLauncherObservation = Get-FileObservation -Path $gameLaunchPath
+$gameExecutableObservation = $null
+$gameDistributionObservation = 'unknown'
+if ($selectedProvider -eq 'starfield2vr') {
+    $gameExecutableObservation = Get-StarfieldGameObservation -GameRoot $gameInstallationRoot
+    $gameDistributionObservation = Get-StarfieldDistributionObservation -GameRoot $gameInstallationRoot
+}
 $companionObservation = Get-FileObservation -Path $companionExecutablePath
 $activeOpenXrRuntimePath = Get-ActiveOpenXrRuntimePath
 $sourceHead = if ([string]$env:STEPHANOS_SOURCE_HEAD -match '^[a-fA-F0-9]{40}$') {
@@ -376,6 +415,8 @@ $observations = [ordered]@{
     platform = 'win32'
     observedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
     gameLauncher = $gameLauncherObservation
+    gameExecutable = $gameExecutableObservation
+    gameDistribution = $gameDistributionObservation
     providerFiles = @($providerFiles)
     companionExecutable = $companionObservation
     metaClient = [ordered]@{
@@ -409,6 +450,15 @@ catch {
 }
 finally {
     Remove-Item -LiteralPath $observationsPath -Force -ErrorAction SilentlyContinue
+}
+
+$expectedAction = switch ($selectedProvider) {
+    'mutar-openxr' { 'LAUNCH_MUTAR_OPENXR' }
+    'vorpx' { 'LAUNCH_VORPX' }
+    'starfield2vr' { 'LAUNCH_STARFIELD2VR' }
+}
+if ($decision.ok -and [string]$decision.action -ne $expectedAction) {
+    Complete-BlockedLaunch -Blockers @('launch-decision-provider-action-mismatch')
 }
 
 if ($ReadinessOnly) {

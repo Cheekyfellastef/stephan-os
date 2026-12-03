@@ -1,0 +1,13 @@
+{
+  "id": "project-dashboard",
+  "name": "Project Dashboard",
+  "description": "Interactive architecture explorer and launcher inventory",
+  "icon": "🧠",
+  "entry": "index.html",
+  "packaging": "classic-static",
+  "launchStrategy": "navigate",
+  "type": "dashboard",
+  "category": "system",
+  "wideSurface": true,
+  "features": ["interactive-architecture", "live-metrics", "tile-explorer"]
+}

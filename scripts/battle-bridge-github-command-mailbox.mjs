@@ -47,6 +47,7 @@ import {
   isTerminalizableOwnerCommandBlocker,
   projectMailboxReceiptRequestId,
   selectBattleBridgeGitHubCommandBatch,
+  validateBattleBridgeGitHubCommand,
 } from '../shared/agents/battleBridgeGitHubCommandMailbox.mjs';
 import { dispatchExactHeadWindowsBrowserProof } from '../shared/agents/exactHeadWindowsBrowserProofDispatch.mjs';
 import { appendMusicSpotifyLinkCandidate } from '../shared/agents/musicSpotifyLinkBridge.mjs';
@@ -66,13 +67,15 @@ import { classifyAllowlistedRecoveryAdapterBlocker } from '../shared/agents/reco
 import { CRITICAL_BACKLOG_DECISION } from '../shared/agents/criticalBacklogConveyor.mjs';
 import { verifyMailboxOutboxGuardLease, readJsonObject, atomicWriteJson } from './battle-bridge-github-command-mailbox-outbox-guard-v1.mjs';
 import { CANONICAL_MAILBOX_ISSUE, RETIRED_CANONICAL_MAILBOX_ISSUES } from '../shared/agents/canonicalMailboxAuthorityV1.mjs';
-import { MAILBOX_ROTATION_OPERATION, MAILBOX_ROTATION_REQUEST_ID, auditMailboxRotationComments,
+import { MAILBOX_ROTATION_OPERATION, MAILBOX_ROTATION_REQUEST_ID, MAILBOX_ROTATION_SHA, auditMailboxRotationComments,
   parseMailboxRotationComment, mailboxRotationCommandAllowed, projectMailboxRotation,
-  validateMailboxRotationRecord, projectMailboxRotationReceipt } from '../shared/agents/canonicalMailboxRotationV1.mjs';
+  validateMailboxRotationRecord, projectMailboxRotationReceipt,
+  mailboxRotationVerifyAdmissionReady } from '../shared/agents/canonicalMailboxRotationV1.mjs';
 import { createMailboxExecutionLedger } from './canonical-mailbox-execution-ledger-v1.mjs';
 import { inspectHistoricalMailboxTerminal, projectHistoricalTerminalAttestation,
   HISTORICAL_TERMINAL_ATTESTATION_VERDICT } from '../shared/agents/mailboxHistoricalTerminalAttestationV1.mjs';
-import { executeMailboxRotationOnHost, readMailboxAuthorityLiteral, verifyMailboxRotationActivationPull } from './canonical-mailbox-rotation-host-v1.mjs';
+import { executeMailboxRotationOnHost, readMailboxAuthorityLiteral, verifyMailboxRotationActivationPull,
+  refreshMailboxRotationActionsEvidence } from './canonical-mailbox-rotation-host-v1.mjs';
 import { buildMailboxRotationFence, findMailboxRotationFence } from '../shared/agents/canonicalMailboxRotationFenceV1.mjs';
 import { inventoryMailboxRotationExecution, collectMailboxActionProofsNative } from './canonical-mailbox-action-evidence-v2.mjs';
 import { readBrokeredGithubJson } from '../shared/agents/githubObservationBrokerV1.mjs';
@@ -504,6 +507,27 @@ function projectedExpectedHeadMatch(receipt = {}, operationResult = {}) {
 
 function safeBoolean(value) {
   return typeof value === 'boolean' ? value : null;
+}
+
+function safeStarfieldVrProviderReadinessProjection(value) {
+  if (!Array.isArray(value)) return Object.freeze([]);
+  const providers = ['vorpx', 'mutar-openxr', 'starfield2vr'];
+  const codes = (items) => Object.freeze(Array.isArray(items)
+    ? items.filter((item) => typeof item === 'string' && safeTelemetryText(item, 200) === item && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(item)).slice(0, 30)
+    : []);
+  return Object.freeze(providers.flatMap((provider) => {
+    const records = value.filter((item) => item && typeof item === 'object' && item.provider === provider);
+    if (records.length !== 1) return [];
+    const item = records[0];
+    return [Object.freeze({
+      provider,
+      launchReady: item.launchReady === true && item.selectedProvider === provider && item.verdict === 'STARFIELD_VR_LAUNCH_READY',
+      launchAllowed: false,
+      blockers: codes(item.blockers),
+      warnings: codes(item.warnings),
+      receiptWritten: item.receiptWritten === true,
+    })];
+  }));
 }
 
 function safeSha256(value) {
@@ -2622,7 +2646,9 @@ export function createSanitizedMailboxReceiptProjection(receipt = {}) {
       finalVerdict: safeTelemetryText(operationResult?.finalVerdict, 160).toUpperCase(),
       launchReady: safeBoolean(operationResult?.launchReady),
       launchAllowed: safeBoolean(operationResult?.launchAllowed),
+      providerMutationAllowed: safeBoolean(operationResult?.providerMutationAllowed),
       selectedProvider: safeTelemetryText(operationResult?.selectedProvider, 120),
+      providerReadiness: safeStarfieldVrProviderReadinessProjection(operationResult?.providerReadiness),
       blockers: Array.isArray(operationResult?.blockers)
         ? operationResult.blockers.map((item) => safeTelemetryText(item, 200)).filter(Boolean).slice(0, 30)
         : [],
@@ -3161,7 +3187,9 @@ export function serializeBoundedReceiptJson(receipt, maxBytes = MAX_GITHUB_RECEI
         finalVerdict: safeTelemetryText(operationResult?.finalVerdict, 160).toUpperCase(),
         launchReady: safeBoolean(operationResult?.launchReady),
         launchAllowed: safeBoolean(operationResult?.launchAllowed),
+        providerMutationAllowed: safeBoolean(operationResult?.providerMutationAllowed),
         selectedProvider: safeTelemetryText(operationResult?.selectedProvider, 120),
+        providerReadiness: safeStarfieldVrProviderReadinessProjection(operationResult?.providerReadiness),
         blockers: Array.isArray(operationResult?.blockers)
           ? operationResult.blockers.map((item) => safeTelemetryText(item, 200)).filter(Boolean).slice(0, 30)
           : [],
@@ -3629,19 +3657,50 @@ function approvedRotationUpdateHead(record, mainHead) {
 }
 
 export function prepareMailboxRotationPoll(state, comments, { readComments = loadCompleteMailboxComments,
-  ledger = executionLedger, approvedUpdateHead = '' } = {}) {
+  ledger = executionLedger, approvedUpdateHead = '', now = new Date(), sourceHead = '', persist = () => {} } = {}) {
   const consumed = new Set([...(state.consumedRequestIds || []), ...(state.acceptedRequestIds || [])]);
-  const record = state.mailboxRotation;
+  let record = state.mailboxRotation;
   if (record) {
     validateMailboxRotationRecord(record);
-    if (!['VERIFIED', 'CANCELLED'].includes(record.phase)) state.mailboxRotationInventory = auditMailboxRotationComments(
-      readComments(record.predecessorIssue), { issueNumber: record.predecessorIssue, barrierCommentId: record.barrierCommentId });
+    if (!['VERIFIED', 'CANCELLED'].includes(record.phase)) {
+      let invalidated = false;
+      try {
+        state.mailboxRotationInventory = auditMailboxRotationComments(readComments(record.predecessorIssue), {
+          issueNumber: record.predecessorIssue, barrierCommentId: record.barrierCommentId,
+        });
+        const inventory = state.mailboxRotationInventory;
+        invalidated = !!(inventory.pendingBeforeBarrier.length || inventory.pendingAfterBarrier.length || inventory.acceptedIds.length);
+      } catch {
+        state.mailboxRotationInventory = null;
+        invalidated = true;
+      }
+      if (invalidated) {
+        state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
+        persist(state);
+      }
+    }
   }
+  record = state.mailboxRotation;
   const filtered = [], deferredRequestIds = [];
   for (const comment of comments) {
     const parsed = parseMailboxRotationComment(comment, CANONICAL_MAILBOX_ISSUE);
     if (parsed?.type === 'command') {
       if (ledger.has(parsed.value.requestId)) consumed.add(parsed.value.requestId);
+      if (parsed.value.operation === MAILBOX_ROTATION_OPERATION && parsed.value.rotationAction === 'VERIFY'
+        && parsed.value.transitionId === record?.transitionId && !consumed.has(parsed.value.requestId)) {
+        // The complete predecessor read can be slow. Resolve the trusted
+        // clock at admission, rather than certifying with the poll start time.
+        const admissionNow = typeof now === 'function' ? now() : now;
+        const validation = validateBattleBridgeGitHubCommand(parsed.value, {
+          authorLogin: comment.user?.login, authoredAt: comment.created_at || admissionNow, now: admissionNow,
+        });
+        // Malformed, expired and superseded packets still reach the original
+        // terminal rejection path. Only a valid waiting VERIFY is deferred.
+        if (validation.ok && (!MAILBOX_ROTATION_SHA.test(sourceHead) || parsed.value.expectedHead === sourceHead)
+          && !mailboxRotationVerifyAdmissionReady(state, { now: new Date(admissionNow).toISOString(), sourceHead })) {
+          deferredRequestIds.push(parsed.value.requestId); continue;
+        }
+      }
       if (!mailboxRotationCommandAllowed(parsed.value, parsed.commentId, record, { approvedUpdateHead })) {
         deferredRequestIds.push(parsed.value.requestId); continue;
       }
@@ -3649,6 +3708,35 @@ export function prepareMailboxRotationPoll(state, comments, { readComments = loa
     filtered.push(comment);
   }
   return { comments: filtered, consumedRequestIds: consumed, deferredRequestIds };
+}
+
+// A matching, owner-authenticated CANCEL can unwind an existing DRAINING
+// fence without the expensive full-history/Actions read needed for FROZEN.
+// This is a selection shortcut only: ordinary native validation, ledger,
+// preflight, receipt and global-fence readback are never bypassed.
+export function prepareBoundedMailboxRotationCancelPoll(state, comments, { ledger = executionLedger } = {}) {
+  const record = state?.mailboxRotation;
+  if (!record || !['DRAINING', 'FROZEN'].includes(record.phase)) return null;
+  validateMailboxRotationRecord(record);
+  if (!Array.isArray(comments) || comments.length > 300) throw new Error('MAILBOX_ROTATION_CANCEL_WINDOW_INVALID');
+  const consumed = new Set([...(state.consumedRequestIds || []), ...(state.acceptedRequestIds || [])]);
+  const candidates = [];
+  for (const comment of comments) {
+    const parsed = parseMailboxRotationComment(comment, CANONICAL_MAILBOX_ISSUE);
+    if (parsed?.type !== 'command'
+      || parsed.value.operation !== MAILBOX_ROTATION_OPERATION
+      || parsed.value.rotationAction !== 'CANCEL'
+      || parsed.value.transitionId !== record.transitionId
+      || parsed.commentId <= record.barrierCommentId) continue;
+    if (ledger.has(parsed.value.requestId)) consumed.add(parsed.value.requestId);
+    if (!consumed.has(parsed.value.requestId)) candidates.push(comment);
+  }
+  return candidates.length ? Object.freeze({
+    comments: candidates,
+    consumedRequestIds: consumed,
+    deferredRequestIds: [],
+    boundedCancelOnly: true,
+  }) : null;
 }
 
 function postReceipt(receipt) {
@@ -4546,6 +4634,15 @@ async function executeSelectedMailboxCommand(selected, receiptRef, state) {
       state, selectedCommentId: selected.commentId, sourceHead: readMailboxCheckoutHead(),
       readIssue: number => ghJson(['api', `repos/${BATTLE_BRIDGE_GITHUB_COMMAND_REPOSITORY}/issues/${number}`]),
       readPull: readRotationPull, readAuthoritySource: readRotationAuthoritySource,
+      readAncestry: (ancestor, head) => {
+        if (![ancestor, head].every(sha => EXACT_GIT_HEAD_PATTERN.test(sha))) return false;
+        const repo = BATTLE_BRIDGE_GITHUB_COMMAND_REPOSITORY;
+        const current = ghJson(['api', `repos/${repo}/branches/main`]);
+        if (current?.commit?.sha !== head) return false;
+        const diff = ghJson(['api', `repos/${repo}/compare/${ancestor}...${head}?per_page=1`]);
+        return diff?.base_commit?.sha === ancestor && diff.merge_base_commit?.sha === ancestor &&
+          ['ahead', 'identical'].includes(diff.status) && diff.behind_by === 0;
+      },
       readComments: loadCompleteMailboxComments, persist: saveState,
       publishFence: publishRotationFence, readActions: readRotationActions,
     }),
@@ -4632,17 +4729,28 @@ async function runBattleBridgeGitHubCommandMailboxCore({ now = () => new Date() 
     publish: publicationBudget.publish,
   });
   bootstrapMailboxExecutionHistory(state);
-  const comments = state.mailboxRotation && !['VERIFIED', 'CANCELLED'].includes(state.mailboxRotation.phase)
-    ? loadCompleteMailboxComments(CANONICAL_MAILBOX_ISSUE) : loadBoundedMailboxComments();
+  const rotationActive = state.mailboxRotation && !['VERIFIED', 'CANCELLED'].includes(state.mailboxRotation.phase);
+  // A source-bound CANCEL must remain executable even if Actions inventory
+  // collection is slow or unavailable. The bounded window cannot certify drain.
+  const boundedComments = loadBoundedMailboxComments();
+  const cancellation = rotationActive
+    ? prepareBoundedMailboxRotationCancelPoll(state, boundedComments) : null;
+  const comments = cancellation ? cancellation.comments
+    : rotationActive ? loadCompleteMailboxComments(CANONICAL_MAILBOX_ISSUE) : boundedComments;
   const currentHead = readGitHubMainHead();
-  const rotationPoll = prepareMailboxRotationPoll(state, comments, {
+  if (rotationActive && !cancellation) {
+    await refreshMailboxRotationActionsEvidence({ state, sourceHead: currentHead,
+      readActions: readRotationActions, persist: saveState, now: () => now().toISOString() });
+  }
+  const rotationPoll = cancellation || prepareMailboxRotationPoll(state, comments, {
+    // Full predecessor history is already authenticated for the active epoch;
+    // avoid reading its 25 pages a second time in this polling cycle.
+    now, sourceHead: currentHead, persist: saveState,
+    readComments: issueNumber => issueNumber === CANONICAL_MAILBOX_ISSUE
+      ? comments : loadCompleteMailboxComments(issueNumber),
     approvedUpdateHead: state.mailboxRotation && currentHead !== MAILBOX_PROCESS_SOURCE_HEAD
       ? approvedRotationUpdateHead(state.mailboxRotation, currentHead) : '',
   });
-  if (state.mailboxRotation && !['VERIFIED', 'CANCELLED'].includes(state.mailboxRotation.phase)) {
-    try { state.mailboxRotationActions = await readRotationActions(state.mailboxRotation); }
-    catch { state.mailboxRotationActions = { complete: false, pendingRuns: [] }; }
-  }
   saveState(state);
   const batch = selectBattleBridgeGitHubCommandBatch(rotationPoll.comments, {
     consumedRequestIds: rotationPoll.consumedRequestIds,

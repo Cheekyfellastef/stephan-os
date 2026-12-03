@@ -3,13 +3,14 @@ import { access, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from '
 import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
+import { STARFIELD2VR_REPOSITORY, inspectStarfield2VrNativeQualification, starfield2VrQualificationBlockers } from '../shared/agents/starfieldVrLaunchPolicy.mjs';
 
 export const STARFIELD_VR_PROVIDER_CACHE_SCHEMA = 'stephanos.starfield-vr-provider-cache.v1';
 export const STARFIELD_VR_PROVIDER_SLOT_RECEIPT_SCHEMA = 'stephanos.starfield-vr-provider-slot-receipt.v1';
 export const STARFIELD_VR_PROVIDER_SLOT_READY = 'STARFIELD_VR_PROVIDER_SLOT_READY';
 export const STARFIELD_VR_PROVIDER_SLOT_DRY_RUN = 'STARFIELD_VR_PROVIDER_SLOT_DRY_RUN';
 
-const ALLOWED_PROVIDERS = new Set(['vorpx', 'mutar-openxr']);
+const ALLOWED_PROVIDERS = new Set(['vorpx', 'mutar-openxr', 'starfield2vr']);
 const ROLE_TARGETS = Object.freeze({
   'injection-proxy': 'dxgi.dll',
   'openxr-loader': 'openxr_loader.dll',
@@ -78,6 +79,22 @@ export async function buildProviderSlotPlan({ manifestPath, provider }) {
   const providerSpec = manifest?.providers?.[provider];
   requireCondition(providerSpec && typeof providerSpec === 'object', 'provider-not-in-cache');
   requireCondition(Array.isArray(providerSpec.files) && providerSpec.files.length > 0, 'provider-cache-files-missing');
+  if (provider === 'starfield2vr') {
+    requireCondition(providerSpec.status === 'verified-source', 'starfield2vr-provider-not-qualified');
+    requireCondition(providerSpec.repository === STARFIELD2VR_REPOSITORY, 'starfield2vr-repository-mismatch');
+    const qualificationBlockers = starfield2VrQualificationBlockers({
+      version: providerSpec.version,
+      candidateDigest: providerSpec.candidateDigest,
+      files: providerSpec.files,
+      gameExecutableSha256,
+      gameVersion: manifest.gameVersion,
+      distribution: manifest.distribution,
+      qualification: providerSpec.qualification,
+    });
+    requireCondition(qualificationBlockers.length === 0, qualificationBlockers.join(','));
+    const nativeQualification = inspectStarfield2VrNativeQualification();
+    requireCondition(nativeQualification.ok === true, nativeQualification.blocker);
+  }
 
   const seenRoles = new Set();
   const entries = [];
@@ -114,9 +131,10 @@ export async function buildProviderSlotPlan({ manifestPath, provider }) {
   if (provider === 'vorpx') {
     requireCondition(seenRoles.size === 1, 'vorpx-provider-files-not-closed');
   }
-  if (provider === 'mutar-openxr') {
-    requireCondition(seenRoles.has('openxr-loader'), 'mutar-openxr-loader-missing');
-    requireCondition(seenRoles.size === 2, 'mutar-provider-files-not-closed');
+  if (provider === 'mutar-openxr' || provider === 'starfield2vr') {
+    const prefix = provider === 'starfield2vr' ? 'starfield2vr' : 'mutar';
+    requireCondition(seenRoles.has('openxr-loader'), prefix + '-openxr-loader-missing');
+    requireCondition(seenRoles.size === 2, prefix + '-provider-files-not-closed');
   }
 
   return Object.freeze({
