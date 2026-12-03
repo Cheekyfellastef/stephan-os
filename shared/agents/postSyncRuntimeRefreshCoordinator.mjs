@@ -1,4 +1,6 @@
 import { types as nodeTypes } from 'node:util';
+import { getPostSyncOpenClawAdoptionScope, postSyncOpenClawPathSetSha256,
+  projectPostSyncOpenClawAdoptionProof } from './postSyncPluginSourceAdoptionV1.mjs';
 import {
   inspectPostSyncRefreshCompletion, collectPostSyncRefreshDebt, resolvePostSyncRefreshDebt,
   POST_SYNC_GOVERNOR_PROOF_SCHEMA,
@@ -225,6 +227,10 @@ const SOVEREIGN_COMMANDER_RUNTIME_EXACT = new Set([
 ]);
 
 const NATURAL_EXACT = new Set([
+  // The original post-sync child owns this bounded native transaction and its
+  // read-only observer. Source adoption invokes neither independently.
+  'scripts/battle-bridge-github-sync-openclaw-adoption.mjs',
+  'scripts/windows/observe-post-sync-openclaw-gateway.ps1',
   // Manual guarded fresh invocation only; source adoption never retargets an
   // installed shortcut or claims installation/startup acceptance.
   'scripts/windows/retarget-stephanos-local-shortcut.ps1',
@@ -680,6 +686,11 @@ function isTestOrDocumentation(path) {
 }
 
 function isOpenClawPath(path) {
+  // The builder plugin's OC2 source imports the policy, which imports the
+  // closed adoption projector. Preserve that live module owner alongside
+  // their canonical invocation/mailbox/backend/worker activation owners.
+  if (path === 'scripts/battle-bridge-github-sync-policy.mjs'
+    || path === 'shared/agents/postSyncPluginSourceAdoptionV1.mjs') return true;
   if (NATURAL_EXACT.has(path) || OPENCLAW_APPROVAL_EXEMPT_EXACT.has(path)) return false;
   if (path.startsWith('stephanos-server/')) return false;
   return path.startsWith('integrations/openclaw/')
@@ -766,6 +777,7 @@ function isSovereignCommanderRuntimePath(path) {
 
 function isMailboxRuntimePath(path) {
   return path === 'shared/agents/postSyncRuntimeRefreshCoordinator.mjs'
+    || path === 'shared/agents/postSyncPluginSourceAdoptionV1.mjs'
     || path === 'shared/agents/protectedOpenClawMergeMailboxAdapter.mjs'
     || path === 'scripts/battle-bridge-github-command-mailbox.mjs'
     || path === REQUIRED_MAILBOX_RECEIPT_INDEX_WRAPPER_PATH
@@ -866,6 +878,7 @@ export function classifyPostSyncRefresh(changedPaths = [], {
     safePathCount: safePaths.length,
     noRuntimePathCount: noRuntimePaths.length,
     openClawPathCount: openClawPaths.length,
+    openClawPathSetSha256: openClawPaths.length ? postSyncOpenClawPathSetSha256(openClawPaths) : '',
     spatialAdoptionPathCount: spatialAdoptionPaths.length,
     spatialAdoptionRequired: spatialRequired,
     unknownPathCount: unknownPaths.length,
@@ -1136,11 +1149,22 @@ export async function executePostSyncRefreshPlan({
     }
   }
 
+  let openClawAdoptionProof = null;
   if (plan.openClawApprovalRequired) {
-    return Object.freeze({
+    const scope = getPostSyncOpenClawAdoptionScope(plan.internal.openClawPaths);
+    let adoption = null;
+    if (scope && typeof adapters.adoptOpenClawSource === 'function') {
+      try { adoption = await adapters.adoptOpenClawSource({ beforeHead, afterHead, plan }); }
+      catch { adoption = null; }
+    }
+    if (adoption?.ok === true && adoption.exactHeadProofOk === true && adoption.sourceHead === afterHead
+      && adoption.blocker === '' && scope) openClawAdoptionProof = projectPostSyncOpenClawAdoptionProof(
+      adoption.openClawAdoptionProof, afterHead, { ...scope, nowMs: Date.now(), requireFresh: true });
+    if (!openClawAdoptionProof) return Object.freeze({
       ok: false,
       classification: POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW,
-      blocker: 'OPENCLAW_REFRESH_APPROVAL_REQUIRED',
+      blocker: typeof adoption?.blocker === 'string' && /^OPENCLAW_[A-Z_]{1,100}$/.test(adoption.blocker)
+        ? adoption.blocker : 'OPENCLAW_REFRESH_APPROVAL_REQUIRED',
       plan,
       exactHeadProofOk: false,
       safeRefreshesCompleted: true,
@@ -1188,6 +1212,7 @@ export async function executePostSyncRefreshPlan({
         exactHeadProofOk: false,
         safeRefreshesCompleted: true,
         pluginHostActivationRequired: true,
+        openClawAdoptionProof,
         results: Object.freeze(results),
       });
     }
@@ -1205,19 +1230,21 @@ export async function executePostSyncRefreshPlan({
       plan,
       exactHeadProofOk: false,
       safeRefreshesCompleted: true,
+      openClawAdoptionProof,
       results: Object.freeze(results),
     });
   }
 
   return Object.freeze({
     ok: true,
-    classification: plan.targetIds.length
+    classification: plan.targetIds.length || openClawAdoptionProof
       ? POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_COMPLETE
       : POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED,
     blocker: '',
     plan,
     exactHeadProofOk: true,
     sourceHead: String(afterHead).toLowerCase(),
+    openClawAdoptionProof,
     results: Object.freeze(results),
     finalVerdict: 'POST_SYNC_RUNTIME_REFRESH_PASS',
   });
@@ -1225,16 +1252,22 @@ export async function executePostSyncRefreshPlan({
 
 export function buildPostSyncRefreshProjection(result = {}, { beforeHead = '', afterHead = '' } = {}) {
   const plan = result.plan || {};
+  const openClawAdoptionProof = projectPostSyncOpenClawAdoptionProof(result.openClawAdoptionProof, afterHead,
+    { pathCount: plan.openClawPathCount, pathSetSha256: plan.openClawPathSetSha256 });
+  const missingOpenClawProof = plan.openClawPathCount > 0 && !openClawAdoptionProof;
   return Object.freeze({
     schemaVersion: POST_SYNC_REFRESH_SCHEMA,
     beforeHead: validHead(beforeHead) ? String(beforeHead).toLowerCase() : '',
     afterHead: validHead(afterHead) ? String(afterHead).toLowerCase() : '',
-    classification: result.classification || plan.classification || POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_REFRESH_FAILED,
-    blocker: String(result.blocker || ''),
+    classification: result.ok === true && missingOpenClawProof ? POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW
+      : result.classification || plan.classification || POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_REFRESH_FAILED,
+    blocker: result.ok === true && missingOpenClawProof ? 'OPENCLAW_NATIVE_ADOPTION_PROOF_UNPROVEN' : String(result.blocker || ''),
     targetIds: Array.isArray(plan.targetIds) ? [...plan.targetIds] : [],
     changedPathCount: Number(plan.changedPathCount || 0),
     noRuntimePathCount: Number(plan.noRuntimePathCount || 0),
     openClawPathCount: Number(plan.openClawPathCount || 0),
+    ...(plan.openClawPathCount ? { openClawPathSetSha256: plan.openClawPathSetSha256 } : {}),
+    ...(openClawAdoptionProof ? { openClawAdoptionProof } : {}),
     spatialAdoptionPathCount: Number(plan.spatialAdoptionPathCount || 0),
     spatialAdoptionRequired: plan.spatialAdoptionRequired === true,
     pluginHostActivationRequired: plan.pluginHostActivationRequired === true,
@@ -1242,7 +1275,7 @@ export function buildPostSyncRefreshProjection(result = {}, { beforeHead = '', a
     governorRefreshRequired: plan.governorRefreshRequired === true,
     unknownPathCount: Number(plan.unknownPathCount || 0),
     unsafePathCount: Number(plan.unsafePathCount || 0),
-    exactHeadProofOk: result.exactHeadProofOk === true,
+    exactHeadProofOk: result.exactHeadProofOk === true && !missingOpenClawProof,
     safeRefreshesCompleted: result.safeRefreshesCompleted === true,
     resultTargets: Array.isArray(result.results) ? result.results.map((entry) => {
       const governorProof = projectPostSyncGovernorProof(entry.governorProof, afterHead);
@@ -1272,7 +1305,7 @@ export function buildPostSyncRefreshProjection(result = {}, { beforeHead = '', a
     unrelatedTaskMutationAllowed: false,
     liveOpenClawUpdateAllowed: false,
     pathValuesPublished: false,
-    finalVerdict: result.ok === true ? 'POST_SYNC_RUNTIME_REFRESH_PASS' : 'POST_SYNC_RUNTIME_REFRESH_BLOCKED',
+    finalVerdict: result.ok === true && !missingOpenClawProof ? 'POST_SYNC_RUNTIME_REFRESH_PASS' : 'POST_SYNC_RUNTIME_REFRESH_BLOCKED',
   });
 }
 
@@ -1518,7 +1551,11 @@ function projectPostSyncRemainingIgnitionObligationsFromInertV1(record, expected
     || !projectPostSyncSovereignRelayProof(commander.sovereignRelayProof, expectedHead))) remaining.push('sovereign-relay');
   if (record.spatialAdoptionRequired) remaining.push('spatial-resident');
   if (record.pluginHostActivationRequired) remaining.push('desktop-plugin-host');
-  if (record.openClawPathCount) remaining.push('openclaw-approval');
+  const openClawAdoption = projectPostSyncOpenClawAdoptionProof(record.openClawAdoptionProof, expectedHead,
+    { pathCount: record.openClawPathCount, pathSetSha256: record.openClawPathSetSha256 });
+  if (!record.openClawPathCount && Object.hasOwn(record, 'openClawPathSetSha256')) return null;
+  if (Object.hasOwn(record, 'openClawAdoptionProof') && !openClawAdoption) return null;
+  if (record.openClawPathCount && !openClawAdoption) remaining.push('openclaw-approval');
   if (record.unknownPathCount) remaining.push('unclassified-path');
   if (record.unsafePathCount) remaining.push('unsafe-path');
   return Object.freeze({ schemaVersion: IGNITION_REFRESH_OBLIGATION_SCHEMA_V1, sourceHead: expectedHead,
@@ -1612,6 +1649,9 @@ export function projectIgnitionSettledRefreshEvidenceV1(value, expectedHead) {
   return projectIgnitionInertEvidenceV1({ schemaVersion: IGNITION_SETTLED_REFRESH_SCHEMA_V1, sourceHead: expectedHead,
     syncStatusRecord: Object.freeze(Object.fromEntries(['schemaVersion', 'kind', 'statusId', 'classification',
       'localHeadBefore', 'remoteHeadObserved', 'pendingRefresh'].map(key => [key, sync[key]]))),
-    refreshCompletionRecord: Object.freeze({ ...Object.fromEntries(IGNITION_COMPLETION_KEYS.map(key => [key, refresh[key]])), resultTargets }),
+    refreshCompletionRecord: Object.freeze({ ...Object.fromEntries(IGNITION_COMPLETION_KEYS.map(key => [key, refresh[key]])), resultTargets,
+      ...(refresh.openClawPathCount ? { openClawPathSetSha256: refresh.openClawPathSetSha256,
+        openClawAdoptionProof: projectPostSyncOpenClawAdoptionProof(refresh.openClawAdoptionProof, expectedHead,
+          { pathCount: refresh.openClawPathCount, pathSetSha256: refresh.openClawPathSetSha256 }) } : {}) }),
     ancestry: Object.freeze(rows) });
 }

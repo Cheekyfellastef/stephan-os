@@ -1,4 +1,5 @@
 import { types as nodeTypes } from 'node:util';
+import { projectPostSyncOpenClawAdoptionProof } from '../shared/agents/postSyncPluginSourceAdoptionV1.mjs';
 export const CANONICAL_SYNC_CONTRACT = Object.freeze({
   repositoryIdentity: 'Cheekyfellastef/stephan-os',
   canonicalWindowsCheckout: '%USERPROFILE%\\Documents\\GitHub\\stephan-os',
@@ -468,7 +469,12 @@ export function inspectPostSyncRefreshCompletion(record) {
   for (const key of ['changedPathCount', 'noRuntimePathCount', 'unknownPathCount', 'unsafePathCount', 'openClawPathCount']) {
     if (!Number.isSafeInteger(record[key]) || record[key] < 0) return debtFailure('PENDING_POST_SYNC_COMPLETION_UNPROVEN');
   }
-  if (record.unknownPathCount || record.unsafePathCount || record.openClawPathCount
+  const openClawAdoption = projectPostSyncOpenClawAdoptionProof(record.openClawAdoptionProof, span.afterHead,
+    { pathCount: record.openClawPathCount, pathSetSha256: record.openClawPathSetSha256 });
+  if ((record.openClawPathCount > 0 && !openClawAdoption)
+    || (!record.openClawPathCount && Object.hasOwn(record, 'openClawPathSetSha256'))
+    || (Object.hasOwn(record, 'openClawAdoptionProof') && !openClawAdoption)) return debtFailure('PENDING_POST_SYNC_COMPLETION_UNPROVEN');
+  if (record.unknownPathCount || record.unsafePathCount
     || record.noRuntimePathCount > record.changedPathCount) return debtFailure('PENDING_POST_SYNC_COMPLETION_UNPROVEN');
   const resultIds = record.resultTargets.map(result => result?.targetId);
   if (!targetSetValid(resultIds) || record.targetIds.some(id => !resultIds.includes(id))
@@ -476,7 +482,7 @@ export function inspectPostSyncRefreshCompletion(record) {
       || debtHead(result.sourceHead) !== span.afterHead || result.blocker !== '')) return debtFailure('PENDING_POST_SYNC_COMPLETION_UNPROVEN');
   const noRuntime = record.classification === 'NO_RUNTIME_REFRESH_REQUIRED' && !record.targetIds.length
     && record.changedPathCount === record.noRuntimePathCount;
-  const refreshed = record.classification === 'REFRESH_COMPLETE' && record.targetIds.length > 0
+  const refreshed = record.classification === 'REFRESH_COMPLETE' && (record.targetIds.length > 0 || openClawAdoption)
     && (record.changedPathCount > record.noRuntimePathCount || record.sovereignRelayRefreshRequired === true || record.governorRefreshRequired === true);
   if (!noRuntime && !refreshed) return debtFailure('PENDING_POST_SYNC_COMPLETION_UNPROVEN');
   const commander = record.resultTargets.find(row => row.targetId === 'sovereign-commander');
