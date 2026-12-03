@@ -686,11 +686,10 @@ function isTestOrDocumentation(path) {
 }
 
 function isOpenClawPath(path) {
-  // The builder plugin's OC2 source imports the policy, which imports the
-  // closed adoption projector. Preserve that live module owner alongside
-  // their canonical invocation/mailbox/backend/worker activation owners.
-  if (path === 'scripts/battle-bridge-github-sync-policy.mjs'
-    || path === 'shared/agents/postSyncPluginSourceAdoptionV1.mjs') return true;
+  // OC2 imports the policy that owns the pure adoption contract. Preserve its
+  // live Gateway owner alongside the existing canonical invocation owner. The
+  // compatibility facade remains owned by its backend/worker/mailbox consumers.
+  if (path === 'scripts/battle-bridge-github-sync-policy.mjs') return true;
   if (NATURAL_EXACT.has(path) || OPENCLAW_APPROVAL_EXEMPT_EXACT.has(path)) return false;
   if (path.startsWith('stephanos-server/')) return false;
   return path.startsWith('integrations/openclaw/')
