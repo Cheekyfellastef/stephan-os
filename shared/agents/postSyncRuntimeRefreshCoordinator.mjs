@@ -379,6 +379,9 @@ const NATURAL_PREFIXES = Object.freeze([
 
 const OPENCLAW_APPROVAL_EXEMPT_EXACT = new Set([
   'shared/agents/openClawProviderPoolQualificationV1.mjs',
+  // Imported by the canonical GitHub mailbox and protected merge lifecycle,
+  // not by a Gateway plugin. Keep its resident mailbox activation below.
+  'shared/agents/protectedOpenClawMergeMailboxAdapter.mjs',
   // The specialist review model is imported by backend-side protected merge
   // adapters; it is not the running OpenClaw gateway or its plugin bundle.
   'shared/agents/openClawBuilderProviderSpecialistReviewSuccessorV1.mjs',
@@ -399,6 +402,10 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // OC9 ledger -> candidate/outcome -> final-acceptance is an offline proof
+  // harness consumed by its hosted tests, with no Gateway/runtime importer.
+  // This exact exemption never qualifies an updater or its native execution.
+  'shared/agents/openClawUpdateCapabilityLedgerV1.mjs',
   // Standalone validation tools; source adoption never invokes them.
   'scripts/check-landing-page-simple.ps1',
   'scripts/test-landing-page-browser.ps1',
@@ -759,6 +766,7 @@ function isSovereignCommanderRuntimePath(path) {
 
 function isMailboxRuntimePath(path) {
   return path === 'shared/agents/postSyncRuntimeRefreshCoordinator.mjs'
+    || path === 'shared/agents/protectedOpenClawMergeMailboxAdapter.mjs'
     || path === 'scripts/battle-bridge-github-command-mailbox.mjs'
     || path === REQUIRED_MAILBOX_RECEIPT_INDEX_WRAPPER_PATH
     || path === 'scripts/battle-bridge-github-command-mailbox-outbox-guard-v1.mjs'

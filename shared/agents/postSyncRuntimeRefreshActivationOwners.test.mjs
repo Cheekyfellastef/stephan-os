@@ -26,6 +26,37 @@ const offline = [
   'src/windows/Stephanos.OriginalR7CustodyWitness/OriginalR7SigningPrimitives.cs',
 ];
 
+test('OC9 capability ledger follows its existing offline consumer chain without Gateway adoption', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const ledger = read('./openClawUpdateCapabilityLedgerV1.mjs');
+  assert.doesNotMatch(ledger, /\bimport\s|\bimport\(|\brequire\(/);
+  for (const path of ['./openClawUpdateCapabilityOutcomeV1.mjs', './openClawUpdateCapabilityCandidateGateV1.mjs']) {
+    assert.match(read(path), /from '\.\/openClawUpdateCapabilityLedgerV1\.mjs'/);
+  }
+  const acceptance = read('./openClawUpdateFinalAcceptanceV1.mjs');
+  assert.match(acceptance, /from '\.\/openClawUpdateCapabilityOutcomeV1\.mjs'/);
+  assert.match(acceptance, /from '\.\/openClawUpdateCapabilityCandidateGateV1\.mjs'/);
+  const plan = classifyPostSyncRefresh(['shared/agents/openClawUpdateCapabilityLedgerV1.mjs']);
+  assert.equal(plan.classification, 'NO_RUNTIME_REFRESH_REQUIRED');
+  assert.equal(plan.openClawPathCount, 0);
+  assert.deepEqual(plan.targetIds, []);
+  assert.equal(classifyPostSyncRefresh(['shared/agents/openClawUpdateCapabilityLedgerV2.mjs']).openClawPathCount, 1);
+});
+
+test('protected OpenClaw merge adapter keeps its actual mailbox activation owner', () => {
+  const mailbox = readFileSync(new URL('./battleBridgeGitHubCommandMailboxBaseV1.mjs', import.meta.url), 'utf8');
+  const lifecycle = readFileSync(new URL('./protectedReadyReviewLifecycleV1.mjs', import.meta.url), 'utf8');
+  for (const source of [mailbox, lifecycle]) assert.match(source, /from '\.\/protectedOpenClawMergeMailboxAdapter\.mjs'/);
+  const plan = classifyPostSyncRefresh(['shared/agents/protectedOpenClawMergeMailboxAdapter.mjs']);
+  assert.equal(plan.classification, 'REFRESH_READY');
+  assert.equal(plan.openClawPathCount, 0);
+  assert.ok(plan.targetIds.includes('github-command-mailbox'));
+  assert.ok(plan.targetIds.includes('stephanos-backend-8787'));
+  assert.ok(plan.targetIds.includes('mission-orchestrator-worker'));
+  assert.equal(classifyPostSyncRefresh(['shared/agents/protectedOpenClawMergeMailboxAdapterV2.mjs']).openClawPathCount, 1);
+  assert.equal(classifyPostSyncRefresh(['integrations/openclaw/stephanos-builder-provider/index.js']).openClawPathCount, 1);
+});
+
 test('measured 18-path source adoption routes through explicit activation owners', () => {
   const plan = classifyPostSyncRefresh([...onDemand, ...offline]);
   assert.equal(plan.unknownPathCount, 0);
