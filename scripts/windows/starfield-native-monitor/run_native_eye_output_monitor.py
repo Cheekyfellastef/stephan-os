@@ -46,13 +46,16 @@ MAX_CAPTURE_BYTES = 64 * 1024 * 1024
 MAX_CHILD_BYTES = 4 * 1024 * 1024
 INTERNAL_ACTIONS = {"modules", "stock", "scene", "load"}
 CUSTODY_NAME = "monitor_session_custody.py"
-CUSTODY_SHA256 = "48e619bcf61538e8a336813d200ce46517171d16227c0c6fcb8b01946ba44836"
+CUSTODY_SHA256 = "8efb66679706d38bd995eea84d03996cdce16179062945bbfdc0b95c9767ffb0"
 PAIRED_ADAPTER_NAME = "paired_session_adapter.py"
-PAIRED_ADAPTER_SHA256 = "52066de6b32fa6b8522b5c6949f97fcd5c2a1dcf82ffbb2e1cb71312009f359c"
+PAIRED_ADAPTER_SHA256 = "9f817538a0483b542362275971df8167c66d7577590c912eb21a7a52a1bb96e7"
 REVIEWED_LEGACY_RUNNER_HASHES = frozenset({
     "26cc78b3eb8b8eac551f305a028de3ec5c6f8f80d9e9809544f742ff47ec4c2c",
     "f40df00ff7378b8d3c62714bfb32702226746735f73d804a2c5f3e3727f7ba6c",
     "6e296ff22f3de9fc1ec0ef4a6751cc7cc85b315a2641a8d20c0e1d9bb6c1d4b3"})
+# Historical validation only; these hashes do not authorize a current child.
+REVIEWED_PAIRED_RUNNER_HASHES = frozenset({
+    "81a2e4ab5c97093c4f8d25d8d33ea455d06549ac249d68c2a508625c46c73dec"})
 
 
 class Blocked(RuntimeError):
@@ -1297,7 +1300,7 @@ def native_error(message):
 
 
 def reviewed_runner_hashes():
-    return REVIEWED_LEGACY_RUNNER_HASHES | {sha256(bounded_bytes(Path(__file__), 256 * 1024))}
+    return REVIEWED_LEGACY_RUNNER_HASHES | REVIEWED_PAIRED_RUNNER_HASHES | {sha256(bounded_bytes(Path(__file__), 256 * 1024))}
 
 
 def paired_adapter():
@@ -1340,6 +1343,7 @@ def main(argv=None):
     parser.add_argument("--pid", type=int)
     parser.add_argument("--filetime")
     parser.add_argument("--attempt")
+    parser.add_argument("--paired-attempt")
     args = parser.parse_args(argv)
     if args.paired_internal or args.paired_helper:
         if os.name != "nt" or not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
@@ -1348,8 +1352,10 @@ def main(argv=None):
         if args.paired_helper:
             if any(value is not None for value in (args.pid, args.filetime, args.attempt)):
                 raise Blocked("Paired helper operations cannot take process overrides.")
-            return adapter.helper_main(sys.modules[__name__], args.paired_helper)
+            return adapter.helper_main(sys.modules[__name__], args.paired_helper, args.paired_attempt)
         return adapter.internal_main(sys.modules[__name__], args)
+    if args.paired_attempt is not None:
+        raise Blocked("An attempt identifier is only accepted by fixed paired child operations.")
     if args.internal:
         return internal_main(args)
     if any(value is not None for value in (args.pid, args.filetime, args.attempt)):

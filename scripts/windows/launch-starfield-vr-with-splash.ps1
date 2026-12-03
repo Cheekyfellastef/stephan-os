@@ -82,8 +82,8 @@ Add-Type -AssemblyName System.Drawing
 # The third card is the attended monitor entry for the independent bridge.
 # Its protocol never admits arbitrary commands, file paths or a headset claim.
 $monitorBridgePath = Join-Path $PSScriptRoot 'starfield-native-monitor\splash_monitor_bridge.py'
-$monitorBridgeSha256 = '4703d73c9932aba8b498e5b0cac198f4608f07676fb0e2df934e9577ad91abce'
-$monitorRunnerSha256 = '81a2e4ab5c97093c4f8d25d8d33ea455d06549ac249d68c2a508625c46c73dec'
+$monitorBridgeSha256 = '04c892c9ebd1d176486cf271597659099116513f315e741bffc47c84a9ead1f5'
+$monitorRunnerSha256 = '7e2e4aa7ddbe1ce1473fa69b8714c94d6b6e303182491fecf9d0b93c4946598b'
 $monitorProtocol = 'stephanos.native-eye-output.splash.v1'
 $monitorState = [pscustomobject]@{
     Process = $null
@@ -318,7 +318,7 @@ import hashlib,pathlib,sys,types
 p=pathlib.Path(sys.argv[1])
 raw=p.read_bytes()
 actual=hashlib.sha256(raw).hexdigest()
-if actual!='4703d73c9932aba8b498e5b0cac198f4608f07676fb0e2df934e9577ad91abce': raise SystemExit('Monitor bridge hash mismatch; no monitor code executed')
+if actual!='04c892c9ebd1d176486cf271597659099116513f315e741bffc47c84a9ead1f5': raise SystemExit('Monitor bridge hash mismatch; no monitor code executed')
 sys.argv=[str(p)]+sys.argv[2:]
 m=types.ModuleType('__main__')
 m.__file__=str(p)
@@ -582,10 +582,17 @@ function Get-MonitorCleanupDiagnostics {
     $lines.Add(('Unresolved child: ' + [string]$Event.unresolvedChild + '; provider released: ' + [string]$Event.providerSlotReleased))
     $root = Join-Path $env:USERPROFILE 'Documents\Codex\2026-11-05\starfield-vr-did-not-start-and\outputs\Starfield-VR-monitor-one-click-v1'
     $reason = ''
-    foreach ($entry in @(
+    $entries = @(
         @{ Label = 'Original'; Path = (Join-Path $root 'session.json') },
         @{ Label = 'Paired'; Path = (Join-Path $root 'paired-source-v1\session.json') }
-    )) {
+    )
+    $attemptId = Get-MonitorDiagnosticField -Record $Event -Name 'attemptId'
+    if ($attemptId -cmatch '^([0-9]{4})-([0-9a-f]{32})$' -and
+        [int]$Matches[1] -ge 1 -and [int]$Matches[1] -le 32 -and
+        $Matches[2] -ceq (Get-MonitorDiagnosticField -Record $Event -Name 'runId')) {
+        $entries += @{ Label = 'Current paired'; Path = (Join-Path $root ('paired-source-v1\attempts\' + $attemptId + '\session.json')) }
+    }
+    foreach ($entry in $entries) {
         try {
             if (-not (Test-MonitorCustodyPathPresent -LiteralPath $entry.Path)) { continue }
             $file = Get-Item -LiteralPath $entry.Path -Force -ErrorAction Stop
