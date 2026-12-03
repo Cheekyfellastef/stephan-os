@@ -34,6 +34,7 @@ import {
   writeAtomicJson,
 } from '../shared/agents/sharedAgentWorkspaceStore.mjs';
 import { refreshStephanosUi4173 } from './refresh-stephanos-ui-4173.mjs';
+import { adoptPostSyncOpenClawSource, createFixedOpenClawAdoptionAdapter } from './battle-bridge-github-sync-openclaw-adoption.mjs';
 
 export const POST_SYNC_REFRESH_RUNTIME_SCHEMA = 'stephanos.post-sync-runtime-refresh-runtime.v1';
 export const POST_SYNC_REFRESH_RESULT_MARKER = 'POST_SYNC_REFRESH_RESULT=';
@@ -129,6 +130,10 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
   const gitCommand = process.platform === 'win32' ? 'git.exe' : 'git';
   let ancestryBudgetMs = 5_000;
   return Object.freeze({
+    adoptOpenClawSource({ afterHead, plan, paths }) {
+      return adoptPostSyncOpenClawSource({ afterHead, changedPaths: plan.internal.openClawPaths, paths,
+        adapter: createFixedOpenClawAdoptionAdapter({ spawnSyncFn }) });
+    },
     isAncestor(beforeHead, afterHead, repoRoot) {
       if (typeof beforeHead !== 'string' || typeof afterHead !== 'string' || !/^[0-9a-f]{40}$/.test(beforeHead)
         || !/^[0-9a-f]{40}$/.test(afterHead) || ancestryBudgetMs <= 0) return { ok: false, ancestor: false };
@@ -587,6 +592,7 @@ export async function runBattleBridgePostSyncRefresh({
       spatialAdoptionRequired: retained.debt.spatialAdoptionRequired,
       completedResults,
       adapters: {
+        adoptOpenClawSource: ({ afterHead: head, plan: targetPlan }) => adapter.adoptOpenClawSource?.({ afterHead: head, plan: targetPlan, paths }),
         refreshUi: ({ afterHead: head }) => adapter.refreshUi({ afterHead: head }),
         proveVrAtlas: ({ afterHead: head }) => adapter.proveVrAtlas({ afterHead: head, paths }),
         restartBackend: ({ afterHead: head }) => adapter.restartApprovedTarget({ target: 'backend', afterHead: head, paths }),

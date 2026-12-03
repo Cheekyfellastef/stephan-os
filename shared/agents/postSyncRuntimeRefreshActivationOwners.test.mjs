@@ -26,6 +26,37 @@ const offline = [
   'src/windows/Stephanos.OriginalR7CustodyWitness/OriginalR7SigningPrimitives.cs',
 ];
 
+test('OC9 capability ledger follows its existing offline consumer chain without Gateway adoption', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const ledger = read('./openClawUpdateCapabilityLedgerV1.mjs');
+  assert.doesNotMatch(ledger, /\bimport\s|\bimport\(|\brequire\(/);
+  for (const path of ['./openClawUpdateCapabilityOutcomeV1.mjs', './openClawUpdateCapabilityCandidateGateV1.mjs']) {
+    assert.match(read(path), /from '\.\/openClawUpdateCapabilityLedgerV1\.mjs'/);
+  }
+  const acceptance = read('./openClawUpdateFinalAcceptanceV1.mjs');
+  assert.match(acceptance, /from '\.\/openClawUpdateCapabilityOutcomeV1\.mjs'/);
+  assert.match(acceptance, /from '\.\/openClawUpdateCapabilityCandidateGateV1\.mjs'/);
+  const plan = classifyPostSyncRefresh(['shared/agents/openClawUpdateCapabilityLedgerV1.mjs']);
+  assert.equal(plan.classification, 'NO_RUNTIME_REFRESH_REQUIRED');
+  assert.equal(plan.openClawPathCount, 0);
+  assert.deepEqual(plan.targetIds, []);
+  assert.equal(classifyPostSyncRefresh(['shared/agents/openClawUpdateCapabilityLedgerV2.mjs']).openClawPathCount, 1);
+});
+
+test('protected OpenClaw merge adapter keeps its actual mailbox activation owner', () => {
+  const mailbox = readFileSync(new URL('./battleBridgeGitHubCommandMailboxBaseV1.mjs', import.meta.url), 'utf8');
+  const lifecycle = readFileSync(new URL('./protectedReadyReviewLifecycleV1.mjs', import.meta.url), 'utf8');
+  for (const source of [mailbox, lifecycle]) assert.match(source, /from '\.\/protectedOpenClawMergeMailboxAdapter\.mjs'/);
+  const plan = classifyPostSyncRefresh(['shared/agents/protectedOpenClawMergeMailboxAdapter.mjs']);
+  assert.equal(plan.classification, 'REFRESH_READY');
+  assert.equal(plan.openClawPathCount, 0);
+  assert.ok(plan.targetIds.includes('github-command-mailbox'));
+  assert.ok(plan.targetIds.includes('stephanos-backend-8787'));
+  assert.ok(plan.targetIds.includes('mission-orchestrator-worker'));
+  assert.equal(classifyPostSyncRefresh(['shared/agents/protectedOpenClawMergeMailboxAdapterV2.mjs']).openClawPathCount, 1);
+  assert.equal(classifyPostSyncRefresh(['integrations/openclaw/stephanos-builder-provider/index.js']).openClawPathCount, 1);
+});
+
 test('measured 18-path source adoption routes through explicit activation owners', () => {
   const plan = classifyPostSyncRefresh([...onDemand, ...offline]);
   assert.equal(plan.unknownPathCount, 0);
@@ -449,6 +480,32 @@ test('unreviewed restoration neighbors block the whole rollout before any activa
     }) });
   assert.equal(result.ok, false);
   assert.equal(result.classification, 'BLOCKED_UNCLASSIFIED_RUNTIME_PATH');
+
+});
+
+// Exact outstanding paths in the previously blocked 993-path rollout.
+test('historical commissioning debt routes exact source paths to existing owners',()=>{
+  const natural=['scripts/starfield-vr-aer-native-build-readiness.mjs','scripts/stephanos-github-operator-briefing.mjs','scripts/stephanos-native-capacity-publisher.mjs'];
+  const hosted=['scripts/independent-merge-security-review-v2.mjs','scripts/fixtures/sovereign-specialist-authority-closure-v1.mjs'];
+  const skill='shared/skill-forge/skillGrowthProjectionV1.mjs';
+  for(const path of natural) assert.deepEqual(classifyPostSyncRefresh([path]).targetIds,['natural-reload'],path);
+  for(const path of hosted) assert.equal(classifyPostSyncRefresh([path]).classification,'NO_RUNTIME_REFRESH_REQUIRED',path);
+  assert.deepEqual(classifyPostSyncRefresh([skill]).targetIds,['stephanos-ui-4173']);
+  const paths=[...natural,...hosted,skill];
+  assert.equal(classifyPostSyncRefresh(paths).unknownPathCount,0);
+  const held=classifyPostSyncRefresh([...paths,'integrations/openclaw/stephanos-builder-provider/index.js','scripts/spatial-window-host.mjs']);
+  assert.equal(held.classification,'APPROVAL_REQUIRED_OPENCLAW');
+  assert.equal(held.spatialAdoptionRequired,true);
+  for(const path of ['scripts/independent-merge-security-review-v3.mjs','scripts/fixtures/sovereign-specialist-authority-closure-v2.mjs','shared/skill-forge/unreviewed-projection.mjs','scripts/starfield-vr-aer-native-build-readiness-v2.mjs','scripts/stephanos-github-operator-briefing-v2.mjs'])
+    assert.equal(classifyPostSyncRefresh([...paths,path]).classification,'BLOCKED_UNCLASSIFIED_RUNTIME_PATH',path);
+});
+
+
+test('six existing Skill Forge source modules retain UI adoption; unknown source does not inherit it', () => {
+  for (const name of ['externalSkillIntakeV1.mjs','gateRepairSkillIntakeV1.mjs','pinnedGithubSkillIntakeV2.mjs','seedSkillCandidates.mjs','skillForgeSchema.mjs','skillGrowthProjectionV1.mjs']) {
+    assert.deepEqual(classifyPostSyncRefresh(['shared/skill-forge/'+name]).targetIds,['stephanos-ui-4173'],name);
+  }
+  assert.equal(classifyPostSyncRefresh(['shared/skill-forge/unreviewed-projection.mjs']).classification,'BLOCKED_UNCLASSIFIED_RUNTIME_PATH');
 });
 
 test('standalone landing validators have exact no-runtime adoption and unknown neighbors stay blocked', () => {
@@ -460,6 +517,8 @@ test('standalone landing validators have exact no-runtime adoption and unknown n
     assert.equal(classifyPostSyncRefresh([...paths,path]).classification,'BLOCKED_UNCLASSIFIED_RUNTIME_PATH',path);
   }
 });
+
+
 
 const starfieldFreshEntries = [
   'scripts/starfield-vr-provider-slot.mjs',
