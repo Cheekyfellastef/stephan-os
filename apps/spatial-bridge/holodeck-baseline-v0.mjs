@@ -134,6 +134,7 @@ export async function enterHolodeckBaseline({
   canvas,
   xrWebGLLayerCtor = globalThis.XRWebGLLayer,
   rendererFactory = createHolodeckRoomRenderer,
+  textureImage = null,
   onFrame = () => {},
   onLocomotionStatus = () => {},
   onCubeStatus = () => {},
@@ -208,6 +209,19 @@ export async function enterHolodeckBaseline({
     signal?.addEventListener('abort', abortEntry, { once: true });
     onSession(session);
     requireActive();
+    // Keep the click's XR request immediate. Image readiness belongs to the
+    // granted session's guarded setup, so cancellation and failures close it.
+    if (textureImage) {
+      if (typeof textureImage.decode === 'function') {
+        await Promise.race([textureImage.decode(), sessionClosed]);
+        requireActive();
+      }
+      const width = textureImage.naturalWidth ?? textureImage.width;
+      const height = textureImage.naturalHeight ?? textureImage.height;
+      if (textureImage.complete === false || !(width > 0 && height > 0)) {
+        throw new Error('Viewport texture image is unavailable or has no decoded pixels.');
+      }
+    }
     const gl = canvas?.getContext?.('webgl', { xrCompatible: true, alpha: false, antialias: true });
     if (!gl || typeof xrWebGLLayerCtor !== 'function') throw new Error('WebXR graphics layer unavailable');
     if (typeof gl.makeXRCompatible === 'function') await Promise.race([gl.makeXRCompatible(), sessionClosed]);
@@ -222,7 +236,7 @@ export async function enterHolodeckBaseline({
       }), sessionClosed]);
     requireActive();
 
-    renderer = rendererFactory({ gl, screen, comfort, furniture });
+    renderer = rendererFactory({ gl, screen, comfort, furniture, textureImage });
     requireActive();
     const locomotion = createHolodeckLocomotion({ room: renderer.geometry.room,
       obstacles: furniture?[]:renderer.geometry.obstacles, comfort,

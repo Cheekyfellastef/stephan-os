@@ -599,7 +599,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       // The adapter calls requestSession now, within this click. Remote telemetry
       // and its timeouts never precede or delay the browser's user-activation gate.
       void workspaceEntry.enter({
-        canvas, cubeScene,screen,comfort,furniture,
+        canvas, cubeScene,screen,comfort,furniture, textureImage: viewportTextureImage,
         onCubeStatus: ({ state }) => {
           document.getElementById('cube-status').textContent = `Glass cubes · ${state === 'held' ? 'held — release to drop or throw' : state}`;
         },
