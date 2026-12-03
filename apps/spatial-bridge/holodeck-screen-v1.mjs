@@ -117,6 +117,7 @@ export function createHolodeckScreen({client,comfort,furniture,audio,documentRef
     return {...state,...(inputFeedback?{inputStatus:inputFeedback.message}:{}),zoom,panX,panY,voiceHelp,shift,
       comfort:comfort?.getState(),furniture:furniture?.getState(),audio:audio?.getState?.(),
       focusedPanel,keyboardEnabled:!blocker,keyboardNotice:blocker?.message??keyboardNotice(state),leftPage,toolsPage,furnitureTarget,
+      furnitureHeightAdjustable:furniture?.canAdjustHeight?.(furnitureTarget)??true,
       selectedWindowId:currentSelection()?.id??null,connectionPending,connectionMessage,...windowChoices(state)};
   }
   function getState(){return projectState();}
@@ -133,6 +134,8 @@ export function createHolodeckScreen({client,comfort,furniture,audio,documentRef
     const panel=panelAt(u,v);if(!panel)return null;
     if(panel.id==='settings'&&paintedLeftPage!==leftPage)return {panel:panel.id,id:null};
     const button=panelButtonAt(u,v,toolsPage,leftPage);
+    if((button?.id==='furniture-up'||button?.id==='furniture-down')&&!enabled(button,projectState()))
+      return {panel:panel.id,id:null};
     if(button?.id.startsWith('window-row-')){
       const row=paintedWindowRows[Number(button.id.slice(11))];
       return {panel:panel.id,id:row&&paintedWindowPage===windowPage?button.id:null,...(row?{window:{...row}}:{})};
@@ -205,7 +208,10 @@ export function createHolodeckScreen({client,comfort,furniture,audio,documentRef
         'furniture-near':[2,.1],'furniture-up':[1,.05],'furniture-down':[1,-.05]};
       leftPage='settings';focus('settings');
       if(id==='furniture-reset')furniture?.reset(furnitureTarget);
-      else if(axes[id])furniture?.nudge(furnitureTarget,...axes[id]);
+      else if(axes[id]){
+        if(axes[id][0]===1&&furniture?.canAdjustHeight?.(furnitureTarget)===false)return false;
+        furniture?.nudge(furnitureTarget,...axes[id]);
+      }
       changed();return Boolean(furniture);
     }
     if(id.startsWith('audio-')){
@@ -318,7 +324,10 @@ export function createHolodeckScreen({client,comfort,furniture,audio,documentRef
     }
   }
   function enabled(button,state){
-    if(button.page==='settings')return button.id.startsWith('furniture-')?Boolean(furniture):Boolean(comfort);
+    if(button.page==='settings'){
+      if((button.id==='furniture-up'||button.id==='furniture-down')&&!state.furnitureHeightAdjustable)return false;
+      return button.id.startsWith('furniture-')?Boolean(furniture):Boolean(comfort);
+    }
     if(button.id.startsWith('audio-')){
       if(!audio)return false;
       if(button.id==='audio-test-microphone')return !state.audio?.microphonePending&&!state.audio?.microphoneActive;
@@ -358,7 +367,7 @@ export function createHolodeckScreen({client,comfort,furniture,audio,documentRef
       text(ctx,'Height '+(height>=0?'+':'')+height+' cm',62,318,26);
       text(ctx,'Keyboard '+settings.keyboardTilt.toFixed(1)+'°',62,402,26);
     }else text(ctx,'Comfort controls unavailable',62,318,26,'#ffd38a',650);
-    text(ctx,'MOVE & SAVE FURNITURE',62,588,26);
+    text(ctx,state.furnitureHeightAdjustable?'MOVE & SAVE FURNITURE':'TABLE · FLOOR-RESTING RELEASE',62,588,26);
     if(offset)text(ctx,offset.map(value=>(value>=0?'+':'')+Math.round(value*100)+' cm').join(' / '),62,832,23,'#aad0db',650);
     else text(ctx,'Furniture controls unavailable',62,832,23,'#ffd38a',650);
   }
