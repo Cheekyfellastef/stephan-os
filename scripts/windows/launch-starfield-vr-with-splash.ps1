@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$ProfilePath = '',
-    [string]$MutarProfilePath = ''
+    [string]$MutarProfilePath = '',
+    [string]$Starfield2VrProfilePath = ''
 )
 
 Set-StrictMode -Version Latest
@@ -46,6 +47,10 @@ if (-not $ProfilePath) {
 if (-not $MutarProfilePath) {
     $MutarProfilePath = Join-Path $workspaceRoot 'vr\starfield-vr-launch-profile-mutar-openxr.json'
 }
+if (-not $Starfield2VrProfilePath) {
+    $Starfield2VrProfilePath = Join-Path $workspaceRoot 'vr\starfield-vr-launch-profile-starfield2vr.json'
+}
+$updatesScript = Join-Path $repositoryRoot 'scripts\starfield-vr-updates.mjs'
 $providerPreferencePath = Join-Path $workspaceRoot 'vr\starfield-vr-provider-preference.json'
 $providerCachePath = Join-Path $workspaceRoot 'vr\starfield-vr-provider-cache.json'
 $simulationStatePath = Join-Path $workspaceRoot 'vr\starfield-vr-sim-air-link.json'
@@ -67,7 +72,7 @@ foreach ($required in @($launcherScript, $providerSlotScript, $aerObserveScript,
         throw "Required Starfield VR splash component is missing: $required"
     }
 }
-if ($launcherScript.Contains('"') -or $ProfilePath.Contains('"') -or $MutarProfilePath.Contains('"')) {
+if ($launcherScript.Contains('"') -or $ProfilePath.Contains('"') -or $MutarProfilePath.Contains('"') -or $Starfield2VrProfilePath.Contains('"')) {
     throw 'Launcher and profile paths must not contain quote characters.'
 }
 
@@ -102,8 +107,13 @@ $monitorState = [pscustomobject]@{
     ConfirmationToken = $null
     RunId = $null
     GameProcess = $null
+    GameProcessIdentity = $null # Immutable game identity survives null cleanup frames
+    WitnessedRunId = $null # A single monitor child cannot switch to a second run
     Result = $null
     DetailText = ''
+    FocusAttemptedRunId = ''
+    FocusAttemptCount = 0
+    LastCleanupDiagnosticKey = ''
     StartedAtUtc = $null
     ExitedAtUtc = $null
 }
@@ -114,6 +124,7 @@ $monitorState = [pscustomobject]@{
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -207,6 +218,69 @@ namespace Stephanos.Starfield {
         public bool PermitForeground() {
             return !child.HasExited && AllowSetForegroundWindow(checked((uint)child.Id));
         }
+
+        private delegate bool EnumWindowsCallback(IntPtr hwnd, IntPtr argument);
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool EnumWindows(EnumWindowsCallback callback, IntPtr argument);
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ShowWindowAsync(IntPtr hwnd, int show);
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetForegroundWindow(IntPtr hwnd);
+
+        // UI-only focus handoff for the exact runner-witnessed game process.
+        // Never chooses an ambiguous window or authorizes the native probe.
+        public static string FocusBoundGame(int pid, string createdFileTime) {
+            if (pid <= 0 || String.IsNullOrEmpty(createdFileTime)) return "game-identity-missing";
+            try {
+                using (Process game = Process.GetProcessById(pid)) {
+                    if (game.HasExited) return "game-already-exited";
+                    string birth = game.StartTime.ToUniversalTime().ToFileTimeUtc()
+                        .ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (!String.Equals(birth, createdFileTime, StringComparison.Ordinal))
+                        return "game-creation-identity-changed";
+                    // The pinned monitor runner already authenticated the absolute image.
+                    // This UI helper only rechecks its exact PID/birth and process name;
+                    // it cannot launch a game or authorize the capture.
+                    if (!String.Equals(game.ProcessName, "Starfield", StringComparison.OrdinalIgnoreCase))
+                        return "game-process-name-changed";
+                    List<IntPtr> windows = new List<IntPtr>();
+                    EnumWindowsCallback callback = delegate(IntPtr hwnd, IntPtr argument) {
+                        uint owner;
+                        GetWindowThreadProcessId(hwnd, out owner);
+                        if (owner == (uint)pid && IsWindowVisible(hwnd)) windows.Add(hwnd);
+                        return true;
+                    };
+                    if (!EnumWindows(callback, IntPtr.Zero)) return "game-window-enumeration-failed";
+                    if (windows.Count == 0) return "game-window-not-visible";
+                    if (windows.Count != 1) return "game-window-ambiguous";
+                    IntPtr target = windows[0];
+                    if (game.HasExited) return "game-exited-before-focus";
+                    if (GetForegroundWindow() == target) return "focused";
+                    ShowWindowAsync(target, 9);
+                    SetForegroundWindow(target);
+                    for (int i = 0; i < 12; ++i) {
+                        if (game.HasExited) return "game-exited-during-focus";
+                        if (GetForegroundWindow() == target) return "focused";
+                        Thread.Sleep(100);
+                    }
+                    return "windows-denied-foreground";
+                }
+            } catch (ArgumentException) { return "game-process-unavailable"; }
+              catch (InvalidOperationException) { return "game-process-unavailable"; }
+              catch (System.ComponentModel.Win32Exception) { return "game-identity-access-denied"; }
+              catch (System.UnauthorizedAccessException) { return "game-identity-access-denied"; }
+        }
+
         public void CloseInput() {
             try { child.StandardInput.Close(); } catch (InvalidOperationException) {} catch (IOException) {}
         }
@@ -487,6 +561,99 @@ function Add-MonitorDetail {
     $detailsBox.ScrollToCaret()
 }
 
+function Get-MonitorDiagnosticField {
+    param($Record, [string]$Name)
+    if (-not $Record -or -not $Record.PSObject.Properties[$Name]) { return '' }
+    $value = $Record.PSObject.Properties[$Name].Value
+    if ($null -eq $value -or $value -is [array] -or $value -is [pscustomobject]) { return '' }
+    $safe = ([string]$value) -replace '[\x00-\x1f]+', ' '
+    return $safe.Substring(0, [Math]::Min($safe.Length, 300))
+}
+
+function Get-MonitorCleanupDiagnostics {
+    param($Event)
+    # This is a local, read-only explanation of the retained custody.
+    # It NEVER mutates a journal, deletes a lock, starts a game or releases a provider.
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('Local cleanup diagnostic (read only, no AI service):')
+    $lines.Add(('Monitor mode: ' + (Get-MonitorDiagnosticField -Record $Event -Name 'mode')))
+    $lines.Add(('Stage: ' + (Get-MonitorDiagnosticField -Record $Event -Name 'stage')))
+    $lines.Add(('Cleanup complete: ' + [string]$Event.cleanupComplete + '; normal exit proven: ' + [string]$Event.normalExitProven))
+    $lines.Add(('Unresolved child: ' + [string]$Event.unresolvedChild + '; provider released: ' + [string]$Event.providerSlotReleased))
+    $root = Join-Path $env:USERPROFILE 'Documents\Codex\2026-11-05\starfield-vr-did-not-start-and\outputs\Starfield-VR-monitor-one-click-v1'
+    $reason = ''
+    foreach ($entry in @(
+        @{ Label = 'Original'; Path = (Join-Path $root 'session.json') },
+        @{ Label = 'Paired'; Path = (Join-Path $root 'paired-source-v1\session.json') }
+    )) {
+        try {
+            if (-not (Test-MonitorCustodyPathPresent -LiteralPath $entry.Path)) { continue }
+            $file = Get-Item -LiteralPath $entry.Path -Force -ErrorAction Stop
+            if ($file.PSIsContainer -or $file.Length -gt 1048576) { throw 'journal-not-regular-or-bounded' }
+            $journal = Get-Content -LiteralPath $entry.Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            # A consumed legacy journal can coexist with the active paired run.
+            # Never present a different run's historical cleanup failure as today's blocker.
+            $journalRun = Get-MonitorDiagnosticField -Record $journal -Name 'runId'
+            $activeRun = Get-MonitorDiagnosticField -Record $Event -Name 'runId'
+            if (-not $activeRun -or $journalRun -cne $activeRun) {
+                $lines.Add(($entry.Label + ' journal belongs to another run; not used as the current cleanup reason.'))
+                continue
+            }
+            $stage = Get-MonitorDiagnosticField -Record $journal -Name 'stage'
+            $cleanupError = Get-MonitorDiagnosticField -Record $journal -Name 'cleanupError'
+            $lines.Add(($entry.Label + ' journal stage: ' + $stage))
+            if ($cleanupError) {
+                $lines.Add(($entry.Label + ' cleanup blocker: ' + $cleanupError))
+                if (-not $reason) { $reason = $cleanupError }
+            }
+            if ($journal.PSObject.Properties['activeChild'] -and $journal.activeChild) {
+                $child = $journal.activeChild
+                $lines.Add(($entry.Label + ' active helper: ' +
+                    (Get-MonitorDiagnosticField -Record $child -Name 'role') + '/' +
+                    (Get-MonitorDiagnosticField -Record $child -Name 'state')))
+                if (-not $reason) { $reason = 'A retained helper may still be running or unresolved.' }
+            }
+        } catch {
+            $lines.Add(($entry.Label + ' journal inspection could not be completed safely.'))
+            if (-not $reason) { $reason = 'The retained cleanup journal needs inspection.' }
+        }
+    }
+    if (-not $reason -and $Event.unresolvedChild) { $reason = 'The monitor has an unresolved child process.' }
+    if (-not $reason -and -not $Event.normalExitProven) { $reason = 'Normal game exit has not yet been proven.' }
+    if (-not $reason -and -not $Event.providerSlotReleased) { $reason = 'The original proxy or runtime custody has not yet been released.' }
+    return [pscustomobject]@{ Text = ($lines -join [Environment]::NewLine); Reason = $reason }
+}
+
+function Invoke-MonitorWaitingGameFocus {
+    # The reviewed native starter reports process existence before a HWND exists.
+    # Retry *only* the exact witnessed game while the same GUI is waiting for Save loaded.
+    if ($monitorState.Mode -cne 'waiting' -or $monitorState.Busy -or -not $monitorState.Process -or
+        -not $monitorState.GameProcess -or -not $monitorState.RunId -or
+        $monitorState.FocusAttemptedRunId -cne $monitorState.RunId -or
+        $processState.CloseRequested -or $monitorState.CloseRequested -or $monitorState.CloseSent -or
+        $monitorState.TransportFailed -or $monitorState.FocusAttemptCount -ge 8) {
+        $focusRetryTimer.Stop()
+        return
+    }
+    $monitorState.FocusAttemptCount += 1
+    $result = [Stephanos.Starfield.MonitorPipe]::FocusBoundGame(
+        [int]$monitorState.GameProcess.pid, [string]$monitorState.GameProcess.createdFileTime)
+    if ($result -ceq 'game-window-not-visible' -and $monitorState.FocusAttemptCount -lt 8) {
+        $statusHint.Text = 'Waiting for the exact Starfield game window to appear before handing over focus.'
+        $focusRetryTimer.Start()
+        return
+    }
+    $focusRetryTimer.Stop()
+    Add-MonitorDetail -Message ('Starfield foreground handoff: ' + $result +
+        '; attempts: ' + [string]$monitorState.FocusAttemptCount)
+    if ($result -ceq 'focused') {
+        $statusHint.Text = 'Starfield is in front. Load your save, then return here to confirm.'
+    } else {
+        $statusHint.Text = 'Starfield could not take focus (' + $result +
+            '). Select the game from the taskbar, load your save, then return here to confirm.'
+    }
+}
+
 function Update-HybridButton {
     if ($processState.ProviderBusy) {
         $hybridButton.Enabled = $false
@@ -513,6 +680,7 @@ function Set-MonitorProviderControls {
     $released = $monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased -and -not $monitorState.Process
     $vorpxButton.Enabled = $released -and -not $processState.ProviderBusy -and $vorpxProfileConfigured
     $mutarButton.Enabled = $released -and -not $processState.ProviderBusy -and $mutarProfileConfigured -and $mutarPackageStaged
+    $starfield2VrButton.Enabled = $released -and -not $processState.ProviderBusy -and $starfield2VrProfileConfigured -and $starfield2VrPackageStaged
     $simulationPanel.Enabled = $released -and -not $processState.ProviderBusy
     $closeButton.Text = if ($monitorState.Process) {
         if ($monitorState.CloseRequested) { 'Stopping...' } else { 'Cancel test' }
@@ -524,6 +692,8 @@ function Stop-MonitorTransport {
     param([string]$Reason)
     if ($monitorState.TransportFailed) { return }
     $monitorState.TransportFailed = $true
+    # A broken transport must not continue bringing the game forward from a pending retry timer.
+    $focusRetryTimer.Stop()
     $monitorState.Busy = $false
     $monitorState.AllowedActions = @()
     if ($monitorState.PrepareDispatched) {
@@ -574,7 +744,12 @@ function Send-MonitorCommand {
         $monitorState.Busy = $true
         $monitorState.AllowedActions = @('cancel', 'close')
     }
-    if ($Command -in @('cancel', 'close')) { $monitorState.CloseSent = $true }
+    if ($Command -in @('cancel', 'close')) {
+        # A terminal command revokes GUI focus retries immediately, before I/O flush.
+        # Closing the monitor input is independent of native game focus.
+        $monitorState.CloseSent = $true
+        $focusRetryTimer.Stop()
+    }
     try {
         $monitorState.Process.StandardInput.WriteLine(($request | ConvertTo-Json -Depth 6 -Compress))
         $monitorState.Process.StandardInput.Flush()
@@ -637,14 +812,32 @@ function Receive-MonitorEvent {
             ($event.process.pid -isnot [int] -and $event.process.pid -isnot [long]) -or $event.process.pid -le 0 -or $event.process.pid -gt 4294967295 -or
             $event.process.createdFileTime -isnot [string] -or $event.process.createdFileTime -cnotmatch '^[0-9]{16,20}$') { throw 'monitor-state-process-invalid' }
     }
+    if ($event.process -and -not $event.runId) { throw 'monitor-state-process-without-run' }
     if ($null -ne $event.confirmationToken -and ($event.confirmationToken -isnot [string] -or $event.confirmationToken -cnotmatch '^[a-f0-9]{32,128}$')) { throw 'monitor-state-confirmation-invalid' }
     if ('confirm' -cin $event.allowedActions -and ($event.mode -cne 'waiting' -or $event.busy -or -not $event.runId -or -not $event.process -or -not $event.confirmationToken)) { throw 'monitor-state-confirmation-not-bound' }
     foreach ($name in @('outcome', 'error', 'resultZip', 'resultDirectory')) {
         $value = $event.PSObject.Properties[$name].Value
         if ($null -ne $value -and ($value -isnot [string] -or $value.Length -gt 4096)) { throw ('monitor-state-text-invalid:' + $name) }
     }
+    # One monitor child owns one run. Null cleanup frames must not erase its
+    # first witnessed identity or grant a later frame new focus/confirm authority.
+    if ($monitorState.WitnessedRunId -and $event.runId -and $monitorState.WitnessedRunId -cne $event.runId) {
+        throw 'monitor-state-run-identity-drift'
+    }
+    if ($monitorState.GameProcessIdentity -and $event.process -and
+        ($monitorState.GameProcessIdentity.pid -ne $event.process.pid -or
+         $monitorState.GameProcessIdentity.createdFileTime -cne $event.process.createdFileTime)) {
+        throw 'monitor-state-game-identity-drift'
+    }
+    if ($event.runId -and -not $monitorState.WitnessedRunId) {
+        $monitorState.WitnessedRunId = $event.runId
+    }
+    if ($event.process -and -not $monitorState.GameProcessIdentity) {
+        $monitorState.GameProcessIdentity = $event.process
+    }
     $monitorState.Mode = $event.mode
     $monitorState.Busy = $event.busy
+    if ($monitorState.Mode -cne 'waiting' -or $monitorState.Busy) { $focusRetryTimer.Stop() }
     $monitorState.AllowedActions = @($event.allowedActions)
     $monitorState.ConfirmationToken = $event.confirmationToken
     $monitorState.RunId = $event.runId
@@ -670,11 +863,28 @@ function Receive-MonitorEvent {
         $statusLabel.Text = 'Load your usual Starfield save'
         $statusHint.Text = 'Leave your character still, then click My save is loaded on the third card.'
         $progressFill.Width = 270
+        if ($event.process -and $event.runId -and -not $monitorState.CloseRequested -and
+            -not $monitorState.CloseSent -and -not $monitorState.TransportFailed -and
+            $monitorState.FocusAttemptedRunId -cne $event.runId) {
+            $monitorState.FocusAttemptedRunId = $event.runId
+            $monitorState.FocusAttemptCount = 0
+            Invoke-MonitorWaitingGameFocus
+        }
     } elseif ($event.mode -cin @('existing', 'cleanup')) {
         $hybridCard.Status.Text = 'CLEANUP REQUIRED'
         $statusLabel.Text = 'Finish the existing monitor session'
         $statusHint.Text = 'Exit Starfield through its usual menu if it is open, then click Finish cleanup.'
         $progressFill.BackColor = [System.Drawing.Color]::FromArgb(255, 172, 103)
+        $diagnostic = Get-MonitorCleanupDiagnostics -Event $event
+        if ($diagnostic.Text -cne $monitorState.LastCleanupDiagnosticKey) {
+            $monitorState.LastCleanupDiagnosticKey = $diagnostic.Text
+            Add-MonitorDetail -Message $diagnostic.Text
+        }
+        $detailsBox.Visible = $true
+        $detailsButton.Text = 'Hide details'
+        if ($diagnostic.Reason) {
+            $statusHint.Text = 'Cleanup held: ' + $diagnostic.Reason.Substring(0, [Math]::Min(140, $diagnostic.Reason.Length))
+        }
     } elseif ($event.mode -cin @('done', 'blocked')) {
         $passed = $event.outcome -ceq 'REVIEWED_MONITOR_TEST_PASSED' -and $event.analysisAccepted -and
             $event.bundleEvidenceIntegrityVerified -and $event.cleanupComplete -and $event.normalExitProven -and
@@ -712,6 +922,7 @@ function Start-MonitorFromHybridCard {
     $hybridButton.Enabled = $false
     $vorpxButton.Enabled = $false
     $mutarButton.Enabled = $false
+    $starfield2VrButton.Enabled = $false
     $simulationPanel.Enabled = $false
     $form.Refresh()
     try {
@@ -957,20 +1168,32 @@ function Test-ProviderProfileConfigured {
     }
 }
 
-function Test-MutarPackageStaged {
+function Test-ProviderPackageStaged {
+    param([Parameter(Mandatory)][ValidateSet('mutar-openxr', 'starfield2vr')][string]$Provider)
+    # The canonical slot and launch policies hold this provider with
+    # starfield2vr-native-qualification-unavailable until the existing native
+    # qualification owner is commissioned. Cached JSON cannot enable the card.
+    if ($Provider -eq 'starfield2vr') { return $false }
     if (-not (Test-Path -LiteralPath $providerCachePath -PathType Leaf)) { return $false }
     try {
         $cache = Get-Content -LiteralPath $providerCachePath -Raw | ConvertFrom-Json
-        $provider = $cache.providers.'mutar-openxr'
-        if (-not $provider -or [string]$provider.status -notin @('experimental-source', 'verified-source')) { return $false }
-        foreach ($file in @($provider.files)) {
+        $entry = $cache.providers.PSObject.Properties[$Provider]
+        if (-not $entry -or -not $entry.Value) { return $false }
+        $package = $entry.Value
+        $allowedStatuses = @('experimental-source', 'verified-source')
+        if ([string]$package.status -cnotin $allowedStatuses -or @($package.files).Count -eq 0) { return $false }
+        foreach ($file in @($package.files)) {
             if (-not (Test-Path -LiteralPath ([string]$file.path) -PathType Leaf)) { return $false }
         }
+        # This is display/preflight availability only. The canonical slot manager
+        # verifies exact game/package hashes and the launcher proves readiness.
         return $true
     }
-    catch {
-        return $false
-    }
+    catch { return $false }
+}
+
+function Test-MutarPackageStaged {
+    return (Test-ProviderPackageStaged -Provider 'mutar-openxr')
 }
 
 function Write-ProviderPreference {
@@ -1165,6 +1388,8 @@ foreach ($dragSurface in @($form, $eyebrow, $title, $subtitle)) {
 $vorpxProfileConfigured = Test-ProviderProfileConfigured -Path $ProfilePath -Provider 'vorpx'
 $mutarProfileConfigured = Test-ProviderProfileConfigured -Path $MutarProfilePath -Provider 'mutar-openxr'
 $mutarPackageStaged = Test-MutarPackageStaged
+$starfield2VrProfileConfigured = Test-ProviderProfileConfigured -Path $Starfield2VrProfilePath -Provider 'starfield2vr'
+$starfield2VrPackageStaged = Test-ProviderPackageStaged -Provider 'starfield2vr'
 $aerObserveReady = if ($mutarProfileConfigured -and $mutarPackageStaged) { Test-AerObserveReady } else { $false }
 
 function New-ProviderCard {
@@ -1181,7 +1406,7 @@ function New-ProviderCard {
 
     $panel = New-Object System.Windows.Forms.Panel
     $panel.Location = New-Object System.Drawing.Point($X, 198)
-    $panel.Size = New-Object System.Drawing.Size(280, 138)
+    $panel.Size = New-Object System.Drawing.Size(210, 138)
     $panel.BackColor = $CardColor
     $panel.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $form.Controls.Add($panel)
@@ -1189,8 +1414,8 @@ function New-ProviderCard {
     $titleLabel = New-Object System.Windows.Forms.Label
     $titleLabel.AutoSize = $false
     $titleLabel.Location = New-Object System.Drawing.Point(16, 14)
-    $titleLabel.Size = New-Object System.Drawing.Size(248, 26)
-    $titleLabel.Font = New-Object System.Drawing.Font($fontFamily, 12, [System.Drawing.FontStyle]::Bold)
+    $titleLabel.Size = New-Object System.Drawing.Size(182, 26)
+    $titleLabel.Font = New-Object System.Drawing.Font($fontFamily, 10.5, [System.Drawing.FontStyle]::Bold)
     $titleLabel.ForeColor = [System.Drawing.Color]::FromArgb(238, 246, 255)
     $titleLabel.Text = $Title
     $panel.Controls.Add($titleLabel)
@@ -1198,7 +1423,7 @@ function New-ProviderCard {
     $statusLabel = New-Object System.Windows.Forms.Label
     $statusLabel.AutoSize = $false
     $statusLabel.Location = New-Object System.Drawing.Point(16, 52)
-    $statusLabel.Size = New-Object System.Drawing.Size(248, 18)
+    $statusLabel.Size = New-Object System.Drawing.Size(182, 18)
     $statusLabel.Font = New-Object System.Drawing.Font($fontFamily, 8.5, [System.Drawing.FontStyle]::Bold)
     $statusLabel.ForeColor = $StatusColor
     $statusLabel.Text = $Status
@@ -1207,7 +1432,7 @@ function New-ProviderCard {
 
     $button = New-Object System.Windows.Forms.Button
     $button.Location = New-Object System.Drawing.Point(16, 94)
-    $button.Size = New-Object System.Drawing.Size(248, 30)
+    $button.Size = New-Object System.Drawing.Size(182, 30)
     $button.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $button.FlatAppearance.BorderSize = 1
     $button.FlatAppearance.BorderColor = $BorderColor
@@ -1265,7 +1490,7 @@ else {
     $mutarEnabled = $false
 }
 $mutarArgs = @{
-    X = 380
+    X = 300
     Title = 'Mutar / OpenXR'
     Status = $mutarStatus
     ActionText = $mutarAction
@@ -1279,7 +1504,7 @@ $mutarButton = $mutarCard.Button
 
 $aerObserveCheckbox = New-Object System.Windows.Forms.CheckBox
 $aerObserveCheckbox.Location = New-Object System.Drawing.Point(16, 72)
-$aerObserveCheckbox.Size = New-Object System.Drawing.Size(248, 18)
+$aerObserveCheckbox.Size = New-Object System.Drawing.Size(182, 18)
 $aerObserveCheckbox.BackColor = [System.Drawing.Color]::Transparent
 $aerObserveCheckbox.ForeColor = if ($aerObserveReady) {
     [System.Drawing.Color]::FromArgb(141, 235, 194)
@@ -1287,7 +1512,7 @@ $aerObserveCheckbox.ForeColor = if ($aerObserveReady) {
     [System.Drawing.Color]::FromArgb(137, 145, 158)
 }
 $aerObserveCheckbox.Font = New-Object System.Drawing.Font($fontFamily, 8, [System.Drawing.FontStyle]::Bold)
-$aerObserveCheckbox.Text = 'STABILIZED AER / AUTO RECORD (REQUIRED)'
+$aerObserveCheckbox.Text = 'STABILIZED AER REQUIRED'
 $aerObserveCheckbox.Checked = $mutarPackageStaged
 $aerObserveCheckbox.Enabled = $false
 $mutarCard.Panel.Controls.Add($aerObserveCheckbox)
@@ -1296,7 +1521,7 @@ if ($aerObserveReady) {
 }
 
 $hybridArgs = @{
-    X = 692
+    X = 532
     Title = 'Hybrid / Stephanos VR'
     Status = 'MONITOR TEST'
     ActionText = 'Start monitor test'
@@ -1310,11 +1535,32 @@ $hybridButton = $hybridCard.Button
 
 $hybridHeadsetLabel = New-Object System.Windows.Forms.Label
 $hybridHeadsetLabel.Location = New-Object System.Drawing.Point(16, 72)
-$hybridHeadsetLabel.Size = New-Object System.Drawing.Size(248, 18)
+$hybridHeadsetLabel.Size = New-Object System.Drawing.Size(182, 18)
 $hybridHeadsetLabel.ForeColor = [System.Drawing.Color]::FromArgb(170, 182, 196)
 $hybridHeadsetLabel.Font = New-Object System.Drawing.Font($fontFamily, 8)
 $hybridHeadsetLabel.Text = 'HEADSET PLAYTEST NOT READY'
 $hybridCard.Panel.Controls.Add($hybridHeadsetLabel)
+
+$starfield2VrStatus = 'COMPATIBILITY PROOF PENDING'
+$starfield2VrArgs = @{
+    X = 764
+    Title = 'Starfield2VR'
+    Status = $starfield2VrStatus
+    ActionText = 'Awaiting qualification'
+    BorderColor = [System.Drawing.Color]::FromArgb(103, 205, 163)
+    CardColor = [System.Drawing.Color]::FromArgb(10, 32, 30)
+    StatusColor = [System.Drawing.Color]::FromArgb(153, 231, 195)
+    Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
+}
+$starfield2VrCard = New-ProviderCard @starfield2VrArgs
+$starfield2VrButton = $starfield2VrCard.Button
+$starfield2VrOrigin = New-Object System.Windows.Forms.Label
+$starfield2VrOrigin.Location = New-Object System.Drawing.Point(16, 72)
+$starfield2VrOrigin.Size = New-Object System.Drawing.Size(182, 18)
+$starfield2VrOrigin.ForeColor = [System.Drawing.Color]::FromArgb(170, 194, 185)
+$starfield2VrOrigin.Font = New-Object System.Drawing.Font($fontFamily, 8)
+$starfield2VrOrigin.Text = 'KINGMEMARLEY / MUTAR BASED'
+$starfield2VrCard.Panel.Controls.Add($starfield2VrOrigin)
 
 $modeLegendPanel = New-Object System.Windows.Forms.Panel
 $modeLegendPanel.Location = New-Object System.Drawing.Point(68, 344)
@@ -1545,6 +1791,12 @@ $processState = [pscustomobject]@{
     CloseRequested = $false
 }
 
+$focusRetryTimer = New-Object System.Windows.Forms.Timer
+$focusRetryTimer.Interval = 1200
+$focusRetryTimer.Add_Tick({
+    if ($form.IsDisposed -or $processState.CloseRequested) { $focusRetryTimer.Stop(); return }
+    Invoke-MonitorWaitingGameFocus
+})
 $monitorPollTimer = New-Object System.Windows.Forms.Timer
 $monitorPollTimer.Interval = 120
 $monitorPollTimer.Add_Tick({
@@ -1606,6 +1858,7 @@ $monitorPollTimer.Add_Tick({
 $form.Add_FormClosing({
     param($sender, $eventArgs)
     $processState.CloseRequested = $true
+    $focusRetryTimer.Stop()
     $launchDelayTimer.Stop()
     $checkTimer.Stop()
     if ($monitorState.Process -and -not $monitorState.Process.HasExited) {
@@ -1632,6 +1885,7 @@ $form.Add_FormClosing({
         $statusHint.Text = 'No further launch stage will start. The existing helper is finishing.'
         $vorpxButton.Enabled = $false
         $mutarButton.Enabled = $false
+        $starfield2VrButton.Enabled = $false
         $hybridButton.Enabled = $false
         $simulationPanel.Enabled = $false
         $closeButton.Text = 'Stopping...'
@@ -1694,6 +1948,7 @@ $slotPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
         return
     }
 
@@ -1726,6 +1981,7 @@ $slotPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
             $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
+            $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
             return
         }
         $aerObserveCheckbox.Checked = $true
@@ -1753,6 +2009,7 @@ $slotPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
             $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
+            $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
             $aerObserveCheckbox.Enabled = $false
         }
         return
@@ -1788,6 +2045,7 @@ $readinessPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
         return
     }
 
@@ -1854,6 +2112,7 @@ $launchPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
     }
 })
 
@@ -1881,6 +2140,7 @@ $launchDelayTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
         $aerObserveCheckbox.Enabled = $false
     }
 })
@@ -1924,6 +2184,7 @@ function Start-ReadinessCheck {
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
     }
 }
 
@@ -1949,6 +2210,7 @@ function Start-ProviderRoute {
     $simulationPanel.Enabled = $false
     $vorpxButton.Enabled = $false
     $mutarButton.Enabled = $false
+    $starfield2VrButton.Enabled = $false
     $aerObserveCheckbox.Enabled = $false
     $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(234, 244, 255)
     $statusLabel.Text = 'Preparing ' + $Provider
@@ -1978,6 +2240,7 @@ function Start-ProviderRoute {
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
     }
 }
 
@@ -1994,6 +2257,12 @@ $mutarButton.Add_Click({
     $detailsBox.Text = 'MutaR remains fail-closed until the stabilized AER route proves VR_AsyncAER=false, DLSS_AER_Enabled=true, the reviewed stabilizer DLL and rollback readiness.'
     $detailsBox.Visible = $true
     $detailsButton.Text = 'Hide details'
+})
+
+$starfield2VrButton.Add_Click({
+    if ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged) {
+        Start-ProviderRoute -Provider 'starfield2vr' -SelectedProfilePath $Starfield2VrProfilePath
+    }
 })
 
 $hybridButton.Add_Click({
@@ -2015,7 +2284,260 @@ $hybridButton.Add_Click({
     }
 })
 
+# This panel is a projection of the canonical updater. The splash never downloads,
+# installs or promotes packages and never turns an updater result into launch proof.
+$updatesState = [pscustomobject]@{
+    Process = $null
+    Pipe = $null
+    Lines = (New-Object 'System.Collections.Generic.List[string]')
+    Projection = $null
+    ApplyingProjection = $false
+    Error = ''
+    ExitedAtUtc = $null
+}
+
+function Get-UpdatesDisplayText {
+    param($Value, [int]$Limit = 2048)
+    $text = ([string]$Value) -replace '[\x00-\x08\x0b\x0c\x0e-\x1f]', ''
+    if ($text.Length -gt $Limit) { return $text.Substring(0, $Limit) }
+    return $text
+}
+
+function ConvertFrom-UpdatesProjection {
+    param([string]$Line)
+    if (-not $Line -or $Line.Length -gt 32768) { throw 'updates-response-size-invalid' }
+    $result = $Line | ConvertFrom-Json
+    if (-not $result -or [string]$result.schemaVersion -cne 'stephanos.starfield-vr-updates-status.v1' -or
+        $result.ok -isnot [bool] -or $result.status -isnot [string] -or $result.detail -isnot [string] -or
+        @($result.providers).Count -gt 2) { throw 'updates-response-invalid' }
+    $seen = @{}
+    foreach ($provider in @($result.providers)) {
+        $id = [string]$provider.provider
+        if ($id -cnotin @('mutar-openxr', 'starfield2vr') -or $seen.ContainsKey($id) -or
+            $provider.pinned -isnot [bool] -or $provider.experimentalOptIn -isnot [bool] -or
+            $provider.canRollback -isnot [bool]) { throw 'updates-provider-response-invalid' }
+        $seen[$id] = $true
+        foreach ($field in @('label', 'currentVersion', 'candidateVersion', 'status', 'detail', 'releaseNotes')) {
+            if (-not $provider.PSObject.Properties[$field] -or $provider.$field -isnot [string]) {
+                throw 'updates-provider-field-invalid'
+            }
+        }
+    }
+    return $result
+}
+
+function Get-SelectedUpdatesProvider {
+    if ($updatesProvider.SelectedIndex -eq 1) { return 'starfield2vr' }
+    return 'mutar-openxr'
+}
+
+function Update-UpdatesPanel {
+    $updatesState.ApplyingProjection = $true
+    try {
+        $provider = $null
+        if ($updatesState.Projection) {
+            $selected = Get-SelectedUpdatesProvider
+            $provider = @($updatesState.Projection.providers | Where-Object { [string]$_.provider -ceq $selected }) | Select-Object -First 1
+        }
+        $busy = $null -ne $updatesState.Process
+        $updatesCheck.Enabled = -not $busy -and -not $processState.CloseRequested
+        $updatesPin.Enabled = -not $busy -and $null -ne $provider -and -not $processState.CloseRequested
+        $updatesExperimental.Enabled = -not $busy -and $null -ne $provider -and -not $processState.CloseRequested
+        $updatesRollback.Enabled = -not $busy -and $null -ne $provider -and $provider.canRollback -and
+            -not $processState.ProviderBusy -and -not $processState.CloseRequested -and
+            -not $monitorState.Process -and $monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased
+        $updatesPin.Text = if ($provider -and $provider.pinned) { 'Allow newer versions' } else { 'Keep this version' }
+        $updatesExperimental.Checked = $provider -and $provider.experimentalOptIn
+        if ($provider) {
+            $current = if ($provider.currentVersion) { Get-UpdatesDisplayText $provider.currentVersion 120 } else { 'Not recorded' }
+            $candidate = if ($provider.candidateVersion) { Get-UpdatesDisplayText $provider.candidateVersion 120 } else { 'None prepared' }
+            $updatesSummary.Text = 'Current: ' + $current + [Environment]::NewLine + 'Candidate: ' + $candidate +
+                [Environment]::NewLine + (Get-UpdatesDisplayText $provider.status 120)
+            $updatesNotes.Text = (Get-UpdatesDisplayText $provider.detail 1500) + [Environment]::NewLine +
+                [Environment]::NewLine + 'Release notes' + [Environment]::NewLine +
+                (Get-UpdatesDisplayText $provider.releaseNotes 6000)
+        } else {
+            $updatesSummary.Text = 'Current version and compatibility checks have not been read yet.'
+            $updatesNotes.Text = 'Working launch profiles remain available while update information is checked.'
+        }
+        if ($busy) { $updatesActivity.Text = 'Checking or preparing updates in the background. You can keep playing.' }
+        elseif ($updatesState.Error) { $updatesActivity.Text = $updatesState.Error }
+        elseif ($updatesState.Projection) { $updatesActivity.Text = Get-UpdatesDisplayText $updatesState.Projection.detail 280 }
+        else { $updatesActivity.Text = 'Automatic checks use official releases. Activation requires compatibility proof.' }
+    } finally { $updatesState.ApplyingProjection = $false }
+}
+
+function Start-UpdatesAction {
+    param(
+        [Parameter(Mandatory)][ValidateSet('status', 'check', 'automatic', 'rollback', 'pin', 'unpin', 'experimental-on', 'experimental-off')][string]$Action,
+        [ValidateSet('', 'mutar-openxr', 'starfield2vr')][string]$Provider = ''
+    )
+    if ($updatesState.Process -or $processState.CloseRequested) { return }
+    if ($Action -eq 'rollback' -and ($processState.ProviderBusy -or $monitorState.Process -or
+        -not $monitorState.ProviderSlotReleased -or -not (Test-MonitorProviderCustody) -or
+        (Get-Process -Name 'Starfield' -ErrorAction SilentlyContinue))) {
+        $updatesState.Error = 'Use previous version is held until the game and its provider session have finished.'
+        Update-UpdatesPanel
+        return
+    }
+    try {
+        if (-not (Test-Path -LiteralPath $updatesScript -PathType Leaf)) { throw 'updates-component-missing' }
+        $arguments = @($updatesScript, '--action', $Action)
+        if ($Provider) { $arguments += @('--provider', $Provider) }
+        $process = New-Object System.Diagnostics.Process
+        $process.StartInfo = New-MonitorProcessStartInfo -Executable $nodeExecutable -Arguments $arguments
+        $start = Start-MonitorProcess -Process $process
+        if (-not $start.Started) { $process.Dispose(); throw $start.Error }
+        $updatesState.Process = $process
+        $updatesState.Pipe = New-Object Stephanos.Starfield.MonitorPipe($process)
+        $updatesState.Pipe.CloseInput()
+        $updatesState.Lines.Clear()
+        $updatesState.ExitedAtUtc = $null
+        $updatesState.Error = ''
+        $updatesPollTimer.Start()
+        if ($start.Error) { throw $start.Error }
+    } catch {
+        $updatesState.Error = 'Update information could not be checked. Your current launch routes are unchanged.'
+    }
+    Update-UpdatesPanel
+}
+
+$updatesButton = New-Object System.Windows.Forms.Button
+$updatesButton.Location = New-Object System.Drawing.Point(196, 722)
+$updatesButton.Size = New-Object System.Drawing.Size(112, 34)
+$updatesButton.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$updatesButton.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(68, 108, 138)
+$updatesButton.BackColor = [System.Drawing.Color]::FromArgb(13, 28, 44)
+$updatesButton.ForeColor = [System.Drawing.Color]::FromArgb(198, 218, 236)
+$updatesButton.Text = 'Updates'
+$form.Controls.Add($updatesButton)
+
+$updatesForm = New-Object System.Windows.Forms.Form
+$updatesForm.Text = 'Starfield VR updates'
+$updatesForm.ClientSize = New-Object System.Drawing.Size(760, 530)
+$updatesForm.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+$updatesForm.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+$updatesForm.MaximizeBox = $false
+$updatesForm.MinimizeBox = $false
+$updatesForm.ShowInTaskbar = $false
+$updatesForm.BackColor = [System.Drawing.Color]::FromArgb(8, 18, 30)
+$updatesForm.ForeColor = [System.Drawing.Color]::FromArgb(224, 236, 247)
+$updatesForm.Font = New-Object System.Drawing.Font($fontFamily, 10)
+
+$updatesHeading = New-Object System.Windows.Forms.Label
+$updatesHeading.Location = New-Object System.Drawing.Point(22, 18)
+$updatesHeading.Size = New-Object System.Drawing.Size(710, 30)
+$updatesHeading.Font = New-Object System.Drawing.Font($fontFamily, 17, [System.Drawing.FontStyle]::Bold)
+$updatesHeading.Text = 'Latest proven compatible version'
+$updatesForm.Controls.Add($updatesHeading)
+$updatesProvider = New-Object System.Windows.Forms.ComboBox
+$updatesProvider.Location = New-Object System.Drawing.Point(22, 62)
+$updatesProvider.Size = New-Object System.Drawing.Size(260, 28)
+$updatesProvider.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+[void]$updatesProvider.Items.Add('MutaR / OpenXR')
+[void]$updatesProvider.Items.Add('Starfield2VR / Kingmemarley')
+$updatesProvider.SelectedIndex = 0
+$updatesForm.Controls.Add($updatesProvider)
+$updatesSummary = New-Object System.Windows.Forms.Label
+$updatesSummary.Location = New-Object System.Drawing.Point(22, 104)
+$updatesSummary.Size = New-Object System.Drawing.Size(710, 68)
+$updatesSummary.AutoEllipsis = $true
+$updatesForm.Controls.Add($updatesSummary)
+$updatesNotes = New-Object System.Windows.Forms.TextBox
+$updatesNotes.Location = New-Object System.Drawing.Point(22, 182)
+$updatesNotes.Size = New-Object System.Drawing.Size(710, 190)
+$updatesNotes.Multiline = $true
+$updatesNotes.ReadOnly = $true
+$updatesNotes.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
+$updatesNotes.BackColor = [System.Drawing.Color]::FromArgb(4, 12, 22)
+$updatesNotes.ForeColor = [System.Drawing.Color]::FromArgb(207, 224, 238)
+$updatesForm.Controls.Add($updatesNotes)
+
+$updatesCheck = New-Object System.Windows.Forms.Button
+$updatesCheck.Location = New-Object System.Drawing.Point(22, 388)
+$updatesCheck.Size = New-Object System.Drawing.Size(112, 34)
+$updatesCheck.Text = 'Check now'
+$updatesForm.Controls.Add($updatesCheck)
+$updatesRollback = New-Object System.Windows.Forms.Button
+$updatesRollback.Location = New-Object System.Drawing.Point(148, 388)
+$updatesRollback.Size = New-Object System.Drawing.Size(178, 34)
+$updatesRollback.Text = 'Use previous version'
+$updatesForm.Controls.Add($updatesRollback)
+$updatesPin = New-Object System.Windows.Forms.Button
+$updatesPin.Location = New-Object System.Drawing.Point(340, 388)
+$updatesPin.Size = New-Object System.Drawing.Size(190, 34)
+$updatesPin.Text = 'Keep this version'
+$updatesForm.Controls.Add($updatesPin)
+foreach ($button in @($updatesCheck, $updatesRollback, $updatesPin)) {
+    $button.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $button.BackColor = [System.Drawing.Color]::FromArgb(21, 42, 60)
+    $button.ForeColor = [System.Drawing.Color]::FromArgb(230, 240, 250)
+}
+$updatesExperimental = New-Object System.Windows.Forms.CheckBox
+$updatesExperimental.Location = New-Object System.Drawing.Point(22, 436)
+$updatesExperimental.Size = New-Object System.Drawing.Size(710, 26)
+$updatesExperimental.Text = 'Include experimental releases for this provider'
+$updatesForm.Controls.Add($updatesExperimental)
+$updatesActivity = New-Object System.Windows.Forms.Label
+$updatesActivity.Location = New-Object System.Drawing.Point(22, 474)
+$updatesActivity.Size = New-Object System.Drawing.Size(710, 42)
+$updatesActivity.ForeColor = [System.Drawing.Color]::FromArgb(154, 184, 207)
+$updatesForm.Controls.Add($updatesActivity)
+
+$updatesPollTimer = New-Object System.Windows.Forms.Timer
+$updatesPollTimer.Interval = 120
+$updatesPollTimer.Add_Tick({
+    if ($form.IsDisposed -or -not $updatesState.Process) { $updatesPollTimer.Stop(); return }
+    $line = $null
+    while ($updatesState.Pipe.TryRead([ref]$line)) {
+        if ($updatesState.Lines.Count -lt 2) { $updatesState.Lines.Add($line) }
+    }
+    if (-not $updatesState.Process.HasExited) { return }
+    if (-not $updatesState.ExitedAtUtc) { $updatesState.ExitedAtUtc = [DateTime]::UtcNow }
+    $drained = $updatesState.Pipe.Drained
+    if (-not $drained -and ([DateTime]::UtcNow - $updatesState.ExitedAtUtc).TotalSeconds -lt 5) { return }
+    $updatesPollTimer.Stop()
+    try {
+        if (-not $drained -or $updatesState.Pipe.Fault -or $updatesState.Lines.Count -ne 1) { throw 'updates-result-incomplete' }
+        $updatesState.Projection = ConvertFrom-UpdatesProjection -Line $updatesState.Lines[0]
+        if ($updatesState.Process.ExitCode -ne 0 -and $updatesState.Projection.ok) { throw 'updates-exit-result-mismatch' }
+        $updatesState.Error = if ($updatesState.Projection.ok) { '' } else { Get-UpdatesDisplayText $updatesState.Projection.detail 280 }
+    } catch {
+        $updatesState.Error = 'Update information is unavailable. Current launch routes remain available.'
+    } finally {
+        [void]$splashOwnedChildren.Remove($updatesState.Process)
+        $updatesState.Pipe.Dispose()
+        $updatesState.Pipe = $null
+        $updatesState.Process = $null
+    }
+    if ($processState.CloseRequested) { return }
+    Update-UpdatesPanel
+})
+$updatesButton.Add_Click({
+    Update-UpdatesPanel
+    if (-not $updatesForm.Visible) { $updatesForm.Show($form) }
+    $updatesForm.BringToFront()
+    if (-not $updatesState.Projection -and -not $updatesState.Process) { Start-UpdatesAction -Action 'status' }
+})
+$updatesForm.Add_FormClosing({
+    param($sender, $eventArgs)
+    if (-not $processState.CloseRequested) { $eventArgs.Cancel = $true; $updatesForm.Hide() }
+})
+$updatesProvider.Add_SelectedIndexChanged({ Update-UpdatesPanel })
+$updatesCheck.Add_Click({ Start-UpdatesAction -Action 'check' -Provider (Get-SelectedUpdatesProvider) })
+$updatesRollback.Add_Click({ Start-UpdatesAction -Action 'rollback' -Provider (Get-SelectedUpdatesProvider) })
+$updatesPin.Add_Click({
+    $action = if ($updatesPin.Text -eq 'Keep this version') { 'pin' } else { 'unpin' }
+    Start-UpdatesAction -Action $action -Provider (Get-SelectedUpdatesProvider)
+})
+$updatesExperimental.Add_CheckedChanged({
+    if ($updatesState.ApplyingProjection) { return }
+    $action = if ($updatesExperimental.Checked) { 'experimental-on' } else { 'experimental-off' }
+    Start-UpdatesAction -Action $action -Provider (Get-SelectedUpdatesProvider)
+})
+
 $form.Add_Shown({
+    Start-UpdatesAction -Action 'automatic'
     $statusLabel.Text = 'Choose a VR provider'
     $statusHint.Text = 'Nothing launches until you choose a route.'
     if (-not $monitorState.DurableCustodyReleased) {
@@ -2030,6 +2552,10 @@ try {
     [void]$form.ShowDialog()
 }
 finally {
+    $updatesPollTimer.Stop()
+    $updatesForm.Dispose()
+    if ($updatesState.Pipe) { $updatesState.Pipe.CloseInput() }
+    $focusRetryTimer.Stop()
     $checkTimer.Stop()
     $slotPollTimer.Stop()
     $readinessPollTimer.Stop()
