@@ -72,6 +72,7 @@ function Invoke-ActualSplashUiSmoke {
     [void][IO.Directory]::CreateDirectory($artifactRoot)
     $isolatedRoot = Join-Path $fixtureRoot 'actual-ui'
     $profileRoot = Join-Path $isolatedRoot 'profile'
+    $profileRoamingAppData = Join-Path $profileRoot 'AppData\Roaming'
     $tempRoot = Join-Path $isolatedRoot 'temp'
     $runtimeLocalAppData = Join-Path $tempRoot 'runtime-appdata\Local'
     $runtimeRoamingAppData = Join-Path $tempRoot 'runtime-appdata\Roaming'
@@ -80,7 +81,10 @@ function Invoke-ActualSplashUiSmoke {
     # Keep that ordinary host cache in the owned temporary area, while the entire
     # disposable USERPROFILE (including every provider/profile/save path) remains
     # under the unchanged-state assertion. No snapshot entries are excluded.
-    foreach ($directory in @($vrRoot, $tempRoot, $runtimeLocalAppData, $runtimeRoamingAppData)) {
+    # The hosted child also initializes this ordinary empty roaming directory.
+    # Provision the standard profile skeleton before the baseline snapshot;
+    # its directories and any later contents remain fully covered by that snapshot.
+    foreach ($directory in @($vrRoot, $profileRoamingAppData, $tempRoot, $runtimeLocalAppData, $runtimeRoamingAppData)) {
         [void][IO.Directory]::CreateDirectory($directory)
     }
     $utf8 = New-Object System.Text.UTF8Encoding($false)
