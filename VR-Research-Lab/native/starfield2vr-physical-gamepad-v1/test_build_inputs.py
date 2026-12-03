@@ -30,6 +30,32 @@ class BuildInputTests(unittest.TestCase):
         self.assertEqual(len(manifest["changes"]), 17)
         self.assertEqual(len(lock["dependencies"]), 12)
 
+    def test_literal_dependency_includes_require_build_root_layout(self):
+        # These are all nine literal _deps include paths in the pinned upstream.
+        headers = ("Src/PlatformHelpers.h", "Src/d3dx12.h", "Inc/SpriteBatch.h",
+                   "Inc/CommonStates.h", "Inc/DescriptorHeap.h", "Inc/ResourceUploadBatch.h",
+                   "Inc/ScreenGrab.h", "Inc/SimpleMath.h", "Inc/VertexTypes.h")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source"
+            source.mkdir()
+            includes = ["_deps/directxtk12-src/" + name for name in headers]
+            (source / "renderer.cpp").write_text("\n".join("#include <" + name + ">" for name in includes))
+            misplaced = root / "dependencies" / "directxtk12"
+            for name in headers:
+                target = misplaced / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("#pragma once\n")
+            with self.assertRaisesRegex(ValueError, "DEPENDENCY_INCLUDE_LAYOUT_MISSING"):
+                build.verify_dependency_include_layout(source, root / "build")
+            destination = build.dependency_checkout_path(root, "directxtk12")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(misplaced), str(destination))
+            self.assertEqual(build.verify_dependency_include_layout(source, root / "build"), sorted(includes))
+            (destination / headers[0]).unlink()
+            with self.assertRaisesRegex(ValueError, "DEPENDENCY_INCLUDE_LAYOUT_MISSING"):
+                build.verify_dependency_include_layout(source, root / "build")
+
     def test_checkout_override_preserves_exact_bytes_under_autocrlf(self):
         # Exercise real Git checkout conversion, including on the Windows runner.
         names = ("physical-gamepad-mode.patch.b64", "candidate-manifest.json", "dependency-lock.json")

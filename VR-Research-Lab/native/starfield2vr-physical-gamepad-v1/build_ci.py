@@ -94,6 +94,27 @@ def verify_candidate(source, manifest):
             raise ValueError("CANDIDATE_MEMBER_DIGEST_MISMATCH: " + entry["path"])
 
 
+def dependency_checkout_path(workspace, name):
+    # The pinned renderer includes DirectXTK headers through CMake's build root.
+    if name == "directxtk12":
+        return workspace / "build" / "_deps" / "directxtk12-src"
+    return workspace / "dependencies" / name
+
+
+def verify_dependency_include_layout(source, build):
+    verified = set()
+    extensions = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp"}
+    pattern = re.compile(r'^\s*#\s*include\s*[<"](_deps[/\\][^>"]+)[>"]', re.MULTILINE)
+    for file in source.rglob("*"):
+        if file.is_file() and file.suffix.lower() in extensions:
+            for include in pattern.findall(file.read_text(encoding="utf-8", errors="replace")):
+                relative = PurePosixPath(include.replace("\\", "/"))
+                if ".." in relative.parts or not build.joinpath(*relative.parts).is_file():
+                    raise ValueError("DEPENDENCY_INCLUDE_LAYOUT_MISSING: " + str(relative))
+                verified.add(str(relative))
+    return sorted(verified)
+
+
 def pe_x64_dll(path):
     raw = path.read_bytes()
     if len(raw) < 64 or raw[:2] != b"MZ":
@@ -208,18 +229,20 @@ def main():
         if changed != {entry["path"] for entry in manifest["changes"]}:
             raise RuntimeError("PATCH_CHANGED_PATH_SET_MISMATCH")
         verify_candidate(source, manifest)
+        build = workspace / "build"
         dependencies = workspace / "dependencies"
         dependencies.mkdir()
         overrides = []
         dependency_paths = {}
         for dep in lock["dependencies"]:
-            destination = dependencies / dep["name"]
+            destination = dependency_checkout_path(workspace, dep["name"])
+            destination.parent.mkdir(parents=True, exist_ok=True)
             checkout(dep["repository"], dep["commit"], destination)
             dependency_paths[dep["name"]] = destination
             evidence["dependencies"].append(dict(dep))
             if dep["name"] != "Zycore":
                 overrides.append("-DFETCHCONTENT_SOURCE_DIR_" + dep["name"].upper() + "=" + str(destination))
-        build = workspace / "build"
+        evidence["verifiedDependencyIncludePaths"] = verify_dependency_include_layout(source, build)
         absent_game = workspace / "not-a-game-installation"
         if absent_game.exists():
             raise RuntimeError("UNEXPECTED_GAME_DESTINATION")
