@@ -1084,19 +1084,94 @@ export const WINDOWS_AUTHORITY_STARFIELD_PAIRED_BLOBS_V1 = Object.freeze({
   "scripts/windows/starfield-native-monitor/analyze_paired_source_session.py": "dc7619d5091e032335750b60eb8be96a73b77c58"
 });
 
-function pairedReviewResult(eligible, findings = [], proofs = []) {
+// Exact reviewed PR3612 source coverage; no native recovery or runtime authority.
+export const WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_PATHS_V1 = Object.freeze([
+  "scripts/windows/Test-StarfieldMonitorSplash.ps1",
+  "scripts/windows/launch-starfield-vr-with-splash.ps1",
+  "scripts/windows/starfield-native-monitor/README.md",
+  "scripts/windows/starfield-native-monitor/monitor_session_custody.py",
+  "scripts/windows/starfield-native-monitor/paired_session_adapter.py",
+  "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py",
+  "scripts/windows/starfield-native-monitor/splash_monitor_bridge.py",
+  "scripts/windows/starfield-native-monitor/test_paired_session_adapter.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_cleanup_invocation.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_ownership.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_reconciliation.py",
+  "scripts/windows/starfield-native-monitor/test_windows_cleanup_ack.py"
+]);
+export const WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_SOURCE_PATHS_V1 = Object.freeze([
+  "VR-Research-Lab/native/starfield-paired-observer-v1/reconstruct_paired_loader.py",
+  "scripts/windows/Test-StarfieldMonitorSplash.ps1",
+  "scripts/windows/launch-starfield-vr-with-splash.ps1",
+  "scripts/windows/starfield-native-monitor/README.md",
+  "scripts/windows/starfield-native-monitor/analyze_native_eye_output_session.py",
+  "scripts/windows/starfield-native-monitor/analyze_paired_source_session.py",
+  "scripts/windows/starfield-native-monitor/monitor_session_custody.py",
+  "scripts/windows/starfield-native-monitor/paired_session_adapter.py",
+  "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py",
+  "scripts/windows/starfield-native-monitor/splash_monitor_bridge.py",
+  "scripts/windows/starfield-native-monitor/start_native_eye_output_session.py",
+  "scripts/windows/starfield-native-monitor/test_monitor_session_custody.py",
+  "scripts/windows/starfield-native-monitor/test_paired_session_adapter.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_cleanup_invocation.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_ownership.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_reconciliation.py",
+  "scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py",
+  "scripts/windows/starfield-native-monitor/test_windows_cleanup_ack.py"
+]);
+export const WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_BLOBS_V1 = Object.freeze({
+  "VR-Research-Lab/native/starfield-paired-observer-v1/reconstruct_paired_loader.py": "b3a7d4c2bd7bb18a379ae2746a4c129f1d6a60a4",
+  "scripts/windows/Test-StarfieldMonitorSplash.ps1": "18e5b77bdf0aacfe63d1af05dcae8d8ba5cc419d",
+  "scripts/windows/launch-starfield-vr-with-splash.ps1": "69cf1f8f07dc29ccb97d8cc67e71f195e4cd1f98",
+  "scripts/windows/starfield-native-monitor/README.md": "15de720d5e61d35d7a49d42f4f5dc76724a5190b",
+  "scripts/windows/starfield-native-monitor/analyze_native_eye_output_session.py": "7ee0c52dea2c660a758620f56fee6a4966792f50",
+  "scripts/windows/starfield-native-monitor/analyze_paired_source_session.py": "dc7619d5091e032335750b60eb8be96a73b77c58",
+  "scripts/windows/starfield-native-monitor/monitor_session_custody.py": "caa6304d1c8f104c98754f3ef7eb11468cc05e03",
+  "scripts/windows/starfield-native-monitor/paired_session_adapter.py": "acb355a5a0e75d62748d5e4c549bdb211638b054",
+  "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py": "b4e44aa91b57cc41912a8a2816e3f40d3bbf7b91",
+  "scripts/windows/starfield-native-monitor/splash_monitor_bridge.py": "e207b9ad8fd0aa8e414e28e845f94e55dce1f7f8",
+  "scripts/windows/starfield-native-monitor/start_native_eye_output_session.py": "12b2ed9066ad555f0e64b42d570bd40c7ceb57c2",
+  "scripts/windows/starfield-native-monitor/test_monitor_session_custody.py": "2e718883e07dd237503236089eb8aea521836473",
+  "scripts/windows/starfield-native-monitor/test_paired_session_adapter.py": "01e3bf8aea08e8b8cce1d8e298744b24b90a13fd",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_cleanup_invocation.py": "22c019fd3c24ec38b711a7254002f9e27d2e7a6f",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_ownership.py": "cedf791dd90061cd0c478fda5b799b7aa773e24d",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_reconciliation.py": "c524006b9ffb294922ca354e0b89d27abe710f96",
+  "scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py": "8a196edd9669dc2d85cb216fb1198456d7d8b372",
+  "scripts/windows/starfield-native-monitor/test_windows_cleanup_ack.py": "79093a3f82e2f24f5cdedbb635626f0e3c8b93a1"
+});
+
+const PRELAUNCH_REVIEW_INVARIANTS = Object.freeze({
+  'scripts/windows/starfield-native-monitor/monitor_session_custody.py': [
+    ['invocation-waits-for-ack', 'class CleanupInvocationPending(CustodyError):'],
+    ['invocation-projection-boundary', 'def cleanup_invocation_projection('],
+  ],
+  'scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py': [
+    ['shared-reconciliation-hold', 'def prelaunch_reconciliation_held('],
+    ['explicit-journal-handoff', 'host.begin_cleanup_journal_write('],
+    ['explicit-journal-repin', 'host.pin_cleanup_journal_result('],
+    ['retained-native-birth', 'def native_process_birth('],
+  ],
+  'scripts/windows/starfield-native-monitor/paired_session_adapter.py': [
+    ['bounded-cleanup-ack', 'def await_cleanup_owner('],
+    ['fresh-parent-check', 'identity_reader'],
+  ],
+  'scripts/windows/launch-starfield-vr-with-splash.ps1': [
+    ['child-windows-modules', "'System32\\WindowsPowerShell\\v1.0\\Modules'"],
+  ],
+});
+
+function pairedReviewResult(eligible, findings = [], proofs = [], sourcePaths = WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1) {
   const clean = eligible && findings.length === 0;
   return Object.freeze({schemaVersion: 'stephanos.windows-authority-specialist-review.v1', eligible, clean,
     findings: Object.freeze(findings),
-    reviewedPaths: eligible ? WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1 : Object.freeze([]),
+    reviewedPaths: eligible ? sourcePaths : Object.freeze([]),
     proofRefs: Object.freeze(clean ? proofs : []), ...FOUR_CARD_AUTHORITY_BOUNDARY,
     playableVRProven: false, gameImageTransferProven: false, performanceMeasurementProven: false,
     finalVerdict: !eligible ? 'WINDOWS_AUTHORITY_STARFIELD_PAIRED_NOT_ELIGIBLE'
       : clean ? 'WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_CLEAN' : 'WINDOWS_AUTHORITY_STARFIELD_PAIRED_FINDINGS'});
 }
 
-function pairedExactEscalation(analysis) {
-  const paths = WINDOWS_AUTHORITY_STARFIELD_PAIRED_PATHS_V1;
+function pairedExactEscalation(analysis, paths = WINDOWS_AUTHORITY_STARFIELD_PAIRED_PATHS_V1) {
   return fourCardRecord(analysis, ['schemaVersion', 'findings', 'counts', 'verdict', 'finalVerdict'])
     && analysis.schemaVersion === 'stephanos.independent-security-analysis.v1'
     && analysis.verdict === 'findings' && analysis.finalVerdict === 'INDEPENDENT_SECURITY_REVIEW_FINDINGS'
@@ -1194,19 +1269,27 @@ const PAIRED_REVIEW_INVARIANTS = Object.freeze({
 });
 
 export function analyzeWindowsAuthorityStarfieldPairedReviewV1(input = {}) {
-  if (!fourCardInertData(input) || !fourCardRecord(input,
+  // Validate inert data before reading the selector. Only these two fixed
+  // independent-review profiles exist; no caller-supplied policy or hashes.
+  if (!fourCardInertData(input)) return pairedReviewResult(false);
+  const prelaunch = input.prNumber === 3612;
+  const expectedPr = prelaunch ? 3612 : 3607;
+  const expectedBranch = prelaunch ? 'codex/starfield-prelaunch-custody-fix' : 'codex/starfield-virtual-game-test';
+  const changedPaths = prelaunch ? WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_PATHS_V1 : WINDOWS_AUTHORITY_STARFIELD_PAIRED_PATHS_V1;
+  const paths = prelaunch ? WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_SOURCE_PATHS_V1 : WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1;
+  const blobs = prelaunch ? WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_BLOBS_V1 : WINDOWS_AUTHORITY_STARFIELD_PAIRED_BLOBS_V1;
+  if (!fourCardRecord(input,
     ['repository', 'prNumber', 'branch', 'sourceHead', 'baseSha', 'analysis', 'sources', 'lineageEvidence'])
-    || input.repository !== FOUR_CARD_REPOSITORY || input.prNumber !== 3607
-    || input.branch !== 'codex/starfield-virtual-game-test'
+    || input.repository !== FOUR_CARD_REPOSITORY || input.prNumber !== expectedPr
+    || input.branch !== expectedBranch
     || typeof input.sourceHead !== 'string' || !EXACT_HEAD.test(input.sourceHead)
     || typeof input.baseSha !== 'string' || !EXACT_HEAD.test(input.baseSha) || input.sourceHead === input.baseSha
-    || !pairedExactEscalation(input.analysis)
+    || !pairedExactEscalation(input.analysis, changedPaths)
     || !fourCardExactLineage(input.lineageEvidence, input.sourceHead, input.baseSha)) return pairedReviewResult(false);
-  const paths = WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1;
   const findings = [], proofs = [], byPath = new Map();
   const reject = (code, summary, path = paths[0]) => findings.push(finding('starfield-paired-' + code, summary, path));
   if (!Array.isArray(input.sources) || input.sources.length !== paths.length)
-    reject('source-estate-invalid', 'The complete thirteen-file monitor and fixed helper estate is required.');
+    reject('source-estate-invalid', 'The complete independently reviewed monitor and fixed helper estate is required.');
   for (const row of Array.isArray(input.sources) ? input.sources : []) {
     if (!fourCardRecord(row, ['path']) || !paths.includes(row.path) || byPath.has(row.path)) {
       reject('source-estate-invalid', 'Missing, duplicate and unrelated source records are not admitted.'); continue;
@@ -1218,9 +1301,10 @@ export function analyzeWindowsAuthorityStarfieldPairedReviewV1(input = {}) {
     if (!exactSource(row, FOUR_CARD_REPOSITORY, input.sourceHead, path)) {
       reject('source-evidence-invalid', 'One exact-head, bounded, content-authenticated source record is required.', path); continue;
     }
-    if (row.blobSha !== WINDOWS_AUTHORITY_STARFIELD_PAIRED_BLOBS_V1[path])
+    if (row.blobSha !== blobs[path])
       reject('source-not-independently-reviewed', 'The complete source differs from the independently reviewed paired-monitor profile.', path);
-    for (const [code, snippet] of PAIRED_REVIEW_INVARIANTS[path] || []) {
+    for (const [code, snippet] of [...(PAIRED_REVIEW_INVARIANTS[path] || []),
+      ...(prelaunch ? PRELAUNCH_REVIEW_INVARIANTS[path] || [] : [])]) {
       if (!row.content.includes(snippet)) reject(code, 'The reviewed paired-monitor invariant is absent: ' + code, path);
     }
     proofs.push('proofs/windows-authority-starfield-paired/' + path + '@' + input.sourceHead + '#' + row.blobSha + ':' + row.size);
@@ -1283,5 +1367,5 @@ export function analyzeWindowsAuthorityStarfieldPairedReviewV1(input = {}) {
       if (!consumer.content.includes(expected)) reject('source-pin-chain-invalid', 'The current consumer must authenticate this exact helper.', owner);
     }
   }
-  return pairedReviewResult(true, findings, proofs);
+  return pairedReviewResult(true, findings, proofs, paths);
 }
