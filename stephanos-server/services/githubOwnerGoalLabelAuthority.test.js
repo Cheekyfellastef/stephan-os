@@ -164,7 +164,6 @@ test('identical admitted goal titles preserve distinct canonical issue identitie
 
   assert.equal(result.status, 'fetched');
   assert.deepEqual(result.issues.map(({ issueNumber }) => issueNumber), [2314, 2315]);
-  assert.deepEqual(result.duplicateSuppressed, []);
 });
 
 

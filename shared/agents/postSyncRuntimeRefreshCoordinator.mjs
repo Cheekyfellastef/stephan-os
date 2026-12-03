@@ -187,6 +187,8 @@ const GOVERNOR_RUNTIME_PATH = 'scripts/windows/run-vr-resource-governor.ps1';
 const SOVEREIGN_COMMANDER_RUNTIME_EXACT = new Set([
   GOVERNOR_RUNTIME_PATH,
   ...SOVEREIGN_RELAY_RUNTIME_EXACT,
+  // Recovery Guardian and GitHub observation tools are scheduled task observers.
+  'scripts/recovery-mesh-guardian-github-observation.mjs',
   'scripts/windows/status-stephanos-core-daemon.ps1',
   'scripts/stephanos-core-daemon.mjs',
   'shared/agents/stephanosCoreDaemonV1.mjs',
@@ -223,9 +225,6 @@ const SOVEREIGN_COMMANDER_RUNTIME_EXACT = new Set([
 ]);
 
 const NATURAL_EXACT = new Set([
-  // Fixed on-demand source tools: adoption does not invoke these tools.
-  'scripts/starfield-vr-aer-native-build-readiness.mjs',
-  'scripts/stephanos-github-operator-briefing.mjs',
   // Manual guarded fresh invocation only; source adoption never retargets an
   // installed shortcut or claims installation/startup acceptance.
   'scripts/windows/retarget-stephanos-local-shortcut.ps1',
@@ -253,6 +252,8 @@ const NATURAL_EXACT = new Set([
   'scripts/windows/new-vr-telemetry-session.ps1',
   'scripts/windows/read-starfield-vr-performance-diagnosis.ps1',
   'scripts/windows/run-starfield-aer-stabilizer-observe.ps1',
+  // Starfield VR AER native build readiness is a read-only qualification script.
+  'scripts/starfield-vr-aer-native-build-readiness.mjs',
   'scripts/windows/starfield-vr-flight-recorder.ps1',
   'scripts/windows/starfield-vr-performance-mode.ps1',
   'scripts/windows/starfield-vr-runtime-metrics-producer.ps1',
@@ -324,6 +325,8 @@ const NATURAL_EXACT = new Set([
   'scripts/battle-bridge-github-sync-and-refresh.mjs',
   'scripts/stephanos-codex-dispatch-mcp.mjs',
   'scripts/battle-bridge-post-sync-refresh.mjs',
+  // GitHub operator briefing is an on-demand utility.
+  'scripts/stephanos-github-operator-briefing.mjs',
   // This resident publisher owns its head fence, withdrawal and exit-75
   // reload through the existing fixed task bootstrap. Adopt source only;
   // never start/install it or infer a freshly signed native capacity.
@@ -357,6 +360,9 @@ const NATURAL_EXACT = new Set([
   ...LOCAL_LAUNCHER_FRESH_ENTRY_PATHS,
   'scripts/windows/install-forge-shadow-podman-prerequisite-v1.ps1',
   'scripts/windows/install-forge-shadow-podman-v1.ps1',
+  // Ignition supervisor is a one-shot invocation; no resident process is
+  // restarted by this source path. Source adoption confirms the checkout.
+  'scripts/ignite-stephanos-local.mjs',
 ]);
 
 const NATURAL_PREFIXES = Object.freeze([
@@ -387,12 +393,20 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // Standalone validation tools; source adoption never invokes them.
+  'scripts/check-landing-page-simple.ps1',
+  'scripts/test-landing-page-browser.ps1',
+  'scripts/validate-landing-page.mjs',
   // Hosted review job (requires GitHub Actions) and its parse-only proof fixture.
   // Source adoption is not reviewer qualification or local execution.
   'scripts/independent-merge-security-review-v2.mjs',
   'scripts/fixtures/sovereign-specialist-authority-closure-v1.mjs',
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.offlineBuild,
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.offlinePackage,
+  // Manual artwork inputs have no production importer. Source adoption must
+  // neither run the Pillow generator nor open its standalone canvas preview.
+  'media/generate_preview.py',
+  'media/preview-oneill-cylinder.html',
   'scripts/windows/Test-StarfieldMonitorSplash.ps1',
   'scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py',
   'scripts/windows/starfield-native-monitor/test_run_native_eye_output_monitor.py',
@@ -551,10 +565,19 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/windows/prepare-spatial-workspace.ps1',
   'scripts/windows/spatial-window-install-lock.ps1',
   'scripts/windows/start-spatial-window-host.ps1',
+  // This explicit wrapper only enters the same guarded Spatial starter above.
+  // Adopting either source never starts or certifies the resident Spatial host.
+  'start-spatial-helper.bat',
   'src/windows/Stephanos.SpatialWindow/SpatialWindow.cpp',
 ]);
 
 const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
+  // The root HTML still imports the stylesheet; enhancedTiles.mjs is retained
+  // after the operator removed launcher inline previews. Keep these exact assets
+  // with the existing UI owner; no wildcard admits neighboring launcher code.
+  'index.html',
+  'modules/command-deck/enhancedTiles.css',
+  'modules/command-deck/enhancedTiles.mjs',
   'main.js',
   'style.css',
   'modules/command-deck/command-deck.js',
@@ -644,12 +667,20 @@ function isOpenClawPath(path) {
 }
 
 function isUiPath(path) {
-  return path === 'shared/skill-forge/skillGrowthProjectionV1.mjs'
-    || LAUNCHER_CRITICAL_SOURCE_PATHS.has(path)
+  return LAUNCHER_CRITICAL_SOURCE_PATHS.has(path)
     || UI_BUILD_AND_PROOF_TOOLCHAIN_PATHS.has(path)
     // This exact stylesheet is imported by stephanos-ui/src/main.jsx.
     // Classify it as a UI reload, not no-runtime or a generic styles allowance.
     || path === 'shared/styles/stephanos-card-layout.css'
+  // Skill Forge modules are directly imported by stephanos-ui components:
+  // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs
+  // - They must trigger UI refresh to update browser-bundled projections.
+  || path === 'shared/skill-forge/externalSkillIntakeV1.mjs'
+  || path === 'shared/skill-forge/gateRepairSkillIntakeV1.mjs'
+  || path === 'shared/skill-forge/pinnedGithubSkillIntakeV2.mjs'
+  || path === 'shared/skill-forge/seedSkillCandidates.mjs'
+  || path === 'shared/skill-forge/skillForgeSchema.mjs'
+  || path === 'shared/skill-forge/skillGrowthProjectionV1.mjs'
     || path.startsWith('stephanos-ui/')
     || path.startsWith('system/apps/')
     || (path.startsWith('apps/') && !path.startsWith('apps/stephanos/dist/'))
@@ -673,6 +704,8 @@ function isVrAtlasProofPath(path) {
 
 function isBackendPath(path) {
   if (NATURAL_EXACT.has(path)) return false;
+  // Skill Forge modules are browser-consumed via stephanos-ui imports.
+  // Removing from backend-only to require UI refresh target for served-UI proof.
   return path.startsWith('stephanos-server/')
     || path.startsWith('shared/ai/')
     || path.startsWith('shared/runtime/')

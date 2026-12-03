@@ -677,6 +677,7 @@ export function renderProjectRegistry(projects, context, options = {}) {
 
     layout.decorateTile(tile, safeProject, blockLaunch ? null : () => launchProject(safeProject, context, { type: 'user-click', origin: 'app-tile' }));
 
+
     container.appendChild(tile);
   });
 

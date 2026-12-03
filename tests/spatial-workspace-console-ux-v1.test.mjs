@@ -1,3 +1,4 @@
+import { spatialBackdropContext } from './fixtures/spatialCanvasDrawing.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHolodeckScreen,screenCrop,screenImageRect,screenPointToSource,screenButtonLabel,SCREEN_BUTTONS,SCREEN_CONTENT} from '../apps/spatial-bridge/holodeck-screen-v1.mjs';
@@ -8,7 +9,7 @@ function screenFixture(){
   const contexts=[],inputs=[],frame={naturalWidth:1920,naturalHeight:1080};
   let state={status:'live',revision:0,message:'Synthetic fixture; no native connection.',inputStatus:''};
   const documentRef={createElement(){
-    const context={texts:[],images:[],clearRect(){this.texts=[];this.images=[];},fillRect(){},strokeRect(){},fillText(text,x,y){this.texts.push({text,x,y});},drawImage(...args){this.images.push(args);}};
+    const context={...spatialBackdropContext(),texts:[],images:[],clearRect(){this.texts=[];this.images=[];},fillRect(){},strokeRect(){},fillText(text,x,y){this.texts.push({text,x,y});},drawImage(...args){this.images.push(args);}};
     contexts.push(context);return {getContext:()=>context};
   }};
   const screen=createHolodeckScreen({documentRef,client:{getState:()=>state,getFrame:()=>state.status==='live'?frame:null,input:value=>{inputs.push(value);return true;}}});

@@ -54,7 +54,7 @@ A healthy process is reusable only when all gates pass:
 4. launcher-critical module MIME checks pass,
 5. launcher-critical source parity check (`/__stephanos/source-truth`) matches on-disk SHA-256 hashes.
 
-Any mismatch => reject reuse and force operator restart.
+Any mismatch => reject reuse and use the existing authorized supervised restart handoff below when its safety gates permit. Preserve explicit no-restart/no-reboot constraints. If safe automatic handoff is unavailable, keep the exact restart-required blocker visible and ask for operator action only when that action is genuinely required; never reuse the mismatched process.
 
 ### Restart handoff policy (localhost convergence)
 - `scripts/serve-stephanos-dist.mjs` now exposes `POST /__stephanos/restart` for supervised local ignition handoff.

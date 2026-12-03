@@ -844,7 +844,7 @@ function Ensure-StephanosBrowserSurface([System.Collections.IDictionary]$Surface
     New-Item -ItemType Directory -Force -Path $Surface.ProfilePath | Out-Null
     $profileArgument = "--user-data-dir=`"$($Surface.ProfilePath)`""
     $windowArguments = if ($Surface.UseBrowserWindow) { @('--new-window', $Surface.Url) } else { @("--app=$($Surface.Url)") }
-    Start-Process -FilePath $edgeExecutable -ArgumentList ($windowArguments + @($profileArgument, '--no-first-run')) | Out-Null
+    Start-Process -FilePath $edgeExecutable -ArgumentList (@($windowArguments) + @($profileArgument, '--no-first-run')) | Out-Null
 
     $deadline = (Get-Date).AddSeconds(20)
     do {

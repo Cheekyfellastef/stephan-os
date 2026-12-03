@@ -47,6 +47,7 @@ import {
   isTerminalizableOwnerCommandBlocker,
   projectMailboxReceiptRequestId,
   selectBattleBridgeGitHubCommandBatch,
+  validateBattleBridgeGitHubCommand,
 } from '../shared/agents/battleBridgeGitHubCommandMailbox.mjs';
 import { dispatchExactHeadWindowsBrowserProof } from '../shared/agents/exactHeadWindowsBrowserProofDispatch.mjs';
 import { appendMusicSpotifyLinkCandidate } from '../shared/agents/musicSpotifyLinkBridge.mjs';
@@ -66,13 +67,15 @@ import { classifyAllowlistedRecoveryAdapterBlocker } from '../shared/agents/reco
 import { CRITICAL_BACKLOG_DECISION } from '../shared/agents/criticalBacklogConveyor.mjs';
 import { verifyMailboxOutboxGuardLease, readJsonObject, atomicWriteJson } from './battle-bridge-github-command-mailbox-outbox-guard-v1.mjs';
 import { CANONICAL_MAILBOX_ISSUE, RETIRED_CANONICAL_MAILBOX_ISSUES } from '../shared/agents/canonicalMailboxAuthorityV1.mjs';
-import { MAILBOX_ROTATION_OPERATION, MAILBOX_ROTATION_REQUEST_ID, auditMailboxRotationComments,
+import { MAILBOX_ROTATION_OPERATION, MAILBOX_ROTATION_REQUEST_ID, MAILBOX_ROTATION_SHA, auditMailboxRotationComments,
   parseMailboxRotationComment, mailboxRotationCommandAllowed, projectMailboxRotation,
-  validateMailboxRotationRecord, projectMailboxRotationReceipt } from '../shared/agents/canonicalMailboxRotationV1.mjs';
+  validateMailboxRotationRecord, projectMailboxRotationReceipt,
+  mailboxRotationVerifyAdmissionReady } from '../shared/agents/canonicalMailboxRotationV1.mjs';
 import { createMailboxExecutionLedger } from './canonical-mailbox-execution-ledger-v1.mjs';
 import { inspectHistoricalMailboxTerminal, projectHistoricalTerminalAttestation,
   HISTORICAL_TERMINAL_ATTESTATION_VERDICT } from '../shared/agents/mailboxHistoricalTerminalAttestationV1.mjs';
-import { executeMailboxRotationOnHost, readMailboxAuthorityLiteral, verifyMailboxRotationActivationPull } from './canonical-mailbox-rotation-host-v1.mjs';
+import { executeMailboxRotationOnHost, readMailboxAuthorityLiteral, verifyMailboxRotationActivationPull,
+  refreshMailboxRotationActionsEvidence } from './canonical-mailbox-rotation-host-v1.mjs';
 import { buildMailboxRotationFence, findMailboxRotationFence } from '../shared/agents/canonicalMailboxRotationFenceV1.mjs';
 import { inventoryMailboxRotationExecution, collectMailboxActionProofsNative } from './canonical-mailbox-action-evidence-v2.mjs';
 import { readBrokeredGithubJson } from '../shared/agents/githubObservationBrokerV1.mjs';
@@ -3629,19 +3632,50 @@ function approvedRotationUpdateHead(record, mainHead) {
 }
 
 export function prepareMailboxRotationPoll(state, comments, { readComments = loadCompleteMailboxComments,
-  ledger = executionLedger, approvedUpdateHead = '' } = {}) {
+  ledger = executionLedger, approvedUpdateHead = '', now = new Date(), sourceHead = '', persist = () => {} } = {}) {
   const consumed = new Set([...(state.consumedRequestIds || []), ...(state.acceptedRequestIds || [])]);
-  const record = state.mailboxRotation;
+  let record = state.mailboxRotation;
   if (record) {
     validateMailboxRotationRecord(record);
-    if (!['VERIFIED', 'CANCELLED'].includes(record.phase)) state.mailboxRotationInventory = auditMailboxRotationComments(
-      readComments(record.predecessorIssue), { issueNumber: record.predecessorIssue, barrierCommentId: record.barrierCommentId });
+    if (!['VERIFIED', 'CANCELLED'].includes(record.phase)) {
+      let invalidated = false;
+      try {
+        state.mailboxRotationInventory = auditMailboxRotationComments(readComments(record.predecessorIssue), {
+          issueNumber: record.predecessorIssue, barrierCommentId: record.barrierCommentId,
+        });
+        const inventory = state.mailboxRotationInventory;
+        invalidated = !!(inventory.pendingBeforeBarrier.length || inventory.pendingAfterBarrier.length || inventory.acceptedIds.length);
+      } catch {
+        state.mailboxRotationInventory = null;
+        invalidated = true;
+      }
+      if (invalidated) {
+        state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
+        persist(state);
+      }
+    }
   }
+  record = state.mailboxRotation;
   const filtered = [], deferredRequestIds = [];
   for (const comment of comments) {
     const parsed = parseMailboxRotationComment(comment, CANONICAL_MAILBOX_ISSUE);
     if (parsed?.type === 'command') {
       if (ledger.has(parsed.value.requestId)) consumed.add(parsed.value.requestId);
+      if (parsed.value.operation === MAILBOX_ROTATION_OPERATION && parsed.value.rotationAction === 'VERIFY'
+        && parsed.value.transitionId === record?.transitionId && !consumed.has(parsed.value.requestId)) {
+        // The complete predecessor read can be slow. Resolve the trusted
+        // clock at admission, rather than certifying with the poll start time.
+        const admissionNow = typeof now === 'function' ? now() : now;
+        const validation = validateBattleBridgeGitHubCommand(parsed.value, {
+          authorLogin: comment.user?.login, authoredAt: comment.created_at || admissionNow, now: admissionNow,
+        });
+        // Malformed, expired and superseded packets still reach the original
+        // terminal rejection path. Only a valid waiting VERIFY is deferred.
+        if (validation.ok && (!MAILBOX_ROTATION_SHA.test(sourceHead) || parsed.value.expectedHead === sourceHead)
+          && !mailboxRotationVerifyAdmissionReady(state, { now: new Date(admissionNow).toISOString(), sourceHead })) {
+          deferredRequestIds.push(parsed.value.requestId); continue;
+        }
+      }
       if (!mailboxRotationCommandAllowed(parsed.value, parsed.commentId, record, { approvedUpdateHead })) {
         deferredRequestIds.push(parsed.value.requestId); continue;
       }
@@ -4575,6 +4609,15 @@ async function executeSelectedMailboxCommand(selected, receiptRef, state) {
       state, selectedCommentId: selected.commentId, sourceHead: readMailboxCheckoutHead(),
       readIssue: number => ghJson(['api', `repos/${BATTLE_BRIDGE_GITHUB_COMMAND_REPOSITORY}/issues/${number}`]),
       readPull: readRotationPull, readAuthoritySource: readRotationAuthoritySource,
+      readAncestry: (ancestor, head) => {
+        if (![ancestor, head].every(sha => EXACT_GIT_HEAD_PATTERN.test(sha))) return false;
+        const repo = BATTLE_BRIDGE_GITHUB_COMMAND_REPOSITORY;
+        const current = ghJson(['api', `repos/${repo}/branches/main`]);
+        if (current?.commit?.sha !== head) return false;
+        const diff = ghJson(['api', `repos/${repo}/compare/${ancestor}...${head}?per_page=1`]);
+        return diff?.base_commit?.sha === ancestor && diff.merge_base_commit?.sha === ancestor &&
+          ['ahead', 'identical'].includes(diff.status) && diff.behind_by === 0;
+      },
       readComments: loadCompleteMailboxComments, persist: saveState,
       publishFence: publishRotationFence, readActions: readRotationActions,
     }),
@@ -4670,18 +4713,19 @@ async function runBattleBridgeGitHubCommandMailboxCore({ now = () => new Date() 
   const comments = cancellation ? cancellation.comments
     : rotationActive ? loadCompleteMailboxComments(CANONICAL_MAILBOX_ISSUE) : boundedComments;
   const currentHead = readGitHubMainHead();
+  if (rotationActive && !cancellation) {
+    await refreshMailboxRotationActionsEvidence({ state, sourceHead: currentHead,
+      readActions: readRotationActions, persist: saveState, now: () => now().toISOString() });
+  }
   const rotationPoll = cancellation || prepareMailboxRotationPoll(state, comments, {
     // Full predecessor history is already authenticated for the active epoch;
     // avoid reading its 25 pages a second time in this polling cycle.
+    now, sourceHead: currentHead, persist: saveState,
     readComments: issueNumber => issueNumber === CANONICAL_MAILBOX_ISSUE
       ? comments : loadCompleteMailboxComments(issueNumber),
     approvedUpdateHead: state.mailboxRotation && currentHead !== MAILBOX_PROCESS_SOURCE_HEAD
       ? approvedRotationUpdateHead(state.mailboxRotation, currentHead) : '',
   });
-  if (rotationActive && !cancellation) {
-    try { state.mailboxRotationActions = await readRotationActions(state.mailboxRotation); }
-    catch { state.mailboxRotationActions = { complete: false, pendingRuns: [] }; }
-  }
   saveState(state);
   const batch = selectBattleBridgeGitHubCommandBatch(rotationPoll.comments, {
     consumedRequestIds: rotationPoll.consumedRequestIds,
