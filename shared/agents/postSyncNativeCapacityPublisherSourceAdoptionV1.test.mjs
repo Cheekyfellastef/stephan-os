@@ -29,7 +29,7 @@ const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const TARGETS = ['stephanos-ui-4173', 'stephanos-backend-8787', 'mission-orchestrator-worker',
   'github-command-mailbox', 'sovereign-commander', 'natural-reload'];
 const UNPAID = [...TARGETS.map(id => 'target:' + id), 'governor', 'sovereign-relay',
-  'spatial-resident', 'desktop-plugin-host'];
+  'spatial-resident', 'desktop-plugin-host', 'openclaw-approval'];
 const flags = { sovereignRelayRefreshRequired: true, governorRefreshRequired: true, spatialAdoptionRequired: true };
 const pass = sourceHead => ({ ok: true, sourceHead, exactHeadProofOk: true, blocker: '' });
 
@@ -95,7 +95,7 @@ test('unknown siblings mixed paths and unsafe input still stop before every adap
   assert.ok(classifyPostSyncRefresh(['scripts/completion-guardian.mjs']).targetIds.includes('mission-orchestrator-worker'));
 });
 
-test('actual retained 833-path source range keeps all other ten unpaid obligations and Spatial hold', () => {
+test('actual retained 833-path source range keeps all eleven unpaid obligations including OpenClaw and Spatial', () => {
   const status = execFileSync('git', ['-c', 'safe.directory=' + resolve(REPO), 'diff', '--name-status', '--find-renames',
     '--diff-filter=ACDMRT', RETAINED_BEFORE, RETAINED_AFTER, '--'],
   { cwd: REPO, encoding: 'utf8', windowsHide: true, shell: false, timeout: 10_000, maxBuffer: 2 * 1024 * 1024 });
@@ -105,7 +105,9 @@ test('actual retained 833-path source range keeps all other ten unpaid obligatio
   assert.ok(parsed.paths.includes(ENTRY));
   const plan = classifyPostSyncRefresh(parsed.paths, flags);
   assert.equal(plan.unknownPathCount, 0);
-  assert.equal(plan.classification, 'BLOCKED_SPATIAL_ADOPTION_REQUIRED');
+  assert.equal(plan.classification, 'APPROVAL_REQUIRED_OPENCLAW');
+  assert.equal(plan.openClawApprovalRequired, true);
+  assert.ok(plan.internal.openClawPaths.includes('scripts/battle-bridge-github-sync-policy.mjs'));
   assert.deepEqual(plan.targetIds, TARGETS);
   for (const key of ['pluginHostActivationRequired', 'spatialAdoptionRequired', 'sovereignRelayRefreshRequired', 'governorRefreshRequired']) assert.equal(plan[key], true);
   const project = selected => buildPostSyncRefreshProjection({ ok: false, exactHeadProofOk: false,

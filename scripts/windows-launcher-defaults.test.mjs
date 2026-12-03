@@ -159,10 +159,10 @@ test('ignition button path selects splash/status browser UI before launcher-root
   assert.match(script, /Show-IgnitionSplashScreen[\s\S]*?\$port4173Before = Get-PortListenerSnapshot -Port 4173/m, 'splash/status UI must be shown before launcher process probing/startup');
 });
 
-test('ignition process output is minimized and redirected instead of primary PowerShell wall UI', async () => {
+test('ignition process output stays hidden and redirected in attended and unattended modes', async () => {
   const script = await readFile(WINDOWS_LAUNCHER_PS1, 'utf8');
   assert.match(script, /Start-Process -FilePath 'powershell\.exe' -WorkingDirectory \$repoRoot -WindowStyle \$childWindowStyle -RedirectStandardOutput \$stdoutLog -RedirectStandardError \$stderrLog/m, 'PowerShell process must retain bounded log redirects with the adjudicated window style');
-  assert.match(script, /\$childWindowStyle = if \(\[bool\]\$Unattended\) \{ 'Hidden' \} else \{ 'Minimized' \}/m, 'unattended helpers are hidden while interactive behavior remains minimized');
+  assert.match(script, /\$childWindowStyle = 'Hidden'/m, 'attended and unattended helpers keep the console hidden while explicit approval dialogs retain their existing behavior');
   assert.doesNotMatch(script, /Start-Process -FilePath 'powershell\.exe'[\s\S]*?'-NoExit'/m, 'launcher must not keep a visible PowerShell wall open as the primary UI');
 });
 

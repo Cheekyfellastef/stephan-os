@@ -118,16 +118,23 @@ test('unknown OpenClaw scope cannot invoke the adopter and valid adoption preser
   assert.equal(classifyPostSyncRefresh(['scripts/windows/observe-post-sync-openclaw-gateway-v2.ps1']).openClawPathCount, 1);
 });
 
-test('the exact OC2 policy and proof imports retain their Gateway consumer and their other existing owners', () => {
+test('Gateway ownership follows the OC2 policy while its contract facade retains its actual hosts', () => {
   const provider = readFileSync(new URL('../../integrations/openclaw/stephanos-builder-provider/lib/oc2-deterministic-test-build.mjs', import.meta.url), 'utf8');
   assert.match(provider, /battle-bridge-github-sync-policy\.mjs/);
   const policy = readFileSync(new URL('../../scripts/battle-bridge-github-sync-policy.mjs', import.meta.url), 'utf8');
-  assert.match(policy, /postSyncPluginSourceAdoptionV1\.mjs/);
-  const inputs = ['scripts/battle-bridge-github-sync-policy.mjs', 'shared/agents/postSyncPluginSourceAdoptionV1.mjs'];
-  const plan = classifyPostSyncRefresh(inputs);
-  assert.equal(plan.openClawPathCount, 2);
+  assert.doesNotMatch(policy, /postSyncPluginSourceAdoptionV1\.mjs/);
+  const facade = readFileSync(new URL('./postSyncPluginSourceAdoptionV1.mjs', import.meta.url), 'utf8');
+  assert.match(facade, /from '\.\.\/\.\.\/scripts\/battle-bridge-github-sync-policy\.mjs'/);
+  const policyPath = 'scripts/battle-bridge-github-sync-policy.mjs';
+  const facadePath = 'shared/agents/postSyncPluginSourceAdoptionV1.mjs';
+  const plan = classifyPostSyncRefresh([policyPath, facadePath]);
+  assert.equal(plan.openClawPathCount, 1);
   assert.deepEqual(plan.targetIds, ['stephanos-backend-8787', 'mission-orchestrator-worker', 'github-command-mailbox', 'natural-reload']);
-  assert.deepEqual(getPostSyncOpenClawAdoptionScope(inputs).coveredPathIds, ['adoption-contract', 'sync-policy']);
+  assert.deepEqual(getPostSyncOpenClawAdoptionScope([policyPath]).coveredPathIds, ['sync-policy']);
+  assert.equal(getPostSyncOpenClawAdoptionScope([facadePath]), null);
+  const facadePlan = classifyPostSyncRefresh([facadePath]);
+  assert.equal(facadePlan.openClawPathCount, 0);
+  assert.deepEqual(facadePlan.targetIds, ['stephanos-backend-8787', 'mission-orchestrator-worker', 'github-command-mailbox']);
   for (const input of ['scripts/battle-bridge-github-sync-policy-v2.mjs', 'shared/agents/postSyncPluginSourceAdoptionV2.mjs'])
     assert.equal(getPostSyncOpenClawAdoptionScope([input]), null);
 });
