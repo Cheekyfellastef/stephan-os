@@ -487,7 +487,7 @@ export const WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_BLOBS_V1 = Object.freeze(
   "shared/agents/openClawBattleBridgeRecoveryExecutorV1.mjs": "e692c1b50b66d29f4d707f871f9f6de8bb901c01",
   "shared/agents/openClawBattleBridgeRecoveryExecutorV1.test.mjs": "19e6669dcdb172e70dbcbf3cc4ea4c6c4ff12531",
   "shared/agents/postSyncPluginSourceAdoptionV1.mjs": "ddf7ab87fe4b17f200d810f1e8733a1b2265ec1c",
-  "shared/agents/postSyncRuntimeRefreshCoordinator.mjs": "0ca645f27429425aa31f82a3ec1abb7b7f8a4e71",
+  "shared/agents/postSyncRuntimeRefreshCoordinator.mjs": "066a8c722018d0749a117f3004e57298b82fa5b0",
   "shared/agents/sharedAgentWorkspaceStore.mjs": "e024569140ac13b69ed981e487437162dcb01018",
   "windows/Invoke-Stephanos-Ignite-With-Approval.ps1": "936e4e82bc4b68197188f1d5894cb93830f26b46",
   "windows/Launch-Stephanos-Local.ps1": "5c31b14875855a7a60b7b042a908ec1761760177"
@@ -803,6 +803,20 @@ function inspectIgnitionDesktopSources(contents) {
     'ignition-desktop-adoption-proof-gained-execution');
 
   const coordinator = 'shared/agents/postSyncRuntimeRefreshCoordinator.mjs';
+  // Only this installer gains its existing fresh-invocation source owner.
+  // Removing the exact addition must recover the already reviewed coordinator,
+  // including every resident target, retained obligation and approval boundary.
+  const installerSourceOwner =
+    '  // The existing guarded installer owner reads this exact file in a fresh\n'
+    + '  // PowerShell child. Adoption checks HEAD only: no task registration/start,\n'
+    + '  // stored-bootstrap update, installed-window proof or signed-capacity claim.\n'
+    + "  'scripts/windows/install-stephanos-native-capacity-publisher.ps1',\n";
+  const freshSourceOwners = contents[coordinator].match(/const NATURAL_EXACT = new Set\(\[([\s\S]*?)\]\);/)?.[1];
+  if (!freshSourceOwners?.includes(installerSourceOwner)
+    || contents[coordinator].split(installerSourceOwner).length !== 2
+    || gitBlobSha(contents[coordinator].replace(installerSourceOwner, '')) !== '0ca645f27429425aa31f82a3ec1abb7b7f8a4e71') {
+    findings.push(ignitionDesktopFinding(coordinator, 'ignition-desktop-publisher-installer-source-owner-delta-invalid'));
+  }
   requireText(coordinator, "if (path === 'scripts/battle-bridge-github-sync-policy.mjs') return true;",
     'ignition-desktop-adoption-active-owner-classification-missing');
   requireText(coordinator, "return path === 'shared/agents/postSyncRuntimeRefreshCoordinator.mjs'\n    || path === 'shared/agents/postSyncPluginSourceAdoptionV1.mjs'",

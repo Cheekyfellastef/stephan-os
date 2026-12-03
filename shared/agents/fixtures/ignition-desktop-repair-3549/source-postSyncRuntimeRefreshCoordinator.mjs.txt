@@ -234,6 +234,10 @@ const NATURAL_EXACT = new Set([
   // Manual guarded fresh invocation only; source adoption never retargets an
   // installed shortcut or claims installation/startup acceptance.
   'scripts/windows/retarget-stephanos-local-shortcut.ps1',
+  // The existing guarded installer owner reads this exact file in a fresh
+  // PowerShell child. Adoption checks HEAD only: no task registration/start,
+  // stored-bootstrap update, installed-window proof or signed-capacity claim.
+  'scripts/windows/install-stephanos-native-capacity-publisher.ps1',
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.freshCapture,
   // The fixed Caravan bridge rereads and hash-checks this read-only probe in
   // a fresh bounded child. Adoption checks source only; it invokes no probe,
