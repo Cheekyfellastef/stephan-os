@@ -40,6 +40,7 @@ await import('./windowsAuthorityVrResourceGovernorReviewV1.test.mjs');
 await import('./windowsAuthoritySovereignFixedRuntimeReviewV1.test.mjs');
 await import('./windowsAuthoritySovereignReviewerProfileReviewV1.test.mjs');
 await import('./windowsAuthorityCanonicalMailboxNativeEvidenceReviewV1.test.mjs');
+await import('./windowsAuthorityIgnitionDesktopRepairV1.test.mjs');
 
 const HEAD = '7acff57ddff6a506244af99d518b9b73bf1208f6';
 const BASE = 'e31861d2d74e564cd7e15434774a3a0313721baa';
