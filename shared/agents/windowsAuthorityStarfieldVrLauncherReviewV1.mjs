@@ -1271,16 +1271,16 @@ const PAIRED_REVIEW_INVARIANTS = Object.freeze({
 export function analyzeWindowsAuthorityStarfieldPairedReviewV1(input = {}) {
   // Validate inert data before reading the selector. Only these two fixed
   // independent-review profiles exist; no caller-supplied policy or hashes.
-  if (!fourCardInertData(input)) return pairedReviewResult(false);
+  if (!fourCardInertData(input) || !fourCardRecord(input,
+    ['repository', 'prNumber', 'branch', 'sourceHead', 'baseSha', 'analysis', 'sources', 'lineageEvidence']))
+    return pairedReviewResult(false);
   const prelaunch = input.prNumber === 3612;
   const expectedPr = prelaunch ? 3612 : 3607;
   const expectedBranch = prelaunch ? 'codex/starfield-prelaunch-custody-fix' : 'codex/starfield-virtual-game-test';
   const changedPaths = prelaunch ? WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_PATHS_V1 : WINDOWS_AUTHORITY_STARFIELD_PAIRED_PATHS_V1;
   const paths = prelaunch ? WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_SOURCE_PATHS_V1 : WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1;
   const blobs = prelaunch ? WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_BLOBS_V1 : WINDOWS_AUTHORITY_STARFIELD_PAIRED_BLOBS_V1;
-  if (!fourCardRecord(input,
-    ['repository', 'prNumber', 'branch', 'sourceHead', 'baseSha', 'analysis', 'sources', 'lineageEvidence'])
-    || input.repository !== FOUR_CARD_REPOSITORY || input.prNumber !== expectedPr
+  if (input.repository !== FOUR_CARD_REPOSITORY || input.prNumber !== expectedPr
     || input.branch !== expectedBranch
     || typeof input.sourceHead !== 'string' || !EXACT_HEAD.test(input.sourceHead)
     || typeof input.baseSha !== 'string' || !EXACT_HEAD.test(input.baseSha) || input.sourceHead === input.baseSha

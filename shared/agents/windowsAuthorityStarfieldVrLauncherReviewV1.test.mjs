@@ -843,6 +843,18 @@ for (const [suffix, before, after, code] of [
 });
 
 const prelaunchFixture = JSON.parse(await readFile(new URL('./fixtures/starfield-prelaunch-monitor-3612.json', import.meta.url), 'utf8'));
+test('paired profile selection refuses non-record roots without throwing or producing proof', () => {
+  for (const candidate of [null, undefined, false, true, 0, 1, NaN, '', '3612', 1n, Symbol('input'),
+    [], [3612], () => {}, new Map(), new Set(), {}, Object.create(null)]) {
+    for (const analyze of [analyzeWindowsAuthorityStarfieldPairedReviewV1, analyzeWindowsAuthoritySpecialistReview]) {
+      let result;
+      assert.doesNotThrow(() => { result = analyze(candidate); });
+      assert.equal(result.eligible, false);
+      assert.equal(result.clean, false);
+      assert.deepEqual(result.proofRefs, []);
+    }
+  }
+});
 function prelaunchInput() {
   const candidate = pairedInput();
   candidate.prNumber = 3612;
