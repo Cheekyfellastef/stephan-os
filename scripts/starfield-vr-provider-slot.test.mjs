@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFile, mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -230,6 +230,23 @@ test('manifest game root is bound to exact Starfield executable identity', async
     () => buildProviderSlotPlan({ manifestPath: fx.manifestPath, provider: 'vorpx' }),
     /game-executable-path-not-fixed/,
   );
+});
+
+test('directory identity accepts its existing filesystem spelling and binds the resolved path and inode', async t => {
+  const fx = await transactionFixture(t);
+  const canonical = await realpath(fx.game);
+  const info = await lstat(fx.game, { bigint: true });
+  const normalize = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+  const plan = await buildProviderSlotPlan(fx.options);
+  assert.equal(plan.gameRootIdentity, info.dev + ':' + info.ino + ':' + normalize(canonical));
+  const resolvedManifest = { ...fx.manifest, gameRoot: canonical,
+    gameExecutablePath: path.join(canonical, 'Starfield.exe'), liveSlotPath: path.join(canonical, 'dxgi.dll') };
+  await writeFile(fx.manifestPath, JSON.stringify(resolvedManifest));
+  const resolvedPlan = await buildProviderSlotPlan(fx.options);
+  assert.equal(resolvedPlan.gameRootIdentity, plan.gameRootIdentity);
+  t.diagnostic(JSON.stringify({ platform: process.platform,
+    gameRootSpellingDiffersFromRealpath: normalize(fx.game) !== normalize(canonical),
+    dosShortNameComponentObserved: /(?:^|[\\/])[^\\/]*~[0-9]+(?:[\\/]|$)/.test(fx.game) }));
 });
 
 test('authoritative receipt failure rolls provider mutation back before backups are discarded', async () => {
@@ -863,7 +880,9 @@ test('real OS-lifetime exclusion rejects competing CLI writers and releases afte
     new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error('native-slot-mutex-timeout')), 10000); timer.unref(); })]);
   assert.equal(held.held, true, held.error || 'Native slot mutex was not acquired.');
   const alternate = path.join(fx.vr, 'alternate-provider-cache.json');
-  await writeFile(alternate, JSON.stringify(fx.manifest));
+  const resolvedGame = await realpath(fx.game);
+  await writeFile(alternate, JSON.stringify({ ...fx.manifest, gameRoot: resolvedGame,
+    gameExecutablePath: path.join(resolvedGame, 'Starfield.exe'), liveSlotPath: path.join(resolvedGame, 'dxgi.dll') }));
   const blocked = spawnSync(process.execPath, [providerSlotScript, '--manifest', alternate, '--provider', 'mutar-openxr', '--apply'], { encoding: 'utf8' });
   assert.equal(blocked.status, 2, blocked.stdout + blocked.stderr);
   assert.match(blocked.stderr, /provider-slot-busy/);

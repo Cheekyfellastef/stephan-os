@@ -98,7 +98,8 @@ async function gameRootIdentity(gameRoot) {
   const info = await lstat(gameRoot, { bigint: true });
   requireCondition(info.isDirectory(), 'provider-slot-game-root-not-directory');
   const canonical = normalized(await realpath(gameRoot));
-  requireCondition(canonical === normalized(gameRoot), 'provider-slot-game-root-not-canonical');
+  // Windows short and long names can identify the same non-reparse directory.
+  // Bind the resolved path and file identity, not the caller's path spelling.
   return info.dev + ':' + info.ino + ':' + canonical;
 }
 

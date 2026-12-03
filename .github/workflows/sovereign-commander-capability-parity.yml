@@ -436,6 +436,7 @@ jobs:
         with:
           node-version: '24'
       - name: Parse Starfield launch and shortcut scripts under Windows PowerShell 5.1
+        id: starfield_parse
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -453,10 +454,12 @@ jobs:
       - name: Windows VR diagnosis empty and single-value array regression
         run: node --test scripts/starfield-vr-flight-recorder.test.mjs
       - name: Starfield splash protocol and actual four-card UI under Windows PowerShell
+        id: starfield_ui
+        if: ${{ !cancelled() && steps.starfield_parse.outcome == 'success' }}
         shell: powershell
         run: ./scripts/windows/Test-StarfieldMonitorSplash.ps1 -UiSmoke -UiSmokeArtifacts "${{ runner.temp }}/starfield-splash-ui-proof"
       - name: Retain actual Starfield splash UI and cleanup proof
-        if: always()
+        if: ${{ !cancelled() && steps.starfield_ui.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
         with:
           name: starfield-splash-ui-${{ github.run_id }}-${{ github.run_attempt }}
