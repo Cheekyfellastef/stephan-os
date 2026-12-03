@@ -22,6 +22,7 @@ import {
 // Source/fixture proof only. No installed task, publisher, key store, Ollama,
 // native producer or service is invoked. Fixture signing keys stay in memory.
 const ENTRY = 'scripts/stephanos-native-capacity-publisher.mjs';
+const INSTALLER = 'scripts/windows/install-stephanos-native-capacity-publisher.ps1';
 const A = 'a'.repeat(40), B = 'b'.repeat(40);
 const RETAINED_BEFORE = 'd729d17c65298e4c27305bca243848585a5bc8aa';
 const RETAINED_AFTER = '97a09c75abf744e1ee91f3fb6fd4601412aee437';
@@ -42,7 +43,7 @@ function naturalAdapter(observedHead, calls) {
   } });
 }
 
-async function runEntry(observedHead = B) {
+async function runEntry(observedHead = B, changedPaths = [ENTRY]) {
   const calls = [], forbidden = [];
   const fixed = naturalAdapter(observedHead, calls);
   const adapters = Object.fromEntries(['refreshUi', 'proveVrAtlas', 'restartBackend', 'restartMissionWorker',
@@ -50,7 +51,7 @@ async function runEntry(observedHead = B) {
     'installPublisher', 'startPublisher', 'stopPublisher', 'createSigningKey', 'probeNativeCapacity',
     'qualifyNativeCapacity', 'publishNativeCapacity'].map(name => [name, () => { forbidden.push(name); assert.fail(name); }]));
   adapters.confirmNaturalReload = ({ afterHead }) => fixed.confirmNaturalReload({ afterHead, repoRoot: REPO });
-  const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B, changedPaths: [ENTRY], adapters });
+  const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B, changedPaths, adapters });
   return { result, calls, forbidden };
 }
 
@@ -77,10 +78,33 @@ test('exact resident publisher entry uses source-only natural adoption and its e
   assert.equal(Object.hasOwn(projection, 'sourceAuthority'), false);
 });
 
+test('exact publisher installer adopts source through HEAD observation without task or capacity claims', async () => {
+  const plan = classifyPostSyncRefresh([INSTALLER]);
+  assert.equal(plan.classification, 'REFRESH_READY');
+  assert.deepEqual(plan.targetIds, ['natural-reload']);
+  assert.equal(plan.noRuntimePathCount, 0);
+  assert.equal(plan.openClawApprovalRequired, false);
+  const { result, calls, forbidden } = await runEntry(B, [INSTALLER]);
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(forbidden, []);
+  const projection = buildPostSyncRefreshProjection(result, { beforeHead: A, afterHead: B });
+  assert.deepEqual(projection.targetIds, ['natural-reload']);
+  assert.equal(projection.resultTargets[0].exactHeadProofOk, true);
+  for (const record of [result, projection, projection.resultTargets[0]]) {
+    for (const key of ['taskInstalled', 'taskName', 'startRequested', 'bootstrapExecutable',
+      'signedCapacityProven', 'capacityReceipt', 'sourceAuthority', 'installedWindowHidden']) {
+      assert.equal(Object.hasOwn(record, key), false, key);
+    }
+  }
+});
+
 test('unknown siblings mixed paths and unsafe input still stop before every adapter', async () => {
   for (const changedPaths of [[ENTRY + '.extra'], ['scripts/stephanos-native-capacity-publisher-v2.mjs'],
     ['scripts/stephanos-native-capacity-publisher-source-gate.mjs'],
-    ['scripts/windows/install-stephanos-native-capacity-publisher.ps1'],
+    ['scripts/windows/install-stephanos-native-capacity-publisher-v2.ps1'],
+    [INSTALLER + '.extra'], ['scripts/windows/Install-stephanos-native-capacity-publisher.ps1'],
+    [INSTALLER, 'scripts/windows/install-unreviewed-publisher.ps1'],
     [ENTRY, 'scripts/stephanos-native-capacity-unreviewed.mjs'], [ENTRY, '../outside.mjs']]) {
     let invocations = 0;
     const adapters = new Proxy({}, { get() { return () => { invocations++; assert.fail('unadmitted effect'); }; } });
@@ -116,6 +140,9 @@ test('actual retained 833-path source range keeps all eleven unpaid obligations 
   const record = project(plan);
   assert.equal(record.finalVerdict, 'POST_SYNC_RUNTIME_REFRESH_BLOCKED');
   assert.deepEqual(projectPostSyncRemainingIgnitionObligationsV1(record, RETAINED_AFTER).remaining, UNPAID);
+  const withInstaller = project(classifyPostSyncRefresh([...parsed.paths, INSTALLER], flags));
+  assert.equal(withInstaller.unknownPathCount, 0);
+  assert.deepEqual(projectPostSyncRemainingIgnitionObligationsV1(withInstaller, RETAINED_AFTER).remaining, UNPAID);
   const mixed = project(classifyPostSyncRefresh([...parsed.paths, 'scripts/unreviewed-publisher-sibling.mjs'], flags));
   assert.deepEqual(projectPostSyncRemainingIgnitionObligationsV1(mixed, RETAINED_AFTER).remaining,
     [...UNPAID, 'unclassified-path']);
@@ -140,15 +167,17 @@ test('fixed changed-status adapter refuses removal and rename-away without hidin
 });
 
 test('a missing failed or wrong-head natural result cannot pay publisher source adoption', async () => {
-  const stale = await runEntry(A);
-  assert.equal(stale.result.ok, false);
-  assert.equal(stale.result.exactHeadProofOk, false);
-  assert.deepEqual(stale.forbidden, []);
-  for (const response of [undefined, { ...pass(B), ok: false }, { ...pass(B), exactHeadProofOk: false }]) {
-    const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B, changedPaths: [ENTRY],
-      adapters: { confirmNaturalReload: async () => response } });
-    assert.equal(result.ok, false);
-    assert.equal(buildPostSyncRefreshProjection(result, { beforeHead: A, afterHead: B }).resultTargets[0].ok, false);
+  for (const source of [ENTRY, INSTALLER]) {
+    const stale = await runEntry(A, [source]);
+    assert.equal(stale.result.ok, false);
+    assert.equal(stale.result.exactHeadProofOk, false);
+    assert.deepEqual(stale.forbidden, []);
+    for (const response of [undefined, { ...pass(B), ok: false }, { ...pass(B), exactHeadProofOk: false }]) {
+      const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B, changedPaths: [source],
+        adapters: { confirmNaturalReload: async () => response } });
+      assert.equal(result.ok, false);
+      assert.equal(buildPostSyncRefreshProjection(result, { beforeHead: A, afterHead: B }).resultTargets[0].ok, false);
+    }
   }
 });
 
