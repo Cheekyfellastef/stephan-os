@@ -172,7 +172,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
 </script>
 
 <script type="module">
-    import { createHolodeckEntryLifecycle, enterHolodeckBaseline, inspectHolodeckBaselineCapabilities } from './holodeck-baseline-v0.mjs';
+    import { createHolodeckEntryLifecycle, enterHolodeckBaseline, createHolodeckCapabilityObserver } from './holodeck-baseline-v0.mjs';
     import { createHolodeckRoomRenderer } from './holodeck-room-v1.mjs';
     import { createHolodeckCubeScene } from './holodeck-cube-scene-v1.mjs';
     import { createHolodeckCubeStore } from './holodeck-cube-store-v1.mjs';
@@ -483,7 +483,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       else if (!immersiveActive) playPreview();
     });
     window.addEventListener('pagehide', event => {workspaceEntry.stop();comfort.flush();furniture.flush();stopMicTest();cubeScene.stop();void client.pagehide(event);});
-    window.addEventListener('pageshow', event => {if(event.persisted&&!immersiveActive){playPreview();void refreshCapabilities();}});
+    window.addEventListener('pageshow', event => {if(event.persisted&&!immersiveActive)playPreview();});
     document.getElementById('preview-cube').addEventListener('change', playPreview);
     for (const [id,action] of Object.entries({
       'cube-drop': () => { const cube=selectedCube(),reset=cube.reset(); if(reset.resetPlaced===false)return reset; cube.grab('preview'); const p=cube.getState().position; cube.moveHeld([p[0],1.6,p[2]]); cube.release(); },
@@ -507,13 +507,16 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       vrLabStatus.textContent = routeTruth;
       commandDeckStatus.textContent = routeTruth;
     }
-    async function refreshCapabilities({ preserveReason = false } = {}) {
-      const capability = await inspectHolodeckBaselineCapabilities();
+    let capabilityObserver;
+    function applyCapabilities(capability, { preserveReason = false } = {}) {
       lastCapability = capability;
       webxrStatus.textContent = capability.immersiveSupported ? 'yes · immersive-vr' : capability.webxrAvailable ? 'yes · immersive unavailable' : 'no';
       deviceStatus.textContent = capability.device;
       if (!preserveReason && !workspaceEntry.isBusy()) sessionReason.textContent = capability.reason;
       enterButton.disabled = workspaceEntry.isBusy() || !capability.immersiveSupported;
+    }
+    async function refreshCapabilities(options) {
+      return capabilityObserver?.refresh(options);
     }
     const workspaceEntry = createHolodeckEntryLifecycle({
       enterRoom: enterHolodeckBaseline,
@@ -548,6 +551,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         void refreshCapabilities({ preserveReason: true });
       },
     });
+    capabilityObserver = createHolodeckCapabilityObserver({ onCapability: applyCapabilities });
     enterButton.addEventListener('click', () => {
       // The adapter calls requestSession now, within this click. Remote telemetry
       // and its timeouts never precede or delay the browser's user-activation gate.
@@ -583,7 +587,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     window.addEventListener('offline', refreshExternalRouteTruth);
     refreshExternalRouteTruth();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('./service-worker.js', { scope: './' }).catch((error) => { sessionReason.textContent = `Offline shell registration failed: ${error.message}`; });
-    refreshCapabilities();
+    void capabilityObserver.start();
   </script>
 </body>
 </html>
