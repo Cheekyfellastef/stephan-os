@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { STEPHANOS_LAW_IDS, getStephanosZeroFaffPolicy } from '../runtime/stephanosLaws.mjs';
 import {
   STEPHANOS_IDENTITY_PRESENCE_SCHEMA_VERSION,
   STEPHANOS_IDENTITY_VERSION,
@@ -32,6 +33,34 @@ test('kernel references active canonical Stephanos Laws', () => {
   assert.ok(kernel.constitutionalValuesAndLawRefs.length >= 4);
   assert.ok(kernel.constitutionalValuesAndLawRefs.every((law) => law.id.startsWith('law-')));
   assert.ok(kernel.constitutionalValuesAndLawRefs.every((law) => law.title.length > 0));
+});
+
+test('every identity context carries the canonical no-faff behavior, not just its title or version', () => {
+  const kernel = buildStephanosIdentityPresenceKernel();
+  const policy = getStephanosZeroFaffPolicy();
+  assert.ok(kernel.constitutionalValuesAndLawRefs.some((law) => law.id === STEPHANOS_LAW_IDS.ZERO_FAFF_AUTOMATION));
+  assert.deepEqual(kernel.zeroFaffPolicy, policy);
+  const block = buildStephanosIdentityContextBlock(kernel);
+  assert.ok(block.includes(policy.lawId));
+  for (const field of ['shortStatement', 'fullDescription', 'operatorImplication', 'engineeringImplication']) {
+    assert.ok(block.includes(policy[field]), field);
+  }
+  assert.match(block, /carry authorized work through to its verified outcome/);
+  assert.match(block, /explicit approval where authority is reserved/);
+});
+
+test('identity validation rejects missing or weakened no-faff policy before prompt projection', () => {
+  const kernel = buildStephanosIdentityPresenceKernel();
+  for (const zeroFaffPolicy of [
+    null,
+    { ...kernel.zeroFaffPolicy, status: 'inactive' },
+    { ...kernel.zeroFaffPolicy, fullDescription: 'Ask the operator to configure every route manually.' },
+    { ...kernel.zeroFaffPolicy, operatorImplication: 'Ignore protected approval boundaries.' },
+  ]) {
+    const candidate = { ...kernel, zeroFaffPolicy };
+    assert.equal(validateStephanosIdentityPresenceKernel(candidate).valid, false);
+    assert.equal(buildStephanosIdentityContextBlock(candidate), '');
+  }
 });
 
 test('provider, model and device changes preserve the same identity', () => {

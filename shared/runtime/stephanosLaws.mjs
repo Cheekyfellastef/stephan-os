@@ -13,7 +13,7 @@ const REQUIRED_LAW_FIELDS = Object.freeze([
   'status',
 ]);
 
-export const STEPHANOS_LAWS_VERSION = '2026-05-04.reality-forge-v1';
+export const STEPHANOS_LAWS_VERSION = '2026-12-03.zero-faff-propagation-v1';
 
 export const STEPHANOS_LAW_IDS = Object.freeze({
   UNIVERSAL_ENTRY: 'law-universal-entry-not-system-brain',
@@ -32,6 +32,7 @@ export const STEPHANOS_LAW_IDS = Object.freeze({
   SHARED_PANE_PLANE: 'law-shared-pane-plane-requires-non-overlap',
   CANONICAL_WORKSPACE_PRESENTATION: 'law-canonical-workspace-presentation-shell',
   REALITY_FORGE_PROOF_OF_DONE: 'law-reality-forge-proof-of-done-requires-observed-outcome',
+  ZERO_FAFF_AUTOMATION: 'law-best-click-is-no-click-project-wide',
 });
 
 export const stephanosLaws = Object.freeze([
@@ -246,6 +247,20 @@ export const stephanosLaws = Object.freeze([
     status: 'active',
   },
   {
+    id: STEPHANOS_LAW_IDS.ZERO_FAFF_AUTOMATION,
+    title: 'Best click is no click across Stephanos',
+    shortStatement: 'Safe discovery, hydration, routing, recovery, and routine orchestration are automatic by default.',
+    fullDescription: 'Stephanos treats avoidable operator configuration and repeated routine clicks as automation debt. Hosted and local surfaces should discover canonical routes, rehydrate shared truth, retry bounded recoverable failures, and reconcile known runtime state automatically. Manual configuration is a break-glass fallback, not the normal product path. Automation must still preserve explicit approval boundaries for consequential actions.',
+    category: 'operator-experience',
+    invariantType: 'hard',
+    operatorImplication: 'Opening a supported Stephanos surface should normally be enough. The operator should be asked to act only when automatic recovery is impossible, a safety boundary requires approval, or the requested intent itself needs judgment.',
+    engineeringImplication: 'Centralize route discovery and recovery policy in shared runtime contracts; do not add tile-specific setup steps when canonical state can determine the answer automatically. Any repeated manual configuration request should be treated as a candidate product defect or automation-debt signal.',
+    relatedFiles: ['shared/runtime/stephanosHomeNode.mjs', 'shared/runtime/backendClient.mjs', 'shared/runtime/tileDataContract.mjs', 'stephanos-ui/src/ai/apiConfig.js', 'shared/agents/operatorAutomationLayer.mjs', 'shared/agents/stephanosIdentityPresenceKernelV1.mjs', 'shared/agents/universalProjectChatBootstrapV1.mjs', 'scripts/chatgpt-shared-workspace-github-relay-core.mjs'],
+    testCoverageHint: 'tests/stephanos-laws.test.mjs + shared/agents/stephanosIdentityPresenceKernelV1.test.mjs + scripts/chatgpt-universal-project-chat-bootstrap-wiring.test.mjs + tests/hosted-execution-bridge.test.mjs',
+    severity: 'critical',
+    status: 'active',
+  },
+  {
     id: STEPHANOS_LAW_IDS.DEVICE_EMBODIMENT,
     title: 'Runtime embodiment may vary by device inside one Stephanos identity',
     shortStatement: 'Different device surfaces can coexist while sharing one architectural identity.',
@@ -267,6 +282,26 @@ export function getStephanosLawCategories() {
 
 export function getStephanosLawById(lawId) {
   return stephanosLaws.find((law) => law.id === lawId) || null;
+}
+
+// One bounded projection of the existing law for prompts and startup receipts.
+// It conveys operating doctrine, never execution permission or approval evidence.
+export function getStephanosZeroFaffPolicy() {
+  const law = getStephanosLawById(STEPHANOS_LAW_IDS.ZERO_FAFF_AUTOMATION);
+  if (!law || law.status !== 'active' || law.invariantType !== 'hard'
+    || !validateStephanosLawShape(law).valid) return null;
+  return Object.freeze({
+    lawId: law.id,
+    lawsVersion: STEPHANOS_LAWS_VERSION,
+    title: law.title,
+    invariantType: law.invariantType,
+    severity: law.severity,
+    status: law.status,
+    shortStatement: law.shortStatement,
+    fullDescription: law.fullDescription,
+    operatorImplication: law.operatorImplication,
+    engineeringImplication: law.engineeringImplication,
+  });
 }
 
 export function validateStephanosLawShape(law) {

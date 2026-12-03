@@ -23,3 +23,13 @@ test('specialist wrapper pins and checks the dedicated Forge WSL2 reviewer', () 
   assert.match(wrapperSource, /if \(wsl2Result\.eligible\) return wsl2Result/);
   assert.match(wrapperSource, /return base\.analyzeWindowsAuthoritySpecialistReview\(input\)/);
 });
+
+test('specialist wrapper verifies the current Starfield launcher reviewer before importing it', () => {
+  const launcherReviewer = readFileSync(new URL('./windowsAuthorityStarfieldVrLauncherReviewV1.mjs', import.meta.url), 'utf8');
+  assert.match(wrapperSource, new RegExp(`STARFIELD_VR_LAUNCHER_BLOB_SHA = '${gitBlobSha(launcherReviewer)}'`));
+  const verification = wrapperSource.indexOf('const starfieldVrLauncherModule = provePinnedModule(STARFIELD_VR_LAUNCHER_PATH, STARFIELD_VR_LAUNCHER_BLOB_SHA);');
+  const loading = wrapperSource.indexOf('const starfieldVrLauncher = await import(starfieldVrLauncherModule.url.href);');
+  assert.ok(verification >= 0 && loading > verification);
+  assert.match(wrapperSource, /if \(observedBlobSha !== expectedBlobSha\)/);
+  assert.match(wrapperSource, /throw new Error\(`WINDOWS_AUTHORITY_SPECIALIST_PIN_MISMATCH:/);
+});

@@ -1,9 +1,32 @@
+import {
+  PERSONAL_REPOSITORY_EVIDENCE_JOB,
+  PERSONAL_REPOSITORY_APPROVAL_JOB,
+  PERSONAL_REPOSITORY_MERGE_JOB,
+  PERSONAL_REPOSITORY_PRIOR_ATTEMPT_JOB_PROOF_MAX,
+  validatePersonalRepositoryPriorJobEnvelope,
+  validatePersonalRepositoryReadOnlyPriorFailure
+} from './protectedMergeReadOnlyPriorFailureV1.mjs';
+import { PROTECTED_WORKFLOW_MAILBOX_TRANSPORT_ACTOR } from './protectedWorkflowDispatchMailboxV1.mjs';
+import { validateProtectedReadyReviewLifecycleEvidence } from './protectedReadyReviewLifecycleV1.mjs';
+import { independentReviewWorkflowDispatchRunNameV1 } from './independentReviewWorkflowDispatchLaunchReceiptV1.mjs';
+import { createHash } from 'node:crypto';
+import { types } from 'node:util';
 import { inflateRawSync } from 'node:zlib';
 import {
+  INDEPENDENT_REVIEW_WORKFLOW_NAME,
   OPERATOR_MERGE_ENVIRONMENT,
   OPERATOR_MERGE_REVIEWER,
   validateProtectedEnvironment,
 } from './operatorMergeApprovalGate.mjs';
+
+export {
+  PERSONAL_REPOSITORY_EVIDENCE_JOB,
+  PERSONAL_REPOSITORY_APPROVAL_JOB,
+  PERSONAL_REPOSITORY_MERGE_JOB,
+  PERSONAL_REPOSITORY_PRIOR_ATTEMPT_JOB_PROOF_MAX,
+  validatePersonalRepositoryPriorJobEnvelope,
+  validatePersonalRepositoryReadOnlyPriorFailure
+} from './protectedMergeReadOnlyPriorFailureV1.mjs';
 
 const SHA_PATTERN = /^[a-f0-9]{40}$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
@@ -11,7 +34,13 @@ const ARTIFACT_DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
 const REPOSITORY_PATTERN = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i;
 const BRANCH_PATTERN = /^[a-z0-9][a-z0-9._/-]{0,239}$/i;
 const EXPLICIT_TIMEZONE = /(?:Z|[+-]\d{2}:\d{2})$/i;
-const PERSONAL_REPOSITORY_ACTIVE_RUN_STATUSES = new Set(['queued', 'in_progress']);
+// A protected environment may keep the run at GitHub's `waiting` state
+// briefly after the owner approves it, even when the protected merge job
+// has begun. This is a run-identity observation only. The actual merge job
+// remains gated by the environment's authenticated owner approval, exact
+// head/base/tree checks, independent review and replay/lease protections.
+// Never admit a terminal or cancelled run through this observation.
+const PERSONAL_REPOSITORY_ACTIVE_RUN_STATUSES = new Set(['queued', 'in_progress', 'waiting']);
 const PERSONAL_REPOSITORY_RULESET_PROOF_PATHS = Object.freeze([
   /^\/repos\/[^/?]+\/[^/?]+$/,
   /^\/repos\/[^/?]+\/[^/?]+\/rules\/branches\/main\?per_page=100&page=(?:[1-9]|1[0-9]|20)$/,
@@ -20,9 +49,6 @@ const PERSONAL_REPOSITORY_RULESET_PROOF_PATHS = Object.freeze([
 
 export const PERSONAL_REPOSITORY_WORKFLOW_PATH = '.github/workflows/operator-merge-approval-gate.yml';
 export const PERSONAL_REPOSITORY_WORKFLOW_NAME = 'Protected Operator Merge Queue Boundary';
-export const PERSONAL_REPOSITORY_EVIDENCE_JOB = 'personal-repository-evidence';
-export const PERSONAL_REPOSITORY_APPROVAL_JOB = 'operator-personal-repository-approval';
-export const PERSONAL_REPOSITORY_MERGE_JOB = 'operator-personal-repository-squash-merge';
 export const PERSONAL_REPOSITORY_REQUIRED_CHECK = 'protected-merge-source-proof';
 export const PERSONAL_REPOSITORY_MODE = 'user-owned-protected-squash';
 export const PERSONAL_REPOSITORY_AUTHORITY = 'github-actions-protected-environment-exact-head-squash-only';
@@ -31,131 +57,6 @@ export const PERSONAL_REPOSITORY_CHECK_SNAPSHOT_CONVERGENCE_TIMEOUT_MS = 120_000
 export const PERSONAL_REPOSITORY_CHECK_SNAPSHOT_POLL_INTERVAL_MS = 5_000;
 export const PERSONAL_REPOSITORY_ARTIFACT_ARCHIVE_MAX_BYTES = 256 * 1024;
 export const PERSONAL_REPOSITORY_ARTIFACT_PAYLOAD_MAX_BYTES = 256 * 1024;
-export const PERSONAL_REPOSITORY_PRIOR_ATTEMPT_JOB_PROOF_MAX = 8;
-
-export function validatePersonalRepositoryPriorJobEnvelope(run = {}, job = {}) {
-  const blockers = [];
-  const repository = workflowRepository(run);
-  const runId = strictPositiveInteger(run?.id);
-  const runAttempt = strictPositiveInteger(job?.run_attempt);
-  const jobId = strictPositiveInteger(job?.id);
-  const expectedJobUrl = `https://api.github.com/repos/${repository}/actions/jobs/${jobId}`;
-  const expectedRunUrl = `https://api.github.com/repos/${repository}/actions/runs/${runId}`;
-  const expectedCheckRunUrl = `https://api.github.com/repos/${repository}/check-runs/${jobId}`;
-  const expectedHtmlUrl = `https://github.com/${repository}/actions/runs/${runId}/job/${jobId}`;
-  if (!REPOSITORY_PATTERN.test(repository)) blockers.push('prior-job-repository-invalid');
-  if (!runId) blockers.push('prior-run-id-invalid');
-  if (!jobId) blockers.push('prior-job-id-invalid');
-  if (!runAttempt || runAttempt > strictPositiveInteger(run?.run_attempt)) blockers.push('prior-job-attempt-invalid');
-  if (strictPositiveInteger(job?.run_id) !== runId) blockers.push('prior-job-parent-run-mismatch');
-  if (text(job?.workflow_name) !== text(run?.name)) blockers.push('prior-job-workflow-name-mismatch');
-  if (text(job?.head_branch) !== text(run?.head_branch)) blockers.push('prior-job-head-branch-mismatch');
-  if (text(job?.head_sha).toLowerCase() !== text(run?.head_sha).toLowerCase()) blockers.push('prior-job-head-sha-mismatch');
-  if (text(job?.url) !== expectedJobUrl) blockers.push('prior-job-api-url-mismatch');
-  if (text(job?.run_url) !== expectedRunUrl) blockers.push('prior-job-run-url-mismatch');
-  if (text(job?.check_run_url) !== expectedCheckRunUrl) blockers.push('prior-job-check-run-url-mismatch');
-  if (text(job?.html_url) !== expectedHtmlUrl) blockers.push('prior-job-html-url-mismatch');
-  return Object.freeze({
-    valid: blockers.length === 0,
-    receipt: blockers.length === 0 ? Object.freeze({
-      id: jobId,
-      runId,
-      runAttempt,
-      workflowName: text(job?.workflow_name),
-      headBranch: text(job?.head_branch),
-      headSha: text(job?.head_sha).toLowerCase(),
-      name: text(job?.name),
-      status: text(job?.status).toLowerCase(),
-      conclusion: text(job?.conclusion).toLowerCase(),
-      url: text(job?.url),
-      runUrl: text(job?.run_url),
-      checkRunUrl: text(job?.check_run_url),
-      htmlUrl: text(job?.html_url),
-    }) : null,
-    blockers: Object.freeze(unique(blockers)),
-    finalVerdict: blockers.length
-      ? 'PERSONAL_REPOSITORY_PRIOR_JOB_ENVELOPE_BLOCKED'
-      : 'PERSONAL_REPOSITORY_PRIOR_JOB_ENVELOPE_READY',
-  });
-}
-
-export function validatePersonalRepositoryReadOnlyPriorFailure(run = {}, jobs = []) {
-  const blockers = [];
-  const runId = strictPositiveInteger(run?.id);
-  const runAttempt = strictPositiveInteger(run?.run_attempt);
-  if (!runId) blockers.push('prior-run-id-invalid');
-  if (!runAttempt) blockers.push('prior-run-attempt-invalid');
-  if (runAttempt > PERSONAL_REPOSITORY_PRIOR_ATTEMPT_JOB_PROOF_MAX) {
-    blockers.push('prior-run-attempt-limit-exceeded');
-  }
-  const boundedRunAttempt = runAttempt > 0 && runAttempt <= PERSONAL_REPOSITORY_PRIOR_ATTEMPT_JOB_PROOF_MAX
-    ? runAttempt
-    : 0;
-  if (text(run?.status).toLowerCase() !== 'completed') blockers.push('prior-run-not-completed');
-  if (text(run?.conclusion).toLowerCase() !== 'failure') blockers.push('prior-run-not-failed');
-  if (!Array.isArray(jobs)) blockers.push('prior-run-jobs-invalid');
-  const jobList = Array.isArray(jobs) ? jobs : [];
-  const authorityJobNames = new Set([
-    PERSONAL_REPOSITORY_EVIDENCE_JOB,
-    PERSONAL_REPOSITORY_APPROVAL_JOB,
-    PERSONAL_REPOSITORY_MERGE_JOB,
-  ]);
-  const authorityJobs = jobList.filter((job) => authorityJobNames.has(text(job?.name)));
-  if (boundedRunAttempt && authorityJobs.length !== boundedRunAttempt * authorityJobNames.size) {
-    blockers.push('prior-run-authority-job-estate-not-exact');
-  }
-  const exactJob = (name, attempt) => {
-    const matches = authorityJobs.filter((job) => (
-      text(job?.name) === name && strictPositiveInteger(job?.run_attempt) === attempt
-    ));
-    if (matches.length !== 1) blockers.push(`prior-run-job-not-exact:${attempt}:${name}`);
-    return matches.length === 1 ? matches[0] : {};
-  };
-  const selectedJobs = [];
-  for (let attempt = 1; attempt <= boundedRunAttempt; attempt += 1) {
-    const evidence = exactJob(PERSONAL_REPOSITORY_EVIDENCE_JOB, attempt);
-    const approval = exactJob(PERSONAL_REPOSITORY_APPROVAL_JOB, attempt);
-    const merge = exactJob(PERSONAL_REPOSITORY_MERGE_JOB, attempt);
-    selectedJobs.push(evidence, approval, merge);
-    if (text(evidence?.status).toLowerCase() !== 'completed'
-      || text(evidence?.conclusion).toLowerCase() !== 'failure') {
-      blockers.push(`prior-run-evidence-job-not-failed:${attempt}`);
-    }
-    if (text(approval?.status).toLowerCase() !== 'completed'
-      || text(approval?.conclusion).toLowerCase() !== 'skipped') {
-      blockers.push(`prior-run-approval-job-not-skipped:${attempt}`);
-    }
-    if (text(merge?.status).toLowerCase() !== 'completed'
-      || text(merge?.conclusion).toLowerCase() !== 'skipped') {
-      blockers.push(`prior-run-merge-job-not-skipped:${attempt}`);
-    }
-  }
-  const jobIds = selectedJobs.map((job) => strictPositiveInteger(job?.id));
-  if (jobIds.some((id) => !id) || new Set(jobIds).size !== selectedJobs.length) {
-    blockers.push('prior-run-job-id-invalid');
-  }
-  const jobEnvelopeReceipts = [];
-  for (const job of selectedJobs) {
-    const envelope = validatePersonalRepositoryPriorJobEnvelope(run, job);
-    if (!envelope.valid) {
-      blockers.push(...envelope.blockers.map((blocker) => `prior-run-job-envelope:${blocker}`));
-    } else jobEnvelopeReceipts.push(envelope.receipt);
-  }
-  return Object.freeze({
-    valid: blockers.length === 0,
-    receipt: blockers.length === 0 ? Object.freeze({
-      runId,
-      runAttempt,
-      status: 'completed',
-      conclusion: 'failure',
-      jobs: Object.freeze(jobEnvelopeReceipts),
-    }) : null,
-    blockers: Object.freeze(unique(blockers)),
-    finalVerdict: blockers.length
-      ? 'PERSONAL_REPOSITORY_PRIOR_FAILURE_NOT_RETRYABLE'
-      : 'PERSONAL_REPOSITORY_PRIOR_FAILURE_READ_ONLY',
-  });
-}
 
 const PERSONAL_REPOSITORY_CHECK_SNAPSHOT_TRANSIENT_BLOCKERS = new Set([
   // GitHub exposes check runs and workflow runs through separate eventually-consistent collections.
@@ -985,6 +886,7 @@ export function validatePersonalRepositoryDispatchExecution(input = {}, expected
   const expectedMailboxAuthorizationKeys = [
     'authorizedAtUtc',
     'commentId',
+    'commentSha256',
     'operatorAuthor',
     'requestId',
     'transportActor',
@@ -998,13 +900,14 @@ export function validatePersonalRepositoryDispatchExecution(input = {}, expected
     && strictPositiveInteger(mailboxAuthorization.commentId)
     && text(mailboxAuthorization.requestId)
     && text(mailboxAuthorization.operatorAuthor).toLowerCase() === nativeOwnerActor
-    && text(mailboxAuthorization.transportActor).toLowerCase() === 'github-actions[bot]'
+    && SHA256_PATTERN.test(text(mailboxAuthorization.commentSha256))
+    && [nativeOwnerActor, PROTECTED_WORKFLOW_MAILBOX_TRANSPORT_ACTOR].includes(text(mailboxAuthorization.transportActor).toLowerCase())
     && EXPLICIT_TIMEZONE.test(text(mailboxAuthorization.authorizedAtUtc))
     && Number.isFinite(new Date(mailboxAuthorization.authorizedAtUtc).getTime())
   );
-  const expectedActor = mailboxAuthorizationValid
-    ? 'github-actions[bot]'
-    : nativeOwnerActor;
+  const expectedActor = mailboxAuthorizationValid ? text(mailboxAuthorization.transportActor).toLowerCase() : nativeOwnerActor;
+  // A transport switch must not hide a prior source-matching authority attempt.
+  const replayActors = [nativeOwnerActor, PROTECTED_WORKFLOW_MAILBOX_TRANSPORT_ACTOR];
   const currentMismatches = [
     ['run-id', strictPositiveInteger(run?.id) === workflowRunId],
     ['run-attempt', strictPositiveInteger(run?.run_attempt) === workflowRunAttempt],
@@ -1039,7 +942,7 @@ export function validatePersonalRepositoryDispatchExecution(input = {}, expected
     const candidateActor = personalRepositoryDispatchActor(candidate);
     const sourceMatching = text(candidate?.name) === expectedTitle
       || text(candidate?.display_title) === expectedTitle;
-    if (!sourceMatching || (candidateActor && candidateActor !== expectedActor)) continue;
+    if (!sourceMatching || (candidateActor && !replayActors.includes(candidateActor))) continue;
     const candidateBase = text(candidate?.head_sha).toLowerCase();
     const exactIdentity = Boolean(
       candidateId
@@ -1053,7 +956,7 @@ export function validatePersonalRepositoryDispatchExecution(input = {}, expected
       && SHA_PATTERN.test(candidateBase)
       && text(candidate?.head_branch) === 'main'
       && canonicalPersonalRepositoryDispatchWorkflowPath(candidate, repository) === PERSONAL_REPOSITORY_WORKFLOW_PATH
-      && candidateActor === expectedActor
+      && replayActors.includes(candidateActor)
     );
     if (!exactIdentity) {
       malformedPriorRunIds.push(candidateId || 0);
@@ -1341,6 +1244,205 @@ export function buildPersonalRepositoryCheckExpectation({
   });
 }
 
+export const INITIAL_DRAFT_SECURITY_WORKFLOW_BLOB = '98b1b08881b6640edca788ff0a38be99cf32522a';
+export const INITIAL_DRAFT_SECURITY_WORKFLOW_SHA256 = '10fe544fcf1288cd4b72bc07e15e24b786890a774278e86ceb04caba5bd1b81d';
+const DRAFT_SECURITY_PATH = '.github/workflows/independent-merge-security-review.yml';
+const DRAFT_SECURITY_STEPS = Object.freeze([
+  'Set up job', 'Hold draft reviews before installation GitHub API reads',
+  'Gate hosted review on its own GitHub installation API budget',
+  'Check out trusted exact-base reviewer', 'Check out trusted current-main reviewer',
+  'Run actions/setup-node@v4', 'Resolve exact immutable coordinator handoff artifact',
+  'Download exact immutable coordinator handoff receipt', 'Build exact workflow-dispatch review preflight',
+  'Prove bounded specialist policy', 'Review the complete exact-head and exact-base diff without mutation authority',
+  'Upload the exact-run immutable independent review result',
+  'Surface terminal exact-head findings or pre-artifact failure',
+  'Upload exact-run pre-artifact failure receipt', 'Complete job',
+]);
+function draftHoldRecord(value) {
+  if (!value || typeof value !== 'object' || types.isProxy(value)) return null;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null ? value : null;
+}
+function draftHoldOwn(value, key) {
+  const record = draftHoldRecord(value);
+  const descriptor = record && Object.getOwnPropertyDescriptor(record, key);
+  return descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
+}
+function draftHoldList(value, maximum) {
+  if (!value || typeof value !== 'object' || types.isProxy(value) || !Array.isArray(value)
+    || Object.getPrototypeOf(value) !== Array.prototype) return null;
+  const length = Object.getOwnPropertyDescriptor(value, 'length')?.value;
+  // Bound length before reflecting keys or walking dense indices. Only the
+  // JSON array shape is admissible: no custom prototype, holes or extra keys.
+  if (!Number.isSafeInteger(length) || length < 0 || length > maximum) return null;
+  const keys = Reflect.ownKeys(value);
+  if (keys.length !== length + 1 || keys.some(key => typeof key !== 'string')) return null;
+  const items = [];
+  for (let index = 0; index < length; index += 1) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    if (!descriptor || !Object.hasOwn(descriptor, 'value')) return null;
+    items.push(descriptor.value);
+  }
+  return items;
+}
+// REST/artifact evidence is JSON data. Do not let an injected object execute
+// accessors while the existing lifecycle validator authenticates nested seals.
+function draftHoldDataTree(value, budget = { nodes: 0, bytes: 0 }, parents = new Set(), depth = 0) {
+  if (++budget.nodes > 20000 || depth > 24) return false;
+  if (typeof value === 'string') return (budget.bytes += Buffer.byteLength(value)) <= 8 * 1024 * 1024;
+  if (value === null || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) return true;
+  if (!value || typeof value !== 'object' || types.isProxy(value) || parents.has(value)) return false;
+  const array = Array.isArray(value);
+  const items = array ? draftHoldList(value, 1999) : null;
+  if (array && (!items || budget.nodes + items.length > 20000)) return false;
+  if (!array && !draftHoldRecord(value)) return false;
+  const keys = array ? [] : Reflect.ownKeys(value);
+  if (keys.length > 2000 || keys.some(key => typeof key !== 'string')) return false;
+  parents.add(value);
+  if (array) {
+    for (const item of items) {
+      if (!draftHoldDataTree(item, budget, parents, depth + 1)) {
+        parents.delete(value); return false;
+      }
+    }
+  }
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !Object.hasOwn(descriptor, 'value')
+      || !draftHoldDataTree(descriptor.value, budget, parents, depth + 1)) {
+      parents.delete(value); return false;
+    }
+  }
+  parents.delete(value);
+  return true;
+}
+function draftHoldChronology(values) {
+  const instants = [];
+  for (const value of values) {
+    // GitHub REST UTC timestamps are whole seconds; sealed test/runtime UTC
+    // timestamps may include canonical millisecond precision. Do not accept
+    // Date.parse's loose dates, numeric strings or normalized invalid dates.
+    if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value)) return null;
+    const instant = Date.parse(value);
+    if (!Number.isFinite(instant)) return null;
+    const canonical = new Date(instant).toISOString();
+    if (value !== canonical && value !== canonical.replace(/\.000Z$/, 'Z')) return null;
+    instants.push(instant);
+  }
+  return instants;
+}
+
+// Non-execution, failed review execution and a later qualified review are
+// different stages. Preserve the failed row; this never creates a green check,
+// review, READY transition or merge grant. Unknown workflow revisions fail closed.
+export function validatePersonalRepositoryInitialDraftSecurityHold(hold, lifecycle, check, run, expected) {
+  const refused = reason => Object.freeze({ valid: false, blocker: 'initial-draft-security-hold-' + reason });
+  try {
+    if (![hold, lifecycle, check, run, expected].every(value => draftHoldDataTree(value))) return refused('malformed');
+    const get = draftHoldOwn;
+    const repository = get(expected, 'repository'), sourceHead = get(expected, 'sourceHead');
+    const baseSha = get(expected, 'baseSha'), branch = get(expected, 'branch');
+    if (repository !== 'Cheekyfellastef/stephan-os' || typeof sourceHead !== 'string' || !SHA_PATTERN.test(sourceHead)
+      || typeof baseSha !== 'string' || !SHA_PATTERN.test(baseSha)
+      || typeof get(expected, 'sourceTree') !== 'string' || !SHA_PATTERN.test(get(expected, 'sourceTree'))
+      || typeof branch !== 'string' || !strictPositiveInteger(get(expected, 'prNumber'))) return refused('identity');
+    const observed = get(hold, 'run'), definition = get(hold, 'definition');
+    const jobInventory = get(hold, 'jobs'), artifactInventory = get(hold, 'artifacts');
+    const jobs = draftHoldList(get(jobInventory, 'jobs'), 1), artifacts = draftHoldList(get(artifactInventory, 'artifacts'), 0);
+    const job = jobs?.[0], source = get(hold, 'workflowSource'), log = get(hold, 'log');
+    const runId = get(run, 'id'), checkId = get(check, 'id');
+    if (!strictPositiveInteger(runId) || !strictPositiveInteger(checkId) || get(hold, 'checkId') !== checkId
+      || !['id', 'run_attempt', 'workflow_id', 'head_sha', 'head_branch', 'event', 'status', 'conclusion', 'check_suite_id', 'name', 'display_title', 'created_at', 'updated_at']
+        .every(key => get(observed, key) === get(run, key))
+      || get(run, 'run_attempt') !== 1 || get(run, 'event') !== 'pull_request_target'
+      || get(run, 'head_sha') !== sourceHead || get(run, 'head_branch') !== branch
+      || get(run, 'status') !== 'completed' || get(run, 'conclusion') !== 'failure'
+      || !strictPositiveInteger(get(run, 'check_suite_id'))
+      || get(get(run, 'repository'), 'full_name') !== repository
+      || get(get(observed, 'repository'), 'full_name') !== repository
+      || get(get(run, 'head_repository'), 'full_name') !== repository
+      || get(get(observed, 'head_repository'), 'full_name') !== repository
+      || get(run, 'path') !== DRAFT_SECURITY_PATH || get(observed, 'path') !== DRAFT_SECURITY_PATH
+      || get(definition, 'id') !== get(run, 'workflow_id') || !strictPositiveInteger(get(definition, 'id'))
+      || get(definition, 'path') !== DRAFT_SECURITY_PATH || get(definition, 'name') !== 'Independent Merge Security Review'
+      || get(definition, 'state') !== 'active') return refused('run');
+    const runName = independentReviewWorkflowDispatchRunNameV1({ prNumber: get(expected, 'prNumber'), sourceHead,
+      handoffBindingSha256: 'legacy-pull-request-target' });
+    const bindings = draftHoldList(get(observed, 'pull_requests'), 1), binding = bindings?.[0];
+    if (!bindings || bindings.length !== 1 || get(binding, 'number') !== get(expected, 'prNumber')
+      || get(get(binding, 'head'), 'sha') !== sourceHead || get(get(binding, 'head'), 'ref') !== branch
+      || get(get(binding, 'base'), 'sha') !== baseSha || get(get(binding, 'base'), 'ref') !== 'main'
+      || ![INDEPENDENT_REVIEW_WORKFLOW_NAME, runName].includes(get(run, 'name'))
+      || get(run, 'display_title') !== runName
+      || get(check, 'name') !== 'independent-security-review' || get(check, 'head_sha') !== sourceHead
+      || get(check, 'status') !== 'completed' || get(check, 'conclusion') !== 'failure'
+      || get(get(check, 'app'), 'id') !== 15368 || get(get(check, 'app'), 'slug') !== 'github-actions'
+      || get(get(check, 'check_suite'), 'id') !== get(run, 'check_suite_id')
+      || get(check, 'details_url') !== `https://github.com/${repository}/actions/runs/${runId}/job/${checkId}`)
+      return refused('check-binding');
+    const independentRun = get(get(lifecycle, 'independent'), 'run');
+    const producerRun = get(get(lifecycle, 'handoff'), 'run');
+    const readyRun = get(get(lifecycle, 'review'), 'run');
+    const chronology = draftHoldChronology([get(observed, 'created_at'), get(observed, 'updated_at'),
+      get(independentRun, 'created_at'), get(producerRun, 'created_at'), get(readyRun, 'created_at')]);
+    if (!chronology) return refused('ordering');
+    const ready = validateProtectedReadyReviewLifecycleEvidence(lifecycle, expected, runId);
+    const handoff = draftHoldOwn(draftHoldOwn(draftHoldOwn(lifecycle, 'handoff'), 'artifact'), 'payload');
+    if (!ready.valid || ready.reviewMode !== 'clean-independent' || get(handoff, 'beforeDraft') !== true
+      || get(handoff, 'lifecycleResult') !== 'READY_FOR_REVIEW_PROVEN') return refused('ready-lifecycle');
+    const [created, completed, cleanReviewCreated, readyProducerCreated] = chronology;
+    if (!(created <= completed && completed <= cleanReviewCreated && completed <= readyProducerCreated)) return refused('ordering');
+    const steps = draftHoldList(get(job, 'steps'), DRAFT_SECURITY_STEPS.length);
+    if (get(jobInventory, 'total_count') !== 1 || !jobs || jobs.length !== 1 || get(job, 'id') !== checkId
+      || get(job, 'run_id') !== runId || get(job, 'run_attempt') !== 1
+      || get(job, 'head_sha') !== sourceHead || get(job, 'name') !== 'independent-security-review'
+      || get(job, 'status') !== 'completed' || get(job, 'conclusion') !== 'failure'
+      || !steps || steps.length !== DRAFT_SECURITY_STEPS.length
+      || steps.some((step, index) => get(step, 'number') !== index + 1 || get(step, 'name') !== DRAFT_SECURITY_STEPS[index]
+        || get(step, 'status') !== 'completed' || get(step, 'conclusion') !== (index === 1 ? 'failure'
+          : index === 0 || index === DRAFT_SECURITY_STEPS.length - 1 ? 'success' : 'skipped')))
+      return refused('nonexecution');
+    if (get(artifactInventory, 'total_count') !== 0 || !artifacts || artifacts.length !== 0) return refused('artifacts');
+    const content = get(source, 'content');
+    if (get(source, 'repository') !== repository || get(source, 'baseSha') !== baseSha
+      || get(source, 'path') !== DRAFT_SECURITY_PATH || get(source, 'gitBlob') !== INITIAL_DRAFT_SECURITY_WORKFLOW_BLOB
+      || typeof content !== 'string' || Buffer.byteLength(content) !== 9159
+      || createHash('sha256').update(content).digest('hex') !== INITIAL_DRAFT_SECURITY_WORKFLOW_SHA256
+      || createHash('sha1').update(`blob ${Buffer.byteLength(content)}\0`).update(content).digest('hex') !== get(source, 'gitBlob'))
+      return refused('workflow-source');
+    const body = get(log, 'body');
+    if (get(log, 'runId') !== runId || get(log, 'jobId') !== checkId || get(log, 'runAttempt') !== 1
+      || typeof body !== 'string' || Buffer.byteLength(body) < 1 || Buffer.byteLength(body) > 250000
+      || body.includes('\ufffd') || Buffer.from(body).toString('utf8') !== body || !body.endsWith('\n')) return refused('log');
+    // GitHub's authenticated raw job-log download may start with a UTF-8 BOM.
+    // Retain it in the raw digest; only remove that one framing marker to parse.
+    const framedBody = body.startsWith('\ufeff') ? body.slice(1) : body;
+    if (framedBody.includes('\ufeff')) return refused('log');
+    const lines = framedBody.trimEnd().split('\n').map(line => {
+      const match = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,7})?Z (.*)$/.exec(line);
+      if (!match) throw Error('log-line');
+      return match[1];
+    });
+    const env = lines.indexOf('env:');
+    const warning = '##[warning]INDEPENDENT_REVIEW_DRAFT_PRE_BUDGET_HOLD';
+    const failure = '##[error]Process completed with exit code 1.';
+    const warningIndex = lines.indexOf(warning), failureIndex = lines.indexOf(failure);
+    if (env < 0 || lines.filter(line => line === 'env:').length !== 1
+      || lines[env + 1] !== '  REVIEW_EVENT_KIND: pull_request_target'
+      || lines[env + 2] !== '  REVIEW_DRAFT_JSON: true' || lines[env + 3] !== '##[endgroup]'
+      || warningIndex <= env + 3 || failureIndex <= warningIndex
+      || lines.filter(line => line.startsWith('##[warning]')).length !== 1
+      || lines.filter(line => line.startsWith('##[error]')).length !== 1
+      || lines[warningIndex] !== warning || lines[failureIndex] !== failure
+      || lines.at(-1) !== 'Cleaning up orphan processes') return refused('draft-log');
+    return Object.freeze({ valid: true, blocker: '', disposition: 'reviewed-initial-draft-security-hold',
+      workflowRunId: runId, workflowRunAttempt: 1, jobId: checkId,
+      logSha256: createHash('sha256').update(body).digest('hex'), workflowBlob: get(source, 'gitBlob'),
+      readyReviewRunId: ready.workflowRunId, readyReviewPayloadSha256: ready.payloadSha256,
+      reviewMode: ready.reviewMode, reviewExecuted: false, mergeAuthority: false });
+  } catch { return refused('malformed'); }
+}
+
 export function validatePersonalRepositoryCheckRuns(
   checkRuns = [],
   workflowRuns = [],
@@ -1356,8 +1458,22 @@ export function validatePersonalRepositoryCheckRuns(
   const sourceHead = text(expected.sourceHead).toLowerCase();
   const baseSha = text(expected.baseSha).toLowerCase();
   const mergeStateStatus = text(expected.mergeStateStatus).toUpperCase();
-  const cleanIndependentReviewProved = options.cleanIndependentReviewProved === true;
+  const cleanIndependentReviewProved = draftHoldOwn(options, 'cleanIndependentReviewProved') === true;
+  const suppliedReadyProof = draftHoldOwn(options, 'readyReviewLifecycleEvidence');
+  // Inert data admission precedes every legacy lifecycle/date read, including
+  // the engine-skip branch which runs before the historical-security branch.
+  const readyProof = suppliedReadyProof !== undefined && draftHoldDataTree(suppliedReadyProof) ? suppliedReadyProof : null;
   let admittedReviewEscalations = 0;
+  let admittedHistoricalDraftSecurityHolds = 0;
+  const historicalHolds = draftHoldList(draftHoldOwn(readyProof, 'historicalDraftSecurityHolds'), 1);
+  const legacySecurityRunName = independentReviewWorkflowDispatchRunNameV1({ prNumber, sourceHead,
+    handoffBindingSha256: 'legacy-pull-request-target' });
+  // Malformed titles must not hide a run in either recognized name form from
+  // the uniqueness guard. Selected hold validation still requires the title.
+  const historicalSecurityRuns = (Array.isArray(workflowRuns) ? workflowRuns : []).filter(run =>
+    run?.path === DRAFT_SECURITY_PATH && run?.event === 'pull_request_target'
+      && run?.head_sha === sourceHead
+      && [INDEPENDENT_REVIEW_WORKFLOW_NAME, legacySecurityRunName].includes(run?.name));
 
   if (!Array.isArray(checkRuns) || checkRuns.length === 0) {
     blockers.push('personal-repository-check-runs-invalid');
@@ -1387,7 +1503,7 @@ export function validatePersonalRepositoryCheckRuns(
       && text(binding?.base?.sha).toLowerCase() === baseSha
       && text(binding?.base?.ref) === 'main'
       && text(check?.details_url) === detailsUrl;
-    return Object.freeze({ check, checkId, checkSuiteId, matchingRuns, run, exactRun });
+    return Object.freeze({ check, checkId, checkSuiteId, matchingRuns, run, bindings, exactRun });
   });
 
   for (const status of Array.isArray(commitStatuses) ? commitStatuses : []) {
@@ -1398,12 +1514,31 @@ export function validatePersonalRepositoryCheckRuns(
   }
 
   for (const checkBinding of exactCheckBindings) {
-    const { check, checkId, checkSuiteId, matchingRuns, run, exactRun } = checkBinding;
+    const { check, checkId, checkSuiteId, matchingRuns, run, bindings, exactRun } = checkBinding;
     const name = text(check?.name);
     const status = text(check?.status).toLowerCase();
     const conclusion = text(check?.conclusion).toLowerCase();
     const workflow = text(run?.name);
     const path = canonicalWorkflowPath(run, repository);
+    const unboundPushDuplicate = matchingRuns.length === 1
+      && strictPositiveInteger(run?.id)
+      && strictPositiveInteger(run?.run_attempt)
+      && workflowRepository(run) === repository
+      && bindings.length === 0
+      && text(run?.event) === 'push'
+      && text(run?.status).toLowerCase() === 'completed'
+      && text(run?.conclusion).toLowerCase() === 'success'
+      && status === 'completed'
+      && conclusion === 'success'
+      && text(check?.details_url) === `https://github.com/${repository}/actions/runs/${run?.id}/job/${checkId}`
+      && exactCheckBindings.some((candidate) => (
+        candidate !== checkBinding
+        && candidate.exactRun
+        && text(candidate.check?.head_sha).toLowerCase() === sourceHead
+        && text(candidate.check?.name) === name
+        && text(candidate.run?.name) === workflow
+        && canonicalWorkflowPath(candidate.run, repository) === path
+      ));
 
     if (!checkId || !checkSuiteId || !name
       || text(check?.head_sha).toLowerCase() !== sourceHead
@@ -1417,22 +1552,54 @@ export function validatePersonalRepositoryCheckRuns(
       continue;
     }
     if (!exactRun) {
+      if (unboundPushDuplicate) {
+        evidence.push(Object.freeze({
+          checkId,
+          checkSuiteId,
+          name,
+          workflow,
+          path,
+          workflowRunId: run.id,
+          workflowRunAttempt: run.run_attempt,
+          status,
+          conclusion,
+          disposition: 'unbound-push-duplicate',
+        }));
+        continue;
+      }
       blockers.push('personal-repository-check-run-identity-invalid');
       continue;
     }
 
-    const supersededDraftSkip = conclusion === 'skipped'
+    const canonicalDraftSkip = conclusion === 'skipped'
       && workflow === PERSONAL_REPOSITORY_REVIEW_ESCALATION.workflow
       && path === PERSONAL_REPOSITORY_REVIEW_ESCALATION.path
       && text(run?.event) === PERSONAL_REPOSITORY_REVIEW_ESCALATION.event
-      && name === PERSONAL_REPOSITORY_REVIEW_ESCALATION.check
-      && exactCheckBindings.some((candidate) => (
+      && name === PERSONAL_REPOSITORY_REVIEW_ESCALATION.check;
+    const readyChronology = canonicalDraftSkip && readyProof ? draftHoldChronology([
+      draftHoldOwn(run, 'created_at'), draftHoldOwn(draftHoldOwn(readyProof.review, 'run'), 'created_at'),
+    ]) : null;
+    const readyReviewLifecycle = readyChronology
+      && run.status === 'completed'
+      && readyChronology[1] >= readyChronology[0]
+      ? validateProtectedReadyReviewLifecycleEvidence(readyProof, expected, run.id)
+      : null;
+    const historicalDraftSecurityHold = conclusion === 'failure' && cleanIndependentReviewProved
+      && historicalHolds?.length === 1 && historicalSecurityRuns.length === 1
+      ? validatePersonalRepositoryInitialDraftSecurityHold(historicalHolds[0], readyProof,
+        check, run, expected) : null;
+    const supersededDraftSkip = canonicalDraftSkip && exactCheckBindings.some((candidate) => (
         candidate !== checkBinding
         && candidate.exactRun
         && strictPositiveInteger(candidate.run?.id) > strictPositiveInteger(run?.id)
         && text(candidate.check?.head_sha).toLowerCase() === sourceHead
         && text(candidate.check?.status).toLowerCase() === 'completed'
-        && text(candidate.check?.conclusion).toLowerCase() === 'success'
+        && (
+          text(candidate.check?.conclusion).toLowerCase() === 'success'
+          || (cleanIndependentReviewProved
+            && ['UNSTABLE', 'BLOCKED'].includes(mergeStateStatus)
+            && text(candidate.check?.conclusion).toLowerCase() === 'failure')
+        )
         && text(candidate.check?.name) === PERSONAL_REPOSITORY_REVIEW_ESCALATION.check
         && text(candidate.check?.app?.slug) === 'github-actions'
         && strictPositiveInteger(candidate.check?.app?.id) === 15368
@@ -1440,6 +1607,78 @@ export function validatePersonalRepositoryCheckRuns(
         && canonicalWorkflowPath(candidate.run, repository) === PERSONAL_REPOSITORY_REVIEW_ESCALATION.path
         && text(candidate.run?.event) === PERSONAL_REPOSITORY_REVIEW_ESCALATION.event
       ));
+
+    // The canonical Build workflow deliberately excludes Pages deployment on
+    // pull_request. A bound successful PR build does not require a live-main
+    // deployment; no push, dispatch, unknown path or failed run inherits this.
+    const prPagesDeploymentNotRequested = conclusion === 'skipped'
+      && workflow === 'Build Stephanos UI'
+      && path === '.github/workflows/build-stephanos-ui.yml'
+      && name === 'pages-deploy'
+      && text(run?.event) === 'pull_request'
+      && text(run?.head_branch) === branch
+      && branch !== 'main'
+      && text(run?.status).toLowerCase() === 'completed'
+      && text(run?.conclusion).toLowerCase() === 'success';
+
+    // request-build is intentionally absent from pull_request executions.
+    // Neutrality requires the exact canonical workflow and a successful
+    // contract-test sibling in the same authenticated check suite.
+    const prControlTowerBuildNotRequested = conclusion === 'skipped'
+      && name === 'request-build'
+      && workflow === 'Stephanos Control Tower - Sovereign Control'
+      && path === '.github/workflows/stephanos-control-tower-build.yml'
+      && text(run?.event) === 'pull_request'
+      && text(run?.status).toLowerCase() === 'completed'
+      && text(run?.conclusion).toLowerCase() === 'success'
+      && exactCheckBindings.some((candidate) => (
+        candidate !== checkBinding
+        && candidate.exactRun
+        && candidate.checkSuiteId === checkSuiteId
+        && candidate.run?.id === run?.id
+        && text(candidate.check?.name) === 'contract-test'
+        && text(candidate.check?.status).toLowerCase() === 'completed'
+        && text(candidate.check?.conclusion).toLowerCase() === 'success'
+      ));
+
+    // The read-only pilot requests inspection only through workflow_dispatch.
+    // A PR skip is neutral only with its own exact, trusted contract-test proof.
+    const prMailboxFreeInspectionNotRequested = conclusion === 'skipped'
+      && name === 'inspect-goal'
+      && workflow === 'Stephanos Control Tower - Mailbox-Free Read-Only Pilot'
+      && path === '.github/workflows/stephanos-mailbox-free-readonly.yml'
+      && text(run?.event) === 'pull_request'
+      && text(run?.head_branch) === branch
+      && branch !== 'main'
+      && text(run?.status).toLowerCase() === 'completed'
+      && text(run?.conclusion).toLowerCase() === 'success'
+      && exactCheckBindings.some((candidate) => (
+        candidate !== checkBinding
+        && candidate.exactRun
+        && candidate.checkId > 0 && candidate.checkId !== checkId
+        && candidate.checkSuiteId === checkSuiteId
+        && candidate.run?.id === run?.id
+        && text(candidate.check?.name) === 'contract-test'
+        && text(candidate.check?.head_sha).toLowerCase() === sourceHead
+        && text(candidate.check?.app?.slug) === 'github-actions'
+        && strictPositiveInteger(candidate.check?.app?.id) === 15368
+        && text(candidate.check?.status).toLowerCase() === 'completed'
+        && text(candidate.check?.conclusion).toLowerCase() === 'success'
+      ));
+
+    // Mailbox Receipt Index mirrors receipts only for non-PR events. Its PR
+    // proof job still runs, so the bound mirror skip is expected only for the
+    // exact successful pull_request run. No push, dispatch, main-headed run or
+    // substituted workflow/check identity inherits this disposition.
+    const prMailboxMirrorNotRequested = conclusion === 'skipped'
+      && workflow === 'Mailbox Receipt Index'
+      && path === '.github/workflows/mailbox-receipt-index.yml'
+      && name === 'mirror'
+      && text(run?.event) === 'pull_request'
+      && text(run?.head_branch) === branch
+      && branch !== 'main'
+      && text(run?.status).toLowerCase() === 'completed'
+      && text(run?.conclusion).toLowerCase() === 'success';
 
     let disposition = 'green';
     if (status !== 'completed') {
@@ -1450,10 +1689,25 @@ export function validatePersonalRepositoryCheckRuns(
     } else if (conclusion === 'skipped'
       && PERSONAL_REPOSITORY_NEUTRAL_SKIPPED_CHECKS.has(`${workflow}\0${name}`)) {
       disposition = 'neutral-skip';
+    } else if (prControlTowerBuildNotRequested) {
+      disposition = 'pr-control-tower-build-not-requested';
     } else if (supersededDraftSkip) {
       disposition = 'superseded-draft-skip';
+    } else if (readyReviewLifecycle?.valid === true) {
+      // Preserve the original skipped check as observed. The separate proof is
+      // a real main-headed workflow_dispatch review, never a synthetic PR check.
+      disposition = 'reviewed-ready-lifecycle';
+    } else if (historicalDraftSecurityHold?.valid === true) {
+      admittedHistoricalDraftSecurityHolds += 1;
+      disposition = historicalDraftSecurityHold.disposition;
+    } else if (prPagesDeploymentNotRequested) {
+      disposition = 'pr-pages-deployment-not-requested';
+    } else if (prMailboxMirrorNotRequested) {
+      disposition = 'pr-mailbox-mirror-not-requested';
+    } else if (prMailboxFreeInspectionNotRequested) {
+      disposition = 'pr-mailbox-free-inspection-not-requested';
     } else if (cleanIndependentReviewProved
-      && mergeStateStatus === 'UNSTABLE'
+      && ['UNSTABLE', 'BLOCKED'].includes(mergeStateStatus)
       && workflow === PERSONAL_REPOSITORY_REVIEW_ESCALATION.workflow
       && path === PERSONAL_REPOSITORY_REVIEW_ESCALATION.path
       && text(run?.event) === PERSONAL_REPOSITORY_REVIEW_ESCALATION.event
@@ -1477,20 +1731,28 @@ export function validatePersonalRepositoryCheckRuns(
       status,
       conclusion,
       disposition,
+      ...(disposition === 'reviewed-ready-lifecycle' ? { readyReviewLifecycle } : {}),
+      ...(disposition === 'reviewed-initial-draft-security-hold' ? { historicalDraftSecurityHold } : {}),
     }));
   }
 
-  if (mergeStateStatus === 'UNSTABLE' && admittedReviewEscalations !== 1) {
+  if (mergeStateStatus === 'UNSTABLE' && !(admittedReviewEscalations === 1
+    || (admittedReviewEscalations === 0 && admittedHistoricalDraftSecurityHolds === 1))) {
     blockers.push('personal-repository-review-escalation-check-not-exact');
   }
-  if (['CLEAN', 'BLOCKED'].includes(mergeStateStatus) && admittedReviewEscalations !== 0) {
+  if (mergeStateStatus === 'CLEAN' && admittedReviewEscalations !== 0) {
     blockers.push('personal-repository-clean-state-has-review-escalation');
+  }
+  if (admittedHistoricalDraftSecurityHolds > 1) {
+    blockers.push('personal-repository-initial-draft-security-hold-not-unique');
   }
 
   return Object.freeze({
     valid: blockers.length === 0,
     evidence: Object.freeze(evidence),
     admittedReviewEscalations,
+    admittedHistoricalDraftSecurityHolds,
+    rawMergeStateStatus: mergeStateStatus,
     blockers: Object.freeze(unique(blockers)),
     finalVerdict: blockers.length
       ? 'PERSONAL_REPOSITORY_CHECK_RUNS_BLOCKED'
@@ -1500,12 +1762,14 @@ export function validatePersonalRepositoryCheckRuns(
 
 export async function validatePersonalRepositoryCheckRunsWithBoundedReread({
   readSnapshot,
+  readReviewEvidence,
   waitBeforeReread = (delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs)),
   monotonicNow = () => performance.now(),
   expected = {},
   options = {},
 } = {}) {
   if (typeof readSnapshot !== 'function'
+    || (readReviewEvidence !== undefined && typeof readReviewEvidence !== 'function')
     || typeof waitBeforeReread !== 'function'
     || typeof monotonicNow !== 'function') {
     return Object.freeze({
@@ -1542,12 +1806,15 @@ export async function validatePersonalRepositoryCheckRunsWithBoundedReread({
   while (true) {
     attempt += 1;
     const snapshot = await readSnapshot(attempt);
+    const currentOptions = readReviewEvidence === undefined ? options : {
+      ...options, readyReviewLifecycleEvidence: await readReviewEvidence(snapshot, attempt),
+    };
     validation = validatePersonalRepositoryCheckRuns(
       snapshot?.checkRuns,
       snapshot?.workflowRuns,
       snapshot?.commitStatuses,
       expected,
-      options,
+      currentOptions,
     );
     const retryable = validation.blockers.length > 0
       && validation.blockers.every((blocker) => (
@@ -1608,6 +1875,26 @@ export async function validatePersonalRepositoryCheckRunsWithBoundedReread({
   }
 }
 
+// Shared by the advisory preflight and the final protected evidence validator.
+// Keep the accepted review/conversation states identical at both boundaries.
+export function validatePersonalRepositoryConversationState(input = {}) {
+  const blockers = [];
+  const reviewDecisionObserved = Object.hasOwn(input, 'reviewDecision');
+  const reviewDecision = text(input.reviewDecision).toUpperCase();
+  const mergeable = text(input.mergeable).toUpperCase();
+  if (!reviewDecisionObserved) blockers.push('personal-repository-review-decision-missing');
+  if (reviewDecision === 'CHANGES_REQUESTED') blockers.push('personal-repository-changes-requested');
+  else if (!['', 'APPROVED'].includes(reviewDecision)) blockers.push('personal-repository-review-decision-unsupported');
+  if (mergeable !== 'MERGEABLE') blockers.push('personal-repository-pr-not-mergeable');
+  if (!Number.isSafeInteger(input.unresolvedThreadCount) || input.unresolvedThreadCount !== 0) {
+    blockers.push('personal-repository-conversations-not-resolved');
+  }
+  return Object.freeze({
+    valid: blockers.length === 0,
+    blockers: Object.freeze(blockers),
+  });
+}
+
 export function validatePersonalRepositoryEvidence(input = {}, expected = {}, options = {}) {
   const blockers = [];
   const repository = text(input.repository);
@@ -1620,9 +1907,6 @@ export function validatePersonalRepositoryEvidence(input = {}, expected = {}, op
   const prNumber = strictPositiveInteger(pullRequest?.number);
   const workflowRunId = strictPositiveInteger(input.workflowRunId);
   const workflowRunAttempt = strictPositiveInteger(input.workflowRunAttempt);
-  const reviewDecisionObserved = Object.hasOwn(input, 'reviewDecision');
-  const reviewDecision = text(input.reviewDecision).toUpperCase();
-  const mergeable = text(input.mergeable).toUpperCase();
   const mergeStateStatus = text(input.mergeStateStatus).toUpperCase();
   const cleanIndependentReviewProved = options.cleanIndependentReviewProved === true;
   const reviewEscalationChecksProved = options.reviewEscalationChecksProved === true;
@@ -1647,10 +1931,7 @@ export function validatePersonalRepositoryEvidence(input = {}, expected = {}, op
   if (!SHA_PATTERN.test(baseSha)) blockers.push('personal-repository-base-sha-invalid');
   if (liveMainRef !== baseSha) blockers.push('personal-repository-live-main-mismatch');
   if (sourceHead && sourceHead === baseSha) blockers.push('personal-repository-head-equals-base');
-  if (!reviewDecisionObserved) blockers.push('personal-repository-review-decision-missing');
-  if (reviewDecision === 'CHANGES_REQUESTED') blockers.push('personal-repository-changes-requested');
-  else if (!['', 'APPROVED'].includes(reviewDecision)) blockers.push('personal-repository-review-decision-unsupported');
-  if (mergeable !== 'MERGEABLE') blockers.push('personal-repository-pr-not-mergeable');
+  blockers.push(...validatePersonalRepositoryConversationState(input).blockers);
   if (mergeStateStatus !== 'CLEAN'
     && !(mergeStateStatus === 'UNSTABLE'
       && cleanIndependentReviewProved
@@ -1659,9 +1940,6 @@ export function validatePersonalRepositoryEvidence(input = {}, expected = {}, op
       && cleanIndependentReviewProved
       && reviewEscalationChecksProved)) {
     blockers.push('personal-repository-pr-not-clean');
-  }
-  if (!Number.isSafeInteger(input.unresolvedThreadCount) || input.unresolvedThreadCount !== 0) {
-    blockers.push('personal-repository-conversations-not-resolved');
   }
   const exactForwardComparison = text(comparison.status).toLowerCase() === 'ahead'
     && Number.isSafeInteger(comparison.ahead_by)

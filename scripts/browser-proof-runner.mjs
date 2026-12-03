@@ -571,10 +571,21 @@ export function buildBrowserProofMachineResult(result = {}, options = {}) {
   });
 }
 
-async function loadPlaywright() {
+export async function loadPlaywright() {
   try { return await import('playwright'); } catch {}
   try { return await import('@playwright/test'); } catch {}
   return null;
+}
+
+export async function launchProofBrowser(pw, {
+  platform = process.platform,
+  headless = true,
+} = {}) {
+  if (!pw?.chromium) throw new Error('PLAYWRIGHT_CHROMIUM_API_UNAVAILABLE');
+  return pw.chromium.launch({
+    ...(platform === 'win32' ? { channel: 'msedge' } : {}),
+    headless,
+  });
 }
 
 function servedDistError(code) {
@@ -1959,7 +1970,7 @@ async function collectWithBrowser(url = DEFAULT_URL, {
   const errors = [];
   let browser;
   try {
-    browser = await pw.chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined, headless: true });
+    browser = await launchProofBrowser(pw);
     const context = await browser.newContext({ serviceWorkers: 'block' });
     const page = await context.newPage();
     const capturedResponses = [];
@@ -1982,7 +1993,8 @@ async function collectWithBrowser(url = DEFAULT_URL, {
       const body = document.body?.innerText || '';
       const footer = document.querySelector('footer.runtime-diagnostic')?.innerText || '';
       const card = document.querySelector('[data-testid="operator-proof-concierge"], [data-proof-concierge-instance="yes"]');
-      const next = card?.querySelector('[data-testid="operator-proof-concierge-next-proof"], [data-proof-concierge-field="next-proof"] strong')?.textContent || card?.getAttribute('data-proof-concierge-next-proof-rendered') || '';
+      // Read the displayed value, never its label or projection metadata.
+      const next = card?.querySelector('[data-testid="operator-proof-concierge-next-proof"] strong, [data-proof-concierge-field="next-proof"] strong')?.textContent || '';
       const btn = card?.querySelector('[data-testid="operator-proof-concierge-primary-copy"], [data-concierge-button-role="primary-proof-copy"]');
       const drift = card?.getAttribute('data-proof-concierge-render-input-proof-state-contradiction-detected') === 'yes' || card?.getAttribute('data-proof-concierge-initial-render-next-proof') !== card?.getAttribute('data-proof-concierge-post-hydration-current-dom-next-proof');
       return {

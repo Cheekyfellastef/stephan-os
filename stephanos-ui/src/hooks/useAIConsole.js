@@ -51,7 +51,7 @@ import { mergeProofSession, routeCommandDeckUniversalIntake } from '../state/com
 
 const BACKEND_UNREACHABLE_MESSAGE = 'Backend unreachable from current frontend origin.';
 const FAST_RESPONSE_MODEL = 'llama3.2:3b';
-const HEAVY_OLLAMA_MODELS = new Set(['gpt-oss:20b', 'qwen:14b', 'qwen:32b']);
+const HEAVY_OLLAMA_MODELS = new Set(['gpt-oss:20b', 'qwen:14b', 'qwen3.5:27b', 'qwen:32b']);
 const OLLAMA_MODEL_MATCHERS = ['llama', 'qwen', 'gpt-oss'];
 
 function normalizeProviderKey(value = '') {
@@ -3608,14 +3608,57 @@ export function useAIConsole() {
     }
     healthRefreshInFlightRef.current = true;
     let resolvedRuntimeContext = runtimeConfig;
+    let backendHealthPublished = false;
 
     try {
       ({ runtimeConfig: resolvedRuntimeContext } = await resolveRuntimeConfig());
       recordPerfCounter('polling', 'checkApiHealth.attempt');
       const health = await checkApiHealth(resolvedRuntimeContext);
       const hydratedRuntimeContext = buildRuntimeContextFromHealth(resolvedRuntimeContext, health);
-      const providerHealth = await getProviderHealth({ provider, routeMode, providerConfigs: effectiveProviderConfigs, fallbackEnabled, fallbackOrder, devMode, runtimeContext: hydratedRuntimeContext }, hydratedRuntimeContext);
-      const nextProviderHealth = providerHealth.data || {};
+      // Publish service evidence as soon as /api/health resolves. Optional
+      // provider telemetry can be slow or fail without erasing this receipt.
+      const healthFinalized = finalizeRuntimeContext(hydratedRuntimeContext, providerHealthRef.current, health.ok);
+      setApiStatus({
+        state: health.ok ? 'online' : 'error',
+        label: `Connected to ${health.target} API`,
+        detail: health.ok
+          ? `Backend reachable. Default provider: ${health.data?.default_provider || 'mock'}.`
+          : `Health check failed (${health.status}).`,
+        target: health.target,
+        baseUrl: health.baseUrl,
+        frontendOrigin: healthFinalized.runtimeContext.frontendOrigin,
+        strategy: healthFinalized.runtimeContext.strategy,
+        backendTargetEndpoint: health.data?.backend_target_endpoint || healthFinalized.runtimeContext.backendTargetEndpoint,
+        healthEndpoint: healthFinalized.runtimeContext.healthEndpoint,
+        backendReachable: health.ok,
+        backendDefaultProvider: health.data?.default_provider || 'mock',
+        runtimeContext: {
+          ...healthFinalized.runtimeContext,
+          healthProbeTruth: reconcileBackendHealthTruth({
+            runtimeContext: healthFinalized.runtimeContext,
+            healthOk: health.ok === true,
+            source: 'refresh-health-poll',
+            status: health.status || 0,
+            hadRouteUnavailableFailure: ['ROUTE_UNAVAILABLE', 'BACKEND_ROUTE_UNAVAILABLE'].includes(String(lastExecutionMetadata?.command_pipeline_last_failure_reason || '').trim().toUpperCase()),
+          }),
+        },
+        lastCheckedAt: new Date().toISOString(),
+        meta: {
+          ...(health.data || {}),
+          final_route: healthFinalized.runtimeStatus.finalRoute,
+        },
+      });
+      recordPerfCounter('store_writes', 'apiStatus');
+      backendHealthPublished = true;
+      // Backend reachability is independent of provider telemetry. A provider
+      // probe exception must not turn a successful /api/health into "backend dead".
+      let providerHealth = { data: {} };
+      try {
+        providerHealth = await getProviderHealth({ provider, routeMode, providerConfigs: effectiveProviderConfigs, fallbackEnabled, fallbackOrder, devMode, runtimeContext: hydratedRuntimeContext }, hydratedRuntimeContext);
+      } catch (providerError) {
+        recordPerfEvent('polling', 'getProviderHealth.error', providerError?.message || 'unknown');
+      }
+      const nextProviderHealth = providerHealth?.data || {};
       setProviderHealth(nextProviderHealth);
       recordPerfCounter('store_writes', 'providerHealth');
       ['groq', 'gemini'].forEach((providerKey) => {
@@ -3640,38 +3683,12 @@ export function useAIConsole() {
           source: finalized.runtimeContext.nodeAddressSource || finalized.runtimeContext.homeNode.source || 'route-diagnostics',
         });
       }
-      setApiStatus({
-        state: health.ok ? 'online' : 'error',
-        label: `Connected to ${health.target} API`,
-        detail: health.ok
-          ? `Backend reachable. Default provider: ${health.data?.default_provider || 'mock'}.`
-          : `Health check failed (${health.status}).`,
-        target: health.target,
-        baseUrl: health.baseUrl,
-        frontendOrigin: finalized.runtimeContext.frontendOrigin,
-        strategy: finalized.runtimeContext.strategy,
-        backendTargetEndpoint: health.data?.backend_target_endpoint || finalized.runtimeContext.backendTargetEndpoint,
-        healthEndpoint: finalized.runtimeContext.healthEndpoint,
-        backendReachable: health.ok,
-        backendDefaultProvider: health.data?.default_provider || 'mock',
-        runtimeContext: {
-          ...finalized.runtimeContext,
-          healthProbeTruth: reconcileBackendHealthTruth({
-            runtimeContext: finalized.runtimeContext,
-            healthOk: health.ok === true,
-            source: 'refresh-health-poll',
-            status: health.status || 0,
-            hadRouteUnavailableFailure: ['ROUTE_UNAVAILABLE', 'BACKEND_ROUTE_UNAVAILABLE'].includes(String(lastExecutionMetadata?.command_pipeline_last_failure_reason || '').trim().toUpperCase()),
-          }),
-        },
-        lastCheckedAt: new Date().toISOString(),
-        meta: {
-          ...(health.data || {}),
-          final_route: finalized.runtimeStatus.finalRoute,
-        },
-      });
-      recordPerfCounter('store_writes', 'apiStatus');
+
     } catch (error) {
+      if (backendHealthPublished) {
+        recordPerfEvent('polling', 'optionalHealthTelemetry.error', error?.message || 'unknown');
+        return;
+      }
       recordPerfEvent('polling', 'checkApiHealth.error', error?.message || 'unknown');
       healthRefreshBackoffUntilMsRef.current = Date.now() + 30_000;
       const uiError = transportErrorToUi(error);
@@ -3838,6 +3855,17 @@ export function useAIConsole() {
     const startupSearchingHealth = createSearchingOllamaHealth({
       frontendOrigin: runtimeConfig.frontendOrigin,
     });
+    let startupHealth = startupSearchingHealth;
+    let startupStage = 'discovery';
+    // This attempt owns only the health snapshot it published. A later
+    // canonical observation from the governed refresh must remain authoritative.
+    const publishStartupHealth = (nextHealth) => {
+      const previousHealth = startupHealth;
+      startupHealth = nextHealth;
+      setProviderHealth((prev) => prev.ollama === previousHealth
+        ? { ...prev, ollama: nextHealth }
+        : prev);
+    };
 
     setProviderHealth((prev) => ({
       ...prev,
@@ -3852,35 +3880,23 @@ export function useAIConsole() {
         draftConfig,
       });
 
-      setProviderHealth((prev) => ({
-        ...prev,
-        ollama: {
-          ...startupSearchingHealth,
-          attempts: searchingState.attempts || [],
-        },
-      }));
-
       if (!result.success) {
         console.debug('[Stephanos UI] Startup Ollama discovery did not find a usable endpoint', {
           reason: result.reason || '',
           failureBucket: result.failureBucket || '',
           attempts: result.attempts || [],
         });
-        setProviderHealth((prev) => ({
-          ...prev,
-          ollama: {
-            ...(prev.ollama || {}),
-            ok: false,
-            provider: 'ollama',
-            badge: 'Offline',
-            state: 'OFFLINE',
-            message: 'Cannot connect to Ollama',
-            detail: result.reason || 'Stephanos could not reach your Ollama server.',
-            reason: result.reason || '',
-            failureType: result.failureBucket || 'not_running',
-            attempts: result.attempts || [],
-          },
-        }));
+        publishStartupHealth({
+          ...startupSearchingHealth,
+          ok: false,
+          badge: 'Offline',
+          state: 'OFFLINE',
+          message: 'Cannot connect to Ollama',
+          detail: result.reason || 'Stephanos could not reach your Ollama server.',
+          reason: result.reason || '',
+          failureType: result.failureBucket || 'not_running',
+          attempts: result.attempts || [],
+        });
         return;
       }
 
@@ -3890,7 +3906,18 @@ export function useAIConsole() {
         models: result.models || [],
       });
 
-      applyDetectedOllamaConnection({
+      publishStartupHealth({
+        ...startupSearchingHealth,
+        badge: 'Unverified',
+        state: 'UNKNOWN_ERROR',
+        message: 'Ollama endpoint found; provider readiness unverified',
+        detail: 'Stephanos found an Ollama endpoint. Provider health has not been verified.',
+        reason: 'provider_health_unverified',
+        failureType: 'provider_health_unverified',
+        attempts: searchingState.attempts || [],
+      });
+      startupStage = 'connection-update';
+      const nextModel = applyDetectedOllamaConnection({
         result,
         draftConfig,
         ollamaConnection,
@@ -3898,20 +3925,20 @@ export function useAIConsole() {
         rememberSuccessfulOllamaConnection,
       });
 
-      const nextModel = result.models.includes(draftConfig.model)
-        ? draftConfig.model
-        : (result.models[0] || draftConfig.model || ollamaConnection.lastSelectedModel || '');
       const nextProviderConfigs = {
         ...effectiveProviderConfigs,
         ollama: {
-          ...ollamaConfig,
+          ...ollamaDraftConfig,
           ...draftConfig,
           baseURL: result.baseURL,
           model: nextModel,
         },
       };
 
+      startupStage = 'provider-health';
       const { runtimeConfig: resolvedRuntimeContext } = await resolveRuntimeConfig();
+      const healthBeforeRefresh = providerHealthRef.current;
+      const attemptedHealth = startupHealth;
       const refreshedProviderHealth = await getProviderHealth({
         provider,
         routeMode,
@@ -3923,13 +3950,35 @@ export function useAIConsole() {
       }, resolvedRuntimeContext);
 
       if (refreshedProviderHealth.data && Object.keys(refreshedProviderHealth.data).length) {
-        setProviderHealth((prev) => ({
-          ...prev,
-          ...refreshedProviderHealth.data,
-        }));
+        setProviderHealth((prev) => {
+          let next = prev;
+          for (const [key, observation] of Object.entries(refreshedProviderHealth.data)) {
+            if (prev[key] !== healthBeforeRefresh[key]
+              && !(key === 'ollama' && prev[key] === attemptedHealth)) continue;
+            next = { ...next, [key]: observation };
+          }
+          return next;
+        });
       }
     })().catch(() => {
-      startupOllamaSyncAttemptedRef.current = false;
+      // Startup discovery is a finite attempt, including exceptional outcomes.
+      // Manual discovery and the existing governed health poll own later retries.
+      recordPerfEvent('polling', 'startupOllamaSync.error', startupStage);
+      const endpointFound = startupStage !== 'discovery';
+      const failureType = startupStage === 'discovery' ? 'startup_discovery_failed'
+        : (startupStage === 'connection-update' ? 'startup_connection_update_failed' : 'startup_provider_health_failed');
+      publishStartupHealth({
+        ...startupHealth,
+        ok: false,
+        badge: 'Unverified',
+        state: 'UNKNOWN_ERROR',
+        message: endpointFound ? 'Ollama endpoint found; provider readiness unverified' : 'Ollama discovery could not finish',
+        detail: endpointFound
+          ? 'The Ollama endpoint was found, but Stephanos could not finish the connection check. Use the existing connection check to retry.'
+          : 'Stephanos could not finish Ollama discovery. Use the existing connection check to retry.',
+        reason: failureType,
+        failureType,
+      });
     });
   }, [
     apiStatus,
@@ -4469,9 +4518,12 @@ export function useAIConsole() {
         projectContext: operatorContext,
       });
       const missionPacket = buildMissionExecutionPacket({
+        operatorIntent: prompt,
         intent: intentResult,
         proposalPacket: contextAssembly?.proposalPacket || {},
         missionWorkflow: missionPacketWorkflow || {},
+        missionLineage: missionLineage || {},
+        finalRouteTruth: requestRouteTruthView || {},
         graphState: contextAssembly?.contextBundle?.knowledgeGraph || {},
       });
       const routeModeForRequest = freshnessRouteDecision.overrideRequested ? 'explicit' : routeMode;
