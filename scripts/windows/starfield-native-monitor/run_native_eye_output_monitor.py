@@ -46,16 +46,17 @@ MAX_CAPTURE_BYTES = 64 * 1024 * 1024
 MAX_CHILD_BYTES = 4 * 1024 * 1024
 INTERNAL_ACTIONS = {"modules", "stock", "scene", "load"}
 CUSTODY_NAME = "monitor_session_custody.py"
-CUSTODY_SHA256 = "8efb66679706d38bd995eea84d03996cdce16179062945bbfdc0b95c9767ffb0"
+CUSTODY_SHA256 = "c489920c3159f5d00877a8ef7ff636af8f09882ab37b7c4cbb4db9fc09966d5d"
 PAIRED_ADAPTER_NAME = "paired_session_adapter.py"
-PAIRED_ADAPTER_SHA256 = "9f817538a0483b542362275971df8167c66d7577590c912eb21a7a52a1bb96e7"
+PAIRED_ADAPTER_SHA256 = "6fd0eea9cee800daac53814f562b5dfc9ac49aa8052581bfcd5312e3aa8aa9f8"
 REVIEWED_LEGACY_RUNNER_HASHES = frozenset({
     "26cc78b3eb8b8eac551f305a028de3ec5c6f8f80d9e9809544f742ff47ec4c2c",
     "f40df00ff7378b8d3c62714bfb32702226746735f73d804a2c5f3e3727f7ba6c",
     "6e296ff22f3de9fc1ec0ef4a6751cc7cc85b315a2641a8d20c0e1d9bb6c1d4b3"})
 # Historical validation only; these hashes do not authorize a current child.
 REVIEWED_PAIRED_RUNNER_HASHES = frozenset({
-    "81a2e4ab5c97093c4f8d25d8d33ea455d06549ac249d68c2a508625c46c73dec"})
+    "81a2e4ab5c97093c4f8d25d8d33ea455d06549ac249d68c2a508625c46c73dec",
+    "7e2e4aa7ddbe1ce1473fa69b8714c94d6b6e303182491fecf9d0b93c4946598b"})
 
 
 class Blocked(RuntimeError):
@@ -309,6 +310,13 @@ class Monitor:
                 return self.finish("CANCELLED_BEFORE_PROBE")
             start_receipt = self.host.helper("start")
             self.state["starterStartReceipt"] = start_receipt
+            if start_receipt.get("launchRequested") is False:
+                # Cleanup custody follows the authenticated returned invocation,
+                # even when it never became a waiting game. This grants no
+                # Save loaded button, second launch or capture capability.
+                self.host.bind_prelaunch_starter()
+                self.owned_in_this_window = True
+                raise Blocked("Starfield did not launch; the owned prelaunch attempt requires cleanup.")
             returned = waiting_receipt(start_receipt, self.journal.dll_sha256)
             self.state.update(starterSessionId=returned["sessionId"], process=returned["process"],
                               starterSession=returned, ownershipSource="this_window_start_receipt")
@@ -458,7 +466,12 @@ class Monitor:
                     raise Blocked("No owned starter session was found; game and proxy are preserved.")
             else:
                 expected_id = self.state.get("starterSessionId")
-                # If start failed before returning, do not invent ownership.
+                if expected_id is None and self.state.get("starterStartReceipt", {}).get("launchRequested") is False:
+                    # An older owner may have saved the failed return before
+                    # binding it. Recover only its exact returned stdout and
+                    # fixed starter; status by itself cannot confer ownership.
+                    self.host.bind_prelaunch_starter()
+                    expected_id = self.state.get("starterSessionId")
                 if expected_id is None or session.get("sessionId") != expected_id:
                     raise Blocked("The starter session is not bound to this GUI attempt; cleanup is held.")
                 recorded = self.state.get("process")
@@ -697,10 +710,12 @@ class WindowsActions:
         self.runner_hash = verified_runner_identity(self.runner_path, globals().get("__VERIFIED_RUNNER_SHA256__"))
         self.pins = ReadPins()
         try:
-            self.pins.add([self.runner_path, self.package / HELPER_NAME, self.package / ANALYZER_NAME])
+            self.pins.add([self.runner_path, self.package / HELPER_NAME, self.package / ANALYZER_NAME,
+                           self.package / CUSTODY_NAME])
             verified_runner_identity(self.runner_path, self.runner_hash)
             self.helper_module = pinned_module(self.package / HELPER_NAME, HELPER_SHA256, "_starfield_frozen_starter")
             self.analyzer = pinned_module(self.package / ANALYZER_NAME, ANALYZER_SHA256, "_starfield_frozen_analyzer")
+            self.custody = pinned_module(self.package / CUSTODY_NAME, CUSTODY_SHA256, "_starfield_owner_custody")
         except BaseException:
             self.pins.close()
             raise
@@ -719,7 +734,18 @@ class WindowsActions:
                 legacy_cleanup = (saved in REVIEWED_LEGACY_RUNNER_HASHES
                     and self.journal.state.get("sessionProfile") is None
                     and self.journal.state.get("reviewedDllSha256") == DLL_SHA256)
-                if not legacy_cleanup:
+                recovery = self.journal.state.get("recoveryOwner")
+                paired_prelaunch_cleanup = (saved in REVIEWED_PAIRED_RUNNER_HASHES
+                    and isinstance(recovery, dict) and recovery.get("scope") == "cleanup-only"
+                    and recovery.get("runnerSha256") == self.runner_hash
+                    and recovery.get("runId") == self.journal.state.get("runId")
+                    and type(recovery.get("pid")) is int and recovery["pid"] == os.getpid()
+                    and self.journal.state.get("sessionProfile") == "paired-source-v1")
+                if paired_prelaunch_cleanup:
+                    # Historical paired source never inherits capture authority.
+                    # Require exact never-launched evidence before status/finish.
+                    self.prelaunch_ownership()
+                if not legacy_cleanup and not paired_prelaunch_cleanup:
                     raise Blocked("This session belongs to a different GUI runner build.")
                 # Monitor.prepare cannot reconfirm an existing journal. Its
                 # original runner/consent fields stay immutable; the internal
@@ -825,6 +851,26 @@ class WindowsActions:
             raise Blocked("Frozen starter changed.")
         timeout = {"start": 240, "status": 50, "finish": 100}[action]
         return self._run(action, [sys.executable, "-I", "-S", "-B", str(self.package / HELPER_NAME), action], timeout)
+
+    def prelaunch_ownership(self, retired=False):
+        """Read current exact evidence; never launch a helper or reclaim a lock."""
+        state = self.journal.state
+        core = sys.modules[__name__]
+        try:
+            binding = self.custody.read_prelaunch_ownership(core, self.helper_module, state,
+                self.journal.directory, retired=retired)
+            if retired and (self.helper_module.digest(self.helper_module.PROXY) != self.helper_module.PROXY_HASH
+                            or plain_path(self.helper_module.HELD).exists()):
+                raise Blocked("The prelaunch proxy restoration changed.")
+            return binding
+        except self.custody.CustodyError as error:
+            raise Blocked(str(error)) from error
+
+    def bind_prelaunch_starter(self):
+        binding = self.prelaunch_ownership()
+        self.journal.state.update(starterSessionId=binding["sessionId"],
+            starterOwnership=binding, ownershipSource="authenticated_prelaunch_start_receipt")
+        self.journal.save()
 
     def original_check(self, operation, process):
         if operation not in ("modules", "stock", "scene") or not process_valid(process):
@@ -1112,6 +1158,14 @@ class WindowsActions:
                 return result(False, "EXACT_GAME_RETIREMENT_UNPROVEN")
             # A returned launcher without a captured game identity can still
             # leave a delayed Steam launch. Absence is not retirement proof.
+            if state.get("starterSessionId") is not None and state.get("cleanupComplete") is True:
+                try:
+                    binding = self.prelaunch_ownership(retired=True)
+                    if binding != state.get("starterOwnership"):
+                        return result(False, "PRELAUNCH_OWNER_BINDING_CHANGED")
+                    return result(True, "AUTHENTICATED_NEVER_LAUNCHED_STARTER_RETIRED")
+                except Exception:
+                    return result(False, "PRELAUNCH_RETIREMENT_UNPROVEN")
             if (state.get("starterSessionId") is not None or state.get("captureAttempted") is not False
                     or any(entry["role"] in {"start", "load"} and entry["state"] != "NOT_STARTED" for entry in calls)):
                 return result(False, "UNBOUND_LAUNCH_OR_CAPTURE_UNRESOLVED")

@@ -4,6 +4,38 @@ The existing **Hybrid / Stephanos VR** card owns the next attended development
 test from the saved independent bridge handoff. It displays a monitor-test
 label. A headset playtest is a later milestone.
 
+## Never-launched ownership and cleanup
+
+A returned starter invocation owns its failed prelaunch attempt even when no
+game reached the waiting state. The shared custody validator authenticates the
+unique returned start stdout and hash, the fixed starter path, session/profile/
+attempt identity and strictly false launch/capture fields before binding that
+attempt for cleanup. Waiting-game admission and the actual Save loaded action
+remain separate. An unrelated status record cannot supply missing ownership.
+
+Retirement requires the actual returned `PRELAUNCH_ABORT_PROXY_RESTORED` finish
+receipt, unchanged starter identity, all child handles retired and the restored
+proxy. This proves that there was no owned game to retire; it does not invent
+normal game exit, successful capture, or playable VR. Unknown or delayed Steam
+launches stay held. The failed start receipt and outcome remain evidence.
+
+A cleanup-only reopen binds the new owner's exact source separately from the
+original runner identity. Historical paired source is accepted only with the
+authenticated never-launched evidence; it cannot gain launch, confirmation,
+stock publication or DLL loading authority. This source repair does not update
+an already-running old controller, terminate it, or reclaim its lock. Such a
+cutover needs independently qualified original-owner retirement and explicit
+reconciliation evidence before another owner may acquire custody.
+
+Monitor children receive only the fixed Windows PowerShell installation's
+built-in module directory. This prevents an inherited PowerShell 7 module path
+from hiding commands required by the original helper. The setting belongs to
+the child environment; user and machine settings remain unchanged.
+
+Reusable invariant: ownership follows an authenticated invocation, while
+readiness follows the invocation's result. A failed prelaunch remains owned
+until its separately proven cleanup and retirement complete.
+
 The operator opens the usual Starfield VR shortcut and uses that third card.
 The splash shows preparation, the actual save-loaded confirmation, progress,
 cleanup and the recorded result. No separate launcher or command prompt is

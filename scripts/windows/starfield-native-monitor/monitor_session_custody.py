@@ -7,6 +7,7 @@ this one validator. Its caller must authenticate the core and reviewed hashes.
 import hashlib
 import os
 import re
+from types import SimpleNamespace
 
 HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 PAIRED_PROFILE = "paired-source-v1"
@@ -21,6 +22,140 @@ MAX_REPEAT_ATTEMPTS = 32
 
 class CustodyError(RuntimeError):
     pass
+
+
+def starter_path(core, helper, outer):
+    """Derive the original starter location; caller paths never grant custody."""
+    profile = outer.get("sessionProfile")
+    attempt = outer.get("attemptId")
+    if profile == PAIRED_PROFILE:
+        if attempt is not None:
+            paths = repeated_attempt_paths(core, attempt)
+            if attempt.split("-")[1] != outer.get("runId"):
+                raise CustodyError("MONITOR_STARTER_ATTEMPT_MISMATCH")
+            return paths["starter"]
+        return core.SOURCE / PAIRED_SESSION_NAME
+    if profile is not None or attempt is not None:
+        raise CustodyError("MONITOR_STARTER_PROFILE_MISMATCH")
+    return core.SOURCE / helper.SESSION_NAME
+
+
+def authenticated_child_output(core, outer, role, raw):
+    """Authenticate one returned invocation, never a label copied from status."""
+    calls = outer.get("childCalls")
+    if (not isinstance(calls, list) or len(calls) > 2048
+            or "activeChild" not in outer or outer["activeChild"] is not None):
+        raise CustodyError("MONITOR_STARTER_CHILD_UNRESOLVED")
+    ids = set()
+    selected = []
+    for call in calls:
+        if (not isinstance(call, dict) or not isinstance(call.get("id"), str)
+                or HEX32.fullmatch(call["id"]) is None or call["id"] in ids
+                or call.get("role") not in {"start", "status", "finish"}
+                or call.get("state") not in {"RETURNED", "NOT_STARTED"}
+                or (call["state"] == "RETURNED" and type(call.get("returnCode")) is not int)):
+            raise CustodyError("MONITOR_STARTER_CHILD_UNRESOLVED")
+        ids.add(call["id"])
+        if call["role"] == role:
+            selected.append(call)
+    if not selected or (role == "start" and len(selected) != 1):
+        raise CustodyError("MONITOR_STARTER_INVOCATION_AMBIGUOUS")
+    call = selected[-1]
+    if (call["state"] != "RETURNED" or call["returnCode"] not in {0, 2}
+            or call.get("stdout") != role + "-" + call["id"] + ".stdout.txt"
+            or call.get("stdoutSha256") != core.sha256(raw)):
+        raise CustodyError("MONITOR_STARTER_RETURNED_BYTES_UNPROVEN")
+    return core.strict_json(raw), call
+
+
+def validate_prelaunch_ownership(core, helper, outer, starter, start_raw, finish_raw=None):
+    """Separate never-launched cleanup custody from readiness or capture authority.
+
+    The original returned start bytes, fixed starter and (for retirement) actual
+    finish bytes must agree. Missing/changed receipts remain held. This pure
+    validator grants no process termination, lock reclamation or runtime action.
+    """
+    if (not isinstance(outer, dict) or outer.get("schema") != core.SCHEMA
+            or outer.get("workspace") != str(core.WORKSPACE)
+            or outer.get("handoffSha256") != core.HANDOFF_SHA256
+            or not isinstance(outer.get("runId"), str) or HEX32.fullmatch(outer["runId"]) is None
+            or outer.get("captureAttempted") is not False
+            or outer.get("saveLoadedConfirmed") is not False or outer.get("process") is not None):
+        raise CustodyError("MONITOR_PRELAUNCH_OUTER_UNPROVEN")
+    path = starter_path(core, helper, outer)
+    dll = PAIRED_DLL_SHA256 if outer.get("sessionProfile") == PAIRED_PROFILE else core.DLL_SHA256
+    returned, call = authenticated_child_output(core, outer, "start", start_raw)
+    if (not isinstance(starter, dict) or not isinstance(returned, dict)
+            or starter.get("schema") != helper.SCHEMA or starter.get("workspace") != str(core.WORKSPACE)
+            or outer.get("reviewedDllSha256") != dll
+            or starter.get("sessionProfile") != outer.get("sessionProfile")
+            or starter.get("attemptId") != outer.get("attemptId")
+            or returned.get("sessionProfile") != outer.get("sessionProfile")
+            or returned.get("statePath") != str(path)
+            or not isinstance(returned.get("sessionId"), str) or HEX32.fullmatch(returned["sessionId"]) is None
+            or outer.get("starterSessionId") not in {None, returned["sessionId"]}
+            or core.json_bytes(outer.get("starterStartReceipt")) != core.json_bytes(returned)
+            or returned.get("stage") != "START_FAILED_BEFORE_LAUNCH_PROXY_RESTORED"):
+        raise CustodyError("MONITOR_PRELAUNCH_STARTER_UNPROVEN")
+    if call["returnCode"] != 2:
+        raise CustodyError("MONITOR_PRELAUNCH_STARTER_EXIT_MISMATCH")
+    for record in (returned, starter):
+        if (record.get("sessionId") != returned["sessionId"]
+                or record.get("handoffSha256") != core.HANDOFF_SHA256
+                or record.get("reviewedDllSha256") != dll
+                or record.get("sourceArchiveSha256") != helper.ARCHIVE_HASH
+                or record.get("launchRequested") is not False or record.get("process") is not None
+                or any(record.get(field) is not False for field in ("injected", "captureAttempted", "saveLoadedConfirmed"))):
+            raise CustodyError("MONITOR_PRELAUNCH_DISPATCH_NOT_EXCLUDED")
+    for field in ("createdUtc", "verification", "headsetNeeded"):
+        if field not in returned or core.json_bytes(starter.get(field)) != core.json_bytes(returned[field]):
+            raise CustodyError("MONITOR_PRELAUNCH_STARTER_IDENTITY_CHANGED")
+    # summary() is the unchanged canonical starter projection.
+    projection = helper.summary(starter, SimpleNamespace(path=path))
+    if finish_raw is None:
+        if core.json_bytes(projection) != core.json_bytes(returned):
+            raise CustodyError("MONITOR_PRELAUNCH_STARTER_CHANGED")
+    else:
+        finished, finish_call = authenticated_child_output(core, outer, "finish", finish_raw)
+        if (outer.get("starterSessionId") != returned["sessionId"]
+                or finish_call["returnCode"] != 0
+                or starter.get("stage") != "PRELAUNCH_ABORT_PROXY_RESTORED"
+                or starter.get("proxyRestored") is not True
+                or (starter.get("gameExitObserved") is not None and starter.get("gameExitObserved") is not False)
+                or (starter.get("normalExitProven") is not None and starter.get("normalExitProven") is not False)
+                or core.json_bytes(finished) != core.json_bytes(projection)
+                or core.json_bytes(outer.get("cleanupReceipt")) != core.json_bytes(finished)):
+            raise CustodyError("MONITOR_PRELAUNCH_RETIREMENT_UNPROVEN")
+    return {"schema": "stephanos.starfield-prelaunch-ownership.v1", "scope": "cleanup-only",
+            "sessionId": returned["sessionId"], "startCallId": call["id"],
+            "startStdoutSha256": call["stdoutSha256"], "statePath": str(path),
+            "gameLaunchProven": False, "captureAuthority": False}
+
+
+def read_prelaunch_ownership(core, helper, outer, directory, *, retired=False):
+    """Read only source-derived paths for the current owner's closed profile."""
+    expected_directory = core.RUN_DIRECTORY
+    if outer.get("sessionProfile") == PAIRED_PROFILE:
+        expected_directory = (core.RUN_DIRECTORY / PAIRED_PROFILE if outer.get("attemptId") is None else
+                              repeated_attempt_paths(core, outer["attemptId"])["directory"])
+    if core.plain_path(directory) != core.plain_path(expected_directory):
+        raise CustodyError("MONITOR_STARTER_OUTPUT_NAMESPACE_MISMATCH")
+    def output(role):
+        calls = outer.get("childCalls")
+        if not isinstance(calls, list):
+            raise CustodyError("MONITOR_STARTER_CHILD_UNRESOLVED")
+        selected = [row for row in calls if isinstance(row, dict) and row.get("role") == role]
+        if not selected or (role == "start" and len(selected) != 1):
+            raise CustodyError("MONITOR_STARTER_INVOCATION_AMBIGUOUS")
+        identifier = selected[-1].get("id")
+        if not isinstance(identifier, str) or HEX32.fullmatch(identifier) is None:
+            raise CustodyError("MONITOR_STARTER_INVOCATION_AMBIGUOUS")
+        return core.bounded_bytes(directory / (role + "-" + identifier + ".stdout.txt"), core.MAX_CHILD_BYTES)
+
+    path = starter_path(core, helper, outer)
+    starter = core.strict_json(core.bounded_bytes(path, 128 * 1024))
+    return validate_prelaunch_ownership(core, helper, outer, starter,
+        output("start"), output("finish") if retired else None)
 
 
 def repeated_attempt_paths(core, attempt):

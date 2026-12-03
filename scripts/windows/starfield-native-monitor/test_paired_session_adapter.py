@@ -285,7 +285,8 @@ class ChildAuthorityTests(unittest.TestCase):
         self.root = Path(temporary.name)
         (self.root / paired.PROFILE).mkdir()
         self.core = types.SimpleNamespace(**{name: getattr(m, name) for name in (
-            'SCHEMA', 'WORKSPACE', 'HANDOFF_SHA256', 'sha256', 'strict_json', 'bounded_bytes', 'Blocked')})
+            'SCHEMA', 'WORKSPACE', 'HANDOFF_SHA256', 'sha256', 'strict_json', 'bounded_bytes', 'Blocked',
+            'REVIEWED_PAIRED_RUNNER_HASHES')})
         self.core.__file__ = m.__file__
         self.core.RUN_DIRECTORY = self.root
         self.lock = {'owner': 'e' * 32, 'pid': os.getppid()}
@@ -306,7 +307,8 @@ class ChildAuthorityTests(unittest.TestCase):
 
     def recover(self):
         self.lock['owner'] = 'f' * 32
-        self.state['recoveryOwner'] = {'scope': 'cleanup-only', 'runId': self.state['runId'], **self.lock}
+        self.state['recoveryOwner'] = {'scope': 'cleanup-only', 'runId': self.state['runId'],
+            'runnerSha256': m.sha256(Path(m.__file__).read_bytes()), **self.lock}
 
     def test_primary_owner_can_observe_its_reserved_launch(self):
         state, lock = self.observe('start')
@@ -324,7 +326,8 @@ class ChildAuthorityTests(unittest.TestCase):
 
     def test_foreign_recovery_session_and_lock_are_rejected(self):
         self.recover()
-        for key, value in (('scope', 'capture'), ('runId', 'b' * 32), ('owner', '0' * 32), ('pid', True)):
+        for key, value in (('scope', 'capture'), ('runId', 'b' * 32), ('owner', '0' * 32), ('pid', True),
+                           ('runnerSha256', '0' * 64)):
             original = self.state['recoveryOwner'][key]
             self.state['recoveryOwner'][key] = value
             with self.subTest(key=key), self.assertRaises(m.Blocked):

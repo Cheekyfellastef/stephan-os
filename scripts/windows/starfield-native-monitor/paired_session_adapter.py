@@ -182,7 +182,8 @@ def classes(core, helper, custody, runner_hashes, attempt_id=None):
                 # Preserve original capture consent and dispatch fields. This
                 # token authorizes only status/normal cleanup of the same run.
                 self.state["recoveryOwner"] = {"scope": "cleanup-only", "runId": self.state["runId"],
-                    "owner": core.strict_json(self.token)["owner"], "pid": os.getpid()}
+                    "owner": core.strict_json(self.token)["owner"], "pid": os.getpid(),
+                    "runnerSha256": core.sha256(core.bounded_bytes(Path(core.__file__), 256 * 1024))}
                 self.save()
             return fresh
 
@@ -325,17 +326,23 @@ def child_owner(core, helper, custody, runner_hashes, action, attempt_id=None):
             or not isinstance(state.get("runId"), str) or re.fullmatch(r"[0-9a-f]{32}", state["runId"]) is None
             or not isinstance(lock, dict) or not isinstance(lock.get("owner"), str)
             or re.fullmatch(r"[0-9a-f]{32}", lock["owner"]) is None or type(lock.get("pid")) is not int
-            or lock["pid"] != os.getppid() or state.get("runnerSha256") != core.sha256(
-                core.bounded_bytes(Path(core.__file__), 256 * 1024))):
+            or lock["pid"] != os.getppid()):
         raise core.Blocked("The paired child lacks the exact current owner and source identity.")
     primary = (lock.get("owner") == state.get("operatorLockOwner")
                and type(state.get("windowProcessId")) is int and lock["pid"] == state["windowProcessId"])
     recovery = state.get("recoveryOwner")
+    current_runner = core.sha256(core.bounded_bytes(Path(core.__file__), 256 * 1024))
+    primary = primary and state.get("runnerSha256") == current_runner
     cleanup = (isinstance(recovery, dict) and recovery.get("scope") == "cleanup-only"
                and recovery.get("runId") == state.get("runId") and recovery.get("owner") == lock.get("owner")
-               and type(recovery.get("pid")) is int and recovery["pid"] == lock["pid"])
+               and type(recovery.get("pid")) is int and recovery["pid"] == lock["pid"]
+               and recovery.get("runnerSha256") == current_runner
+               and (state.get("runnerSha256") == current_runner
+                    or state.get("runnerSha256") in core.REVIEWED_PAIRED_RUNNER_HASHES))
     if not primary and not (cleanup and action in {"status", "finish"}):
         raise core.Blocked("A recovery owner cannot launch, confirm, capture or select another profile.")
+    if state.get("runnerSha256") != current_runner:
+        custody.read_prelaunch_ownership(core, helper, state, profile_directory(core, attempt_id))
     custody.validate_predecessor(core, helper, custody.custody_snapshot(core, helper),
                                   state.get("predecessor"), runner_hashes=runner_hashes)
     repeated = custody.repeated_attempt_snapshot(core)

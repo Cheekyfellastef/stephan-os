@@ -82,8 +82,8 @@ Add-Type -AssemblyName System.Drawing
 # The third card is the attended monitor entry for the independent bridge.
 # Its protocol never admits arbitrary commands, file paths or a headset claim.
 $monitorBridgePath = Join-Path $PSScriptRoot 'starfield-native-monitor\splash_monitor_bridge.py'
-$monitorBridgeSha256 = '04c892c9ebd1d176486cf271597659099116513f315e741bffc47c84a9ead1f5'
-$monitorRunnerSha256 = '7e2e4aa7ddbe1ce1473fa69b8714c94d6b6e303182491fecf9d0b93c4946598b'
+$monitorBridgeSha256 = '63555cb7f60993a269a8d9d676891f4844cc2b257da520954b59a33c589a9cef'
+$monitorRunnerSha256 = 'dc42a84de86186bea432f394c0e34ab2aa9b80811debbbc89c10a5c8e152d8be'
 $monitorProtocol = 'stephanos.native-eye-output.splash.v1'
 $monitorState = [pscustomobject]@{
     Process = $null
@@ -318,7 +318,7 @@ import hashlib,pathlib,sys,types
 p=pathlib.Path(sys.argv[1])
 raw=p.read_bytes()
 actual=hashlib.sha256(raw).hexdigest()
-if actual!='04c892c9ebd1d176486cf271597659099116513f315e741bffc47c84a9ead1f5': raise SystemExit('Monitor bridge hash mismatch; no monitor code executed')
+if actual!='63555cb7f60993a269a8d9d676891f4844cc2b257da520954b59a33c589a9cef': raise SystemExit('Monitor bridge hash mismatch; no monitor code executed')
 sys.argv=[str(p)]+sys.argv[2:]
 m=types.ModuleType('__main__')
 m.__file__=str(p)
@@ -340,6 +340,11 @@ function New-MonitorProcessStartInfo {
     $info.RedirectStandardError = $true
     $info.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false, $true)
     $info.StandardErrorEncoding = New-Object System.Text.UTF8Encoding($false, $false)
+    # A PowerShell 7 developer host can otherwise pass incompatible Utility
+    # module paths through Python into the fixed Windows PowerShell helper.
+    # Scope native built-in discovery to this child; never change user/machine
+    # settings or import a caller-selected module directory.
+    $info.EnvironmentVariables['PSModulePath'] = Join-Path (Split-Path -Parent $powershellExecutable) 'Modules'
     return $info
 }
 
