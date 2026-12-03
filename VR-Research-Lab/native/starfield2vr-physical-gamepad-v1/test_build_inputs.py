@@ -2,7 +2,9 @@
 import importlib.util
 from pathlib import Path
 import json
+import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -27,6 +29,35 @@ class BuildInputTests(unittest.TestCase):
         lock, manifest = build.read_bundle(HERE)
         self.assertEqual(len(manifest["changes"]), 17)
         self.assertEqual(len(lock["dependencies"]), 12)
+
+    def test_checkout_override_preserves_exact_bytes_under_autocrlf(self):
+        # Exercise real Git checkout conversion, including on the Windows runner.
+        names = ("physical-gamepad-mode.patch.b64", "candidate-manifest.json", "dependency-lock.json")
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_CONFIG_")}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def git(*args, environment=env):
+                subprocess.run(["git", *args], cwd=root, env=environment, check=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            git("init", "--quiet")
+            git("config", "core.autocrlf", "true")
+            self.copy_bundle(root)
+            git("-c", "core.autocrlf=false", "add", "--", *names)
+            for name in names:
+                (root / name).unlink()
+            git("checkout-index", "--all")
+            self.assertIn(b"\r\n", (root / "candidate-manifest.json").read_bytes())
+            with self.assertRaisesRegex(ValueError, "CANDIDATE_INPUT_DIGEST_MISMATCH"):
+                build.read_bundle(root)
+            for name in names:
+                (root / name).unlink()
+            fixed_env = dict(env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.autocrlf", GIT_CONFIG_VALUE_0="false")
+            git("checkout-index", "--all", environment=fixed_env)
+            for name in names:
+                self.assertEqual((root / name).read_bytes(), (HERE / name).read_bytes())
+            build.read_bundle(root)
 
     def test_patch_corruption_refuses_before_any_build_effect(self):
         with tempfile.TemporaryDirectory() as temporary:
