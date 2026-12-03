@@ -6,6 +6,7 @@ analyzer must be beside this file. The splash adapter owns the operator UI.
 from __future__ import annotations
 
 import argparse
+import base64
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
@@ -46,16 +47,17 @@ MAX_CAPTURE_BYTES = 64 * 1024 * 1024
 MAX_CHILD_BYTES = 4 * 1024 * 1024
 INTERNAL_ACTIONS = {"modules", "stock", "scene", "load"}
 CUSTODY_NAME = "monitor_session_custody.py"
-CUSTODY_SHA256 = "8efb66679706d38bd995eea84d03996cdce16179062945bbfdc0b95c9767ffb0"
+CUSTODY_SHA256 = "472c304724ff8c4085d46505971af996a8e2c1de4b859a59a71352dc1055ee59"
 PAIRED_ADAPTER_NAME = "paired_session_adapter.py"
-PAIRED_ADAPTER_SHA256 = "9f817538a0483b542362275971df8167c66d7577590c912eb21a7a52a1bb96e7"
+PAIRED_ADAPTER_SHA256 = "e8a6bd22b3e3e0dd1db71879a1a0fd8452c1cbedc206b228b545b964fcf3ade8"
 REVIEWED_LEGACY_RUNNER_HASHES = frozenset({
     "26cc78b3eb8b8eac551f305a028de3ec5c6f8f80d9e9809544f742ff47ec4c2c",
     "f40df00ff7378b8d3c62714bfb32702226746735f73d804a2c5f3e3727f7ba6c",
     "6e296ff22f3de9fc1ec0ef4a6751cc7cc85b315a2641a8d20c0e1d9bb6c1d4b3"})
 # Historical validation only; these hashes do not authorize a current child.
 REVIEWED_PAIRED_RUNNER_HASHES = frozenset({
-    "81a2e4ab5c97093c4f8d25d8d33ea455d06549ac249d68c2a508625c46c73dec"})
+    "81a2e4ab5c97093c4f8d25d8d33ea455d06549ac249d68c2a508625c46c73dec",
+    "7e2e4aa7ddbe1ce1473fa69b8714c94d6b6e303182491fecf9d0b93c4946598b"})
 
 
 class Blocked(RuntimeError):
@@ -64,6 +66,11 @@ class Blocked(RuntimeError):
 
 class UncertainChild(Blocked):
     """A dispatched child has not returned; it must never be repeated."""
+
+
+# An incomplete canonical recovery retains its exact exclusion/handle graph.
+# It is never converted into automatic expired-lock or PID-only takeover.
+_HELD_PRELAUNCH_RECONCILIATIONS = {}
 
 
 def utc():
@@ -80,6 +87,22 @@ def plain_path(path):
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
             raise Blocked("A required path is a symlink/reparse point: " + str(item))
     return path
+
+
+def prelaunch_reconciliation_held():
+    """Shared conservative hold; absence never proves recovery completion.
+
+    The qualified host reserves this fixed canonical marker before deleting the
+    dead owner's lock and removes its exact object only after durable consumption.
+    Other processes need no receipt parser to honor the same held transaction.
+    """
+    if _HELD_PRELAUNCH_RECONCILIATIONS:
+        return True
+    try:
+        plain_path(RUN_DIRECTORY / "prelaunch-reconciliation.json").stat()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def bounded_bytes(path, maximum):
@@ -139,6 +162,43 @@ def same_process(first, second):
             and first["createdFileTime"] == second["createdFileTime"])
 
 
+def native_process_birth(handle=None):
+    """Query only the current process or an already-retained native handle."""
+    import ctypes as C
+    from ctypes import wintypes as W
+    kernel = C.WinDLL(r"C:\Windows\System32\kernel32.dll", use_last_error=True)
+    kernel.GetCurrentProcess.restype = W.HANDLE
+    kernel.GetProcessId.argtypes, kernel.GetProcessId.restype = [W.HANDLE], W.DWORD
+    kernel.GetProcessTimes.argtypes = [W.HANDLE] + [C.POINTER(W.FILETIME)] * 4
+    kernel.GetProcessTimes.restype = W.BOOL
+    kernel.WaitForSingleObject.argtypes, kernel.WaitForSingleObject.restype = [W.HANDLE, W.DWORD], W.DWORD
+    if handle is None:
+        handle = kernel.GetCurrentProcess()
+    values = [W.FILETIME() for _ in range(4)]
+    pid = kernel.GetProcessId(handle)
+    if (not pid or not kernel.GetProcessTimes(handle, *(C.byref(value) for value in values))
+            or kernel.WaitForSingleObject(handle, 0) != 258):
+        raise Blocked("The exact live helper process identity cannot be observed.")
+    return {"pid": int(pid), "createdFileTime": str((values[0].dwHighDateTime << 32) | values[0].dwLowDateTime)}
+
+
+@contextmanager
+def cleanup_process_identities():
+    """Retain the actual Python parent while admitting its cleanup child."""
+    import ctypes as C
+    from ctypes import wintypes as W
+    kernel = C.WinDLL(r"C:\Windows\System32\kernel32.dll", use_last_error=True)
+    kernel.OpenProcess.argtypes, kernel.OpenProcess.restype = [W.DWORD, W.BOOL, W.DWORD], W.HANDLE
+    kernel.CloseHandle.argtypes, kernel.CloseHandle.restype = [W.HANDLE], W.BOOL
+    handle = kernel.OpenProcess(0x101000, False, os.getppid())  # query-limited + synchronize only
+    if not handle:
+        raise Blocked("The cleanup helper's actual parent could not be retained.")
+    try:
+        yield lambda: {"parent": native_process_birth(handle), "child": native_process_birth()}
+    finally:
+        kernel.CloseHandle(handle)
+
+
 def waiting_receipt(session, dll_sha256=DLL_SHA256):
     if (not isinstance(session, dict) or session.get("stage") != WAITING
             or session.get("launchRequested") is not True
@@ -189,8 +249,24 @@ class Journal:
         self.write_uncertain = False
         self.state = None
         self.dll_sha256 = DLL_SHA256
+        self.reconciliation_custody = None
+        self.reconciled_open_pending = False
 
     def acquire(self):
+        if self.reconciliation_custody is not None or prelaunch_reconciliation_held():
+            raise Blocked("The same prelaunch reconciliation is still unresolved.")
+        if self.reconciled_open_pending:
+            self.reconciled_open_pending = False
+            was_uncertain = self.write_uncertain
+            # Any failed I/O or parse during pickup must retain the replacement
+            # token. A failed read is not permission for release() to erase it.
+            self.write_uncertain = True
+            if (was_uncertain or self.token is None
+                    or bounded_bytes(self.lock, 8192) != self.token
+                    or sha256(bounded_bytes(self.path, 1024 * 1024)) != self.version):
+                raise Blocked("The reconciled cleanup owner changed before pickup.")
+            self.write_uncertain = False
+            return False  # Existing failed attempt, never fresh launch admission.
         self.acquire_lock()
         self.admit_new_state()
         return self.open_state()
@@ -202,15 +278,141 @@ class Journal:
         return {}
 
     def acquire_lock(self):
+        if prelaunch_reconciliation_held():
+            raise Blocked("A canonical prelaunch reconciliation holds shared custody.")
+        self._create_owner_lock(json_bytes({"owner": uuid.uuid4().hex, "pid": os.getpid(), "utc": utc()}))
+        if prelaunch_reconciliation_held():
+            self.write_uncertain = True
+            raise Blocked("Prelaunch reconciliation began during owner acquisition; the new lock is held.")
+
+    def _create_owner_lock(self, token, reconciliation_graph=None):
+        if prelaunch_reconciliation_held() and not (
+                reconciliation_graph is self.reconciliation_custody
+                and reconciliation_graph is not None
+                and len(_HELD_PRELAUNCH_RECONCILIATIONS) == 1
+                and next(iter(_HELD_PRELAUNCH_RECONCILIATIONS.values())) is reconciliation_graph):
+            raise Blocked("Only the retained transaction may create its replacement owner token.")
         plain_path(self.lock.parent.parent)
         self.lock.parent.mkdir(exist_ok=True)
         plain_path(self.lock.parent)
-        self.token = json_bytes({"owner": uuid.uuid4().hex, "pid": os.getpid(), "utc": utc()})
+        self.token = token
         try:
             write_new(self.lock, self.token)
         except FileExistsError as exc:
             self.token = None
             raise Blocked("This monitor window is already running, or a previous operation is unresolved. The lock is preserved.") from exc
+
+    def reconcile_prelaunch_owner(self, recovery, host, inspection, receipt):
+        """Internal canonical-host transition after authenticated exact-owner exit.
+
+        No CLI, automatic expiry, PID-only inference or receipt-file admission.
+        The separately qualified host authenticates the originating retirement
+        result and retains reconciliation exclusion across the lock gap. Its
+        deletion port acts on the authenticated old file OBJECT, not a pathname.
+        Missing ports/authority refuse before effects. See the recovery contract.
+        """
+        if (self.token is not None or self.state is not None or self.version is not None
+                or self.write_uncertain or self.reconciliation_custody is not None
+                or _HELD_PRELAUNCH_RECONCILIATIONS):
+            raise Blocked("Prelaunch reconciliation requires an unused canonical journal and no held transaction.")
+        plan = recovery.read_inspection(inspection)
+        attempt = plan["attemptId"]
+        if (not isinstance(attempt, str) or re.fullmatch(r"(?:000[1-9]|00[12][0-9]|003[0-2])-[0-9a-f]{32}", attempt) is None
+                or plan["runId"] != attempt.split("-")[1]):
+            raise Blocked("Prelaunch reconciliation attempt differs.")
+        expected = plain_path(RUN_DIRECTORY / "paired-source-v1" / "attempts" / attempt)
+        if (self.directory != expected or self.path != expected / "session.json"
+                or self.lock != plain_path(RUN_DIRECTORY / "operator.lock")):
+            raise Blocked("Reconciliation cannot select another journal or lock.")
+        retained = host.reconciliation_exclusion(inspection, receipt)
+        graph = (self, host, retained, inspection, receipt)
+        reserved = False
+        completed = False
+        try:
+            authenticated_hash = host.authenticate_retirement_result(retained, inspection, receipt)
+            binding = recovery.validate_exit_receipt(receipt, inspection, authenticated_hash)
+            if (binding.get("scope") != "cleanup-only" or binding.get("attemptId") != attempt
+                    or binding.get("freshLaunchAllowed") is not False or binding.get("normalExitProven") is not False):
+                raise Blocked("The authenticated retirement result is not cleanup-only.")
+            host.verify_reconciliation_environment(retained, inspection)
+            inputs = host.read_reconciliation_inputs(retained)
+            for name in ("outer", "starter", "startStdout", "lock"):
+                if type(inputs.get(name)) is not bytes or inputs[name] != base64.b64decode(plan["rawEvidence"][name], validate=True):
+                    raise Blocked("Original prelaunch reconciliation evidence changed: " + name)
+            original = strict_json(inputs["outer"])
+            old_lock = strict_json(inputs["lock"])
+            if (original.get("schema") != SCHEMA or original.get("workspace") != str(WORKSPACE)
+                    or original.get("runId") != plan["runId"] or original.get("attemptId") != attempt
+                    or original.get("sessionProfile") != "paired-source-v1"
+                    or original.get("stage") != "CLEANUP_REQUIRED" or original.get("outcome") != "BLOCKED_BEFORE_PROBE"
+                    or original.get("captureAttempted") is not False or original.get("saveLoadedConfirmed") is not False
+                    or original.get("process") is not None or original.get("activeChild") is not None
+                    or original.get("recoveryOwner") is not None
+                    or old_lock.get("owner") != plan["lockOwner"]
+                    or old_lock.get("owner") != original.get("operatorLockOwner")
+                    or type(old_lock.get("pid")) is not int or old_lock["pid"] != original.get("windowProcessId")
+                    or old_lock["pid"] != plan["controllers"]["python"]["pid"]):
+                raise Blocked("The original failed owner identity cannot be reconciled.")
+            token = json_bytes({"owner": uuid.uuid4().hex, "pid": os.getpid(), "utc": utc()})
+            transition = {"schema": "stephanos.starfield-prelaunch-journal-reconciliation.v1",
+                "attemptId": attempt, "snapshotSha256": inspection.sha256,
+                "retirementReceiptSha256": authenticated_hash, "oldLockSha256": sha256(inputs["lock"]),
+                "newLockSha256": sha256(token), "newOwner": strict_json(token),
+                "scope": "cleanup-only", "originalOutcome": original["outcome"],
+                "freshLaunchAllowed": False, "normalExitProven": False}
+            # A partial reservation write is itself uncertain durable custody.
+            reserved = True
+            self.write_uncertain = True
+            self.reconciliation_custody = graph
+            _HELD_PRELAUNCH_RECONCILIATIONS[inspection.sha256] = graph
+            host.reserve_reconciliation_new(retained, transition, token)
+            host.verify_reconciliation_marker(retained, transition)
+            host.verify_reconciliation_environment(retained, inspection)
+            host.remove_exact_dead_lock(retained, inputs["lock"])
+            # Independent exclusion spans this gap. Existing O_EXCL remains the
+            # final arbiter: losing to another owner never permits deleting it.
+            self._create_owner_lock(token, graph)
+            host.verify_replacement_lock(retained, token)
+            # Explicit narrow handoff: revalidate the original pinned object,
+            # release ONLY its journal write barrier under separate exclusion.
+            # All other evidence/namespace/source/receipt pins stay retained.
+            host.begin_cleanup_journal_write(retained, inputs["outer"])
+            if self.open_state() is not False:
+                raise Blocked("Recovery unexpectedly created a new monitor attempt.")
+            host.pin_cleanup_journal_result(retained, self.version)
+            preserved = lambda value: {key: item for key, item in value.items() if key not in {"updatedUtc", "recoveryOwner"}}
+            owner = self.state.get("recoveryOwner")
+            if (json_bytes(preserved(self.state)) != json_bytes(preserved(original))
+                    or not isinstance(owner, dict) or owner.get("scope") != "cleanup-only"
+                    or owner.get("owner") != strict_json(token)["owner"] or owner.get("pid") != os.getpid()
+                    or owner.get("runId") != original["runId"]
+                    or owner.get("runnerSha256") != sha256(bounded_bytes(Path(__file__), 256 * 1024))):
+                raise Blocked("Reconciliation failed to preserve the failed attempt or bind cleanup-only custody.")
+            host.commit_reconciliation_new(retained, {**transition,
+                "state": "CLEANUP_ONLY_OWNER_BOUND", "newOuterSha256": self.version})
+            host.remove_consumed_reconciliation_marker(retained, transition)
+            completed = True
+        except BaseException:
+            if reserved:
+                self.write_uncertain = True
+                # Retain before secondary reporting; even a reporting failure
+                # cannot release the graph or admit another automatic attempt.
+                host.retain_reconciliation(retained, inspection, self.token)
+            raise
+        finally:
+            if not reserved or completed:
+                try:
+                    host.close_reconciliation(retained)
+                except BaseException:
+                    self.write_uncertain = True
+                    self.reconciliation_custody = graph
+                    _HELD_PRELAUNCH_RECONCILIATIONS[inspection.sha256] = graph
+                    raise
+        self.reconciliation_custody = None
+        _HELD_PRELAUNCH_RECONCILIATIONS.pop(inspection.sha256)
+        self.write_uncertain = False
+        self.reconciled_open_pending = True
+        return binding
     def open_state(self):
         self.directory.mkdir(exist_ok=True)
         plain_path(self.directory)
@@ -263,7 +465,7 @@ class Journal:
         self.save()
 
     def release(self):
-        if self.token is None or self.write_uncertain:
+        if self.token is None or self.write_uncertain or self.reconciliation_custody is not None or prelaunch_reconciliation_held():
             return
         if self.state and self.state.get("activeChild") is not None:
             return
@@ -309,6 +511,13 @@ class Monitor:
                 return self.finish("CANCELLED_BEFORE_PROBE")
             start_receipt = self.host.helper("start")
             self.state["starterStartReceipt"] = start_receipt
+            if start_receipt.get("launchRequested") is False:
+                # Cleanup custody follows the authenticated returned invocation,
+                # even when it never became a waiting game. This grants no
+                # Save loaded button, second launch or capture capability.
+                self.host.bind_prelaunch_starter()
+                self.owned_in_this_window = True
+                raise Blocked("Starfield did not launch; the owned prelaunch attempt requires cleanup.")
             returned = waiting_receipt(start_receipt, self.journal.dll_sha256)
             self.state.update(starterSessionId=returned["sessionId"], process=returned["process"],
                               starterSession=returned, ownershipSource="this_window_start_receipt")
@@ -458,7 +667,12 @@ class Monitor:
                     raise Blocked("No owned starter session was found; game and proxy are preserved.")
             else:
                 expected_id = self.state.get("starterSessionId")
-                # If start failed before returning, do not invent ownership.
+                if expected_id is None and self.state.get("starterStartReceipt", {}).get("launchRequested") is False:
+                    # An older owner may have saved the failed return before
+                    # binding it. Recover only its exact returned stdout and
+                    # fixed starter; status by itself cannot confer ownership.
+                    self.host.bind_prelaunch_starter()
+                    expected_id = self.state.get("starterSessionId")
                 if expected_id is None or session.get("sessionId") != expected_id:
                     raise Blocked("The starter session is not bound to this GUI attempt; cleanup is held.")
                 recorded = self.state.get("process")
@@ -697,10 +911,12 @@ class WindowsActions:
         self.runner_hash = verified_runner_identity(self.runner_path, globals().get("__VERIFIED_RUNNER_SHA256__"))
         self.pins = ReadPins()
         try:
-            self.pins.add([self.runner_path, self.package / HELPER_NAME, self.package / ANALYZER_NAME])
+            self.pins.add([self.runner_path, self.package / HELPER_NAME, self.package / ANALYZER_NAME,
+                           self.package / CUSTODY_NAME])
             verified_runner_identity(self.runner_path, self.runner_hash)
             self.helper_module = pinned_module(self.package / HELPER_NAME, HELPER_SHA256, "_starfield_frozen_starter")
             self.analyzer = pinned_module(self.package / ANALYZER_NAME, ANALYZER_SHA256, "_starfield_frozen_analyzer")
+            self.custody = pinned_module(self.package / CUSTODY_NAME, CUSTODY_SHA256, "_starfield_owner_custody")
         except BaseException:
             self.pins.close()
             raise
@@ -719,7 +935,18 @@ class WindowsActions:
                 legacy_cleanup = (saved in REVIEWED_LEGACY_RUNNER_HASHES
                     and self.journal.state.get("sessionProfile") is None
                     and self.journal.state.get("reviewedDllSha256") == DLL_SHA256)
-                if not legacy_cleanup:
+                recovery = self.journal.state.get("recoveryOwner")
+                paired_prelaunch_cleanup = (saved in REVIEWED_PAIRED_RUNNER_HASHES
+                    and isinstance(recovery, dict) and recovery.get("scope") == "cleanup-only"
+                    and recovery.get("runnerSha256") == self.runner_hash
+                    and recovery.get("runId") == self.journal.state.get("runId")
+                    and type(recovery.get("pid")) is int and recovery["pid"] == os.getpid()
+                    and self.journal.state.get("sessionProfile") == "paired-source-v1")
+                if paired_prelaunch_cleanup:
+                    # Historical paired source never inherits capture authority.
+                    # Require exact never-launched evidence before status/finish.
+                    self.prelaunch_ownership()
+                if not legacy_cleanup and not paired_prelaunch_cleanup:
                     raise Blocked("This session belongs to a different GUI runner build.")
                 # Monitor.prepare cannot reconfirm an existing journal. Its
                 # original runner/consent fields stay immutable; the internal
@@ -765,16 +992,34 @@ class WindowsActions:
             self.journal.save()
         return pending
 
-    def _run(self, role, argv, seconds):
+    def _run(self, role, argv, seconds, *, prelaunch_cleanup=False):
+        if self.journal.reconciliation_custody is not None or prelaunch_reconciliation_held():
+            raise Blocked("Prelaunch reconciliation must finish before any helper dispatch.")
         pending = self._refresh_children()
         if pending and (any(entry["role"] != "load" for entry in pending) or role not in ("status", "finish")):
             raise UncertainChild("An earlier helper is unresolved; its invocation will not be repeated.")
         call_id = uuid.uuid4().hex
+        invocation = {}
+        if prelaunch_cleanup:
+            if role not in {"status", "finish"}:
+                raise Blocked("Only cleanup helpers can use the prelaunch invocation binding.")
+            terminal = self.journal.state.get("cleanupComplete") is True
+            if terminal and role != "status":
+                raise Blocked("A completed prelaunch cleanup cannot dispatch another finish.")
+            self.prelaunch_ownership(retired=terminal)
+            parent = native_process_birth()
+            if parent["pid"] != os.getpid():
+                raise Blocked("The cleanup dispatch parent differs.")
+            argv = list(argv) + ["--paired-cleanup-call", call_id]
+            invocation = {"invocationSchema": "stephanos.starfield-prelaunch-cleanup-call.v1",
+                "parentPid": parent["pid"], "parentCreatedFileTime": parent["createdFileTime"],
+                "argvSha256": sha256(json_bytes(argv)),
+                "sourceSha256": sha256(bounded_bytes(self.runner_path, 256 * 1024))}
         stdout_path = self.journal.directory / (role + "-" + call_id + ".stdout.txt")
         stderr_path = self.journal.directory / (role + "-" + call_id + ".stderr.txt")
         # O_EXCL output files retain exactly this invocation's stdout/stderr.
         entry = {"id": call_id, "role": role, "state": "INTENT", "createdUtc": utc(),
-                 "stdout": stdout_path.name, "stderr": stderr_path.name}
+                 "stdout": stdout_path.name, "stderr": stderr_path.name, **invocation}
         self.journal.state["childCalls"].append(entry)
         self.journal.save()
         try:
@@ -787,6 +1032,17 @@ class WindowsActions:
             self.journal.save()
             raise
         self.children[call_id] = child
+        if prelaunch_cleanup:
+            try:
+                observed = native_process_birth(int(child._handle))
+                if observed["pid"] != child.pid:
+                    raise Blocked("The retained cleanup child handle names another process.")
+                entry["createdFileTime"] = observed["createdFileTime"]
+            except BaseException:
+                entry.update(state="UNRESOLVED", pid=child.pid)
+                self.journal.state["activeChild"] = entry.copy()
+                self.journal.save()
+                raise
         entry.update(state="RUNNING", pid=child.pid)
         self.journal.state["activeChild"] = (pending[0].copy() if pending else entry.copy())
         self.journal.save()
@@ -825,6 +1081,26 @@ class WindowsActions:
             raise Blocked("Frozen starter changed.")
         timeout = {"start": 240, "status": 50, "finish": 100}[action]
         return self._run(action, [sys.executable, "-I", "-S", "-B", str(self.package / HELPER_NAME), action], timeout)
+
+    def prelaunch_ownership(self, retired=False):
+        """Read current exact evidence; never launch a helper or reclaim a lock."""
+        state = self.journal.state
+        core = sys.modules[__name__]
+        try:
+            binding = self.custody.read_prelaunch_ownership(core, self.helper_module, state,
+                self.journal.directory, retired=retired)
+            if retired and (self.helper_module.digest(self.helper_module.PROXY) != self.helper_module.PROXY_HASH
+                            or plain_path(self.helper_module.HELD).exists()):
+                raise Blocked("The prelaunch proxy restoration changed.")
+            return binding
+        except self.custody.CustodyError as error:
+            raise Blocked(str(error)) from error
+
+    def bind_prelaunch_starter(self):
+        binding = self.prelaunch_ownership()
+        self.journal.state.update(starterSessionId=binding["sessionId"],
+            starterOwnership=binding, ownershipSource="authenticated_prelaunch_start_receipt")
+        self.journal.save()
 
     def original_check(self, operation, process):
         if operation not in ("modules", "stock", "scene") or not process_valid(process):
@@ -1112,6 +1388,14 @@ class WindowsActions:
                 return result(False, "EXACT_GAME_RETIREMENT_UNPROVEN")
             # A returned launcher without a captured game identity can still
             # leave a delayed Steam launch. Absence is not retirement proof.
+            if state.get("starterSessionId") is not None and state.get("cleanupComplete") is True:
+                try:
+                    binding = self.prelaunch_ownership(retired=True)
+                    if binding != state.get("starterOwnership"):
+                        return result(False, "PRELAUNCH_OWNER_BINDING_CHANGED")
+                    return result(True, "AUTHENTICATED_NEVER_LAUNCHED_STARTER_RETIRED")
+                except Exception:
+                    return result(False, "PRELAUNCH_RETIREMENT_UNPROVEN")
             if (state.get("starterSessionId") is not None or state.get("captureAttempted") is not False
                     or any(entry["role"] in {"start", "load"} and entry["state"] != "NOT_STARTED" for entry in calls)):
                 return result(False, "UNBOUND_LAUNCH_OR_CAPTURE_UNRESOLVED")
@@ -1344,6 +1628,7 @@ def main(argv=None):
     parser.add_argument("--filetime")
     parser.add_argument("--attempt")
     parser.add_argument("--paired-attempt")
+    parser.add_argument("--paired-cleanup-call")
     args = parser.parse_args(argv)
     if args.paired_internal or args.paired_helper:
         if os.name != "nt" or not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
@@ -1352,9 +1637,13 @@ def main(argv=None):
         if args.paired_helper:
             if any(value is not None for value in (args.pid, args.filetime, args.attempt)):
                 raise Blocked("Paired helper operations cannot take process overrides.")
-            return adapter.helper_main(sys.modules[__name__], args.paired_helper, args.paired_attempt)
+            if args.paired_cleanup_call is not None and args.paired_helper not in {"status", "finish"}:
+                raise Blocked("Cleanup invocation identity cannot admit a starter launch.")
+            return adapter.helper_main(sys.modules[__name__], args.paired_helper, args.paired_attempt, args.paired_cleanup_call)
+        if args.paired_cleanup_call is not None:
+            raise Blocked("Cleanup invocation identity cannot admit a native operation.")
         return adapter.internal_main(sys.modules[__name__], args)
-    if args.paired_attempt is not None:
+    if args.paired_attempt is not None or args.paired_cleanup_call is not None:
         raise Blocked("An attempt identifier is only accepted by fixed paired child operations.")
     if args.internal:
         return internal_main(args)

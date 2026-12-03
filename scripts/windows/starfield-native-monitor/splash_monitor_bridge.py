@@ -28,8 +28,8 @@ import types
 SCHEMA = "stephanos.native-eye-output.splash.v1"
 CUSTODY_SCHEMA = "stephanos.native-eye-output.provider-custody.v1"
 CORE_NAME = "run_native_eye_output_monitor.py"
-CORE_SHA256 = "7e2e4aa7ddbe1ce1473fa69b8714c94d6b6e303182491fecf9d0b93c4946598b"
-CUSTODY_SHA256 = "8efb66679706d38bd995eea84d03996cdce16179062945bbfdc0b95c9767ffb0"
+CORE_SHA256 = "55dc2ac8938a64038bc22c3b17a71725436c9ba4c91bf69c3c5ddb785ca58e6d"
+CUSTODY_SHA256 = "472c304724ff8c4085d46505971af996a8e2c1de4b859a59a71352dc1055ee59"
 MAX_COMMAND_BYTES = 8192
 MAX_EVENT_BYTES = 32768
 MODES = {"ready", "waiting", "existing", "done", "cleanup", "blocked"}
@@ -37,7 +37,7 @@ COMMANDS = {"prepare", "confirm", "finish", "cancel", "close"}
 HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 DECIMAL = re.compile(r"[1-9][0-9]{0,19}\Z")
-REVIEWED_RUNNER_HASHES = {CORE_SHA256, "81a2e4ab5c97093c4f8d25d8d33ea455d06549ac249d68c2a508625c46c73dec", "26cc78b3eb8b8eac551f305a028de3ec5c6f8f80d9e9809544f742ff47ec4c2c", "f40df00ff7378b8d3c62714bfb32702226746735f73d804a2c5f3e3727f7ba6c", "6e296ff22f3de9fc1ec0ef4a6751cc7cc85b315a2641a8d20c0e1d9bb6c1d4b3"}
+REVIEWED_RUNNER_HASHES = {CORE_SHA256, "7e2e4aa7ddbe1ce1473fa69b8714c94d6b6e303182491fecf9d0b93c4946598b", "81a2e4ab5c97093c4f8d25d8d33ea455d06549ac249d68c2a508625c46c73dec", "26cc78b3eb8b8eac551f305a028de3ec5c6f8f80d9e9809544f742ff47ec4c2c", "f40df00ff7378b8d3c62714bfb32702226746735f73d804a2c5f3e3727f7ba6c", "6e296ff22f3de9fc1ec0ef4a6751cc7cc85b315a2641a8d20c0e1d9bb6c1d4b3"}
 
 
 class ProtocolError(RuntimeError):
