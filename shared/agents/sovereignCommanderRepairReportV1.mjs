@@ -123,9 +123,6 @@ export function classifySovereignCommanderRepairOutcome(repair = {}) {
   if (repair?.ok !== true) {
     return text(repair?.blocker) ? 'BLOCKED' : 'NEEDS_REPAIR';
   }
-  if (repair?.cpuRelief?.terminated === true && repair?.cpuRelief?.cpuReductionVerified === true) {
-    return 'REPAIRED';
-  }
   if (repair?.cpuRelief?.unresolvedCpuPressure === true
     || repair?.cpuRelief?.ok === false) return 'NEEDS_REPAIR';
   if ((Array.isArray(repair?.steps) ? repair.steps : []).some(stepAppliedRepair)) {
@@ -157,8 +154,8 @@ function projectedCpuRelief(repair = {}) {
     ok: cpu.ok === true,
     finalVerdict: bounded(cpu.finalVerdict, 100),
     blocker: bounded(cpu.blocker, 100),
-    oneProcessTerminated: cpu.terminated === true,
-    cpuReductionVerified: cpu.cpuReductionVerified === true,
+    oneProcessTerminated: false,
+    cpuReductionVerified: false,
     unresolvedCpuPressure: cpu.unresolvedCpuPressure === true,
     beforeSystemCpuPct: percent(cpu.cpuBefore),
     afterSystemCpuPct: percent(cpu.cpuAfter),

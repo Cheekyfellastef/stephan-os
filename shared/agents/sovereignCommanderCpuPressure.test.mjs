@@ -5,9 +5,9 @@ import { readFile } from 'node:fs/promises';
 import { safeCpuPressureSnapshotProjection, SOVEREIGN_COMMANDER_REMOTE_ACTIONS, executeSovereignCommanderRemoteOnBattleBridge } from './sovereignCommanderRemoteMailboxV1.mjs';
 import { prepareCpuReliefObservation, runVerifiedOrphanCpuRelief, CONTINUOUS_REPAIR_MAX_COMPOSED_TIMEOUT_MS } from '../../scripts/sovereign-commander-stephanos-repair.mjs';
 import { buildSovereignCommanderRepairReport } from './sovereignCommanderRepairReportV1.mjs';
-const cpuReliefSource = await readFile(new URL('../../scripts/windows/relieve-verified-orphan-cpu-pressure.ps1', import.meta.url), 'utf8');
-
 import { serializeBoundedReceiptJson } from '../../scripts/battle-bridge-github-command-mailbox.mjs';
+
+const cpuReliefSource = await readFile(new URL('../../scripts/windows/relieve-verified-orphan-cpu-pressure.ps1', import.meta.url), 'utf8');
 
 const registry = await readFile(new URL('./sovereignCommanderV1.mjs', import.meta.url), 'utf8');
 const mcp = await readFile(new URL('../../scripts/sovereign-commander-mcp.mjs', import.meta.url), 'utf8');
