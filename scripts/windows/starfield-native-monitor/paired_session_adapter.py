@@ -5,6 +5,7 @@ controller here. Historical source qualification is necessary but never grants
 runtime admission. The existing owner supplies fresh process and button proof.
 """
 from pathlib import Path
+from contextlib import ExitStack
 import json
 import os
 import re
@@ -281,7 +282,9 @@ def classes(core, helper, custody, runner_hashes, attempt_id=None):
             if action not in ("start", "status", "finish"):
                 raise core.Blocked("Unregistered paired starter operation.")
             return self._run(action, [sys.executable, "-I", "-S", "-B", str(self.runner_path),
-                "--paired-helper", action] + self.attempt_arguments(), {"start": 240, "status": 50, "finish": 100}[action])
+                "--paired-helper", action] + self.attempt_arguments(), {"start": 240, "status": 50, "finish": 100}[action],
+                prelaunch_cleanup=(action in {"status", "finish"}
+                    and self.journal.state.get("runnerSha256") in core.REVIEWED_PAIRED_RUNNER_HASHES))
 
         def attempt_arguments(self):
             value = self.journal.state.get("attemptId")
@@ -316,7 +319,8 @@ def classes(core, helper, custody, runner_hashes, attempt_id=None):
     return PairedJournal, PairedActions, PairedStore
 
 
-def child_owner(core, helper, custody, runner_hashes, action, attempt_id=None):
+def child_owner(core, helper, custody, runner_hashes, action, attempt_id=None,
+                cleanup_call_id=None, identities=None, argv_sha256=None):
     state = core.strict_json(core.bounded_bytes(profile_directory(core, attempt_id) / "session.json", 1024 * 1024))
     lock = core.strict_json(core.bounded_bytes(core.RUN_DIRECTORY / "operator.lock", 8192))
     if (not isinstance(state, dict) or state.get("schema") != core.SCHEMA
@@ -342,7 +346,14 @@ def child_owner(core, helper, custody, runner_hashes, action, attempt_id=None):
     if not primary and not (cleanup and action in {"status", "finish"}):
         raise core.Blocked("A recovery owner cannot launch, confirm, capture or select another profile.")
     if state.get("runnerSha256") != current_runner:
-        custody.read_prelaunch_ownership(core, helper, state, profile_directory(core, attempt_id))
+        projected = custody.cleanup_invocation_projection(core, state, cleanup_call_id, action,
+            identities, argv_sha256, current_runner)
+        terminal = state.get("cleanupComplete") is True
+        if terminal and action != "status":
+            raise core.Blocked("Terminal historical cleanup permits observation only.")
+        custody.read_prelaunch_ownership(core, helper, projected, profile_directory(core, attempt_id), retired=terminal)
+    elif cleanup_call_id is not None:
+        raise core.Blocked("Prelaunch cleanup invocation cannot change primary-owner admission.")
     custody.validate_predecessor(core, helper, custody.custody_snapshot(core, helper),
                                   state.get("predecessor"), runner_hashes=runner_hashes)
     repeated = custody.repeated_attempt_snapshot(core)
@@ -376,12 +387,37 @@ def child_inputs(core, pins):
     return helper, custody
 
 
-def helper_main(core, action, attempt_id=None):
+def await_cleanup_owner(core, helper, custody, hashes, action, attempt_id, call_id, identities, argv_sha256,
+                        identity_reader=None):
+    """No starter operation occurs until the parent durably binds this process."""
+    deadline = core.time.monotonic() + 5.0
+    while True:
+        try:
+            current = identity_reader() if identity_reader is not None else identities
+            if current != identities:
+                raise core.Blocked("Cleanup process identity changed before acknowledgement.")
+            return child_owner(core, helper, custody, hashes, action, attempt_id, call_id, current, argv_sha256)
+        except custody.CleanupInvocationPending:
+            if core.time.monotonic() >= deadline:
+                raise core.Blocked("The parent did not acknowledge this exact cleanup process; no starter operation was performed.")
+            core.time.sleep(0.05)
+
+
+def helper_main(core, action, attempt_id=None, cleanup_call_id=None):
     pins = core.ReadPins()
+    contexts = ExitStack()
+    read_identities = None
     try:
         helper, custody = child_inputs(core, pins)
         hashes = core.reviewed_runner_hashes()
-        state, _lock = child_owner(core, helper, custody, hashes, action, attempt_id)
+        if cleanup_call_id is not None:
+            read_identities = contexts.enter_context(core.cleanup_process_identities())
+            identities = read_identities()
+            argv_hash = core.sha256(core.json_bytes([sys.executable, "-I", "-S", "-B"] + sys.argv))
+            state, _lock = await_cleanup_owner(core, helper, custody, hashes, action, attempt_id,
+                cleanup_call_id, identities, argv_hash, identity_reader=read_identities)
+        else:
+            state, _lock = child_owner(core, helper, custody, hashes, action, attempt_id)
         _journal_type, _actions_type, store_type = classes(core, helper, custody, hashes, attempt_id)
         store = store_type()
 
@@ -399,6 +435,8 @@ def helper_main(core, action, attempt_id=None):
             print(json.dumps(helper.summary(result, store)))
             return 0 if result["stage"] == core.WAITING else 2
         if action == "finish":
+            if read_identities is not None and read_identities() != identities:
+                raise core.Blocked("Cleanup process identity changed before starter finish.")
             starter = store.load()
             if (state.get("starterSessionId") != starter.get("sessionId")
                     or (starter.get("process") is not None and not core.same_process(state.get("process"), starter["process"]))
@@ -414,7 +452,10 @@ def helper_main(core, action, attempt_id=None):
             "proxyState": host.proxy_state()}))
         return 0
     finally:
-        pins.close()
+        try:
+            contexts.close()
+        finally:
+            pins.close()
 
 
 def waiting_owner(core, helper, custody, hashes, args, store, host):

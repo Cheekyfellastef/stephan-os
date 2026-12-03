@@ -233,3 +233,18 @@ protected admission and installed recovery remain outstanding.
 Reusable invariant: recovery transfers authenticated cleanup custody only after
 actual owner exit. A failed read or partial durable write retains custody; it
 cannot erase an unresolved lock or convert a failed attempt into launch authority.
+
+Historical cleanup separates failed-start ownership from its executing helper.
+The parent validates closed ownership, reserves a unique call and binds the
+source/command and parent identity. The child waits without starter effects while
+the durable row is INTENT. The retained child handle supplies PID and creation
+time before the parent records RUNNING. Only that exact live child, parent, action,
+call and active row can be exempted inside the custody validator's closed-history
+projection. No journal row is filtered by a caller or relabelled RETURNED.
+
+Missing acknowledgement, changed identity or another unresolved child stays held.
+The parent handle is retained and re-observed during the wait and before finish.
+After actual returned finish evidence, the historical attempt permits status
+observation; it grants no repeated finish, game launch or capture. Synthetic
+dispatch tests exercise the actual `_run` journal sequence and starter finish;
+native process-handshake qualification remains distinct from those model tests.

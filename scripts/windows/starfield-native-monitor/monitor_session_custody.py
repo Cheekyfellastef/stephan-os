@@ -24,6 +24,55 @@ class CustodyError(RuntimeError):
     pass
 
 
+class CleanupInvocationPending(CustodyError):
+    """Reservation exists, but the exact executing child is not acknowledged."""
+
+
+def cleanup_invocation_projection(core, outer, call_id, action, identities, argv_sha256, source_sha256):
+    """Separate one authenticated executing cleanup call from closed history.
+
+    Only this validator constructs the evidence projection. It never marks an
+    invocation returned or edits the durable journal. INTENT permits waiting,
+    never a starter operation; RUNNING must bind both live process births.
+    """
+    if not isinstance(identities, dict) or set(identities) != {"parent", "child"}:
+        raise CustodyError("MONITOR_CLEANUP_PROCESS_IDENTITIES_REQUIRED")
+    for value in identities.values():
+        if (not isinstance(value, dict) or type(value.get("pid")) is not int or not 0 < value["pid"] < 2**32
+                or not isinstance(value.get("createdFileTime"), str)
+                or re.fullmatch(r"[1-9][0-9]{16,19}", value["createdFileTime"]) is None):
+            raise CustodyError("MONITOR_CLEANUP_PROCESS_IDENTITIES_REQUIRED")
+    if identities["parent"]["pid"] == identities["child"]["pid"]:
+        raise CustodyError("MONITOR_CLEANUP_PROCESS_IDENTITIES_REQUIRED")
+    calls = outer.get("childCalls")
+    if (action not in {"status", "finish"} or not isinstance(call_id, str)
+            or HEX32.fullmatch(call_id) is None or not isinstance(calls, list) or not calls
+            or len(calls) > 2048 or any(not isinstance(row, dict) for row in calls)):
+        raise CustodyError("MONITOR_CLEANUP_INVOCATION_INVALID")
+    current = calls[-1]
+    if (current.get("id") != call_id or sum(row.get("id") == call_id for row in calls) != 1
+            or current.get("role") != action
+            or current.get("invocationSchema") != "stephanos.starfield-prelaunch-cleanup-call.v1"
+            or current.get("parentPid") != identities["parent"]["pid"]
+            or current.get("parentCreatedFileTime") != identities["parent"]["createdFileTime"]
+            or current.get("argvSha256") != argv_sha256 or current.get("sourceSha256") != source_sha256
+            or current.get("stdout") != action + "-" + call_id + ".stdout.txt"
+            or current.get("stderr") != action + "-" + call_id + ".stderr.txt"
+            or any(key in current for key in ("returnCode", "stdoutSha256", "stderrSha256", "timedOutUtc"))):
+        raise CustodyError("MONITOR_CLEANUP_INVOCATION_BINDING_CHANGED")
+    if current.get("state") == "INTENT":
+        if current.get("pid") is not None or outer.get("activeChild") is not None:
+            raise CustodyError("MONITOR_CLEANUP_INTENT_IDENTITY_CONTRADICTION")
+        raise CleanupInvocationPending("MONITOR_CLEANUP_CHILD_ACK_REQUIRED")
+    if (current.get("state") != "RUNNING" or current.get("pid") != identities["child"]["pid"]
+            or current.get("createdFileTime") != identities["child"]["createdFileTime"]
+            or core.json_bytes(outer.get("activeChild")) != core.json_bytes(current)):
+        raise CustodyError("MONITOR_CLEANUP_EXECUTING_CHILD_UNPROVEN")
+    # All other rows still pass the unchanged closed-history validator. In
+    # particular, a second unresolved child cannot disappear in this projection.
+    return {**outer, "childCalls": calls[:-1], "activeChild": None}
+
+
 def starter_path(core, helper, outer):
     """Derive the original starter location; caller paths never grant custody."""
     profile = outer.get("sessionProfile")

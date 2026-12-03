@@ -225,14 +225,26 @@ class PrelaunchFixture(unittest.TestCase):
         model = SimpleNamespace(custody_snapshot=mock.Mock(return_value={}),
             validate_predecessor=mock.Mock(), repeated_attempt_snapshot=mock.Mock(return_value=()),
             validate_repeated_chain=mock.Mock(return_value=(ATTEMPT, {})),
-            read_prelaunch_ownership=custody.read_prelaunch_ownership)
+            read_prelaunch_ownership=custody.read_prelaunch_ownership,
+            cleanup_invocation_projection=custody.cleanup_invocation_projection)
         self.path.write_bytes(m.json_bytes(self.starter))
         (m.RUN_DIRECTORY / 'operator.lock').write_bytes(m.json_bytes(lock))
         output_path = self.directory / self.outer['childCalls'][0]['stdout']
         output_path.write_bytes(self.start_raw)
         def observe(action):
-            (self.directory / 'session.json').write_bytes(m.json_bytes(self.outer))
-            return paired.child_owner(m, helper, model, m.reviewed_runner_hashes(), action, ATTEMPT)
+            identities = {'parent': {'pid': os.getppid(), 'createdFileTime': '134400000000000000'},
+                          'child': {'pid': os.getpid(), 'createdFileTime': '134400000000000001'}}
+            call_id = '9' * 32
+            call = {'id': call_id, 'role': action, 'state': 'RUNNING', 'pid': os.getpid(),
+                'createdFileTime': identities['child']['createdFileTime'],
+                'parentPid': os.getppid(), 'parentCreatedFileTime': identities['parent']['createdFileTime'],
+                'invocationSchema': 'stephanos.starfield-prelaunch-cleanup-call.v1',
+                'argvSha256': 'a' * 64, 'sourceSha256': current_hash,
+                'stdout': action + '-' + call_id + '.stdout.txt', 'stderr': action + '-' + call_id + '.stderr.txt'}
+            projected = {**self.outer, 'childCalls': self.outer['childCalls'] + [call], 'activeChild': call.copy()}
+            (self.directory / 'session.json').write_bytes(m.json_bytes(projected))
+            return paired.child_owner(m, helper, model, m.reviewed_runner_hashes(), action, ATTEMPT,
+                                      call_id, identities, 'a' * 64)
         for action in ('status', 'finish'):
             self.assertEqual(observe(action)[0]['runnerSha256'], historical_hash)
         for action in ('start', 'load', 'stock', 'scene', 'modules'):

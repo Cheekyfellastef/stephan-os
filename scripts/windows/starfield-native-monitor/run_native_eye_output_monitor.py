@@ -47,9 +47,9 @@ MAX_CAPTURE_BYTES = 64 * 1024 * 1024
 MAX_CHILD_BYTES = 4 * 1024 * 1024
 INTERNAL_ACTIONS = {"modules", "stock", "scene", "load"}
 CUSTODY_NAME = "monitor_session_custody.py"
-CUSTODY_SHA256 = "c489920c3159f5d00877a8ef7ff636af8f09882ab37b7c4cbb4db9fc09966d5d"
+CUSTODY_SHA256 = "472c304724ff8c4085d46505971af996a8e2c1de4b859a59a71352dc1055ee59"
 PAIRED_ADAPTER_NAME = "paired_session_adapter.py"
-PAIRED_ADAPTER_SHA256 = "6fd0eea9cee800daac53814f562b5dfc9ac49aa8052581bfcd5312e3aa8aa9f8"
+PAIRED_ADAPTER_SHA256 = "e8a6bd22b3e3e0dd1db71879a1a0fd8452c1cbedc206b228b545b964fcf3ade8"
 REVIEWED_LEGACY_RUNNER_HASHES = frozenset({
     "26cc78b3eb8b8eac551f305a028de3ec5c6f8f80d9e9809544f742ff47ec4c2c",
     "f40df00ff7378b8d3c62714bfb32702226746735f73d804a2c5f3e3727f7ba6c",
@@ -160,6 +160,43 @@ def same_process(first, second):
     return (process_valid(first) and process_valid(second)
             and first["pid"] == second["pid"]
             and first["createdFileTime"] == second["createdFileTime"])
+
+
+def native_process_birth(handle=None):
+    """Query only the current process or an already-retained native handle."""
+    import ctypes as C
+    from ctypes import wintypes as W
+    kernel = C.WinDLL(r"C:\Windows\System32\kernel32.dll", use_last_error=True)
+    kernel.GetCurrentProcess.restype = W.HANDLE
+    kernel.GetProcessId.argtypes, kernel.GetProcessId.restype = [W.HANDLE], W.DWORD
+    kernel.GetProcessTimes.argtypes = [W.HANDLE] + [C.POINTER(W.FILETIME)] * 4
+    kernel.GetProcessTimes.restype = W.BOOL
+    kernel.WaitForSingleObject.argtypes, kernel.WaitForSingleObject.restype = [W.HANDLE, W.DWORD], W.DWORD
+    if handle is None:
+        handle = kernel.GetCurrentProcess()
+    values = [W.FILETIME() for _ in range(4)]
+    pid = kernel.GetProcessId(handle)
+    if (not pid or not kernel.GetProcessTimes(handle, *(C.byref(value) for value in values))
+            or kernel.WaitForSingleObject(handle, 0) != 258):
+        raise Blocked("The exact live helper process identity cannot be observed.")
+    return {"pid": int(pid), "createdFileTime": str((values[0].dwHighDateTime << 32) | values[0].dwLowDateTime)}
+
+
+@contextmanager
+def cleanup_process_identities():
+    """Retain the actual Python parent while admitting its cleanup child."""
+    import ctypes as C
+    from ctypes import wintypes as W
+    kernel = C.WinDLL(r"C:\Windows\System32\kernel32.dll", use_last_error=True)
+    kernel.OpenProcess.argtypes, kernel.OpenProcess.restype = [W.DWORD, W.BOOL, W.DWORD], W.HANDLE
+    kernel.CloseHandle.argtypes, kernel.CloseHandle.restype = [W.HANDLE], W.BOOL
+    handle = kernel.OpenProcess(0x101000, False, os.getppid())  # query-limited + synchronize only
+    if not handle:
+        raise Blocked("The cleanup helper's actual parent could not be retained.")
+    try:
+        yield lambda: {"parent": native_process_birth(handle), "child": native_process_birth()}
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def waiting_receipt(session, dll_sha256=DLL_SHA256):
@@ -955,18 +992,34 @@ class WindowsActions:
             self.journal.save()
         return pending
 
-    def _run(self, role, argv, seconds):
+    def _run(self, role, argv, seconds, *, prelaunch_cleanup=False):
         if self.journal.reconciliation_custody is not None or prelaunch_reconciliation_held():
             raise Blocked("Prelaunch reconciliation must finish before any helper dispatch.")
         pending = self._refresh_children()
         if pending and (any(entry["role"] != "load" for entry in pending) or role not in ("status", "finish")):
             raise UncertainChild("An earlier helper is unresolved; its invocation will not be repeated.")
         call_id = uuid.uuid4().hex
+        invocation = {}
+        if prelaunch_cleanup:
+            if role not in {"status", "finish"}:
+                raise Blocked("Only cleanup helpers can use the prelaunch invocation binding.")
+            terminal = self.journal.state.get("cleanupComplete") is True
+            if terminal and role != "status":
+                raise Blocked("A completed prelaunch cleanup cannot dispatch another finish.")
+            self.prelaunch_ownership(retired=terminal)
+            parent = native_process_birth()
+            if parent["pid"] != os.getpid():
+                raise Blocked("The cleanup dispatch parent differs.")
+            argv = list(argv) + ["--paired-cleanup-call", call_id]
+            invocation = {"invocationSchema": "stephanos.starfield-prelaunch-cleanup-call.v1",
+                "parentPid": parent["pid"], "parentCreatedFileTime": parent["createdFileTime"],
+                "argvSha256": sha256(json_bytes(argv)),
+                "sourceSha256": sha256(bounded_bytes(self.runner_path, 256 * 1024))}
         stdout_path = self.journal.directory / (role + "-" + call_id + ".stdout.txt")
         stderr_path = self.journal.directory / (role + "-" + call_id + ".stderr.txt")
         # O_EXCL output files retain exactly this invocation's stdout/stderr.
         entry = {"id": call_id, "role": role, "state": "INTENT", "createdUtc": utc(),
-                 "stdout": stdout_path.name, "stderr": stderr_path.name}
+                 "stdout": stdout_path.name, "stderr": stderr_path.name, **invocation}
         self.journal.state["childCalls"].append(entry)
         self.journal.save()
         try:
@@ -979,6 +1032,17 @@ class WindowsActions:
             self.journal.save()
             raise
         self.children[call_id] = child
+        if prelaunch_cleanup:
+            try:
+                observed = native_process_birth(int(child._handle))
+                if observed["pid"] != child.pid:
+                    raise Blocked("The retained cleanup child handle names another process.")
+                entry["createdFileTime"] = observed["createdFileTime"]
+            except BaseException:
+                entry.update(state="UNRESOLVED", pid=child.pid)
+                self.journal.state["activeChild"] = entry.copy()
+                self.journal.save()
+                raise
         entry.update(state="RUNNING", pid=child.pid)
         self.journal.state["activeChild"] = (pending[0].copy() if pending else entry.copy())
         self.journal.save()
@@ -1564,6 +1628,7 @@ def main(argv=None):
     parser.add_argument("--filetime")
     parser.add_argument("--attempt")
     parser.add_argument("--paired-attempt")
+    parser.add_argument("--paired-cleanup-call")
     args = parser.parse_args(argv)
     if args.paired_internal or args.paired_helper:
         if os.name != "nt" or not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
@@ -1572,9 +1637,13 @@ def main(argv=None):
         if args.paired_helper:
             if any(value is not None for value in (args.pid, args.filetime, args.attempt)):
                 raise Blocked("Paired helper operations cannot take process overrides.")
-            return adapter.helper_main(sys.modules[__name__], args.paired_helper, args.paired_attempt)
+            if args.paired_cleanup_call is not None and args.paired_helper not in {"status", "finish"}:
+                raise Blocked("Cleanup invocation identity cannot admit a starter launch.")
+            return adapter.helper_main(sys.modules[__name__], args.paired_helper, args.paired_attempt, args.paired_cleanup_call)
+        if args.paired_cleanup_call is not None:
+            raise Blocked("Cleanup invocation identity cannot admit a native operation.")
         return adapter.internal_main(sys.modules[__name__], args)
-    if args.paired_attempt is not None:
+    if args.paired_attempt is not None or args.paired_cleanup_call is not None:
         raise Blocked("An attempt identifier is only accepted by fixed paired child operations.")
     if args.internal:
         return internal_main(args)

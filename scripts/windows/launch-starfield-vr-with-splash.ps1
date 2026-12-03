@@ -82,8 +82,8 @@ Add-Type -AssemblyName System.Drawing
 # The third card is the attended monitor entry for the independent bridge.
 # Its protocol never admits arbitrary commands, file paths or a headset claim.
 $monitorBridgePath = Join-Path $PSScriptRoot 'starfield-native-monitor\splash_monitor_bridge.py'
-$monitorBridgeSha256 = '2a00fe6a48220e95affc464c1a33b5c6070f68716ab209e72fee2c29d76de3d1'
-$monitorRunnerSha256 = 'd563499d6aa670e9e1ab25cf7f917afcf879659972f50b235ae8160fd8c7cf2f'
+$monitorBridgeSha256 = '16802388bbd1bdd76e6d098128d5dc1ce356e90f0a9c792028586d9a7868fdb5'
+$monitorRunnerSha256 = '55dc2ac8938a64038bc22c3b17a71725436c9ba4c91bf69c3c5ddb785ca58e6d'
 $monitorProtocol = 'stephanos.native-eye-output.splash.v1'
 $monitorState = [pscustomobject]@{
     Process = $null
@@ -318,7 +318,7 @@ import hashlib,pathlib,sys,types
 p=pathlib.Path(sys.argv[1])
 raw=p.read_bytes()
 actual=hashlib.sha256(raw).hexdigest()
-if actual!='2a00fe6a48220e95affc464c1a33b5c6070f68716ab209e72fee2c29d76de3d1': raise SystemExit('Monitor bridge hash mismatch; no monitor code executed')
+if actual!='16802388bbd1bdd76e6d098128d5dc1ce356e90f0a9c792028586d9a7868fdb5': raise SystemExit('Monitor bridge hash mismatch; no monitor code executed')
 sys.argv=[str(p)]+sys.argv[2:]
 m=types.ModuleType('__main__')
 m.__file__=str(p)
