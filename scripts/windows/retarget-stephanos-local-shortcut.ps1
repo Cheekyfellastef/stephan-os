@@ -87,25 +87,45 @@ function Get-StephanosRetargetContext {
     Assert-StephanosRetargetPathChain $repo $profile $true
     $desktop = [IO.Path]::GetFullPath($operator.Desktop).TrimEnd('\')
     $link = [IO.Path]::Combine($desktop, 'Stephanos Local.lnk')
-    $target = [IO.Path]::Combine($repo, 'windows\Launch-Stephanos-Local.cmd')
+    $target = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+    $launcher = [IO.Path]::Combine($repo, 'windows\Launch-Stephanos-Local.ps1')
+    $legacyTarget = [IO.Path]::Combine($repo, 'windows\Launch-Stephanos-Local.cmd')
+    $oneClick = [IO.Path]::Combine($profile, 'Documents\Stephanos-openclaw-workspace\operator\Open-Stephanos-OneClick.ps1')
     Assert-StephanosRetargetPathChain $link $profile
-    Assert-StephanosRetargetPathChain $target $profile
-    if (-not [IO.File]::Exists($target)) { throw 'STEPHANOS_LOCAL_SHORTCUT_TARGET_MISSING' }
+    Assert-StephanosRetargetPathChain $launcher $profile
+    if (-not [IO.File]::Exists($target) -or -not [IO.File]::Exists($launcher)) { throw 'STEPHANOS_LOCAL_SHORTCUT_TARGET_MISSING' }
     return [pscustomobject]@{
         Sid = $operator.Sid; Profile = $profile; Desktop = $desktop; LocalAppData = $operator.LocalAppData
         Link = $link; Repo = $repo; Target = $target; WorkingDirectory = $repo
-        Arguments = '-Mode launcher-root -BootMode cockpit -Unattended'
+        Launcher = $launcher; LegacyTarget = $legacyTarget
+        Arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $launcher + '" -Mode launcher-root -BootMode cockpit'
+        ExistingAttendedArguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $launcher + '" -Mode launcher-root -BootMode cockpit'
+        OneClickArguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $oneClick + '"'
         BackupRoot = [IO.Path]::Combine($operator.LocalAppData, 'Stephanos\shortcut-retarget')
         SourceProbe = [IO.Path]::Combine($repo, 'scripts\battle-bridge-ignition-supervisor.mjs')
     }
 }
 
 function Test-StephanosRetargetSameContext($Left, $Right) {
-    if ($Left.Sid -cne $Right.Sid -or $Left.Arguments -cne $Right.Arguments) { return $false }
-    foreach ($field in @('Profile', 'Desktop', 'LocalAppData', 'Link', 'Repo', 'Target', 'WorkingDirectory', 'BackupRoot', 'SourceProbe')) {
+    if ($Left.Sid -cne $Right.Sid -or $Left.Arguments -cne $Right.Arguments -or
+        $Left.ExistingAttendedArguments -cne $Right.ExistingAttendedArguments -or $Left.OneClickArguments -cne $Right.OneClickArguments) { return $false }
+    foreach ($field in @('Profile', 'Desktop', 'LocalAppData', 'Link', 'Repo', 'Target', 'Launcher', 'LegacyTarget', 'WorkingDirectory', 'BackupRoot', 'SourceProbe')) {
         if (-not (Test-StephanosRetargetSamePath ([string]$Left.$field) ([string]$Right.$field))) { return $false }
     }
     return $true
+}
+
+function Get-StephanosRetargetExistingOwner($Context, $View) {
+    if (-not (Test-StephanosRetargetSamePath $View.WorkingDirectory $Context.WorkingDirectory)) { return '' }
+    if (Test-StephanosRetargetSamePath $View.Target $Context.Target) {
+        # Recognize the existing primary owner only; never invoke its external
+        # script or turn this recognition into source/execution qualification.
+        if ($View.Arguments -ceq $Context.OneClickArguments) { return 'ONECLICK_PRIMARY' }
+        if ($View.Arguments -ceq $Context.Arguments -or $View.Arguments -ceq $Context.ExistingAttendedArguments) { return 'ATTENDED_LAUNCHER' }
+    }
+    if ((Test-StephanosRetargetSamePath $View.Target $Context.LegacyTarget) -and
+        $View.Arguments -cin @('', '-Mode launcher-root -BootMode cockpit', '-Mode launcher-root -BootMode cockpit -Unattended')) { return 'LEGACY_CMD' }
+    return ''
 }
 
 function Open-StephanosRetargetBinaryRead([string]$Path) {
@@ -231,6 +251,7 @@ function Invoke-StephanosLocalShortcutRetarget([string]$ExpectedHead, [string]$E
     $result = [ordered]@{ schemaVersion = 'stephanos.local-shortcut-retarget.v1'; ok = $false; status = 'BLOCKED'; blocker = ''
         mode = $(if ($Apply) { 'APPLY' } else { 'PREVIEW' }); expectedHead = $ExpectedHead; expectedShortcutSha256 = $ExpectedShortcutSha256
         sourceQualified = $false; applyAdmission = $false; retargeted = $false; mutationAttempted = $false
+        existingOwner = ''; existingShortcutPreserved = $false
         preimageSha256 = ''; backupPath = ''; backupSha256 = ''; afterSha256 = ''; operatorSid = ''
         targetPath = ''; arguments = ''; workingDirectory = ''; sourceProbeRan = $false; sourceProbeMayFetch = $false
         launcherExecuted = $false; tasksChanged = $false; wrapperChanged = $false; otherLinksChanged = $false
@@ -244,6 +265,14 @@ function Invoke-StephanosLocalShortcutRetarget([string]$ExpectedHead, [string]$E
         if ($preimage.Sha256 -cne $ExpectedShortcutSha256) { throw 'STEPHANOS_LOCAL_SHORTCUT_PREIMAGE_MISMATCH' }
         $beforeView = Read-StephanosRetargetView $context.Link
         if ([string]::IsNullOrWhiteSpace($beforeView.Target)) { throw 'STEPHANOS_LOCAL_SHORTCUT_PREIMAGE_VIEW_UNPROVEN' }
+        $existingOwner = Get-StephanosRetargetExistingOwner $context $beforeView
+        if ([string]::IsNullOrWhiteSpace($existingOwner)) { throw 'STEPHANOS_LOCAL_SHORTCUT_EXISTING_TARGET_UNRECOGNIZED' }
+        $result.existingOwner = $existingOwner
+        if ($existingOwner -cin @('ONECLICK_PRIMARY', 'ATTENDED_LAUNCHER')) {
+            $result.targetPath = $beforeView.Target; $result.arguments = $beforeView.Arguments; $result.workingDirectory = $beforeView.WorkingDirectory
+            $result.ok = $true; $result.status = $(if ($Apply) { 'PRESERVED' } else { 'PREVIEW' }); $result.existingShortcutPreserved = $true
+            return [pscustomobject]$result
+        }
         if (-not $Apply) {
             $result.ok = $true; $result.status = 'PREVIEW'
             return [pscustomobject]$result

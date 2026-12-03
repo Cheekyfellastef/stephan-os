@@ -10,21 +10,28 @@ const SOURCE = fileURLToPath(new URL('./windows/retarget-stephanos-local-shortcu
 const POWERSHELL = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 const escapePs = value => "'" + value.replaceAll("'", "''") + "'";
 const nativeEngine = { skip: process.platform === 'win32' ? false : 'Requires the fixed Windows PowerShell engine.' };
-const ORDINARY_ARGUMENTS = '-Mode launcher-root -BootMode cockpit -Unattended';
+const LEGACY_ARGUMENTS = '-Mode launcher-root -BootMode cockpit -Unattended';
+const ATTENDED_ARGUMENTS = '-Mode launcher-root -BootMode cockpit';
+const fixedShortcutArguments = outcome => '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "'
+  + outcome.workingDirectory + '\\windows\\Launch-Stephanos-Local.ps1" ' + ATTENDED_ARGUMENTS;
 const SCENARIOS = ['preview', 'apply', 'invalid-head', 'invalid-hash', 'system-user', 'administrator', 'session-zero',
   'profile-mismatch', 'foreign-desktop', 'noncanonical-adapter', 'missing-link', 'wrong-preimage',
   'oversize-input', 'capture-short', 'capture-grow', 'capture-truncate', 'reparse-input', 'attributes-denied', 'backup-conflict',
   'source-failed', 'source-wrong-head', 'source-dirty', 'source-error', 'source-race', 'context-race',
   'preimage-race', 'save-failed', 'save-ignored', 'wrong-target', 'wrong-args', 'wrong-directory',
-  'metadata-changed', 'readback-race', 'post-source-race'];
+  'metadata-changed', 'readback-race', 'post-source-race', 'oneclick-primary', 'oneclick-preview',
+  'attended-launcher', 'attended-no-console-prompt', 'unknown-target', 'unknown-arguments',
+  'oneclick-visible', 'oneclick-extra-arguments', 'oneclick-wrong-directory'];
 
 let capturedFunctionRows;
 function functionCases(t) { return capturedFunctionRows ||= runFunctionCases(t); }
 async function runFunctionCases(t) {
-  const root = await mkdtemp(join(tmpdir(), 'stephanos-shortcut-function-tests-'));
+  // Keep synthetic paths below Windows PowerShell 5.1's legacy path limit,
+  // including the hash-named preimage, even inside a private receipts root.
+  const root = await mkdtemp(join(tmpdir(), 'ssr-'));
   const actual = await realpath(root);
   assert.equal(dirname(actual), await realpath(tmpdir()));
-  assert.ok(basename(actual).startsWith('stephanos-shortcut-function-tests-'));
+  assert.ok(basename(actual).startsWith('ssr-'));
   t.after(() => rm(actual, { recursive: true, force: true }));
   const script = String.raw`
 $ErrorActionPreference='Stop'
@@ -108,20 +115,25 @@ function New-StephanosRetargetShell {
   }
   return $shell
 }
-$results=@()
+$results=@(); $caseIndex=0
 foreach($case in SCENARIO_LIST) {
   $script:Case=$case; $script:SourceCalls=0; $script:SaveCalls=0; $script:ShellCalls=0; $script:ObservationCalls=0; $script:ReadStreamsDisposed=0
-  $profile=[IO.Path]::Combine($base,$case); $desktop=[IO.Path]::Combine($profile,'Desktop'); $local=[IO.Path]::Combine($profile,'AppData\Local')
+  $profile=[IO.Path]::Combine($base,[string]$caseIndex); $caseIndex++
+  $desktop=[IO.Path]::Combine($profile,'Desktop'); $local=[IO.Path]::Combine($profile,'L')
   $repo=[IO.Path]::Combine($profile,'Documents\GitHub\stephan-os')
   foreach($directory in @($desktop,$local,([IO.Path]::Combine($repo,'windows')),([IO.Path]::Combine($profile,'SecondDesktop')))) {[void][IO.Directory]::CreateDirectory($directory)}
   [IO.File]::WriteAllText([IO.Path]::Combine($repo,'windows\Launch-Stephanos-Local.cmd'),'canonical-target-fixture')
+  [IO.File]::WriteAllText([IO.Path]::Combine($repo,'windows\Launch-Stephanos-Local.ps1'),'canonical-attended-target-fixture')
   $script:LinkPath=[IO.Path]::Combine($desktop,'Stephanos Local.lnk')
   $script:Original=[Text.Encoding]::UTF8.GetBytes('original-link-preimage')
   [IO.File]::WriteAllBytes($script:LinkPath,$script:Original)
-  $wrapper=[IO.Path]::Combine($profile,'Open-Stephanos-OneClick.ps1');[IO.File]::WriteAllText($wrapper,'front-only-wrapper-untouched')
+  $wrapper=[IO.Path]::Combine($profile,'Documents\Stephanos-openclaw-workspace\operator\Open-Stephanos-OneClick.ps1')
+  [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($wrapper));[IO.File]::WriteAllText($wrapper,'primary-wrapper-untouched')
   $other=[IO.Path]::Combine($desktop,'Other.lnk');[IO.File]::WriteAllText($other,'other-link-untouched')
-  $script:LinkMetadata=[pscustomobject]@{TargetPath='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';Arguments='-File old-wrapper.ps1'
-    WorkingDirectory=$profile;Description='original';IconLocation='original.ico';Hotkey='';WindowStyle=1}
+  $script:LinkMetadata=[pscustomobject]@{TargetPath=[IO.Path]::Combine($repo,'windows\Launch-Stephanos-Local.cmd');Arguments='-Mode launcher-root -BootMode cockpit -Unattended'
+    WorkingDirectory=$repo;Description='original';IconLocation='original.ico';Hotkey='';WindowStyle=1}
+  $oneClickArguments='-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+$wrapper+'"'
+  $attendedArguments='-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+[IO.Path]::Combine($repo,'windows\Launch-Stephanos-Local.ps1')+'" -Mode launcher-root -BootMode cockpit'
   $script:Observation=[pscustomobject]@{Sid='S-1-5-21-1-2-3-1002';Interactive=$true;SessionId=1;Administrator=$false
     Profile=$profile;EnvironmentProfile=$profile;RegisteredProfile=$profile;Desktop=$desktop;LocalAppData=$local}
   $script:StephanosRetargetSourcePath=[IO.Path]::Combine($repo,'scripts\windows\retarget-stephanos-local-shortcut.ps1')
@@ -141,8 +153,20 @@ foreach($case in SCENARIO_LIST) {
     'wrong-preimage' {$expectedHash='0'*64}
     'oversize-input' {[IO.File]::WriteAllBytes($script:LinkPath,[byte[]]::new(65537))}
     'backup-conflict' {[void][IO.Directory]::CreateDirectory($backupRoot);[IO.File]::WriteAllText($expectedBackup,'existing-conflicting-backup')}
+    {$_ -cin @('oneclick-primary','oneclick-preview','oneclick-visible','oneclick-extra-arguments','oneclick-wrong-directory')} {
+      $script:LinkMetadata.TargetPath='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';$script:LinkMetadata.Arguments=$oneClickArguments
+      if($case -eq 'oneclick-visible'){$script:LinkMetadata.Arguments=$oneClickArguments.Replace(' -WindowStyle Hidden','')}
+      if($case -eq 'oneclick-extra-arguments'){$script:LinkMetadata.Arguments+=' -Unattended'}
+      if($case -eq 'oneclick-wrong-directory'){$script:LinkMetadata.WorkingDirectory=$profile}
+    }
+    {$_ -cin @('attended-launcher','attended-no-console-prompt')} {
+      $script:LinkMetadata.TargetPath='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';$script:LinkMetadata.Arguments=$attendedArguments
+      if($case -eq 'attended-no-console-prompt'){$script:LinkMetadata.Arguments=$attendedArguments.Replace('-NoProfile ','-NoProfile -NonInteractive ')}
+    }
+    'unknown-target' {$script:LinkMetadata.TargetPath='C:\Windows\System32\cmd.exe'}
+    'unknown-arguments' {$script:LinkMetadata.Arguments+=' -Unknown'}
   }
-  $outcome=Invoke-StephanosLocalShortcutRetarget $expectedHead $expectedHash ($case -ne 'preview')
+  $outcome=Invoke-StephanosLocalShortcutRetarget $expectedHead $expectedHash ($case -cnotin @('preview','oneclick-preview'))
   $backupHash=if([IO.File]::Exists($expectedBackup)){Get-StephanosRetargetDigest ([IO.File]::ReadAllBytes($expectedBackup))}else{''}
   $results += [pscustomobject]@{name=$case;outcome=$outcome;exitCode=(Get-StephanosRetargetExitCode $outcome)
     sourceCalls=$script:SourceCalls;saveCalls=$script:SaveCalls;shellCalls=$script:ShellCalls;streamsDisposed=$script:ReadStreamsDisposed
@@ -170,7 +194,7 @@ test('actual PowerShell retarget functions preserve readonly preview and exact o
   assert.equal(preview.outcome.ok, true);
   assert.equal(preview.outcome.sourceQualified, false);
   assert.equal(preview.outcome.applyAdmission, false);
-  assert.equal(preview.outcome.arguments, ORDINARY_ARGUMENTS);
+  assert.equal(preview.outcome.arguments, fixedShortcutArguments(preview.outcome));
   assert.equal(preview.sourceCalls, 0);
   assert.equal(preview.saveCalls, 0);
   assert.equal(preview.backupDirectoryExists, false);
@@ -184,17 +208,34 @@ test('actual PowerShell retarget functions preserve readonly preview and exact o
   assert.equal(applied.backupHash, applied.outcome.expectedShortcutSha256);
   assert.equal(applied.linkHash, applied.outcome.afterSha256);
   assert.notEqual(applied.linkHash, applied.outcome.expectedShortcutSha256);
-  assert.equal(applied.outcome.arguments, ORDINARY_ARGUMENTS);
-  assert.match(applied.outcome.targetPath, /windows\\Launch-Stephanos-Local\.cmd$/);
+  assert.equal(applied.outcome.arguments, fixedShortcutArguments(applied.outcome));
+  assert.equal(applied.outcome.targetPath, POWERSHELL);
+  assert.equal(applied.outcome.arguments.includes('-Unattended'), false);
   assert.equal(applied.exitCode, 0);
   for (const row of rows.values()) {
-    assert.equal(row.wrapper, 'front-only-wrapper-untouched', row.name);
+    assert.equal(row.wrapper, 'primary-wrapper-untouched', row.name);
     assert.equal(row.otherLink, 'other-link-untouched', row.name);
     assert.equal(row.outcome.launcherExecuted, false);
     assert.equal(row.outcome.tasksChanged, false);
     assert.equal(row.outcome.atomicityClaimed, false);
     assert.equal(row.outcome.executionQualificationClaimed, false);
     if (['preview', 'apply'].includes(row.name)) continue;
+    if (['oneclick-primary', 'oneclick-preview', 'attended-launcher', 'attended-no-console-prompt'].includes(row.name)) {
+      assert.equal(row.outcome.ok, true, row.name);
+      assert.equal(row.outcome.status, row.name === 'oneclick-preview' ? 'PREVIEW' : 'PRESERVED', row.name);
+      assert.equal(row.outcome.existingShortcutPreserved, true, row.name);
+      assert.equal(row.outcome.existingOwner, row.name.startsWith('oneclick') ? 'ONECLICK_PRIMARY' : 'ATTENDED_LAUNCHER', row.name);
+      assert.equal(row.outcome.retargeted, false, row.name);
+      assert.equal(row.outcome.mutationAttempted, false, row.name);
+      assert.equal(row.outcome.sourceQualified, false, row.name);
+      assert.equal(row.outcome.applyAdmission, false, row.name);
+      assert.equal(row.sourceCalls, 0, row.name);
+      assert.equal(row.saveCalls, 0, row.name);
+      assert.equal(row.backupDirectoryExists, false, row.name);
+      assert.equal(row.linkHash, row.outcome.expectedShortcutSha256, row.name);
+      assert.equal(row.exitCode, 0, row.name);
+      continue;
+    }
     assert.equal(row.outcome.ok, false, row.name);
     assert.equal(row.outcome.status, 'BLOCKED', row.name);
     assert.equal(row.outcome.retargeted, false, row.name);
@@ -236,9 +277,50 @@ test('source remains one fixed probe and one fixed shortcut target without alter
   assert.equal(/Start-ScheduledTask|Register-ScheduledTask|Start-Service|Stop-Service|Launch-Stephanos-Local\.cmd\s+http/i.test(source), false);
 });
 
-test('actual installed fixed arguments defer actual optional preparation branches and retain mandatory holds', nativeEngine, async t => {
-  const saved = (await functionCases(t)).get('apply').outcome.arguments;
-  assert.equal(saved, ORDINARY_ARGUMENTS);
+test('saved hidden host keeps actual launcher and approval-helper attendance while terminal failures cannot wait for console input', nativeEngine, async t => {
+  const saved = (await functionCases(t)).get('apply').outcome;
+  assert.equal(saved.targetPath, POWERSHELL);
+  assert.equal(saved.arguments, fixedShortcutArguments(saved));
+  const launcher = fileURLToPath(new URL('../windows/Launch-Stephanos-Local.ps1', import.meta.url));
+  const helper = fileURLToPath(new URL('../windows/Invoke-Stephanos-Ignite-With-Approval.ps1', import.meta.url));
+  const script = String.raw`
+$ErrorActionPreference='Stop'; Set-StrictMode -Version Latest
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile(LAUNCHER_PATH,[ref]$tokens,[ref]$errors)
+if(@($errors).Count){throw 'Launcher source parse failed.'}
+$binding=[scriptblock]::Create($ast.ParamBlock.Extent.Text+[Environment]::NewLine+'[pscustomobject]@{Mode=$Mode;BootMode=$BootMode;Unattended=[bool]$Unattended}')
+$bound=& $binding -Mode launcher-root -BootMode cockpit
+$script:Unattended=[Management.Automation.SwitchParameter]::new($bound.Unattended)
+$failure=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Fail-Step'},$true)
+if($null -eq $failure){throw 'Actual terminal failure function missing.'}
+Invoke-Expression $failure.Extent.Text
+$helper=[Management.Automation.Language.Parser]::ParseFile(HELPER_PATH,[ref]$tokens,[ref]$errors)
+if(@($errors).Count){throw 'Approval helper source parse failed.'}
+$attendance=$helper.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Test-IgnitionAttendedActionAvailable'},$true)
+if($null -eq $attendance){throw 'Actual attended-action gate missing.'}
+Invoke-Expression $attendance.Extent.Text
+$available=@('OPENCLAW_SERVICE_RESTART','SOURCE_DIVERGENCE_RECOVERY','SOURCE_MERGE_COMPLETION' | ForEach-Object {Test-IgnitionAttendedActionAvailable $_})
+$script:TerminalPublished=$false
+function Get-LauncherChildBlocker { return $null }
+function Publish-IgnitionTerminalOutcome { param($Outcome) $script:TerminalPublished=($Outcome.blocker -ceq 'fixture-terminal-failure') }
+function Write-Host { }
+$consoleReadBlocked=$false
+try { Fail-Step -Step 'fixture-terminal-failure' -ErrorRecord $null -Outcome ([ordered]@{blocker='fixture-terminal-failure'}) }
+catch { $consoleReadBlocked=$_.Exception.Message -like '*NonInteractive*' }
+ConvertTo-Json -Compress -InputObject ([ordered]@{bound=$bound;attendedActionsAvailable=$available;terminalPublished=$script:TerminalPublished;consoleReadBlocked=$consoleReadBlocked})
+`.replace('LAUNCHER_PATH', escapePs(launcher)).replace('HELPER_PATH', escapePs(helper));
+  const proof = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+    { encoding: 'utf8', shell: false, windowsHide: true, timeout: 10_000 });
+  assert.equal(proof.status, 0, proof.stderr || proof.stdout);
+  const result = JSON.parse(proof.stdout);
+  assert.deepEqual(result.bound, { Mode: 'launcher-root', BootMode: 'cockpit', Unattended: false });
+  assert.deepEqual(result.attendedActionsAvailable, [true, true, true]);
+  assert.equal(result.terminalPublished, true);
+  assert.equal(result.consoleReadBlocked, true);
+});
+
+test('explicit legacy unattended arguments still defer optional preparation branches and retain mandatory holds', nativeEngine, async () => {
+  const saved = LEGACY_ARGUMENTS;
   const launcher = fileURLToPath(new URL('../windows/Launch-Stephanos-Local.ps1', import.meta.url));
   const script = String.raw`
 $ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; Set-StrictMode -Version Latest
@@ -329,9 +411,8 @@ ConvertTo-Json -Depth 9 -Compress -InputObject ([ordered]@{bound=$bound;custody=
   }
 });
 
-test('actual CMD control flow forwards fixed ordinary arguments and defers its failure pause', nativeEngine, async t => {
-  const saved = (await functionCases(t)).get('apply').outcome.arguments;
-  assert.equal(saved, ORDINARY_ARGUMENTS);
+test('legacy CMD control flow still forwards explicit unattended arguments and defers its failure pause', nativeEngine, async t => {
+  const saved = LEGACY_ARGUMENTS;
   const root = await mkdtemp(join(tmpdir(), 'stephanos-cmd-ordinary-contract-'));
   const actual = await realpath(root);
   assert.equal(dirname(actual), await realpath(tmpdir()));

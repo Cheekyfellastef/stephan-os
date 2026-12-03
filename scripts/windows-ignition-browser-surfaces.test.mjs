@@ -143,7 +143,7 @@ ConvertTo-Json -InputObject @{ held=$held; stops=$script:stops; queries=$script:
   }
 });
 
-test('actual launcher helper process stays hidden unattended and preserves interactive window behavior', { skip: process.platform !== 'win32' },async()=>{
+test('actual launcher helper console stays hidden in both attended and unattended modes', { skip: process.platform !== 'win32' },async()=>{
   const source=await readFile(launcherPs1,'utf8');
   for(const unattended of [true,false]){
     const result=runPowerShell(`
@@ -159,7 +159,7 @@ $value=Start-DevWindow -Title 'Existing Helper' -Command 'guarded-command' -Retu
 ConvertTo-Json -InputObject @{ style=$script:style; result=$value.Id; logs=$script:ignitionHelperLogFiles.Count } -Compress
 `);
     assert.equal(result.status,0,result.stderr||result.stdout);const value=JSON.parse(result.stdout.trim());
-    assert.equal(value.style,unattended?'Hidden':'Minimized');assert.equal(value.result,42);assert.equal(value.logs,2);
+    assert.equal(value.style,'Hidden');assert.equal(value.result,42);assert.equal(value.logs,2);
   }
 });
 
@@ -719,6 +719,41 @@ ConvertTo-Json -InputObject $script:snapshot -Depth 16 -Compress
   assert.deepEqual(snapshot.browserTargets, ['fixture-launcher', 'fixture-runtime', 'fixture-openclaw']);
   assert.equal(snapshot.ignitionOutcome.phase, 'blocked');
   assert.equal(snapshot.browserSurfaceReceipts.length, 3);
+});
+
+test('actual cold Edge app and browser launch keep URL, profile and first-run arguments separate', { skip: process.platform !== 'win32' }, async () => {
+  const source = await readFile(launcherPs1, 'utf8');
+  for (const browserWindow of [false, true]) {
+    const proof = runPowerShell(`
+$ErrorActionPreference='Stop'; Set-StrictMode -Version Latest
+$script:Observed=0; $script:Captured=@()
+function Resolve-StephanosEdgeExecutable { return 'C:\\fixture\\msedge.exe' }
+function Get-VerifiedEdgeAppSurface {
+  param($Surface,$EdgeExecutable)
+  $script:Observed++
+  if($script:Observed -eq 1){return $null}
+  return [pscustomobject]@{pid=42;windowHandle=7}
+}
+function Write-LiveLog { }
+function New-Item { }
+function Start-Sleep { }
+function Start-Process { param($FilePath,$ArgumentList) $script:Captured=@($ArgumentList) }
+function Write-StephanosBrowserSurfaceReceipt {
+  param($Surface,$WindowProof,$Action)
+  return [pscustomobject]@{arguments=$script:Captured;action=$Action}
+}
+${actualDefinition(source, 'Ensure-StephanosBrowserSurface')}
+$surface=@{Id='argument-fixture';Label='argument fixture';MutexName=('Local\\Stephanos-Argument-Fixture-'+[guid]::NewGuid().ToString('N'))
+  UseBrowserWindow=$${browserWindow};Url='http://127.0.0.1:4173/';ProfilePath='C:\\fixture\\Profile With Spaces'}
+$result=Ensure-StephanosBrowserSurface -Surface $surface
+ConvertTo-Json -InputObject $result -Depth 4 -Compress
+`);
+    assert.equal(proof.status, 0, proof.stderr || proof.stdout);
+    const result = JSON.parse(proof.stdout.trim());
+    const leading = browserWindow ? ['--new-window', 'http://127.0.0.1:4173/'] : ['--app=http://127.0.0.1:4173/'];
+    assert.deepEqual(result.arguments, [...leading, '--user-data-dir="C:\\fixture\\Profile With Spaces"', '--no-first-run']);
+    assert.equal(result.action, 'opened-new-window');
+  }
 });
 
 test('repeat ignition presses reuse exact verified Edge app windows instead of duplicating cockpit surfaces', async () => {

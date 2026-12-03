@@ -1174,8 +1174,8 @@ function Start-DevWindow([string]$Title, [string]$Command, [switch]$ReturnProces
   $stdoutLog = Join-Path $ignitionProofRoot ("logs/{0}.stdout.log" -f $safeLogName)
   $stderrLog = Join-Path $ignitionProofRoot ("logs/{0}.stderr.log" -f $safeLogName)
   $psCommand = "`$Host.UI.RawUI.WindowTitle = '$escapedTitle'; Set-Location '$escapedRepoRoot'; & $escapedCommand"
-  Write-IgnitionStatus -Phase 'starting-process' -Message "Starting $Title in minimized/background PowerShell with bounded log capture." -Extra @{ processTitle = $Title; stdoutLog = $stdoutLog; stderrLog = $stderrLog }
-  $childWindowStyle = if ([bool]$Unattended) { 'Hidden' } else { 'Minimized' }
+  Write-IgnitionStatus -Phase 'starting-process' -Message "Starting $Title in hidden PowerShell with bounded log capture." -Extra @{ processTitle = $Title; stdoutLog = $stdoutLog; stderrLog = $stderrLog }
+  $childWindowStyle = 'Hidden'
   $process = Start-Process -FilePath 'powershell.exe' -WorkingDirectory $repoRoot -WindowStyle $childWindowStyle -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -ArgumentList @(
     '-NoProfile',
     '-ExecutionPolicy', 'Bypass',
