@@ -450,3 +450,13 @@ test('unreviewed restoration neighbors block the whole rollout before any activa
   assert.equal(result.ok, false);
   assert.equal(result.classification, 'BLOCKED_UNCLASSIFIED_RUNTIME_PATH');
 });
+
+test('standalone landing validators have exact no-runtime adoption and unknown neighbors stay blocked', () => {
+  const paths=['scripts/check-landing-page-simple.ps1','scripts/test-landing-page-browser.ps1','scripts/validate-landing-page.mjs'];
+  const plan=classifyPostSyncRefresh(paths);
+  assert.equal(plan.classification,'NO_RUNTIME_REFRESH_REQUIRED');
+  assert.deepEqual(plan.targetIds,[]);
+  for(const path of paths.map(p=>p.replace(/\.(ps1|mjs)$/,'-other.$1'))) {
+    assert.equal(classifyPostSyncRefresh([...paths,path]).classification,'BLOCKED_UNCLASSIFIED_RUNTIME_PATH',path);
+  }
+});
