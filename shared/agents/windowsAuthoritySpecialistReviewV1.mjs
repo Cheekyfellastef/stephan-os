@@ -469,7 +469,7 @@ export const WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_BLOBS_V1 = Object.freeze(
   "integrations/openclaw/stephanos-ignite-command/lib/recovery-wake.mjs": "de39daec4b4bf57987b9bae69012f3c213ac123e",
   "integrations/openclaw/stephanos-ignite-command/lib/recovery-wake.test.mjs": "577a945c3007740be2dde6cff547c8feb7676a00",
   "scripts/battle-bridge-github-sync-openclaw-adoption.mjs": "1bc67c792535ff3d1a23495373ea6a7965056dee",
-  "scripts/battle-bridge-github-sync-policy.mjs": "3095cf4bdcbc8ad4f93da0c56e7c6097b749aad2",
+  "scripts/battle-bridge-github-sync-policy.mjs": "13657652648f2bbb9ecde736454516ef6b37e19d",
   "scripts/battle-bridge-ignition-supervisor.mjs": "0b3544256e7171a0ae99ca723d5c4a22849a1032",
   "scripts/battle-bridge-post-sync-refresh.mjs": "61965dca7d1343d23f869d132d64a2906dd6aa47",
   "scripts/stephanos-native-capacity-publisher-source-gate.mjs": "737dedbb1c6dbd7f9cdbd7e3b340866272156616",
@@ -486,8 +486,8 @@ export const WINDOWS_AUTHORITY_IGNITION_DESKTOP_SOURCE_BLOBS_V1 = Object.freeze(
   "shared/agents/battleBridgeMobileRecoveryLifeboatV1.mjs": "1fd81951ddd007db0f10a0bde66c9b71a80a7003",
   "shared/agents/openClawBattleBridgeRecoveryExecutorV1.mjs": "e692c1b50b66d29f4d707f871f9f6de8bb901c01",
   "shared/agents/openClawBattleBridgeRecoveryExecutorV1.test.mjs": "19e6669dcdb172e70dbcbf3cc4ea4c6c4ff12531",
-  "shared/agents/postSyncPluginSourceAdoptionV1.mjs": "a36c1d091733122a150d56e5701758ebc225e49a",
-  "shared/agents/postSyncRuntimeRefreshCoordinator.mjs": "16b1bd6adcb12834585bcee36aa55e1fdb5d37e0",
+  "shared/agents/postSyncPluginSourceAdoptionV1.mjs": "ddf7ab87fe4b17f200d810f1e8733a1b2265ec1c",
+  "shared/agents/postSyncRuntimeRefreshCoordinator.mjs": "0ca645f27429425aa31f82a3ec1abb7b7f8a4e71",
   "shared/agents/sharedAgentWorkspaceStore.mjs": "e024569140ac13b69ed981e487437162dcb01018",
   "windows/Invoke-Stephanos-Ignite-With-Approval.ps1": "936e4e82bc4b68197188f1d5894cb93830f26b46",
   "windows/Launch-Stephanos-Local.ps1": "5c31b14875855a7a60b7b042a908ec1761760177"
@@ -766,24 +766,51 @@ function inspectIgnitionDesktopSources(contents) {
     'ignition-desktop-adoption-authority-widened');
 
   const projector = 'shared/agents/postSyncPluginSourceAdoptionV1.mjs';
+  const policy = 'scripts/battle-bridge-github-sync-policy.mjs';
+  // The compatibility module is an inert, explicit export facade. The shared
+  // pure implementation belongs to the policy already in both fixed loaders.
+  const facadeExports = ['export {',
+    '  POST_SYNC_OPENCLAW_ADOPTION_SCHEMA,', '  POST_SYNC_OPENCLAW_PLUGIN_ID,',
+    '  POST_SYNC_OPENCLAW_HOST_VERSION,', '  POST_SYNC_OPENCLAW_PACKAGE_PATH,',
+    '  postSyncOpenClawPathSetSha256,', '  getPostSyncOpenClawAdoptionScope,',
+    '  projectPostSyncOpenClawGatewayIdentity,', '  projectPostSyncOpenClawAdoptionProof,',
+    "} from '../../scripts/battle-bridge-github-sync-policy.mjs';"].join('\n');
+  if (contents[projector].split('\n').filter(line => !line.trim().startsWith('//')).join('\n').trim() !== facadeExports) {
+    findings.push(ignitionDesktopFinding(projector, 'ignition-desktop-adoption-facade-not-inert'));
+  }
+  for (const value of ["import { types as nodeTypes } from 'node:util';",
+    "import { createHash } from 'node:crypto';"]) {
+    requireText(policy, value, 'ignition-desktop-adoption-fixed-source-closure-widened');
+  }
+  forbid(policy, /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)['"](?!node:)/,
+    'ignition-desktop-adoption-fixed-source-closure-widened');
+  forbid(policy, /['"]adoption-contract['"]\s*:/,
+    'ignition-desktop-adoption-proof-shape-guard-missing');
   for (const value of ["POST_SYNC_OPENCLAW_PLUGIN_ID = 'stephanos-builder-provider'",
     "POST_SYNC_OPENCLAW_PACKAGE_PATH = 'integrations/openclaw/stephanos-builder-provider'",
-    "POST_SYNC_OPENCLAW_HOST_VERSION = '2026.11.6'", 'types.isProxy(value)',
+    "POST_SYNC_OPENCLAW_HOST_VERSION = '2026.11.6'", 'nodeTypes.isProxy(value)',
     "Object.hasOwn(descriptors[key], 'value')", 'const entries = dataArray(paths, 4000);',
     "typeof value === 'string' && pattern.test(value)", "typeof id !== 'string' || !Object.hasOwn(ADOPTION_INPUTS, id)",
     "'sync-policy': 'scripts/battle-bridge-github-sync-policy.mjs'",
-    "'adoption-contract': 'shared/agents/postSyncPluginSourceAdoptionV1.mjs'",
     'const entries = dataArray(paths, Object.keys(ADOPTION_INPUTS).length);',
     'filename === source', 'ids.map(id => ADOPTION_INPUTS[id])',
     'ids.length !== pathCount', '!== pathSetSha256', 'p.loadedPackageSourceDigest !== p.expectedPackageSourceDigest',
     'runtime.instanceIdBefore === runtime.instanceIdAfter', 'runtime.generationAfter <= runtime.generationBefore',
     'complete - start > 180_000', 'verified < complete', 'verified < nowMs - 15_000']) {
-    requireText(projector, value, 'ignition-desktop-adoption-proof-shape-guard-missing');
+    requireText(policy, value, 'ignition-desktop-adoption-proof-shape-guard-missing');
   }
-  forbid(projector, /from ['"]node:(?:child_process|fs)|\b(?:spawnSync|execFile|writeFile|fetch)\s*\(/,
+  forbid(policy, /from ['"]node:(?:child_process|fs)|\b(?:spawnSync|execFile|writeFile|fetch)\s*\(/,
     'ignition-desktop-adoption-proof-gained-execution');
 
   const coordinator = 'shared/agents/postSyncRuntimeRefreshCoordinator.mjs';
+  requireText(coordinator, "if (path === 'scripts/battle-bridge-github-sync-policy.mjs') return true;",
+    'ignition-desktop-adoption-active-owner-classification-missing');
+  requireText(coordinator, "return path === 'shared/agents/postSyncRuntimeRefreshCoordinator.mjs'\n    || path === 'shared/agents/postSyncPluginSourceAdoptionV1.mjs'",
+    'ignition-desktop-adoption-active-owner-classification-missing');
+  const gatewayClassification = contents[coordinator].match(/function isOpenClawPath\(path\) \{([\s\S]*?)\n\}/)?.[1];
+  if (!gatewayClassification || gatewayClassification.includes('postSyncPluginSourceAdoptionV1.mjs')) {
+    findings.push(ignitionDesktopFinding(coordinator, 'ignition-desktop-adoption-facade-spurious-gateway-owner'));
+  }
   for (const value of ['getPostSyncOpenClawAdoptionScope(plan.internal.openClawPaths)',
     "if (scope && typeof adapters.adoptOpenClawSource === 'function')",
     'adoption.exactHeadProofOk === true && adoption.sourceHead === afterHead',
@@ -801,7 +828,6 @@ function inspectIgnitionDesktopSources(contents) {
   }
   requireOrder(refresh, ['const lock = await acquireLock(', 'const execution = await executePostSyncRefreshPlan(',
     'await rm(lock.lockPath, { force: true })'], 'ignition-desktop-adoption-executed-outside-owner-lock');
-  const policy = 'scripts/battle-bridge-github-sync-policy.mjs';
   requireText(policy, 'projectPostSyncOpenClawAdoptionProof(record.openClawAdoptionProof, span.afterHead,',
     'ignition-desktop-adoption-durable-debt-proof-missing');
   requireText(policy, '(record.openClawPathCount > 0 && !openClawAdoption)',
