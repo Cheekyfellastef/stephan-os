@@ -6,6 +6,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'VR-Research-Lab/native/starfield-paired-observer-v1/**'
+      - 'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/**'
       - 'scripts/windows/starfield-native-build/**'
       - 'scripts/windows/run-vr-resource-governor.ps1'
       - 'scripts/windows/run-sovereign-commander-hidden.ps1'
@@ -108,3 +109,54 @@ jobs:
           "%RUNNER_TEMP%\test-paired-scoped-eye-ledger.exe" || exit /b 1
           cl /nologo /std:c++20 /EHsc /MD /W4 /WX /O2 test-paired-source-observation.cpp /Fe"%RUNNER_TEMP%\test-paired-source-observation.exe" || exit /b 1
           "%RUNNER_TEMP%\test-paired-source-observation.exe" || exit /b 1
+
+
+  starfield2vr-physical-gamepad-compile:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        # Admission hashes the committed JSON bytes before any build effects.
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+          architecture: 'x64'
+      - name: Install fixed CMake and Ninja with archive verification
+        id: candidate-toolchain
+        uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4
+        with:
+          cmakeVersion: '3.31.6'
+          ninjaVersion: '1.12.1'
+          useCloudCache: false
+          useLocalCache: false
+      - name: Validate the frozen physical-gamepad build inputs
+        shell: pwsh
+        run: |
+          python -I -S -B -m unittest discover -s VR-Research-Lab/native/starfield2vr-physical-gamepad-v1 -p 'test_*.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'STARFIELD2VR_BUILD_INPUTS_FAILED' }
+      - name: Compile the isolated candidate and test configuration with MSVC
+        shell: cmd
+        env:
+          STEPHANOS_BUILD_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
+          STEPHANOS_CMAKE_BIN: ${{ steps.candidate-toolchain.outputs.cmake-path }}
+          STEPHANOS_NINJA_BIN: ${{ steps.candidate-toolchain.outputs.ninja-path }}
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "SFVR_VS_INSTALL=%%i"
+          if not defined SFVR_VS_INSTALL exit /b 1
+          call "%SFVR_VS_INSTALL%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
+          python -I -S -B VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/build_ci.py || exit /b 1
+      - name: Retain candidate binaries and build evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: starfield2vr-xbox-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/starfield2vr-xbox-artifact
+          if-no-files-found: warn
+          retention-days: 30
