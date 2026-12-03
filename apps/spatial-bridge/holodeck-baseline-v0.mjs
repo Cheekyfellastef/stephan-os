@@ -34,7 +34,7 @@ export async function inspectHolodeckBaselineCapabilities({
   if (webxrAvailable && typeof navigatorRef.xr.isSessionSupported === 'function') {
     try {
       immersiveSupported = await navigatorRef.xr.isSessionSupported(HOLODECK_BASELINE_SESSION_MODE);
-      reason = immersiveSupported ? 'immersive-vr supported' : 'immersive-vr not supported';
+      reason = immersiveSupported ? 'immersive-vr supported' : 'immersive-vr currently unavailable · waiting for this browser to detect a ready headset';
     } catch (error) {
       reason = `WebXR capability probe failed: ${error?.message || 'unknown error'}`;
     }
@@ -47,6 +47,86 @@ export async function inspectHolodeckBaselineCapabilities({
     device: classifyHolodeckDevice(navigatorRef?.userAgent),
     reason,
   };
+}
+
+// Browser capability observations never start a session or change the XR runtime.
+// One observer owns all refreshes, including direct entry-lifecycle refreshes.
+export function createHolodeckCapabilityObserver({
+  navigatorRef = globalThis.navigator,
+  windowRef = globalThis.window,
+  documentRef = globalThis.document,
+  inspect = () => inspectHolodeckBaselineCapabilities({ navigatorRef }),
+  onCapability = () => {},
+  setTimeoutRef = globalThis.setTimeout,
+  clearTimeoutRef = globalThis.clearTimeout,
+} = {}) {
+  let observing = false, pageActive = false, revision = 0, timer = null;
+  const xr = navigatorRef?.xr;
+  const canObserve = () => observing && pageActive && !documentRef?.hidden;
+  function invalidate() {
+    revision += 1;
+    if (timer !== null) clearTimeoutRef(timer);
+    timer = null;
+  }
+  async function refresh(options = {}) {
+    invalidate();
+    const ticket = revision;
+    if (!canObserve()) return null;
+    let capability;
+    try { capability = await inspect(); }
+    catch (error) {
+      capability = {
+        webxrAvailable: Boolean(xr), immersiveSupported: false, session: 'fallback',
+        device: classifyHolodeckDevice(navigatorRef?.userAgent),
+        reason: `WebXR capability probe failed: ${error?.message || 'unknown error'}`,
+      };
+    }
+    if (ticket !== revision || !canObserve()) return null;
+    onCapability(capability, options);
+    return capability;
+  }
+  function scheduleRefresh() {
+    // Invalidate immediately: an old result must not publish during the debounce.
+    invalidate();
+    if (!canObserve()) return;
+    timer = setTimeoutRef(() => { timer = null; void refresh(); }, 150);
+  }
+  function visibilityChanged() {
+    if (documentRef?.hidden) invalidate();
+    else scheduleRefresh();
+  }
+  function pageHidden(event) {
+    pageActive = false;
+    invalidate();
+    if (!event?.persisted) stop();
+  }
+  function pageShown() {
+    if (!observing) return;
+    pageActive = true;
+    scheduleRefresh();
+  }
+  function start() {
+    if (observing) return Promise.resolve(null);
+    observing = true;
+    pageActive = true;
+    xr?.addEventListener?.('devicechange', scheduleRefresh);
+    windowRef?.addEventListener?.('focus', scheduleRefresh);
+    documentRef?.addEventListener?.('visibilitychange', visibilityChanged);
+    windowRef?.addEventListener?.('pagehide', pageHidden);
+    windowRef?.addEventListener?.('pageshow', pageShown);
+    return refresh();
+  }
+  function stop() {
+    observing = false;
+    pageActive = false;
+    invalidate();
+    xr?.removeEventListener?.('devicechange', scheduleRefresh);
+    windowRef?.removeEventListener?.('focus', scheduleRefresh);
+    documentRef?.removeEventListener?.('visibilitychange', visibilityChanged);
+    windowRef?.removeEventListener?.('pagehide', pageHidden);
+    windowRef?.removeEventListener?.('pageshow', pageShown);
+  }
+  return { start, refresh, stop };
 }
 
 export async function enterHolodeckBaseline({

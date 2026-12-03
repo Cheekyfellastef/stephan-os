@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import {
   createHolodeckEntryLifecycle,
+  createHolodeckCapabilityObserver,
   enterHolodeckBaseline,
 } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
 
@@ -81,7 +82,7 @@ function previewFixture() {
   const start = html.indexOf('    const selectedCube = ');
   const end = html.indexOf("    document.getElementById('preview-cube').addEventListener", start);
   assert.ok(start > 0 && end > start);
-  let lost = false, busy = false, nextFrame = 0, onDraw = () => {};
+  let lost = false, busy = false, nextFrame = 0, onDraw = () => {}, onCapabilityRefresh = () => {};
   const scheduled = new Map(), renderers = [], errors = [];
   const calls = { advances: 0, checkpoints: 0, draws: 0, creates: 0,
     stops: 0, pagehides: 0, capabilities: 0, micStops: 0 };
@@ -120,7 +121,7 @@ function previewFixture() {
     cubeScene, workspaceEntry, client, previewReady: true, immersiveActive: false,
     previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
     screen: { render() {} }, stopMicTest() { calls.micStops++; },
-    refreshCapabilities() { calls.capabilities++; },
+    refreshCapabilities() { calls.capabilities++; return onCapabilityRefresh(); },
     createHolodeckRoomRenderer() { calls.creates++; return makeRenderer(); },
     requestAnimationFrame(callback) { const id = ++nextFrame; scheduled.set(id, callback); return id; },
     cancelAnimationFrame(id) { scheduled.delete(id); },
@@ -137,6 +138,7 @@ function previewFixture() {
     owner: context.previewOwner,
     ownership(value, active = false) { busy = value; context.immersiveActive = active; },
     onDraw(callback) { onDraw = callback; }, setLost(value) { lost = value; },
+    onCapabilityRefresh(callback) { onCapabilityRefresh = callback; },
     lose() { lost = true; return event(canvas, 'webglcontextlost'); },
     restore() { lost = false; return event(canvas, 'webglcontextrestored'); },
     event,
@@ -233,7 +235,44 @@ test('actual preview pagehide blocks a late restoration and stale frame until th
   assert.equal(h.calls.pagehides, 1); assert.equal(h.calls.stops, 2);
   assert.equal(h.comfort.flushes, 1); assert.equal(h.furniture.flushes, 1);
   h.event(h.window, 'pageshow', { persisted: true }); h.next();
-  assert.equal(h.calls.creates, 1); assert.equal(h.calls.capabilities, 1);
+  assert.equal(h.calls.creates, 1);
+  assert.equal(h.calls.capabilities, 0, 'the capability observer owns its separate pageshow refresh');
+});
+
+test('actual preview and capability observer resume together after BFCache without a duplicate or stale capability refresh', async () => {
+  const h = previewFixture(), suspended = deferred(), timers = new Map(), observed = [];
+  let probes = 0, nextTimer = 0;
+  const observer = createHolodeckCapabilityObserver({
+    navigatorRef: { xr: new EventTarget() }, windowRef: h.window, documentRef: h.document,
+    inspect() {
+      probes++;
+      return probes === 1 ? suspended.promise : Promise.resolve({ immersiveSupported: true, reason: 'current' });
+    },
+    onCapability: capability => observed.push(capability),
+    setTimeoutRef: callback => { const id = ++nextTimer; timers.set(id, callback); return id; },
+    clearTimeoutRef: id => timers.delete(id),
+  });
+  h.onCapabilityRefresh(() => observer.refresh());
+  const initial = observer.start();
+  h.owner.play(); const staleFrame = [...h.scheduled.values()][0];
+  h.lose(); h.event(h.window, 'pagehide', { persisted: true }); h.restore(); staleFrame(16);
+  suspended.resolve({ immersiveSupported: false, reason: 'stale hidden result' });
+  await initial;
+  assert.equal(observed.length, 0, 'the suspended probe cannot publish after pagehide');
+  assert.equal(h.scheduled.size, 0); assert.equal(timers.size, 0);
+  assert.equal(h.calls.creates, 0); assert.equal(probes, 1);
+  h.event(h.window, 'pageshow', { persisted: true });
+  assert.equal(h.scheduled.size, 1); assert.equal(timers.size, 1);
+  assert.equal(probes, 1, 'pageshow defers capability observation to its single observer');
+  h.next();
+  const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach(callback => callback());
+  await flush();
+  assert.equal(h.calls.creates, 1); assert.equal(h.calls.draws, 1);
+  assert.equal(h.calls.capabilities, 0, 'preview resume cannot also call the capability wrapper');
+  assert.equal(probes, 2); assert.equal(observed.length, 1);
+  assert.deepEqual(observed[0], { immersiveSupported: true, reason: 'current' });
+  assert.equal(timers.size, 0);
+  observer.stop();
 });
 
 test('actual preview keeps restoration suspended while hidden and resumes through visibility ownership', () => {
@@ -296,18 +335,20 @@ test('pending and active entries reject overlapping clicks, including a late cap
   const h = fixture({ request: () => grant.promise });
   const first = h.entry.enter();
   assert.equal((await h.entry.enter()).busy, true);
-  let refresh;
   const enterButton = { disabled: false };
-  const entryStart = html.search(/^    (?:const )?workspaceEntry = createHolodeckEntryLifecycle/m);
-  const source = html.slice(html.indexOf('    async function refreshCapabilities('), entryStart);
+  const source = html.slice(html.indexOf('    function applyCapabilities('), html.indexOf('    async function refreshCapabilities('));
   const context = vm.createContext({ workspaceEntry: h.entry, enterButton, lastCapability: null,
-    inspectHolodeckBaselineCapabilities: () => capability.promise,
     webxrStatus: {}, deviceStatus: {}, sessionReason: {} });
-  vm.runInContext(source + '\nrefresh = refreshCapabilities;', context);
-  refresh = context.refresh();
+  vm.runInContext(source + '\napply = applyCapabilities;', context);
+  const observer = createHolodeckCapabilityObserver({
+    navigatorRef: {}, windowRef: new EventTarget(), documentRef: { hidden: false },
+    inspect: () => capability.promise, onCapability: context.apply,
+  });
+  const refresh = observer.start();
   capability.resolve({ immersiveSupported: true, device: 'Quest/browser', reason: 'available' });
   await refresh;
   assert.equal(enterButton.disabled, true);
+  observer.stop();
   grant.resolve(h.session);
   assert.equal((await first).ok, true);
   assert.equal((await h.entry.enter()).busy, true);
