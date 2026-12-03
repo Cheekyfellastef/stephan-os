@@ -31,6 +31,11 @@ await writeFile(resolve(proofRoot, '.gitignore'), '*\n', { flag: 'wx' }).catch(e
   if (error.code !== 'EEXIST') throw error;
 });
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+// The existing room record becomes the single durable furniture/cargo snapshot.
+function storedWorkspaceSnapshot(){
+  const cubes=JSON.parse(localStorage.getItem('stephanos.spatial-workspace.cubes.v1'));
+  return {cubes,furniture:cubes?.version===2?cubes.furniture:JSON.parse(localStorage.getItem('stephanos.spatial.furniture.v1'))};
+}
 async function sourceSnapshot() {
   const files = (await readdir(sourceRoot)).filter(name => /\.(?:mjs|js|html)$/.test(name));
   return Object.fromEntries(await Promise.all(files.map(async name => [name, digest(await readFile(`${sourceRoot}/${name}`))])));
@@ -671,7 +676,7 @@ try {
       tilt:document.querySelector('#comfort-tilt').value,
       mode:document.querySelector('#comfort-standing').getAttribute('aria-pressed'),
       comfort:JSON.parse(localStorage.getItem('stephanos.spatial.holodeck.comfort.v1')),
-      furniture:JSON.parse(localStorage.getItem('stephanos.spatial.furniture.v1')),
+      furniture:(()=>{const room=JSON.parse(localStorage.getItem('stephanos.spatial-workspace.cubes.v1'));return room?.version===2?room.furniture:JSON.parse(localStorage.getItem('stephanos.spatial.furniture.v1'));})(),
       cubes:JSON.parse(localStorage.getItem('stephanos.spatial-workspace.cubes.v1'))?.cubes.map(
         ({id,position,orientation,velocity,angularVelocity,sleeping})=>({id,position,orientation,velocity,angularVelocity,sleeping})),
       windowSelection:document.querySelector('#desktop-window').value,
@@ -797,7 +802,7 @@ try {
   await check('real furniture controls cross the old movement limits while resting cubes follow and reload with the table',async()=>{
     const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,`${a} != ${b}`);
     const readSaved=()=>page.evaluate(()=>({
-      furniture:JSON.parse(localStorage.getItem('stephanos.spatial.furniture.v1')),
+      furniture:(()=>{const room=JSON.parse(localStorage.getItem('stephanos.spatial-workspace.cubes.v1'));return room?.version===2?room.furniture:JSON.parse(localStorage.getItem('stephanos.spatial.furniture.v1'));})(),
       cubes:JSON.parse(localStorage.getItem('stephanos.spatial-workspace.cubes.v1')),
     }));
     const clickMany=async(id,count)=>{for(let i=0;i<count;i++)await page.locator('#'+id).click();};
@@ -810,11 +815,13 @@ try {
       }
     };
     await page.locator('#furniture-target').selectOption('table');
-    await clickMany('furniture-right',16);await clickMany('furniture-near',8);await clickMany('furniture-up',6);
-    const moved=await readSaved(),table=[1.6,.3,.8];
+    assert.equal(await page.locator('#furniture-up').isDisabled(),true);
+    assert.equal(await page.locator('#furniture-down').isDisabled(),true);
+    await clickMany('furniture-right',16);await clickMany('furniture-near',8);
+    const moved=await readSaved(),table=[1.6,0,.8];
     moved.furniture.offsets.table.forEach((value,axis)=>close(value,table[axis]));
     expectCubes(moved,table);
-    assert.match(await page.locator('#furniture-position').innerText(),/\+160 cm \/ \+30 cm \/ \+80 cm/);
+    assert.match(await page.locator('#furniture-position').innerText(),/\+160 cm \/ \+0 cm \/ \+80 cm/);
     const tableImage=await shot('spatial-furniture-room-range');
     await page.locator('#furniture-target').selectOption('keyboard');
     await clickMany('furniture-right',16);await clickMany('furniture-near',18);await clickMany('furniture-up',10);
@@ -823,7 +830,9 @@ try {
     expectCubes(bothMoved,table);
     const keyboardImage=await shot('spatial-furniture-keyboard-room-range');
     await page.reload({waitUntil:'networkidle'});
-    await page.waitForFunction(()=>/Saved cube positions restored/.test(document.querySelector('#cube-save-status')?.textContent??''));
+    // Restoration can immediately save the atomic room checkpoint. Verify
+    // its exact persisted contents below instead of an intermediate status.
+    await page.locator('#furniture-position').waitFor({state:'visible'});
     const reloaded=await readSaved();assert.deepEqual(reloaded,bothMoved);
     assert.match(await page.locator('#furniture-position').innerText(),/\+160 cm \/ \+50 cm \/ \+180 cm/);
     const restoredImage=await shot('spatial-furniture-room-range-restored');
@@ -836,6 +845,61 @@ try {
     return {browserOnly:true,nativeWindowConnected:false,physicalHeadsetVerified:false,
       tableOffset:table,keyboardOffset:keyboard,restingCubesFollow:true,savedAndRestored:true,
       tableImage,keyboardImage,restoredImage};
+  });
+  await check('the actual saved raised table restores onto the floor without changing horizontal placement, keyboard, comfort or supported cargo',async()=>{
+    const keys=['stephanos.spatial.furniture.v1','stephanos.spatial-workspace.cubes.v1','stephanos.spatial.holodeck.comfort.v1'];
+    const previous=await page.evaluate(keys=>Object.fromEntries(keys.map(key=>[key,localStorage.getItem(key)])),keys);
+    const close=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-6,`${actual} != ${expected}`);
+    try{
+      const fixture=await page.evaluate(async()=>{
+        const {createHolodeckFurniture}=await import('./holodeck-furniture-v1.mjs');
+        const {createHolodeckCubeScene}=await import('./holodeck-cube-scene-v1.mjs');
+        const {createHolodeckCubeStore}=await import('./holodeck-cube-store-v1.mjs');
+        const {createHolodeckComfort}=await import('./holodeck-comfort-v1.mjs');
+        const {HOLODECK_TABLE_BASE}=await import('./holodeck-layout-v1.mjs');
+        const values=new Map(),storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
+        const comfort=createHolodeckComfort({storage});comfort.setHeightOffset(.31);comfort.setKeyboardTilt(10.5);
+        const furniture=createHolodeckFurniture({storage,comfort});furniture.setOffset('keyboard',[1.15,-.02,1.30]);
+        const scene=createHolodeckCubeScene({furniture,store:createHolodeckCubeStore({storage})});
+        furniture.setOffset('table',[-.07,.18,3.04]);scene.checkpoint(0,true);
+        values.set('stephanos.spatial.furniture.v1',JSON.stringify({version:1,offsets:furniture.getState()}));
+        // Emulate the actual pre-fix two-record save, including raised cargo.
+        const room=JSON.parse(values.get('stephanos.spatial-workspace.cubes.v1'));
+        values.set('stephanos.spatial-workspace.cubes.v1',JSON.stringify({version:1,cubes:room.cubes}));
+        for(const [key,value] of values)localStorage.setItem(key,value);
+        return {raisedCubes:scene.getStates(),comfort:localStorage.getItem('stephanos.spatial.holodeck.comfort.v1'),tableBottom:HOLODECK_TABLE_BASE.bottom};
+      });
+      assert.equal(fixture.tableBottom,0,'Rendered and physical table feet share the floor.');
+      for(let visit=0;visit<2;visit++){
+        await page.reload({waitUntil:'networkidle'});
+        await page.locator('#furniture-target').selectOption('table');
+        assert.match(await page.locator('#furniture-position').innerText(),/-7 cm \/ \+0 cm \/ \+304 cm.*rests on the floor/);
+        assert.equal(await page.locator('#furniture-up').isDisabled(),true);
+        assert.equal(await page.locator('#furniture-down').isDisabled(),true);
+        const saved=await page.evaluate(()=>({
+          furniture:(()=>{const room=JSON.parse(localStorage.getItem('stephanos.spatial-workspace.cubes.v1'));return room?.version===2?room.furniture:JSON.parse(localStorage.getItem('stephanos.spatial.furniture.v1'));})(),
+          cubes:JSON.parse(localStorage.getItem('stephanos.spatial-workspace.cubes.v1')),
+          comfort:localStorage.getItem('stephanos.spatial.holodeck.comfort.v1'),
+        }));
+        assert.equal(saved.cubes.version,2,'Furniture and cargo commit as one coherent record.');
+        assert.deepEqual(saved.furniture.offsets.table,[-.07,0,3.04]);
+        assert.deepEqual(saved.furniture.offsets.keyboard,[1.15,-.02,1.30]);assert.equal(saved.comfort,fixture.comfort);
+        for(const raised of fixture.raisedCubes){
+          const restored=saved.cubes.cubes.find(cube=>cube.id===raised.id);assert.ok(restored);
+          restored.position.forEach((value,axis)=>close(value,raised.position[axis]-(axis===1?.18:0)));
+          assert.equal(restored.sleeping,true);assert.deepEqual(restored.velocity,[0,0,0]);
+        }
+      }
+      const image=await shot('spatial-table-floor-restored-user-pose');
+      return {browserOnly:true,nativeWindowConnected:false,physicalHeadsetVerified:false,
+        previousTableOffset:[-.07,.18,3.04],restoredTableOffset:[-.07,0,3.04],
+        preservedKeyboard:[1.15,-.02,1.30],preservedComfort:true,supportedCubesLoweredSafely:true,stableReloads:2,image};
+    }finally{
+      await page.evaluate(previous=>{for(const [key,value] of Object.entries(previous)){
+        if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value);
+      }},previous);
+      await page.reload({waitUntil:'networkidle'});
+    }
   });
   await check('seated and standing profiles restore independently across switches and reload', async () => {
     await page.locator('#comfort-seated').click(); await range('comfort-height', 35); await range('comfort-tilt', 37);
@@ -1203,9 +1267,13 @@ try {
       assert.equal(await page.locator('#focus-settings').getAttribute('aria-pressed'),'true');
       assert.equal(await key('Type a').isDisabled(),true);assert.equal(await key('Send / Enter').isDisabled(),true);
       await panelAction('height-down');
-      const beforeTable=await page.evaluate(()=>JSON.parse(localStorage.getItem('stephanos.spatial.furniture.v1'))?.offsets?.table??[0,0,0]);
-      await panelAction('furniture-table');await panelAction('furniture-right');
-      const movedTable=await page.evaluate(()=>JSON.parse(localStorage.getItem('stephanos.spatial.furniture.v1')).offsets.table);
+      const beforeTable=(await page.evaluate(storedWorkspaceSnapshot)).furniture?.offsets?.table??[0,0,0];
+      await panelAction('furniture-table');
+      await panelAction('furniture-up');
+      assert.deepEqual((await page.evaluate(storedWorkspaceSnapshot)).furniture.offsets.table,beforeTable,
+        'The holographic table height control must not save a floating table.');
+      await panelAction('furniture-right');
+      const movedTable=(await page.evaluate(storedWorkspaceSnapshot)).furniture.offsets.table;
       assert.ok(Math.abs(movedTable[0]-beforeTable[0]-.1)<1e-10);
       assert.deepEqual(movedTable.slice(1),beforeTable.slice(1));
       await page.locator('#furniture-target').selectOption('table');
