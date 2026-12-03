@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { validatePersonalRepositoryCheckRuns, validatePersonalRepositoryInitialDraftSecurityHold,
   validatePersonalRepositoryCheckRunsWithBoundedReread } from './operatorPersonalRepositoryMergeV1.mjs';
-import { readyLifecycleFixture, clock } from './fixtures/protectedReadyReviewLifecycleV1.fixture.mjs';
+import { readyLifecycleFixture, fixtureArtifact, clock } from './fixtures/protectedReadyReviewLifecycleV1.fixture.mjs';
+import { sealReadyReviewPayload, readyReviewRunName, READY_REVIEW_HANDOFF_FILE,
+  READY_REVIEW_RECEIPT_FILE } from './protectedReadyReviewLifecycleV1.mjs';
 
 function estate(f) {
   // Match the actual authenticated JSON envelope. ZIP buffers are test transport
@@ -80,8 +82,8 @@ test('missing tree, failed producer, forged clean result and changed source stil
 // Controlled API-shaped fixtures, never hosted review/READY evidence. The
 // canonical workflow bytes are unchanged; only its immutable Git LF form is
 // used here, independently of Windows working-copy line endings.
-function initialDraftEstate() {
-  const f = readyLifecycleFixture(), e = estate(f);
+function initialDraftEstate(options = {}) {
+  const f = readyLifecycleFixture(options), e = estate(f);
   const name = `stephanos-independent-review-pr-${f.identity.prNumber}-head-${f.identity.sourceHead}-binding-legacy-pull-request-target`;
   const run = { ...structuredClone(e.run), id: 60, name, display_title: name, workflow_id: f.proof.independent.definition.id,
     head_repository: { full_name: f.identity.repository },
@@ -118,6 +120,90 @@ function initialDraftResult(x) {
   return validatePersonalRepositoryCheckRuns([x.e.check, x.check], [x.e.run, x.run], [], x.expected,
     { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: x.f.proof });
 }
+
+// Reseal only synthetic fixtures so malformed lifecycle combinations are
+// rejected by their semantic contract, not merely by a stale payload digest.
+function resealFixtureHandoff(x, changes) {
+  const { handoff, review } = x.f.proof;
+  const { payloadSha256: ignoredHandoffSeal, ...body } = handoff.artifact.payload;
+  const payload = sealReadyReviewPayload({ ...body, ...changes });
+  handoff.artifact = fixtureArtifact(501, handoff.artifact.metadata.name,
+    READY_REVIEW_HANDOFF_FILE, payload, handoff.run, clock(9));
+  delete handoff.artifact.zip;
+  review.run.display_title = readyReviewRunName({ ...x.f.identity,
+    readyRunId: handoff.run.id, handoffSha256: payload.payloadSha256 });
+  const { payloadSha256: ignoredReviewSeal, ...receipt } = review.artifact.payload;
+  review.artifact = fixtureArtifact(502, review.artifact.metadata.name,
+    READY_REVIEW_RECEIPT_FILE, sealReadyReviewPayload({ ...receipt,
+      handoffArtifactDigest: handoff.artifact.metadata.digest,
+      handoffPayloadSha256: payload.payloadSha256 }), review.run, clock(51));
+  delete review.artifact.zip;
+}
+
+test('historical draft nonexecution accepts either authenticated current readiness form without rewriting history', () => {
+  for (const alreadyReady of [false, true]) {
+    for (const engineFindings of [false, true]) {
+      const x = initialDraftEstate({ alreadyReady, engineFindings });
+      const before = JSON.stringify(x);
+      const direct = validatePersonalRepositoryInitialDraftSecurityHold(x.hold, x.f.proof, x.check, x.run, x.expected);
+      assert.equal(direct.valid, true, JSON.stringify({ alreadyReady, engineFindings, blocker: direct.blocker }));
+      const result = initialDraftResult(x);
+      assert.equal(result.valid, true, result.blockers.join(','));
+      assert.equal(result.admittedHistoricalDraftSecurityHolds, 1);
+      assert.equal(result.evidence[1].conclusion, 'failure');
+      assert.equal(result.evidence[1].historicalDraftSecurityHold.reviewExecuted, false);
+      assert.equal(result.evidence[1].historicalDraftSecurityHold.mergeAuthority, false);
+      assert.equal(x.f.proof.handoff.artifact.payload.beforeDraft, !alreadyReady);
+      assert.equal(x.f.proof.handoff.artifact.payload.lifecycleResult,
+        alreadyReady ? 'ALREADY_READY' : 'READY_FOR_REVIEW_PROVEN');
+      assert.equal(JSON.stringify(x), before);
+    }
+  }
+});
+
+test('all resealed readiness field combinations retain the shared lifecycle contract', () => {
+  for (const beforeDraft of [true, false, null]) {
+    for (const lifecycleResult of ['READY_FOR_REVIEW_PROVEN', 'ALREADY_READY', 'UNKNOWN']) {
+      for (const unresolvedReviewThreads of [0, null, 1]) {
+        const x = initialDraftEstate();
+        resealFixtureHandoff(x, { beforeDraft, lifecycleResult, unresolvedReviewThreads });
+        const valid = (beforeDraft === true && lifecycleResult === 'READY_FOR_REVIEW_PROVEN' && unresolvedReviewThreads === 0)
+          || (beforeDraft === false && lifecycleResult === 'ALREADY_READY' && unresolvedReviewThreads === null);
+        const direct = validatePersonalRepositoryInitialDraftSecurityHold(x.hold, x.f.proof, x.check, x.run, x.expected);
+        assert.equal(direct.valid, valid, JSON.stringify({ beforeDraft, lifecycleResult, unresolvedReviewThreads, blocker: direct.blocker }));
+        assert.equal(initialDraftResult(x).valid, valid);
+      }
+    }
+  }
+});
+
+test('already-ready evidence cannot admit bootstrap findings, changed identity or actual failed review execution', () => {
+  const bootstrap = initialDraftEstate({ alreadyReady: true, bootstrap: true, engineFindings: true });
+  assert.equal(initialDraftResult(bootstrap).valid, false);
+  for (const mutate of [
+    x => { x.f.proof.handoff.ownerComment.user.id += 1; },
+    x => { x.f.proof.handoff.artifact.payload.beforeDraft = true; },
+    x => { x.f.proof.review.artifact.payload.engineReceipt.verdict = 'STEPHANOS_REVIEW_FAIL'; },
+    x => { x.f.proof.review.run.conclusion = 'failure'; },
+    x => { x.hold.jobs.jobs[0].steps[1].conclusion = 'success'; },
+    x => { x.hold.jobs.jobs[0].steps[10].conclusion = 'failure'; },
+    x => { x.hold.artifacts = { total_count: 1, artifacts: [{ id: 99 }] }; },
+    x => { x.hold.log.body = x.hold.log.body.replace('REVIEW_DRAFT_JSON: true', 'REVIEW_DRAFT_JSON: false'); },
+    x => { x.hold.workflowSource.content += '\n'; },
+    x => { x.expected.sourceTree = 'f'.repeat(40); },
+    x => { x.run.updated_at = clock(30); },
+  ]) {
+    const x = initialDraftEstate({ alreadyReady: true });
+    mutate(x);
+    assert.equal(initialDraftResult(x).valid, false, mutate.toString());
+  }
+  const x = initialDraftEstate({ alreadyReady: true });
+  assert.equal(validatePersonalRepositoryCheckRuns([x.e.check, x.check], [x.e.run, x.run], [], x.expected,
+    { cleanIndependentReviewProved: true }).valid, false, 'an old READY observation alone supplies no review proof');
+  assert.equal(validatePersonalRepositoryCheckRuns([x.e.check, x.check], [x.e.run, x.run],
+    [{ sha: x.expected.sourceHead, state: 'failure' }], x.expected,
+    { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: x.f.proof }).valid, false);
+});
 
 test('authentic initial draft non-execution plus full READY/CLEAN proof has a typed failure disposition and distinct UNSTABLE cause', () => {
   const x = initialDraftEstate(), before = JSON.stringify(x);

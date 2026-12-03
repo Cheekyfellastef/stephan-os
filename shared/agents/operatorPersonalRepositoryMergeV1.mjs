@@ -1387,9 +1387,10 @@ export function validatePersonalRepositoryInitialDraftSecurityHold(hold, lifecyc
       get(independentRun, 'created_at'), get(producerRun, 'created_at'), get(readyRun, 'created_at')]);
     if (!chronology) return refused('ordering');
     const ready = validateProtectedReadyReviewLifecycleEvidence(lifecycle, expected, runId);
-    const handoff = draftHoldOwn(draftHoldOwn(draftHoldOwn(lifecycle, 'handoff'), 'artifact'), 'payload');
-    if (!ready.valid || ready.reviewMode !== 'clean-independent' || get(handoff, 'beforeDraft') !== true
-      || get(handoff, 'lifecycleResult') !== 'READY_FOR_REVIEW_PROVEN') return refused('ready-lifecycle');
+    // The shared lifecycle authenticates both a fresh READY transition and an
+    // ALREADY_READY observation. Neither proves this earlier run was a draft:
+    // that distinct fact requires the exact nonexecution job and log below.
+    if (!ready.valid || ready.reviewMode !== 'clean-independent') return refused('ready-lifecycle');
     const [created, completed, cleanReviewCreated, readyProducerCreated] = chronology;
     if (!(created <= completed && completed <= cleanReviewCreated && completed <= readyProducerCreated)) return refused('ordering');
     const steps = draftHoldList(get(job, 'steps'), DRAFT_SECURITY_STEPS.length);
