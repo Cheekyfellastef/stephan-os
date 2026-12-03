@@ -108,6 +108,29 @@ function Invoke-ActualSplashUiSmoke {
         }) | ConvertTo-Json -Depth 5 -Compress
     }
     $profileBefore = Get-UiProfileSnapshot
+    [IO.File]::WriteAllText((Join-Path $artifactRoot 'profile-before.json'), $profileBefore, $utf8)
+    [IO.File]::WriteAllText((Join-Path $artifactRoot 'provider-cache-before.json'),
+        [IO.File]::ReadAllText((Join-Path $vrRoot 'starfield-vr-provider-cache.json')), $utf8)
+    function Save-UiProfileComparison {
+        # Retain only the disposable fixture's relative paths/content hashes.
+        # The cache is test-authored data; no real profile or save is exported.
+        $profileAfter = Get-UiProfileSnapshot
+        [IO.File]::WriteAllText((Join-Path $artifactRoot 'profile-after.json'), $profileAfter, $utf8)
+        $comparisonArguments = @{ ReferenceObject = @($profileBefore | ConvertFrom-Json)
+            DifferenceObject = @($profileAfter | ConvertFrom-Json); Property = @('path', 'directory', 'sha256') }
+        $changes = @(Compare-Object @comparisonArguments)
+        $comparison = [ordered]@{
+            schemaVersion = 'stephanos.starfield-vr-hosted-ui-profile-diff.v1'
+            profileUnchanged = ($profileAfter -ceq $profileBefore)
+            changes = $changes
+        } | ConvertTo-Json -Depth 6
+        [IO.File]::WriteAllText((Join-Path $artifactRoot 'profile-diff.json'), $comparison, $utf8)
+        $cachePath = Join-Path $vrRoot 'starfield-vr-provider-cache.json'
+        if (Test-Path -LiteralPath $cachePath -PathType Leaf) {
+            Assert-True ((Get-Item -LiteralPath $cachePath).Length -le 1048576) 'Disposable provider cache exceeded its evidence bound'
+            [IO.File]::WriteAllText((Join-Path $artifactRoot 'provider-cache-after.json'), [IO.File]::ReadAllText($cachePath), $utf8)
+        }
+    }
     $sourceBefore = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash
     $sourceHead = (& git -C $repositoryRoot rev-parse HEAD | Out-String).Trim()
     Assert-True ($LASTEXITCODE -eq 0 -and $sourceHead -cmatch '^[a-f0-9]{40}$') 'UI smoke requires the checked-out source commit identity'
@@ -324,6 +347,7 @@ if (-not $uiSmokePassed) { exit 1 }
         $uiPipe.Dispose(); $uiPipe = $null; $childDisposed = $true
         $activeAfterExit = $job.ActiveProcesses
         Assert-True ($activeAfterExit -eq 0) 'Owned UI descendants survived normal close'
+        Save-UiProfileComparison
         $profileUnchanged = (Get-UiProfileSnapshot) -ceq $profileBefore
         Assert-True $profileUnchanged 'Actual UI modified provider/profile/save state or created an unexpected profile file'
         Assert-True ((Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash -ceq $sourceBefore) 'Actual splash source changed during the test'
@@ -365,6 +389,10 @@ if (-not $uiSmokePassed) { exit 1 }
         }
         $job.Dispose()
         if (-not $childDisposed) { $child.Dispose() }
+        if (-not (Test-Path -LiteralPath (Join-Path $artifactRoot 'profile-diff.json'))) {
+            try { Save-UiProfileComparison }
+            catch { $failure += '; profile evidence unavailable: ' + $_.Exception.Message }
+        }
         if (Test-Path -LiteralPath $isolatedRoot) { Remove-Item -LiteralPath $isolatedRoot -Recurse -Force }
         $cleanupReceipt = [ordered]@{ schemaVersion = 'stephanos.starfield-vr-hosted-ui-cleanup.v1'; passed = (-not $failure)
             sourceHead = $sourceHead; sourceSha256 = $sourceBefore; images = $images
