@@ -452,9 +452,16 @@ jobs:
         run: node --test shared/agents/starfieldVrLaunchPolicy.test.mjs scripts/starfield-vr-provider-slot.test.mjs scripts/starfield-vr-updates.test.mjs scripts/starfield-vr-provider-cockpit.test.mjs
       - name: Windows VR diagnosis empty and single-value array regression
         run: node --test scripts/starfield-vr-flight-recorder.test.mjs
-      - name: Existing Starfield splash monitor protocol under Windows PowerShell
+      - name: Starfield splash protocol and actual four-card UI under Windows PowerShell
         shell: powershell
-        run: ./scripts/windows/Test-StarfieldMonitorSplash.ps1
+        run: ./scripts/windows/Test-StarfieldMonitorSplash.ps1 -UiSmoke -UiSmokeArtifacts "${{ runner.temp }}/starfield-splash-ui-proof"
+      - name: Retain actual Starfield splash UI and cleanup proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: starfield-splash-ui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/starfield-splash-ui-proof
+          if-no-files-found: error
       - name: Starfield monitor bootstrap and checkout byte identity
         run: node --test scripts/starfield-vr-monitor-splash.test.mjs scripts/starfield-native-monitor-source.test.mjs
       - name: Starfield monitor controller and evidence regressions

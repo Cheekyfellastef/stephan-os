@@ -1,11 +1,15 @@
 [CmdletBinding()]
-param()
+param(
+    [switch]$UiSmoke,
+    [string]$UiSmokeArtifacts = ''
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Native PS5/Win32 protocol qualification only. No form is created, prepare is
-# never sent to a real adapter, and no Starfield/helper/game operation is invoked.
+# The default fixtures qualify the native PS5/Win32 protocol without a form.
+# -UiSmoke additionally opens the unmodified splash in a disposable hosted-CI
+# child/profile. Neither mode clicks a launch/prepare or provider-mutation control.
 $sourcePath = Join-Path $PSScriptRoot 'launch-starfield-vr-with-splash.ps1'
 $source = [System.IO.File]::ReadAllText($sourcePath, [System.Text.Encoding]::UTF8)
 $tokens = $null
@@ -52,6 +56,325 @@ function Assert-Throws {
     $threw = $false
     try { & $Action } catch { $threw = $true }
     Assert-True $threw $Message
+}
+function Invoke-ActualSplashUiSmoke {
+    # This test is intentionally unavailable on Battle Bridge or a developer's
+    # desktop. The production script, its functions and its controls are intact.
+    Assert-True ($env:OS -ceq 'Windows_NT' -and $env:GITHUB_ACTIONS -ceq 'true' -and
+        $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') 'UI smoke requires a disposable GitHub-hosted Windows runner'
+    Assert-True ($UiSmokeArtifacts -and $env:RUNNER_TEMP) 'UI smoke artifact directory is required'
+    $artifactRoot = [IO.Path]::GetFullPath($UiSmokeArtifacts)
+    $runnerTemp = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\') + '\'
+    Assert-True ($artifactRoot.StartsWith($runnerTemp, [StringComparison]::OrdinalIgnoreCase)) 'UI artifacts must remain under RUNNER_TEMP'
+    Assert-True (-not (Test-Path -LiteralPath $artifactRoot)) 'UI smoke requires a fresh artifact directory'
+    Assert-True (-not (Test-Path -LiteralPath 'C:\Program Files (x86)\Steam\steamapps\common\Starfield')) 'UI smoke refuses an installed Starfield game'
+    Assert-True (-not (Get-Process -Name Starfield -ErrorAction SilentlyContinue)) 'UI smoke refuses a running Starfield game'
+    [void][IO.Directory]::CreateDirectory($artifactRoot)
+    $isolatedRoot = Join-Path $fixtureRoot 'actual-ui'
+    $profileRoot = Join-Path $isolatedRoot 'profile'
+    $tempRoot = Join-Path $isolatedRoot 'temp'
+    $vrRoot = Join-Path $profileRoot 'Documents\Stephanos-openclaw-workspace\vr'
+    foreach ($directory in @($vrRoot, $tempRoot, (Join-Path $profileRoot 'AppData\Local'), (Join-Path $profileRoot 'AppData\Roaming'))) {
+        [void][IO.Directory]::CreateDirectory($directory)
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $gameHash = '0' * 64
+    $bindingBytes = $utf8.GetBytes(([object[]]@($gameHash, 'ui-fixture', 'fixture') | ConvertTo-Json -Compress))
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try { $gameIdentity = ([BitConverter]::ToString($hasher.ComputeHash($bindingBytes))).Replace('-', '').ToLowerInvariant() }
+    finally { $hasher.Dispose() }
+    # A recent ordinary cache check prevents downloads using the real updater's
+    # normal due policy. These labels are fixtures, never installed/qualified proof.
+    $cache = [ordered]@{
+        schemaVersion = 'stephanos.starfield-vr-provider-cache.v1'
+        gameExecutableSha256 = $gameHash; gameVersion = 'ui-fixture'; distribution = 'fixture'
+        providers = [ordered]@{}
+        updates = [ordered]@{ schemaVersion = 'stephanos.starfield-vr-updates.v1'; providers = [ordered]@{} }
+    }
+    foreach ($provider in @('mutar-openxr', 'starfield2vr')) {
+        $cache.providers[$provider] = [ordered]@{ version = ('ui-fixture-' + $provider); status = 'fixture-not-installed'; files = @() }
+        $cache.updates.providers[$provider] = [ordered]@{
+            status = 'UI_FIXTURE_NOT_QUALIFIED'; detail = ('Disposable UI fixture: ' + $provider)
+            candidate = [ordered]@{ version = ('candidate-fixture-' + $provider); releaseNotes = ('Fixture notes: ' + $provider) }
+            check = [ordered]@{ attemptedAtUtc = [DateTime]::UtcNow.ToString('o'); gameIdentity = $gameIdentity; outcome = 'CURRENT_VERSION_RETAINED' }
+        }
+    }
+    [IO.File]::WriteAllText((Join-Path $vrRoot 'starfield-vr-provider-cache.json'), ($cache | ConvertTo-Json -Depth 12), $utf8)
+    function Get-UiProfileSnapshot {
+        @(Get-ChildItem -LiteralPath $profileRoot -Force -Recurse | Sort-Object FullName | ForEach-Object {
+            Assert-True (($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) 'UI fixture contains a reparse point'
+            [ordered]@{ path = $_.FullName.Substring($profileRoot.Length); directory = $_.PSIsContainer;
+                sha256 = $(if ($_.PSIsContainer) { '' } else { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }) }
+        }) | ConvertTo-Json -Depth 5 -Compress
+    }
+    $profileBefore = Get-UiProfileSnapshot
+    $sourceBefore = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash
+    $sourceHead = (& git -C $repositoryRoot rev-parse HEAD | Out-String).Trim()
+    Assert-True ($LASTEXITCODE -eq 0 -and $sourceHead -cmatch '^[a-f0-9]{40}$') 'UI smoke requires the checked-out source commit identity'
+
+    # The child waits on stdin until it is assigned to this new job. On a test
+    # timeout only this child and its descendants are terminated; no process-name
+    # kill, unrelated process, production job or real user profile is involved.
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace Stephanos.Starfield.UiSmoke {
+    public sealed class OwnedJob : IDisposable {
+        [StructLayout(LayoutKind.Sequential)] struct BasicLimits {
+            public long ProcessTime, JobTime;
+            public uint Flags;
+            public UIntPtr MinimumWorkingSet, MaximumWorkingSet;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass, SchedulingClass;
+        }
+        [StructLayout(LayoutKind.Sequential)] struct IoCounters { public ulong A, B, C, D, E, F; }
+        [StructLayout(LayoutKind.Sequential)] struct Limits {
+            public BasicLimits Basic;
+            public IoCounters Io;
+            public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+        }
+        [StructLayout(LayoutKind.Sequential)] struct Accounting {
+            public long User, Kernel, PeriodUser, PeriodKernel;
+            public uint PageFaults, TotalProcesses, ActiveProcesses, TerminatedProcesses;
+        }
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+        [DllImport("kernel32.dll", SetLastError=true)] static extern bool SetInformationJobObject(IntPtr job, int type, ref Limits info, uint length);
+        [DllImport("kernel32.dll", SetLastError=true)] static extern bool QueryInformationJobObject(IntPtr job, int type, out Accounting info, uint length, IntPtr returned);
+        [DllImport("kernel32.dll", SetLastError=true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+        [DllImport("kernel32.dll", SetLastError=true)] static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+        private IntPtr handle;
+        public OwnedJob() {
+            handle = CreateJobObject(IntPtr.Zero, null);
+            if (handle == IntPtr.Zero) throw new Win32Exception();
+            Limits limits = new Limits(); limits.Basic.Flags = 0x2000; // KILL_ON_JOB_CLOSE
+            if (!SetInformationJobObject(handle, 9, ref limits, (uint)Marshal.SizeOf(typeof(Limits)))) {
+                int error = Marshal.GetLastWin32Error(); Dispose(); throw new Win32Exception(error);
+            }
+        }
+        public void Assign(System.Diagnostics.Process child) {
+            if (!AssignProcessToJobObject(handle, child.Handle)) throw new Win32Exception();
+        }
+        public uint ActiveProcesses {
+            get {
+                Accounting info;
+                if (!QueryInformationJobObject(handle, 1, out info, (uint)Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero)) throw new Win32Exception();
+                return info.ActiveProcesses;
+            }
+        }
+        public void Terminate() { if (!TerminateJobObject(handle, 87)) throw new Win32Exception(); }
+        public void Dispose() { if (handle != IntPtr.Zero) { CloseHandle(handle); handle = IntPtr.Zero; } }
+    }
+}
+'@
+    $harness = @'
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ([Console]::ReadLine() -cne $env:STEPHANOS_UI_SMOKE_ADMISSION) { throw 'UI child was not admitted to its owned job' }
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::ThrowException)
+$uiSmokeState = [pscustomobject]@{ Step = 0; Ticks = 0; Error = ''; MainClosing = 0; UpdatesClosing = 0; MainCloseClicked = $false; Deadline = [DateTime]::UtcNow.AddSeconds(40) }
+function Assert-UiSmoke {
+    param($Condition, [string]$Message)
+    if (-not $Condition) { throw $Message }
+}
+function Save-UiSmokeForm {
+    param([System.Windows.Forms.Form]$Window, [string]$Name)
+    Assert-UiSmoke ($Window.Visible -and $Window.IsHandleCreated) 'Screenshot requires the actual visible form'
+    $Window.Refresh()
+    $bitmap = New-Object System.Drawing.Bitmap($Window.Width, $Window.Height)
+    try {
+        $Window.DrawToBitmap($bitmap, (New-Object System.Drawing.Rectangle(0, 0, $Window.Width, $Window.Height)))
+        $bitmap.Save((Join-Path $env:STEPHANOS_UI_SMOKE_ARTIFACTS $Name), [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bitmap.Dispose() }
+}
+$uiSmokeTimer = New-Object System.Windows.Forms.Timer
+$uiSmokeTimer.Interval = 100
+$uiSmokeTimer.Add_Tick({
+    try {
+        $uiSmokeState.Ticks += 1
+        Assert-UiSmoke ([DateTime]::UtcNow -lt $uiSmokeState.Deadline) 'Actual splash interaction timed out'
+        Assert-UiSmoke ([System.Windows.Forms.Application]::MessageLoop) 'No real Windows Forms event loop'
+        Assert-UiSmoke (-not $processState.ProviderBusy -and -not $processState.Slot -and -not $processState.Readiness -and -not $processState.Launch) 'A provider launch stage started'
+        Assert-UiSmoke (-not $monitorState.Process -and -not $monitorState.PrepareDispatched -and -not $monitorState.RunId -and -not $monitorState.GameProcess) 'A Hybrid/game operation started'
+        Assert-UiSmoke (-not $starfield2VrButton.Enabled) 'Unqualified fourth provider became enabled'
+        switch ($uiSmokeState.Step) {
+            0 {
+                Assert-UiSmoke ($form.Visible -and $form.IsHandleCreated) 'Actual splash was not shown'
+                Assert-UiSmoke ($workspaceRoot -ceq (Join-Path $env:USERPROFILE 'Documents\Stephanos-openclaw-workspace')) 'Splash escaped the disposable workspace'
+                foreach ($profile in @($ProfilePath, $MutarProfilePath, $Starfield2VrProfilePath)) {
+                    Assert-UiSmoke ($profile.StartsWith($workspaceRoot + '\', [StringComparison]::OrdinalIgnoreCase) -and -not (Test-Path -LiteralPath $profile)) 'UI test adopted a real launch profile'
+                }
+                Assert-UiSmoke (-not $simulationEnabled -and -not $vorpxButton.Enabled -and -not $mutarButton.Enabled) 'Disposable fixture exposed a launchable or simulated native route'
+                $cards = @($vorpxCard, $mutarCard, $hybridCard, $starfield2VrCard)
+                $titles = @('VorpX Baseline', 'Mutar / OpenXR', 'Hybrid / Stephanos VR', 'Starfield2VR')
+                for ($index = 0; $index -lt 4; $index++) {
+                    $card = $cards[$index]
+                    Assert-UiSmoke ($card.Panel.Parent -eq $form -and $card.Panel.Visible -and $card.Title.Text -ceq $titles[$index]) 'Actual provider card missing or misidentified'
+                    Assert-UiSmoke ($form.ClientRectangle.Contains($card.Panel.Bounds) -and $card.Button.Visible) 'Provider card is outside the visible form'
+                    if ($index -gt 0) { Assert-UiSmoke (-not $cards[$index - 1].Panel.Bounds.IntersectsWith($card.Panel.Bounds)) 'Provider cards overlap' }
+                }
+                Assert-UiSmoke ($starfield2VrCard.Status.Text -ceq 'COMPATIBILITY PROOF PENDING') 'Fourth card lost its qualification hold'
+                $form.Add_FormClosing({ $uiSmokeState.MainClosing += 1 })
+                $updatesForm.Add_FormClosing({ $uiSmokeState.UpdatesClosing += 1 })
+                $uiSmokeState.Step = 1
+            }
+            1 {
+                if ($updatesState.Process -or -not $updatesState.Projection) { return }
+                Assert-UiSmoke ($updatesState.Projection.ok -and $updatesState.Projection.status -ceq 'READY' -and -not $updatesState.Error) 'The real updater did not return its cached projection'
+                Assert-UiSmoke (@($updatesState.Projection.providers).Count -eq 2) 'Updater provider identities missing'
+                Save-UiSmokeForm -Window $form -Name 'starfield-four-card.png'
+                $updatesButton.PerformClick()
+                $uiSmokeState.Step = 2
+            }
+            2 {
+                Assert-UiSmoke ($updatesForm.Visible -and $updatesForm.Owner -eq $form -and $updatesProvider.Items.Count -eq 2) 'Updates button did not open its actual provider form'
+                Assert-UiSmoke ($updatesProvider.SelectedIndex -eq 0 -and $updatesNotes.Text.Contains('Fixture notes: mutar-openxr')) 'MutaR projection did not reach the Updates controls'
+                $updatesProvider.SelectedIndex = 1
+                $uiSmokeState.Step = 3
+            }
+            3 {
+                Assert-UiSmoke ($updatesProvider.SelectedIndex -eq 1 -and $updatesSummary.Text.Contains('ui-fixture-starfield2vr') -and $updatesNotes.Text.Contains('Fixture notes: starfield2vr')) 'Provider selection did not update the actual view'
+                Assert-UiSmoke (-not $updatesRollback.Enabled -and -not $updatesExperimental.Checked) 'Unqualified Updates state exposed rollback or experimental opt-in'
+                Save-UiSmokeForm -Window $updatesForm -Name 'starfield-updates.png'
+                $updatesForm.Close()
+                $uiSmokeState.Step = 4
+            }
+            4 {
+                Assert-UiSmoke (-not $updatesForm.Visible -and -not $updatesForm.IsDisposed -and $form.Visible -and $uiSmokeState.UpdatesClosing -eq 1) 'Updates close did not hide only the owned dialog'
+                $updatesButton.PerformClick()
+                $uiSmokeState.Step = 5
+            }
+            5 {
+                Assert-UiSmoke ($updatesForm.Visible -and $updatesProvider.SelectedIndex -eq 1) 'Updates did not reopen with its provider selection'
+                $updatesForm.Close()
+                $uiSmokeState.Step = 6
+            }
+            6 {
+                Assert-UiSmoke (-not $updatesForm.Visible -and $uiSmokeState.UpdatesClosing -eq 2 -and -not $updatesState.Process) 'Updates did not settle before main close'
+                $uiSmokeState.MainCloseClicked = $true
+                $uiSmokeState.Step = 7
+                $closeButton.PerformClick()
+            }
+        }
+    } catch {
+        $uiSmokeState.Error = $_.Exception.Message
+        $uiSmokeTimer.Stop()
+        if ($form -and -not $form.IsDisposed) { $form.Close() }
+    }
+})
+$uiSmokePassed = $false
+try {
+    $uiSmokeTimer.Start()
+    # Dot-source the complete real entry point. No functions, process adapters,
+    # controls, profiles, qualification results or production timers are mocked.
+    . $env:STEPHANOS_UI_SMOKE_SPLASH
+    Assert-UiSmoke (-not $uiSmokeState.Error) $uiSmokeState.Error
+    Assert-UiSmoke ($uiSmokeState.Step -eq 7 -and $uiSmokeState.Ticks -ge 7 -and $uiSmokeState.MainCloseClicked -and $uiSmokeState.MainClosing -eq 1) 'Actual close/event-loop sequence was incomplete'
+    Assert-UiSmoke ($form.IsDisposed -and $updatesForm.IsDisposed -and $splashOwnedChildren.Count -eq 0 -and -not $updatesState.Process) 'Splash left a form or owned helper unresolved'
+    $uiSmokePassed = $true
+} catch { $uiSmokeState.Error = $_.Exception.Message }
+finally {
+    $uiSmokeTimer.Stop(); $uiSmokeTimer.Dispose()
+    $uiReceipt = [ordered]@{
+        schemaVersion = 'stephanos.starfield-vr-hosted-ui-smoke.v1'; passed = $uiSmokePassed
+        scope = 'disposable-hosted-windows-ui-only'; sourceSha256 = (Get-FileHash -LiteralPath $env:STEPHANOS_UI_SMOKE_SPLASH -Algorithm SHA256).Hash
+        eventLoopTicks = $uiSmokeState.Ticks; completedStep = $uiSmokeState.Step
+        mainClosingEvents = $uiSmokeState.MainClosing; updatesClosingEvents = $uiSmokeState.UpdatesClosing
+        error = $uiSmokeState.Error; nativeDeviceCommissioned = $false; providerQualificationProven = $false
+    } | ConvertTo-Json -Depth 5
+    [IO.File]::WriteAllText((Join-Path $env:STEPHANOS_UI_SMOKE_ARTIFACTS 'interaction.json'), $uiReceipt, (New-Object Text.UTF8Encoding($false)))
+}
+if (-not $uiSmokePassed) { exit 1 }
+'@
+    $harnessPath = Join-Path $isolatedRoot 'actual-splash-ui.ps1'
+    $harnessTokens = $null; $harnessErrors = $null
+    [void][Management.Automation.Language.Parser]::ParseInput($harness, [ref]$harnessTokens, [ref]$harnessErrors)
+    Assert-True ($harnessErrors.Count -eq 0) 'Actual UI child harness has PowerShell parse errors'
+    [IO.File]::WriteAllText($harnessPath, $harness, $utf8)
+    $child = New-Object Diagnostics.Process
+    $child.StartInfo = New-MonitorProcessStartInfo -Executable (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Arguments @('-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', $harnessPath)
+    $child.StartInfo.WorkingDirectory = $isolatedRoot
+    $admission = [guid]::NewGuid().ToString('N')
+    foreach ($entry in @{
+        USERPROFILE = $profileRoot; HOMEDRIVE = [IO.Path]::GetPathRoot($profileRoot).TrimEnd('\')
+        HOMEPATH = $profileRoot.Substring([IO.Path]::GetPathRoot($profileRoot).Length - 1)
+        LOCALAPPDATA = (Join-Path $profileRoot 'AppData\Local'); APPDATA = (Join-Path $profileRoot 'AppData\Roaming')
+        TEMP = $tempRoot; TMP = $tempRoot
+        PSModuleAnalysisCachePath = (Join-Path $tempRoot 'PowerShellCommandAnalysisCache')
+        STEPHANOS_UI_SMOKE_ADMISSION = $admission; STEPHANOS_UI_SMOKE_SPLASH = $sourcePath; STEPHANOS_UI_SMOKE_ARTIFACTS = $artifactRoot
+    }.GetEnumerator()) { $child.StartInfo.EnvironmentVariables[$entry.Key] = $entry.Value }
+    $job = New-Object Stephanos.Starfield.UiSmoke.OwnedJob
+    $started = $false; $assigned = $false; $childDisposed = $false; $uiPipe = $null
+    $failure = ''; $activeAfterExit = $null; $profileUnchanged = $false; $images = @()
+    try {
+        $start = Start-MonitorProcess -Process $child
+        $started = $start.Started
+        Assert-True ($started -and -not $start.Error) 'UI child did not start with safe stdin encoding'
+        $uiPipe = New-Object Stephanos.Starfield.MonitorPipe($child)
+        $job.Assign($child); $assigned = $true
+        $child.StandardInput.WriteLine($admission); $uiPipe.CloseInput()
+        Assert-True ($child.WaitForExit(55000)) 'Actual UI child exceeded the bounded deadline'
+        $observed = Wait-FixtureMessages -Process $child -Pipe $uiPipe -Milliseconds 1000
+        Assert-True ($observed.Complete -and -not $observed.Fault -and $child.ExitCode -eq 0) ('Actual UI child failed: ' + $uiPipe.ErrorText)
+        [void]$splashOwnedChildren.Remove($child)
+        $uiPipe.Dispose(); $uiPipe = $null; $childDisposed = $true
+        $activeAfterExit = $job.ActiveProcesses
+        Assert-True ($activeAfterExit -eq 0) 'Owned UI descendants survived normal close'
+        $profileUnchanged = (Get-UiProfileSnapshot) -ceq $profileBefore
+        Assert-True $profileUnchanged 'Actual UI modified provider/profile/save state or created an unexpected profile file'
+        Assert-True ((Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash -ceq $sourceBefore) 'Actual splash source changed during the test'
+        $receipt = Get-Content -LiteralPath (Join-Path $artifactRoot 'interaction.json') -Raw | ConvertFrom-Json
+        Assert-True ($receipt.passed -and $receipt.sourceSha256 -ceq $sourceBefore) 'UI receipt is missing or belongs to different source'
+        foreach ($name in @('starfield-four-card.png', 'starfield-updates.png')) {
+            $imagePath = Join-Path $artifactRoot $name
+            $imageSize = (Get-Item -LiteralPath $imagePath).Length
+            Assert-True ($imageSize -gt 4096) 'Actual form image is missing or empty'
+            $images += [ordered]@{ name = $name; bytes = $imageSize; sha256 = (Get-FileHash -LiteralPath $imagePath -Algorithm SHA256).Hash }
+        }
+        $owner = Enter-StarfieldSplashOwner
+        Assert-True $owner 'Splash singleton survived the completed child'
+        Exit-StarfieldSplashOwner -Mutex $owner -Children (New-Object 'System.Collections.Generic.List[System.Diagnostics.Process]')
+    } catch { $failure = $_.Exception.Message }
+    finally {
+        if ($started -and -not $childDisposed) {
+            if (-not $child.HasExited) { try { $child.StandardInput.Close() } catch {} }
+            if ($assigned -and $job.ActiveProcesses -ne 0) { $job.Terminate() }
+            # If job assignment failed, stdin EOF ends this still-unadmitted child;
+            # it has not reached Add-Type or the production splash entry point.
+            if (-not $child.WaitForExit(5000)) { $failure = 'UI child cleanup could not be proven' }
+            if ($child.HasExited) {
+                [void]$splashOwnedChildren.Remove($child)
+                if ($uiPipe) { $uiPipe.Dispose(); $uiPipe = $null }
+                else { $child.Dispose() }
+                $childDisposed = $true
+            }
+        }
+        if ($assigned) {
+            if ($job.ActiveProcesses -ne 0) {
+                $failure = 'Owned UI descendants required forced cleanup'
+                $job.Terminate()
+                $settleBy = [DateTime]::UtcNow.AddSeconds(5)
+                while ($job.ActiveProcesses -ne 0 -and [DateTime]::UtcNow -lt $settleBy) { [Threading.Thread]::Sleep(20) }
+            }
+            $activeAfterExit = $job.ActiveProcesses
+            if ($activeAfterExit -ne 0) { $failure = 'Owned UI descendant cleanup could not be proven' }
+        }
+        $job.Dispose()
+        if (-not $childDisposed) { $child.Dispose() }
+        if (Test-Path -LiteralPath $isolatedRoot) { Remove-Item -LiteralPath $isolatedRoot -Recurse -Force }
+        $cleanupReceipt = [ordered]@{ schemaVersion = 'stephanos.starfield-vr-hosted-ui-cleanup.v1'; passed = (-not $failure)
+            sourceHead = $sourceHead; sourceSha256 = $sourceBefore; images = $images
+            ownedActiveProcesses = $activeAfterExit; providerProfileAndSaveTreeUnchanged = $profileUnchanged
+            disposableProfileRemoved = (-not (Test-Path -LiteralPath $isolatedRoot)); error = $failure
+            nativeDeviceCommissioned = $false; providerQualificationProven = $false
+        } | ConvertTo-Json -Depth 5
+        [IO.File]::WriteAllText((Join-Path $artifactRoot 'cleanup.json'), $cleanupReceipt, $utf8)
+    }
+    Assert-True (-not $failure) $failure
 }
 function Invoke-Fixture {
     param([string]$Name, [scriptblock]$Action)
@@ -703,7 +1026,10 @@ public static class PyDiscoveryFixture {
             else { $reader.CloseInput() }
         }
     }
-    Write-Output ('STARFIELD_MONITOR_SPLASH_NATIVE_FIXTURES_PASSED tests=' + $testCount + ' gameStarted=false prepareSent=false')
+    if ($UiSmoke) {
+        Invoke-Fixture 'actual four-card splash, Updates interactions, rendered forms and owned cleanup' { Invoke-ActualSplashUiSmoke }
+    }
+    Write-Output ('STARFIELD_MONITOR_SPLASH_NATIVE_FIXTURES_PASSED tests=' + $testCount + ' gameStarted=false prepareSent=false uiSmoke=' + [bool]$UiSmoke)
 } finally {
     if (Test-Path -LiteralPath $fixtureRoot) { Remove-Item -LiteralPath $fixtureRoot -Recurse -Force }
 }
