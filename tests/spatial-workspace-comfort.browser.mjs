@@ -513,6 +513,158 @@ try {
     await writeFile(path, bytes); result.screenshots.push(path);
     return { ...detail, image:{path,sha256:digest(bytes)} };
   });
+  await check('actual Enter click carries the embedded cylinder image into both simulated immersive views', async () => {
+    // Only WebXR/session timing is simulated. The production page, click handler,
+    // entry adapter, renderer, decoded JPEG and WebGL draws remain real.
+    const immersivePage = await context.newPage();
+    const errors = [], syntheticTelemetry = { intercepted: [], nativeNetworkForwarding:false };
+    // The real entry lifecycle emits telemetry. Fulfil only its closed protocol
+    // in this fixture page, so no simulated session reaches the live backend.
+    await immersivePage.route('http://127.0.0.1:8787/**', async route => {
+      const request = route.request(), target = new URL(request.url());
+      const health = target.pathname === '/api/health' && request.method() === 'GET';
+      const telemetry = target.pathname === '/api/shared-workspace/spatial-telemetry'
+        && ['POST','OPTIONS'].includes(request.method());
+      if (target.search || target.hash || !(health || telemetry) || syntheticTelemetry.intercepted.length >= 8)
+        return route.fallback();
+      let phase = null;
+      if (request.method() === 'POST') {
+        const payload = request.postDataJSON();
+        if (!['start','end','sample','error'].includes(payload.phase)) return route.fallback();
+        phase = payload.phase;
+      }
+      syntheticTelemetry.intercepted.push({ path:target.pathname,method:request.method(),phase });
+      return route.fulfill({ status:request.method() === 'OPTIONS' ? 204 : 200,
+        headers:{ 'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'GET, POST, OPTIONS',
+          'Access-Control-Allow-Headers':'Content-Type','Access-Control-Allow-Private-Network':'true' },
+        contentType:'application/json', body:request.method() === 'OPTIONS' ? '' : JSON.stringify(health
+          ? { synthetic:true,backendIdentity:{sourceHead:'f'.repeat(40)} }
+          : { synthetic:true,reason:'SYNTHETIC_TEST_ONLY_NOT_PUBLISHED' }),
+      });
+    });
+    immersivePage.on('pageerror', error => errors.push(error.message));
+    immersivePage.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    try {
+      await immersivePage.addInitScript(() => {
+        const proof = { syntheticSession: true, physicalHeadsetVerified: false,
+          requests: 0, ends: 0, frames: 0, userActivation: false, uploads: [], viewports: [] };
+        const nativeUpload = WebGLRenderingContext.prototype.texImage2D;
+        const nativeViewport = WebGLRenderingContext.prototype.viewport;
+        WebGLRenderingContext.prototype.texImage2D = function (...args) {
+          const result = nativeUpload.apply(this, args);
+          const source = args.length === 6 ? args[5] : null;
+          if (proof.requests && source instanceof HTMLImageElement) proof.uploads.push({
+            width: source.naturalWidth, height: source.naturalHeight, complete: source.complete,
+            embeddedJpeg: source.currentSrc.startsWith('data:image/jpeg;base64,'),
+            canvas: this.canvas.id, glError: this.getError(),
+          });
+          return result;
+        };
+        WebGLRenderingContext.prototype.viewport = function (...args) {
+          if (proof.requests) proof.viewports.push(args);
+          return nativeViewport.apply(this, args);
+        };
+        Object.defineProperty(WebGLRenderingContext.prototype, 'makeXRCompatible', {
+          configurable: true, value: () => Promise.resolve(),
+        });
+        let callback;
+        const session = new EventTarget();
+        Object.assign(session, { inputSources: [], visibilityState: 'visible', renderState: {},
+          updateRenderState(value) { Object.assign(this.renderState, value); },
+          requestReferenceSpace() { return Promise.resolve({}); },
+          requestAnimationFrame(next) { callback = next; return 1; },
+          cancelAnimationFrame() { callback = null; },
+          async end() { proof.ends++; this.dispatchEvent(new Event('end')); },
+        });
+        globalThis.XRWebGLLayer = class {
+          constructor(_session, gl) { this.gl = gl; this.framebuffer = null; }
+          getViewport(view) { return { x: view.eye * Math.floor(this.gl.drawingBufferWidth / 2),
+            y: 0, width: Math.floor(this.gl.drawingBufferWidth / 2), height: this.gl.drawingBufferHeight }; }
+        };
+        const xr = new EventTarget();
+        Object.assign(xr, { isSessionSupported: async mode => mode === 'immersive-vr',
+          requestSession(mode) {
+            if (mode !== 'immersive-vr') throw Error('Unexpected synthetic mode');
+            proof.requests++; proof.userActivation = navigator.userActivation.isActive;
+            return Promise.resolve(session);
+          },
+        });
+        Object.defineProperty(navigator, 'xr', { configurable: true, value: xr });
+        Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [] });
+        window.__spatialImmersiveFixture = { proof, session,
+          step(wall = 'left') {
+            const canvas = document.querySelector('#holodeck-canvas'), gl = canvas.getContext('webgl');
+            const width = Math.floor(gl.drawingBufferWidth / 2), height = gl.drawingBufferHeight;
+            const near = .05, far = 50, f = 1 / Math.tan(Math.PI / 6);
+            const projection = new Float32Array([f / (width / height),0,0,0,0,f,0,0,0,0,
+              (far + near) / (near - far),-1,0,0,2 * far * near / (near - far),0]);
+            const side = wall === 'left' ? 1 : -1;
+            const views = [0,1].map(eye => ({ eye, projectionMatrix: projection,
+              transform: { inverse: { matrix: new Float32Array([0,0,side,0,0,1,0,0,-side,0,0,0,
+                -2 * side + (eye === 0 ? .032 : -.032),-1.6,0,1]) } },
+            }));
+            const pose = { views, transform: { position: { x:0,y:1.6,z:-2 }, orientation: { x:0,y:side * Math.SQRT1_2,z:0,w:Math.SQRT1_2 } } };
+            if (typeof callback !== 'function') throw Error('Production adapter did not schedule an immersive frame');
+            callback(16 * (proof.frames + 1), { session, getViewerPose: () => pose, getPose: () => null }); proof.frames++;
+            const pixels = new Uint8Array(gl.drawingBufferWidth * height * 4);
+            gl.readPixels(0, 0, gl.drawingBufferWidth, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+            const eyes = [0,1].map(eye => {
+              const colors = new Set();
+              for (let y = Math.floor(height * .35); y < height * .65; y += 2)
+                for (let x = Math.floor(width * .35); x < width * .65; x += 2) {
+                  const index = (y * gl.drawingBufferWidth + eye * width + x) * 4;
+                  colors.add(Array.from(pixels.slice(index, index + 3)).join(','));
+                }
+              return { eye, centralDistinctColors: colors.size };
+            });
+            return { ...proof, wall, eyes, glError: gl.getError(), width: gl.drawingBufferWidth, height,
+              png: canvas.toDataURL('image/png') };
+          },
+        };
+      });
+      await immersivePage.goto(url, { waitUntil: 'networkidle' });
+      await immersivePage.locator('#enter-holodeck').click();
+      await immersivePage.waitForFunction(() => document.querySelector('#session-status').textContent === 'immersive-vr');
+      const observed = await immersivePage.evaluate(() => window.__spatialImmersiveFixture.step('left'));
+      const right = await immersivePage.evaluate(() => window.__spatialImmersiveFixture.step('right'));
+      assert.equal(observed.requests, 1);
+      assert.equal(observed.userActivation, true, 'The real Enter click must request XR before losing browser activation.');
+      assert.equal(observed.frames, 1);
+      assert.equal(observed.uploads.length, 1, 'The actual immersive adapter must upload the existing image exactly once.');
+      assert.deepEqual(observed.uploads[0], { width:1248,height:832,complete:true,
+        embeddedJpeg:true,canvas:'holodeck-canvas',glError:0 });
+      assert.equal(observed.viewports.length, 2);
+      assert.equal(observed.glError, 0);
+      assert.equal(right.glError, 0);
+      assert.equal(right.frames, 2);
+      assert.equal(right.viewports.length, 4);
+      for (const eye of [...observed.eyes, ...right.eyes]) assert.ok(eye.centralDistinctColors >= 8,
+        `Immersive eye ${eye.eye} must show image detail instead of flat fallback colours.`);
+      const bytes = Buffer.from(observed.png.split(',')[1], 'base64');
+      const path = `${proofRoot}/spatial-immersive-cylinder-synthetic-session.png`;
+      await writeFile(path, bytes); result.screenshots.push(path);
+      const rightPath = `${proofRoot}/spatial-immersive-cylinder-right-synthetic-session.png`;
+      const rightBytes = Buffer.from(right.png.split(',')[1], 'base64');
+      await writeFile(rightPath, rightBytes); result.screenshots.push(rightPath);
+      const endPublished = immersivePage.waitForResponse(response =>
+        response.url() === 'http://127.0.0.1:8787/api/shared-workspace/spatial-telemetry'
+        && response.request().method() === 'POST' && response.request().postDataJSON().phase === 'end');
+      await immersivePage.evaluate(() => window.__spatialImmersiveFixture.session.end());
+      await endPublished;
+      await immersivePage.waitForFunction(() => document.querySelector('#session-status').textContent === 'fallback');
+      const ends = await immersivePage.evaluate(() => window.__spatialImmersiveFixture.proof.ends);
+      assert.equal(ends, 1);
+      assert.deepEqual(errors, []);
+      const { png, ...detail } = observed;
+      const { png:rightPng, ...rightDetail } = right;
+      assert.deepEqual(syntheticTelemetry.intercepted.filter(item => item.method === 'POST').map(item => item.phase), ['start','end']);
+      result.immersiveCylinder = { ...detail, right:rightDetail, ends, errors, syntheticTelemetry, physicalHeadsetVerified:false,
+        rightImage:{path:rightPath,sha256:digest(rightBytes)},
+        image: { path,sha256:digest(bytes) } };
+      return result.immersiveCylinder;
+    } finally { await immersivePage.close(); }
+  });
+
   await check('the actual preview restores repeated real WebGL losses without resetting scene, comfort or input state',async()=>{
     const readState=()=>page.evaluate(()=>({
       height:document.querySelector('#comfort-height').value,

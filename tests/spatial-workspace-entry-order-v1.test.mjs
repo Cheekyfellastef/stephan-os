@@ -52,10 +52,10 @@ function fixture({ request, session = sessionFixture(), graphics, rendererError,
       return request ? request() : Promise.resolve(session);
     } } },
     xrWebGLLayerCtor: class {},
-    rendererFactory() {
+    rendererFactory(options) {
       events.push('renderer');
       if (rendererError) throw rendererError;
-      const renderer = { geometry: {}, disposed: 0, draws: 0,
+      const renderer = { geometry: {}, disposed: 0, draws: 0, textureImage: options.textureImage,
         drawFrame() { this.draws += 1; return { poseAvailable: true, viewCount: 2 }; },
         dispose() { this.disposed += 1; } };
       renderers.push(renderer);
@@ -300,13 +300,15 @@ test('the actual Enter handler requests XR in the click before any telemetry wor
   let activated = false, click;
   const h = fixture({ createTelemetry: () => telemetry.promise,
     request: () => { assert.equal(activated, true); return Promise.resolve(h.session); } });
+  const viewportTextureImage = { complete: true, naturalWidth: 1248, naturalHeight: 832,
+    decode() { h.events.push('decode'); return Promise.resolve(); } };
   const start = html.indexOf("    enterButton.addEventListener('click'");
   const end = html.indexOf("    pingButton.addEventListener('click'", start);
   assert.ok(start > 0 && end > start);
   vm.runInNewContext(html.slice(start, end), {
     workspaceEntry: h.entry, canvas: h.canvas,
     cubeScene: undefined, screen: undefined, comfort: undefined, furniture: undefined,
-    lastCapability: { device: 'Quest/browser' }, controllerStatus: {},
+    lastCapability: { device: 'Quest/browser' }, controllerStatus: {}, viewportTextureImage,
     document: { getElementById: () => ({}) },
     enterButton: { addEventListener: (_name, callback) => { click = callback; } },
   });
@@ -317,6 +319,8 @@ test('the actual Enter handler requests XR in the click before any telemetry wor
   await flush();
   assert.equal(h.states.at(-1).state, 'active');
   assert.equal(h.entry.isBusy(), true);
+  assert.equal(h.renderers[0].textureImage, viewportTextureImage, 'the real page must pass its existing image through the immersive adapter');
+  assert.ok(h.events.indexOf('request') < h.events.indexOf('decode'));
   assert.ok(h.events.indexOf('request') < h.events.indexOf('telemetry'));
   telemetry.resolve(recorder);
   await flush();
@@ -563,4 +567,91 @@ test('stopping inside a frame callback disposes only that room and never rearms 
   oldFrame(16, frame(h.session));
   assert.equal(h.renderers[0].draws, 1);
   assert.equal(recorder.frames, 1);
+});
+
+test('immersive texture decode waits after the synchronous XR request and forwards the same ready image', async () => {
+  const decoded = deferred();
+  const h = fixture();
+  const textureImage = { complete: false, naturalWidth: 0, naturalHeight: 0,
+    decode() { h.events.push('decode'); return decoded.promise; } };
+  const pending = h.entry.enter({ textureImage });
+  assert.deepEqual(h.events, ['request']);
+  await flush();
+  assert.ok(h.events.indexOf('request') < h.events.indexOf('decode'));
+  assert.equal(h.events.includes('graphics'), false);
+  assert.equal(h.renderers.length, 0);
+  assert.equal(h.entry.isBusy(), true);
+  Object.assign(textureImage, { complete: true, naturalWidth: 1248, naturalHeight: 832 });
+  decoded.resolve();
+  assert.equal((await pending).ok, true);
+  assert.equal(h.renderers[0].textureImage, textureImage);
+  await h.session.end();
+  assert.equal(h.renderers[0].disposed, 1);
+  assert.equal(h.entry.isBusy(), false);
+});
+
+test('texture decode failures and broken image dimensions close the direct adapter grant without a renderer', async t => {
+  const images = {
+    'decode rejects': { complete: false, naturalWidth: 0, naturalHeight: 0,
+      decode: () => Promise.reject(new Error('texture decode rejected')) },
+    'decode throws': { complete: true, naturalWidth: 1248, naturalHeight: 832,
+      decode() { throw new Error('texture decode threw'); } },
+    'decoded image has no pixels': { complete: true, naturalWidth: 0, naturalHeight: 0,
+      decode: () => Promise.resolve() },
+    'unloaded image without decode': { complete: false, naturalWidth: 1248, naturalHeight: 832 },
+  };
+  for (const [name, textureImage] of Object.entries(images)) await t.test(name, async () => {
+    const h = fixture();
+    const result = await enterHolodeckBaseline({ ...h.room, textureImage });
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /texture|Viewport/);
+    assert.equal(h.session.endCalls, 1, 'the direct adapter must close its own grant');
+    assert.equal(h.renderers.length, 0);
+    assert.equal(h.events.includes('graphics'), false);
+    assert.equal(h.session.frameRequests, 0);
+  });
+});
+
+test('stop, actual pagehide and external end cancel delayed texture decode without adopting late completion', async t => {
+  for (const mode of ['stop', 'pagehide', 'external-end']) await t.test(mode, async () => {
+    const decoded = deferred();
+    const h = fixture();
+    const textureImage = { complete: false, naturalWidth: 0, naturalHeight: 0,
+      decode: () => decoded.promise };
+    const pending = h.entry.enter({ textureImage });
+    await flush();
+    assert.equal(h.entry.isBusy(), true);
+    if (mode === 'stop') h.entry.stop();
+    else if (mode === 'external-end') await h.session.end();
+    else {
+      let pagehide;
+      const source = html.split('\n').find(line => line.includes("window.addEventListener('pagehide'"));
+      assert.ok(source);
+      vm.runInNewContext(source, {
+        previewPageHidden: false, stopPreviewFrame() {},
+        workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
+        stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
+        window: { addEventListener: (_name, callback) => { pagehide = callback; } },
+      });
+      pagehide({ persisted: true });
+    }
+    assert.equal((await pending).ok, false);
+    assert.equal(h.session.endCalls, 1);
+    assert.equal(h.entry.isBusy(), false);
+    assert.equal(h.renderers.length, 0);
+    assert.equal(h.session.frameRequests, 0);
+    decoded.reject(new Error('late texture decode failure after session closed'));
+    await flush();
+    assert.equal(h.renderers.length, 0);
+    assert.equal(h.states.some(value => value.state === 'active'), false);
+  });
+});
+
+test('optional texture preserves null compatibility and accepts decoded canvas-like sources', async () => {
+  for (const textureImage of [null, { width: 1248, height: 832 }]) {
+    const h = fixture();
+    assert.equal((await h.entry.enter({ textureImage })).ok, true);
+    assert.equal(h.renderers[0].textureImage, textureImage);
+    await h.session.end();
+  }
 });
