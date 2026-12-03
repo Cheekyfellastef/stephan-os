@@ -238,9 +238,11 @@ try {
         if(event.target?.id!=='holodeck-canvas')return;
         if(type==='webglcontextlost')proof.contextGeneration++;
         const observed={type,isTrusted:event.isTrusted,statusMessage:event.statusMessage||'',
-          defaultPrevented:event.defaultPrevented,time:performance.now()};
+          defaultPrevented:event.defaultPrevented,dispatchCompleted:false,time:performance.now()};
         proof.events.push(observed);
-        queueMicrotask(()=>{observed.defaultPrevented=event.defaultPrevented;});
+        // A native dispatch can checkpoint microtasks between capture and the
+        // canvas handler. Observe cancellation in a later task, after dispatch.
+        setTimeout(()=>{observed.defaultPrevented=event.defaultPrevented;observed.dispatchCompleted=true;},0);
       },true);
     if(!proof.supported)return;
     prototype.texImage2D=function(...args){
@@ -519,7 +521,7 @@ try {
       comfort:JSON.parse(localStorage.getItem('stephanos.spatial.holodeck.comfort.v1')),
       furniture:JSON.parse(localStorage.getItem('stephanos.spatial.furniture.v1')),
       cubes:JSON.parse(localStorage.getItem('stephanos.spatial-workspace.cubes.v1'))?.cubes.map(
-        ({id,position,velocity,rotation,sleeping})=>({id,position,velocity,rotation,sleeping})),
+        ({id,position,orientation,velocity,angularVelocity,sleeping})=>({id,position,orientation,velocity,angularVelocity,sleeping})),
       windowSelection:document.querySelector('#desktop-window').value,
       windowStatus:document.querySelector('#window-status').textContent,
       inputStatus:document.querySelector('#window-input-status').textContent,
@@ -529,11 +531,25 @@ try {
     const cycles=[];
     result.contextRestoration={syntheticLoss:true,nativeWindowConnected:false,physicalHeadsetVerified:false,cycles};
     try {
+      // An untouched sleeping scene intentionally has no new saved snapshot.
+      // Exercise its existing controls to persist a real changed state, then
+      // the settled default pose; do not seed storage or wait for a fake save.
+      await page.locator('#cube-drop').click();
+      await page.locator('#cube-reset').click();
       await page.waitForFunction(()=>{
         const saved=JSON.parse(localStorage.getItem('stephanos.spatial-workspace.cubes.v1'));
         return saved?.cubes?.length===2&&saved.cubes.every(cube=>cube.sleeping);
       });
       original=await readState();
+      result.contextRestoration.setup={controls:['cube-drop','cube-reset'],cubes:original.cubes};
+      assert.deepEqual(original.cubes.map(cube=>cube.id).sort(),HOLODECK_CUBES.map(cube=>cube.id).sort());
+      for(const cube of original.cubes){
+        const definition=HOLODECK_CUBES.find(value=>value.id===cube.id);
+        cube.position.forEach((value,axis)=>assert.ok(Math.abs(value-definition.center[axis])<1e-6));
+        assert.deepEqual(cube.orientation,[0,0,0,1]);
+        assert.deepEqual(cube.velocity,[0,0,0]);assert.deepEqual(cube.angularVelocity,[0,0,0]);
+        assert.equal(cube.sleeping,true);
+      }
       for(const cycle of [1,2]){
         const before=await page.evaluate(()=>{
           const canvas=document.querySelector('#holodeck-canvas'),gl=canvas.getContext('webgl');
@@ -551,6 +567,7 @@ try {
         await page.waitForFunction(()=>{
           const fixture=window.__spatialForcedLoss,proof=window.__spatialInitialTextureProof;
           return fixture.gl.isContextLost()&&proof.events.at(-1)?.type==='webglcontextlost'
+            &&proof.events.at(-1).dispatchCompleted
             &&proof.events.at(-1).defaultPrevented
             &&/context lost/.test(document.querySelector('#preview-status').textContent);
         });
