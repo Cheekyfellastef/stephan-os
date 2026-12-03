@@ -25,7 +25,7 @@ const WSL2_BLOB_SHA = '492fb7cd3fa8d33cded13c97bba2a1041b029d30';
 const LIFEBOAT_PRINCIPAL_SID_BLOB_SHA = '4aa91a912958f1baf637584a391bfd7f925797e8';
 const NATIVE_CAPACITY_PUBLISHER_BLOB_SHA = '0b608e1f88d9a04e947f629a46f0cd2f6c2c331a';
 const STARFIELD_VR_SPLASH_BLOB_SHA = '4f6ff4fc53748cbe2dc52b11885e6051b72fa48d';
-const STARFIELD_VR_LAUNCHER_BLOB_SHA = '99b57d64394b808b5e756b7a9262a7f07ade0547';
+const STARFIELD_VR_LAUNCHER_BLOB_SHA = 'ac71f26c4ec25d8407a8c23710235d971d092869';
 const STARFIELD_VR_AER_OBSERVE_BLOB_SHA = 'f66cc26ef865bb840522b16cbb53f830f9499838';
 const MAILBOX_CADENCE_BLOB_SHA = 'd1319d542b219c786a36e8063f4080369f1f9a51';
 const IGNITION_CONVERGENCE_BLOB_SHA = '8115a382c5c7b9a0bfe5611d4931fcbd969d1162';
@@ -158,15 +158,64 @@ const STARFIELD_VR_AER_OBSERVE_SCRIPT_PATH = WINDOWS_AUTHORITY_STARFIELD_VR_AER_
 // is known. Refuse hostile Proxy envelopes without invoking a single trap.
 // Keep the walk bounded and inspect own DATA descriptors only: accessors are
 // never evaluated by this preflight. Strict child evidence guards still apply.
-function unsafeNestedReviewEvidence(value, seen = new Set(), depth = 0, sourceEvidence = false) {
+function unsafeCriticalReviewIdentity(value, context) {
+  // Retained siblings inspect identities before deciding eligibility. Validate
+  // the authority-bearing subtree through descriptors, including inherited
+  // claims, before any sibling can coerce or iterate it. Unknown presentation
+  // extensions are still ignored, not evaluated or promoted into authority.
+  const fields = context === 'analysis' ? { findings: 'array', counts: 'record', verdict: 'string', clean: 'boolean' }
+    : context === 'counts' ? { P0: 'integer', P1: 'integer', P2: 'integer' }
+    : context === 'finding' ? { path: 'string', severity: 'string', code: 'string' }
+    : context === 'source' ? { schemaVersion: 'string', repository: 'string', path: 'string', ref: 'string',
+      exists: 'boolean', size: 'integer', blobSha: 'string', content: 'string' }
+    : context === 'lineage' ? { schemaVersion: 'string', repository: 'string', sourceHead: 'string', sourceCommitSha: 'string',
+      baseSha: 'string', liveMainBeforeSha: 'string', liveMainAfterSha: 'string', parents: 'array', comparison: 'record' }
+    : context === 'comparison' ? { status: 'string', aheadBy: 'integer', behindBy: 'integer', baseCommitSha: 'string', mergeBaseCommitSha: 'string' }
+    : {};
+  for (const [key, kind] of Object.entries(fields)) {
+    let cursor = value;
+    let depth = 0;
+    while (cursor !== null) {
+      if (types.isProxy(cursor) || depth++ >= 12) return true;
+      const field = Object.getOwnPropertyDescriptor(cursor, key);
+      if (field) {
+        if (cursor !== value || !Object.hasOwn(field, 'value')) return true;
+        const claim = field.value;
+        if (claim === undefined) break;
+        if (types.isProxy(claim)) return true;
+        const valid = kind === 'array' ? Array.isArray(claim)
+          : kind === 'record' ? claim !== null && typeof claim === 'object' && !Array.isArray(claim)
+          : kind === 'integer' ? Number.isSafeInteger(claim) && claim >= 0 : typeof claim === kind;
+        if (!valid) return true;
+        break;
+      }
+      cursor = Object.getPrototypeOf(cursor);
+    }
+  }
+  return false;
+}
+
+function unsafeNestedReviewEvidence(value, seen = new Map(), depth = 0, sourceEvidence = false, context = '') {
+  if ((context || sourceEvidence) && typeof value === 'function') return true;
   if (value === null || typeof value !== 'object') return false;
   if (types.isProxy(value)) return true;
-  if (seen.has(value)) return false;
-  if (depth >= 10 || seen.size >= 512) return true;
-  seen.add(value);
+  if (unsafeCriticalReviewIdentity(value, context)) return true;
+  const visitKey = (sourceEvidence ? 'source:' : 'general:') + context;
+  const alreadySeen = seen.get(value)?.has(visitKey) === true;
+  if (!alreadySeen && (depth >= 10 || seen.size >= 512)) return true;
   if (types.isProxy(Object.getPrototypeOf(value))) return true;
   const keys = Reflect.ownKeys(value);
   if (keys.length > 512) return true;
+  const authorityArray = Array.isArray(value) && (sourceEvidence || ['finding-list', 'source-list', 'parents'].includes(context));
+  if (authorityArray && (Object.getPrototypeOf(value) !== Array.prototype || keys.length !== value.length + 1
+    || keys.some(key => key !== 'length' && (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)))
+    || Array.from({ length: value.length }, (_, index) => Object.hasOwn(value, String(index))).some(present => !present))) return true;
+  // Track both object and context. A metadata alias may have been traversed
+  // without reading nested path claims; reaching it as actual findings must
+  // traverse its children again under their authority-bearing contexts.
+  if (alreadySeen) return false;
+  if (!seen.has(value)) seen.set(value, new Set());
+  seen.get(value).add(visitKey);
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     // Array index accessors can run during child iteration, and P0
@@ -180,7 +229,14 @@ function unsafeNestedReviewEvidence(value, seen = new Set(), depth = 0, sourceEv
         || (typeof key === 'string' && ['findings', 'counts', 'verdict', 'clean', 'P0', 'P1', 'P2'].includes(key))) return true;
       continue;
     }
-    if (unsafeNestedReviewEvidence(descriptor.value, seen, depth + 1, sourceEvidence)) return true;
+    const numeric = typeof key === 'string' && /^(0|[1-9][0-9]*)$/.test(key);
+    const nextContext = context === 'analysis' && key === 'findings' ? 'finding-list'
+      : context === 'analysis' && key === 'counts' ? 'counts'
+      : context === 'finding-list' && numeric ? 'finding'
+      : context === 'source-list' && numeric ? 'source'
+      : context === 'lineage' && key === 'comparison' ? 'comparison'
+      : context === 'lineage' && key === 'parents' ? 'parents' : '';
+    if (unsafeNestedReviewEvidence(descriptor.value, seen, depth + 1, sourceEvidence, nextContext)) return true;
   }
   return false;
 }
@@ -417,11 +473,15 @@ export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
   // Keep the Proxy guard first so no Proxy trap can run.
   const rootPrototype = input && typeof input === 'object' ? Object.getPrototypeOf(input) : undefined;
   const rootIdentityFields = ['repository', 'prNumber', 'branch', 'sourceHead', 'baseSha', 'analysis', 'sources', 'lineageEvidence'];
+  const rootScalarFields = new Set(['repository', 'prNumber', 'branch', 'sourceHead', 'baseSha']);
   const literalRoot = input && typeof input === 'object' && !Array.isArray(input)
     && (rootPrototype === Object.prototype || rootPrototype === null)
     && rootIdentityFields.every((key) => {
       const field = Object.getOwnPropertyDescriptor(input, key);
-      return !field || Object.hasOwn(field, 'value');
+      if (!field) return true;
+      if (!Object.hasOwn(field, 'value')) return false;
+      if (!rootScalarFields.has(key) || field.value === undefined || field.value === null) return true;
+      return typeof field.value === 'string' || (key === 'prNumber' && Number.isSafeInteger(field.value));
     });
   if (!literalRoot) {
     return Object.freeze({
@@ -440,7 +500,8 @@ export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
   const untrustedNestedEvidence = ['analysis', 'sources', 'lineageEvidence'].some((key) => {
     const field = Object.getOwnPropertyDescriptor(input, key);
     return field && Object.hasOwn(field, 'value')
-      && unsafeNestedReviewEvidence(field.value, new Set(), 0, key === 'sources');
+      && unsafeNestedReviewEvidence(field.value, new Map(), 0, key === 'sources',
+        key === 'analysis' ? 'analysis' : key === 'sources' ? 'source-list' : 'lineage');
   });
   if (untrustedNestedEvidence) {
     return Object.freeze({
@@ -474,6 +535,11 @@ export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
 
   const nativeCapacityPublisherResult = nativeCapacityPublisher.analyzeWindowsAuthorityStephanosNativeCapacityPublisherReviewV1(input);
   if (nativeCapacityPublisherResult.eligible) return nativeCapacityPublisherResult;
+
+  // PR3550's full consumer estate is reviewed only after independent source
+  // qualification of this existing specialist has landed on trusted main.
+  const starfieldVrFourCardResult = starfieldVrLauncher.analyzeWindowsAuthorityStarfieldVrFourCardReviewV1(input);
+  if (starfieldVrFourCardResult.eligible) return starfieldVrFourCardResult;
 
   const starfieldVrAerCompositeResult = analyzeStarfieldVrAerCompositeReview(input);
   if (starfieldVrAerCompositeResult) return starfieldVrAerCompositeResult;
