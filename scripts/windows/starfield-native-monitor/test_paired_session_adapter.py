@@ -11,6 +11,7 @@ from unittest import mock
 import test_run_native_eye_output_monitor as fixtures
 import test_start_native_eye_output_session as starter_fixtures
 import test_splash_monitor_bridge as splash_fixtures
+import test_monitor_session_custody as custody_fixtures
 
 spec = importlib.util.spec_from_file_location('paired_adapter_test', Path(__file__).with_name('paired_session_adapter.py'))
 paired = importlib.util.module_from_spec(spec)
@@ -160,6 +161,123 @@ class FixedProfileTests(unittest.TestCase):
         self.assertFalse((self.run / paired.PROFILE).exists())
 
 
+class RepeatOwnerIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.history = custody_fixtures.SuccessorCustodyTests()
+        self.history.setUp()
+        self.addCleanup(self.history.doCleanups)
+        self.history.paired_completed()
+        self.fixture, self.model = self.history.fixture, self.history.model
+        for name in ('WORKSPACE', 'SOURCE', 'RUN_DIRECTORY'):
+            patch = mock.patch.object(m, name, getattr(self.history.core, name))
+            patch.start()
+            self.addCleanup(patch.stop)
+        # This predecessor was blocked before capture. Preserve and bind its
+        # real terminal shape without fabricating native capture evidence.
+        outer = m.strict_json(self.fixture.paths['outer'].read_bytes())
+        outer['captureAttempted'] = False
+        self.fixture.write('outer', outer)
+        initial = m.strict_json(self.fixture.paths['pairedOuter'].read_bytes())
+        initial['predecessor']['identity'] = self.model.predecessor_identity(
+            self.model.custody_snapshot(m, self.fixture.helper))
+        self.fixture.write('pairedOuter', initial)
+        self.fixture.helper.Store = helper.Store
+        self.fixture.helper.WindowsHost = self.history.host_factory
+        self.Journal, self.Actions, _ = paired.classes(m, self.fixture.helper, self.model, m.reviewed_runner_hashes())
+        patch = mock.patch.object(paired, 'qualification', return_value={'fixture': True})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.before = {str(path): path.read_bytes() for path in self.fixture.paths.values()
+                       if path.is_file()}
+
+    def owner(self):
+        journal = self.Journal()
+        host = self.Actions.__new__(self.Actions)
+        host.journal = journal
+        host.pins = types.SimpleNamespace(add=mock.Mock(), add_namespaces=mock.Mock())
+        journal.admission, journal.select_attempt = host.admit, host.select_attempt
+        return journal, host
+
+    def test_completed_anchor_reserves_fresh_identity_without_rewriting_history(self):
+        journal, host = self.owner()
+        try:
+            self.assertTrue(journal.acquire())
+            self.assertEqual(journal.state['runId'], journal.attempt_id.split('-')[1])
+            self.assertTrue(journal.attempt_id.startswith('0001-'))
+            self.assertIs(journal.state['captureAttempted'], False)
+            self.assertIs(journal.state['saveLoadedConfirmed'], False)
+            self.assertEqual(journal.state['attemptPredecessor']['attemptId'], 'initial-paired')
+            self.assertEqual(journal.path.parent, m.RUN_DIRECTORY / paired.PROFILE / 'attempts' / journal.attempt_id)
+            for path, raw in self.before.items():
+                self.assertEqual(Path(path).read_bytes(), raw)
+            self.assertEqual(host.attempt_arguments(), ['--paired-attempt', journal.attempt_id])
+            _, _, store_type = paired.classes(m, self.fixture.helper, self.model,
+                                               m.reviewed_runner_hashes(), journal.attempt_id)
+            store = store_type()
+            self.assertEqual(store.path, journal.directory / 'starter.json')
+            self.assertEqual(store.lock, helper.Store(m.SOURCE).lock)
+        finally:
+            journal.release()
+
+    def test_second_owner_cannot_reserve_while_first_owns_common_lock(self):
+        first, _ = self.owner()
+        second, _ = self.owner()
+        first.acquire()
+        try:
+            with self.assertRaises(m.Blocked):
+                second.acquire()
+            self.assertEqual(len(self.model.repeated_attempt_snapshot(m)), 1)
+        finally:
+            first.release()
+
+    def test_reopening_unfinished_attempt_keeps_identity_and_cleanup_only_scope(self):
+        first, _ = self.owner()
+        first.acquire()
+        original = copy.deepcopy(first.state)
+        first.release()
+        reopened, _ = self.owner()
+        try:
+            self.assertFalse(reopened.acquire())
+            for field in ('runId', 'attemptId', 'attemptPredecessor', 'operatorLockOwner', 'saveLoadedConfirmed'):
+                self.assertEqual(reopened.state[field], original[field])
+            self.assertEqual(reopened.state['recoveryOwner']['scope'], 'cleanup-only')
+            self.assertEqual(len(self.model.repeated_attempt_snapshot(m)), 1)
+        finally:
+            reopened.release()
+
+    def test_interrupted_reservation_keeps_lock_and_orphan_for_reconciliation(self):
+        journal, _ = self.owner()
+        original_write = m.write_new
+        def fail_journal(path, raw):
+            if Path(path).name == 'session.json':
+                raise OSError('fixture reservation interrupted')
+            return original_write(path, raw)
+        with mock.patch.object(m, 'write_new', side_effect=fail_journal):
+            with self.assertRaisesRegex(OSError, 'reservation interrupted'):
+                journal.acquire()
+        journal.release()
+        self.assertTrue(journal.lock.exists())
+        self.assertTrue(journal.directory.exists())
+        self.assertFalse(journal.path.exists())
+        with self.assertRaisesRegex(self.model.CustodyError, 'ORPHANED'):
+            self.model.repeated_attempt_snapshot(m)
+        # Test-only retirement of an injected pre-dispatch failure.
+        journal.write_uncertain = False
+        journal.release()
+
+    def test_current_game_prevents_creation_and_preserves_terminal_records(self):
+        self.fixture.games = [dict(fixtures.PROCESS)]
+        journal, _ = self.owner()
+        try:
+            with self.assertRaisesRegex(self.model.CustodyError, 'CURRENT_EXCLUSION'):
+                journal.acquire()
+            self.assertFalse((m.RUN_DIRECTORY / paired.PROFILE / 'attempts').exists())
+            for path, raw in self.before.items():
+                self.assertEqual(Path(path).read_bytes(), raw)
+        finally:
+            journal.release()
+
+
 class ChildAuthorityTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -178,7 +296,8 @@ class ChildAuthorityTests(unittest.TestCase):
             'stage': 'STARTER_LAUNCH_INTENT', 'captureAttempted': False, 'saveLoadedConfirmed': False,
             'starterSessionId': None, 'process': None, 'predecessor': {'testFixture': True}}
         self.custody = types.SimpleNamespace(custody_snapshot=mock.Mock(return_value={}),
-                                             validate_predecessor=mock.Mock())
+                                             validate_predecessor=mock.Mock(),
+                                             repeated_attempt_snapshot=mock.Mock(return_value=()))
 
     def observe(self, action):
         (self.root / 'operator.lock').write_bytes(m.json_bytes(self.lock))
@@ -228,6 +347,13 @@ class ChildAuthorityTests(unittest.TestCase):
         del self.state['operatorLockOwner']
         with self.assertRaises(m.Blocked):
             self.observe('status')
+
+    def test_historical_child_selector_cannot_reopen_anchor_after_a_successor(self):
+        self.custody.repeated_attempt_snapshot.return_value = ({'attemptId': '0001-' + 'b' * 32},)
+        self.custody.validate_repeated_chain = mock.Mock(return_value=('0001-' + 'b' * 32, {}))
+        for action in ('start', 'status', 'finish', 'modules', 'scene', 'stock', 'load'):
+            with self.subTest(action=action), self.assertRaisesRegex(m.Blocked, 'historical attempt'):
+                self.observe(action)
 
 
 class PairedResultTests(unittest.TestCase):
