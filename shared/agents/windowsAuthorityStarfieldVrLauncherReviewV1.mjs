@@ -1140,6 +1140,113 @@ export const WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_BLOBS_V1 = Object.freeze({
   "scripts/windows/starfield-native-monitor/test_windows_cleanup_ack.py": "79093a3f82e2f24f5cdedbb635626f0e3c8b93a1"
 });
 
+// Source-only support profile; enrollment, host admission and native qualification remain separate.
+export const WINDOWS_AUTHORITY_STARFIELD_RECOVERY_SUPPORT_PATHS_V1 = Object.freeze([
+  "scripts/windows/starfield-native-monitor/recovery_support/.gitattributes",
+  "scripts/windows/starfield-native-monitor/recovery_support/DELEGATION-ISSUER-CONTRACT.txt",
+  "scripts/windows/starfield-native-monitor/recovery_support/PASSIVE-RECOVERY-V2-CONTRACT.txt",
+  "scripts/windows/starfield-native-monitor/recovery_support/README.md",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_delegation_policy.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_process_arguments.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_recovery_v2.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_passive_reconciliation_composition.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_delegation_policy.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_recovery_v2.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_command_observation_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_controller_handles_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_prelaunch_debugger_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_process_census_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_command_observation.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_controller_handles.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_os_image_pins.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_prelaunch_debugger.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_process_census.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_retained_inputs.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_retained_processes.py"
+]);
+export const WINDOWS_AUTHORITY_STARFIELD_RECOVERY_SUPPORT_SOURCE_PATHS_V1 = Object.freeze([
+  "VR-Research-Lab/native/starfield-paired-observer-v1/reconstruct_paired_loader.py",
+  "scripts/windows/Test-StarfieldMonitorSplash.ps1",
+  "scripts/windows/launch-starfield-vr-with-splash.ps1",
+  "scripts/windows/starfield-native-monitor/README.md",
+  "scripts/windows/starfield-native-monitor/analyze_native_eye_output_session.py",
+  "scripts/windows/starfield-native-monitor/analyze_paired_source_session.py",
+  "scripts/windows/starfield-native-monitor/monitor_session_custody.py",
+  "scripts/windows/starfield-native-monitor/paired_session_adapter.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/.gitattributes",
+  "scripts/windows/starfield-native-monitor/recovery_support/DELEGATION-ISSUER-CONTRACT.txt",
+  "scripts/windows/starfield-native-monitor/recovery_support/PASSIVE-RECOVERY-V2-CONTRACT.txt",
+  "scripts/windows/starfield-native-monitor/recovery_support/README.md",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_delegation_policy.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_process_arguments.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_recovery_v2.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_passive_reconciliation_composition.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_delegation_policy.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_recovery_v2.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_command_observation_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_controller_handles_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_prelaunch_debugger_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_process_census_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_command_observation.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_controller_handles.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_os_image_pins.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_prelaunch_debugger.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_process_census.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_retained_inputs.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_retained_processes.py",
+  "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py",
+  "scripts/windows/starfield-native-monitor/splash_monitor_bridge.py",
+  "scripts/windows/starfield-native-monitor/start_native_eye_output_session.py",
+  "scripts/windows/starfield-native-monitor/test_monitor_session_custody.py",
+  "scripts/windows/starfield-native-monitor/test_paired_session_adapter.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_cleanup_invocation.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_ownership.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_reconciliation.py",
+  "scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py",
+  "scripts/windows/starfield-native-monitor/test_windows_cleanup_ack.py"
+]);
+export const WINDOWS_AUTHORITY_STARFIELD_RECOVERY_SUPPORT_BLOBS_V1 = Object.freeze({
+  "VR-Research-Lab/native/starfield-paired-observer-v1/reconstruct_paired_loader.py": "b3a7d4c2bd7bb18a379ae2746a4c129f1d6a60a4",
+  "scripts/windows/Test-StarfieldMonitorSplash.ps1": "18e5b77bdf0aacfe63d1af05dcae8d8ba5cc419d",
+  "scripts/windows/launch-starfield-vr-with-splash.ps1": "69cf1f8f07dc29ccb97d8cc67e71f195e4cd1f98",
+  "scripts/windows/starfield-native-monitor/README.md": "15de720d5e61d35d7a49d42f4f5dc76724a5190b",
+  "scripts/windows/starfield-native-monitor/analyze_native_eye_output_session.py": "7ee0c52dea2c660a758620f56fee6a4966792f50",
+  "scripts/windows/starfield-native-monitor/analyze_paired_source_session.py": "dc7619d5091e032335750b60eb8be96a73b77c58",
+  "scripts/windows/starfield-native-monitor/monitor_session_custody.py": "caa6304d1c8f104c98754f3ef7eb11468cc05e03",
+  "scripts/windows/starfield-native-monitor/paired_session_adapter.py": "acb355a5a0e75d62748d5e4c549bdb211638b054",
+  "scripts/windows/starfield-native-monitor/recovery_support/.gitattributes": "36ecbd0b0650335b58c2efc8667410f6b3e9785c",
+  "scripts/windows/starfield-native-monitor/recovery_support/DELEGATION-ISSUER-CONTRACT.txt": "d2ae2137909eb2d2c66e54b23610e6cec5c01f72",
+  "scripts/windows/starfield-native-monitor/recovery_support/PASSIVE-RECOVERY-V2-CONTRACT.txt": "a522fc8553fcedc06692a1a033cb832fe41405c6",
+  "scripts/windows/starfield-native-monitor/recovery_support/README.md": "9aaa4d954a251298bde7fbc05a86d96a88543349",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_delegation_policy.py": "0c4a4ecc694047bf33c984c1f5f409dd4aea95f7",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_process_arguments.py": "8c13cff475203d13196139b4dd5f8194056eefb8",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_recovery_v2.py": "709ffe2fde1047317effd99366af9ba45a9c1288",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_passive_reconciliation_composition.py": "02f4697f16cbddec64a769cee2abb7acf04db3b0",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_delegation_policy.py": "52bd3e85b990d15df0bd8618192eb2a6cf88fdb3",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_recovery_v2.py": "0b829452574ed5d6687022eb8e4a700edc703e9d",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_command_observation_model.py": "2db114abc69dda4217157a00bcd189af54cef7ff",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_controller_handles_model.py": "5775475b0c94200b770269ae7d8058aed37d4e66",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_prelaunch_debugger_model.py": "3354f3985620eae2d411363ea6d26c9360afc45d",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_process_census_model.py": "796b3f5eaabbc234142ed73c30394c90589fdd62",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_command_observation.py": "e05934589aa69dccfbbecb176825c07d84238d8f",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_controller_handles.py": "1d93f350c16fd9cbacf038001f80f69889df003a",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_os_image_pins.py": "ddd60ec5d0a1d0a0791d5770ecd31dc80ba8286b",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_prelaunch_debugger.py": "52e6ca5faa531f74ac7500a14de6927724691e22",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_process_census.py": "24fb1746d7c5320cdbadbcae7c786032b0a216d3",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_retained_inputs.py": "cd426ec713724af4b905cc4936b5eaae3d1cadc7",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_retained_processes.py": "a2bebde685ac2c6cce8c7cf016060ef44ae24d59",
+  "scripts/windows/starfield-native-monitor/run_native_eye_output_monitor.py": "b4e44aa91b57cc41912a8a2816e3f40d3bbf7b91",
+  "scripts/windows/starfield-native-monitor/splash_monitor_bridge.py": "e207b9ad8fd0aa8e414e28e845f94e55dce1f7f8",
+  "scripts/windows/starfield-native-monitor/start_native_eye_output_session.py": "12b2ed9066ad555f0e64b42d570bd40c7ceb57c2",
+  "scripts/windows/starfield-native-monitor/test_monitor_session_custody.py": "2e718883e07dd237503236089eb8aea521836473",
+  "scripts/windows/starfield-native-monitor/test_paired_session_adapter.py": "01e3bf8aea08e8b8cce1d8e298744b24b90a13fd",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_cleanup_invocation.py": "22c019fd3c24ec38b711a7254002f9e27d2e7a6f",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_ownership.py": "cedf791dd90061cd0c478fda5b799b7aa773e24d",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_reconciliation.py": "c524006b9ffb294922ca354e0b89d27abe710f96",
+  "scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py": "8a196edd9669dc2d85cb216fb1198456d7d8b372",
+  "scripts/windows/starfield-native-monitor/test_windows_cleanup_ack.py": "79093a3f82e2f24f5cdedbb635626f0e3c8b93a1"
+});
+
 const PRELAUNCH_REVIEW_INVARIANTS = Object.freeze({
   'scripts/windows/starfield-native-monitor/monitor_session_custody.py': [
     ['invocation-waits-for-ack', 'class CleanupInvocationPending(CustodyError):'],
@@ -1167,6 +1274,7 @@ function pairedReviewResult(eligible, findings = [], proofs = [], sourcePaths = 
     reviewedPaths: eligible ? sourcePaths : Object.freeze([]),
     proofRefs: Object.freeze(clean ? proofs : []), ...FOUR_CARD_AUTHORITY_BOUNDARY,
     playableVRProven: false, gameImageTransferProven: false, performanceMeasurementProven: false,
+    prelaunchRecoveryAdmissionGranted: false, issuerEnrollmentGranted: false, exceptionalRetirementQualified: false,
     finalVerdict: !eligible ? 'WINDOWS_AUTHORITY_STARFIELD_PAIRED_NOT_ELIGIBLE'
       : clean ? 'WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_CLEAN' : 'WINDOWS_AUTHORITY_STARFIELD_PAIRED_FINDINGS'});
 }
@@ -1269,17 +1377,22 @@ const PAIRED_REVIEW_INVARIANTS = Object.freeze({
 });
 
 export function analyzeWindowsAuthorityStarfieldPairedReviewV1(input = {}) {
-  // Validate inert data before reading the selector. Only these two fixed
+  // Validate inert data before reading the selector. Only these three fixed
   // independent-review profiles exist; no caller-supplied policy or hashes.
   if (!fourCardInertData(input) || !fourCardRecord(input,
     ['repository', 'prNumber', 'branch', 'sourceHead', 'baseSha', 'analysis', 'sources', 'lineageEvidence']))
     return pairedReviewResult(false);
-  const prelaunch = input.prNumber === 3612;
-  const expectedPr = prelaunch ? 3612 : 3607;
-  const expectedBranch = prelaunch ? 'codex/starfield-prelaunch-custody-fix' : 'codex/starfield-virtual-game-test';
-  const changedPaths = prelaunch ? WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_PATHS_V1 : WINDOWS_AUTHORITY_STARFIELD_PAIRED_PATHS_V1;
-  const paths = prelaunch ? WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_SOURCE_PATHS_V1 : WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1;
-  const blobs = prelaunch ? WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_BLOBS_V1 : WINDOWS_AUTHORITY_STARFIELD_PAIRED_BLOBS_V1;
+  const support = input.prNumber === 3616;
+  const prelaunch = support || input.prNumber === 3612;
+  const expectedPr = support ? 3616 : prelaunch ? 3612 : 3607;
+  const expectedBranch = support ? 'codex/starfield-prelaunch-recovery-support-v1'
+    : prelaunch ? 'codex/starfield-prelaunch-custody-fix' : 'codex/starfield-virtual-game-test';
+  const changedPaths = support ? WINDOWS_AUTHORITY_STARFIELD_RECOVERY_SUPPORT_PATHS_V1
+    : prelaunch ? WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_PATHS_V1 : WINDOWS_AUTHORITY_STARFIELD_PAIRED_PATHS_V1;
+  const paths = support ? WINDOWS_AUTHORITY_STARFIELD_RECOVERY_SUPPORT_SOURCE_PATHS_V1
+    : prelaunch ? WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_SOURCE_PATHS_V1 : WINDOWS_AUTHORITY_STARFIELD_PAIRED_SOURCE_PATHS_V1;
+  const blobs = support ? WINDOWS_AUTHORITY_STARFIELD_RECOVERY_SUPPORT_BLOBS_V1
+    : prelaunch ? WINDOWS_AUTHORITY_STARFIELD_PRELAUNCH_BLOBS_V1 : WINDOWS_AUTHORITY_STARFIELD_PAIRED_BLOBS_V1;
   if (input.repository !== FOUR_CARD_REPOSITORY || input.prNumber !== expectedPr
     || input.branch !== expectedBranch
     || typeof input.sourceHead !== 'string' || !EXACT_HEAD.test(input.sourceHead)
