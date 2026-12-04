@@ -235,7 +235,12 @@ fixture separately proves that the transport can expose a chunk before exit.
 The catalog and compiler keep the three general process/session outcomes and
 `force_terminate` as `BUILDABLE_GAP`, with precise two-profile partial scopes.
 The cancellation tool does not provide caller-selected `kill_process` authority.
-Interactive input,
+With the optional `awaitDecision` start argument, an authenticated private caller can
+submit one `run` or `skip` decision to its own waiting process using
+`interact_with_process`. The original ten-second process deadline applies.
+A submitted decision is consumed at most once. Read the process's stdout marker
+and terminal state to verify whether the diagnostic ran or was skipped.
+The ordinary immediate-start profiles keep stdin closed. Free-form input,
 general build/terminal profiles, arbitrary process termination and full process
 tree custody need a separately qualified contract. A local status stream does not
 close those outcomes or create a Flywheel learning receipt.

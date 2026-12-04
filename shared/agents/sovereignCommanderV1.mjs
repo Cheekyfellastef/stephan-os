@@ -62,6 +62,7 @@ export const SOVEREIGN_COMMANDER_OPERATION = Object.freeze({
   RUN_NODE_TEST: 'RUN_NODE_TEST',
   START_PROCESS: 'START_PROCESS',
   START_PROCESS_SESSION: 'START_PROCESS_SESSION',
+  INTERACT_WITH_PROCESS: 'INTERACT_WITH_PROCESS',
   CANCEL_PROCESS_SESSION: 'CANCEL_PROCESS_SESSION',
   READ_PROCESS_OUTPUT: 'READ_PROCESS_OUTPUT',
   LIST_SESSIONS: 'LIST_SESSIONS',
@@ -141,7 +142,8 @@ const PRIVATE_SESSION_ARGUMENTS = Object.freeze({
   GET_RECENT_TOOL_CALLS: ['offset', 'limit'],
   GET_TOOL_RESULT: ['callId'],
   LIST_REMOTE_TOOL_CALLS: ['offset', 'limit'],
-  START_PROCESS_SESSION: ['profile'],
+  START_PROCESS_SESSION: ['profile', 'awaitDecision'],
+  INTERACT_WITH_PROCESS: ['sessionId', 'decision'],
   CANCEL_PROCESS_SESSION: ['sessionId'],
   READ_PROCESS_OUTPUT: ['sessionId', 'offset', 'limit'],
   LIST_SESSIONS: [],
@@ -155,7 +157,7 @@ export function captureSovereignPrivateSessionArgumentsV1(operation, raw) {
     const validated = validateSovereignPdfWriteArgumentsV1(raw);
     return validated.ok === true ? validated.args : null;
   }
-  if (['START_PROCESS_SESSION', 'CANCEL_PROCESS_SESSION', 'READ_PROCESS_OUTPUT', 'LIST_SESSIONS'].includes(operation)) {
+  if (['START_PROCESS_SESSION', 'INTERACT_WITH_PROCESS', 'CANCEL_PROCESS_SESSION', 'READ_PROCESS_OUTPUT', 'LIST_SESSIONS'].includes(operation)) {
     const validated = validateSovereignProcessSessionArgumentsV1(operation, raw);
     return validated.ok === true ? validated.args : null;
   }
@@ -645,7 +647,7 @@ export function buildSovereignCommanderCommandV1(envelope = {}, options = {}) {
   if (Object.hasOwn(PRIVATE_SESSION_ARGUMENTS, operation)) {
     const args = captureSovereignPrivateSessionArgumentsV1(operation, envelope.payload);
     const search = ['START_SEARCH', 'GET_MORE_SEARCH_RESULTS', 'STOP_SEARCH', 'LIST_SEARCHES'].includes(operation);
-    const processSession = ['START_PROCESS_SESSION', 'CANCEL_PROCESS_SESSION', 'READ_PROCESS_OUTPUT', 'LIST_SESSIONS'].includes(operation);
+    const processSession = ['START_PROCESS_SESSION', 'INTERACT_WITH_PROCESS', 'CANCEL_PROCESS_SESSION', 'READ_PROCESS_OUTPUT', 'LIST_SESSIONS'].includes(operation);
     let profileBinding = null;
     if (!args) blockers.push('SOVEREIGN_PRIVATE_SESSION_ARGUMENTS_INVALID');
     if (operation === 'START_SEARCH' || operation === 'WRITE_PDF' || operation === 'GET_FILE_HASH') {
@@ -1406,6 +1408,13 @@ async function executeAdmittedSovereignCommandV1(command, options) {
       const feedback = command.plan.family === 'feedback';
       const processStart = command.plan.operation === 'START_PROCESS_SESSION';
       const processCancel = command.plan.operation === 'CANCEL_PROCESS_SESSION';
+      if (command.plan.operation === 'INTERACT_WITH_PROCESS') {
+        const input = structuredContent;
+        const bound = input?.schemaVersion === 'stephanos.sovereign-process-sessions.v1'
+          && input.operation === command.plan.operation && input.sessionId === command.plan.args.sessionId && input.retryAllowed === false;
+        if (!(bound && ((input.ok === true && input.inputState === 'SUBMITTED') || (input.ok === false && input.inputState === 'REFUSED'))))
+          throw new Error('SOVEREIGN_PROCESS_INPUT_UNPROVEN');
+      }
       if (copy) structuredContent = captureSovereignFileCopyResultV1(structuredContent, command.plan.args)
         || unknownFileCopyResult();
       if (fileHash) structuredContent = captureSovereignFileHashResultV1(structuredContent, command.plan.args)
@@ -1667,6 +1676,12 @@ async function executeAdmittedSovereignCommandV1(command, options) {
         ? 'SOVEREIGN_COMMANDER_SESSION_OPERATION_RETURNED' : 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED',
     });
   } catch (error) {
+    if (command.plan?.kind === 'private-session' && command.plan.operation === 'INTERACT_WITH_PROCESS') {
+      const structuredContent = frozen({ ok: false, sessionId: command.plan.args.sessionId, inputState: 'UNKNOWN', retryAllowed: false,
+        blocker: 'SOVEREIGN_PROCESS_INPUT_UNPROVEN' });
+      return frozen({ ok: false, schemaVersion: SOVEREIGN_COMMANDER_SCHEMA, command, blocker: structuredContent.blocker,
+        structuredContent, contentText: JSON.stringify(structuredContent), finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_EFFECT_UNKNOWN' });
+    }
     if (command.plan?.kind === 'private-session' && command.plan.operation === 'CANCEL_PROCESS_SESSION') {
       const structuredContent = unknownProcessCancellation(command.plan.args.sessionId);
       return frozen({ ok: false, schemaVersion: SOVEREIGN_COMMANDER_SCHEMA, command,
