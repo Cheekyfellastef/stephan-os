@@ -1,0 +1,53 @@
+Candidate recovery-specific delegated issuer contract. Not enrolled or running.
+
+The pure parser accepts a CURRENT IssuerState supplied by the separately qualified
+protected host/issuer storage port. Creating that dataclass, hashing a JSON value,
+or reading a mutable local file does not authenticate it. The parser performs no
+publication, storage, network authentication, capability issuance or consumption.
+
+The issuer is purpose-limited to the fixed recovery operation and existing goal.
+The public record remains an owner-account automation-authored continuation of
+standing operator intent, adopting observations at the present time. It claims
+neither a new human event nor a historical collection signature. Generic standing
+intent schemas remain unchanged. Private evidence binds the exact original
+attempt/lock, controller and passive instances, baseline and source/backend
+qualification; the public record carries only its digest.
+
+The protected producer/consumer MUST implement this ordered transaction:
+1. Under the existing owner's serialized storage/CAS exclusion, authenticate the
+   current latest head with rollback protection independent of an untrusted saved
+   hash-chain prefix. Missing/deleted/rolled-back state holds. An older valid
+   chain cannot serve as the current head. No second issuer/controller is allowed.
+2. Durably reserve the next sequence, predecessor, record ID, raw body digest,
+   private envelope and intended ADOPT_BASELINE/REVOKED before publishing. The
+   current state becomes RESERVED. No later issuance can overtake it.
+3. Publish only that fixed reserved record through the authenticated existing
+   GitHub route. Timeout or unknown acknowledgement remains PUBLICATION_UNKNOWN.
+   Reconcile the SAME reservation using server observations. Duplicate matching
+   publications, unexpected versions or ambiguous outcomes hold; do not republish
+   blindly. Receipt/checkpoint writes that may have succeeded are not retried as
+   a fresh issuance. CHECKPOINT_INCOMPLETE blocks admission.
+4. Authenticate fixed repository/goal/owner login AND numeric ID, exact comment
+   ID, server-created version and raw body digest, then durably commit the same
+   reservation to COMMITTED_ADOPT or COMMITTED_REVOKED. History includes revoked,
+   superseded and pending records even if GitHub comments disappear or lose their
+   markers. Uncheckpointed publications are barriers, not a parallel authority.
+5. The host authenticates the current issuer head and complete fixed-goal GitHub
+   observations immediately before consumption, under the same serialization or
+   a qualified epoch/CAS. The parser accepts only the exact committed record;
+   pending work and committed revocation refuse before considering old comments.
+   Missing/reclassified/edited issued versions never fall back to older ADOPT.
+6. Reserve/consume the ORIGINAL attempt+lock once, independently of comment IDs.
+   A new comment cannot authorize a repeated process retirement. Only the host
+   issues an opaque one-use capability after source/backend/fresh state checks.
+
+Revocation before capability consumption blocks effects. After an irreversible
+effect begins, new revocation cannot undo it: the host retains the same custody
+and follows its separately qualified abort/completion protocol. No promise of
+instantaneous detection of remote edits between observations is made.
+
+Current code implements only pure record construction and exact-state parsing.
+Qualified rollback-protected storage, protected publication/reconciliation,
+authenticated fixed transport and live host admission are still missing. Source
+tests simulate supplied issuer states and prove refusal behavior, not storage
+authentication, rollback protection or an executable recovery route.
