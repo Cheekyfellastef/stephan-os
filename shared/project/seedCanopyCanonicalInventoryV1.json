@@ -63,6 +63,13 @@
       "issue": "#2972",
       "source": "shared/runtime/goalConveyorFleetCareSeedV1.mjs",
       "firstRung": "SEED_PLANTED"
+    },
+    {
+      "seedId": "last-working-stephanos",
+      "title": "Last Working Stephanos",
+      "issue": "#3620",
+      "source": "shared/runtime/lastWorkingStephanosSeedV1.mjs",
+      "firstRung": "INVENTORY_LAST_WORKING_BUILDS"
     }
   ]
 }

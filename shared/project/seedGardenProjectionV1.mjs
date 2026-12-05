@@ -7,6 +7,7 @@ import { buildWorkspaceIntegritySeedV1 } from '../runtime/workspaceIntegritySeed
 import { buildSovereignMeterIndependenceSeedV1 } from '../runtime/sovereignMeterIndependenceSeedV1.mjs';
 import { buildFullSovereigntySeedV1 } from '../runtime/fullSovereigntySeedV1.mjs';
 import { buildGoalConveyorFleetCareSeedV1 } from '../runtime/goalConveyorFleetCareSeedV1.mjs';
+import { LAST_WORKING_STEPHANOS_SEED_V1 } from '../runtime/lastWorkingStephanosSeedV1.mjs';
 
 export const SEED_GARDEN_PROJECTION_SCHEMA_V1 = 'stephanos.seed-garden-projection.v1';
 
@@ -125,6 +126,17 @@ function buildHighLevelFlywheelSeedsV1() {
       growthRungs: fleetCare.growthRungs,
       canonicalOwnerGoals: fleetCare.canonicalOwnerGoals,
       source: 'shared/runtime/goalConveyorFleetCareSeedV1.mjs',
+    }),
+    Object.freeze({
+      seedId: LAST_WORKING_STEPHANOS_SEED_V1.missionId,
+      title: LAST_WORKING_STEPHANOS_SEED_V1.title,
+      seedKind: LAST_WORKING_STEPHANOS_SEED_V1.seedKind,
+      issue: LAST_WORKING_STEPHANOS_SEED_V1.issueRef,
+      northStar: LAST_WORKING_STEPHANOS_SEED_V1.northStar,
+      operatingLoop: LAST_WORKING_STEPHANOS_SEED_V1.operatingLoop,
+      growthRungs: LAST_WORKING_STEPHANOS_SEED_V1.growthRungs,
+      existingOwnerIssueRefs: LAST_WORKING_STEPHANOS_SEED_V1.existingOwnerIssueRefs,
+      source: 'shared/runtime/lastWorkingStephanosSeedV1.mjs',
     }),
   ]);
 }
