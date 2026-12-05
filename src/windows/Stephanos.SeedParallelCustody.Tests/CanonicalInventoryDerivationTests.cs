@@ -20,7 +20,9 @@ internal static class CanonicalInventoryDerivationTests
         Assert(vectors.RootElement.GetProperty("schemaVersion").GetString()
             == "stephanos.seed-canopy-canonical-inventory-vectors.v1", "FIXTURE_SCHEMA");
         JsonElement cases = vectors.RootElement.GetProperty("cases");
-        Assert(cases.GetArrayLength() == 16, "FIXTURE_CASE_COUNT");
+        Assert(cases.GetArrayLength() == 17, "FIXTURE_CASE_COUNT");
+        Assert(cases.EnumerateArray().Count(item => item.GetProperty("name").GetString()
+            == "canonical:last-working-stephanos") == 1, "LAST_WORKING_VECTOR_PRESENT_ONCE");
         byte[] manifest = Utf8.GetBytes(cases[0].GetProperty("manifest").GetRawText());
         string target = cases[0].GetProperty("manifest").GetProperty("targetPath").GetString()!;
         byte[] expected = Utf8.GetBytes(cases[0].GetProperty("expectedContent").GetString()!);
@@ -47,7 +49,7 @@ internal static class CanonicalInventoryDerivationTests
             fixture.AssertReleased();
         }
 
-        Test("sixteen-existing-js-renderer-vectors-have-identical-output-bytes", () =>
+        Test("all-js-renderer-vectors-have-identical-output-bytes", () =>
         {
             foreach (var item in cases.EnumerateArray())
             {
