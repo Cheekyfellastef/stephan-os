@@ -99,6 +99,10 @@ Guardrails v2 is now mirrored by a structured law layer:
 When changing launcher/runtime/routing behavior, update tests/docs/law mappings together. Do not let prose policy and structured law source diverge.
 
 
+## Zero Friction guardrail
+
+Apply the existing [project-wide no-faff law](stephanos-laws.md#project-wide-zero-faff-law) across tools, devices, project workflows and runtime surfaces. Normal work within verified standing approval should need zero operator steps. Reuse existing evidence, keep unrelated work moving, and send repeated manual steps back to the existing owner as automation debt. Use checks and specialist review proportionate to risk under the applicable protected policy. Preserve all applicable safety, custody, independent verification, release and approval boundaries. This guardrail is operating doctrine, not permission or proof.
+
 ## Reality Sync policy (stale-screen correlation)
 
 - Reality Sync is mandatory launcher/runtime behavior: displayed build truth must be correlated with latest authoritative truth.
