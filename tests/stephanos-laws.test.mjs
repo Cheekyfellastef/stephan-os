@@ -81,3 +81,16 @@ test('law related file mappings remain valid enough to catch drift', () => {
     });
   });
 });
+
+test('Zero Friction propagates through the existing project-wide guardrail', () => {
+  const policy = getStephanosZeroFaffPolicy();
+  assert.match(policy.title, /Zero Friction/);
+  assert.match(policy.shortStatement, /zero operator steps/);
+  assert.match(policy.fullDescription, /verified standing consent within scope/);
+  assert.match(policy.fullDescription, /preserve explicit approval boundaries/);
+  assert.match(policy.engineeringImplication, /automation debt/);
+  assert.match(policy.engineeringImplication, /Continue independent work in parallel/);
+  for (const path of ['docs/stephanos-laws.md', 'docs/stephanos-guardrails-v2.md']) {
+    assert.match(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'), /Zero Friction guardrail/);
+  }
+});

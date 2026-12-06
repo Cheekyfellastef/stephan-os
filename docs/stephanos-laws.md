@@ -63,10 +63,14 @@ Current law categories:
 
 ## Project-wide zero-faff law
 
+**Zero Friction guardrail:** normal work should need no operator steps.
+
 - **Best click is no click.** Safe discovery, hydration, routing, recovery, and routine orchestration should happen automatically.
 - Hosted workspaces must prefer canonical automatic route discovery over asking the operator to enter a backend or bridge URL.
 - Manual configuration is a break-glass fallback, not the normal experience.
 - A repeated manual setup step is automation debt and should be promoted into a shared-runtime improvement rather than copied into another tile.
+- Routine work within verified standing approval should take zero operator steps. Reuse existing proof, require only the applicable checks and independent review, and do not repeat approvals or review without changed scope, evidence, or risk.
+- Keep unrelated work moving when one lane is blocked. Record recurring manual work and avoidable waits as automation debt with the existing owner. If intervention is necessary, surface one specific decision and why it matters.
 - Automatic behavior does not weaken approval boundaries: consequential mutations, merges, destructive actions, credential changes, and other guarded actions still require their established authority checks.
 
 ## Operator usage
