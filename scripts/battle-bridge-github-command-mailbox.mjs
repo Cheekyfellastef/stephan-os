@@ -7,6 +7,7 @@ import { validateWindowsCalibrationRemoteProjectionV1 } from '../shared/agents/s
 import { FLEET_SUPERVISOR_ACTION, projectFleetSupervisorReceiptV1,
   compactFleetSupervisorReceiptV1 } from '../shared/agents/sovereignCommanderFleetGoalSupervisorReceiptV1.mjs';
 import { SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
+import { SPATIAL_PREPARE_ACTION, projectSpatialPreparationReceiptV1 } from '../shared/agents/sovereignSpatialWorkspaceV1.mjs';
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
@@ -32,7 +33,7 @@ import { resolveCriticalBacklogRuntimePaths } from '../stephanos-server/services
 import { readAuthoritativeProgrammeProjection } from '../stephanos-server/services/programmeAuthorityService.js';
 import { readVerifiedStephanosNativeRoutingCandidate } from '../shared/agents/stephanosNativeCapacityRoutingAdmissionV1.mjs';
 import { runBattleBridgeWorkerWatchdogAcceptance } from './battle-bridge-worker-watchdog-acceptance.mjs';
-import { reconcileBattleBridgeControlPlane } from '../shared/agents/battleBridgeControlPlaneSelfRepairV1.mjs';
+import { projectSovereignCaretakerExecutionEvidence, reconcileBattleBridgeControlPlane } from '../shared/agents/battleBridgeControlPlaneSelfRepairV1.mjs';
 import { runBattleBridgeMonitorMultiplexerCanary } from './battle-bridge-monitor-multiplexer-canary.mjs';
 import {
   BATTLE_BRIDGE_MAILBOX_MAX_BATCH,
@@ -42,8 +43,11 @@ import {
   buildBattleBridgeGitHubCommandReceipt,
   executeBattleBridgeGitHubCommand,
   executeBattleBridgeGitHubCommandBatch,
+  hasUnsafeMailboxTelemetryText,
   isTerminalizableOwnerCommandBlocker,
+  projectMailboxReceiptRequestId,
   selectBattleBridgeGitHubCommandBatch,
+  validateBattleBridgeGitHubCommand,
 } from '../shared/agents/battleBridgeGitHubCommandMailbox.mjs';
 import { dispatchExactHeadWindowsBrowserProof } from '../shared/agents/exactHeadWindowsBrowserProofDispatch.mjs';
 import { appendMusicSpotifyLinkCandidate } from '../shared/agents/musicSpotifyLinkBridge.mjs';
@@ -63,21 +67,28 @@ import { classifyAllowlistedRecoveryAdapterBlocker } from '../shared/agents/reco
 import { CRITICAL_BACKLOG_DECISION } from '../shared/agents/criticalBacklogConveyor.mjs';
 import { verifyMailboxOutboxGuardLease, readJsonObject, atomicWriteJson } from './battle-bridge-github-command-mailbox-outbox-guard-v1.mjs';
 import { CANONICAL_MAILBOX_ISSUE, RETIRED_CANONICAL_MAILBOX_ISSUES } from '../shared/agents/canonicalMailboxAuthorityV1.mjs';
-import { MAILBOX_ROTATION_OPERATION, MAILBOX_ROTATION_REQUEST_ID, auditMailboxRotationComments,
+import { MAILBOX_ROTATION_OPERATION, MAILBOX_ROTATION_REQUEST_ID, MAILBOX_ROTATION_SHA, auditMailboxRotationComments,
   parseMailboxRotationComment, mailboxRotationCommandAllowed, projectMailboxRotation,
-  validateMailboxRotationRecord, projectMailboxRotationReceipt } from '../shared/agents/canonicalMailboxRotationV1.mjs';
+  validateMailboxRotationRecord, projectMailboxRotationReceipt,
+  mailboxRotationVerifyAdmissionReady } from '../shared/agents/canonicalMailboxRotationV1.mjs';
 import { createMailboxExecutionLedger } from './canonical-mailbox-execution-ledger-v1.mjs';
-import { executeMailboxRotationOnHost, readMailboxAuthorityLiteral, verifyMailboxRotationActivationPull } from './canonical-mailbox-rotation-host-v1.mjs';
+import { inspectHistoricalMailboxTerminal, projectHistoricalTerminalAttestation,
+  HISTORICAL_TERMINAL_ATTESTATION_VERDICT } from '../shared/agents/mailboxHistoricalTerminalAttestationV1.mjs';
+import { executeMailboxRotationOnHost, readMailboxAuthorityLiteral, verifyMailboxRotationActivationPull,
+  refreshMailboxRotationActionsEvidence } from './canonical-mailbox-rotation-host-v1.mjs';
 import { buildMailboxRotationFence, findMailboxRotationFence } from '../shared/agents/canonicalMailboxRotationFenceV1.mjs';
-import { inventoryMailboxRotationExecution } from './canonical-mailbox-action-evidence-v2.mjs';
+import { inventoryMailboxRotationExecution, collectMailboxActionProofsNative } from './canonical-mailbox-action-evidence-v2.mjs';
 import { readBrokeredGithubJson } from '../shared/agents/githubObservationBrokerV1.mjs';
 import { SOVEREIGN_COMMANDER_INSTALL_OPERATION } from '../shared/agents/sovereignCommanderBattleBridgeV1.mjs';
 import {
   SOVEREIGN_COMMANDER_REMOTE_OPERATION,
   safeCpuPressureSnapshotProjection,
+  projectSovereignCoreDaemonStatusV1,
 } from '../shared/agents/sovereignCommanderRemoteMailboxV1.mjs';
 import { projectBattleBridgeGitConfigurationDiagnosticV1 }
   from '../shared/agents/battleBridgeGitConfigurationDiagnosticV1.mjs';
+
+import { STARFIELD_VR_NATIVE_BUILD_OPERATION, projectStarfieldVrNativeBuildReceipt } from '../shared/agents/starfieldVrNativeBuildV1.mjs';
 
 export { createWindowsSafeMailboxReceiptFilename } from '../shared/agents/windowsSafeMailboxReceiptFilename.mjs';
 
@@ -104,6 +115,7 @@ const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/i;
 const OCI_DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/i;
 const FORGE_BACKUP_VOLUME_PATTERN = /^stephanos-forge-shadow-backup-[0-9a-f]{16}$/i;
 const MAIN_TARGETING_CONTROL_OPERATIONS = new Set([
+  STARFIELD_VR_NATIVE_BUILD_OPERATION,
   MAILBOX_ROTATION_OPERATION,
   'UPDATE_STEPHANOS_FROM_CHAT',
   'INSTALL_UNATTENDED_GITHUB_SYNC',
@@ -123,7 +135,6 @@ const MAIN_TARGETING_CONTROL_OPERATIONS = new Set([
   SOVEREIGN_COMMANDER_REMOTE_OPERATION,
   FRONTEND_VISIBILITY_START_OPERATION,
 ]);
-const UNSAFE_TELEMETRY_PATTERN = /(?:secret|token|session|password|credential|private[_-]?key|api[_-]?key|cookie|authorization\s*[:=]|bearer\s+|\.env\b|BEGIN (?:RSA |OPENSSH |EC |DSA )?PRIVATE KEY|(?:^|[\s=:(\[])(?:~?\/|[A-Za-z]:[\\/]|\\\\)|(?:^|[\s=:(\[])\.\.(?:[\\/]|$)|\b(?:sk(?:-proj)?|ghp|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{8,})/i;
 const SAFE_CONVEYOR_DECISIONS = new Set(Object.values(CRITICAL_BACKLOG_DECISION));
 const RECOVERY_MESH_SAFE_WAKE_ADAPTER_BLOCKERS = Object.freeze(new Set([
   'RECOVERY_PATH_REPARSE_ANCESTOR_REJECTED',
@@ -260,7 +271,7 @@ function safeOptionalNonNegativeInteger(value) {
 
 function safeTelemetryText(value, limit = 500) {
   const normalized = String(value ?? '').trim();
-  if (UNSAFE_TELEMETRY_PATTERN.test(normalized)) return '';
+  if (hasUnsafeMailboxTelemetryText(normalized)) return '';
   return normalized.length > limit ? normalized.slice(0, limit) : normalized;
 }
 
@@ -496,6 +507,39 @@ function projectedExpectedHeadMatch(receipt = {}, operationResult = {}) {
 
 function safeBoolean(value) {
   return typeof value === 'boolean' ? value : null;
+}
+
+function starfieldVrReadinessBlockerProjector(receipt, execution) {
+  const boundReadiness = receipt?.schemaVersion === 'stephanos.battle-bridge-github-command-receipt.v1'
+    && receipt.operation === 'READ_STARFIELD_VR_LAUNCH_READINESS'
+    && Boolean(projectMailboxReceiptRequestId(receipt.requestId))
+    && execution?.operation === receipt.operation && execution?.requestId === receipt.requestId;
+  // This fixed policy code contains "session" but no session identifier. Keep
+  // the exception inside the original readiness blocker context; all other
+  // values and telemetry fields retain the global privacy filter.
+  return (value) => boundReadiness && value === 'meta-air-link-session-not-active'
+    ? value : safeTelemetryText(value, 200);
+}
+
+function safeStarfieldVrProviderReadinessProjection(value, projectBlocker) {
+  if (!Array.isArray(value)) return Object.freeze([]);
+  const providers = ['vorpx', 'mutar-openxr', 'starfield2vr'];
+  const codes = (items, project = (item) => safeTelemetryText(item, 200)) => Object.freeze(Array.isArray(items)
+    ? items.filter((item) => typeof item === 'string' && project(item) === item && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(item)).slice(0, 30)
+    : []);
+  return Object.freeze(providers.flatMap((provider) => {
+    const records = value.filter((item) => item && typeof item === 'object' && item.provider === provider);
+    if (records.length !== 1) return [];
+    const item = records[0];
+    return [Object.freeze({
+      provider,
+      launchReady: item.launchReady === true && item.selectedProvider === provider && item.verdict === 'STARFIELD_VR_LAUNCH_READY',
+      launchAllowed: false,
+      blockers: codes(item.blockers, projectBlocker),
+      warnings: codes(item.warnings),
+      receiptWritten: item.receiptWritten === true,
+    })];
+  }));
 }
 
 function safeSha256(value) {
@@ -1103,47 +1147,9 @@ function safeCapabilityParityReceiptProjection(value = {}) {
 }
 
 function safeCoreDaemonStatusProjection(value = {}) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const heartbeatAgeSeconds = Number(value?.heartbeatAgeSeconds);
-  const readiness = safeTelemetryText(value?.readiness, 40);
-  const wakeState = safeTelemetryText(value?.wakeState, 40);
-  const optionalWakeTruth = Object.freeze({
-    ...(typeof value?.ok === 'boolean' ? { ok: safeBoolean(value.ok) } : {}),
-    ...(value?.processCount !== undefined ? { processCount: safeOptionalNonNegativeInteger(value.processCount) } : {}),
-    ...(value?.wakeState !== undefined
-      ? { wakeState: /^[A-Z_]{1,40}$/.test(wakeState) ? wakeState : 'UNKNOWN' }
-      : {}),
-    ...(typeof value?.awake === 'boolean' ? { awake: safeBoolean(value.awake) } : {}),
-    ...(typeof value?.repairRequired === 'boolean' ? { repairRequired: safeBoolean(value.repairRequired) } : {}),
-    ...(value?.repairReason !== undefined
-      ? { repairReason: safeTelemetryText(value.repairReason, 160).toUpperCase() }
-      : {}),
-    ...(value?.controlPlaneFinalVerdict !== undefined
-      ? { controlPlaneFinalVerdict: safeTelemetryText(value.controlPlaneFinalVerdict, 160).toUpperCase() }
-      : {}),
-  });
-  return Object.freeze({
-    available: safeBoolean(value?.available),
-    daemonHealthy: safeBoolean(value?.daemonHealthy),
-    readiness: /^[A-Z_]{1,40}$/.test(readiness) ? readiness : 'UNKNOWN',
-    ...optionalWakeTruth,
-    sourceHead: safeTelemetrySha(value?.sourceHead),
-    heartbeatAgeSeconds: Number.isFinite(heartbeatAgeSeconds)
-      && heartbeatAgeSeconds >= 0
-      && heartbeatAgeSeconds <= 31_536_000
-      ? heartbeatAgeSeconds
-      : null,
-    sovereignCommanderHealthy: safeBoolean(value?.sovereignCommanderHealthy),
-    backendHealthy: safeBoolean(value?.backendHealthy),
-    missionWorkerHealthy: safeBoolean(value?.missionWorkerHealthy),
-    gamingActive: safeBoolean(value?.gamingActive),
-    uiRequired: safeBoolean(value?.uiRequired),
-    sourceMutationAllowed: safeBoolean(value?.sourceMutationAllowed),
-    schedulerAuthority: safeBoolean(value?.schedulerAuthority),
-    mergeAuthority: safeBoolean(value?.mergeAuthority),
-    vendorMeterRequired: safeBoolean(value?.vendorMeterRequired),
-    remoteCommanderRequired: safeBoolean(value?.remoteCommanderRequired),
-  });
+  // Existing summary surfaces remain bounded. Rich custody facts are included
+  // only by coreDaemonStatusReceiptProjection after original identity binding.
+  return projectSovereignCoreDaemonStatusV1(value, { includeCustodyEvidence: false });
 }
 
 function safeVrAcceptanceReceiptProjection(operationResult = {}) {
@@ -1898,6 +1904,9 @@ function sovereignCommanderRemoteProjection(operationResult = {}, telemetrySourc
 
   return Object.freeze({
     remoteAction,
+    ...(remoteAction === SPATIAL_PREPARE_ACTION
+      && projectSpatialPreparationReceiptV1(operationResult.spatialPreparation, operationResult.sourceHead)
+      ? { spatialPreparation: projectSpatialPreparationReceiptV1(operationResult.spatialPreparation, operationResult.sourceHead) } : {}),
     ...(remoteAction === 'sovereign-windows-reviewer-calibration'
       && validateWindowsCalibrationRemoteProjectionV1(operationResult.calibration)
       ? { calibration: operationResult.calibration } : {}),
@@ -2436,9 +2445,18 @@ function sovereignCommanderWatchdogProjection(operationResult = {}, execution = 
   };
 }
 
-export function createSanitizedMailboxReceiptProjection(receipt = {}) {
-  const execution = receipt?.result || {};
-  const nestedOperationResult = execution?.result;
+function mailboxReceiptResultParts(receipt = {}) {
+  // READ_MAILBOX_RECEIPT returns this allowlisted shape. Reprojection must retain
+  // the selected original's identity, not borrow the later READ command's head.
+  const projectedOriginal = (receipt?.operation === 'REPAIR_BATTLE_BRIDGE_CONTROL_PLANE'
+    || receipt?.operation === STARFIELD_VR_NATIVE_BUILD_OPERATION
+    || (receipt?.operation === SOVEREIGN_COMMANDER_REMOTE_OPERATION
+      && receipt?.operationResult?.remoteAction === 'status-stephanos-core-daemon'))
+    && !Object.prototype.hasOwnProperty.call(receipt, 'result')
+    && receipt?.execution?.operation === receipt.operation
+    && receipt?.execution?.requestId === receipt.requestId;
+  const execution = (projectedOriginal ? receipt.execution : receipt?.result) || {};
+  const nestedOperationResult = projectedOriginal ? receipt.operationResult : execution?.result;
   const operationResult = nestedOperationResult && typeof nestedOperationResult === 'object' && !Array.isArray(nestedOperationResult)
     ? nestedOperationResult
     : (
@@ -2449,12 +2467,153 @@ export function createSanitizedMailboxReceiptProjection(receipt = {}) {
         ? execution
         : {}
     );
+  return { execution, operationResult };
+}
+
+function coreStatusReceiptObserverBound(receipt, operationResult) {
+  const { execution } = mailboxReceiptResultParts(receipt);
+  const canonicalTime = (value) => typeof value === 'string' && value.length === 24 && safeTimestamp(value) === value;
+  return receipt?.schemaVersion === 'stephanos.battle-bridge-github-command-receipt.v1'
+    && Boolean(projectMailboxReceiptRequestId(receipt.requestId))
+    && execution?.operation === receipt.operation && execution?.requestId === receipt.requestId
+    && ['DONE', 'BLOCKED'].includes(receipt.state)
+    && typeof receipt.expectedHead === 'string' && /^[a-f0-9]{40}$/.test(receipt.expectedHead)
+    && receipt.processSourceHead === receipt.expectedHead && receipt.branch === 'main'
+    && operationResult.sourceHead === receipt.expectedHead
+    && (!Object.hasOwn(operationResult, 'expectedHead') || operationResult.expectedHead === receipt.expectedHead)
+    && (!Object.hasOwn(operationResult, 'branch') || operationResult.branch === '' || operationResult.branch === 'main')
+    && operationResult.expectedHeadMatch === true
+    && canonicalTime(receipt.acceptedAt) && canonicalTime(receipt.completedAt)
+    && receipt.acceptedAt <= receipt.completedAt;
+}
+
+function coreDaemonStatusReceiptProjection(receipt = {}, operationResult = {}) {
+  if (receipt?.operation !== SOVEREIGN_COMMANDER_REMOTE_OPERATION
+    || operationResult.remoteAction !== 'status-stephanos-core-daemon'
+    || !coreStatusReceiptObserverBound(receipt, operationResult)) return {};
+  // The inner source belongs to the observed Core, which may be stale. Only
+  // the outer observer source is required to match this original command.
+  const status = projectSovereignCoreDaemonStatusV1(operationResult.coreDaemonStatus);
+  return status ? { coreDaemonStatus: status } : {};
+}
+
+function coreDaemonStatusReadbackProjection(receipt = {}, operationResult = {}) {
+  const selected = operationResult.receipt;
+  if (selected?.operation !== SOVEREIGN_COMMANDER_REMOTE_OPERATION
+    || ![selected?.operationResult?.remoteAction, selected?.result?.result?.remoteAction]
+      .includes('status-stephanos-core-daemon')) return {};
+  const selectedResult = mailboxReceiptResultParts(selected).operationResult;
+  if (receipt.operation !== 'READ_MAILBOX_RECEIPT'
+    || !coreStatusReceiptObserverBound(receipt, operationResult)
+    || !projectMailboxReceiptRequestId(operationResult.targetRequestId)
+    || operationResult.targetRequestId !== selected.requestId
+    || !coreDaemonStatusReceiptProjection(selected, selectedResult).coreDaemonStatus) return { receipt: null };
+  const original = createSanitizedMailboxReceiptProjection(selected);
+  const inner = original.operationResult;
+  return {
+    targetRequestId: original.requestId,
+    receipt: {
+      schemaVersion: original.schemaVersion, requestId: original.requestId,
+      operation: original.operation, branch: original.branch, state: original.state,
+      acceptedAt: original.acceptedAt, heartbeatAt: original.heartbeatAt, completedAt: original.completedAt,
+      expectedHead: original.expectedHead, processSourceHead: original.processSourceHead,
+      blocker: original.blocker, execution: original.execution,
+      operationResult: {
+        ok: inner.ok, blocker: inner.blocker, finalVerdict: inner.finalVerdict,
+        remoteAction: inner.remoteAction, expectedHead: inner.expectedHead,
+        sourceHead: inner.sourceHead, expectedHeadMatch: inner.expectedHeadMatch,
+        ...coreDaemonStatusReceiptProjection(original, inner),
+      },
+    },
+  };
+}
+
+function controlPlaneCaretakerReceiptProjection(receipt = {}, operationResult = {}) {
+  const { execution } = mailboxReceiptResultParts(receipt);
+  const canonicalTime = (value) => typeof value === 'string' && value.length === 24
+    && safeTimestamp(value) === value;
+  if (receipt?.operation !== 'REPAIR_BATTLE_BRIDGE_CONTROL_PLANE'
+    || receipt.schemaVersion !== 'stephanos.battle-bridge-github-command-receipt.v1'
+    || !projectMailboxReceiptRequestId(receipt.requestId)
+    || execution?.operation !== receipt.operation || execution?.requestId !== receipt.requestId
+    || !['DONE', 'BLOCKED'].includes(receipt.state)
+    || typeof receipt.expectedHead !== 'string' || !/^[a-f0-9]{40}$/.test(receipt.expectedHead)
+    || receipt.processSourceHead !== receipt.expectedHead
+    || (Object.prototype.hasOwnProperty.call(receipt, 'branch') && receipt.branch !== 'main')
+    || operationResult.sourceHead !== receipt.expectedHead
+    || (Object.prototype.hasOwnProperty.call(operationResult, 'expectedHead') && operationResult.expectedHead !== receipt.expectedHead)
+    || (operationResult.repair && Object.prototype.hasOwnProperty.call(operationResult.repair, 'sourceHead')
+      && operationResult.repair.sourceHead !== receipt.expectedHead)
+    || operationResult.branch !== 'main' || operationResult.expectedHeadMatch !== true
+    || !canonicalTime(receipt.acceptedAt) || !canonicalTime(receipt.completedAt)
+    || receipt.acceptedAt > receipt.completedAt) return {};
+
+  const candidates = [];
+  if (operationResult.repair && Object.prototype.hasOwnProperty.call(operationResult.repair, 'sovereignCaretakerExecution')) {
+    candidates.push(operationResult.repair.sovereignCaretakerExecution);
+  }
+  if (Object.prototype.hasOwnProperty.call(operationResult, 'sovereignCaretakerExecution')) {
+    candidates.push(operationResult.sovereignCaretakerExecution);
+  }
+  if (!candidates.length) return {};
+  const evidence = candidates.map(value => value && typeof value === 'object' && !Array.isArray(value)
+    ? projectSovereignCaretakerExecutionEvidence(value, receipt.expectedHead) : null);
+  if (evidence.some(value => !value
+    || value.observedAtUtc < receipt.acceptedAt || value.observedAtUtc > receipt.completedAt)
+    || evidence.some(value => JSON.stringify(value) !== JSON.stringify(evidence[0]))) return {};
+  return { sovereignCaretakerExecution: evidence[0] };
+}
+
+function controlPlaneCaretakerReadbackProjection(receipt = {}, operationResult = {}) {
+  const selected = operationResult.receipt;
+  if (selected?.operation !== 'REPAIR_BATTLE_BRIDGE_CONTROL_PLANE') return {};
+  if (receipt?.operation !== 'READ_MAILBOX_RECEIPT'
+    || !projectMailboxReceiptRequestId(operationResult.targetRequestId)
+    || operationResult.targetRequestId !== selected.requestId) return { receipt: null };
+  const original = createSanitizedMailboxReceiptProjection(selected);
+  const inner = original.operationResult;
+  // One original receipt only; no recursive readback, raw repair/task payload,
+  // authority grant, or inference from a later observation is retained.
+  return {
+    targetRequestId: original.requestId,
+    receipt: {
+      schemaVersion: original.schemaVersion,
+      requestId: original.requestId,
+      operation: original.operation,
+      state: original.state,
+      acceptedAt: original.acceptedAt,
+      heartbeatAt: original.heartbeatAt,
+      completedAt: original.completedAt,
+      expectedHead: original.expectedHead,
+      processSourceHead: original.processSourceHead,
+      blocker: original.blocker,
+      execution: original.execution,
+      operationResult: {
+        ok: inner.ok,
+        blocker: inner.blocker,
+        finalVerdict: inner.finalVerdict,
+        expectedHead: inner.expectedHead,
+        sourceHead: inner.sourceHead,
+        branch: inner.branch,
+        expectedHeadMatch: inner.expectedHeadMatch,
+        ...controlPlaneCaretakerReceiptProjection(original, inner),
+      },
+    },
+  };
+}
+
+export function createSanitizedMailboxReceiptProjection(receipt = {}) {
+  const { execution, operationResult } = mailboxReceiptResultParts(receipt);
+  const projectReadinessBlocker = starfieldVrReadinessBlockerProjector(receipt, execution);
   const workerTelemetry = projectWorkerTelemetry(operationResult?.workerTelemetry);
   const { requested: requestedPullRequestHead, observed: observedPullRequestHead } = projectedPullRequestHeads(receipt, operationResult);
   return Object.freeze({
     schemaVersion: safeTelemetryText(receipt?.schemaVersion, 120),
-    requestId: safeTelemetryText(receipt?.requestId, 160),
+    requestId: projectMailboxReceiptRequestId(receipt?.requestId),
     operation: safeTelemetryText(receipt?.operation, 120),
+    ...(receipt?.operation === SOVEREIGN_COMMANDER_REMOTE_OPERATION
+      && operationResult.remoteAction === 'status-stephanos-core-daemon'
+      ? { branch: safeTelemetryBranch(receipt?.branch) } : {}),
     state: safeTelemetryText(receipt?.state, 80).toUpperCase(),
     acceptedAt: safeTelemetryText(receipt?.acceptedAt, 80),
     heartbeatAt: safeTelemetryText(receipt?.heartbeatAt, 80),
@@ -2483,13 +2642,15 @@ export function createSanitizedMailboxReceiptProjection(receipt = {}) {
     proofCompleted: operationResult?.proofCompleted === true,
     nativeProof: projectNativeBrowserProof(operationResult),
     rescueIslandBuild: projectRescueIslandBuild(operationResult),
+    nativeBuild: receipt?.operation === STARFIELD_VR_NATIVE_BUILD_OPERATION
+      ? projectStarfieldVrNativeBuildReceipt(operationResult?.nativeBuild, receipt?.expectedHead, receipt?.requestId) : null,
     blocker: safeTelemetryText(receipt?.blocker || operationResult?.blocker, 240),
     proofRefs: safeProofRefs(receipt?.proofRefs),
     execution: Object.freeze({
       ok: execution?.ok !== false,
       verdict: safeTelemetryText(execution?.verdict, 120).toUpperCase(),
       operation: safeTelemetryText(execution?.operation || receipt?.operation, 120),
-      requestId: safeTelemetryText(execution?.requestId || receipt?.requestId, 160),
+      requestId: projectMailboxReceiptRequestId(receipt?.requestId),
     }),
     workerTelemetry,
     operationResult: Object.freeze({
@@ -2498,9 +2659,11 @@ export function createSanitizedMailboxReceiptProjection(receipt = {}) {
       finalVerdict: safeTelemetryText(operationResult?.finalVerdict, 160).toUpperCase(),
       launchReady: safeBoolean(operationResult?.launchReady),
       launchAllowed: safeBoolean(operationResult?.launchAllowed),
+      providerMutationAllowed: safeBoolean(operationResult?.providerMutationAllowed),
       selectedProvider: safeTelemetryText(operationResult?.selectedProvider, 120),
+      providerReadiness: safeStarfieldVrProviderReadinessProjection(operationResult?.providerReadiness, projectReadinessBlocker),
       blockers: Array.isArray(operationResult?.blockers)
-        ? operationResult.blockers.map((item) => safeTelemetryText(item, 200)).filter(Boolean).slice(0, 30)
+        ? operationResult.blockers.map(projectReadinessBlocker).filter(Boolean).slice(0, 30)
         : [],
       warnings: Array.isArray(operationResult?.warnings)
         ? operationResult.warnings.map((item) => safeTelemetryText(item, 200)).filter(Boolean).slice(0, 30)
@@ -2538,12 +2701,19 @@ export function createSanitizedMailboxReceiptProjection(receipt = {}) {
       proofCompleted: operationResult?.proofCompleted === true,
       nativeProof: projectNativeBrowserProof(operationResult),
     rescueIslandBuild: projectRescueIslandBuild(operationResult),
+    nativeBuild: receipt?.operation === STARFIELD_VR_NATIVE_BUILD_OPERATION
+      ? projectStarfieldVrNativeBuildReceipt(operationResult?.nativeBuild, receipt?.expectedHead, receipt?.requestId) : null,
       sourceHead: safeTelemetrySha(operationResult?.sourceHead),
       branch: safeTelemetryBranch(operationResult?.branch),
       expectedHeadMatch: projectedExpectedHeadMatch(receipt, operationResult),
+      ...controlPlaneCaretakerReceiptProjection(receipt, operationResult),
+      ...controlPlaneCaretakerReadbackProjection(receipt, operationResult),
       ...sovereignCommanderRemoteProjection(operationResult, findStarfieldVrTelemetryReceiptSource(receipt?.result)),
+      ...coreDaemonStatusReceiptProjection(receipt, operationResult),
+      ...coreDaemonStatusReadbackProjection(receipt, operationResult),
       ...projectMaintenanceRecoveryReceiptV1(operationResult, receipt?.operation),
       ...projectMailboxRotationReceipt(operationResult, receipt?.operation),
+      ...projectHistoricalTerminalAttestation(operationResult, receipt),
       ...projectFrontendVisibilityReceiptV1(operationResult, receipt?.operation, { expectedHead: receipt?.expectedHead }),
       ...forgeM2ResultProjection(receipt, operationResult),
       ...forgeDigestResolutionProjection(operationResult),
@@ -2833,8 +3003,44 @@ function compactProgrammeAuthorityForCoreReceipt(receipt, inner) {
   });
 }
 
+// The normal READ receipt serializer can exceed the 9 KiB public bound. Keep
+// the selected Starfield build's own validated request/head and both typed
+// proof surfaces through the core fallback, without retaining raw logs or
+// borrowing the later READ command's source identity.
+function compactStarfieldNativeReadbackReceipt(compactReceipt, inner) {
+  if (compactReceipt?.operation !== 'READ_MAILBOX_RECEIPT') return null;
+  const original = inner?.receipt;
+  if (!original || original.operation !== STARFIELD_VR_NATIVE_BUILD_OPERATION
+    || original.schemaVersion !== 'stephanos.battle-bridge-github-command-receipt.v1'
+    || !projectMailboxReceiptRequestId(original.requestId)
+    || original.requestId !== inner?.targetRequestId
+    || !/^[a-f0-9]{40}$/.test(original.expectedHead || '')
+    || !['DONE', 'BLOCKED'].includes(original.state)
+    || original.execution?.operation !== original.operation
+    || original.execution?.requestId !== original.requestId) return null;
+  const fromInner = projectStarfieldVrNativeBuildReceipt(
+    original.operationResult?.nativeBuild, original.expectedHead, original.requestId);
+  const fromTop = projectStarfieldVrNativeBuildReceipt(
+    original.nativeBuild, original.expectedHead, original.requestId);
+  if (!fromInner || !fromTop || JSON.stringify(fromInner) !== JSON.stringify(fromTop)) return null;
+  return Object.freeze({
+    schemaVersion: original.schemaVersion, requestId: original.requestId,
+    operation: original.operation, state: original.state, expectedHead: original.expectedHead,
+    execution: Object.freeze({ ok: original.execution?.ok !== false,
+      verdict: safeTelemetryText(original.execution?.verdict, 120).toUpperCase(),
+      operation: original.operation, requestId: original.requestId }),
+    nativeBuild: fromInner,
+    operationResult: Object.freeze({
+      ok: original.operationResult?.ok !== false,
+      finalVerdict: safeTelemetryText(original.operationResult?.finalVerdict, 160).toUpperCase(),
+      launchAllowed: false, nativeBuild: fromInner,
+    }),
+  });
+}
+
 function buildCoreGitHubReceiptProjection(compactReceipt, fullBytes, meterLimit = 24, fleetHeldLimit = 8) {
   const inner = compactReceipt?.result?.result || {};
+  const starfieldNativeReadback = compactStarfieldNativeReadbackReceipt(compactReceipt, inner);
   // Preserve only the existing typed owner failure, including its unknown exit,
   // when byte-budget compaction removes optional diagnostics. This is no grant
   // or fleet completion proof; command identities and native output stay private.
@@ -2870,6 +3076,7 @@ function buildCoreGitHubReceiptProjection(compactReceipt, fullBytes, meterLimit 
         ok: inner?.ok !== false,
         ...projectMaintenanceRecoveryReceiptV1(inner?.maintenanceRecovery, compactReceipt.operation),
         ...projectMailboxRotationReceipt(inner, compactReceipt.operation),
+        ...projectHistoricalTerminalAttestation(inner, compactReceipt),
         ...projectFrontendVisibilityReceiptV1(inner?.frontendVisibility, compactReceipt.operation,
           { expectedHead: compactReceipt.expectedHead, expectedDistFingerprint: inner?.expectedDistFingerprint }),
         blocker: inner?.blocker || '',
@@ -2878,7 +3085,14 @@ function buildCoreGitHubReceiptProjection(compactReceipt, fullBytes, meterLimit 
         sourceHead: inner?.sourceHead || '',
         branch: inner?.branch || compactReceipt.branch,
         expectedHeadMatch: inner?.expectedHeadMatch ?? null,
+        ...controlPlaneCaretakerReceiptProjection(compactReceipt, inner),
+        ...controlPlaneCaretakerReadbackProjection(compactReceipt, inner),
+        ...coreDaemonStatusReceiptProjection(compactReceipt, inner),
+        ...coreDaemonStatusReadbackProjection(compactReceipt, inner),
         remoteAction: inner?.remoteAction || '',
+        ...(inner?.remoteAction === SPATIAL_PREPARE_ACTION
+          && projectSpatialPreparationReceiptV1(inner.spatialPreparation, inner.sourceHead)
+          ? { spatialPreparation: projectSpatialPreparationReceiptV1(inner.spatialPreparation, inner.sourceHead) } : {}),
         remotePlan: Array.isArray(inner?.remotePlan) ? inner.remotePlan.slice(0, 3) : [],
         ...projectCanonicalGitWorktreeConfigEvidence(inner),
         ...(fleetOwnerFailure ? {
@@ -2904,6 +3118,10 @@ function buildCoreGitHubReceiptProjection(compactReceipt, fullBytes, meterLimit 
         maintenanceStatus: inner?.maintenanceStatus ?? null,
         meterStatus: compactMeterStatusForCoreReceipt(inner?.meterStatus, meterLimit),
         visibilityHeadline: compactVisibilityHeadlineForCoreReceipt(inner?.visibilitySnapshot),
+        nativeBuild: compactReceipt?.operation === STARFIELD_VR_NATIVE_BUILD_OPERATION
+          ? projectStarfieldVrNativeBuildReceipt(inner?.nativeBuild, compactReceipt?.expectedHead, compactReceipt?.requestId) : null,
+        ...(starfieldNativeReadback ? { targetRequestId: starfieldNativeReadback.requestId,
+          receipt: starfieldNativeReadback } : {}),
         starfieldVrTelemetry: inner?.starfieldVrTelemetry ?? null,
         cpuPressure: inner?.cpuPressure ?? null,
         starfieldVrTelemetryArchive: inner?.starfieldVrTelemetryArchive ?? null,
@@ -2930,26 +3148,17 @@ function buildCoreGitHubReceiptProjection(compactReceipt, fullBytes, meterLimit 
 export function serializeBoundedReceiptJson(receipt, maxBytes = MAX_GITHUB_RECEIPT_JSON_BYTES) {
   const fullJson = JSON.stringify(receipt, null, 2);
   const fullBytes = Buffer.byteLength(fullJson, 'utf8');
-  const execution = receipt?.result || {};
-  const nestedOperationResult = execution?.result;
-  const operationResult = nestedOperationResult && typeof nestedOperationResult === 'object' && !Array.isArray(nestedOperationResult)
-    ? nestedOperationResult
-    : (
-      (receipt?.operation === 'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION'
-        || MAINTENANCE_RECOVERY_OPERATIONS.includes(receipt?.operation)
-        || FRONTEND_VISIBILITY_OPERATIONS.includes(receipt?.operation))
-      && execution && typeof execution === 'object' && !Array.isArray(execution)
-        ? execution
-        : {}
-    );
+  const { execution, operationResult } = mailboxReceiptResultParts(receipt);
+  const projectReadinessBlocker = starfieldVrReadinessBlockerProjector(receipt, execution);
   const { requested: requestedPullRequestHead, observed: observedPullRequestHead } = projectedPullRequestHeads(receipt, operationResult);
   const compactReceipt = {
     schemaVersion: safeTelemetryText(receipt?.schemaVersion, 120),
-    requestId: safeTelemetryText(receipt?.requestId, 160),
+    requestId: projectMailboxReceiptRequestId(receipt?.requestId),
     operation: safeTelemetryText(receipt?.operation, 120),
     repository: safeTelemetryText(receipt?.repository, 180),
     issueNumber: Number(receipt?.issueNumber || 0),
-    branch: safeTelemetryBranch(receipt?.branch),
+    branch: safeTelemetryBranch(receipt?.operation === 'REPAIR_BATTLE_BRIDGE_CONTROL_PLANE'
+      && !Object.prototype.hasOwnProperty.call(receipt, 'branch') ? operationResult.branch : receipt?.branch),
     state: safeTelemetryText(receipt?.state, 80).toUpperCase(),
     acceptedAt: safeTelemetryText(receipt?.acceptedAt, 80),
     heartbeatAt: safeTelemetryText(receipt?.heartbeatAt, 80),
@@ -2977,22 +3186,26 @@ export function serializeBoundedReceiptJson(receipt, maxBytes = MAX_GITHUB_RECEI
     proofCompleted: operationResult?.proofCompleted === true,
     nativeProof: projectNativeBrowserProof(operationResult),
     rescueIslandBuild: projectRescueIslandBuild(operationResult),
+    nativeBuild: receipt?.operation === STARFIELD_VR_NATIVE_BUILD_OPERATION
+      ? projectStarfieldVrNativeBuildReceipt(operationResult?.nativeBuild, receipt?.expectedHead, receipt?.requestId) : null,
     blocker: safeTelemetryText(receipt?.blocker || operationResult?.blocker, 240),
     proofRefs: safeProofRefs(receipt?.proofRefs),
     result: {
       ok: execution?.ok !== false,
       verdict: safeTelemetryText(execution?.verdict, 120).toUpperCase(),
       operation: safeTelemetryText(execution?.operation || receipt?.operation, 120),
-      requestId: safeTelemetryText(execution?.requestId || receipt?.requestId, 160),
+      requestId: projectMailboxReceiptRequestId(receipt?.requestId),
       result: {
         ok: operationResult?.ok !== false,
         blocker: safeTelemetryText(operationResult?.blocker, 240),
         finalVerdict: safeTelemetryText(operationResult?.finalVerdict, 160).toUpperCase(),
         launchReady: safeBoolean(operationResult?.launchReady),
         launchAllowed: safeBoolean(operationResult?.launchAllowed),
+        providerMutationAllowed: safeBoolean(operationResult?.providerMutationAllowed),
         selectedProvider: safeTelemetryText(operationResult?.selectedProvider, 120),
+        providerReadiness: safeStarfieldVrProviderReadinessProjection(operationResult?.providerReadiness, projectReadinessBlocker),
         blockers: Array.isArray(operationResult?.blockers)
-          ? operationResult.blockers.map((item) => safeTelemetryText(item, 200)).filter(Boolean).slice(0, 30)
+          ? operationResult.blockers.map(projectReadinessBlocker).filter(Boolean).slice(0, 30)
           : [],
         warnings: Array.isArray(operationResult?.warnings)
           ? operationResult.warnings.map((item) => safeTelemetryText(item, 200)).filter(Boolean).slice(0, 30)
@@ -3029,13 +3242,18 @@ export function serializeBoundedReceiptJson(receipt, maxBytes = MAX_GITHUB_RECEI
         proofCompleted: operationResult?.proofCompleted === true,
         nativeProof: projectNativeBrowserProof(operationResult),
     rescueIslandBuild: projectRescueIslandBuild(operationResult),
+    nativeBuild: receipt?.operation === STARFIELD_VR_NATIVE_BUILD_OPERATION
+      ? projectStarfieldVrNativeBuildReceipt(operationResult?.nativeBuild, receipt?.expectedHead, receipt?.requestId) : null,
         sourceHead: safeTelemetrySha(operationResult?.sourceHead),
         branch: safeTelemetryBranch(operationResult?.branch),
         expectedHeadMatch: projectedExpectedHeadMatch(receipt, operationResult),
+        ...controlPlaneCaretakerReceiptProjection(receipt, operationResult),
         ...sovereignCommanderRemoteProjection(operationResult, findStarfieldVrTelemetryReceiptSource(receipt?.result)),
+        ...coreDaemonStatusReceiptProjection(receipt, operationResult),
       ...projectMaintenanceRecoveryReceiptV1(operationResult, receipt?.operation),
       ...projectFrontendVisibilityReceiptV1(operationResult, receipt?.operation, { expectedHead: receipt?.expectedHead }),
       ...projectMailboxRotationReceipt(operationResult, receipt?.operation),
+      ...projectHistoricalTerminalAttestation(operationResult, receipt),
         ...forgeM2ResultProjection(receipt, operationResult),
         ...forgeDigestResolutionProjection(operationResult),
         ...postSyncVerificationProjection(receipt, operationResult),
@@ -3052,6 +3270,8 @@ export function serializeBoundedReceiptJson(receipt, maxBytes = MAX_GITHUB_RECEI
         ...sovereignCommanderWatchdogProjection(operationResult, execution),
         targetRequestId: safeTelemetryId(operationResult?.targetRequestId),
         receipt: operationResult?.receipt ? createSanitizedMailboxReceiptProjection(operationResult.receipt) : null,
+        ...controlPlaneCaretakerReadbackProjection(receipt, operationResult),
+        ...coreDaemonStatusReadbackProjection(receipt, operationResult),
         initialPid: Number(operationResult?.initialPid || 0),
         recoveredPid: Number(operationResult?.recoveredPid || 0),
         workerKilledObserved: operationResult?.workerKilledObserved === true,
@@ -3102,7 +3322,7 @@ export function checkpointTerminalMailboxReceipt(state, receipt, {
   persist = saveState,
 } = {}) {
   if (!state || typeof state !== 'object' || !receipt || !['DONE', 'BLOCKED'].includes(receipt.state)
-    || !SAFE_REQUEST_ID_PATTERN.test(String(receipt.requestId || '')) || typeof persist !== 'function') {
+    || !projectMailboxReceiptRequestId(receipt.requestId) || typeof persist !== 'function') {
     throw new Error('MAILBOX_TERMINAL_CHECKPOINT_INVALID');
   }
   state.consumedRequestIds = [...new Set([
@@ -3120,7 +3340,7 @@ export function checkpointAcceptedMailboxReceipt(state, receipt, {
   persist = saveState,
 } = {}) {
   if (!state || typeof state !== 'object' || !receipt || receipt.state !== 'ACCEPTED'
-    || !SAFE_REQUEST_ID_PATTERN.test(String(receipt.requestId || '')) || typeof persist !== 'function') {
+    || !projectMailboxReceiptRequestId(receipt.requestId) || typeof persist !== 'function') {
     throw new Error('MAILBOX_ACCEPTED_CHECKPOINT_INVALID');
   }
   state.acceptedRequestIds = [...new Set([
@@ -3138,7 +3358,7 @@ export function renewAcceptedMailboxReceiptHeartbeat(state, receipt, heartbeatAt
 } = {}) {
   const timestampMs = Date.parse(String(heartbeatAt || ''));
   if (!state || typeof state !== 'object' || !receipt || receipt.state !== 'ACCEPTED'
-    || !SAFE_REQUEST_ID_PATTERN.test(String(receipt.requestId || ''))
+    || !projectMailboxReceiptRequestId(receipt.requestId)
     || !Number.isFinite(timestampMs) || typeof persist !== 'function' || typeof writeReceiptFn !== 'function') {
     throw new Error('MAILBOX_ACCEPTED_HEARTBEAT_RENEWAL_INVALID');
   }
@@ -3152,7 +3372,7 @@ export function renewAcceptedMailboxReceiptHeartbeat(state, receipt, heartbeatAt
 }
 
 export function buildRejectedMailboxTerminalReceipt(rejection, completedAt) {
-  if (!rejection?.command || !SAFE_REQUEST_ID_PATTERN.test(String(rejection.command.requestId || ''))
+  if (!rejection?.command || !projectMailboxReceiptRequestId(rejection.command.requestId)
     || !isTerminalizableOwnerCommandBlocker(rejection.blocker)
     || !Number.isFinite(Date.parse(String(completedAt || '')))) {
     throw new Error('MAILBOX_REJECTION_RECEIPT_INVALID');
@@ -3188,6 +3408,9 @@ export function checkpointMailboxReceiptPublication(state, receipt, publication,
   if (!state || typeof state !== 'object' || !receipt || typeof persist !== 'function') {
     throw new Error('MAILBOX_RECEIPT_PUBLICATION_CHECKPOINT_INVALID');
   }
+  if (!projectMailboxReceiptRequestId(receipt.requestId)) {
+    throw new Error('MAILBOX_RECEIPT_PUBLICATION_IDENTITY_UNSAFE');
+  }
   const publicationId = receiptPublicationId(receipt);
   const pending = (Array.isArray(state.pendingReceiptPublications) ? state.pendingReceiptPublications : [])
     .filter((entry) => entry?.publicationId !== publicationId)
@@ -3215,6 +3438,9 @@ export function flushMailboxReceiptPublicationOutbox(state, {
     throw new Error('MAILBOX_RECEIPT_OUTBOX_INVALID');
   }
   const pending = Array.isArray(state.pendingReceiptPublications) ? state.pendingReceiptPublications : [];
+  if (pending.some((entry) => !projectMailboxReceiptRequestId(entry?.receipt?.requestId))) {
+    throw new Error('MAILBOX_PENDING_RECEIPT_IDENTITY_UNSAFE');
+  }
   const retained = [];
   let attemptedCount = 0;
   let publishedCount = 0;
@@ -3248,7 +3474,7 @@ export function terminalizeRejectedMailboxCommands(state, rejections = [], {
     consumed.add(requestId);
     const publishable = { ...receipt, receiptRef: receiptLocation.ref };
     const publication = publish(publishable);
-    checkpointMailboxReceiptPublication(state, publishable, publication, { persist });
+    checkpointMailboxReceiptPublication(state, receipt, publication, { persist });
     terminal.push(Object.freeze({ requestId, blocker: receipt.blocker, receipt, receiptLocation, publication }));
   }
   return Object.freeze(terminal);
@@ -3433,6 +3659,7 @@ function publishRotationFence(record, proof) {
 
 function readRotationActions(record) {
   return inventoryMailboxRotationExecution({activationHead:record?.cutoverHead,
+    collectProofs:collectMailboxActionProofsNative,
     read:path=>ghJson(['api',`repos/${BATTLE_BRIDGE_GITHUB_COMMAND_REPOSITORY}/${path}`])});
 }
 
@@ -3444,19 +3671,50 @@ function approvedRotationUpdateHead(record, mainHead) {
 }
 
 export function prepareMailboxRotationPoll(state, comments, { readComments = loadCompleteMailboxComments,
-  ledger = executionLedger, approvedUpdateHead = '' } = {}) {
+  ledger = executionLedger, approvedUpdateHead = '', now = new Date(), sourceHead = '', persist = () => {} } = {}) {
   const consumed = new Set([...(state.consumedRequestIds || []), ...(state.acceptedRequestIds || [])]);
-  const record = state.mailboxRotation;
+  let record = state.mailboxRotation;
   if (record) {
     validateMailboxRotationRecord(record);
-    if (!['VERIFIED', 'CANCELLED'].includes(record.phase)) state.mailboxRotationInventory = auditMailboxRotationComments(
-      readComments(record.predecessorIssue), { issueNumber: record.predecessorIssue, barrierCommentId: record.barrierCommentId });
+    if (!['VERIFIED', 'CANCELLED'].includes(record.phase)) {
+      let invalidated = false;
+      try {
+        state.mailboxRotationInventory = auditMailboxRotationComments(readComments(record.predecessorIssue), {
+          issueNumber: record.predecessorIssue, barrierCommentId: record.barrierCommentId,
+        });
+        const inventory = state.mailboxRotationInventory;
+        invalidated = !!(inventory.pendingBeforeBarrier.length || inventory.pendingAfterBarrier.length || inventory.acceptedIds.length);
+      } catch {
+        state.mailboxRotationInventory = null;
+        invalidated = true;
+      }
+      if (invalidated) {
+        state.mailboxRotation = { ...state.mailboxRotation, phase: 'DRAINING', drained: false };
+        persist(state);
+      }
+    }
   }
+  record = state.mailboxRotation;
   const filtered = [], deferredRequestIds = [];
   for (const comment of comments) {
     const parsed = parseMailboxRotationComment(comment, CANONICAL_MAILBOX_ISSUE);
     if (parsed?.type === 'command') {
       if (ledger.has(parsed.value.requestId)) consumed.add(parsed.value.requestId);
+      if (parsed.value.operation === MAILBOX_ROTATION_OPERATION && parsed.value.rotationAction === 'VERIFY'
+        && parsed.value.transitionId === record?.transitionId && !consumed.has(parsed.value.requestId)) {
+        // The complete predecessor read can be slow. Resolve the trusted
+        // clock at admission, rather than certifying with the poll start time.
+        const admissionNow = typeof now === 'function' ? now() : now;
+        const validation = validateBattleBridgeGitHubCommand(parsed.value, {
+          authorLogin: comment.user?.login, authoredAt: comment.created_at || admissionNow, now: admissionNow,
+        });
+        // Malformed, expired and superseded packets still reach the original
+        // terminal rejection path. Only a valid waiting VERIFY is deferred.
+        if (validation.ok && (!MAILBOX_ROTATION_SHA.test(sourceHead) || parsed.value.expectedHead === sourceHead)
+          && !mailboxRotationVerifyAdmissionReady(state, { now: new Date(admissionNow).toISOString(), sourceHead })) {
+          deferredRequestIds.push(parsed.value.requestId); continue;
+        }
+      }
       if (!mailboxRotationCommandAllowed(parsed.value, parsed.commentId, record, { approvedUpdateHead })) {
         deferredRequestIds.push(parsed.value.requestId); continue;
       }
@@ -3464,6 +3722,35 @@ export function prepareMailboxRotationPoll(state, comments, { readComments = loa
     filtered.push(comment);
   }
   return { comments: filtered, consumedRequestIds: consumed, deferredRequestIds };
+}
+
+// A matching, owner-authenticated CANCEL can unwind an existing DRAINING
+// fence without the expensive full-history/Actions read needed for FROZEN.
+// This is a selection shortcut only: ordinary native validation, ledger,
+// preflight, receipt and global-fence readback are never bypassed.
+export function prepareBoundedMailboxRotationCancelPoll(state, comments, { ledger = executionLedger } = {}) {
+  const record = state?.mailboxRotation;
+  if (!record || !['DRAINING', 'FROZEN'].includes(record.phase)) return null;
+  validateMailboxRotationRecord(record);
+  if (!Array.isArray(comments) || comments.length > 300) throw new Error('MAILBOX_ROTATION_CANCEL_WINDOW_INVALID');
+  const consumed = new Set([...(state.consumedRequestIds || []), ...(state.acceptedRequestIds || [])]);
+  const candidates = [];
+  for (const comment of comments) {
+    const parsed = parseMailboxRotationComment(comment, CANONICAL_MAILBOX_ISSUE);
+    if (parsed?.type !== 'command'
+      || parsed.value.operation !== MAILBOX_ROTATION_OPERATION
+      || parsed.value.rotationAction !== 'CANCEL'
+      || parsed.value.transitionId !== record.transitionId
+      || parsed.commentId <= record.barrierCommentId) continue;
+    if (ledger.has(parsed.value.requestId)) consumed.add(parsed.value.requestId);
+    if (!consumed.has(parsed.value.requestId)) candidates.push(comment);
+  }
+  return candidates.length ? Object.freeze({
+    comments: candidates,
+    consumedRequestIds: consumed,
+    deferredRequestIds: [],
+    boundedCancelOnly: true,
+  }) : null;
 }
 
 function postReceipt(receipt) {
@@ -4270,6 +4557,10 @@ export async function cancelMissionOrchestratorMission(command = {}, {
 export async function readMailboxReceipt(command = {}, {
   readSourceIdentity = readCanonicalSourceIdentity,
   receiptRoot = canonicalReceiptRoot,
+  readExecutionLedger = requestId => executionLedger.read(requestId),
+  processSourceHead = MAILBOX_PROCESS_SOURCE_HEAD,
+  readCommentId = 0,
+  now = () => new Date(),
 } = {}) {
   const identity = await readSourceIdentity(command);
   if (!identity.ok) return identity;
@@ -4305,7 +4596,17 @@ export async function readMailboxReceipt(command = {}, {
       return { ...identity, ok: false, blocker: 'MAILBOX_RECEIPT_JSON_INVALID', targetRequestId };
     }
     if (String(receipt?.requestId || '') !== targetRequestId) {
-      return { ...identity, ok: false, blocker: 'MAILBOX_RECEIPT_ID_MISMATCH', targetRequestId };
+      const historical = inspectHistoricalMailboxTerminal({
+        command, identity, processSourceHead, readCommentId, unidentifiedReceipt: receipt,
+        readLedger: readExecutionLedger, now,
+      });
+      const historicalTerminalAttestation = historical.attestation;
+      if (historicalTerminalAttestation) return {
+        ...identity, ok: true, finalVerdict: HISTORICAL_TERMINAL_ATTESTATION_VERDICT,
+        historicalTerminalAttestation,
+        arbitraryFilesystemAccess: false, commandExecutionAccess: false, sourceMutationAccess: false,
+      };
+      return { ...identity, ok: false, blocker: historical.blocker || 'MAILBOX_RECEIPT_ID_MISMATCH', targetRequestId };
     }
     return {
       ...identity,
@@ -4347,6 +4648,15 @@ async function executeSelectedMailboxCommand(selected, receiptRef, state) {
       state, selectedCommentId: selected.commentId, sourceHead: readMailboxCheckoutHead(),
       readIssue: number => ghJson(['api', `repos/${BATTLE_BRIDGE_GITHUB_COMMAND_REPOSITORY}/issues/${number}`]),
       readPull: readRotationPull, readAuthoritySource: readRotationAuthoritySource,
+      readAncestry: (ancestor, head) => {
+        if (![ancestor, head].every(sha => EXACT_GIT_HEAD_PATTERN.test(sha))) return false;
+        const repo = BATTLE_BRIDGE_GITHUB_COMMAND_REPOSITORY;
+        const current = ghJson(['api', `repos/${repo}/branches/main`]);
+        if (current?.commit?.sha !== head) return false;
+        const diff = ghJson(['api', `repos/${repo}/compare/${ancestor}...${head}?per_page=1`]);
+        return diff?.base_commit?.sha === ancestor && diff.merge_base_commit?.sha === ancestor &&
+          ['ahead', 'identical'].includes(diff.status) && diff.behind_by === 0;
+      },
       readComments: loadCompleteMailboxComments, persist: saveState,
       publishFence: publishRotationFence, readActions: readRotationActions,
     }),
@@ -4362,7 +4672,7 @@ async function executeSelectedMailboxCommand(selected, receiptRef, state) {
     readSharedWorkspaceStatus,
     readCriticalBacklogStatus,
     readProgrammeAuthorityStatus,
-    readMailboxReceipt,
+    readMailboxReceipt: command => readMailboxReceipt(command, { readCommentId: selected.commentId }),
     cancelMissionOrchestratorMission,
     runWorkerWatchdogAcceptance: (command) => runBattleBridgeWorkerWatchdogAcceptance({ expectedHead: command.expectedHead }),
     startRemoteCommander,
@@ -4433,17 +4743,28 @@ async function runBattleBridgeGitHubCommandMailboxCore({ now = () => new Date() 
     publish: publicationBudget.publish,
   });
   bootstrapMailboxExecutionHistory(state);
-  const comments = state.mailboxRotation && !['VERIFIED', 'CANCELLED'].includes(state.mailboxRotation.phase)
-    ? loadCompleteMailboxComments(CANONICAL_MAILBOX_ISSUE) : loadBoundedMailboxComments();
+  const rotationActive = state.mailboxRotation && !['VERIFIED', 'CANCELLED'].includes(state.mailboxRotation.phase);
+  // A source-bound CANCEL must remain executable even if Actions inventory
+  // collection is slow or unavailable. The bounded window cannot certify drain.
+  const boundedComments = loadBoundedMailboxComments();
+  const cancellation = rotationActive
+    ? prepareBoundedMailboxRotationCancelPoll(state, boundedComments) : null;
+  const comments = cancellation ? cancellation.comments
+    : rotationActive ? loadCompleteMailboxComments(CANONICAL_MAILBOX_ISSUE) : boundedComments;
   const currentHead = readGitHubMainHead();
-  const rotationPoll = prepareMailboxRotationPoll(state, comments, {
+  if (rotationActive && !cancellation) {
+    await refreshMailboxRotationActionsEvidence({ state, sourceHead: currentHead,
+      readActions: readRotationActions, persist: saveState, now: () => now().toISOString() });
+  }
+  const rotationPoll = cancellation || prepareMailboxRotationPoll(state, comments, {
+    // Full predecessor history is already authenticated for the active epoch;
+    // avoid reading its 25 pages a second time in this polling cycle.
+    now, sourceHead: currentHead, persist: saveState,
+    readComments: issueNumber => issueNumber === CANONICAL_MAILBOX_ISSUE
+      ? comments : loadCompleteMailboxComments(issueNumber),
     approvedUpdateHead: state.mailboxRotation && currentHead !== MAILBOX_PROCESS_SOURCE_HEAD
       ? approvedRotationUpdateHead(state.mailboxRotation, currentHead) : '',
   });
-  if (state.mailboxRotation && !['VERIFIED', 'CANCELLED'].includes(state.mailboxRotation.phase)) {
-    try { state.mailboxRotationActions = await readRotationActions(state.mailboxRotation); }
-    catch { state.mailboxRotationActions = { complete: false, pendingRuns: [] }; }
-  }
   saveState(state);
   const batch = selectBattleBridgeGitHubCommandBatch(rotationPoll.comments, {
     consumedRequestIds: rotationPoll.consumedRequestIds,
@@ -4492,7 +4813,7 @@ async function runBattleBridgeGitHubCommandMailboxCore({ now = () => new Date() 
       const receiptLocation = writeReceipt(receipt);
       checkpointAcceptedMailboxReceipt(state, receipt);
       const publishable = { ...receipt, receiptRef: receiptLocation.ref };
-      checkpointMailboxReceiptPublication(state, publishable, publicationBudget.publish(publishable));
+      checkpointMailboxReceiptPublication(state, receipt, publicationBudget.publish(publishable));
       accepted.set(selected.command.requestId, Object.freeze({ acceptedAt, receiptLocation }));
     },
     executeCommand: async (selected) => {
@@ -4543,7 +4864,7 @@ async function runBattleBridgeGitHubCommandMailboxCore({ now = () => new Date() 
       const receiptLocation = writeReceipt(receipt);
       checkpointTerminalMailboxReceipt(state, receipt);
       const publishable = { ...receipt, receiptRef: receiptLocation.ref };
-      checkpointMailboxReceiptPublication(state, publishable, publicationBudget.publish(publishable));
+      checkpointMailboxReceiptPublication(state, receipt, publicationBudget.publish(publishable));
       return Object.freeze({ receipt, execution: terminalExecution, receiptLocation });
     },
     shouldYieldAfterTerminal: shouldRolloverMailboxGenerationAfterTerminal,

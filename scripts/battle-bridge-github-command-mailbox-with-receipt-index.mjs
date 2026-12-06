@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { refreshMailboxReceiptIndex } from '../shared/agents/mailboxReceiptIndex.mjs';
+import { projectMailboxReceiptRequestId } from '../shared/agents/battleBridgeGitHubCommandMailbox.mjs';
 import { resolveSharedWorkspaceRuntimeConfig } from '../shared/agents/sharedWorkspaceRuntimeConfig.mjs';
 import {
   MAILBOX_PROCESS_SOURCE_HEAD,
@@ -12,7 +13,7 @@ import {
   runBattleBridgeGitHubCommandMailbox,
   serializeBoundedReceiptJson,
 } from './battle-bridge-github-command-mailbox.mjs';
-import { verifyMailboxOutboxGuardLease } from './battle-bridge-github-command-mailbox-outbox-guard-v1.mjs';
+import { readJsonObject, verifyMailboxOutboxGuardLease } from './battle-bridge-github-command-mailbox-outbox-guard-v1.mjs';
 import {
   createWindowsSafeMailboxReceiptFilename,
   getReadableMailboxReceiptFilenames,
@@ -272,7 +273,10 @@ export function reconcileStaleAcceptedMailboxReceipts({
     });
   }
 
-  const state = readBoundedJsonFile(paths.statePath);
+  // Canonical state shares the parent guard's 32 MiB bound and file-identity
+  // checks. Individual receipt files retain their separate 256 KiB boundary.
+  let state = null;
+  try { state = readJsonObject(paths.statePath); } catch {}
   if (!state) {
     return Object.freeze({
       ok: false,
@@ -301,6 +305,17 @@ export function reconcileStaleAcceptedMailboxReceipts({
   const timestampUtc = new Date(nowMs).toISOString();
   const acceptedIds = [...new Set(Array.isArray(state.acceptedRequestIds) ? state.acceptedRequestIds.map(String) : [])]
     .filter((requestId) => SAFE_REQUEST_ID_PATTERN.test(requestId));
+  if (acceptedIds.some((requestId) => !projectMailboxReceiptRequestId(requestId))) {
+    return Object.freeze({
+      ok: false,
+      blocker: 'MAILBOX_ACCEPTED_RECEIPT_IDENTITY_UNSAFE',
+      finalVerdict: 'MAILBOX_ACCEPTED_RECONCILIATION_BLOCKED',
+      reconciledCount: 0,
+      expiredCount: 0,
+      freshCount: 0,
+      replayPerformed: false,
+    });
+  }
   let reconciledCount = 0;
   let expiredCount = 0;
   let freshCount = 0;

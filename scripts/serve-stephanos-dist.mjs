@@ -13,6 +13,7 @@ import {
   readDistMetadataJson,
   extractEmbeddedHtmlMetadata,
   stephanosDistMetadataPath,
+  resolveSpatialBridgeDistIconPath,
 } from './stephanos-build-utils.mjs';
 import { createStephanosLocalUrls } from '../shared/runtime/stephanosLocalUrls.mjs';
 import { getSystemPanelToggleDefinitions } from '../shared/runtime/systemPanelToggleRegistry.mjs';
@@ -555,6 +556,9 @@ async function probeLauncherCriticalSourceTruth(origin) {
 }
 
 function resolveRequestFile(requestPath) {
+  const generatedIconPath = resolveSpatialBridgeDistIconPath(requestPath);
+  if (generatedIconPath) return { filePath: generatedIconPath };
+
   if (requestPath === '/apps/stephanos/dist') {
     return { redirectTo: distMountPath };
   }

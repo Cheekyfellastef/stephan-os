@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+// The existing PowerShell 5.1 CI entry also exercises real launcher functions.
+import './windows-ignition-browser-surfaces.test.mjs';
 
 const WINDOWS_LAUNCHER_PS1 = new URL('../windows/Launch-Stephanos-Local.ps1', import.meta.url);
 const WINDOWS_LAUNCHER_CMD = new URL('../windows/Launch-Stephanos-Local.cmd', import.meta.url);
@@ -88,7 +90,7 @@ test('launcher-root cockpit mode still resolves launcher and runtime browser sur
   );
   assert.match(
     script,
-    /'cockpit' \{ return @\(\$surfaceMap\.launcher, \$surfaceMap\.runtime\) \}/m,
+    /'cockpit' \{ return @\(\$surfaceMap\.launcher, \$surfaceMap\.runtime, \$surfaceMap\.openclaw\) \}/m,
     'cockpit mode must still open both launcher and runtime surfaces',
   );
 });
@@ -122,8 +124,8 @@ test('desktop Ignite approval helper resolves and logs PR worktree root', async 
 
 test('desktop Ignite approval helper preserves operator-gated recovery safety locks', async () => {
   const script = await readFile(WINDOWS_IGNITE_APPROVAL_PS1, 'utf8');
-  assert.match(script, /\$normalIgniteCommand = 'npm run stephanos:ignite'/m, 'normal desktop Ignite must run safe default ignition first');
-  assert.match(script, /\$approvedIgniteCommand = 'npm run stephanos:ignite -- --approve-local-merge'/m, 'approved path must run the explicit approved recovery command');
+  assert.match(script, /\$normalIgniteCommand = "npm run stephanos:ignite -- --expected-main \$requestedHead"/m, 'normal desktop Ignite must run safe default ignition pinned to the requesting head');
+  assert.match(script, /\$approvedIgniteCommand = "npm run stephanos:ignite -- --approve-local-merge --expected-main \$requestedHead"/m, 'approved path must preserve explicit recovery approval and the requesting head');
   assert.match(script, /Test-GeneratedDistRecoveryAvailable[\s\S]*?\$Packet\.localOnlyDistOnly -eq \$true[\s\S]*?--approve-local-merge/m, 'approve button must be gated by generated-dist-only recovery availability');
   assert.match(script, /if \(\$approvalAvailable\) \{[\s\S]*?Approve local recovery/m, 'approve button must only be added when recovery is available');
   assert.match(script, /elseif \(\$sourceDivergence\) \{[\s\S]*?View source divergence details[\s\S]*?Copy source merge repair packet[\s\S]*?Start approved source merge check/m, 'source divergence popup must offer assistance instead of generated-dist approval');
@@ -133,7 +135,7 @@ test('desktop Ignite approval helper preserves operator-gated recovery safety lo
   assert.match(script, /Popup failed[\s\S]*?run: \$approvedIgniteCommand/m, 'generated-dist popup failure must fall back to clear CLI repair instruction');
   assert.match(script, /Popup failed[\s\S]*?source-merge-repair-packet/m, 'source divergence popup failure must emit a repair packet');
   assert.match(script, /no auto-push[\s\S]*?no Codex auto-dispatch[\s\S]*?no OpenClaw unlock[\s\S]*?no merge-ready flip/m, 'popup must show safety locks remain closed');
-  assert.match(script, /\$approvedOpenClawRestartCommand = 'npm run stephanos:ignite -- --approve-openclaw-service-restart'/m, 'OpenClaw recovery must use explicit approved restart command');
+  assert.match(script, /\$approvedOpenClawRestartCommand = "npm run stephanos:ignite -- --approve-openclaw-service-restart --expected-main \$requestedHead"/m, 'OpenClaw recovery must retain its explicit approved restart and requesting head');
   assert.match(script, /Test-OpenClawRestartAvailable[\s\S]*?connectionVerdict -eq 'openclaw-service-running-not-connected'[\s\S]*?details.service.exists -eq \$true[\s\S]*?details.service.verified -eq \$true[\s\S]*?endpointIdentityVerified -eq \$true[\s\S]*?portOwnerVerified -eq \$true/m, 'OpenClaw restart button must be gated by known safe readiness state');
   assert.match(script, /Restart OpenClaw service/m, 'desktop popup must expose the exact safe OpenClaw restart button label');
   assert.match(script, /OpenClaw appears to have started on power-up, but failed readiness\/connection health/m, 'OpenClaw popup must explain startup connect recovery cause');
@@ -157,9 +159,10 @@ test('ignition button path selects splash/status browser UI before launcher-root
   assert.match(script, /Show-IgnitionSplashScreen[\s\S]*?\$port4173Before = Get-PortListenerSnapshot -Port 4173/m, 'splash/status UI must be shown before launcher process probing/startup');
 });
 
-test('ignition process output is minimized and redirected instead of primary PowerShell wall UI', async () => {
+test('ignition process output stays hidden and redirected in attended and unattended modes', async () => {
   const script = await readFile(WINDOWS_LAUNCHER_PS1, 'utf8');
-  assert.match(script, /Start-Process -FilePath 'powershell\.exe' -WorkingDirectory \$repoRoot -WindowStyle Minimized -RedirectStandardOutput \$stdoutLog -RedirectStandardError \$stderrLog/m, 'PowerShell process must be minimized and redirected to bounded logs');
+  assert.match(script, /Start-Process -FilePath 'powershell\.exe' -WorkingDirectory \$repoRoot -WindowStyle \$childWindowStyle -RedirectStandardOutput \$stdoutLog -RedirectStandardError \$stderrLog/m, 'PowerShell process must retain bounded log redirects with the adjudicated window style');
+  assert.match(script, /\$childWindowStyle = 'Hidden'/m, 'attended and unattended helpers keep the console hidden while explicit approval dialogs retain their existing behavior');
   assert.doesNotMatch(script, /Start-Process -FilePath 'powershell\.exe'[\s\S]*?'-NoExit'/m, 'launcher must not keep a visible PowerShell wall open as the primary UI');
 });
 
@@ -189,9 +192,9 @@ test('ignition records bounded status and log destinations in proof workspace', 
 
 test('ignition failure status preserves exact blocker and next operator action', async () => {
   const script = await readFile(WINDOWS_LAUNCHER_PS1, 'utf8');
-  assert.match(script, /\$childBlocker = Get-LauncherChildBlocker[\s\S]*\$surfacedBlocker = if \(\$childBlocker -and \$childBlocker\.message\)/m, 'failure status must prefer child ignition blocker when available');
-  assert.match(script, /Write-IgnitionStatus -Phase 'blocked' -Message \$surfacedBlocker[\s\S]*parentFailure = \$Step[\s\S]*childIgnitionBlocker = \$childBlocker/m, 'failure status must preserve parent failure and child blocker payload');
-  assert.match(script, /Write-IgnitionSupportSnapshot -Verdict 'blocked'[\s\S]*childIgnitionBlocker = \$childBlocker/m, 'support snapshot must receive child blocker payload');
+  assert.match(script, /function Fail-Step[\s\S]*if \(-not \$Outcome\)[\s\S]*Get-IgnitionStatusProjection -Phase 'blocked' -Message \$Step[\s\S]*childIgnitionBlocker = \$childBlocker/m, 'current failure must remain primary and retain child evidence');
+  assert.match(script, /Publish-IgnitionTerminalOutcome -Outcome \$Outcome[\s\S]*\$surfacedBlocker = \$Outcome\.blocker/m, 'failure publication and presentation must consume the same adjudicated outcome');
+  assert.match(script, /function Publish-IgnitionTerminalOutcome[\s\S]*Write-IgnitionSupportSnapshot -Verdict \$verdict -Outcome \$Outcome/m, 'support snapshot must consume the same outcome and nested child evidence');
 });
 
 
@@ -215,8 +218,8 @@ test('ignition status preserves destination paths, blocker actions, and non-prim
   assert.match(script, /destinations = \[ordered\]@\{ statusPath = \$ignitionStatusPath; splashPath = \$ignitionSplashPath; logRoot = \(Join-Path \$ignitionProofRoot 'logs'\); transcriptPath = \$ignitionTranscriptPath; supportSnapshotPath = \$ignitionSupportSnapshotPath \}/m, 'status payload must record status, splash, and log destinations');
   assert.match(script, /aria-label="Blocker and operator action"/m, 'splash must reserve browser-visible blocker/operator-action space');
   assert.match(script, /currentStage = 'blocked'/m, 'blocked status must preserve blocked currentStage');
-  assert.match(script, /nextOperatorAction = \$nextOperatorAction/m, 'blocked status must project computed next operator action');
-  assert.match(script, /blocker = \$surfacedBlocker/m, 'blocked status must project surfaced blocker');
+  assert.match(script, /nextOperatorAction = if \(\$Extra\.ContainsKey\('nextOperatorAction'\)\)/m, 'blocked status must preserve adjudicated operator action');
+  assert.match(script, /blocker = if \(\$Extra\.ContainsKey\('blocker'\)\)/m, 'blocked status must preserve adjudicated blocker');
   assert.match(script, /primaryUi = 'splash-status-browser'/m, 'splash/status browser must remain primary UI');
   assert.match(script, /\$visiblePowerShellRequired = \$false/m, 'VISIBLE_POWERSHELL_REQUIRED=False must remain encoded');
 });
@@ -253,7 +256,7 @@ test('ready ignition status marks all launcher stages complete', async () => {
   const script = await readFile(WINDOWS_LAUNCHER_PS1, 'utf8');
   assert.match(script, /\$ready = \$CurrentStageId -eq 'ready'/m, 'ready status must be explicitly detected');
   assert.match(script, /if \(\$ready\) \{\s*'complete'\s*\}/m, 'ready status must mark all stages complete');
-  assert.match(script, /Write-IgnitionStatus -Phase 'ready'[\s\S]*currentStage = 'ready'/m, 'final ready status must request ready stage projection');
+  assert.match(script, /function Complete-IgnitionLaunch[\s\S]*Get-IgnitionStatusProjection -Phase 'ready'[\s\S]*Complete-IgnitionLaunch -Extra @\{ currentStage = 'ready'/m, 'final completion must publish the adjudicated ready stage');
 });
 
 test('status page shows OpenClaw startup state from ignition child logs', async () => {
@@ -294,7 +297,7 @@ test('Windows launcher splash/status handoff reads Battle Bridge supervisor curr
   const script = await readFile(WINDOWS_LAUNCHER_PS1, 'utf8');
   assert.match(script, /\$battleBridgeSupervisorCurrentPath = Join-Path \$canonicalSharedWorkspaceRoot 'status\/battle-bridge-ignition-supervisor-current\.json'[\s\S]*Get-BattleBridgeSupervisorCurrentRecord/m, 'launcher must read supervisor current record from canonical workspace');
   assert.match(script, /Convert-SupervisorRecordToIgnitionStatus[\s\S]*battleBridgeSupervisor = \$SupervisorRecord/m, 'splash payload must project supervisor truth instead of a second independent splash truth');
-  assert.match(script, /if \(\$supervisorStatus -and \(\$supervisorStatus\.trafficLight -eq 'green' -or \$supervisorStatus\.phase -eq 'blocked'\)\)/m, 'green or blocked supervisor truth must override pending splash cards');
+  assert.match(script, /function Resolve-IgnitionStatusProjection[\s\S]*Test-BattleBridgeSupervisorFinalContract[\s\S]*desktop-ignition-service-proof-unproven/m, 'desktop completion must consume the shared current-head service contract');
 });
 
 test('desktop ignition gives eligible control-plane failure one Sovereign Commander repair and one retry', async () => {

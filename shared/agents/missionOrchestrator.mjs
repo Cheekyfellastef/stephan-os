@@ -1,5 +1,7 @@
 import { projectGoalAdmissionRequiredTestsV1, projectStrengthenedRetryTestsV1 } from './goalAdmissionRequiredTestsV1.mjs';
 import { isModelTransportFailureV1, modelTransportFailureProofMatchesV1 } from './modelTransportFailureRetryV1.mjs';
+import { isKnownMalformedPatchRetryV1, knownMalformedPatchEvidenceMatchesV1 } from './knownMalformedPatchRetryV1.mjs';
+import { validateExternalMergeObservationV1, hasExternalMergeObservationV1 } from './externalMergeObservationV1.mjs';
 
 const MAX_REPAIR_ROUNDS = 3;
 const SHA40_PATTERN = /^[a-f0-9]{40}$/;
@@ -96,16 +98,19 @@ function scopeAllowsPath(scope, value) {
 
 // A repaired failed-task plan may reduce mutation authority, never enlarge it.
 // Evaluate containment with the same path semantics used at result ingestion.
-export function projectNarrowedMissionSourceScopeV1(previous, next) {
-  const invalid = () => Object.freeze({ valid: false, allowedFiles: Object.freeze([]) });
-  const validScope = value => typeof value === 'string' && value === normalizePath(value)
+function validMissionSourceScope(value) {
+  return typeof value === 'string' && value === normalizePath(value)
     && !isUnsafePath(value)
     && (value === '**' || /^[A-Za-z0-9._/-]+(?:\/\*\*)?$/.test(value))
     && !value.split('/').some(part => !part || part === '.')
     && !value.replace(/\/\*\*$/, '').includes('*');
+}
+
+export function projectNarrowedMissionSourceScopeV1(previous, next) {
+  const invalid = () => Object.freeze({ valid: false, allowedFiles: Object.freeze([]) });
   if (!Array.isArray(previous) || !previous.length || !Array.isArray(next) || !next.length
-      || [...previous].some(value => value !== '**' && !validScope(value))
-      || [...next].some(value => value === '**' || !validScope(value))) return invalid();
+      || [...previous].some(value => value !== '**' && !validMissionSourceScope(value))
+      || [...next].some(value => value === '**' || !validMissionSourceScope(value))) return invalid();
   const allowedFiles = [...new Set(next)];
   if (new Set(allowedFiles.map(value => value.toLowerCase())).size !== allowedFiles.length) return invalid();
   for (const candidate of allowedFiles) {
@@ -245,6 +250,7 @@ function activeAgentForPhase(state) {
 function derivePhase(state) {
   if (state.cancelled) return 'CANCELLED';
   if (state.blockers.length) return 'BLOCKED';
+  if (hasExternalMergeObservationV1(state)) return 'VERIFYING';
   if (state.currentMainAcceptance?.verified === true) return 'COMPLETE';
   if (state.missionKind === 'live-runtime-investigation') {
     if (!state.dispatch.startedAt) return 'LIVE_RUNTIME_INVESTIGATION';
@@ -269,6 +275,10 @@ function derivePhase(state) {
 }
 
 function nextActionForPhase(state) {
+  if (state.currentPhase === 'VERIFYING' && hasExternalMergeObservationV1(state)) {
+    return { type: 'RECONCILE_GOAL_ACCEPTANCE', owner: 'Verification Judge', approvalRequired: false,
+      sourceIntegrationObserved: true, historicalApprovalProven: false, runtimeMutationAuthority: false };
+  }
   const actions = {
     CREATE_WORKTREE: { type: 'OPENCLAW_SIGNED_OPERATION', operation: 'create-worktree', owner: 'OpenClaw', approvalRequired: false },
     AGENT_IMPLEMENTATION: { type: 'DISPATCH_AGENT', adapter: text(state.dispatch?.adapter, 'codex'), owner: text(state.dispatch?.adapter, 'codex'), approvalRequired: false },
@@ -323,8 +333,9 @@ function block(state, reason, timestamp) {
   return refreshDerivedState(state, timestamp);
 }
 
-export function createMissionOrchestratorState(input = {}, options = {}) {
-  const timestamp = nowIso(options);
+// Intake and read-only readiness share these existing checks. This projection
+// does not create a mission, derive lifecycle or grant execution authority.
+export function projectMissionOrchestratorInputValidationV1(input = {}) {
   const resolvedMissionKind = missionKind(input);
   const missionId = text(input.missionId).toLowerCase();
   const allowedFiles = unique(list(input.allowedFiles).map(normalizePath));
@@ -342,6 +353,48 @@ export function createMissionOrchestratorState(input = {}, options = {}) {
 
   const branch = text(input.branch || `orchestrator/${missionId}`);
   if (!SAFE_BRANCH_PATTERN.test(branch)) blockers.push('Mission branch is missing or outside the approved agent branch families.');
+  return Object.freeze({ missionKind: resolvedMissionKind, missionId, branch,
+    allowedFiles: Object.freeze(allowedFiles),
+    requiredEvidence: Object.freeze(unique(list(input.requiredEvidence).map(text))),
+    requiredTests: Object.freeze(unique(list(input.requiredTests).map(text))),
+    blockers: Object.freeze(blockers), valid: blockers.length === 0 });
+}
+
+// Validate an existing record without manufacturing intake defaults or resetting
+// custody. Capacity selection is still separate from authenticated pickup.
+export function projectMissionOrchestratorSourceAdmissionV1(state = {}) {
+  const mission = state && typeof state === 'object' && !Array.isArray(state) ? state : {};
+  const intake = projectMissionOrchestratorInputValidationV1({ ...mission, branch: mission.git?.branch });
+  const blockers = [...intake.blockers];
+  if (mission.schemaVersion !== MISSION_ORCHESTRATOR_SCHEMA_VERSION) blockers.push('Canonical mission state schema is not proven.');
+  if (mission.missionKind !== 'implementation') blockers.push('Existing implementation mission kind is not proven.');
+  if (mission.missionId !== intake.missionId) blockers.push('Canonical mission identity is not proven.');
+  if (typeof mission.git?.branch !== 'string' || mission.git.branch !== intake.branch) blockers.push('Existing mission branch is not proven; intake defaults cannot supply it.');
+  for (const field of ['allowedFiles', 'requiredTests', 'requiredEvidence']) {
+    if (!Array.isArray(mission[field]) || JSON.stringify(mission[field]) !== JSON.stringify(intake[field])) {
+      blockers.push(`Existing mission ${field} is not canonical.`);
+    }
+  }
+  if (!intake.allowedFiles.every(value => value === '**' || validMissionSourceScope(value))) blockers.push('Existing mission source scope is not canonical.');
+  const tests = projectGoalAdmissionRequiredTestsV1(mission.requiredTests);
+  if (!tests.valid || !tests.supplied) blockers.push('Existing mission test plan is not admissible.');
+  if (!Array.isArray(mission.blockers) || mission.blockers.length) blockers.push('Existing mission blockers are unresolved or unproven.');
+  if (mission.cancelled !== false) blockers.push('Existing mission cancellation state is not proven clear.');
+  if (mission.continuity?.parkingStatus !== MISSION_CONTINUITY_PARKING_STATUS.ACTIVE) blockers.push('Existing mission continuity is not active.');
+  if (mission.dispatch?.status !== 'pending') blockers.push('Existing mission dispatch is not pending; preserve its current custody.');
+  let derivedPhase = '';
+  try { derivedPhase = derivePhase(mission); } catch { /* Incomplete state cannot prove a source phase. */ }
+  if (!['AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED'].includes(mission.currentPhase) || mission.currentPhase !== derivedPhase) {
+    blockers.push('Existing mission source phase is not proven by canonical lifecycle.');
+  }
+  return Object.freeze({ valid: blockers.length === 0, blockers: Object.freeze(unique(blockers)) });
+}
+
+export function createMissionOrchestratorState(input = {}, options = {}) {
+  const timestamp = nowIso(options);
+  const validation = projectMissionOrchestratorInputValidationV1(input);
+  const { missionId, branch, allowedFiles, missionKind: resolvedMissionKind } = validation;
+  const blockers = [...validation.blockers];
   const state = {
     schemaVersion: MISSION_ORCHESTRATOR_SCHEMA_VERSION,
     missionId,
@@ -358,8 +411,8 @@ export function createMissionOrchestratorState(input = {}, options = {}) {
     repositoryRoot: text(input.repositoryRoot),
     baseBranch: text(input.baseBranch, 'main'),
     allowedFiles: allowedFiles.filter((path) => !isUnsafePath(path)),
-    requiredEvidence: unique(list(input.requiredEvidence).map(text)),
-    requiredTests: unique(list(input.requiredTests).map(text)),
+    requiredEvidence: [...validation.requiredEvidence],
+    requiredTests: [...validation.requiredTests],
     browserProofRequired: input.browserProofRequired === true,
     activeAgent: { agentId: 'none', label: 'None', role: 'none', status: 'idle' },
     supportingAgents: resolvedMissionKind === 'live-runtime-investigation'
@@ -434,8 +487,13 @@ export function applyMissionOrchestratorEvent(currentState, event = {}, options 
   state.timeline.push({ eventType, timestamp, summary: text(event.summary, eventType) });
 
   if (eventType === 'AGENT_FAILURE_RETRY_ADMITTED') {
+    // The mission store authenticates this one registered failure under its lock.
+    // Raw reducer data is never the production authorization boundary.
+    const knownPatchRetry = isKnownMalformedPatchRetryV1(currentState);
+    if (knownPatchRetry && !knownMalformedPatchEvidenceMatchesV1(event.retryKnownMalformedPatchProof,
+      currentState, event.retryPlanSourceHead)) return block(state, 'Known malformed-patch retry requires native source and terminal evidence.', timestamp);
     const parkedRetry = state.continuity.parkingStatus === MISSION_CONTINUITY_PARKING_STATUS.PARKED_BLOCKED
-      && isRetryableParkedAgentFailure(state.blockers, state.requiredTests);
+      && (isRetryableParkedAgentFailure(state.blockers, state.requiredTests) || knownPatchRetry);
     if (state.continuity.parkingStatus !== MISSION_CONTINUITY_PARKING_STATUS.ACTIVE && !parkedRetry) return block(state, 'Retry admission requires active mission continuity or bounded parked agent failures.', timestamp);
     const transportRetry = state.blockers.some(isModelTransportFailureV1);
     if (transportRetry && (state.blockers.length !== 1
@@ -447,19 +505,20 @@ export function applyMissionOrchestratorEvent(currentState, event = {}, options 
     const narrowedScope = event.retryAllowedFiles === undefined ? null
       : projectNarrowedMissionSourceScopeV1(state.allowedFiles, event.retryAllowedFiles);
     if (narrowedScope && (!narrowedScope.valid || !SHA40_PATTERN.test(text(event.retryPlanSourceHead)) || state.blockers.length !== 1
-        || state.blockers[0] !== 'SOURCE_ARTIFACT_DIFF_CHECK_FAILED')) {
+        || (state.blockers[0] !== 'SOURCE_ARTIFACT_DIFF_CHECK_FAILED' && !knownPatchRetry))) {
       return block(state, 'Retry scope reduction requires the original bounded source-diff failure and cannot widen authority.', timestamp);
     }
     const strengthened = event.retryRequiredTests === undefined ? null
       : projectStrengthenedRetryTestsV1(state.requiredTests, event.retryRequiredTests, narrowedScope?.allowedFiles || state.allowedFiles);
-    if ((state.blockers.includes('SOURCE_ARTIFACT_DIFF_CHECK_FAILED') && (state.blockers.length !== 1 || !strengthened?.valid)) || (strengthened && !strengthened.valid)) {
+    if (((state.blockers.includes('SOURCE_ARTIFACT_DIFF_CHECK_FAILED') || knownPatchRetry) && (state.blockers.length !== 1 || !strengthened?.valid || (knownPatchRetry && !narrowedScope?.valid))) || (strengthened && !strengthened.valid)) {
       return block(state, 'Parked source retry requires strengthened independent acceptance without weakening the consumed plan.', timestamp);
     }
     if (state.currentPhase !== 'BLOCKED' || state.dispatch?.status !== 'failed') {
       return block(state, 'Retry admission requires a BLOCKED mission with a failed agent dispatch.', timestamp);
     }
     const retryableBlockers = unique(list(event.retryableBlockers).map(text));
-    const retryable = reason => isRetryableAgentFailureBlocker(reason, state.requiredTests);
+    const retryable = reason => isRetryableAgentFailureBlocker(reason, state.requiredTests)
+      || (knownPatchRetry && reason === currentState.blockers[0]);
     const currentRetryable = state.blockers.filter(retryable);
     const nonRetryable = state.blockers.filter((reason) => !retryable(reason));
     if (!retryableBlockers.length
@@ -477,6 +536,7 @@ export function applyMissionOrchestratorEvent(currentState, event = {}, options 
       retryableAgentFailures: retryableBlockers,
       retryReceiptId: text(event.receipt?.receiptId || event.receipt?.id),
       previousRequiredTests: [...state.requiredTests],
+      ...(knownPatchRetry ? { retryKnownMalformedPatchProof: clone(event.retryKnownMalformedPatchProof) } : {}),
       ...(transportRetry ? { retryProviderFailureProof: clone(event.retryProviderFailureProof),
         retryPlanSourceHead: event.retryPlanSourceHead } : {}),
       ...(narrowedScope ? { previousAllowedFiles: [...state.allowedFiles], allowedFiles: [...narrowedScope.allowedFiles],
@@ -819,6 +879,20 @@ export function applyMissionOrchestratorEvent(currentState, event = {}, options 
     state.approval.status = 'approved';
     state.approval.decidedAt = timestamp;
     state.approval.suppliedTokenHash = SHA256_PATTERN.test(text(event.approvalTokenHash)) ? text(event.approvalTokenHash) : '';
+  } else if (eventType === 'EXTERNAL_PULL_REQUEST_MERGE_OBSERVED') {
+    const validation = validateExternalMergeObservationV1(currentState, event.observation, timestamp);
+    if (!validation.valid) return block(state, validation.errors.join(':'), timestamp);
+    if (event.expectedRevision !== currentState.revision
+        || event.expectedCurrentPhase !== currentState.currentPhase
+        || event.receipt?.source !== 'completion-guardian-github-observation'
+        || event.receipt?.evidenceType !== 'github-merged-observation'
+        || !SHA256_PATTERN.test(event.receipt?.commandOutputHash || '')
+        || !appendReceipt(state, event.receipt)) {
+      return block(state, 'EXTERNAL_MERGE_RECEIPT_UNPROVEN', timestamp);
+    }
+    state.externalMergeObservation = { ...event.observation,
+      receiptId: event.receipt.receiptId, evidenceSha256: event.receipt.commandOutputHash,
+      historicalApprovalProven: false, runtimeMutationAuthority: false, goalAcceptanceProven: false };
   } else if (eventType === 'PULL_REQUEST_MERGED') {
     if (state.currentPhase !== 'MERGE_PULL_REQUEST' || state.approval.status !== 'approved') return block(state, 'Merge receipt arrived without exact approved merge authority.', timestamp);
     if (!appendReceipt(state, event.receipt)) return block(state, 'Merge requires a valid deterministic receipt.', timestamp);

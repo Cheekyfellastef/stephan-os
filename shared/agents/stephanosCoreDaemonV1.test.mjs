@@ -27,6 +27,7 @@ test('core daemon is a coordinator, not a second authority plane', () => {
     sourceHead: HEAD,
     sovereignCommanderHealthy: true,
     backendHealthy: true,
+    ui4173BuildIdentityHealthy: true,
     missionWorkerHeartbeatAgeMs: 10_000,
     gamingActive: false,
   });
@@ -79,6 +80,7 @@ test('worker health requires a measured age within the existing five minute wind
   for (const [age, healthy] of [[0, true], [299999.5, true], [300000, true], [300001, false]]) {
     const state = projectStephanosCoreDaemonState({
       sourceHead: HEAD, sovereignCommanderHealthy: true, backendHealthy: true,
+      ui4173BuildIdentityHealthy: true,
       missionWorkerHeartbeatAgeMs: age,
     });
     assert.equal(state.missionWorkerHeartbeatAgeMs, age);
@@ -94,6 +96,8 @@ test('Core gaming posture uses canonical VR governor state and never admits unkn
     governorVersion: 3, updatedAtUtc: new Date(now).toISOString(),
     active: false, phase: 'NORMAL', flatGameActive: false, airLinkActive: false,
     realAirLinkActive: false, virtualAirLinkTestActive: false, prepareLeaseActive: false,
+    nativeProbeCustodyHeld: false, dependencyObservationKnown: true,
+    localModelAllowed: true, heavyModelAllowed: true, evictionHealthy: true,
   };
   assert.equal(coreGamingProtectionFromGovernor(normal, now), false);
   for (const state of [
@@ -105,6 +109,9 @@ test('Core gaming posture uses canonical VR governor state and never admits unkn
     { ...normal, updatedAtUtc: new Date(now - 15001).toISOString() },
     { ...normal, updatedAtUtc: new Date(now + 1).toISOString() },
     { ...normal, updatedAtUtc: undefined }, { ...normal, governorVersion: 2 },
+    ...['nativeProbeCustodyHeld', 'dependencyObservationKnown', 'localModelAllowed', 'heavyModelAllowed', 'evictionHealthy']
+      .flatMap(key => [{ ...normal, [key]: key === 'nativeProbeCustodyHeld' },
+        { ...normal, [key]: undefined }, { ...normal, [key]: 'false' }]),
     ...['flatGameActive','airLinkActive','realAirLinkActive','virtualAirLinkTestActive','prepareLeaseActive']
       .flatMap(key => [{ ...normal, [key]: true }, { ...normal, [key]: undefined }]),
   ]) assert.equal(coreGamingProtectionFromGovernor(state, now), true);

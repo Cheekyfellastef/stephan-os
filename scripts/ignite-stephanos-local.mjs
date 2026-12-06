@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, copyFileSync, cpSync, existsSync, lstatSync, opendirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve, win32 as pathWin32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { types } from 'node:util';
 import { readLocalBuildState, probeExistingLocalServer } from './stephanos-ignition-preflight.mjs';
 import { projectIgnitionCockpit } from './ignition-cockpit-model.mjs';
 import { projectGitBranchIntelligence } from './git-branch-intelligence.mjs';
@@ -1146,6 +1147,11 @@ const ROOT_RUNTIME_ALLOWLIST_PREFIXES = [
   'memory/dreaming/light/',
   'memory/dreaming/rem/',
 ];
+const ROOT_RUNTIME_STATE_PREFIXES = [
+  // Runtime state directories: memory entries and OpenClaw staged media
+  'memory/',
+  'media/inbound/',
+];
 const DEPENDENCY_DIR_PREFIXES = ['node_modules/', 'stephanos-server/node_modules/', 'stephanos-ui/node_modules/'];
 const SECRETS_PATTERN = /(^|\/)(\.env($|\.)|.*(secret|token|credential|passwd|password|private[-_]?key).*)/i;
 const ALLOWLIST_UNTRACKED_AUTOCLEAN_PREFIXES = [APPROVED_GENERATED_DIST_PREFIX];
@@ -1169,6 +1175,9 @@ const APPROVED_IGNORED_LOCAL_AGGREGATE_PATHS = new Set([
   '.stephanos/local-state-checkpoints/',
   'VR-Research-Lab/local-manifests/',
   'stephanos-server/data/local-rag/',
+  // Runtime state aggregates: memory entries and OpenClaw staged media
+  'memory/',
+  'media/inbound/',
 ]);
 
 function normalizeGitPath(rawPath) {
@@ -1217,6 +1226,10 @@ function isAllowlistedRootRuntimePath(path) {
   return ROOT_RUNTIME_ALLOWLIST_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
+function isRootRuntimeStatePath(path) {
+  return ROOT_RUNTIME_STATE_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
 function classifyStatusEntry(entry) {
   // Ignored local state is not source truth, but the exception is deliberately
   // status- and path-exact. Tracked/untracked lookalikes and children surfaced by
@@ -1228,6 +1241,9 @@ function classifyStatusEntry(entry) {
   if (entry.paths.some((path) => KNOWN_SOURCE_FILES.has(path) || KNOWN_SOURCE_PREFIXES.some((prefix) => path.startsWith(prefix)))) return 'meaningful-source-dirt';
   if (entry.paths.every((path) => path === RUNTIME_MEMORY_PATH)) return 'runtime-state';
   if (entry.status.includes('?') && entry.paths.every((path) => isTransientRootTmpDirectoryStatusPath(path))) return 'runtime-state';
+  // Runtime state directories: memory entries and OpenClaw inbound media
+  // Classified as runtime-state to preserve during normal ignition, not cleaned like transient-root-data
+  if (entry.paths.every((path) => isRootRuntimeStatePath(path))) return 'runtime-state';
   if (entry.paths.every((path) => isAllowlistedRootRuntimePath(path))) return 'transient-root-data';
   if (entry.paths.every((path) => isDependencyDirtPath(path))) return 'dependency-dirt';
   if (entry.paths.every((path) => isApprovedGeneratedDistPath(path))) return 'approved-generated-dist';
@@ -1245,7 +1261,10 @@ export function classifyIgnitionDirtPath(path) {
   const normalized = normalizeGitPath(path);
   if (SECRETS_PATTERN.test(normalized)) return 'HARD_BLOCK';
   if (isTransientRootTmpDirectoryStatusPath(normalized)) return 'RUNTIME_CHECKPOINT_CLEAN';
-  if (normalized === RUNTIME_MEMORY_PATH || isAllowlistedRootRuntimePath(normalized)) return 'RUNTIME_CHECKPOINT_CLEAN';
+  // Runtime state directories: preserved during normal ignition
+  if (normalized === RUNTIME_MEMORY_PATH || isRootRuntimeStatePath(normalized)) return 'RUNTIME_STATE_PRESERVE';
+  // Transient root data: checkpointed before clean
+  if (isAllowlistedRootRuntimePath(normalized)) return 'RUNTIME_CHECKPOINT_CLEAN';
   if (isSanctionedOpenClawWorkspacePath(normalized)) return 'OPENCLAW_RUNTIME_WORKSPACE_ALLOWED';
   if (isDependencyDirtPath(normalized)) return 'DEPENDENCY_WARNING';
   if (isApprovedGeneratedDistPath(normalized)) return 'AUTO_CLEAN_GENERATED';
@@ -1559,9 +1578,11 @@ export function collectRuntimeStatePaths(statusAssessment) {
   return Array.from(runtimePaths).sort();
 }
 
+const RUNTIME_STATE_CHECKPOINT_ROOT = '.stephanos/local-state-checkpoints';
+
 export function createRuntimeStateCheckpoint(runtimePaths, options = {}) {
   const {
-    checkpointRoot = '.stephanos/local-state-checkpoints',
+    checkpointRoot = RUNTIME_STATE_CHECKPOINT_ROOT,
     now = () => new Date(),
     pathExists = (filePath) => existsSync(filePath),
     makeDir = (dirPath) => mkdirSync(dirPath, { recursive: true }),
@@ -1658,6 +1679,67 @@ export function checkpointAndRemoveTransientRootData(options = {}) {
   return checkpointPath;
 }
 
+function readCheckpointDataField(record, key, failure) {
+  if (!record || typeof record !== 'object' || types.isProxy(record)) throw new Error(failure);
+  const field = Object.getOwnPropertyDescriptor(record, key);
+  if (!field || !Object.hasOwn(field, 'value')) throw new Error(failure);
+  return field.value;
+}
+
+function checkpointDataProperties(record) {
+  // Preserve optional own data metadata without invoking accessors. Only the
+  // validated fields below are consumed by restoration.
+  return Object.fromEntries(Object.entries(Object.getOwnPropertyDescriptors(record))
+    .filter(([, field]) => field.enumerable && Object.hasOwn(field, 'value'))
+    .map(([key, field]) => [key, field.value]));
+}
+
+function admitRuntimeStateCheckpoint(checkpointState, runtimePaths) {
+  const directoryFailure = 'missing checkpoint directory';
+  if (Array.isArray(checkpointState)) throw new Error(directoryFailure);
+  const checkpointDir = readCheckpointDataField(checkpointState, 'checkpointDir', directoryFailure);
+  if (typeof checkpointDir !== 'string' || !checkpointDir.trim()) {
+    throw new Error('missing checkpoint directory');
+  }
+  // Preflight uses the canonical producer's default root. Do not normalize a
+  // traversal or Windows path alias into a different restoration location.
+  if (!checkpointDir.startsWith(`${RUNTIME_STATE_CHECKPOINT_ROOT}/`)
+      || /[\\<>:"|?*\u0000-\u001f\u007f]/.test(checkpointDir)
+      || checkpointDir.split('/').some(part => !part || part === '.' || part === '..'
+        || part.trim() !== part || part.endsWith('.')
+        || /^(?:conin\$|conout\$|con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(part)
+        || /~[1-9][0-9]*(?:\.|$)/u.test(part))) {
+    throw new Error('invalid checkpoint directory');
+  }
+  const manifestFailure = 'checkpoint manifest does not cover required runtime paths';
+  const manifest = readCheckpointDataField(checkpointState, 'manifest', manifestFailure);
+  if (!manifest || typeof manifest !== 'object' || types.isProxy(manifest) || Array.isArray(manifest)) {
+    throw new Error(manifestFailure);
+  }
+  if (Object.hasOwn(manifest, 'checkpointDir')
+      && readCheckpointDataField(manifest, 'checkpointDir', manifestFailure) !== checkpointDir) {
+    throw new Error(manifestFailure);
+  }
+  const paths = readCheckpointDataField(manifest, 'paths', manifestFailure);
+  if (!Array.isArray(paths) || types.isProxy(paths) || paths.length !== runtimePaths.length) {
+    throw new Error(manifestFailure);
+  }
+  const remaining = new Set(runtimePaths);
+  const admittedPaths = [];
+  for (let index = 0; index < paths.length; index += 1) {
+    const entry = readCheckpointDataField(paths, String(index), manifestFailure);
+    if (Array.isArray(entry)) throw new Error(manifestFailure);
+    const path = readCheckpointDataField(entry, 'path', manifestFailure);
+    const exists = readCheckpointDataField(entry, 'exists', manifestFailure);
+    if (typeof path !== 'string' || typeof exists !== 'boolean' || !remaining.delete(path)) {
+      throw new Error(manifestFailure);
+    }
+    admittedPaths.push(Object.freeze({ path, exists }));
+  }
+  return Object.freeze({ ...checkpointDataProperties(checkpointState), checkpointDir,
+    manifest: Object.freeze({ ...checkpointDataProperties(manifest), paths: Object.freeze(admittedPaths) }) });
+}
+
 export function runGitPullPreflightWithDeps({
   captureStep = runStepCapture,
   runStepFn = runStep,
@@ -1685,7 +1767,7 @@ export function runGitPullPreflightWithDeps({
   console.log(`[IGNITION] ignitionStatus=${cleanlinessReport.ignitionStatusModel.ignitionStatus}`);
   console.log('[IGNITION] housekeeping enabled');
   const approvedTrackedGeneratedRestorePaths = collectApprovedTrackedGeneratedRestorePaths(statusAssessment);
-  const runtimeStatePaths = collectRuntimeStatePaths(statusAssessment);
+  const runtimeStatePaths = Object.freeze(collectRuntimeStatePaths(statusAssessment));
   let runtimeCheckpointState = null;
 
   if (statusAssessment.transientRootDataEntries.length > 0) {
@@ -1700,26 +1782,21 @@ export function runGitPullPreflightWithDeps({
     }
   }
 
-  if (statusAssessment.runtimeStateEntries.length > 0) {
+  if (runtimeStatePaths.length > 0) {
     console.log(`[IGNITION] runtime state dirt detected (${statusAssessment.runtimeStateEntries.length} entries)`);
     for (const entry of statusAssessment.runtimeStateEntries) {
       console.log(`[IGNITION] runtime state dirt: ${entry.status} ${entry.paths.join(' -> ')}`);
     }
 
     try {
-      runtimeCheckpointState = createCheckpoint(runtimeStatePaths);
+      runtimeCheckpointState = admitRuntimeStateCheckpoint(createCheckpoint([...runtimeStatePaths]), runtimeStatePaths);
     }
     catch (error) {
       console.error('[IGNITION] checkpoint failure blocks launch');
       throw new Error(`blocked for safety: runtime state checkpoint failed (${error.message}).`);
     }
 
-    if (runtimeCheckpointState?.checkpointDir) {
-      console.log('[IGNITION] runtime memory checkpointed');
-    }
-    else {
-      console.log('[IGNITION] runtime memory checkpointed');
-    }
+    console.log('[IGNITION] runtime memory checkpointed');
   }
 
   if (statusAssessment.meaningfulEntries.length > 0 && String(process.env.STEPHANOS_IGNITION_ALLOW_DIRTY_SOURCE || '') !== '1') {
@@ -2177,7 +2254,8 @@ export function runIgnitionHousekeep({ dryRun = false, compact = false, debug = 
 
   const entryPaths = assessment.entries.flatMap((entry) => entry.paths);
   const autoCleanTargets = entryPaths.filter((path) => isApprovedGeneratedDistPath(path));
-  const runtimeTargets = [...entryPaths.filter((path) => path === RUNTIME_MEMORY_PATH || isAllowlistedRootRuntimePath(path)), ...runtimeDataPaths.filter((path) => isAllowlistedRootRuntimePath(path))];
+  // Runtime targets for checkpointing (transient-root-data only, excludes preserved runtime-state)
+  const runtimeTargets = [...entryPaths.filter((path) => path === RUNTIME_MEMORY_PATH || isAllowlistedRootRuntimePath(path)), ...runtimeDataPaths.filter(isAllowlistedRootRuntimePath)]
   const sourceTargets = assessment.entries
     .filter((entry) => entry.category === 'meaningful-source-dirt')
     .flatMap((entry) => entry.paths);
@@ -2198,11 +2276,14 @@ export function runIgnitionHousekeep({ dryRun = false, compact = false, debug = 
   const trackedAuto = collectApprovedTrackedGeneratedRestorePaths(assessment);
   const trackedRuntime = assessment.runtimeStateEntries
     .filter((entry) => !entry.status.includes('?'))
+    // Exclude ROOT_RUNTIME_STATE_PREFIXES (memory/, media/inbound/) - these are preserved, not restored
+    .filter((entry) => !entry.paths.every((path) => isRootRuntimeStatePath(path)))
     .flatMap((entry) => entry.paths);
   const untrackedRuntime = [...assessment.entries
     .filter((entry) => entry.status.includes('?'))
     .flatMap((entry) => entry.paths)
-    .filter((path) => path === RUNTIME_MEMORY_PATH || isAllowlistedRootRuntimePath(path)), ...runtimeDataPaths.filter((path) => isAllowlistedRootRuntimePath(path))];
+    // Exclude ROOT_RUNTIME_STATE_PREFIXES (memory/, media/inbound/) - these are preserved, not cleaned
+    .filter((path) => path === RUNTIME_MEMORY_PATH || isAllowlistedRootRuntimePath(path)), ...runtimeDataPaths.filter(isAllowlistedRootRuntimePath)]
 
   let runtimeCleaned = 0;
   if (!dryRun) {

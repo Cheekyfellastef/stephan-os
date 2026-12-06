@@ -1,3 +1,5 @@
+import { projectVrGovernorExecutionPermissionsV1 } from '../ai/ollamaLoadGovernor.mjs';
+
 export const STEPHANOS_CORE_DAEMON_SCHEMA = 'stephanos.core-daemon.v1';
 
 const SHA = /^[0-9a-f]{40}$/i;
@@ -25,6 +27,7 @@ export function coreWorkerDependentWorkAllowed(state = {}) {
 // Missing, corrupt, or contradictory state must never authorise a local CPU
 // build. External GitHub runners are independent of this Core admission gate.
 export function coreGamingProtectionFromGovernor(state, nowMs = Date.now()) {
+  if (!projectVrGovernorExecutionPermissionsV1(state, nowMs).localCpuAllowed) return true;
   if (!state || typeof state !== 'object' || Array.isArray(state)
     || state.schemaVersion !== 'stephanos.vr-resource-governor.v1'
     || state.governorVersion !== 3 || !Number.isFinite(nowMs)) return true;
@@ -48,13 +51,15 @@ export function projectStephanosCoreDaemonState(input = {}) {
     && missionWorkerHeartbeatAgeMs <= 5 * 60 * 1000;
   const sovereignCommanderHealthy = bool(input.sovereignCommanderHealthy);
   const backendHealthy = bool(input.backendHealthy);
+  const ui4173BuildIdentityHealthy = bool(input.ui4173BuildIdentityHealthy);
   const gamingActive = input.gamingActive !== false;
   const observedHealthyCount = [
     sovereignCommanderHealthy,
     backendHealthy,
     missionWorkerHealthy,
+    ui4173BuildIdentityHealthy,
   ].filter(Boolean).length;
-  const readiness = observedHealthyCount === 3 ? 'READY' : 'DEGRADED';
+  const readiness = observedHealthyCount === 4 ? 'READY' : 'DEGRADED';
 
   return Object.freeze({
     schemaVersion: STEPHANOS_CORE_DAEMON_SCHEMA,
@@ -63,6 +68,7 @@ export function projectStephanosCoreDaemonState(input = {}) {
     readiness,
     sovereignCommanderHealthy,
     backendHealthy,
+    ui4173BuildIdentityHealthy,
     missionWorkerHealthy,
     missionWorkerHeartbeatAgeMs,
     gamingActive,

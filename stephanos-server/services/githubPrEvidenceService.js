@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { resolveGithubAuth, resolveGithubGhCliAuth } from './githubAuthResolver.js';
+import { externalMergeCandidateV1, EXTERNAL_MERGE_OBSERVATION_SCHEMA, validateExternalMergeObservationV1 } from '../../shared/agents/externalMergeObservationV1.mjs';
 import { readBrokeredGithubRateLimitHold, recordBrokeredGithubRateLimitHold } from '../../shared/agents/githubObservationBrokerV1.mjs';
 import {
   PROTECTED_APPROVAL_MARKER,
@@ -11,10 +13,17 @@ import { projectGoalAdmissionRequiredTestsV1, projectPrimaryOwnerCommentReadRequ
 
 export const GITHUB_GOAL_ADMISSION_SCHEMA = 'stephanos.github-goal-admission.v1';
 export const GITHUB_GOAL_ADMISSION_MARKER = 'stephanos-goal-admission-v1';
+export const GITHUB_GOAL_AUTO_ADMISSION_SCHEMA = 'stephanos.github-goal-auto-admission.v1';
+export const GITHUB_GOAL_AUTO_ADMISSION_MARKER = 'stephanos-goal-auto-admission-v1';
+
 
 const GITHUB_GOAL_ADMISSION_KEYS = new Set([
   'arbitraryShellAllowed', 'deploymentAuthority', 'issueNumber', 'mergeAuthority', 'prerequisites',
   'repository', 'resourceIds', 'requiredTests', 'route', 'runtimeMutationAuthority', 'schemaVersion', 'sourceImplementationAllowed', 'state',
+]);
+const GITHUB_GOAL_AUTO_ADMISSION_KEYS = new Set([
+  'arbitraryShellAllowed', 'contentHash', 'creatorLogin', 'deploymentAuthority', 'issueNumber', 'mergeAuthority',
+  'repository', 'route', 'runtimeMutationAuthority', 'schemaVersion', 'sourceImplementationAllowed', 'state',
 ]);
 const GITHUB_GOAL_ESTATE_CACHE_TTL_MS = 5 * 60 * 1000;
 const GITHUB_GOAL_ESTATE_CACHE_MAX_TTL_MS = 15 * 60 * 1000;
@@ -28,6 +37,31 @@ function asList(value) { return Array.isArray(value) ? value.filter(Boolean).map
 function parseRepoSlug(repoSlug = '') { const match = asText(repoSlug).match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/); return match ? { owner: match[1], repo: match[2] } : { owner: '', repo: '' }; }
 function githubHeaders(auth, userAgent) { return { Accept: 'application/vnd.github+json', Authorization: `Bearer ${auth.token}`, 'User-Agent': userAgent }; }
 function plainObject(value) { if (!value || typeof value !== 'object' || Array.isArray(value)) return false; const prototype = Object.getPrototypeOf(value); return prototype === Object.prototype || prototype === null; }
+
+function durableGoalTitle(value) {
+  const title = asText(value);
+  return /^(?:goal|programme|canary goal|automation debt|repair|restore)(?::|\s)\s*/i.test(title)
+    && !/\b(?:temp|placeholder|do not use|accidental|discarded)\b/i.test(title);
+}
+function normalizedGoalTitleKey(value) { return asText(value).toLowerCase().replace(/\s+/g, ' '); }
+function goalContentHash(issue = {}) {
+  const payload = `${asText(issue?.title)}\n${String(issue?.body ?? '')}`;
+  return `sha256:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
+}
+function priorityFromLabels(labels = []) {
+  const set = new Set(labels);
+  if (set.has('priority-critical') || set.has('priority:critical')) return 1000;
+  if (set.has('priority-high') || set.has('priority:high')) return 750;
+  if (set.has('priority-medium') || set.has('priority:medium')) return 500;
+  if (set.has('priority-low') || set.has('priority:low')) return 250;
+  return 0;
+}
+function goalClassFromIssue(issue = {}, labels = []) {
+  const title = asText(issue?.title);
+  return labels.includes('automation-debt') || /^automation debt:/i.test(title) || /^(?:repair|restore)\b/i.test(title)
+    ? 'AUTOMATION_DEBT'
+    : 'DURABLE_GOAL';
+}
 
 function sourceImplementationAdmission(issueNumber, repository, resourceIds = [], requiredTests) {
   return Object.freeze({
@@ -105,7 +139,34 @@ function normalizeGoalDiscovery(issue, repository, retrievedAt) {
   const labels = (Array.isArray(issue?.labels) ? issue.labels : []).map((label) => asText(typeof label === 'string' ? label : label?.name).toLowerCase()).filter(Boolean);
   if (!labels.includes('goal')) return null;
   const title = asText(issue?.title); if (!title) return null;
-  return Object.freeze({ issueNumber, title, state: 'open', labels: Object.freeze([...new Set(labels)].sort()), htmlUrl: asText(issue?.html_url), createdAt: asText(issue?.created_at), updatedAt: asText(issue?.updated_at), repository, retrievedAt, creatorLogin: asText(issue?.user?.login), authorAssociation: asText(issue?.author_association).toUpperCase(), admissionState: 'DISCOVERED_CANDIDATE', schedulerEligible: false, sourceMutationAuthority: false, mergeAuthority: false, deploymentAuthority: false, runtimeMutationAuthority: false, arbitraryShellAllowed: false });
+  const goalClass = goalClassFromIssue(issue, labels);
+  return Object.freeze({
+    issueNumber,
+    title,
+    state: 'open',
+    labels: Object.freeze([...new Set(labels)].sort()),
+    htmlUrl: asText(issue?.html_url),
+    createdAt: asText(issue?.created_at),
+    updatedAt: asText(issue?.updated_at),
+    repository,
+    retrievedAt,
+    creatorLogin: asText(issue?.user?.login),
+    authorAssociation: asText(issue?.author_association).toUpperCase(),
+    goalClass,
+    automationDebtWeight: goalClass === 'AUTOMATION_DEBT' ? 60 : 0,
+    priority: priorityFromLabels(labels),
+    recurrenceCount: 0,
+    operatorToilWeight: 0,
+    blastRadiusWeight: 0,
+    effortWeight: 0,
+    admissionState: 'DISCOVERED_CANDIDATE',
+    schedulerEligible: false,
+    sourceMutationAuthority: false,
+    mergeAuthority: false,
+    deploymentAuthority: false,
+    runtimeMutationAuthority: false,
+    arbitraryShellAllowed: false,
+  });
 }
 
 function trustedPriorGoalMirrorAdmission(discovery, priorGoalRecords, owner, repository, issueBody = '') {
@@ -158,6 +219,9 @@ function trustedOwnerGoalLabelAdmission(issue, events, owner, issueNumber, repos
   if (goalEvents.length === 0) return null;
   const latest = goalEvents[goalEvents.length - 1];
   if (asText(latest?.actor?.login).toLowerCase() !== asText(owner).toLowerCase()) return null;
+  // Canonical Flywheel proposals carry reference paths under issue-only admission.
+  // Keep this label route discovery-only; explicit admission is evaluated separately.
+  if (/<!--\s*stephanos-flywheel-gap:/i.test(String(issue?.body ?? ''))) return null;
   return sourceImplementationAdmission(issueNumber, repository, deriveGoalBodyResourceIds(issue?.body, repository));
 }
 
@@ -183,6 +247,32 @@ function trustedOwnerAdmission(comments, owner, issueNumber, repository) {
   return candidates.length === 1 ? candidates[0] : null;
 }
 
+function trustedWorkflowAutoAdmission(comments, issue, owner, issueNumber, repository) {
+  if (asText(issue?.user?.login).toLowerCase() !== asText(owner).toLowerCase()) return null;
+  if (asText(issue?.author_association).toUpperCase() !== 'OWNER') return null;
+  if (!durableGoalTitle(issue?.title)) return null;
+  const expectedHash = goalContentHash(issue);
+  const candidates = [];
+  const pattern = new RegExp('```' + GITHUB_GOAL_AUTO_ADMISSION_MARKER + '\\s*([\\s\\S]*?)```', 'g');
+  for (const comment of Array.isArray(comments) ? comments : []) {
+    if (asText(comment?.user?.login).toLowerCase() !== 'github-actions[bot]') continue;
+    const matches = [...String(comment?.body ?? '').matchAll(pattern)];
+    if (matches.length !== 1) continue;
+    let payload;
+    try { payload = JSON.parse(matches[0][1]); } catch { continue; }
+    if (!plainObject(payload) || Object.keys(payload).some((key) => !GITHUB_GOAL_AUTO_ADMISSION_KEYS.has(key))) continue;
+    if (payload.schemaVersion !== GITHUB_GOAL_AUTO_ADMISSION_SCHEMA) continue;
+    if (Number(payload.issueNumber) !== issueNumber) continue;
+    if (asText(payload.repository).toLowerCase() !== repository.toLowerCase()) continue;
+    if (asText(payload.creatorLogin).toLowerCase() !== asText(owner).toLowerCase()) continue;
+    if (asText(payload.contentHash).toLowerCase() !== expectedHash.toLowerCase()) continue;
+    if (asText(payload.state).toUpperCase() !== 'READY' || asText(payload.route).toUpperCase() !== 'OPENCLAW_LOCAL') continue;
+    if (payload.sourceImplementationAllowed !== true || payload.mergeAuthority !== false || payload.deploymentAuthority !== false || payload.runtimeMutationAuthority !== false || payload.arbitraryShellAllowed !== false) continue;
+    candidates.push(sourceImplementationAdmission(issueNumber, repository));
+  }
+  return candidates.length > 0 ? candidates[0] : null;
+}
+
 function normalizeGoalIssue(issue, repository, retrievedAt, comments, owner, events = [], priorMirrorAdmission = null) {
   const discovery = normalizeGoalDiscovery(issue, repository, retrievedAt); if (!discovery) return null;
   const ownerLabelAdmission = trustedOwnerGoalLabelAdmission(issue, events, owner, discovery.issueNumber, repository);
@@ -191,7 +281,8 @@ function normalizeGoalIssue(issue, repository, retrievedAt, comments, owner, eve
   const scopedCommentAdmission = commentAdmission?.resourceIds?.length
     && (comments.length === 1 || commentAdmission.requiredTests) ? commentAdmission : null;
   const priorAdmission = priorMirrorAdmission?.admission || null;
-  let admission = scopedCommentAdmission || priorAdmission || ownerLabelAdmission || commentAdmission;
+  const workflowAutoAdmission = trustedWorkflowAutoAdmission(comments, issue, owner, discovery.issueNumber, repository);
+  let admission = scopedCommentAdmission || priorAdmission || ownerLabelAdmission || commentAdmission || workflowAutoAdmission;
   if (!admission) return null;
   // A test plan without an explicit mutation scope must retain the already
   // admitted scope; declaring read-only checks cannot widen source authority.
@@ -210,7 +301,7 @@ function normalizeGoalIssue(issue, repository, retrievedAt, comments, owner, eve
     : priorMirrorAdmission?.admissionProofSource
       || ((!ownerLabelAdmission && commentAdmission)
         ? 'OWNER_AUTHENTICATED_COMMENT'
-        : 'OWNER_AUTHENTICATED_GOAL_LABEL_EVENT');
+        : (workflowAutoAdmission && !ownerLabelAdmission ? 'GITHUB_ACTIONS_OWNER_GOAL_AUTO_ADMISSION' : 'OWNER_AUTHENTICATED_GOAL_LABEL_EVENT'));
   return Object.freeze({
     ...discovery,
     admission,
@@ -227,6 +318,74 @@ export function resolveGithubRepoConfig(env = process.env) {
 }
 function normalizeChecksState(conclusions = []) { const lowered = conclusions.map((value) => asText(value).toLowerCase()); if (lowered.some((state) => ['failure','failed','timed_out','cancelled','action_required'].includes(state))) return 'failed'; if (lowered.some((state) => ['queued','in_progress','pending','waiting'].includes(state))) return 'pending'; if (lowered.length > 0 && lowered.every((state) => ['success','skipped','neutral'].includes(state))) return 'passed'; return 'unknown'; }
 export async function resolveGithubTokenConfig(options = {}) { return resolveGithubAuth(options); }
+
+// Fixed read-only reconciliation: the retained PR, immutable ancestry, then a
+// fresh main ref. This cannot approve a merge or authorize a runtime action.
+export async function fetchExternalMergeObservation(mission, options = {}) {
+  if (!externalMergeCandidateV1(mission)) return { status: 'skipped', reasonCode: 'MISSION_INELIGIBLE' };
+  const test = options.testOnly === true;
+  const fetchImpl = test && options.fetchImpl ? options.fetchImpl : fetch;
+  const owner = 'Cheekyfellastef', repo = 'stephan-os', key = `${owner}/${repo}`.toLowerCase();
+  const useSharedHold = !test || Boolean(options.workspaceRoot);
+  const shared = useSharedHold ? readBrokeredGithubRateLimitHold({ repository: key, workspaceRoot: options.workspaceRoot }) : null;
+  const until = Math.max(githubPrRateLimitBackoff.get(key) || 0, shared?.untilMs || 0);
+  if (until > Date.now()) return githubPrRateLimitHold(owner, repo, mission.pullRequest.number, 'observation', until);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), test ? (options.timeoutMs || 25_000) : 25_000);
+  let activeAuth;
+  const fail = reasonCode => ({ status: 'error', reasonCode });
+  try {
+    activeAuth = test && options.auth ? options.auth : await resolveGithubTokenConfig({ env: options.env || process.env });
+    if (controller.signal.aborted) return fail('GITHUB_OBSERVATION_DEADLINE');
+    if (!activeAuth.configured) return fail('GITHUB_AUTH_UNAVAILABLE');
+    const request = async (suffix, allowFallback = false) => {
+      if (controller.signal.aborted) throw new Error('GITHUB_OBSERVATION_DEADLINE');
+      let response = await fetchImpl(`https://api.github.com/repos/${owner}/${repo}/${suffix}`, {
+        headers: githubHeaders(activeAuth, 'stephanos-completion-guardian'), signal: controller.signal,
+        redirect: 'error',
+      });
+      const hold = await checkPrRateLimitResponse(response, key, owner, repo, mission.pullRequest.number,
+        activeAuth.authority, options.workspaceRoot, useSharedHold);
+      if (hold) throw Object.assign(new Error(hold.reasonCode), { observationFailure: hold });
+      if (allowFallback && [401, 403].includes(response.status) && activeAuth.authority !== 'gh-cli') {
+        const fallback = await resolveGithubGhCliAuth(test ? { ghTokenProvider: options.ghTokenProvider || (async () => '') } : {});
+        if (fallback.configured) { activeAuth = fallback; return request(suffix); }
+      }
+      if (!response.ok) throw new Error('GITHUB_OBSERVATION_READ_FAILED');
+      return response.json();
+    };
+    const pr = await request(`pulls/${mission.pullRequest.number}`, true);
+    if (pr.number !== mission.pullRequest.number || pr.merged !== true || pr.state !== 'closed'
+        || pr.head?.repo?.full_name !== mission.repository || pr.base?.repo?.full_name !== mission.repository
+        || pr.head?.sha !== mission.pullRequest.headSha || pr.head?.ref !== mission.git.branch
+        || pr.base?.ref !== 'main' || !/^[a-f0-9]{40}$/.test(pr.merge_commit_sha || '')) {
+      return fail('GITHUB_MERGE_IDENTITY_UNPROVEN');
+    }
+    const main = await request('git/ref/heads/main');
+    if (main.ref !== 'refs/heads/main' || main.object?.type !== 'commit'
+        || !/^[a-f0-9]{40}$/.test(main.object?.sha || '')) return fail('GITHUB_MAIN_IDENTITY_UNPROVEN');
+    const comparison = await request(`compare/${pr.merge_commit_sha}...${main.object.sha}`);
+    if (!['ahead', 'identical'].includes(comparison.status)
+        || comparison.merge_base_commit?.sha !== pr.merge_commit_sha
+        || comparison.base_commit?.sha !== pr.merge_commit_sha) return fail('GITHUB_MERGE_ANCESTRY_UNPROVEN');
+    const recheck = await request('git/ref/heads/main');
+    if (controller.signal.aborted) return fail('GITHUB_OBSERVATION_DEADLINE');
+    if (recheck.ref !== main.ref || recheck.object?.type !== 'commit'
+        || recheck.object?.sha !== main.object.sha) return fail('GITHUB_MAIN_MOVED');
+    const observation = {
+      schemaVersion: EXTERNAL_MERGE_OBSERVATION_SCHEMA, source: 'github-api', repository: mission.repository,
+      missionId: mission.missionId, expectedRevision: mission.revision, prNumber: pr.number,
+      headSha: pr.head.sha, branch: pr.head.ref, baseBranch: pr.base.ref, merged: true, prState: pr.state,
+      mergeCommitSha: pr.merge_commit_sha, mergedAtUtc: pr.merged_at, mainHead: main.object.sha,
+      ancestorCommit: pr.merge_commit_sha, ancestryMainHead: main.object.sha, mainRecheckHead: recheck.object.sha,
+      mergeAncestorOfMain: true, observedAtUtc: new Date().toISOString(),
+    };
+    return validateExternalMergeObservationV1(mission, observation, new Date().toISOString()).valid
+      ? { status: 'fetched', observation } : fail('GITHUB_MERGE_OBSERVATION_INVALID');
+  } catch (error) {
+    return error.observationFailure || fail(controller.signal.aborted ? 'GITHUB_OBSERVATION_DEADLINE' : 'GITHUB_OBSERVATION_READ_FAILED');
+  } finally { clearTimeout(timeout); }
+}
 
 // Fresh owner-decision evidence for the existing recovery service. Reuse the
 // canonical credential reader; this performs GET only and cannot create a
@@ -569,7 +728,7 @@ export async function fetchGithubGoalIssues({ owner, repo, token, auth, ghTokenP
   }
   const deduped = [...new Map(issues.map((issue) => [issue.issueNumber, issue])).values()].sort((a,b) => a.issueNumber-b.issueNumber);
   const dedupedDiscoveries = [...new Map(discoveredIssues.map((issue) => [issue.issueNumber, issue])).values()].sort((a,b) => a.issueNumber-b.issueNumber);
-  const result = Object.freeze({ ...(primaryRequirement.requested ? { primaryOwnerCommentRequestIssueNumbers: primaryRequirement.issueNumbers } : {}), status: 'fetched', source: 'github-api', repository, authAuthority: activeAuth.authority, issues: Object.freeze(deduped), discoveredIssues: Object.freeze(dedupedDiscoveries), retrievedAt, readOnly: true, admissionContractRequired: true, ownerAuthoredGoalsAutoAdmitted: false, admissionProofSources: Object.freeze(['OWNER_AUTHENTICATED_GOAL_LABEL_EVENT', 'OWNER_AUTHENTICATED_COMMENT', 'PRIOR_MIRROR_ADMISSION_REVALIDATED']), admissionReadFailureCount, admissionSchemaVersion: GITHUB_GOAL_ADMISSION_SCHEMA, mergeAuthority: false, runtimeMutationAuthority: false, arbitraryShellAllowed: false });
+  const result = Object.freeze({ ...(primaryRequirement.requested ? { primaryOwnerCommentRequestIssueNumbers: primaryRequirement.issueNumbers } : {}), status: 'fetched', source: 'github-api', repository, authAuthority: activeAuth.authority, issues: Object.freeze(deduped), discoveredIssues: Object.freeze(dedupedDiscoveries), retrievedAt, readOnly: true, admissionContractRequired: true, ownerAuthoredGoalsAutoAdmitted: false, admissionProofSources: Object.freeze(['OWNER_AUTHENTICATED_GOAL_LABEL_EVENT', 'OWNER_AUTHENTICATED_COMMENT', 'PRIOR_MIRROR_ADMISSION_REVALIDATED', 'GITHUB_ACTIONS_OWNER_GOAL_AUTO_ADMISSION']), trustedWorkflowAutoAdmissionEnabled: true, autoAdmissionSchemaVersion: GITHUB_GOAL_AUTO_ADMISSION_SCHEMA, admissionReadFailureCount, admissionSchemaVersion: GITHUB_GOAL_ADMISSION_SCHEMA, mergeAuthority: false, runtimeMutationAuthority: false, arbitraryShellAllowed: false });
   clearTimeout(observationTimer);
   if (shouldUseCache) githubGoalEstateCache.set(cacheKey, { cachedAtMs: observedNowMs, result, failure: false }); return result;
 }

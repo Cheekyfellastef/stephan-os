@@ -234,6 +234,10 @@ export function selectBattleBridgeGitHubCommandBatch(comments = [], options = {}
   if (Array.isArray(selected.rejected)) {
     for (const entry of selected.rejected) {
       const original = originals.get(String(entry?.commentId ?? ''));
+      if (original && !core.projectMailboxReceiptRequestId(String(original.command?.requestId || ''))) {
+        rejected.push(entry);
+        continue;
+      }
       const blocker = original?.shape?.ok === false ? original.shape.blocker : entry.blocker;
       if (
         original?.shape?.ok === false
@@ -346,8 +350,10 @@ export async function executeBattleBridgeGitHubCommand(command, options = {}) {
       : executeStephanosNativeCapacityPublisherInstallOnBattleBridge;
     return await executor(shape.command, options);
   } catch {
-    return fail(kind === 'environment'
-      ? 'OPERATOR_ENVIRONMENT_APPROVAL_EXECUTION_FAILED'
+    return fail(kind === 'mailbox-rotation'
+      ? 'MAILBOX_ROTATION_EXECUTION_FAILED'
+      : kind === 'environment'
+        ? 'OPERATOR_ENVIRONMENT_APPROVAL_EXECUTION_FAILED'
       : (kind === 'codex-dispatch' || kind === 'codex-readback')
         ? 'GUARDED_CODEX_EXECUTION_FAILED'
         : kind === 'sovereign-install'
