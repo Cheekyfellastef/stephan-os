@@ -19,7 +19,13 @@ const WINDOWS_NPM_WRAPPER_ARGS = Object.freeze(['/d', '/s', '/c', 'npm.cmd', ...
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const UI_ROOT = resolve(REPO_ROOT, 'stephanos-ui');
 const REQUIRED_UI_BUILD_DEPENDENCIES = Object.freeze(['vite', '@vitejs/plugin-react']);
-const DEFAULT_READY_TIMEOUT_MS = 30_000;
+const DEFAULT_READY_TIMEOUT_MS = 120_000;
+const PROBE_TIMEOUT_MS = 5_000;
+const SYSTEM_CLOCK = Object.freeze({
+  now: () => performance.now(),
+  setTimeout: (callback, delay) => setTimeout(callback, delay),
+  clearTimeout: (timer) => clearTimeout(timer),
+});
 const NO_LOCKFILE_INSTALL_ACTION = 'npm install --prefix .\\stephanos-ui --no-audit --no-fund --package-lock=false';
 const SHA40 = /^[0-9a-f]{40}$/;
 
@@ -124,37 +130,68 @@ function logMetadata(logs) {
   return { ...logs, logBytes: { stdout: stdoutBytes, stderr: stderrBytes } };
 }
 
-async function waitForUiReady({ probeFetch = fetch, timeoutMs = DEFAULT_READY_TIMEOUT_MS, intervalMs = 250 } = {}) {
-  const started = Date.now();
+async function collectUiProbe(url, { fetchFn = fetch, deadlineMs = Infinity, clock = SYSTEM_CLOCK } = {}) {
+  const probeDeadlineMs = Math.min(deadlineMs, clock.now() + PROBE_TIMEOUT_MS);
+  const timeoutMs = probeDeadlineMs - clock.now();
+  const timeoutError = Object.assign(new Error('UI_4173_PROBE_TIMEOUT'), { code: 'UI_4173_PROBE_TIMEOUT' });
+  if (timeoutMs <= 0) throw timeoutError;
+  const controller = new AbortController();
+  let timer;
+  try {
+    const probe = (async () => {
+      const response = await fetchFn(url, { signal: controller.signal, cache: 'no-store' });
+      // The timeout covers the body too: a listener that only sends headers
+      // must not hold either readiness phase beyond its remaining budget.
+      const text = await response.text();
+      if (clock.now() >= probeDeadlineMs) throw timeoutError;
+      return { response, text };
+    })();
+    return await Promise.race([probe, new Promise((_, reject) => {
+      timer = clock.setTimeout(() => {
+        controller.abort(timeoutError);
+        reject(timeoutError);
+      }, timeoutMs);
+    })]);
+  } finally {
+    clock.clearTimeout(timer);
+  }
+}
+
+async function pauseBeforeProbe(deadlineMs, intervalMs, clock) {
+  const remainingMs = deadlineMs - clock.now();
+  if (remainingMs > 0) await new Promise((resolveWait) => clock.setTimeout(resolveWait, Math.min(intervalMs, remainingMs)));
+}
+
+async function waitForUiReady({ probeFetch = fetch, timeoutMs = DEFAULT_READY_TIMEOUT_MS, deadlineMs, intervalMs = 250, clock = SYSTEM_CLOCK } = {}) {
   const attempts = [];
-  while (Date.now() - started <= timeoutMs) {
+  while (clock.now() < deadlineMs) {
     for (const url of ['http://127.0.0.1:4173/__stephanos/health', 'http://127.0.0.1:4173/']) {
+      if (clock.now() >= deadlineMs) break;
       try {
-        const response = await probeFetch(url);
+        const { response } = await collectUiProbe(url, { fetchFn: probeFetch, deadlineMs, clock });
         attempts.push({ url, ok: response.ok, status: response.status });
         if (response.ok) return { ready: true, url, status: response.status, attempts };
       } catch (error) {
         attempts.push({ url, ok: false, error: error?.code || error?.message || String(error) });
       }
     }
-    await new Promise((resolveWait) => setTimeout(resolveWait, intervalMs));
+    await pauseBeforeProbe(deadlineMs, intervalMs, clock);
   }
   return { ready: false, attempts: attempts.slice(-6), timeoutMs };
 }
 
-async function waitForUiExactHeadReady({ expectedHead = '', probeFetch = fetch, servedRuntimeProofFn = collectUi4173ServedExactHeadProof, timeoutMs = DEFAULT_READY_TIMEOUT_MS, intervalMs = 250 } = {}) {
-  const started = Date.now();
+async function waitForUiExactHeadReady({ expectedHead = '', probeFetch = fetch, servedRuntimeProofFn = collectUi4173ServedExactHeadProof, timeoutMs = DEFAULT_READY_TIMEOUT_MS, deadlineMs, intervalMs = 250, clock = SYSTEM_CLOCK } = {}) {
   const attempts = [];
   let lastProof = null;
-  while (Date.now() - started <= timeoutMs) {
+  while (clock.now() < deadlineMs) {
     try {
-      lastProof = await servedRuntimeProofFn({ expectedHead, fetchFn: probeFetch });
+      lastProof = await servedRuntimeProofFn({ expectedHead, fetchFn: probeFetch, deadlineMs, clock });
       attempts.push({ ready: lastProof?.ready === true, gitCommit: lastProof?.gitCommit || '', runtimeMarker: lastProof?.runtimeMarker || '' });
-      if (lastProof?.ready === true) return { ready: true, proof: lastProof, attempts };
+      if (lastProof?.ready === true && clock.now() < deadlineMs) return { ready: true, proof: lastProof, attempts };
     } catch (error) {
       attempts.push({ ready: false, error: error?.code || error?.message || String(error) });
     }
-    await new Promise((resolveWait) => setTimeout(resolveWait, intervalMs));
+    await pauseBeforeProbe(deadlineMs, intervalMs, clock);
   }
   return { ready: false, proof: lastProof, attempts: attempts.slice(-8), timeoutMs };
 }
@@ -165,13 +202,12 @@ function uiRepairCommitMatchesHead(value, head) {
   return Boolean(served && expected && (served === expected || (served.length >= 7 && expected.startsWith(served))));
 }
 
-export async function collectUi4173ServedExactHeadProof({ expectedHead = '', fetchFn = fetch } = {}) {
+export async function collectUi4173ServedExactHeadProof({ expectedHead = '', fetchFn = fetch, deadlineMs = Infinity, clock = SYSTEM_CLOCK } = {}) {
   const expected = String(expectedHead || '').trim().toLowerCase();
-  const healthResponse = await fetchFn('http://127.0.0.1:4173/__stephanos/health');
-  const healthText = await healthResponse.text();
+  const { response: healthResponse, text: healthText } = await collectUiProbe('http://127.0.0.1:4173/__stephanos/health', { fetchFn, deadlineMs, clock });
   let health = null;
   try { health = JSON.parse(healthText); } catch {}
-  const distResponse = await fetchFn('http://127.0.0.1:4173/apps/stephanos/dist/index.html');
+  const { response: distResponse } = await collectUiProbe('http://127.0.0.1:4173/apps/stephanos/dist/index.html', { fetchFn, deadlineMs, clock });
   const gitCommit = health?.gitCommit || health?.commit || '';
   const runtimeMarker = health?.runtimeMarker || health?.marker || '';
   const markerTokens = String(runtimeMarker).match(/[0-9a-f]{7,40}/gi) || [];
@@ -330,14 +366,14 @@ export function getUi4173RepairCurrentGitHead({
   return head;
 }
 
-export async function runUi4173Repair({ sharedWorkspace = null, dryRun = true, expectedHead = '', currentHeadFn = getUi4173RepairCurrentGitHead, servedRuntimeProofFn = collectUi4173ServedExactHeadProof, spawnFn = spawn, stdout = process.stdout, platform = process.platform, environment = process.env, collectFactsFn = collectLauncherReadinessLiveFacts, plannerFn = planLauncherReadiness, preflightDepsFn = preflightUiBuildDependencies, probeFetch = fetch, readyTimeoutMs = DEFAULT_READY_TIMEOUT_MS } = {}) {
+export async function runUi4173Repair({ sharedWorkspace = null, dryRun = true, expectedHead = '', currentHeadFn = getUi4173RepairCurrentGitHead, servedRuntimeProofFn = collectUi4173ServedExactHeadProof, spawnFn = spawn, stdout = process.stdout, platform = process.platform, environment = process.env, collectFactsFn = collectLauncherReadinessLiveFacts, plannerFn = planLauncherReadiness, preflightDepsFn = preflightUiBuildDependencies, probeFetch = fetch, readyTimeoutMs = DEFAULT_READY_TIMEOUT_MS, clock = SYSTEM_CLOCK } = {}) {
   const facts = await collectFactsFn({ sharedWorkspace, repoRoot: REPO_ROOT });
   const readinessReport = plannerFn(facts);
   const expected = String(expectedHead || '').trim().toLowerCase();
   let initialServedRuntimeProof = null;
   if (serviceReady(readinessReport, 'stephanos-ui') && SHA40.test(expected)) {
     try {
-      initialServedRuntimeProof = await servedRuntimeProofFn({ expectedHead: expected, fetchFn: probeFetch });
+      initialServedRuntimeProof = await servedRuntimeProofFn({ expectedHead: expected, fetchFn: probeFetch, clock });
     } catch (error) {
       initialServedRuntimeProof = { ready: false, expectedHead: expected, error: error?.code || error?.message || String(error) };
     }
@@ -405,14 +441,17 @@ export async function runUi4173Repair({ sharedWorkspace = null, dryRun = true, e
     result.started = true;
     result.ready = false;
     result.pid = Number(spawnResult.child?.pid || 0) || null;
-    const portProof = await waitForUiReady({ probeFetch, timeoutMs: readyTimeoutMs });
+    // A cold canonical ignition includes its build. Port and exact-head proof
+    // share one budget, within the fixed command registry's 180-second limit.
+    const readyDeadlineMs = clock.now() + readyTimeoutMs;
+    const portProof = await waitForUiReady({ probeFetch, timeoutMs: readyTimeoutMs, deadlineMs: readyDeadlineMs, clock });
     result.portProof = portProof;
     result.processAlive = spawnResult.child?.exitCode == null && spawnResult.child?.signalCode == null ? 'unknown' : false;
     result.logs = logMetadata(logs);
     if (portProof.ready) {
       let postStartObservedHead = '';
       try { postStartObservedHead = String(currentHeadFn({ cwd: REPO_ROOT, platform, environment }) || '').trim().toLowerCase(); } catch {}
-      const exactHeadProof = await waitForUiExactHeadReady({ expectedHead: expected, probeFetch, servedRuntimeProofFn, timeoutMs: readyTimeoutMs });
+      const exactHeadProof = await waitForUiExactHeadReady({ expectedHead: expected, probeFetch, servedRuntimeProofFn, timeoutMs: readyTimeoutMs, deadlineMs: readyDeadlineMs, clock });
       const servedRuntimeProof = exactHeadProof.proof || { ready: false, expectedHead: expected, blocker: 'UI_REPAIR_SERVED_RUNTIME_PROOF_TIMEOUT' };
       let postProofObservedHead = '';
       try { postProofObservedHead = String(currentHeadFn({ cwd: REPO_ROOT, platform, environment }) || '').trim().toLowerCase(); } catch {}
