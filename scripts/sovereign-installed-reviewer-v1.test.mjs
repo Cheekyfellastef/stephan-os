@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { realpathSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve, relative, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -25,7 +25,7 @@ const env={STEPHANOS_REVIEW_EXACT_HEAD:'a'.repeat(40),STEPHANOS_REVIEW_EXACT_BAS
   STEPHANOS_REVIEW_IMPLEMENTER_PRINCIPAL:'fixture-principal-a',STEPHANOS_REVIEW_REVIEWER_PRINCIPAL:'fixture-principal-b',
   STEPHANOS_SOVEREIGN_REVIEW_MODEL:'qwen:14b'};
 function fixture(t) {
-  const dir=mkdtempSync(join(tmpdir(),'stephanos-installed-reviewer-'));
+  const dir=mkdtempSync(join(realpathSync.native(tmpdir()),'stephanos-installed-reviewer-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));return dir;
 }
 function command(dir,args) {
