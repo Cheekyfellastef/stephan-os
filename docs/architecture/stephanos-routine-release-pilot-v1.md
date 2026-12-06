@@ -10,6 +10,15 @@ For the first pilot admit only PR #3622 at head 27db2f0a8951ddecba64f1fbd73d3f95
 
 Any new routine recipe needs protected policy review and an exact scope. Credentials, permissions, authentication, native services, state migrations/deletions, recovery authority, release workflow or policy changes, external or wildcard routing, and mixed/ambiguous changes keep the existing stricter path. In particular this policy change itself uses the stricter path. Never auto-classify by filename, PR label or self-reported risk.
 
+## Route routine Windows fixtures by effect, not by language
+
+The operator requested that routine changes not wait for a Windows specialist. The proposed policy keeps the normal required checks, Windows test run where applicable, independent exact-head review and protected release. It removes the extra specialist step only for a verified fixture-only delta. It does not turn a normal review into a specialist receipt and does not change any eligibility rule by itself.
+
+- First dry-run on #3621 at head `8078fdf2e48354154b9c7877657659899b33f518`, base `7736df40b21076f341fe37c40db985801e8c6fbb`. The only escalated path is `src/windows/Stephanos.SeedParallelCustody.Tests/CanonicalInventoryDerivationTests.cs`: fixture count 16 to 17, one exact-presence assertion and a test rename. Review the complete PR separately; this finding must not mask any risky co-change or new finding.
+- Before using the ordinary route, the trusted reviewer must verify complete diff and product build inclusion, and prove the fixture changes adjust data or add assertions without removing or relaxing checks, changing test execution, reaching live resources, or adding privileges or side effects. If any part is unknown, keep the existing specialist route. Do not use filename, labels, GitHub Actions success or the author’s statement as classification.
+- Keep specialist review for executable Windows behavior, service or task changes, file/process custody, recovery, credential or permission changes, test changes that could hide a regression, workflow and review-policy code, and mixed or unclassifiable authority changes. Route independent eligible PRs in parallel; a specialist hold applies only to its own scope and actual downstream dependencies.
+- Have the existing #1574 steward trial the decision in shadow mode with positive #3621 and negative cases (removed assertion, changed helper behavior, test compiled into product, changed installer, incomplete diff, stale head/base, and evidence from the implementer). Require fresh independent protected review of the policy change itself before any gate change. First live acceptance is a genuinely eligible PR proceeding through the regular protected route while a real Windows authority change stays held for specialist review.
+
 ## Commissioning
 
 1. In dry-run, the existing #1574 steward verifies the exact PR and immutable reviewer receipt. The companion test is only a decision-table specification; fixture booleans are not proof, and the test grants no authority.
