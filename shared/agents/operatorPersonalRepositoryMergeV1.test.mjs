@@ -2922,3 +2922,34 @@ test('protected GitHub run state may remain waiting without waiving identity or 
     assert.ok(terminal.currentMismatches.includes('run-status'),status);
   }
 });
+
+test('escrow skips require an exact successful verify sibling on the same publisher PR run', () => {
+  const run = {
+    id: 9291, run_number: 291, run_attempt: 1, workflow_id: 7291, check_suite_id: 8291,
+    name: 'Codex Patch Escrow Publisher', path: '.github/workflows/codex-patch-escrow-publisher.yml',
+    event: 'pull_request', repository: { full_name: repository },
+    head_sha: sourceHead, head_branch: branch, status: 'completed', conclusion: 'success',
+    pull_requests: [{ number: prNumber, head: { sha: sourceHead, ref: branch }, base: { sha: baseSha, ref: 'main' } }],
+  };
+  const verify = checkRun(run, { id: 9490, name: 'verify', conclusion: 'success' });
+  const names = ['prepare-publication', 'validate-publication', 'publish'];
+  const skips = names.map((name, i) => checkRun(run, { id: 9491 + i, name, conclusion: 'skipped' }));
+  const assess = (checks, runs = [run]) => validatePersonalRepositoryCheckRuns(checks, runs, [], expectedEvidence);
+  const result = assess([verify, ...skips]);
+  assert.equal(result.valid, true, JSON.stringify(result.blockers));
+  assert.deepEqual(result.evidence.slice(1).map(item => item.disposition), names.map(() => 'pr-escrow-publication-not-requested'));
+  assert.equal(assess(skips).valid, false, 'no verification sibling');
+  for (const mutation of [
+    { conclusion: 'failure' }, { conclusion: 'skipped' }, { name: 'validate' },
+    { status: 'in_progress' }, { app: { id: 1, slug: 'github-actions' } },
+    { check_suite: { id: 8292 } },
+  ]) assert.equal(assess([{ ...verify, ...mutation }, ...skips]).valid, false, JSON.stringify(mutation));
+  for (const mutation of [{ name: 'extra-stage' }, { conclusion: 'failure' }, { conclusion: 'cancelled' }]) {
+    assert.equal(assess([verify, ...skips.slice(1), { ...skips[0], ...mutation }]).valid, false);
+  }
+  for (const mutation of [
+    { event: 'issue_comment' }, { event: 'push' }, { head_branch: 'main' },
+    { path: '.github/workflows/spoof.yml' }, { conclusion: 'failure' },
+    { pull_requests: [{ ...run.pull_requests[0], base: { sha: 'e'.repeat(40), ref: 'main' } }] },
+  ]) assert.equal(assess([verify, ...skips], [{ ...run, ...mutation }]).valid, false, JSON.stringify(mutation));
+});
