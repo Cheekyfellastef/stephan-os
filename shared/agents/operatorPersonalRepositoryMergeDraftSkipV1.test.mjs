@@ -448,3 +448,40 @@ test('all historical ordering instants must be canonical finite UTC values befor
   milliseconds.run.created_at = '2026-10-22T11:58:00.123Z';
   assert.equal(initialDraftResult(milliseconds).valid, true, 'canonical milliseconds retain their actual ordering');
 });
+
+test('protected classifier retains the draft hold and checks the separately selected later legacy success', () => {
+  const make = () => {
+    const x = initialDraftEstate({ alreadyReady: true });
+    const run = { ...structuredClone(x.f.proof.independent.run), updated_at: clock(-40) };
+    const check = { ...structuredClone(x.check), id: 91, conclusion: 'success',
+      check_suite: { id: run.check_suite_id }, details_url: x.f.proof.independent.jobs[0].html_url };
+    return { x, run, check };
+  };
+  const evaluate = ({ x, run, check, extra = [], proof = x.f.proof }) =>
+    validatePersonalRepositoryCheckRuns([x.e.check, x.check, check], [x.e.run, x.run, run, ...extra], [],
+      x.expected, { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence: proof });
+  const positive = make(), baseline = JSON.stringify(positive);
+  const accepted = evaluate(positive);
+  assert.equal(accepted.valid, true, accepted.blockers.join(','));
+  assert.equal(accepted.admittedHistoricalDraftSecurityHolds, 1);
+  assert.equal(accepted.evidence.find(e => e.workflowRunId === 60).historicalDraftSecurityHold.mergeAuthority, false);
+  assert.equal(accepted.evidence.find(e => e.workflowRunId === 90).conclusion, 'success');
+  assert.equal(JSON.stringify(positive), baseline);
+  for (const mutate of [
+    row => { row.run.id += 1; row.check.details_url = row.check.details_url.replace('/90/', '/91/'); },
+    row => { row.run.status = 'in_progress'; row.run.conclusion = null; },
+    row => { row.run.conclusion = 'failure'; row.check.conclusion = 'failure'; },
+    row => { row.run.display_title += '-foreign'; },
+    row => { row.run.pull_requests[0].base.sha = 'f'.repeat(40); },
+    row => { row.run.head_repository.full_name = 'foreign/clone'; },
+    row => { row.run.created_at = clock(-115); },
+    row => { row.run.run_attempt = 2; },
+    row => { row.extra = [{ ...row.run, id: 92 }]; },
+    row => { row.extra = [structuredClone(row.run)]; },
+    row => { row.check.app.id = 1; },
+    row => { row.proof = null; },
+  ]) {
+    const row = make(); mutate(row);
+    assert.equal(evaluate(row).valid, false, mutate.toString());
+  }
+});
