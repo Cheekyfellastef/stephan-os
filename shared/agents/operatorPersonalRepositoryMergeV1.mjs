@@ -1681,6 +1681,28 @@ export function validatePersonalRepositoryCheckRuns(
       && text(run?.status).toLowerCase() === 'completed'
       && text(run?.conclusion).toLowerCase() === 'success';
 
+    // Publication is issue-comment-only. Keep these three exact PR skips
+    // neutral only alongside their independently green same-suite PR proof.
+    const prEscrowPublicationNotRequested = conclusion === 'skipped'
+      && workflow === 'Codex Patch Escrow Publisher'
+      && path === '.github/workflows/codex-patch-escrow-publisher.yml'
+      && ['prepare-publication', 'validate-publication', 'publish'].includes(name)
+      && text(run?.event) === 'pull_request'
+      && text(run?.head_branch) === branch && branch !== 'main'
+      && text(run?.status).toLowerCase() === 'completed'
+      && text(run?.conclusion).toLowerCase() === 'success'
+      && exactCheckBindings.some(candidate => (
+        candidate !== checkBinding && candidate.exactRun
+        && candidate.checkId > 0 && candidate.checkId !== checkId
+        && candidate.checkSuiteId === checkSuiteId && candidate.run?.id === run?.id
+        && text(candidate.check?.name) === 'verify'
+        && text(candidate.check?.head_sha).toLowerCase() === sourceHead
+        && text(candidate.check?.app?.slug) === 'github-actions'
+        && strictPositiveInteger(candidate.check?.app?.id) === 15368
+        && text(candidate.check?.status).toLowerCase() === 'completed'
+        && text(candidate.check?.conclusion).toLowerCase() === 'success'
+      ));
+
     let disposition = 'green';
     if (status !== 'completed') {
       blockers.push('personal-repository-check-run-not-terminal');
@@ -1703,6 +1725,8 @@ export function validatePersonalRepositoryCheckRuns(
       disposition = historicalDraftSecurityHold.disposition;
     } else if (prPagesDeploymentNotRequested) {
       disposition = 'pr-pages-deployment-not-requested';
+    } else if (prEscrowPublicationNotRequested) {
+      disposition = 'pr-escrow-publication-not-requested';
     } else if (prMailboxMirrorNotRequested) {
       disposition = 'pr-mailbox-mirror-not-requested';
     } else if (prMailboxFreeInspectionNotRequested) {
