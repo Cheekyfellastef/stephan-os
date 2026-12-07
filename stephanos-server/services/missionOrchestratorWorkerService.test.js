@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { appendMissionEvent, createMissionRecord, readMissionRecord, runWithMissionStatePrecondition } from './missionOrchestratorStore.js';
 import {
@@ -799,14 +799,15 @@ function capacityLesson() {
     }) };
 }
 
-async function pendingCapacityFixture(t, { firstProducer = 'elastic', engineeringLessonRecords = [] } = {}) {
-  const options = { ...await runtime(), env: {}, now: new Date('2026-10-30T14:00:00.000Z') };
-  t.after(() => rm(dirname(options.root), { recursive: true, force: true }));
+async function pendingCapacityFixture(t, { firstProducer = 'elastic', engineeringLessonRecords = [],
+  missionId = 'critical-1557-elastic-goal', sharedOptions = null } = {}) {
+  const options = sharedOptions || { ...await runtime(), env: {}, now: new Date('2026-10-30T14:00:00.000Z') };
+  if (!sharedOptions) t.after(() => rm(dirname(options.root), { recursive: true, force: true }));
   options.repoRoot = join(dirname(options.root), 'repo');
-  const missionId = 'critical-1557-elastic-goal';
-  const worktreePath = join(dirname(options.root), 'bounded-worktree');
+  const issueNumber = missionId.match(/^critical-(\d+)-elastic-goal$/)?.[1] || '1557';
+  const worktreePath = join(dirname(options.root), 'bounded-worktree-' + issueNumber);
   const created = await createMissionRecord({ ...intent, missionId,
-    repositoryRoot: options.repoRoot, branch: 'openclaw/elastic-goal-1557', worktreePath,
+    repositoryRoot: options.repoRoot, branch: 'openclaw/elastic-goal-' + issueNumber, worktreePath,
     allowedFiles: ['shared/agents/capacity-contract.mjs'],
     requiredTests: ['node --test shared/agents/capacity-contract.test.mjs'],
   }, options);
@@ -1463,4 +1464,53 @@ test('foreign selected grant cannot quarantine an unrelated original pending que
   });
   assert.equal(exact.pickupProof.state, 'PROCESSING_CLAIM_PROVEN');
   assert.deepEqual(exact.item.actionGrant, f.firstGrant);
+});
+
+
+test('stale pending grant does not stop an unrelated valid worker claim or change the held item', async t => {
+  const stale = await pendingCapacityFixture(t);
+  const ready = await pendingCapacityFixture(t, {
+    missionId: 'critical-1558-elastic-goal', sharedOptions: stale.options,
+  });
+  assert.ok(stale.first.path < ready.first.path, 'held item must sort first');
+  const observed = await readMissionRecord(stale.state.missionId, stale.options);
+  await writeFile(observed.statePath, JSON.stringify({ ...observed.state, revision: observed.state.revision + 1 }));
+  const held = await readMissionRecord(stale.state.missionId, stale.options);
+  // Exact caller still fails closed with the real blocker, not queue-empty.
+  await assert.rejects(stale.claim(stale.firstGrant), /MISSION_WORKER_PENDING_CAPACITY_MISSION_CHANGED/);
+  const diagnostics = [];
+  const claim = await claimNextMissionWorkerItem('foundry-forge', {
+    ...ready.options, onPendingQueueDiagnostic: d => diagnostics.push(d),
+  });
+  assert.equal(claim?.item.missionId, ready.state.missionId);
+  assert.equal(claim.pickupProof.state, 'PROCESSING_CLAIM_PROVEN');
+  assert.deepEqual(await readFile(stale.first.path), stale.originalBytes);
+  assert.deepEqual((await readMissionRecord(stale.state.missionId, stale.options)).state, held.state);
+  assert.equal((await readdir(join(stale.options.queueRoot, 'foundry-forge', 'processing'))).length, 1);
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0].reason, 'MISSION_WORKER_PENDING_CAPACITY_MISSION_CHANGED');
+});
+
+test('general pickup leaves an existing processing owner untouched while claiming a different mission', async t => {
+  const busy = await pendingCapacityFixture(t);
+  const ready = await pendingCapacityFixture(t, {
+    missionId: 'critical-1558-elastic-goal', sharedOptions: busy.options,
+  });
+  assert.ok(busy.first.path < ready.first.path);
+  const processing = join(busy.options.queueRoot, 'foundry-forge', 'processing');
+  await mkdir(processing, { recursive: true });
+  const holder = join(processing, basename(busy.first.path));
+  await writeFile(holder, busy.originalBytes, { flag: 'wx' });
+  await assert.rejects(busy.claim(busy.firstGrant), /MISSION_WORKER_PROCESSING_CLAIM_ALREADY_PRESENT/);
+  const diagnostics = [];
+  const claim = await claimNextMissionWorkerItem('foundry-forge', {
+    ...ready.options, onPendingQueueDiagnostic: diagnostic => diagnostics.push(diagnostic),
+  });
+  assert.equal(claim?.item.missionId, ready.state.missionId);
+  assert.equal(claim.pickupProof.state, 'PROCESSING_CLAIM_PROVEN');
+  assert.deepEqual(await readFile(holder), busy.originalBytes);
+  assert.deepEqual(await readFile(busy.first.path), busy.originalBytes);
+  assert.deepEqual((await readMissionRecord(busy.state.missionId, busy.options)).state, busy.state);
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0].reason, 'MISSION_WORKER_PROCESSING_CLAIM_ALREADY_PRESENT');
 });
