@@ -26,7 +26,8 @@ test('patch escrow validation runs patched code in a networkless constrained dig
   assert.match(block, /--memory 2g/);
   assert.match(block, /--cpus 2/);
   assert.match(block, /--tmpfs \/tmp:rw,nosuid,nodev,size=512m/);
-  assert.match(block, /node:22-bookworm@sha256:[a-f0-9]{64}/);
+  assert.match(block, /FROM node:22-bookworm@sha256:[a-f0-9]{64}/);
+  assert.match(block, /stephanos-patch-escrow-validator:local \\[\r\n]+\s*node scripts\/codex-patch-escrow-validate-prepared\.mjs/);
   assert.doesNotMatch(block, /\n\s*node:22-bookworm\\\s*$/m);
 });
 
@@ -53,7 +54,7 @@ test('isolated validator receives only bounded workspace and read-only prepared 
 
 test('patched code can emit only a captured validation report and trusted host finalization happens after container exit', () => {
   const block = validationBlock();
-  const dockerStart = block.indexOf('docker run --rm');
+  const dockerStart = block.indexOf('docker run --rm', block.indexOf('Revalidate and test inside'));
   const reportCapture = block.indexOf('patch-escrow-validation-report/validation-report.json');
   const finalize = block.indexOf('codex-patch-escrow-finalize-validation.mjs');
   assert.ok(dockerStart >= 0);
@@ -96,4 +97,16 @@ test('workflow verification pins both isolation regression and trusted finalizer
   const verify = workflow.slice(verifyStart, prepareStart);
   assert.match(verify, /shared\/agents\/codexPatchEscrowWorkflowIsolation\.test\.mjs/);
   assert.match(verify, /node --check scripts\/codex-patch-escrow-finalize-validation\.mjs/);
+});
+
+test('validator image provisions checked PowerShell before mounting any candidate input', () => {
+  const block = validationBlock();
+  const setup = block.slice(block.indexOf('Build the credential-free validator image'), block.indexOf('Revalidate and test inside'));
+  assert.match(setup, /https:\/\/github\.com\/PowerShell\/PowerShell\/releases\/download\/v7\.4\.22\/powershell-7\.4\.22-linux-x64\.tar\.gz/);
+  assert.match(setup, /9de443bef974f219c98a33b0f4096aace7f30b42188f37a1b14c5da7e82c8a6a/);
+  assert.ok(setup.indexOf('sha256sum --check --strict') < setup.indexOf('docker build'));
+  assert.match(setup, /docker build --tag stephanos-patch-escrow-validator:local --file - "\$context"/);
+  assert.match(setup, /--network none .*--read-only/);
+  assert.match(setup, /pwsh -NoLogo -NoProfile -NonInteractive/);
+  assert.doesNotMatch(setup, /--mount|--volume|GITHUB_TOKEN|GH_TOKEN/);
 });
