@@ -1522,3 +1522,16 @@ test('state write retries preserve the original cycle deadline, refuse other IO 
   assert.equal(result.nonSharingUnchanged, true);
   assert.equal(result.ownerDenied, 'GOVERNOR_MUTATION_OWNER_UNPROVEN');
 });
+
+
+test('publisher-qualified Ollama 0.40.21 pin admits exactly the three known digests', {skip:!windows},()=>{
+  const match=governor.match(/if\(\$pin\.hash -cnotin @(\([^\r\n]+\))\)\{throw 'GOVERNOR_RECOVERY_IDENTITY_UNPROVEN'\}/);
+  assert.ok(match,'exact recovery predicate must exist');
+  const predicate="$pin.hash -cnotin @"+match[1];
+  const result=run(String.raw`
+    $values=@('4ccefcbfecc50fb6526471adabbc20869dd614e29e351120b15083cb174b0b8a','61bb47664837c91af44e6bb0a9d3237e89ae9d87ed20ecdccf53284125db74b0','38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73e','38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73f','FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF','')
+    $out=@(); foreach($value in $values){$pin=[pscustomobject]@{hash=$value};$out+=(-not (`+predicate+String.raw`))}
+    ConvertTo-Json -InputObject $out -Compress
+  `);
+  assert.deepEqual(result,[true,true,true,false,false,false]);
+});
