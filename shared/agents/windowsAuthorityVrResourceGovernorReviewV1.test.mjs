@@ -27,6 +27,7 @@ function blobSha(content) {
 const governor = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/sovereign-reviewer-256k.ps1', import.meta.url), 'utf8');
 const nativeGovernor = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/native-custody-04019.ps1', import.meta.url), 'utf8');
 const NATIVE_GOVERNOR_BLOB = '3abfb9a08a718efbffd67bc6e040da4f813725d7';
+const OLLAMA_0421_GOVERNOR_BLOB = 'eca2e3fbcd18a53d7953a5fb8c8e7a1a830d7e23';
 const NATIVE_GOVERNOR_SIZE = 106099;
 
 test('native-custody fixture binds the whole source and grants source-review evidence only', () => {
@@ -445,8 +446,15 @@ test('revokes superseded reviewer-capable governor blobs with weak lease custody
 });
 
 test('production governor requires its own complete-source registration', () => {
-  if (blobSha(productionGovernor) === NATIVE_GOVERNOR_BLOB) {
-    assert.equal(analyzeWindowsAuthorityVrResourceGovernorReviewV1(input(productionGovernor)).clean, true);
+  const productionBlob = blobSha(productionGovernor);
+  // The previous and Ollama 0.40.21 native custody contracts are independently
+  // pinned above; a new or merely semantically equivalent blob must still fail.
+  if (productionBlob === NATIVE_GOVERNOR_BLOB || productionBlob === OLLAMA_0421_GOVERNOR_BLOB) {
+    const review = analyzeWindowsAuthorityVrResourceGovernorReviewV1(input(productionGovernor));
+    assert.equal(review.clean, true);
+    assert.ok(review.proofRefs[0].includes('#' + productionBlob + ':'));
+    assert.equal(review.mergeAuthority, false);
+    assert.equal(review.runtimeMutationAllowed, false);
   } else {
     rejects(productionGovernor);
   }
@@ -1429,7 +1437,7 @@ test('reviewer P0 and source claims reject Proxy traps without executing user co
 
 test('Ollama 0.40.21 admits only exact native custody bytes and never grants execution', async () => {
   const content = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/native-custody-04021.ps1', import.meta.url), 'utf8');
-  assert.equal(blobSha(content), 'eca2e3fbcd18a53d7953a5fb8c8e7a1a830d7e23');
+  assert.equal(blobSha(content), OLLAMA_0421_GOVERNOR_BLOB);
   assert.equal(Buffer.byteLength(content), 106166);
   const review = analyzeWindowsAuthorityVrResourceGovernorReviewV1(input(content));
   assert.equal(review.clean, true, JSON.stringify(review.findings));
