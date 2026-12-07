@@ -416,7 +416,9 @@ test('revokes superseded reviewer-capable governor blobs with weak lease custody
   const reviewerSource = await readFile(new URL('./windowsAuthorityVrResourceGovernorReviewV1.mjs', import.meta.url), 'utf8');
   const registry = reviewerSource.split('const CURRENT_GOVERNOR_SOURCE_CONTRACTS = Object.freeze([')[1]?.split(']);')[0] || '';
   const rows = registry.split('\n').filter(line => line.includes('Object.freeze({ blobSha:'));
-  assert.equal(rows.length, 4, 'two legacy non-reviewer contracts, one bounded reviewer contract and one native-custody contract remain');
+  assert.equal(rows.length, 5, 'two legacy non-reviewer contracts, one bounded reviewer contract and two exact native-custody contracts remain');
+  assert.equal(rows.filter(row => row.includes('nativeCustody: true')).length, 2);
+  assert.equal(rows.filter(row => row.includes('ollama0421: true')).length, 1);
   for (const sha of [
     '1cbe6687741338d29caa86c7828638137eb99f24',
     'fec5255f808f303a3c0d61de9409c7eb98ceec92',
@@ -1423,4 +1425,17 @@ test('reviewer P0 and source claims reject Proxy traps without executing user co
     assert.equal(review.clean, false, target + ' revoked proxy');
     assert.deepEqual(review.proofRefs, [], target + ' revoked proxy');
   }
+});
+
+test('Ollama 0.40.21 admits only exact native custody bytes and never grants execution', async () => {
+  const content = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/native-custody-04021.ps1', import.meta.url), 'utf8');
+  assert.equal(blobSha(content), 'eca2e3fbcd18a53d7953a5fb8c8e7a1a830d7e23');
+  assert.equal(Buffer.byteLength(content), 106166);
+  const review = analyzeWindowsAuthorityVrResourceGovernorReviewV1(input(content));
+  assert.equal(review.clean, true, JSON.stringify(review.findings));
+  for (const key of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority']) assert.equal(review[key], false);
+  const modified = analyzeWindowsAuthorityVrResourceGovernorReviewV1(input(content.replace('38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73e', '0000000000000000000000000000000000000000000000000000000000000000')));
+  assert.equal(modified.clean, false);
+  assert.deepEqual(modified.proofRefs, []);
+  assert.ok(modified.findings.some(r=>r.code === 'vr-governor-source-contract-unregistered'));
 });
