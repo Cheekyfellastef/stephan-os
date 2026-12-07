@@ -1130,8 +1130,11 @@ test('real producer grants refresh pending capacity without changing mission, le
   await assert.rejects(claimNextMissionWorkerItem('foundry-forge', {
     ...f.options, actionGrant: f.firstGrant,
   }), /MISSION_WORKER_PENDING_CAPACITY_GRANT_MISMATCH/);
-  await assert.rejects(claimNextMissionWorkerItem('foundry-forge', f.options),
-    /MISSION_WORKER_PENDING_CAPACITY_GRANT_MISMATCH/);
+  const diagnostics = [];
+  assert.equal(await claimNextMissionWorkerItem('foundry-forge', {
+    ...f.options, onPendingQueueDiagnostic: diagnostic => diagnostics.push(diagnostic),
+  }), null);
+  assert.deepEqual(diagnostics.map(d => d.reason), ['MISSION_WORKER_PENDING_CAPACITY_EXACT_GRANT_REQUIRED']);
   const claim = await f.claim(fresh);
   assert.equal(claim.pickupProof.state, 'PROCESSING_CLAIM_PROVEN');
   assert.ok(missionWorkerActionGrantsMatchV1(claim.item.actionGrant, fresh));
@@ -1514,3 +1517,57 @@ test('general pickup leaves an existing processing owner untouched while claimin
   assert.equal(diagnostics.length, 1);
   assert.equal(diagnostics[0].reason, 'MISSION_WORKER_PROCESSING_CLAIM_ALREADY_PRESENT');
 });
+
+for (const mode of ['current', 'stale', 'damaged', 'interrupted']) {
+  test(`general pickup preserves a ${mode} renewed grant and never claims it without its exact caller`, async t => {
+    const held = await pendingCapacityFixture(t);
+    const ready = await pendingCapacityFixture(t, {
+      missionId: 'critical-1558-elastic-goal', sharedOptions: held.options,
+    });
+    assert.ok(held.first.path < ready.first.path);
+    const fresh = held.grant('capacity-renewed', 'controller', { observedAtUtc: '2026-10-30T14:01:00.000Z' });
+    assert.equal((await held.publish(fresh)).queueItemRefreshed, true);
+    const renewedBytes = await readFile(held.first.path);
+    const pending = mode === 'damaged' ? Buffer.concat([renewedBytes, Buffer.from('\n')])
+      : mode === 'interrupted' ? held.originalBytes : renewedBytes;
+    await writeFile(held.first.path, pending);
+    if (mode === 'stale') {
+      const observed = await readMissionRecord(held.state.missionId, held.options);
+      await writeFile(observed.statePath, JSON.stringify({ ...observed.state, revision: observed.state.revision + 1 }));
+    }
+    const observedState = (await readMissionRecord(held.state.missionId, held.options)).state;
+    const snapshot = async () => {
+      const files = (await readdir(held.historyPath, { recursive: true, withFileTypes: true }))
+        .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name)).sort();
+      assert.ok(files.length >= 3);
+      return Promise.all(files.map(async file => [file, await readFile(file)]));
+    };
+    const history = await snapshot();
+    const diagnostics = [];
+    const poll = () => claimNextMissionWorkerItem('foundry-forge', {
+      ...held.options, onPendingQueueDiagnostic: diagnostic => diagnostics.push(diagnostic),
+    });
+    if (mode === 'damaged' || mode === 'interrupted') {
+      await assert.rejects(poll(), /MISSION_WORKER_PENDING_CAPACITY_RECOVERY_REQUIRED/);
+      assert.deepEqual(await readFile(ready.first.path), ready.originalBytes);
+      assert.deepEqual(diagnostics, []);
+    } else {
+      await assert.rejects(held.claim(held.firstGrant), /MISSION_WORKER_PENDING_CAPACITY_GRANT_MISMATCH/);
+      await assert.rejects(claimNextMissionWorkerItem('foundry-forge', {
+        ...held.options, assertPendingClaimContract: () => {},
+      }), /MISSION_WORKER_PENDING_CAPACITY_GRANT_MISMATCH/);
+      const claim = await poll();
+      assert.equal(claim?.item.missionId, ready.state.missionId);
+      assert.equal(claim.pickupProof.state, 'PROCESSING_CLAIM_PROVEN');
+      assert.deepEqual(diagnostics.map(d => d.reason), ['MISSION_WORKER_PENDING_CAPACITY_EXACT_GRANT_REQUIRED']);
+    }
+    const processing = join(held.options.queueRoot, 'foundry-forge', 'processing');
+    assert.deepEqual(await readdir(processing),
+      mode === 'current' || mode === 'stale' ? [basename(ready.first.path)] : []);
+    assert.deepEqual(await readFile(held.first.path), pending);
+    assert.deepEqual(await snapshot(), history);
+    assert.deepEqual((await readMissionRecord(held.state.missionId, held.options)).state, observedState);
+    if (mode === 'current') assert.equal((await held.claim(fresh)).pickupProof.state, 'PROCESSING_CLAIM_PROVEN');
+    if (mode === 'stale') await assert.rejects(held.claim(fresh), /MISSION_WORKER_PENDING_CAPACITY_MISSION_CHANGED/);
+  });
+}

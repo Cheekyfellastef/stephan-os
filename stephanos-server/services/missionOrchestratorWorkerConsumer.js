@@ -553,6 +553,9 @@ export async function claimNextMissionWorkerItem(adapter, options = {}) {
             // The same revision with changed bytes is not an expired grant:
             // keep that integrity failure visible to the caller.
             const storedGrant = item.actionGrant;
+            if (unscopedPoll && error?.message === 'MISSION_WORKER_PENDING_CAPACITY_EXACT_GRANT_REQUIRED') {
+              return deferPending(error.message);
+            }
             if (unscopedPoll && error?.message === 'MISSION_WORKER_PENDING_CAPACITY_MISSION_CHANGED'
                 && state?.missionId === storedGrant?.missionId
                 && Number.isSafeInteger(state.revision)
