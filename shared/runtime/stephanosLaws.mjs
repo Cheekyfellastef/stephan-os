@@ -13,7 +13,7 @@ const REQUIRED_LAW_FIELDS = Object.freeze([
   'status',
 ]);
 
-export const STEPHANOS_LAWS_VERSION = '2026-12-03.zero-faff-propagation-v1';
+export const STEPHANOS_LAWS_VERSION = '2026-12-06.zero-friction-v1';
 
 export const STEPHANOS_LAW_IDS = Object.freeze({
   UNIVERSAL_ENTRY: 'law-universal-entry-not-system-brain',
@@ -248,13 +248,13 @@ export const stephanosLaws = Object.freeze([
   },
   {
     id: STEPHANOS_LAW_IDS.ZERO_FAFF_AUTOMATION,
-    title: 'Best click is no click across Stephanos',
-    shortStatement: 'Safe discovery, hydration, routing, recovery, and routine orchestration are automatic by default.',
-    fullDescription: 'Stephanos treats avoidable operator configuration and repeated routine clicks as automation debt. Hosted and local surfaces should discover canonical routes, rehydrate shared truth, retry bounded recoverable failures, and reconcile known runtime state automatically. Manual configuration is a break-glass fallback, not the normal product path. Automation must still preserve explicit approval boundaries for consequential actions.',
+    title: 'Zero Friction: best click is no click',
+    shortStatement: 'Safe routine work defaults to zero operator steps.',
+    fullDescription: 'Automatically discover routes, hydrate shared truth, retry bounded recoverable failures, and recover known state. Manual configuration is a break-glass fallback. Reuse verified standing consent within scope; preserve explicit approval boundaries for consequential actions.',
     category: 'operator-experience',
     invariantType: 'hard',
-    operatorImplication: 'Opening a supported Stephanos surface should normally be enough. The operator should be asked to act only when automatic recovery is impossible, a safety boundary requires approval, or the requested intent itself needs judgment.',
-    engineeringImplication: 'Centralize route discovery and recovery policy in shared runtime contracts; do not add tile-specific setup steps when canonical state can determine the answer automatically. Any repeated manual configuration request should be treated as a candidate product defect or automation-debt signal.',
+    operatorImplication: 'Ask only when automatic recovery is impossible, a safety boundary requires approval, or the operator must make a real decision. Ask only for that decision.',
+    engineeringImplication: 'Reuse evidence and canonical routes. Avoid duplicate checks, reviews and approvals; match checks to risk. Treat repeated manual steps and avoidable waits as automation debt. Continue independent work in parallel.',
     relatedFiles: ['shared/runtime/stephanosHomeNode.mjs', 'shared/runtime/backendClient.mjs', 'shared/runtime/tileDataContract.mjs', 'stephanos-ui/src/ai/apiConfig.js', 'shared/agents/operatorAutomationLayer.mjs', 'shared/agents/stephanosIdentityPresenceKernelV1.mjs', 'shared/agents/universalProjectChatBootstrapV1.mjs', 'scripts/chatgpt-shared-workspace-github-relay-core.mjs'],
     testCoverageHint: 'tests/stephanos-laws.test.mjs + shared/agents/stephanosIdentityPresenceKernelV1.test.mjs + scripts/chatgpt-universal-project-chat-bootstrap-wiring.test.mjs + tests/hosted-execution-bridge.test.mjs',
     severity: 'critical',
