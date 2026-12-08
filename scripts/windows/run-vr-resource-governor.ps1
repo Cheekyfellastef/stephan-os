@@ -319,7 +319,7 @@ function Invoke-GovernorHeldProbeRecoveryV1 {
             # Actual 0.40.14 Ollama Inc image independently observed 2026-11-18.
             # This pin restricts legacy serve exclusion only; no online trust or
             # revocation request can stall the existing watcher.
-            if($pin.hash -cnotin @('4ccefcbfecc50fb6526471adabbc20869dd614e29e351120b15083cb174b0b8a','61bb47664837c91af44e6bb0a9d3237e89ae9d87ed20ecdccf53284125db74b0')){throw 'GOVERNOR_RECOVERY_IDENTITY_UNPROVEN'}
+            if($pin.hash -cnotin @('4ccefcbfecc50fb6526471adabbc20869dd614e29e351120b15083cb174b0b8a','61bb47664837c91af44e6bb0a9d3237e89ae9d87ed20ecdccf53284125db74b0','38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73e')){throw 'GOVERNOR_RECOVERY_IDENTITY_UNPROVEN'}
             Assert-GovernorRecoveryDeadlineV1 $clock
         }
         $second=@(Get-GovernorProbeCandidatesV1 $clock)
