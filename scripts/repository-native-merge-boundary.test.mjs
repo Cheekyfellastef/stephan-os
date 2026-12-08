@@ -720,3 +720,24 @@ test('single-owner queue policy does not depend on impossible native self-approv
   assert.doesNotMatch(source, /reviewDecision !== 'APPROVED'/);
   assert.doesNotMatch(source, /required_approving_review_count < 1/);
 });
+
+test('pre-approval collects both immutable proofs when the later success is the selected review', async () => {
+  const f = await initialDraftPreApprovalFixture();
+  const selected = f.transport.proof.independent.run;
+  Object.assign(f.context.dispatch.identity, {
+    independentReviewWorkflowRunId: selected.id,
+    independentReviewWorkflowRunAttempt: selected.run_attempt,
+  });
+  f.snapshot.workflowRuns.push({ ...structuredClone(selected), updated_at: clock(-40) });
+  f.snapshot.checkRuns.push({
+    ...structuredClone(f.snapshot.checkRuns[1]), id: 91, conclusion: 'success',
+    check_suite: { id: selected.check_suite_id },
+    details_url: f.transport.proof.independent.jobs[0].html_url,
+  });
+  const result = await preflightBeforeProtectedApproval(f.context, f.adapters);
+  assert.equal(result.checkEvidence.find(x => x.workflowRunId === 101).disposition,
+    'reviewed-initial-draft-security-hold');
+  assert.equal(result.checkEvidence.find(x => x.workflowRunId === selected.id).conclusion, 'success');
+  assert.equal(result.mutationAuthority, false);
+  assert.equal(result.operatorApproval, false);
+});

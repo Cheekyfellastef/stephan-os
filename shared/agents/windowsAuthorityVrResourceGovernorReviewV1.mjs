@@ -33,6 +33,7 @@ const CURRENT_GOVERNOR_SOURCE_CONTRACTS = Object.freeze([
   // existing production preparation semantics and gaming priority. This registration and
   // its parent pin still require the separate protected bootstrap review.
   Object.freeze({ blobSha: '3abfb9a08a718efbffd67bc6e040da4f813725d7', size: 106099, nativeCustody: true }),
+  Object.freeze({ blobSha: 'eca2e3fbcd18a53d7953a5fb8c8e7a1a830d7e23', size: 106166, nativeCustody: true, ollama0421: true }),
 ]);
 
 const finding = (code, summary = code) => Object.freeze({
@@ -162,7 +163,7 @@ function reviewAuthorityRestrictions(source, findings) {
 
 }
 
-function reviewNativeGovernor(source, findings) {
+function reviewNativeGovernor(source, findings, sourceContract) {
   // Whole-source identity remains the authority boundary. These scoped checks
   // document the safety properties the native-custody registration depends on,
   // so a future registered revision cannot silently inherit the legacy rules.
@@ -231,7 +232,7 @@ function reviewNativeGovernor(source, findings) {
     ['Assert-GovernorServePinV1', "$command -cne ('\"'+$path+'\" serve') -and $command -cne ($path+' serve')", 'native-recovery-serve-command-widened'],
     ['Assert-GovernorRecoveryStateHandleV1', '$info.links -ne 1', 'native-recovery-hardlink-rejection-missing'],
     ['Assert-GovernorRecoveryStateHandleV1', '$info.low -gt 32768', 'native-recovery-state-unbounded'],
-    ['Invoke-GovernorHeldProbeRecoveryV1', "if($pin.hash -cnotin @('4ccefcbfecc50fb6526471adabbc20869dd614e29e351120b15083cb174b0b8a','61bb47664837c91af44e6bb0a9d3237e89ae9d87ed20ecdccf53284125db74b0'))", 'native-recovery-executable-pins-widened'],
+    ['Invoke-GovernorHeldProbeRecoveryV1', (sourceContract.ollama0421 === true ? "if($pin.hash -cnotin @('4ccefcbfecc50fb6526471adabbc20869dd614e29e351120b15083cb174b0b8a','61bb47664837c91af44e6bb0a9d3237e89ae9d87ed20ecdccf53284125db74b0','38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73e'))" : "if($pin.hash -cnotin @('4ccefcbfecc50fb6526471adabbc20869dd614e29e351120b15083cb174b0b8a','61bb47664837c91af44e6bb0a9d3237e89ae9d87ed20ecdccf53284125db74b0'))"), 'native-recovery-executable-pins-widened'],
     ['Invoke-GovernorHeldProbeRecoveryV1', 'Open-GovernorRecoveryParentPinsV1 $stateRoot', 'native-recovery-parent-pins-missing'],
     ['Invoke-GovernorHeldProbeRecoveryV1', '[IO.FileShare]::None', 'native-recovery-state-exclusion-missing'],
     ['Invoke-GovernorHeldProbeRecoveryV1', 'originalBytesBase64=[Convert]::ToBase64String($original)', 'native-recovery-original-evidence-missing'],
@@ -354,7 +355,7 @@ function reviewGovernor(source, findings) {
     return;
   }
   if (sourceContract.nativeCustody) {
-    reviewNativeGovernor(source, findings);
+    reviewNativeGovernor(source, findings, sourceContract);
     return;
   }
   for (const [literal, code, summary] of [
