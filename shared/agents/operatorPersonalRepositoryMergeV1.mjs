@@ -1332,6 +1332,42 @@ function draftHoldChronology(values) {
   return instants;
 }
 
+// The only optional second record is the independently selected, exact later
+// legacy success. This inventory check does not prove either run's contents;
+// the caller must still prove draft non-execution and the sealed READY/review.
+export function personalRepositoryDraftSecurityInventoryIsExact(runs, prior, selection, expected, checks) {
+  if (!Array.isArray(runs) || runs.length < 1 || runs.length > 2
+    || !strictPositiveInteger(prior?.id) || runs.filter(run => run === prior).length !== 1) return false;
+  if (runs.length === 1) return true;
+  const later = runs.find(run => run !== prior);
+  const title = independentReviewWorkflowDispatchRunNameV1({ prNumber: expected?.prNumber,
+    sourceHead: expected?.sourceHead, handoffBindingSha256: 'legacy-pull-request-target' });
+  const timestamps = draftHoldChronology([prior.updated_at, later?.created_at, later?.updated_at]);
+  const binding = Array.isArray(later?.pull_requests) && later.pull_requests.length === 1
+    ? later.pull_requests[0] : null;
+  const reviewChecks = (Array.isArray(checks) ? checks : []).filter(check =>
+    check?.name === 'independent-security-review' && check?.check_suite?.id === later?.check_suite_id);
+  const check = reviewChecks.length === 1 ? reviewChecks[0] : null;
+  return Boolean(timestamps && timestamps[0] <= timestamps[1] && timestamps[1] <= timestamps[2]
+    && strictPositiveInteger(later.id) && later.id !== prior.id && later.id === selection?.runId
+    && later.run_attempt === 1 && later.run_attempt === selection?.attempt
+    && strictPositiveInteger(later.workflow_id) && later.workflow_id === prior.workflow_id
+    && strictPositiveInteger(later.check_suite_id) && later.check_suite_id !== prior.check_suite_id
+    && later?.repository?.full_name === expected?.repository
+    && later?.head_repository?.full_name === expected?.repository
+    && later.event === 'pull_request_target' && later.path === DRAFT_SECURITY_PATH
+    && [INDEPENDENT_REVIEW_WORKFLOW_NAME, title].includes(later.name) && later.display_title === title
+    && later.status === 'completed' && later.conclusion === 'success'
+    && later.head_sha === expected?.sourceHead && later.head_branch === expected?.branch
+    && binding?.number === expected?.prNumber
+    && binding?.head?.sha === expected?.sourceHead && binding?.head?.ref === expected?.branch
+    && binding?.base?.sha === expected?.baseSha && binding?.base?.ref === 'main'
+    && strictPositiveInteger(check?.id) && check.head_sha === expected?.sourceHead
+    && check.status === 'completed' && check.conclusion === 'success'
+    && check.app?.slug === 'github-actions' && check.app?.id === 15368
+    && check.details_url === `https://github.com/${expected.repository}/actions/runs/${later.id}/job/${check.id}`);
+}
+
 // Non-execution, failed review execution and a later qualified review are
 // different stages. Preserve the failed row; this never creates a green check,
 // review, READY transition or merge grant. Unknown workflow revisions fail closed.
@@ -1585,8 +1621,13 @@ export function validatePersonalRepositoryCheckRuns(
       && readyChronology[1] >= readyChronology[0]
       ? validateProtectedReadyReviewLifecycleEvidence(readyProof, expected, run.id)
       : null;
+    const selectedIndependent = draftHoldOwn(draftHoldOwn(readyProof, 'independent'), 'run');
     const historicalDraftSecurityHold = conclusion === 'failure' && cleanIndependentReviewProved
-      && historicalHolds?.length === 1 && historicalSecurityRuns.length === 1
+      && historicalHolds?.length === 1
+      && personalRepositoryDraftSecurityInventoryIsExact(historicalSecurityRuns, run, {
+        runId: draftHoldOwn(selectedIndependent, 'id'),
+        attempt: draftHoldOwn(selectedIndependent, 'run_attempt'),
+      }, expected, checkRuns)
       ? validatePersonalRepositoryInitialDraftSecurityHold(historicalHolds[0], readyProof,
         check, run, expected) : null;
     const supersededDraftSkip = canonicalDraftSkip && exactCheckBindings.some((candidate) => (
@@ -1681,6 +1722,28 @@ export function validatePersonalRepositoryCheckRuns(
       && text(run?.status).toLowerCase() === 'completed'
       && text(run?.conclusion).toLowerCase() === 'success';
 
+    // Publication is issue-comment-only. Keep these three exact PR skips
+    // neutral only alongside their independently green same-suite PR proof.
+    const prEscrowPublicationNotRequested = conclusion === 'skipped'
+      && workflow === 'Codex Patch Escrow Publisher'
+      && path === '.github/workflows/codex-patch-escrow-publisher.yml'
+      && ['prepare-publication', 'validate-publication', 'publish'].includes(name)
+      && text(run?.event) === 'pull_request'
+      && text(run?.head_branch) === branch && branch !== 'main'
+      && text(run?.status).toLowerCase() === 'completed'
+      && text(run?.conclusion).toLowerCase() === 'success'
+      && exactCheckBindings.some(candidate => (
+        candidate !== checkBinding && candidate.exactRun
+        && candidate.checkId > 0 && candidate.checkId !== checkId
+        && candidate.checkSuiteId === checkSuiteId && candidate.run?.id === run?.id
+        && text(candidate.check?.name) === 'verify'
+        && text(candidate.check?.head_sha).toLowerCase() === sourceHead
+        && text(candidate.check?.app?.slug) === 'github-actions'
+        && strictPositiveInteger(candidate.check?.app?.id) === 15368
+        && text(candidate.check?.status).toLowerCase() === 'completed'
+        && text(candidate.check?.conclusion).toLowerCase() === 'success'
+      ));
+
     let disposition = 'green';
     if (status !== 'completed') {
       blockers.push('personal-repository-check-run-not-terminal');
@@ -1703,6 +1766,8 @@ export function validatePersonalRepositoryCheckRuns(
       disposition = historicalDraftSecurityHold.disposition;
     } else if (prPagesDeploymentNotRequested) {
       disposition = 'pr-pages-deployment-not-requested';
+    } else if (prEscrowPublicationNotRequested) {
+      disposition = 'pr-escrow-publication-not-requested';
     } else if (prMailboxMirrorNotRequested) {
       disposition = 'pr-mailbox-mirror-not-requested';
     } else if (prMailboxFreeInspectionNotRequested) {

@@ -355,3 +355,33 @@ test('readonly validation endpoint returns unavailable/failing safely when local
   assert.deepEqual(payload.handshakeResult.evidence, ['probe:/handshake']);
   assert.equal(payload.executionAllowed, false);
 });
+
+test('legacy launcher bookmark redirects to the working launcher and preserves its query', async (t) => {
+  const server = createStephanosDistServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const query = '?surface=cockpit&selected=a%2Fb';
+  const redirect = await fetch(origin + '/index.html/' + query, { redirect: 'manual' });
+  assert.equal(redirect.status, 301);
+  assert.equal(redirect.headers.get('location'), '/index.html' + query);
+  await redirect.text();
+
+  const page = await fetch(origin + '/index.html/' + query);
+  assert.equal(page.status, 200);
+  assert.equal(page.url, origin + '/index.html' + query);
+  assert.match(await page.text(), /src="main\.js/);
+  const script = await fetch(new URL('main.js', page.url));
+  assert.equal(script.status, 200);
+  assert.match(script.headers.get('content-type'), /^text\/javascript/);
+  await script.text();
+
+  for (const path of ['/', '/index.html']) {
+    const existingRoute = await fetch(origin + path, { redirect: 'manual' });
+    assert.equal(existingRoute.status, 200, path);
+    assert.equal(existingRoute.headers.get('location'), null, path);
+    await existingRoute.text();
+  }
+});

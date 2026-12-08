@@ -848,6 +848,12 @@ export function createStephanosDistServer({
       return;
     }
 
+    // A slash on the legacy launcher filename breaks its relative module URL.
+    if (requestUrl.pathname === '/index.html/') {
+      sendRedirect(response, '/index.html' + requestUrl.search);
+      return;
+    }
+
     const { redirectTo, filePath } = resolveRequestFile(requestUrl.pathname);
     if (filePath && (filePath.toLowerCase() === stephanosDistIndexPath.toLowerCase() || filePath.toLowerCase().startsWith(resolve(repoRoot, 'apps', 'stephanos', 'dist').toLowerCase() + normalize('/')))) {
       const snapshot=await runtimeSnapshot();

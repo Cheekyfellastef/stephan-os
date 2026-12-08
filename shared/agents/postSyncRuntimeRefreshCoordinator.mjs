@@ -412,6 +412,33 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // Reviewed #3616 recovery support is not imported by an admitted live host.
+  // These exact offline inputs and model tests confer no native recovery,
+  // installation, process, lock, provider, capture or game-launch authority.
+  'scripts/windows/starfield-native-monitor/recovery_support/.gitattributes',
+  'scripts/windows/starfield-native-monitor/recovery_support/DELEGATION-ISSUER-CONTRACT.txt',
+  'scripts/windows/starfield-native-monitor/recovery_support/PASSIVE-RECOVERY-V2-CONTRACT.txt',
+  'scripts/windows/starfield-native-monitor/recovery_support/prelaunch_delegation_policy.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/prelaunch_process_arguments.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/prelaunch_recovery_v2.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_passive_reconciliation_composition.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_delegation_policy.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_recovery_v2.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_windows_command_observation_model.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_windows_controller_handles_model.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_windows_prelaunch_debugger_model.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_windows_process_census_model.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_command_observation.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_controller_handles.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_os_image_pins.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_prelaunch_debugger.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_process_census.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_retained_inputs.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_retained_processes.py',
+  'scripts/windows/starfield-native-monitor/test_prelaunch_cleanup_invocation.py',
+  'scripts/windows/starfield-native-monitor/test_prelaunch_ownership.py',
+  'scripts/windows/starfield-native-monitor/test_prelaunch_reconciliation.py',
+  'scripts/windows/starfield-native-monitor/test_windows_cleanup_ack.py',
   // OC9 ledger -> candidate/outcome -> final-acceptance is an offline proof
   // harness consumed by its hosted tests, with no Gateway/runtime importer.
   // This exact exemption never qualifies an updater or its native execution.

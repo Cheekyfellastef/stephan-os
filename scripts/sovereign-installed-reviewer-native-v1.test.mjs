@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { realpathSync, mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -255,7 +255,7 @@ test('isolated hosted Windows installer and actual reader prove source custody w
   // This fixture is explicitly enabled only in the existing hosted Windows
   // CI job. Never install a profile while running normal tests on Battle Bridge.
   assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
-  const fixture=mkdtempSync(join(tmpdir(),'reviewer-protected-hosted-fixture-'));
+  const fixture=mkdtempSync(join(realpathSync.native(tmpdir()),'reviewer-protected-hosted-fixture-'));
   t.after(()=>rmSync(fixture,{recursive:true,force:true}));
   const git=resolveBattleBridgeGitExecution();
   const command=args=>{
