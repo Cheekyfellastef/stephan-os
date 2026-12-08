@@ -69,10 +69,20 @@ test('publish request fails closed when the full patch hash is changed or omitte
   assert.equal(omittedValidation.blockers.includes('invalid-publish-authorization-patch-sha256'), true);
 });
 
-test('publish requests require the codex-labelled issue lane', () => {
+test('neutral source escrow admits owner-authored publication without a Codex label', () => {
   const event = publishEvent();
-  event.issue.labels = [];
+  event.issue.labels = [{ name: 'goal' }, { name: 'source-escrow' }];
+  assert.equal(validatePatchEscrowPublishEvent(event).valid, true);
+  event.comment.user.login = 'untrusted-user';
   assert.equal(validatePatchEscrowPublishEvent(event).valid, false);
+});
+
+test('publication refuses unmarked issues and lookalike labels', () => {
+  const event = publishEvent();
+  for (const labels of [[], ['goal'], ['source-escrow-other']]) {
+    event.issue.labels = labels;
+    assert.equal(validatePatchEscrowPublishEvent(event).valid, false);
+  }
 });
 
 test('manifest and chunks require the exact owner-authorised full patch hash', () => {
