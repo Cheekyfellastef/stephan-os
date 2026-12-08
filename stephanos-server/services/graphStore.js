@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { BACKEND_RUNTIME_DATA_ROOT } from './storageUtils.js';
 import { createLogger } from '../utils/logger.js';
 import { createError, ERROR_CODES } from './errors.js';
 
 const logger = createLogger('graph-store');
-const KG_DIR = path.resolve(process.cwd(), 'data', 'knowledge-graph');
+const KG_DIR = path.join(BACKEND_RUNTIME_DATA_ROOT, 'knowledge-graph');
 const NODES_FILE = path.join(KG_DIR, 'nodes.json');
 const EDGES_FILE = path.join(KG_DIR, 'edges.json');
 

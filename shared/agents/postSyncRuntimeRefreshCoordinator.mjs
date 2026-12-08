@@ -1,4 +1,6 @@
 import { types as nodeTypes } from 'node:util';
+import { getPostSyncOpenClawAdoptionScope, postSyncOpenClawPathSetSha256,
+  projectPostSyncOpenClawAdoptionProof } from './postSyncPluginSourceAdoptionV1.mjs';
 import {
   inspectPostSyncRefreshCompletion, collectPostSyncRefreshDebt, resolvePostSyncRefreshDebt,
   POST_SYNC_GOVERNOR_PROOF_SCHEMA,
@@ -100,6 +102,7 @@ const SAFE_RELATIVE_PATH = /^[A-Za-z0-9._@+()\-][A-Za-z0-9._@+()\-/ ]{0,500}$/;
 const CANONICAL_WORKER_WATCHDOG_PROBE_PATH = 'scripts/windows/probe-mission-orchestrator-worker-watchdog.ps1';
 const REQUIRED_MAILBOX_RECEIPT_INDEX_WRAPPER_PATH = 'scripts/battle-bridge-github-command-mailbox-with-receipt-index.mjs';
 const MISSION_WORKER_POST_SYNC_COORDINATOR_PATH = 'scripts/battle-bridge-post-sync-refresh.mjs';
+const NATIVE_CAPACITY_PUBLISHER_ENTRY_PATH = 'scripts/stephanos-native-capacity-publisher.mjs';
 const GOAL_DISCOVERY_HEARTBEAT_RUNTIME_PATH = 'scripts/battle-bridge-goal-discovery-heartbeat.mjs';
 const REQUIRED_LOCAL_LAUNCHER_PATH = 'windows/Launch-Stephanos-Local.ps1';
 // Fresh invocation owns this complete guarded chain; no resident process is
@@ -186,6 +189,8 @@ const GOVERNOR_RUNTIME_PATH = 'scripts/windows/run-vr-resource-governor.ps1';
 const SOVEREIGN_COMMANDER_RUNTIME_EXACT = new Set([
   GOVERNOR_RUNTIME_PATH,
   ...SOVEREIGN_RELAY_RUNTIME_EXACT,
+  // Recovery Guardian and GitHub observation tools are scheduled task observers.
+  'scripts/recovery-mesh-guardian-github-observation.mjs',
   'scripts/windows/status-stephanos-core-daemon.ps1',
   'scripts/stephanos-core-daemon.mjs',
   'shared/agents/stephanosCoreDaemonV1.mjs',
@@ -222,6 +227,17 @@ const SOVEREIGN_COMMANDER_RUNTIME_EXACT = new Set([
 ]);
 
 const NATURAL_EXACT = new Set([
+  // The original post-sync child owns this bounded native transaction and its
+  // read-only observer. Source adoption invokes neither independently.
+  'scripts/battle-bridge-github-sync-openclaw-adoption.mjs',
+  'scripts/windows/observe-post-sync-openclaw-gateway.ps1',
+  // Manual guarded fresh invocation only; source adoption never retargets an
+  // installed shortcut or claims installation/startup acceptance.
+  'scripts/windows/retarget-stephanos-local-shortcut.ps1',
+  // The existing guarded installer owner reads this exact file in a fresh
+  // PowerShell child. Adoption checks HEAD only: no task registration/start,
+  // stored-bootstrap update, installed-window proof or signed-capacity claim.
+  'scripts/windows/install-stephanos-native-capacity-publisher.ps1',
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.freshCapture,
   // The fixed Caravan bridge rereads and hash-checks this read-only probe in
   // a fresh bounded child. Adoption checks source only; it invokes no probe,
@@ -233,6 +249,12 @@ const NATURAL_EXACT = new Set([
   // The fixed mailbox starts this delivery observation in a fresh Node child.
   'scripts/starfield-vr-delivery-truth-probe.mjs',
   'scripts/windows/launch-starfield-vr-with-splash.ps1',
+  // The splash and fixed mailbox invoke these exact entries in fresh children.
+  // Adoption checks source only; provider changes, updates and shortcut install
+  // remain with their existing guarded callers and are never invoked by sync.
+  'scripts/starfield-vr-provider-slot.mjs',
+  'scripts/starfield-vr-updates.mjs',
+  'scripts/windows/install-starfield-vr-desktop-shortcut.ps1',
   // The existing third splash card owns this attended monitor continuation.
   // Sync adopts source only; it never starts a monitor session or a game.
   'scripts/windows/starfield-native-monitor/splash_monitor_bridge.py',
@@ -246,6 +268,8 @@ const NATURAL_EXACT = new Set([
   'scripts/windows/new-vr-telemetry-session.ps1',
   'scripts/windows/read-starfield-vr-performance-diagnosis.ps1',
   'scripts/windows/run-starfield-aer-stabilizer-observe.ps1',
+  // Starfield VR AER native build readiness is a read-only qualification script.
+  'scripts/starfield-vr-aer-native-build-readiness.mjs',
   'scripts/windows/starfield-vr-flight-recorder.ps1',
   'scripts/windows/starfield-vr-performance-mode.ps1',
   'scripts/windows/starfield-vr-runtime-metrics-producer.ps1',
@@ -317,6 +341,12 @@ const NATURAL_EXACT = new Set([
   'scripts/battle-bridge-github-sync-and-refresh.mjs',
   'scripts/stephanos-codex-dispatch-mcp.mjs',
   'scripts/battle-bridge-post-sync-refresh.mjs',
+  // GitHub operator briefing is an on-demand utility.
+  'scripts/stephanos-github-operator-briefing.mjs',
+  // This resident publisher owns its head fence, withdrawal and exit-75
+  // reload through the existing fixed task bootstrap. Adopt source only;
+  // never start/install it or infer a freshly signed native capacity.
+  NATIVE_CAPACITY_PUBLISHER_ENTRY_PATH,
   'scripts/battle-bridge-shared-workspace-publisher.mjs',
   'scripts/battle-bridge-outbound-health-beacon-core.mjs',
   'scripts/battle-bridge-outbound-health-beacon.mjs',
@@ -346,6 +376,9 @@ const NATURAL_EXACT = new Set([
   ...LOCAL_LAUNCHER_FRESH_ENTRY_PATHS,
   'scripts/windows/install-forge-shadow-podman-prerequisite-v1.ps1',
   'scripts/windows/install-forge-shadow-podman-v1.ps1',
+  // Ignition supervisor is a one-shot invocation; no resident process is
+  // restarted by this source path. Source adoption confirms the checkout.
+  'scripts/ignite-stephanos-local.mjs',
 ]);
 
 const NATURAL_PREFIXES = Object.freeze([
@@ -356,6 +389,9 @@ const NATURAL_PREFIXES = Object.freeze([
 
 const OPENCLAW_APPROVAL_EXEMPT_EXACT = new Set([
   'shared/agents/openClawProviderPoolQualificationV1.mjs',
+  // Imported by the canonical GitHub mailbox and protected merge lifecycle,
+  // not by a Gateway plugin. Keep its resident mailbox activation below.
+  'shared/agents/protectedOpenClawMergeMailboxAdapter.mjs',
   // The specialist review model is imported by backend-side protected merge
   // adapters; it is not the running OpenClaw gateway or its plugin bundle.
   'shared/agents/openClawBuilderProviderSpecialistReviewSuccessorV1.mjs',
@@ -376,8 +412,60 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // Reviewed #3616 recovery support is not imported by an admitted live host.
+  // These exact offline inputs and model tests confer no native recovery,
+  // installation, process, lock, provider, capture or game-launch authority.
+  'scripts/windows/starfield-native-monitor/recovery_support/.gitattributes',
+  'scripts/windows/starfield-native-monitor/recovery_support/DELEGATION-ISSUER-CONTRACT.txt',
+  'scripts/windows/starfield-native-monitor/recovery_support/PASSIVE-RECOVERY-V2-CONTRACT.txt',
+  'scripts/windows/starfield-native-monitor/recovery_support/prelaunch_delegation_policy.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/prelaunch_process_arguments.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/prelaunch_recovery_v2.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_passive_reconciliation_composition.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_delegation_policy.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_recovery_v2.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_windows_command_observation_model.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_windows_controller_handles_model.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_windows_prelaunch_debugger_model.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/test_windows_process_census_model.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_command_observation.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_controller_handles.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_os_image_pins.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_prelaunch_debugger.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_process_census.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_retained_inputs.py',
+  'scripts/windows/starfield-native-monitor/recovery_support/windows_retained_processes.py',
+  'scripts/windows/starfield-native-monitor/test_prelaunch_cleanup_invocation.py',
+  'scripts/windows/starfield-native-monitor/test_prelaunch_ownership.py',
+  'scripts/windows/starfield-native-monitor/test_prelaunch_reconciliation.py',
+  'scripts/windows/starfield-native-monitor/test_windows_cleanup_ack.py',
+  // OC9 ledger -> candidate/outcome -> final-acceptance is an offline proof
+  // harness consumed by its hosted tests, with no Gateway/runtime importer.
+  // This exact exemption never qualifies an updater or its native execution.
+  'shared/agents/openClawUpdateCapabilityLedgerV1.mjs',
+  // Standalone validation tools; source adoption never invokes them.
+  'scripts/check-landing-page-simple.ps1',
+  'scripts/test-landing-page-browser.ps1',
+  'scripts/validate-landing-page.mjs',
+  // Hosted review job (requires GitHub Actions) and its parse-only proof fixture.
+  // Source adoption is not reviewer qualification or local execution.
+  'scripts/independent-merge-security-review-v2.mjs',
+  'scripts/fixtures/sovereign-specialist-authority-closure-v1.mjs',
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.offlineBuild,
   ...STARFIELD_NATIVE_BUILD_ACTIVATION.offlinePackage,
+  // The fixed hosted Windows CI job consumes these exact build inputs and
+  // retains unqualified artifacts. Sync never compiles, installs, qualifies
+  // or launches them; the existing native recipe and gaming gates are separate.
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/LICENSE.upstream',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/build_ci.py',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/candidate-manifest.json',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/dependency-lock.json',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/physical-gamepad-mode.patch.b64',
+  'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/test_build_inputs.py',
+  // Manual artwork inputs have no production importer. Source adoption must
+  // neither run the Pillow generator nor open its standalone canvas preview.
+  'media/generate_preview.py',
+  'media/preview-oneill-cylinder.html',
   'scripts/windows/Test-StarfieldMonitorSplash.ps1',
   'scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py',
   'scripts/windows/starfield-native-monitor/test_run_native_eye_output_monitor.py',
@@ -536,10 +624,19 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/windows/prepare-spatial-workspace.ps1',
   'scripts/windows/spatial-window-install-lock.ps1',
   'scripts/windows/start-spatial-window-host.ps1',
+  // This explicit wrapper only enters the same guarded Spatial starter above.
+  // Adopting either source never starts or certifies the resident Spatial host.
+  'start-spatial-helper.bat',
   'src/windows/Stephanos.SpatialWindow/SpatialWindow.cpp',
 ]);
 
 const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
+  // The root HTML still imports the stylesheet; enhancedTiles.mjs is retained
+  // after the operator removed launcher inline previews. Keep these exact assets
+  // with the existing UI owner; no wildcard admits neighboring launcher code.
+  'index.html',
+  'modules/command-deck/enhancedTiles.css',
+  'modules/command-deck/enhancedTiles.mjs',
   'main.js',
   'style.css',
   'modules/command-deck/command-deck.js',
@@ -595,6 +692,12 @@ export function parseGitChangedPathStatus(stdout) {
     if (removesRequiredMailboxWrapper) {
       return Object.freeze({ ok: false, blocker: 'POST_SYNC_REQUIRED_MAILBOX_WRAPPER_REMOVED', paths: Object.freeze([]) });
     }
+    const removesNativePublisher = status === 'D'
+      ? parts[0] === NATIVE_CAPACITY_PUBLISHER_ENTRY_PATH
+      : /^R[0-9]*$/.test(status) && parts[0] === NATIVE_CAPACITY_PUBLISHER_ENTRY_PATH;
+    if (removesNativePublisher) {
+      return Object.freeze({ ok: false, blocker: 'POST_SYNC_REQUIRED_NATIVE_CAPACITY_PUBLISHER_REMOVED', paths: Object.freeze([]) });
+    }
     const removesRequiredLocalLauncher = status === 'D'
       ? LOCAL_LAUNCHER_FRESH_ENTRY_PATHS.includes(parts[0])
       : /^R[0-9]*$/.test(status) && LOCAL_LAUNCHER_FRESH_ENTRY_PATHS.includes(parts[0]);
@@ -614,6 +717,10 @@ function isTestOrDocumentation(path) {
 }
 
 function isOpenClawPath(path) {
+  // OC2 imports the policy that owns the pure adoption contract. Preserve its
+  // live Gateway owner alongside the existing canonical invocation owner. The
+  // compatibility facade remains owned by its backend/worker/mailbox consumers.
+  if (path === 'scripts/battle-bridge-github-sync-policy.mjs') return true;
   if (NATURAL_EXACT.has(path) || OPENCLAW_APPROVAL_EXEMPT_EXACT.has(path)) return false;
   if (path.startsWith('stephanos-server/')) return false;
   return path.startsWith('integrations/openclaw/')
@@ -628,6 +735,15 @@ function isUiPath(path) {
     // This exact stylesheet is imported by stephanos-ui/src/main.jsx.
     // Classify it as a UI reload, not no-runtime or a generic styles allowance.
     || path === 'shared/styles/stephanos-card-layout.css'
+  // Skill Forge modules are directly imported by stephanos-ui components:
+  // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs
+  // - They must trigger UI refresh to update browser-bundled projections.
+  || path === 'shared/skill-forge/externalSkillIntakeV1.mjs'
+  || path === 'shared/skill-forge/gateRepairSkillIntakeV1.mjs'
+  || path === 'shared/skill-forge/pinnedGithubSkillIntakeV2.mjs'
+  || path === 'shared/skill-forge/seedSkillCandidates.mjs'
+  || path === 'shared/skill-forge/skillForgeSchema.mjs'
+  || path === 'shared/skill-forge/skillGrowthProjectionV1.mjs'
     || path.startsWith('stephanos-ui/')
     || path.startsWith('system/apps/')
     || (path.startsWith('apps/') && !path.startsWith('apps/stephanos/dist/'))
@@ -651,6 +767,8 @@ function isVrAtlasProofPath(path) {
 
 function isBackendPath(path) {
   if (NATURAL_EXACT.has(path)) return false;
+  // Skill Forge modules are browser-consumed via stephanos-ui imports.
+  // Removing from backend-only to require UI refresh target for served-UI proof.
   return path.startsWith('stephanos-server/')
     || path.startsWith('shared/ai/')
     || path.startsWith('shared/runtime/')
@@ -689,6 +807,8 @@ function isSovereignCommanderRuntimePath(path) {
 
 function isMailboxRuntimePath(path) {
   return path === 'shared/agents/postSyncRuntimeRefreshCoordinator.mjs'
+    || path === 'shared/agents/postSyncPluginSourceAdoptionV1.mjs'
+    || path === 'shared/agents/protectedOpenClawMergeMailboxAdapter.mjs'
     || path === 'scripts/battle-bridge-github-command-mailbox.mjs'
     || path === REQUIRED_MAILBOX_RECEIPT_INDEX_WRAPPER_PATH
     || path === 'scripts/battle-bridge-github-command-mailbox-outbox-guard-v1.mjs'
@@ -788,6 +908,7 @@ export function classifyPostSyncRefresh(changedPaths = [], {
     safePathCount: safePaths.length,
     noRuntimePathCount: noRuntimePaths.length,
     openClawPathCount: openClawPaths.length,
+    openClawPathSetSha256: openClawPaths.length ? postSyncOpenClawPathSetSha256(openClawPaths) : '',
     spatialAdoptionPathCount: spatialAdoptionPaths.length,
     spatialAdoptionRequired: spatialRequired,
     unknownPathCount: unknownPaths.length,
@@ -1058,11 +1179,22 @@ export async function executePostSyncRefreshPlan({
     }
   }
 
+  let openClawAdoptionProof = null;
   if (plan.openClawApprovalRequired) {
-    return Object.freeze({
+    const scope = getPostSyncOpenClawAdoptionScope(plan.internal.openClawPaths);
+    let adoption = null;
+    if (scope && typeof adapters.adoptOpenClawSource === 'function') {
+      try { adoption = await adapters.adoptOpenClawSource({ beforeHead, afterHead, plan }); }
+      catch { adoption = null; }
+    }
+    if (adoption?.ok === true && adoption.exactHeadProofOk === true && adoption.sourceHead === afterHead
+      && adoption.blocker === '' && scope) openClawAdoptionProof = projectPostSyncOpenClawAdoptionProof(
+      adoption.openClawAdoptionProof, afterHead, { ...scope, nowMs: Date.now(), requireFresh: true });
+    if (!openClawAdoptionProof) return Object.freeze({
       ok: false,
       classification: POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW,
-      blocker: 'OPENCLAW_REFRESH_APPROVAL_REQUIRED',
+      blocker: typeof adoption?.blocker === 'string' && /^OPENCLAW_[A-Z_]{1,100}$/.test(adoption.blocker)
+        ? adoption.blocker : 'OPENCLAW_REFRESH_APPROVAL_REQUIRED',
       plan,
       exactHeadProofOk: false,
       safeRefreshesCompleted: true,
@@ -1110,6 +1242,7 @@ export async function executePostSyncRefreshPlan({
         exactHeadProofOk: false,
         safeRefreshesCompleted: true,
         pluginHostActivationRequired: true,
+        openClawAdoptionProof,
         results: Object.freeze(results),
       });
     }
@@ -1127,19 +1260,21 @@ export async function executePostSyncRefreshPlan({
       plan,
       exactHeadProofOk: false,
       safeRefreshesCompleted: true,
+      openClawAdoptionProof,
       results: Object.freeze(results),
     });
   }
 
   return Object.freeze({
     ok: true,
-    classification: plan.targetIds.length
+    classification: plan.targetIds.length || openClawAdoptionProof
       ? POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_COMPLETE
       : POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED,
     blocker: '',
     plan,
     exactHeadProofOk: true,
     sourceHead: String(afterHead).toLowerCase(),
+    openClawAdoptionProof,
     results: Object.freeze(results),
     finalVerdict: 'POST_SYNC_RUNTIME_REFRESH_PASS',
   });
@@ -1147,16 +1282,22 @@ export async function executePostSyncRefreshPlan({
 
 export function buildPostSyncRefreshProjection(result = {}, { beforeHead = '', afterHead = '' } = {}) {
   const plan = result.plan || {};
+  const openClawAdoptionProof = projectPostSyncOpenClawAdoptionProof(result.openClawAdoptionProof, afterHead,
+    { pathCount: plan.openClawPathCount, pathSetSha256: plan.openClawPathSetSha256 });
+  const missingOpenClawProof = plan.openClawPathCount > 0 && !openClawAdoptionProof;
   return Object.freeze({
     schemaVersion: POST_SYNC_REFRESH_SCHEMA,
     beforeHead: validHead(beforeHead) ? String(beforeHead).toLowerCase() : '',
     afterHead: validHead(afterHead) ? String(afterHead).toLowerCase() : '',
-    classification: result.classification || plan.classification || POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_REFRESH_FAILED,
-    blocker: String(result.blocker || ''),
+    classification: result.ok === true && missingOpenClawProof ? POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW
+      : result.classification || plan.classification || POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_REFRESH_FAILED,
+    blocker: result.ok === true && missingOpenClawProof ? 'OPENCLAW_NATIVE_ADOPTION_PROOF_UNPROVEN' : String(result.blocker || ''),
     targetIds: Array.isArray(plan.targetIds) ? [...plan.targetIds] : [],
     changedPathCount: Number(plan.changedPathCount || 0),
     noRuntimePathCount: Number(plan.noRuntimePathCount || 0),
     openClawPathCount: Number(plan.openClawPathCount || 0),
+    ...(plan.openClawPathCount ? { openClawPathSetSha256: plan.openClawPathSetSha256 } : {}),
+    ...(openClawAdoptionProof ? { openClawAdoptionProof } : {}),
     spatialAdoptionPathCount: Number(plan.spatialAdoptionPathCount || 0),
     spatialAdoptionRequired: plan.spatialAdoptionRequired === true,
     pluginHostActivationRequired: plan.pluginHostActivationRequired === true,
@@ -1164,7 +1305,7 @@ export function buildPostSyncRefreshProjection(result = {}, { beforeHead = '', a
     governorRefreshRequired: plan.governorRefreshRequired === true,
     unknownPathCount: Number(plan.unknownPathCount || 0),
     unsafePathCount: Number(plan.unsafePathCount || 0),
-    exactHeadProofOk: result.exactHeadProofOk === true,
+    exactHeadProofOk: result.exactHeadProofOk === true && !missingOpenClawProof,
     safeRefreshesCompleted: result.safeRefreshesCompleted === true,
     resultTargets: Array.isArray(result.results) ? result.results.map((entry) => {
       const governorProof = projectPostSyncGovernorProof(entry.governorProof, afterHead);
@@ -1194,7 +1335,7 @@ export function buildPostSyncRefreshProjection(result = {}, { beforeHead = '', a
     unrelatedTaskMutationAllowed: false,
     liveOpenClawUpdateAllowed: false,
     pathValuesPublished: false,
-    finalVerdict: result.ok === true ? 'POST_SYNC_RUNTIME_REFRESH_PASS' : 'POST_SYNC_RUNTIME_REFRESH_BLOCKED',
+    finalVerdict: result.ok === true && !missingOpenClawProof ? 'POST_SYNC_RUNTIME_REFRESH_PASS' : 'POST_SYNC_RUNTIME_REFRESH_BLOCKED',
   });
 }
 
@@ -1389,7 +1530,10 @@ function ignitionArray(value) {
 }
 
 export function projectPostSyncRemainingIgnitionObligationsV1(value, expectedHead) {
-  const record = projectIgnitionInertEvidenceV1(value);
+  return projectPostSyncRemainingIgnitionObligationsFromInertV1(projectIgnitionInertEvidenceV1(value), expectedHead);
+}
+
+function projectPostSyncRemainingIgnitionObligationsFromInertV1(record, expectedHead) {
   if (!record || typeof expectedHead !== 'string' || !/^[a-f0-9]{40}$/.test(expectedHead)
     || ![POST_SYNC_REFRESH_SCHEMA, 'shared-agent-workspace-record.v1'].includes(record.schemaVersion)
     || (record.schemaVersion === 'shared-agent-workspace-record.v1'
@@ -1437,11 +1581,56 @@ export function projectPostSyncRemainingIgnitionObligationsV1(value, expectedHea
     || !projectPostSyncSovereignRelayProof(commander.sovereignRelayProof, expectedHead))) remaining.push('sovereign-relay');
   if (record.spatialAdoptionRequired) remaining.push('spatial-resident');
   if (record.pluginHostActivationRequired) remaining.push('desktop-plugin-host');
-  if (record.openClawPathCount) remaining.push('openclaw-approval');
+  const openClawAdoption = projectPostSyncOpenClawAdoptionProof(record.openClawAdoptionProof, expectedHead,
+    { pathCount: record.openClawPathCount, pathSetSha256: record.openClawPathSetSha256 });
+  if (!record.openClawPathCount && Object.hasOwn(record, 'openClawPathSetSha256')) return null;
+  if (Object.hasOwn(record, 'openClawAdoptionProof') && !openClawAdoption) return null;
+  if (record.openClawPathCount && !openClawAdoption) remaining.push('openclaw-approval');
   if (record.unknownPathCount) remaining.push('unclassified-path');
   if (record.unsafePathCount) remaining.push('unsafe-path');
   return Object.freeze({ schemaVersion: IGNITION_REFRESH_OBLIGATION_SCHEMA_V1, sourceHead: expectedHead,
     remaining: Object.freeze(remaining) });
+}
+
+export const THREE_APP_DESKTOP_STARTUP_SCOPE_V1 = 'THREE_APP_DESKTOP_STARTUP';
+export const THREE_APP_DESKTOP_STARTUP_ADMISSION_SCHEMA_V1 = 'stephanos.three-app-desktop-startup-admission.v1';
+const THREE_APP_DESKTOP_OPTIONAL_OBLIGATIONS_V1 = Object.freeze(['spatial-resident', 'desktop-plugin-host']);
+
+// This is permission to enter the existing guarded ordinary startup only.
+// The original residual graph and native commissioning debt remain unchanged;
+// neither a caller optional-ID list nor a new execution/qualification flag exists.
+export function projectThreeAppDesktopStartupAdmissionV1(value, expectedHead) {
+  const record = projectIgnitionInertEvidenceV1(value);
+  const global = projectPostSyncRemainingIgnitionObligationsFromInertV1(record, expectedHead);
+  if (!global || (Object.hasOwn(record, 'sourceHead') && record.sourceHead !== expectedHead)
+    || (Object.hasOwn(record, 'publication') && record.publication?.ok !== true)) return null;
+  const globalRemaining = global.remaining;
+  const optionalRemaining = Object.freeze(globalRemaining.filter(id => THREE_APP_DESKTOP_OPTIONAL_OBLIGATIONS_V1.includes(id)));
+  const mandatoryRemaining = Object.freeze(globalRemaining.filter(id => !THREE_APP_DESKTOP_OPTIONAL_OBLIGATIONS_V1.includes(id)));
+  const complete = globalRemaining.length === 0 && inspectPostSyncRefreshCompletion(record).ok === true;
+  // A clean-looking residual set cannot erase an unrelated failure, a plan or
+  // checkpoint, or failed publication. These are the actual terminal branches
+  // after every managed target and the OpenClaw approval gate have completed.
+  const optionalTerminal = optionalRemaining.length > 0 && record.phase === 'blocked'
+    && record.finalVerdict === 'POST_SYNC_RUNTIME_REFRESH_BLOCKED' && record.exactHeadProofOk === false
+    && record.safeRefreshesCompleted === true
+    && (record.pluginHostActivationRequired
+      ? record.classification === POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_REFRESH_FAILED
+        && record.blocker === 'SOVEREIGN_DESKTOP_PLUGIN_HOST_ACTIVATION_UNPROVEN'
+      : record.classification === POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED
+        && record.blocker === 'SPATIAL_RESIDENT_ADOPTION_UNPROVEN');
+  if (!complete && !optionalTerminal) return null;
+  return Object.freeze({
+    schemaVersion: THREE_APP_DESKTOP_STARTUP_ADMISSION_SCHEMA_V1,
+    scope: THREE_APP_DESKTOP_STARTUP_SCOPE_V1,
+    sourceHead: expectedHead,
+    admitted: mandatoryRemaining.length === 0,
+    globalRemaining,
+    mandatoryRemaining,
+    optionalRemaining,
+    globalRefreshState: complete ? 'COMPLETE' : 'HELD',
+    nativeCommissioningState: optionalRemaining.length ? 'HELD_UNPROVEN' : 'NO_RECORDED_OPTIONAL_OBLIGATION',
+  });
 }
 
 // The wrapper supplies actual published canonical records and the bounded
@@ -1490,6 +1679,9 @@ export function projectIgnitionSettledRefreshEvidenceV1(value, expectedHead) {
   return projectIgnitionInertEvidenceV1({ schemaVersion: IGNITION_SETTLED_REFRESH_SCHEMA_V1, sourceHead: expectedHead,
     syncStatusRecord: Object.freeze(Object.fromEntries(['schemaVersion', 'kind', 'statusId', 'classification',
       'localHeadBefore', 'remoteHeadObserved', 'pendingRefresh'].map(key => [key, sync[key]]))),
-    refreshCompletionRecord: Object.freeze({ ...Object.fromEntries(IGNITION_COMPLETION_KEYS.map(key => [key, refresh[key]])), resultTargets }),
+    refreshCompletionRecord: Object.freeze({ ...Object.fromEntries(IGNITION_COMPLETION_KEYS.map(key => [key, refresh[key]])), resultTargets,
+      ...(refresh.openClawPathCount ? { openClawPathSetSha256: refresh.openClawPathSetSha256,
+        openClawAdoptionProof: projectPostSyncOpenClawAdoptionProof(refresh.openClawAdoptionProof, expectedHead,
+          { pathCount: refresh.openClawPathCount, pathSetSha256: refresh.openClawPathSetSha256 }) } : {}) }),
     ancestry: Object.freeze(rows) });
 }

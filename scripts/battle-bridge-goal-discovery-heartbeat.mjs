@@ -103,7 +103,7 @@ export async function runBattleBridgeCapacityObservationHeartbeat({
     const before = await readWorkerObservation(observationOptions);
     const binding = identity(before);
     if (!binding) return held('CAPACITY_OBSERVATION_WORKER_UNPROVEN');
-    const probeTimeoutMs = Math.min(10_000, producerRemaining());
+    const probeTimeoutMs = producerRemaining();
     if (probeTimeoutMs <= 0) return held('CAPACITY_OBSERVATION_BUDGET_EXHAUSTED');
     // The existing producer independently checks current source/model and the
     // fresh governor before probing and publishing. No execution is requested.

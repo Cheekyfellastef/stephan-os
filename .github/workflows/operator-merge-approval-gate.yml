@@ -665,108 +665,138 @@ jobs:
           };
 
           const authorizationCommit = await api(`/git/commits/${authorizationHead}`);
-          if (String(authorizationCommit?.tree?.sha || '').toLowerCase() !== authorizationTree) {
+          if (String(authorizationCommit?.sha || '').toLowerCase() !== authorizationHead
+            || String(authorizationCommit?.tree?.sha || '').toLowerCase() !== authorizationTree) {
             throw new Error('operator-authorized source tree no longer matches immutable Git evidence');
           }
           const currentCommit = await api(`/git/commits/${currentHead}`);
-          if (String(currentCommit?.tree?.sha || '').toLowerCase() !== currentTree) {
+          if (String(currentCommit?.sha || '').toLowerCase() !== currentHead
+            || String(currentCommit?.tree?.sha || '').toLowerCase() !== currentTree) {
             throw new Error('fresh execution source tree does not match immutable Git evidence');
           }
 
-          const approvedComparison = await boundedComparison(
-            authorizationBase,
-            authorizationHead,
-            'operator-authorized material comparison',
-          );
-          const mainMovementComparison = await boundedComparison(
-            authorizationBase,
-            currentBase,
-            'authorization-base to current-main comparison',
-          );
-          const approvedChangedFiles = await afterBlobEstate(
-            approvedComparison,
-            'operator-authorized material comparison',
-            authorizationTree,
-          );
-
-          let preservationConvergence;
-          if (currentHead !== authorizationHead || currentTree !== authorizationTree) {
-            const currentEstateComparison = await boundedComparison(
-              currentBase,
-              currentHead,
-              'preservation-converged execution comparison',
+          // The same authenticated before/after tuple is already exact material
+          // identity. Do not reinterpret approved moves or deletions as after-blobs.
+          // Every changed tuple still requires the original convergence proof below.
+          if (authorizationHead === currentHead && authorizationTree === currentTree
+            && authorizationBase === currentBase) {
+            const baseCommit = await api(`/git/commits/${currentBase}`);
+            const baseTree = String(baseCommit?.tree?.sha || '').toLowerCase();
+            if (String(baseCommit?.sha || '').toLowerCase() !== currentBase || !SHA40.test(baseTree)) {
+              throw new Error('exact authorized base lacks immutable Git commit/tree identity');
+            }
+            for (const treeSha of [baseTree, currentTree]) {
+              const tree = await api(`/git/trees/${treeSha}`);
+              if (String(tree?.sha || '').toLowerCase() !== treeSha
+                || !Array.isArray(tree?.tree) || tree.truncated === true) {
+                throw new Error('exact authorized tree identity is missing, mismatched or truncated');
+              }
+            }
+            console.log(JSON.stringify({
+              finalVerdict: 'EXACT_AUTHORIZED_SOURCE_IDENTITY_PROVEN',
+              authorizationHead, executionHead: currentHead,
+              authorizationTree, executionTree: currentTree,
+              authorizationBase, executionBase: currentBase, baseTree,
+              mergeAuthority: false,
+              deploymentAuthority: false,
+              runtimeMutationAuthority: false,
+            }));
+          } else {
+            const approvedComparison = await boundedComparison(
+              authorizationBase,
+              authorizationHead,
+              'operator-authorized material comparison',
             );
-            preservationConvergence = Object.freeze({
-              proven: true,
-              branch,
-              priorHead: authorizationHead,
-              priorTree: authorizationTree,
-              newHead: currentHead,
-              newTree: currentTree,
-              parents: Object.freeze((Array.isArray(currentCommit?.parents) ? currentCommit.parents : [])
-                .map((parent) => Object.freeze({ sha: String(parent?.sha || '').trim().toLowerCase() }))),
-              currentChangedFiles: Object.freeze(await afterBlobEstate(
-                currentEstateComparison,
+            const mainMovementComparison = await boundedComparison(
+              authorizationBase,
+              currentBase,
+              'authorization-base to current-main comparison',
+            );
+            const approvedChangedFiles = await afterBlobEstate(
+              approvedComparison,
+              'operator-authorized material comparison',
+              authorizationTree,
+            );
+
+            let preservationConvergence;
+            if (currentHead !== authorizationHead || currentTree !== authorizationTree) {
+              const currentEstateComparison = await boundedComparison(
+                currentBase,
+                currentHead,
                 'preservation-converged execution comparison',
-                currentTree,
-              )),
-              force: false,
-              rebase: false,
-              reset: false,
+              );
+              preservationConvergence = Object.freeze({
+                proven: true,
+                branch,
+                priorHead: authorizationHead,
+                priorTree: authorizationTree,
+                newHead: currentHead,
+                newTree: currentTree,
+                parents: Object.freeze((Array.isArray(currentCommit?.parents) ? currentCommit.parents : [])
+                  .map((parent) => Object.freeze({ sha: String(parent?.sha || '').trim().toLowerCase() }))),
+                currentChangedFiles: Object.freeze(await afterBlobEstate(
+                  currentEstateComparison,
+                  'preservation-converged execution comparison',
+                  currentTree,
+                )),
+                force: false,
+                rebase: false,
+                reset: false,
+              });
+            }
+
+            const authorization = Object.freeze({
+              repository,
+              prNumber,
+              branch,
+              sourceHead: authorizationHead,
+              sourceTree: authorizationTree,
+              authorizationBase,
+              changedFiles: Object.freeze(approvedChangedFiles),
+              authorityClass: PERSONAL_REPOSITORY_AUTHORITY,
             });
-          }
+            const observed = Object.freeze({
+              repository,
+              prNumber,
+              branch,
+              sourceHead: currentHead,
+              sourceTree: currentTree,
+              authorityClass: PERSONAL_REPOSITORY_AUTHORITY,
+              currentBase,
+              authorizationBaseToApprovedSourceComparison: approvedComparison,
+              authorizationBaseToCurrentBaseComparison: mainMovementComparison,
+              ...(preservationConvergence ? { preservationConvergence } : {}),
+              // Reaching this gate means the canonical exact execution evidence collector
+              // immediately above already proved current-head/current-base checks,
+              // independent review, mergeability and zero unresolved threads.
+              currentHeadBaseRequiredChecksGreen: true,
+              currentHeadBaseIndependentReviewClean: true,
+              unresolvedReviewThreads: 0,
+              mergeable: true,
+            });
 
-          const authorization = Object.freeze({
-            repository,
-            prNumber,
-            branch,
-            sourceHead: authorizationHead,
-            sourceTree: authorizationTree,
-            authorizationBase,
-            changedFiles: Object.freeze(approvedChangedFiles),
-            authorityClass: PERSONAL_REPOSITORY_AUTHORITY,
-          });
-          const observed = Object.freeze({
-            repository,
-            prNumber,
-            branch,
-            sourceHead: currentHead,
-            sourceTree: currentTree,
-            authorityClass: PERSONAL_REPOSITORY_AUTHORITY,
-            currentBase,
-            authorizationBaseToApprovedSourceComparison: approvedComparison,
-            authorizationBaseToCurrentBaseComparison: mainMovementComparison,
-            ...(preservationConvergence ? { preservationConvergence } : {}),
-            // Reaching this gate means the canonical exact execution evidence collector
-            // immediately above already proved current-head/current-base checks,
-            // independent review, mergeability and zero unresolved threads.
-            currentHeadBaseRequiredChecksGreen: true,
-            currentHeadBaseIndependentReviewClean: true,
-            unresolvedReviewThreads: 0,
-            mergeable: true,
-          });
-
-          const binding = evaluateMainMovementTolerantBaseBinding({
-            authorization,
-            observed,
-            expectedBase: currentBase,
-          });
-          if (binding.authorizationReusable !== true
-            || binding.protectedExecutionReady !== true
-            || binding.finalVerdict !== 'MAIN_MOVEMENT_TOLERANT_BASE_BINDING_READY') {
-            throw new Error(`main-movement-tolerant authorization blocked: ${binding.blockers.join(', ')}`);
+            const binding = evaluateMainMovementTolerantBaseBinding({
+              authorization,
+              observed,
+              expectedBase: currentBase,
+            });
+            if (binding.authorizationReusable !== true
+              || binding.protectedExecutionReady !== true
+              || binding.finalVerdict !== 'MAIN_MOVEMENT_TOLERANT_BASE_BINDING_READY') {
+              throw new Error(`main-movement-tolerant authorization blocked: ${binding.blockers.join(', ')}`);
+            }
+            console.log(JSON.stringify({
+              finalVerdict: binding.finalVerdict,
+              authorizationMode: binding.compatibility.authorizationMode,
+              authorizationBase: binding.authorizationBase,
+              executionBase: binding.executionBase,
+              executionHead: binding.compatibility.executionHead,
+              operatorReapprovalRequired: binding.compatibility.operatorReapprovalRequired,
+              mergeAuthority: binding.mergeAuthority,
+              deploymentAuthority: binding.deploymentAuthority,
+              runtimeMutationAuthority: binding.runtimeMutationAuthority,
+            }));
           }
-          console.log(JSON.stringify({
-            finalVerdict: binding.finalVerdict,
-            authorizationMode: binding.compatibility.authorizationMode,
-            authorizationBase: binding.authorizationBase,
-            executionBase: binding.executionBase,
-            executionHead: binding.compatibility.executionHead,
-            operatorReapprovalRequired: binding.compatibility.operatorReapprovalRequired,
-            mergeAuthority: binding.mergeAuthority,
-            deploymentAuthority: binding.deploymentAuthority,
-            runtimeMutationAuthority: binding.runtimeMutationAuthority,
-          }));
           NODE
 
           GITHUB_OUTPUT="${approval_outputs}" \

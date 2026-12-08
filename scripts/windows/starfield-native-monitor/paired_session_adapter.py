@@ -5,11 +5,13 @@ controller here. Historical source qualification is necessary but never grants
 runtime admission. The existing owner supplies fresh process and button proof.
 """
 from pathlib import Path
+from contextlib import ExitStack
 import json
 import os
 import re
 import runpy
 import sys
+import uuid
 
 PROFILE = "paired-source-v1"
 DLL_NAME = "native-paired-source-observe.dll"
@@ -21,6 +23,28 @@ RECONSTRUCTOR_SHA256 = "e5ddc5d8e4a0e4c6aa95ac043a3f203771519e5dd6b2fb0ede7fe968
 ANALYZER_SHA256 = "6030c6dd6c7d01ace66df029368ab00add6055e77894daf008e6dd1db9282dbe"
 BUILD_REQUEST = "starfield3542-paired-observer-build-d6363303-v3"
 SESSION_NAME = "native-paired-source-monitor-session-v1.json"
+
+
+def profile_directory(core, attempt_id=None):
+    if attempt_id is None:
+        return core.RUN_DIRECTORY / PROFILE
+    custody = core.pinned_module(Path(core.__file__).with_name(core.CUSTODY_NAME),
+                                core.CUSTODY_SHA256, "_paired_path_custody")
+    return custody.repeated_attempt_paths(core, attempt_id)["directory"]
+
+
+def pin_history(core, helper, custody, pins, repeated, *, include_tail):
+    """Retain immutable predecessors, never pin the current CAS-written record."""
+    paths = custody.custody_paths(core, helper)
+    names = ["outer", "starter", "stockMarker", "loadMarker"]
+    if repeated or include_tail:
+        names += ["pairedOuter", "pairedStarter", "pairedStockMarker", "pairedLoadMarker"]
+    pins.add([paths[name] for name in names if paths[name].exists()])
+    for node in repeated if include_tail else repeated[:-1]:
+        prior = custody.repeated_attempt_paths(core, node["attemptId"])
+        pins.add_namespaces([prior["directory"]])
+        pins.add([prior[name] for name in ("outer", "starter", "stockMarker", "loadMarker")
+                  if prior[name].exists()])
 
 
 def qualification(core, pins):
@@ -40,7 +64,7 @@ def qualification(core, pins):
 def checked_package(core, pins, state, *, create=False):
     """Prepare only the authenticated fixed closure, retaining all path handles."""
     record = qualification(core, pins)
-    directory = core.RUN_DIRECTORY / PROFILE / "package"
+    directory = profile_directory(core, state.get("attemptId")) / "package"
     public = Path(core.__file__).absolute().parents[3] / "VR-Research-Lab/native/starfield-paired-observer-v1"
     source = core.WORKSPACE / "work/native-paired-observer-builds-v1" / BUILD_REQUEST / "source"
     pins.add_namespaces([public, source, core.SOURCE])
@@ -89,51 +113,78 @@ def checked_package(core, pins, state, *, create=False):
     return directory, identity
 
 
-def classes(core, helper, custody, runner_hashes):
+def classes(core, helper, custody, runner_hashes, attempt_id=None):
     """Return adapters over the existing state machines, never a new controller."""
     class PairedStore(helper.Store):
         def __init__(self):
             super().__init__(core.SOURCE)
             # The historical operation lock remains common to both profiles.
-            self.path = core.SOURCE / SESSION_NAME
+            self.path = (core.SOURCE / SESSION_NAME if attempt_id is None else
+                         custody.repeated_attempt_paths(core, attempt_id)["starter"])
             self.dll_hash = DLL_SHA256
 
         def new_fields(self):
-            return {"sessionProfile": PROFILE}
+            return {"sessionProfile": PROFILE, **({"attemptId": attempt_id} if attempt_id else {})}
 
         def load(self):
             state = super().load()
-            if state.get("sessionProfile") != PROFILE:
+            if state.get("sessionProfile") != PROFILE or state.get("attemptId") != attempt_id:
                 raise core.Blocked("The paired starter profile differs.")
             return state
 
     class PairedJournal(core.Journal):
         def __init__(self):
-            super().__init__(core.RUN_DIRECTORY / PROFILE)
+            super().__init__(profile_directory(core, attempt_id))
             self.lock = core.RUN_DIRECTORY / "operator.lock"
             self.dll_sha256 = DLL_SHA256
             self.admission = None
             self.predecessor = None
+            self.attempt_id = attempt_id
+            self.attempt_predecessor = None
+            self.select_attempt = None
+
+        def select_directory(self, selected):
+            self.attempt_id = selected
+            self.directory = profile_directory(core, selected)
+            self.path = self.directory / "session.json"
 
         def admit_new_state(self):
+            if self.select_attempt is not None:
+                self.select_attempt(self)
             if not self.path.exists():
                 if self.admission is None:
                     raise core.Blocked("The fixed successor has no authenticated admission context.")
                 self.predecessor = self.admission(self.token)
 
         def new_fields(self):
-            return {"sessionProfile": PROFILE, "predecessor": self.predecessor,
-                    "packagePrepared": False, "packageIdentity": None}
+            fields = {"sessionProfile": PROFILE, "predecessor": self.predecessor,
+                      "packagePrepared": False, "packageIdentity": None}
+            if self.attempt_id is not None:
+                fields.update(attemptId=self.attempt_id, runId=self.attempt_id.split("-")[1],
+                              attemptPredecessor=self.attempt_predecessor)
+            return fields
 
         def open_state(self):
+            if self.attempt_id is not None and not self.path.exists():
+                # An interruption between directory reservation and journal
+                # publication must retain the shared lock and orphan evidence.
+                self.write_uncertain = True
+                core.plain_path(self.directory.parent).mkdir(exist_ok=True)
+                core.plain_path(self.directory).mkdir()  # create-only reservation
             fresh = super().open_state()
-            if self.state.get("sessionProfile") != PROFILE:
+            if (self.state.get("sessionProfile") != PROFILE
+                    or self.state.get("attemptId") != self.attempt_id):
+                self.write_uncertain = True
                 raise core.Blocked("The existing paired owner profile differs.")
             if not fresh:
+                if self.state.get("stage") == "CLEANUP_COMPLETE":
+                    self.write_uncertain = True
+                    raise core.Blocked("Completed attempt records are immutable.")
                 # Preserve original capture consent and dispatch fields. This
                 # token authorizes only status/normal cleanup of the same run.
                 self.state["recoveryOwner"] = {"scope": "cleanup-only", "runId": self.state["runId"],
-                    "owner": core.strict_json(self.token)["owner"], "pid": os.getpid()}
+                    "owner": core.strict_json(self.token)["owner"], "pid": os.getpid(),
+                    "runnerSha256": core.sha256(core.bounded_bytes(Path(core.__file__), 256 * 1024))}
                 self.save()
             return fresh
 
@@ -145,18 +196,43 @@ def classes(core, helper, custody, runner_hashes):
             self.capture_source = core.RUN_DIRECTORY / PROFILE / "package"
             self.capture_prefix = "native-paired-source-observe"
             journal.admission = self.admit
+            journal.select_attempt = self.select_attempt
             self.pins.add_namespaces([self.package, core.SOURCE, core.RUN_DIRECTORY, core.GAME.parent])
             self.pins.add([Path(__file__), self.package / core.CUSTODY_NAME])
             path = self.package / "analyze_paired_source_session.py"
             self.pins.add([path])
             self.paired_analyzer = core.pinned_module(path, ANALYZER_SHA256, "_paired_session_analyzer")
 
+        def select_attempt(self, journal):
+            first = custody.custody_snapshot(core, helper)
+            repeated = custody.repeated_attempt_snapshot(core)
+            if first["pairedOuter"] is None:
+                return  # Original successor admission checks all orphan paths.
+            tail_id, tail = custody.validate_repeated_chain(core, helper, first, repeated,
+                runner_hashes=runner_hashes, terminal_tail=False)
+            current = core.strict_json(tail["outer"])
+            terminal = isinstance(current, dict) and current.get("stage") == "CLEANUP_COMPLETE"
+            pin_history(core, helper, custody, self.pins, repeated, include_tail=terminal)
+            if not terminal:
+                journal.select_directory(None if tail_id == "initial-paired" else tail_id)
+                return
+            admission = custody.admit_repeated(core, helper, journal.token, runner_hashes=runner_hashes)
+            journal.select_directory("%04d-%s" % (admission["sequence"], uuid.uuid4().hex))
+            journal.attempt_predecessor = admission["attemptPredecessor"]
+
         def admit(self, token):
             qualification(core, self.pins)
             paths = custody.custody_paths(core, helper)
             self.pins.add([paths[name] for name in ("outer", "starter", "stockMarker", "loadMarker")
                            if paths[name].exists()])
-            proof = custody.admit_successor(core, helper, token, runner_hashes=runner_hashes)
+            if self.journal.attempt_id is None:
+                proof = custody.admit_successor(core, helper, token, runner_hashes=runner_hashes)
+            else:
+                admitted = custody.admit_repeated(core, helper, token, runner_hashes=runner_hashes)
+                if (admitted["attemptPredecessor"] != self.journal.attempt_predecessor
+                        or admitted["sequence"] != int(self.journal.attempt_id.split("-")[0])):
+                    raise core.Blocked("The terminal predecessor changed before attempt reservation.")
+                proof = admitted["predecessor"]
             old = core.strict_json(core.bounded_bytes(paths["outer"], 1024 * 1024))
             if old.get("captureAttempted") is True:
                 if not core.process_valid(old.get("process")):
@@ -181,6 +257,12 @@ def classes(core, helper, custody, runner_hashes):
             state = self.journal.state
             custody.validate_predecessor(core, helper, custody.custody_snapshot(core, helper),
                                           state.get("predecessor"), runner_hashes=runner_hashes)
+            if state.get("attemptId") is not None:
+                current_id, _ = custody.validate_repeated_chain(core, helper,
+                    custody.custody_snapshot(core, helper), custody.repeated_attempt_snapshot(core),
+                    runner_hashes=runner_hashes, terminal_tail=False)
+                if current_id != state["attemptId"]:
+                    raise core.Blocked("Only the latest reserved paired attempt may run.")
             create = state.get("stage") == "RESERVED" and state.get("packagePrepared") is False
             directory, identity = checked_package(core, self.pins, state, create=create)
             if create:
@@ -200,19 +282,25 @@ def classes(core, helper, custody, runner_hashes):
             if action not in ("start", "status", "finish"):
                 raise core.Blocked("Unregistered paired starter operation.")
             return self._run(action, [sys.executable, "-I", "-S", "-B", str(self.runner_path),
-                "--paired-helper", action], {"start": 240, "status": 50, "finish": 100}[action])
+                "--paired-helper", action] + self.attempt_arguments(), {"start": 240, "status": 50, "finish": 100}[action],
+                prelaunch_cleanup=(action in {"status", "finish"}
+                    and self.journal.state.get("runnerSha256") in core.REVIEWED_PAIRED_RUNNER_HASHES))
+
+        def attempt_arguments(self):
+            value = self.journal.state.get("attemptId")
+            return ["--paired-attempt", value] if value is not None else []
 
         def original_check(self, action, process):
             if action not in ("modules", "scene", "stock") or not core.process_valid(process):
                 raise core.Blocked("Unregistered paired process observation.")
             return self._run(action, [sys.executable, "-I", "-S", "-B", str(self.runner_path),
                 "--paired-internal", action, "--pid", str(process["pid"]),
-                "--filetime", process["createdFileTime"]], 45)
+                "--filetime", process["createdFileTime"]] + self.attempt_arguments(), 45)
 
         def load_once(self, process, attempt, deadline):
             return self._run("load", [sys.executable, "-I", "-S", "-B", str(self.runner_path),
                 "--paired-internal", "load", "--pid", str(process["pid"]), "--filetime",
-                process["createdFileTime"], "--attempt", attempt], max(0, deadline - self.monotonic()))
+                process["createdFileTime"], "--attempt", attempt] + self.attempt_arguments(), max(0, deadline - self.monotonic()))
 
         def analyze_capture(self, path, state, process):
             return self.paired_analyzer.analyze_capture(core.bounded_bytes(path, core.MAX_CAPTURE_BYTES),
@@ -231,28 +319,49 @@ def classes(core, helper, custody, runner_hashes):
     return PairedJournal, PairedActions, PairedStore
 
 
-def child_owner(core, helper, custody, runner_hashes, action):
-    state = core.strict_json(core.bounded_bytes(core.RUN_DIRECTORY / PROFILE / "session.json", 1024 * 1024))
+def child_owner(core, helper, custody, runner_hashes, action, attempt_id=None,
+                cleanup_call_id=None, identities=None, argv_sha256=None):
+    state = core.strict_json(core.bounded_bytes(profile_directory(core, attempt_id) / "session.json", 1024 * 1024))
     lock = core.strict_json(core.bounded_bytes(core.RUN_DIRECTORY / "operator.lock", 8192))
     if (not isinstance(state, dict) or state.get("schema") != core.SCHEMA
             or state.get("workspace") != str(core.WORKSPACE) or state.get("sessionProfile") != PROFILE
+            or state.get("attemptId") != attempt_id
             or state.get("reviewedDllSha256") != DLL_SHA256 or state.get("handoffSha256") != core.HANDOFF_SHA256
             or not isinstance(state.get("runId"), str) or re.fullmatch(r"[0-9a-f]{32}", state["runId"]) is None
             or not isinstance(lock, dict) or not isinstance(lock.get("owner"), str)
             or re.fullmatch(r"[0-9a-f]{32}", lock["owner"]) is None or type(lock.get("pid")) is not int
-            or lock["pid"] != os.getppid() or state.get("runnerSha256") != core.sha256(
-                core.bounded_bytes(Path(core.__file__), 256 * 1024))):
+            or lock["pid"] != os.getppid()):
         raise core.Blocked("The paired child lacks the exact current owner and source identity.")
     primary = (lock.get("owner") == state.get("operatorLockOwner")
                and type(state.get("windowProcessId")) is int and lock["pid"] == state["windowProcessId"])
     recovery = state.get("recoveryOwner")
+    current_runner = core.sha256(core.bounded_bytes(Path(core.__file__), 256 * 1024))
+    primary = primary and state.get("runnerSha256") == current_runner
     cleanup = (isinstance(recovery, dict) and recovery.get("scope") == "cleanup-only"
                and recovery.get("runId") == state.get("runId") and recovery.get("owner") == lock.get("owner")
-               and type(recovery.get("pid")) is int and recovery["pid"] == lock["pid"])
+               and type(recovery.get("pid")) is int and recovery["pid"] == lock["pid"]
+               and recovery.get("runnerSha256") == current_runner
+               and (state.get("runnerSha256") == current_runner
+                    or state.get("runnerSha256") in core.REVIEWED_PAIRED_RUNNER_HASHES))
     if not primary and not (cleanup and action in {"status", "finish"}):
         raise core.Blocked("A recovery owner cannot launch, confirm, capture or select another profile.")
+    if state.get("runnerSha256") != current_runner:
+        projected = custody.cleanup_invocation_projection(core, state, cleanup_call_id, action,
+            identities, argv_sha256, current_runner)
+        terminal = state.get("cleanupComplete") is True
+        if terminal and action != "status":
+            raise core.Blocked("Terminal historical cleanup permits observation only.")
+        custody.read_prelaunch_ownership(core, helper, projected, profile_directory(core, attempt_id), retired=terminal)
+    elif cleanup_call_id is not None:
+        raise core.Blocked("Prelaunch cleanup invocation cannot change primary-owner admission.")
     custody.validate_predecessor(core, helper, custody.custody_snapshot(core, helper),
                                   state.get("predecessor"), runner_hashes=runner_hashes)
+    repeated = custody.repeated_attempt_snapshot(core)
+    if attempt_id is not None or repeated:
+        latest, _ = custody.validate_repeated_chain(core, helper, custody.custody_snapshot(core, helper),
+            repeated, runner_hashes=runner_hashes, terminal_tail=False)
+        if latest != attempt_id:
+            raise core.Blocked("A historical attempt cannot dispatch another child.")
     if action == "start" and (not primary or state.get("stage") != "STARTER_LAUNCH_INTENT"
             or state.get("captureAttempted") is not False or state.get("starterSessionId") is not None
             or state.get("process") is not None or state.get("saveLoadedConfirmed") is not False):
@@ -274,21 +383,47 @@ def child_inputs(core, pins):
     core.verify_originals(helper)
     old = custody.custody_paths(core, helper)
     pins.add([old[name] for name in ("outer", "starter", "stockMarker", "loadMarker") if old[name].exists()])
+    pin_history(core, helper, custody, pins, custody.repeated_attempt_snapshot(core), include_tail=False)
     return helper, custody
 
 
-def helper_main(core, action):
+def await_cleanup_owner(core, helper, custody, hashes, action, attempt_id, call_id, identities, argv_sha256,
+                        identity_reader=None):
+    """No starter operation occurs until the parent durably binds this process."""
+    deadline = core.time.monotonic() + 5.0
+    while True:
+        try:
+            current = identity_reader() if identity_reader is not None else identities
+            if current != identities:
+                raise core.Blocked("Cleanup process identity changed before acknowledgement.")
+            return child_owner(core, helper, custody, hashes, action, attempt_id, call_id, current, argv_sha256)
+        except custody.CleanupInvocationPending:
+            if core.time.monotonic() >= deadline:
+                raise core.Blocked("The parent did not acknowledge this exact cleanup process; no starter operation was performed.")
+            core.time.sleep(0.05)
+
+
+def helper_main(core, action, attempt_id=None, cleanup_call_id=None):
     pins = core.ReadPins()
+    contexts = ExitStack()
+    read_identities = None
     try:
         helper, custody = child_inputs(core, pins)
         hashes = core.reviewed_runner_hashes()
-        state, _lock = child_owner(core, helper, custody, hashes, action)
-        _journal_type, _actions_type, store_type = classes(core, helper, custody, hashes)
+        if cleanup_call_id is not None:
+            read_identities = contexts.enter_context(core.cleanup_process_identities())
+            identities = read_identities()
+            argv_hash = core.sha256(core.json_bytes([sys.executable, "-I", "-S", "-B"] + sys.argv))
+            state, _lock = await_cleanup_owner(core, helper, custody, hashes, action, attempt_id,
+                cleanup_call_id, identities, argv_hash, identity_reader=read_identities)
+        else:
+            state, _lock = child_owner(core, helper, custody, hashes, action, attempt_id)
+        _journal_type, _actions_type, store_type = classes(core, helper, custody, hashes, attempt_id)
         store = store_type()
 
         class Host(helper.WindowsHost):
             def verify_attempt_history(self):
-                current, _ = child_owner(core, helper, custody, hashes, "start")
+                current, _ = child_owner(core, helper, custody, hashes, "start", attempt_id)
                 checked_package(core, pins, current)
                 if store.exists():
                     raise core.Blocked("The paired starter is already consumed.")
@@ -300,6 +435,8 @@ def helper_main(core, action):
             print(json.dumps(helper.summary(result, store)))
             return 0 if result["stage"] == core.WAITING else 2
         if action == "finish":
+            if read_identities is not None and read_identities() != identities:
+                raise core.Blocked("Cleanup process identity changed before starter finish.")
             starter = store.load()
             if (state.get("starterSessionId") != starter.get("sessionId")
                     or (starter.get("process") is not None and not core.same_process(state.get("process"), starter["process"]))
@@ -315,12 +452,15 @@ def helper_main(core, action):
             "proxyState": host.proxy_state()}))
         return 0
     finally:
-        pins.close()
+        try:
+            contexts.close()
+        finally:
+            pins.close()
 
 
 def waiting_owner(core, helper, custody, hashes, args, store, host):
     action = args.paired_internal
-    state, lock = child_owner(core, helper, custody, hashes, action)
+    state, lock = child_owner(core, helper, custody, hashes, action, args.paired_attempt)
     process = core.validate_internal_admission(state, lock, "load" if action == "load" else "stock",
         args.pid, args.filetime, args.attempt, os.getppid(), dll_sha256=DLL_SHA256)
     starter = store.load()
@@ -338,7 +478,7 @@ def internal_main(core, args):
     try:
         helper, custody = child_inputs(core, pins)
         hashes = core.reviewed_runner_hashes()
-        _journal_type, _actions_type, store_type = classes(core, helper, custody, hashes)
+        _journal_type, _actions_type, store_type = classes(core, helper, custody, hashes, args.paired_attempt)
         store, host = store_type(), helper.WindowsHost()
         state, process = waiting_owner(core, helper, custody, hashes, args, store, host)
         guard = core.ProcessGuard(process)
@@ -378,7 +518,7 @@ def internal_main(core, args):
             waiting_owner(core, helper, custody, hashes, args, store, host)
             if not guard.alive():
                 raise core.Blocked("The exact process exited before stock receipt publication.")
-            core.write_new(core.RUN_DIRECTORY / PROFILE / "stock-child-consumed.json", core.json_bytes({
+            core.write_new(profile_directory(core, args.paired_attempt) / "stock-child-consumed.json", core.json_bytes({
                 "runId": state["runId"], "pid": process["pid"], "createdFileTime": process["createdFileTime"], "utc": core.utc()}))
             core.write_new(target, core.json_bytes(result))
             print(json.dumps(result))
@@ -393,7 +533,7 @@ def internal_main(core, args):
         if core.json_bytes(core.strict_json(core.bounded_bytes(stock, 32768))) != core.json_bytes(state.get("stockDxgi")):
             raise core.Blocked("The current stock receipt differs from the owner's authenticated observation.")
         waiting_owner(core, helper, custody, hashes, args, store, host)
-        core.write_new(core.RUN_DIRECTORY / PROFILE / "loader-child-consumed.json", core.json_bytes({
+        core.write_new(profile_directory(core, args.paired_attempt) / "loader-child-consumed.json", core.json_bytes({
             "runId": state["runId"], "starterSessionId": state["starterSessionId"], "attemptToken": args.attempt,
             "pid": process["pid"], "createdFileTime": process["createdFileTime"],
             "reviewedDllSha256": DLL_SHA256, "loaderSha256": LOADER_SHA256, "utc": core.utc()}))

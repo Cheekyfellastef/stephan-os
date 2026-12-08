@@ -1,51 +1,22 @@
-import { HOLODECK_TABLE, HOLODECK_TABLE_SURFACE, HOLODECK_TABLE_BASE,
-  HOLODECK_CONSOLE, HOLODECK_CONSOLE_TRAY, HOLODECK_CONSOLE_SUPPORTS,
-  HOLODECK_KEYCAP_RISE_METRES, HOLODECK_ROOM } from './holodeck-layout-v1.mjs';
+import { HOLODECK_TABLE, HOLODECK_CONSOLE, HOLODECK_CONSOLE_TRAY, HOLODECK_KEYCAP_RISE_METRES } from './holodeck-layout-v1.mjs';
 import { HOLODECK_KEYBOARD_HINGE, HOLODECK_KEYBOARD_DIALS, createHolodeckComfortSolids } from './holodeck-comfort-v1.mjs';
 import { trackedPose, cubeTargeted } from './holodeck-cube-interaction-v1.mjs';
 import { rotate3, subtract3, add3, scale3, createTableSolids, createConsoleSolids, solidMotionLimit, boxSolid } from './holodeck-cube-physics-v1.mjs';
 
 // Scene furniture is persistent *simulation* state. Mass is a damped visual and
 // controller response, not a claim that virtual furniture can support a person.
-export const SPATIAL_FURNITURE_STORAGE_KEY = 'stephanos.spatial.furniture.v1';
+import {FURNITURE_PHYSICAL_EXTENTS,FURNITURE_MOVEMENT_BOUNDS,
+  FURNITURE_KEYBOARD_TRAY_REACH as trayReach,FURNITURE_KEYBOARD_TRAY_HIGH as trayHigh} from './holodeck-furniture-bounds-v1.mjs';
+import {captureSpatialCheckpoint,SPATIAL_FURNITURE_STORAGE_KEY,CUBE_STORAGE_KEY} from './holodeck-cube-store-v1.mjs';
+export {SPATIAL_FURNITURE_STORAGE_KEY,FURNITURE_PHYSICAL_EXTENTS,FURNITURE_MOVEMENT_BOUNDS};
 export const FURNITURE_MATERIALS = Object.freeze({
   table: Object.freeze({ material: 'moulded-plastic', massKg: 10, settleSeconds: 0.31 }),
   keyboard: Object.freeze({ material: 'moulded-plastic', massKg: 3.8, settleSeconds: 0.17 }),
 });
 const targets = Object.freeze(['table', 'keyboard']);
-const frozenBounds = axes => Object.freeze(axes.map(axis => Object.freeze(axis)));
-const c=HOLODECK_CONSOLE, t=HOLODECK_TABLE;
-const supportExtents=axis=>HOLODECK_CONSOLE_SUPPORTS.flatMap(part=>[
-  part.center[axis]-part.size[axis]/2,part.center[axis]+part.size[axis]/2,
-]);
-// Reserve the actual full hinge sweep, not a preferred operator pose. The tray
-// reaches its highest point slightly before 90 degrees; the dials stay centred
-// on the hinge. These room extents also contain the raised keycaps.
-const trayReach=HOLODECK_KEYBOARD_HINGE[2]-(c.center[2]-HOLODECK_CONSOLE_TRAY.halfDepth);
-const trayHigh=HOLODECK_KEYBOARD_HINGE[1]+Math.hypot(trayReach,
-  HOLODECK_CONSOLE_TRAY.top-HOLODECK_KEYBOARD_HINGE[1]);
-const keyboardExtents=frozenBounds([
-  [Math.min(...supportExtents(0),...HOLODECK_KEYBOARD_DIALS.map(d=>d.center[0]-d.halfDepth)),
-    Math.max(...supportExtents(0),...HOLODECK_KEYBOARD_DIALS.map(d=>d.center[0]+d.halfDepth))],
-  [Math.min(c.bottom,...supportExtents(1),...HOLODECK_KEYBOARD_DIALS.map(d=>d.center[1]-d.radius)),
-    Math.max(trayHigh,...supportExtents(1),...HOLODECK_KEYBOARD_DIALS.map(d=>d.center[1]+d.radius))],
-  [Math.min(...supportExtents(2),c.center[2]-c.halfDepth,
-    HOLODECK_KEYBOARD_HINGE[2]-Math.hypot(trayReach,c.top-HOLODECK_CONSOLE_TRAY.bottom)),
-    Math.max(...supportExtents(2),...HOLODECK_KEYBOARD_DIALS.map(d=>d.center[2]+d.radius))],
-]);
-export const FURNITURE_PHYSICAL_EXTENTS=Object.freeze({
-  table:frozenBounds([[t.center[0]-t.halfWidth,t.center[0]+t.halfWidth],
-    [HOLODECK_TABLE_BASE.bottom,HOLODECK_TABLE_SURFACE.top],
-    [t.center[2]-t.halfDepth,t.center[2]+t.halfDepth]]),
-  keyboard:keyboardExtents,
-});
-const roomExtents=[[-HOLODECK_ROOM.halfWidth,HOLODECK_ROOM.halfWidth],
-  [0,HOLODECK_ROOM.height],[HOLODECK_ROOM.frontZ,HOLODECK_ROOM.backZ]];
-export const FURNITURE_MOVEMENT_BOUNDS=Object.freeze(Object.fromEntries(targets.map(id=>[
-  id,frozenBounds(FURNITURE_PHYSICAL_EXTENTS[id].map(([min,max],axis)=>[
-    roomExtents[axis][0]-min,roomExtents[axis][1]-max,
-  ])),
-])));
+const restsOnFloor = id => id === 'table';
+const canAdjustHeight = id => targets.includes(id) && !restsOnFloor(id);
+const c=HOLODECK_CONSOLE;
 const initial = () => ({ table: [0,0,0], keyboard: [0,0,0] });
 const finite = array => Array.isArray(array) && array.length === 3 && array.every(Number.isFinite);
 const clamp = (value, [min,max]) => Math.max(min,Math.min(max,value));
@@ -66,25 +37,33 @@ export function furnitureObstacles(state) {
 }
 
 export function createHolodeckFurniture({storage=globalThis.localStorage,comfort=null,onChange=()=>{},onStatus=()=>{}}={}) {
-  let offsets=initial(),dirty=false;
+  let offsets=initial(),dirty=false,flushing=false,restorePending=false;
   let restoreMotions=[];
   const motionObservers=new Set();
+  // Capture the primary record once. The scene must load these exact cubes,
+  // even if another window publishes before it attaches; CAS then fails closed.
+  const primary=captureSpatialCheckpoint(storage);
+  let legacyRaw=null,legacyWritable=primary.kind==='none'||primary.kind==='legacy';
   try {
-    const value=storage?.getItem(SPATIAL_FURNITURE_STORAGE_KEY);
-    if(value) {
-      const decoded=JSON.parse(value);
-      if(decoded?.version===1 && decoded.offsets && typeof decoded.offsets==='object') {
-        // Old releases admitted below-floor offsets. Migrate each finite pose
-        // independently; one bad item must not erase the other saved position.
-        for(const id of targets) if(finite(decoded.offsets[id])) {
+    if(primary.kind==='snapshot') {
+      offsets=Object.fromEntries(targets.map(id=>[id,[...primary.furniture.offsets[id]]]));
+      restorePending=true;
+    }else if(legacyWritable) {
+      legacyRaw=storage?.getItem(SPATIAL_FURNITURE_STORAGE_KEY)??null;
+      const decoded=legacyRaw?JSON.parse(legacyRaw):null;
+      if(decoded?.version===1&&decoded.offsets&&typeof decoded.offsets==='object') {
+        restorePending=true;
+        for(const id of targets)if(finite(decoded.offsets[id])) {
           offsets[id]=bounded(id,decoded.offsets[id]);
           if(offsets[id].some((value,axis)=>value!==decoded.offsets[id][axis])) {
             dirty=true;restoreMotions.push({id,from:[...decoded.offsets[id]],to:[...offsets[id]]});
           }
         }
       }
-    }
-  }catch{onStatus('Furniture positions are session-only on this browser.');}
+    }else onStatus('Saved shared room checkpoint is unavailable or incompatible. Reopen the workspace; legacy positions were not adopted.');
+  }catch{legacyWritable=false;onStatus('Furniture positions are session-only on this browser.');}
+  const getCheckpoint=()=>({raw:primary.raw,unavailable:primary.kind==='unavailable',
+    legacyFurnitureRaw:legacyRaw,legacyWritable});
   const getState=()=>({table:[...offsets.table],keyboard:[...offsets.keyboard]});
   const getOffset=id=>targets.includes(id)?[...offsets[id]]:[0,0,0];
   const getRestoreMotions=()=>restoreMotions.map(({id,from,to})=>({id,from:[...from],to:[...to]}));
@@ -114,6 +93,7 @@ export function createHolodeckFurniture({storage=globalThis.localStorage,comfort
     if(!targets.includes(id)||!finite(value))return getState();
     const from=getOffset(id);
     let next=bounded(id,value);
+    if(save && restsOnFloor(id))next[1]=FURNITURE_MOVEMENT_BOUNDS[id][1][0];
     let boundary=next.some((v,i)=>Math.abs(v-value[i])>1e-9)?'Movement limited by a room wall, floor or ceiling.':'';
     const delta=subtract3(next,from),fraction=solidMotionLimit(motionSolids(id,from),[
       ...motionSolids(id==='table'?'keyboard':'table'),...comfortSolids().filter(solid=>solid.owner==='display'),
@@ -138,26 +118,60 @@ export function createHolodeckFurniture({storage=globalThis.localStorage,comfort
       onChange(getState());
     }
     if(save) {
-      const saved=flush();
+      const saved=flush({restTable:restsOnFloor(id)});
       // Only an explicit nudge/release-save reports a boundary; held-frame
       // updates must not flood live announcements or overwrite other feedback.
       if(boundary)onStatus(boundary+(saved?'':' Position is session-only until storage is available.'));
     }
     return getState();
   }
-  function flush() {
-    if(!dirty)return true;
+  function flush({restTable=true}={}) {
+    if(flushing)return false;
+    flushing=true;
     try {
-      storage.setItem(SPATIAL_FURNITURE_STORAGE_KEY,JSON.stringify({version:1,offsets}));
-      dirty=false;
-      for(const observer of motionObservers)observer.flushed?.();
-      restoreMotions=[];
-      onStatus('Furniture positions saved.');return true;
-    }catch{onStatus('Furniture moved; position is session-only until storage is available.');return false;}
+      const floor=FURNITURE_MOVEMENT_BOUNDS.table[1][0];
+      if(restTable && offsets.table[1]>floor+1e-7) {
+        // The same accepted motion carries resting cargo and stops at any
+        // stationary solid. Held movement still uses the full three axes.
+        const table=getOffset('table');table[1]=floor;
+        setOffset('table',table);
+      }
+      const blocked=restTable && offsets.table[1]>floor+1e-7;
+      const restingStatus=blocked
+        ?'Table lowering stopped above the floor at a solid object. Clear the obstruction before releasing again.'
+        :'Furniture positions saved.';
+      if(!dirty) { if(blocked)onStatus(restingStatus);return true; }
+      try {
+        const writers=[...motionObservers].filter(observer=>typeof observer.persist==='function');
+        if(writers.length) {
+          if(writers.length!==1||writers[0].persist()!==true)throw new Error('Shared checkpoint was not saved');
+        }else {
+          // A standalone legacy client cannot write an ignored furniture key
+          // after a canonical shared snapshot appears or either capture moves.
+          if(!legacyWritable||storage.getItem(CUBE_STORAGE_KEY)!==primary.raw
+            ||storage.getItem(SPATIAL_FURNITURE_STORAGE_KEY)!==legacyRaw)throw new Error('Furniture checkpoint changed');
+          const raw=JSON.stringify({version:1,offsets});
+          storage.setItem(SPATIAL_FURNITURE_STORAGE_KEY,raw);legacyRaw=raw;
+        }
+        dirty=false;restorePending=false;
+        for(const observer of motionObservers)observer.flushed?.();
+        restoreMotions=[];
+        onStatus(restingStatus);return true;
+      }catch{onStatus((blocked?restingStatus+' ':'')+'Furniture moved; position is session-only until storage is available.');return false;}
+    }finally{flushing=false;}
+  }
+  function completeRestore() {
+    if(!restorePending)return true;
+    const saved=flush();
+    if(saved)restorePending=false;
+    return saved;
   }
   const reset=id=>setOffset(id,[0,0,0],{save:true});
   const nudge=(id,axis,amount)=>{
     if(!targets.includes(id)||![0,1,2].includes(axis)||!Number.isFinite(amount))return getState();
+    if(axis===1 && !canAdjustHeight(id)) {
+      onStatus('Table height uses grip lifting and floor-resting release.');return getState();
+    }
     const next=getOffset(id);next[axis]+=amount;
     return setOffset(id,next,{save:true});
   };
@@ -165,7 +179,7 @@ export function createHolodeckFurniture({storage=globalThis.localStorage,comfort
   const obstacles=()=>furnitureObstacles(offsets);
   const physicsShapes=()=>({table:shape('table'),keyboard:shape('keyboard')});
   const observeMotion=observer=>{motionObservers.add(observer);return()=>motionObservers.delete(observer);};
-  return {getState,getOffset,getRestoreMotions,setOffset,flush,reset,nudge,shape,solids,motionSolids,comfortSolids,obstacles,physicsShapes,observeMotion};
+  return {getState,getOffset,getRestoreMotions,getCheckpoint,setOffset,flush,completeRestore,canAdjustHeight,reset,nudge,shape,solids,motionSolids,comfortSolids,obstacles,physicsShapes,observeMotion};
 }
 
 const pressed = button => button?.pressed===true||Number(button?.value)>0.55;
@@ -221,7 +235,7 @@ export function createHolodeckFurnitureInteraction({furniture,cubeScene=null}={}
   const buttons=new Map(),ids=new WeakMap();let serial=0,hold=null,lastTime=null;
   const capturedSources=new Set();
   const isHolding=()=>Boolean(hold);
-  function release(){if(hold){furniture?.flush();hold=null;}capturedSources.clear();}
+  function release(){if(hold){furniture?.flush({restTable:restsOnFloor(hold.id)});hold=null;}capturedSources.clear();}
   function stop(){release();buttons.clear();lastTime=null;}
   function update({time,frame,referenceSpace,pose,navigation,gamepads=[],visible=true,blockedSources=new Set()}={}) {
     if(!furniture)return capturedSources;

@@ -1,17 +1,20 @@
+import { spatialBackdropContext } from './fixtures/spatialCanvasDrawing.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHolodeckScreen,screenCrop,screenImageRect,screenPointToSource,screenButtonLabel,SCREEN_BUTTONS,SCREEN_CONTENT} from '../apps/spatial-bridge/holodeck-screen-v1.mjs';
 import {createHolodeckWindowClient} from '../apps/spatial-bridge/holodeck-window-client-v1.mjs';
+import {createHolodeckFurniture} from '../apps/spatial-bridge/holodeck-furniture-v1.mjs';
+import {PANEL_BUTTONS} from '../apps/spatial-bridge/holodeck-panels-v1.mjs';
 
 const close=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-10,`${actual} != ${expected}`);
-function screenFixture(){
+function screenFixture({furniture}={}){
   const contexts=[],inputs=[],frame={naturalWidth:1920,naturalHeight:1080};
   let state={status:'live',revision:0,message:'Synthetic fixture; no native connection.',inputStatus:''};
   const documentRef={createElement(){
-    const context={texts:[],images:[],clearRect(){this.texts=[];this.images=[];},fillRect(){},strokeRect(){},fillText(text,x,y){this.texts.push({text,x,y});},drawImage(...args){this.images.push(args);}};
+    const context={...spatialBackdropContext(),texts:[],images:[],clearRect(){this.texts=[];this.images=[];},fillRect(){},strokeRect(){},fillText(text,x,y){this.texts.push({text,x,y});},drawImage(...args){this.images.push(args);}};
     contexts.push(context);return {getContext:()=>context};
   }};
-  const screen=createHolodeckScreen({documentRef,client:{getState:()=>state,getFrame:()=>state.status==='live'?frame:null,input:value=>{inputs.push(value);return true;}}});
+  const screen=createHolodeckScreen({documentRef,furniture,client:{getState:()=>state,getFrame:()=>state.status==='live'?frame:null,input:value=>{inputs.push(value);return true;}}});
   return {screen,contexts,inputs,frame,publish(changes){state={...state,...changes,revision:state.revision+1};}};
 }
 function viewPoint(x,y,width,height,zoom,panX,panY){
@@ -207,4 +210,38 @@ test('input feedback retains rejection while live and is superseded by waiting, 
   frameStatus='frame';await h.tick();assert.equal(h.client.getState().inputStatus,'');
   failFrame=true;await h.tick();assert.match(h.client.getState().inputStatus,/Reconnect/);
   await h.client.stop();assert.equal(h.client.getState().inputStatus,'');
+});
+
+test('the real furniture floor policy disables hologram table height hits while horizontal and keyboard controls remain local and usable',()=>{
+  const saved=new Map(),storage={getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value)};
+  const furniture=createHolodeckFurniture({storage}),h=screenFixture({furniture});
+  const center=id=>{const button=PANEL_BUTTONS.find(item=>item.id===id);assert.ok(button,id);return [button.x+button.w/2,button.y+button.h/2];};
+  h.screen.action('furniture-table');h.screen.render();
+  assert.equal(h.screen.getState().furnitureHeightAdjustable,furniture.canAdjustHeight('table'));
+  assert.equal(h.screen.getState().furnitureHeightAdjustable,false);
+  const table=furniture.getOffset('table');
+  for(const id of ['furniture-up','furniture-down']) {
+    assert.equal(h.screen.action(id),false,'direct table height actions are rejected by the shared policy');
+    assert.deepEqual(h.screen.hitTest(...center(id)),{panel:'settings',id:null},'disabled height buttons cannot be pointer targets');
+    h.screen.point(...center(id),true);
+    assert.deepEqual(furniture.getOffset('table'),table);
+  }
+  h.screen.render();
+  assert.ok(h.contexts[0].texts.some(entry=>entry.text==='TABLE · FLOOR-RESTING RELEASE'));
+  assert.deepEqual(h.screen.getState().furniture.table,table,'hologram truth uses the actual shared pose');
+  assert.equal(h.screen.hitTest(...center('furniture-right')).id,'furniture-right');
+  h.screen.point(...center('furniture-right'),true);
+  close(furniture.getOffset('table')[0],table[0]+.1);
+  close(furniture.getOffset('table')[1],0);
+  const movedTable=furniture.getOffset('table');
+  h.screen.action('furniture-keyboard');h.screen.render();
+  assert.equal(h.screen.getState().furnitureHeightAdjustable,furniture.canAdjustHeight('keyboard'));
+  assert.equal(h.screen.getState().furnitureHeightAdjustable,true);
+  assert.equal(h.screen.hitTest(...center('furniture-up')).id,'furniture-up');
+  const height=furniture.getOffset('keyboard')[1];
+  h.screen.point(...center('furniture-up'),true);h.screen.render();
+  close(furniture.getOffset('keyboard')[1],height+.05);
+  assert.deepEqual(furniture.getOffset('table'),movedTable);
+  assert.ok(h.contexts[0].texts.some(entry=>entry.text==='MOVE & SAVE FURNITURE'));
+  assert.deepEqual(h.inputs,[],'furniture controls cannot forward pointer or keyboard input to the connected app');
 });

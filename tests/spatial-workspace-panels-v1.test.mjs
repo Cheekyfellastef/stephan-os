@@ -1,3 +1,4 @@
+import { spatialBackdropContext } from './fixtures/spatialCanvasDrawing.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHolodeckScreen,SCREEN_CONTENT,screenImageRect} from '../apps/spatial-bridge/holodeck-screen-v1.mjs';
@@ -12,7 +13,7 @@ const deferred=()=>{let resolve;const promise=new Promise(done=>{resolve=done;})
 const center=id=>{const b=PANEL_BUTTONS.find(button=>button.id===id);assert.ok(b,id);return [b.x+b.w/2,b.y+b.h/2];};
 function fixture({status='live',audio,client:overrides={},onStatus=()=>{}}={}){
   const contexts=[],inputs=[],calls=[],storage=new Map();
-  const store={getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)};
+  const store={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)};
   const comfort=createHolodeckComfort({storage:store}),furniture=createHolodeckFurniture({storage:store});
   let state={status,revision:0,message:'Synthetic source for tests only.',windows:[],inputStatus:''};
   const frame={naturalWidth:1920,naturalHeight:1080,fixture:true};
@@ -23,7 +24,7 @@ function fixture({status='live',audio,client:overrides={},onStatus=()=>{}}={}){
     discover:async()=>{calls.push(['discover']);publish({status:'selecting',windows:[{id:44,pid:55,title:'Actual chosen fixture'}]});},
     connect:async id=>{calls.push(['connect',id]);publish({status:'waiting',windows:[],message:'Awaiting consented frame.'});return true;},
     stop:async()=>{calls.push(['stop']);publish({status:'idle',windows:[],message:'Window disconnected.'});},...overrides};
-  const documentRef={createElement:()=>{const context={texts:[],images:[],clearRect(){this.texts=[];this.images=[];},fillRect(){},strokeRect(){},
+  const documentRef={createElement:()=>{const context={...spatialBackdropContext(),texts:[],images:[],clearRect(){this.texts=[];this.images=[];},fillRect(){},strokeRect(){},
     fillText(text,x,y){this.texts.push({text,x,y});},drawImage(...args){this.images.push(args);}};
     contexts.push(context);return {getContext:()=>context};}};
   const screen=createHolodeckScreen({client,comfort,furniture,audio,documentRef,onStatus});
@@ -53,8 +54,8 @@ test('in-room settings mutate the same saved comfort and furniture while ChatGPT
   assert.equal(h.screen.getState().focusedPanel,'settings');assert.equal(h.screen.getState().keyboardEnabled,false);
   h.screen.action('enter');h.screen.action('key:a');assert.deepEqual(h.inputs,[]);
   h.comfort.flush();
-  assert.equal(createHolodeckComfort({storage:{getItem:key=>h.storage.get(key)}}).getState().keyboardTilt,1);
-  assert.deepEqual(createHolodeckFurniture({storage:{getItem:key=>h.storage.get(key)}}).getOffset('table'),[.1,0,0]);
+  assert.equal(createHolodeckComfort({storage:{getItem:key=>h.storage.get(key)??null}}).getState().keyboardTilt,1);
+  assert.deepEqual(createHolodeckFurniture({storage:{getItem:key=>h.storage.get(key)??null}}).getOffset('table'),[.1,0,0]);
   assert.deepEqual(h.calls,[]);
 });
 

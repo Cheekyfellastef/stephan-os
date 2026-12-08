@@ -1,0 +1,72 @@
+Candidate extension of the existing same-owner Starfield prelaunch recovery.
+No separate controller, executable route, general process selector or new consent.
+Original reviewed v1 bytes and zero-descendant contract remain unchanged.
+
+Enrollment and source ownership
+-------------------------------
+Only the qualified canonical recovery host may choose v2, through its protected
+fixed source closure. Caller JSON, a schema label, current process names, or the
+pure validator cannot select a runtime route. The host must exclude every v1/v2
+recovery owner using the same original attempt/lock reservation and retained
+native exclusion. Separate module globals are not cross-process exclusion.
+The v2 model cannot be executed as a second owner alongside v1 custody.
+
+The protected present-time adoption envelope explicitly enumerates the two
+support instances as PASSIVE_NATURAL_EXIT_OBLIGATION. It binds PID, native birth,
+historical image string, retained fixed System32 conhost file object and bytes,
+current command digest, observed parent, original attempt/lock/history and both
+controller identities. Adoption accepts these observations now; it does not
+invent a historical collector signature, loaded-memory integrity, console
+association, exclusive clients or ownership. Any drift requires refusal, not
+automatic enrollment of replacement instances.
+
+Native obligations
+------------------
+Retain QUERY_LIMITED_INFORMATION | SYNCHRONIZE (0x101000) handles only for passive
+instances, before admission and continuously until terminal reconciliation.
+Never acquire termination/debug/context rights for them, attach to their console,
+send console events or terminate them. The debugger/effect-handle selector is
+closed to the two independently authenticated original controller identities.
+
+The host observes exact current census/identity/runtime state under the journal
+write barrier and retained parent quiescence. Its phase-aware assertion accepts
+only the original controllers and the exact baseline passive instances, with
+actual signal observations accounting for exited members. No additional child,
+reused PID, changed birth/image/command/object or unknown activity is omitted.
+The separate game/runtime absence predicates remain mandatory. Snapshot equality
+alone does not prove no future children; the existing source/journal barrier and
+actual retained parent quiescence remain necessary throughout retirement.
+
+After both exact controller exits, wait for each passive instance's native signal
+using its same retained handle. An exit code (including 259) without native signal
+is not exit proof. Other console clients may keep it alive: timeout/uncertainty
+holds the entire original transaction and lock. There is no timeout-to-kill or
+replacement-by-name fallback. Independent support exit observations are required
+even when parent exits are already proven. Any signal observed earlier remains
+bound to the continuously retained instance, never a reopened PID.
+
+Receipt and canonical consumer
+------------------------------
+The v2 receipt includes the exact adoptedBaselineSha256, passiveObligations,
+passiveExits and distinct complete state. The pure v2 validator refuses old v1
+shapes, omitted obligations, incomplete exits and changed scope. It grants only
+cleanup-only reconciliation, never normal game exit, fresh launch or capture.
+Passive exit rows state hostAppliedProcessEffects:false and exitCauseAttributed:
+false. A signal and no host effects do not establish the cause of exit or exclude
+an external actor. "Natural-exit obligation" names the host's wait-only policy.
+
+Canonical Journal.reconcile_prelaunch_owner already delegates receipt semantics
+to the qualified recovery module and environment checks to its qualified host.
+For the v2 route that fixed module MUST be prelaunch_recovery_v2, and the host's
+authenticate_retirement_result and verify_reconciliation_environment MUST verify
+the exact v2 receipt/source binding and all continuously retained controller AND
+passive exit handles before any old-lock deletion. Its source qualification must
+include this obligation-aware consumer composition. It may not select the v1
+validator, synthesize absent-descendant facts, or pass the result through a
+generic caller-provided validator. The original exclusion, marker, exact-object
+deletion, create-only acquisition, journal pin handoff, durable consumption and
+failure retention remain mandatory with no changes to their authority.
+
+Source/model tests establish contract behavior only. Actual host admission,
+native passive-wait/unknown-descendant qualification, exclusion/consumer effects
+and live recovery are still required separately. This artifact creates none.

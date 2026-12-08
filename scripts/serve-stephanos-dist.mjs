@@ -13,6 +13,7 @@ import {
   readDistMetadataJson,
   extractEmbeddedHtmlMetadata,
   stephanosDistMetadataPath,
+  resolveSpatialBridgeDistIconPath,
 } from './stephanos-build-utils.mjs';
 import { createStephanosLocalUrls } from '../shared/runtime/stephanosLocalUrls.mjs';
 import { getSystemPanelToggleDefinitions } from '../shared/runtime/systemPanelToggleRegistry.mjs';
@@ -555,6 +556,9 @@ async function probeLauncherCriticalSourceTruth(origin) {
 }
 
 function resolveRequestFile(requestPath) {
+  const generatedIconPath = resolveSpatialBridgeDistIconPath(requestPath);
+  if (generatedIconPath) return { filePath: generatedIconPath };
+
   if (requestPath === '/apps/stephanos/dist') {
     return { redirectTo: distMountPath };
   }
@@ -841,6 +845,12 @@ export function createStephanosDistServer({
       const runtimeStatus = buildRuntimeStatusPayload(snapshot);
       response.end(`${JSON.stringify({...runtimeStatus, state:snapshot.freshness.current ? (runtimeStatus.state || 'ready') : 'stale', runtimeMarker:snapshot.metadata?.runtimeMarker || null, gitCommit:snapshot.metadata?.gitCommit || null, runtimeBuildCurrent:snapshot.freshness.current, blocker:snapshot.freshness.blocker}, null, 2)}
 `);
+      return;
+    }
+
+    // A slash on the legacy launcher filename breaks its relative module URL.
+    if (requestUrl.pathname === '/index.html/') {
+      sendRedirect(response, '/index.html' + requestUrl.search);
       return;
     }
 

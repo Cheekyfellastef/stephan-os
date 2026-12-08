@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { setImmediate } from 'node:timers/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -14,6 +14,7 @@ import {
   readSharedWorkspaceRecordDirectory,
 } from './shared-workspace-dashboard-feed.mjs';
 import { SPECIALIZED_NON_DASHBOARD_STATUS_FILES } from './sharedWorkspaceSpecializedStatusRegistryV1.mjs';
+import { getDefaultSharedWorkspaceRoot } from './sharedWorkspaceRuntimeConfig.mjs';
 import { claimFrontendBootAttempt } from '../../scripts/sovereign-frontend-autostart.mjs';
 import {
   createAgentCapabilityRecord,
@@ -31,6 +32,58 @@ async function tempWorkspace() {
 async function writeJson(root, directory, name, record) {
   await writeFile(join(root, directory, name), `${JSON.stringify(record, null, 2)}\n`, 'utf8');
 }
+
+test('dashboard and direct directory reads share injected env and default Documents roots without writes', async () => {
+  const selected = await tempWorkspace();
+  const ambient = await tempWorkspace();
+  const home = await mkdtemp(join(tmpdir(), 'stephanos-dashboard-home-'));
+  const previous = process.env.STEPHANOS_SHARED_AGENT_WORKSPACE;
+  try {
+    const nowMs = Date.now();
+    await writeJson(selected, 'status', 'selected.json', createSharedWorkspaceStatusRecord({ statusId: 'selected-root', timestampUtc: new Date(nowMs).toISOString(), status: 'CURRENT' }));
+    await writeJson(ambient, 'status', 'ambient.json', createSharedWorkspaceStatusRecord({ statusId: 'ambient-root', timestampUtc: new Date(nowMs).toISOString(), status: 'CURRENT' }));
+    const env = { STEPHANOS_SHARED_AGENT_WORKSPACE: selected };
+    process.env.STEPHANOS_SHARED_AGENT_WORKSPACE = ambient;
+    const before = await readdir(selected, { recursive: true });
+    const direct = await readSharedWorkspaceRecordDirectory(undefined, 'status', { env, repoRoot: process.cwd(), nowMs });
+    assert.deepEqual(direct.records.map(record => record.statusId), ['selected-root']);
+    const feed = await readSharedWorkspaceDashboardFeed({ env, repoRoot: process.cwd(), nowMs });
+    assert.equal(feed.workspaceRoot, selected);
+    assert.deepEqual(feed.records.statusRecords.map(record => record.statusId), ['selected-root']);
+    const explicit = await readSharedWorkspaceDashboardFeed({ root: selected, env: { STEPHANOS_SHARED_AGENT_WORKSPACE: ambient }, repoRoot: process.cwd(), nowMs });
+    assert.equal(explicit.workspaceRoot, selected);
+    assert.deepEqual(await readdir(selected, { recursive: true }), before);
+    const homeEnv = { HOME: home };
+    const defaultRoot = getDefaultSharedWorkspaceRoot({ env: homeEnv });
+    await mkdir(join(defaultRoot, 'status'), { recursive: true });
+    await writeJson(defaultRoot, 'status', 'default.json', createSharedWorkspaceStatusRecord({ statusId: 'default-documents-root', timestampUtc: new Date(nowMs).toISOString(), status: 'CURRENT' }));
+    const defaultFeed = await readSharedWorkspaceDashboardFeed({ env: homeEnv, repoRoot: process.cwd(), nowMs });
+    assert.equal(defaultFeed.workspaceRoot, defaultRoot);
+    assert.deepEqual(defaultFeed.records.statusRecords.map(record => record.statusId), ['default-documents-root']);
+  } finally {
+    if (previous === undefined) delete process.env.STEPHANOS_SHARED_AGENT_WORKSPACE;
+    else process.env.STEPHANOS_SHARED_AGENT_WORKSPACE = previous;
+    await Promise.all([selected, ambient, home].map(root => rm(root, { recursive: true, force: true })));
+  }
+});
+
+test('unsafe workspace roots are rejected before dashboard record reads and never appear in payloads', async () => {
+  const outside = await mkdtemp(join(tmpdir(), 'stephanos-dashboard-rejected-'));
+  try {
+    const root = join(outside, '.ssh', 'workspace');
+    await mkdir(join(root, 'status'), { recursive: true });
+    await writeJson(root, 'status', 'private.json', createSharedWorkspaceStatusRecord({ statusId: 'must-not-read', timestampUtc: new Date().toISOString(), status: 'CURRENT' }));
+    let reads = 0;
+    const feed = await readSharedWorkspaceDashboardFeed({ root, env: {}, repoRoot: process.cwd(), readFile: async (...args) => { reads++; return readFile(...args); } });
+    assert.equal(reads, 0);
+    assert.equal(feed.workspaceRoot, 'UNKNOWN');
+    assert.equal(JSON.stringify(feed).includes(root), false);
+    assert.deepEqual(feed.records.statusRecords, []);
+    const direct = await readSharedWorkspaceRecordDirectory(undefined, 'status', { env: { STEPHANOS_SHARED_AGENT_WORKSPACE: root }, repoRoot: process.cwd() });
+    assert.deepEqual(direct.records, []);
+    assert.match(direct.errors[0], /UNSAFE_WORKSPACE_PATH/);
+  } finally { await rm(outside, { recursive: true, force: true }); }
+});
 
 test('cancelled subscribers cannot retire a still-pending shared directory flight', async () => {
   const root = await tempWorkspace();

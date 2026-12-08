@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stephanos-spatial-workspace-v1-furniture-physics-v9';
+const CACHE_NAME = 'stephanos-spatial-workspace-v1-shared-checkpoint-v10';
 const CACHE_PREFIX = 'stephanos-spatial-workspace-v1-';
 const CORE_ASSETS = [
   './',
@@ -11,6 +11,7 @@ const CORE_ASSETS = [
   './holodeck-window-client-v1.mjs',
   './holodeck-screen-input-v1.mjs',
   './holodeck-furniture-v1.mjs',
+  './holodeck-furniture-bounds-v1.mjs',
   './holodeck-audio-v1.mjs',
   './holodeck-display-renderer-v1.mjs',
   './holodeck-locomotion-v1.mjs',

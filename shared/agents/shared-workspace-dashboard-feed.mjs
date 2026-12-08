@@ -141,7 +141,7 @@ function classifyFeed({ resolved, records, projection, errors }) {
 
 export async function readSharedWorkspaceRecordDirectory(root, directory, options = {}) {
   throwIfWorkspaceReadAborted(options.signal);
-  const resolved = resolveSharedWorkspacePath({ root, repoRoot: options.repoRoot, segments: [directory] });
+  const resolved = resolveSharedWorkspacePath({ root, env: options.env, repoRoot: options.repoRoot, segments: [directory] });
   if (!resolved.ok) return { records: [], errors: [`${directory}:${resolved.reason}`] };
   const reader = options.readFile || readFile;
   let flights = directoryReadFlights.get(reader);
@@ -228,6 +228,7 @@ async function readDirectorySnapshot(path, directory, reader) {
 export async function readStephanosBuildTruthStatus(root, options = {}) {
   const resolved = resolveSharedWorkspacePath({
     root,
+    env: options.env,
     repoRoot: options.repoRoot,
     segments: ['status', STEPHANOS_BUILD_TRUTH_FILE],
   });
@@ -262,6 +263,7 @@ export async function readSharedWorkspaceBrainStateStatus(root, options = {}) {
   const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
   const resolved = resolveSharedWorkspacePath({
     root,
+    env: options.env,
     repoRoot: options.repoRoot,
     segments: ['status', SHARED_WORKSPACE_BRAIN_STATE_FILE],
   });
@@ -277,6 +279,7 @@ export async function readSharedWorkspaceBrainStateStatus(root, options = {}) {
 export async function readLogicalGoalControllerFabricStatus(root, options = {}) {
   const resolved = resolveSharedWorkspacePath({
     root,
+    env: options.env,
     repoRoot: options.repoRoot,
     segments: ['status', LOGICAL_GOAL_CONTROLLER_FABRIC_FILE],
   });
@@ -371,7 +374,7 @@ export async function readSharedWorkspaceDashboardFeed(input = {}) {
   const staleAfterMs = Number.isFinite(input.staleAfterMs) ? input.staleAfterMs : DEFAULT_STALE_AFTER_MS;
   const polling = createSharedWorkspaceDashboardPollingContract(input);
   const recordScope = safeRecordScope(input.recordScope);
-  const resolved = resolveSharedWorkspacePath({ root: input.root, repoRoot: input.repoRoot, segments: [] });
+  const resolved = resolveSharedWorkspacePath({ root: input.root, env: input.env, repoRoot: input.repoRoot, segments: [] });
   const records = emptyRecords();
   const errors = [];
   if (resolved.ok) {
@@ -383,7 +386,7 @@ export async function readSharedWorkspaceDashboardFeed(input = {}) {
     // same bounded allowance. Collect in canonical directory order, not finish order.
     const results = await Promise.all(directories.map(([directory]) =>
       readSharedWorkspaceRecordDirectory(resolved.root, directory, {
-        repoRoot: input.repoRoot, nowMs, staleAfterMs, readFile: input.readFile, signal: input.signal,
+        repoRoot: input.repoRoot, env: input.env, nowMs, staleAfterMs, readFile: input.readFile, signal: input.signal,
       })));
     for (const [index, [, key]] of directories.entries()) {
       const result = results[index];
@@ -392,10 +395,10 @@ export async function readSharedWorkspaceDashboardFeed(input = {}) {
     }
   }
   const logicalGoalControllerFabricStatus = resolved.ok
-    ? await readLogicalGoalControllerFabricStatus(resolved.root, { repoRoot: input.repoRoot, nowMs, staleAfterMs })
+    ? await readLogicalGoalControllerFabricStatus(resolved.root, { repoRoot: input.repoRoot, env: input.env, nowMs, staleAfterMs })
     : Object.freeze({ truth: 'UNKNOWN', blocker: resolved.reason, record: null });
   const stephanosBuildTruthStatus = resolved.ok
-    ? await readStephanosBuildTruthStatus(resolved.root, { repoRoot: input.repoRoot, nowMs, staleAfterMs })
+    ? await readStephanosBuildTruthStatus(resolved.root, { repoRoot: input.repoRoot, env: input.env, nowMs, staleAfterMs })
     : Object.freeze({ truth: 'UNKNOWN', blocker: resolved.reason, record: null });
   throwIfWorkspaceReadAborted(input.signal);
   // A live observation is sampled after the asynchronous record reads.
@@ -421,7 +424,7 @@ export async function readSharedWorkspaceDashboardFeed(input = {}) {
   }), records.statusRecords, nowMs, staleAfterMs, records.proofRecords, input.goalGateTrust || {});
   const operationalFacts = projectSharedWorkspaceOperationalFacts({ statusRecords: records.statusRecords, nowMs });
   const brainState = resolved.ok
-    ? await readSharedWorkspaceBrainStateStatus(resolved.root, { repoRoot: input.repoRoot, nowMs })
+    ? await readSharedWorkspaceBrainStateStatus(resolved.root, { repoRoot: input.repoRoot, env: input.env, nowMs })
     : projectSharedWorkspaceBrainStateV1({ statusRecords: [], nowMs });
   const classification = classifyFeed({ resolved, records, projection, errors });
   throwIfWorkspaceReadAborted(input.signal);
