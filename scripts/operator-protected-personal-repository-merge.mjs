@@ -45,6 +45,7 @@ import {
   validatePersonalRepositoryApprovalReceipt,
   validatePersonalRepositoryCheckRuns,
   validatePersonalRepositoryCheckRunsWithBoundedReread,
+  personalRepositoryDraftSecurityInventoryIsExact,
   validatePersonalRepositoryConfiguration,
   validatePersonalRepositoryDispatchExecution,
   validatePersonalRepositoryDispatchWorkflowDefinition,
@@ -527,8 +528,13 @@ export async function loadReadyReviewForCheckSnapshot(context, {
       && check.check_suite?.id === run.check_suite_id)
   ));
   if (securityRuns.length > 1) fail('Initial draft security hold is not unique.');
-  if (securityRuns.length && snapshot.workflowRuns.filter(isHistoricalSecurityRun).length !== 1)
-    fail('Initial draft security run inventory is ambiguous.');
+  if (securityRuns.length && !personalRepositoryDraftSecurityInventoryIsExact(
+    snapshot.workflowRuns.filter(isHistoricalSecurityRun), securityRuns[0],
+    cleanIndependentReviewProved ? {
+      runId: selectedReview?.independentReviewWorkflowRunId,
+      attempt: selectedReview?.independentReviewWorkflowRunAttempt,
+    } : null, { ...identity, repository: context.repository }, snapshot.checkRuns,
+  )) fail('Initial draft security run inventory is ambiguous.');
   if (!skippedRunIds.length && !securityRuns.length) return null;
   const proof = await loadLifecycle({
     identity: { ...identity, repository: context.repository },
