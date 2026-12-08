@@ -609,3 +609,108 @@ test('retained overlap does not stop an existing read-only verification or alrea
     assert.equal(existing.dispatch.status,status);
   }
 });
+
+test('occupied source dispatch neither consumes a new candidate nor cedes its reserved scope', () => {
+  const scope = 'repo:cheekyfellastef/stephan-os:path:docs/owned.md';
+  const occupied = { missionId: 'critical-1574-elastic-goal', revision: 6, repository: REPOSITORY,
+    currentPhase: 'AGENT_IMPLEMENTATION', dispatch: { adapter: 'foundry-forge', status: 'running' },
+    allowedFiles: ['docs/owned.md'], continuity: { parkingStatus: 'ACTIVE' } };
+  const incumbent = goal(1574, [scope]);
+  const overlap = goal(2315, [scope]);
+  const disjoint = goal(2314, ['repo:cheekyfellastef/stephan-os:path:docs/disjoint.md']);
+  const before = JSON.stringify(occupied);
+  const result = planElasticGoalMissionAdmissions(scheduler([incumbent, overlap, disjoint], {
+    activeGoals: [1574],
+    elasticCapacity: { status: 'RUNNING', desiredWidth: 2, remainingAdmissionSlots: 1 },
+    parallelCandidateDetails: [{ issue: 1574, resourceIds: [scope] }],
+  }), [occupied]);
+  assert.deepEqual(result.admitted.map(a => a.issueNumber), [2314]);
+  assert.ok(result.held.some(h => h.issueNumber === 1574 && h.reason === 'EXISTING_GOAL_MISSION_SOURCE_DISPATCH_OCCUPIED'));
+  assert.ok(result.held.some(h => h.issueNumber === 2315 && h.reason === 'RETAINED_SOURCE_SCOPE_RESERVED'));
+  assert.equal(result.runnableMissions.length, 0);
+  assert.equal(JSON.stringify(occupied), before);
+});
+
+test('an occupied source dispatch missing from scheduler accounting still consumes capacity', () => {
+  const scope = 'repo:cheekyfellastef/stephan-os:path:docs/owned.md';
+  const occupied = { missionId: 'critical-1574-elastic-goal', revision: 6, repository: REPOSITORY,
+    currentPhase: 'REPAIR_REQUIRED', dispatch: { adapter: 'foundry-forge', status: 'running' },
+    allowedFiles: ['docs/owned.md'], continuity: { parkingStatus: 'ACTIVE' } };
+  const disjoint = goal(2314, ['repo:cheekyfellastef/stephan-os:path:docs/disjoint.md']);
+  const blocked = planElasticGoalMissionAdmissions(scheduler([disjoint], {
+    elasticCapacity: { status: 'RUNNING', desiredWidth: 1, remainingAdmissionSlots: 1 },
+  }), [occupied]);
+  assert.deepEqual(blocked.admitted, []);
+  assert.equal(blocked.remainingAdmissionSlots, 0);
+  assert.ok(blocked.held.some(h => h.issueNumber === 2314 && h.reason === 'SOURCE_DISPATCH_CAPACITY_OCCUPIED'));
+  const allowed = planElasticGoalMissionAdmissions(scheduler([disjoint], {
+    elasticCapacity: { status: 'RUNNING', desiredWidth: 2, remainingAdmissionSlots: 2 },
+  }), [occupied]);
+  assert.deepEqual(allowed.admitted.map(a => a.issueNumber), [2314]);
+  assert.equal(allowed.remainingAdmissionSlots, 1);
+});
+
+test('unverifiable running source scope holds new and pending source work but not existing verification', () => {
+  const occupied = { missionId: 'critical-1574-elastic-goal', revision: 6, currentPhase: 'AGENT_IMPLEMENTATION',
+    dispatch: { adapter: 'foundry-forge', status: 'running' }, continuity: { parkingStatus: 'ACTIVE' } };
+  const pending = { missionId: 'critical-2315-elastic-goal', currentPhase: 'AGENT_IMPLEMENTATION',
+    dispatch: { status: 'pending' }, repository: REPOSITORY, allowedFiles: ['docs/pending.md'] };
+  const verify = { missionId: 'critical-2316-elastic-goal', currentPhase: 'VERIFYING',
+    dispatch: { status: 'complete' }, repository: REPOSITORY, allowedFiles: ['docs/verified.md'] };
+  const goals = [goal(2314, ['repo:cheekyfellastef/stephan-os:path:docs/new.md']),
+    goal(2315, ['repo:cheekyfellastef/stephan-os:path:docs/pending.md']),
+    goal(2316, ['repo:cheekyfellastef/stephan-os:path:docs/verified.md'])];
+  const result = planElasticGoalMissionAdmissions(scheduler(goals), [occupied, pending, verify]);
+  assert.deepEqual(result.admitted.map(a => a.issueNumber), [2316]);
+  assert.deepEqual(result.runnableMissions.map(a => a.missionId), [verify.missionId]);
+  for (const issue of [2314, 2315]) {
+    assert.ok(result.held.some(h => h.issueNumber === issue && h.reason === 'RUNNING_SOURCE_SCOPE_UNPROVEN'));
+  }
+  assert.equal(occupied.dispatch.status, 'running');
+});
+
+test('projected candidates without portfolio rows cannot borrow an occupied source scope', () => {
+  const scope = 'repo:cheekyfellastef/stephan-os:path:docs/owned.md';
+  const occupied = { missionId: 'critical-1574-elastic-goal', revision: 6, repository: REPOSITORY,
+    currentPhase: 'AGENT_IMPLEMENTATION', dispatch: { adapter: 'foundry-forge', status: 'running' },
+    allowedFiles: ['docs/owned.md'], continuity: { parkingStatus: 'ACTIVE' } };
+  const pending = { missionId: 'critical-2315-elastic-goal', repository: REPOSITORY,
+    currentPhase: 'AGENT_IMPLEMENTATION', dispatch: { status: 'pending' }, allowedFiles: ['docs/owned.md'] };
+  const disjoint = goal(2314, ['repo:cheekyfellastef/stephan-os:path:docs/disjoint.md']);
+  const result = planElasticGoalMissionAdmissions(scheduler([disjoint], {
+    activeGoals: [1574],
+    parallelCandidateDetails: [{ issue: 2315, resourceIds: [scope] }, { issue: 2317, resourceIds: [scope] }],
+    elasticCapacity: { status: 'RUNNING', desiredWidth: 2, remainingAdmissionSlots: 1 },
+  }), [occupied, pending]);
+  assert.deepEqual(result.admitted.map(a => a.issueNumber), [2314]);
+  assert.equal(result.runnableMissions.length, 0);
+  for (const issue of [2315, 2317]) {
+    assert.ok(result.held.some(h => h.issueNumber === issue && h.reason === 'RETAINED_SOURCE_SCOPE_RESERVED'));
+  }
+});
+
+test('missing running allowed files reserve known repository rather than mutable goal scope', () => {
+  const mutable = 'repo:cheekyfellastef/stephan-os:path:docs/mutable-mirror.md';
+  const occupied = { missionId: 'critical-1574-elastic-goal', revision: 6, repository: REPOSITORY,
+    currentPhase: 'AGENT_IMPLEMENTATION', dispatch: { adapter: 'foundry-forge', status: 'running' } };
+  const targets = [goal(2314, ['repo:cheekyfellastef/stephan-os:path:docs/nonoverlap-under-fake-mirror.md']),
+    goal(2315, ['repo:other/project:path:docs/disjoint.md'])];
+  const result = planElasticGoalMissionAdmissions(scheduler(targets), [occupied], {
+    goalRecords: [{ issueNumber: 1574, repository: REPOSITORY, resourceIds: [mutable] }],
+  });
+  assert.deepEqual(result.admitted.map(a => a.issueNumber), [2315]);
+  assert.ok(result.held.some(h => h.issueNumber === 2314 && h.reason === 'RETAINED_SOURCE_SCOPE_RESERVED'));
+});
+
+test('final candidate scope is checked even when preflight lacks mirrored resources', () => {
+  const scope = 'repo:cheekyfellastef/stephan-os:path:docs/owned.md';
+  const occupied = { missionId: 'critical-1574-elastic-goal', revision: 6, repository: REPOSITORY,
+    currentPhase: 'AGENT_IMPLEMENTATION', dispatch: { adapter: 'foundry-forge', status: 'running' },
+    allowedFiles: ['docs/owned.md'] };
+  const overlap = goal(2314, [scope]);
+  const result = planElasticGoalMissionAdmissions(scheduler([overlap]), [occupied], {
+    goalRecords: [{ issueNumber: 2314, repository: REPOSITORY, resourceIds: [] }],
+  });
+  assert.deepEqual(result.admitted, []);
+  assert.ok(result.held.some(h => h.issueNumber === 2314 && h.reason === 'RETAINED_SOURCE_SCOPE_RESERVED'));
+});
