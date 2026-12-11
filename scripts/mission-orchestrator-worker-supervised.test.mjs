@@ -1976,3 +1976,29 @@ test('occupied fallback obligation: actual supervised cycle keeps runnable-witho
   assert.equal(errors.read().includes('CONTROLLER_EXECUTION_DEFECT_NO_WORKER_GRANT'), true);
   assert.equal(heartbeats.at(-1).lastTickVerdict, 'CONTROLLER_EXECUTION_DEFECT_NO_WORKER_GRANT');
 });
+
+// Production observation time must be sampled by the authority reader. The
+// worker may have refreshed its heartbeat many times during preparation.
+for (const fixed of [false, true]) {
+  test('worker passes only an explicitly fixed clock to the controller, fixed=' + fixed, async () => {
+    const observations = [];
+    const checkedAt = '2026-12-11T12:00:00.000Z';
+    const sourceRevision = 'a'.repeat(40);
+    let dispatches = 0;
+    await runSupervisedMissionWorker({
+      argv: ['--once'], env: { STEPHANOS_MISSION_WORKER_HEAD_SHA: sourceRevision },
+      ...(fixed ? { now: () => checkedAt } : {}),
+      bootstrapMailbox, inspectRepositoryIdentity: canonicalIdentity,
+      stdout: sink().stream, stderr: sink().stream,
+      listMissionState: async () => [], writeHeartbeat: async () => ({ ok: true }),
+      runCompletionGuardianCycle: async () => ({ ok: true }),
+      runControllerCycle: async (_input, options) => {
+        observations.push([options.nowUtc, options.sourceRevision]);
+        return { status: 'HOLD', boundedMutationSteps: 0, allowWorkerTick: false };
+      },
+      runTick: async () => { dispatches++; },
+    });
+    assert.deepEqual(observations, [[fixed ? checkedAt : undefined, sourceRevision]]);
+    assert.equal(dispatches, 0);
+  });
+}
