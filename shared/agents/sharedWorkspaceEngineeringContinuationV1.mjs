@@ -237,9 +237,26 @@ export function createEngineeringContinuationV1({
       return result('RECONCILE');
     const { fingerprint: fp, action, target, instruction } = decision;
     const stage = decision.goal ? projectGoalBuildJourneyV1(decision.goal, decision.track).currentStage : 'GOAL';
-    const hold = async reason => {
-      await journal.put(receipt(a,'HOLD-' + fingerprint([record.eventId,reason,fp,stage]),{ reason, fingerprint: fp, stage }));
-      return result(reason);
+    const hold = async (reason, { reconcileOwner = false } = {}) => {
+      const held = receipt(a,'HOLD-' + fingerprint([record.eventId,reason,fp,stage]),{ reason, fingerprint: fp, stage });
+      await journal.put(held);
+      if (!reconcileOwner) return result(reason);
+      if (!current()) return result('RECONCILE');
+      // Preserve the original hold and ownership. Foreman's existing reconciler
+      // gets an actionable receipt, never execution authority or a new target.
+      const followUp = {
+        holdReceiptId: held.receiptId,
+        retainedAttemptOwner: a.owner,
+        nextAction: 'RECONCILE_EXISTING_OWNER',
+        transferState: 'NOT_ACCEPTED',
+        requiresQualifiedAcceptance: true,
+        executionAuthority: false,
+      };
+      const obligation = receipt(a,'OWNER-FOLLOWUP-V1-' + fingerprint(held.receiptId),followUp);
+      await journal.put(obligation);
+      // Persist for reconciliation, but don't return a stale callback result.
+      if (!current()) return result('RECONCILE');
+      return result(reason,{ ownerFollowUp: { receiptId: obligation.receiptId, ...followUp } });
     };
     if (decision.requires === 'chatgpt' || decision.requires === 'dot') return hold('WAIT_' + decision.requires.toUpperCase());
     if (a.depth >= 16 || !Array.isArray(decision.ancestors) || decision.ancestors.length !== a.depth ||
@@ -255,8 +272,16 @@ export function createEngineeringContinuationV1({
       return hold('RECONCILE_EXECUTION');
     if (action === 'DONE') return hold('WAIT_COMMISSIONING_PROOF');
     if (action === 'WAIT_PUBLICATION_CUSTODY') return hold(action);
-    if (!steps.has(action) || !channelOk(target) || !id(decision.owner) || target.participant !== decision.owner ||
-        typeof instruction !== 'string' || !instruction.trim() || instruction.length > 3500) return hold('WAIT_OWNER');
+    const hasOwner = id(decision.owner);
+    const ownerMissing = decision.owner == null || decision.owner === '';
+    const hasTarget = channelOk(target);
+    // Preserve the legacy HOLD identity. Only ownership faults get an
+    // ownership follow-up; malformed decisions stay with the evaluator.
+    if (!steps.has(action) || typeof instruction !== 'string' || !instruction.trim() ||
+        instruction.length > 3500 || (!hasOwner && !ownerMissing) ||
+        (!hasTarget && !(ownerMissing && target == null))) return hold('WAIT_OWNER');
+    if (ownerMissing || target.participant !== decision.owner)
+      return hold('WAIT_OWNER', { reconcileOwner: true });
     const facts = { protocol:'admit-before-send-v1', ancestors: [...decision.ancestors], requestId: childId(a,decision), target, instructionHash: fingerprint(instruction), fingerprint: fp, action };
     const grant = await qualify(a, decision);
     if (!local(grant, a, decision)) return hold('NO_LOCAL_GRANT');
