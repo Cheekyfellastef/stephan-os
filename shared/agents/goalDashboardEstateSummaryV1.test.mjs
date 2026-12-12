@@ -630,3 +630,27 @@ test('independent provider capacity receipts enumerate worker identities but can
   assert.equal(project(data,{nowMs,statusRecords:statuses}).octopusFleet.capacityBuilders
     .find(a=>a.workerId==='stephanos-sovereign-builder-08').state,'STALE');
 });
+
+test('estate proof index matches aliases, picks newest and preserves first ties', () => {
+  const nowMs = Date.parse('2026-12-07T10:00:00Z');
+  const build = proofRecords => buildGoalDashboardEstateSummary({
+    nowMs,
+    staleAfterMs: 1_000,
+    goalRecords: [7, 8, 9, 10, 11, 12].map(n => ({
+      issueNumber: n, status: 'ACTIVE', timestampUtc: '2026-12-07T10:00:00Z',
+    })),
+    proofRecords,
+  });
+  const proofs = [
+    { relatedGoal: ' Goal-7 ', relatedIssue: '#8', publishedAtUtc: '2026-12-07T09:55:00Z' },
+    { correlationId: ' 7 ', checkedAtUtc: '2026-12-07T10:00:00Z' },
+    { issue: '#9', goalId: 'GOAL-10', timestampUtc: 'bad' },
+    { issueNumber: 9, timestampUtc: '1970-01-01T00:00:00Z' },
+    { issueNumber: 11, timestampUtc: '1970-01-01T00:00:00Z' },
+    { issueNumber: 11, timestampUtc: 'bad' },
+    { issueNumber: 120, timestampUtc: '2026-12-07T10:00:00Z' },
+  ];
+  assert.deepEqual(Object.fromEntries(build(proofs).goals.map(goal => [goal.issue, goal.proofTruth])), {
+    '#7': 'CURRENT', '#8': 'STALE', '#9': 'UNKNOWN', '#10': 'UNKNOWN', '#11': 'STALE', '#12': 'UNKNOWN',
+  });
+});
