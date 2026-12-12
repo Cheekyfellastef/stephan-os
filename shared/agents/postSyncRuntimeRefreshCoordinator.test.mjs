@@ -2663,3 +2663,38 @@ test('exact offline Starfield recovery support and tests do not activate a nativ
  assert.equal(held.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
  assert.equal(held.spatialAdoptionRequired,true);
 });
+
+test('hosted patch escrow helper is not a resident runtime input; adjacent paths and adoption retain their gates', async () => {
+  const publisher = 'scripts/codex-patch-escrow-publisher.mjs';
+  const adjacent = 'scripts/codex-patch-escrow-publisher-next.mjs';
+  const spatial = ['scripts/spatial-window-host.mjs', 'shared/vr/spatialDesktopSurfaceContractV1.mjs'];
+  const openClaw = [
+    'integrations/openclaw/stephanos-builder-provider/index.js',
+    'integrations/openclaw/stephanos-builder-provider/lib/oc2-deterministic-test-build.mjs',
+    'integrations/openclaw/stephanos-builder-provider/lib/oc2-gateway-provider.mjs',
+    'integrations/openclaw/stephanos-builder-provider/openclaw.plugin.json',
+    'scripts/battle-bridge-github-sync-policy.mjs',
+  ];
+  const exact = classifyPostSyncRefresh([publisher]);
+  assert.equal(exact.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(exact.internal.noRuntimePaths, [publisher]);
+  assert.deepEqual(exact.targetIds, []);
+
+  const mixed = classifyPostSyncRefresh([publisher, ...spatial, ...openClaw]);
+  assert.equal(mixed.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+  assert.deepEqual(mixed.internal.openClawPaths, openClaw);
+  assert.deepEqual(mixed.internal.spatialAdoptionPaths, spatial);
+  assert.equal(mixed.spatialAdoptionRequired, true);
+  assert.equal(classifyPostSyncRefresh([publisher, ...spatial]).classification,
+    POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+
+  const paths = [publisher, ...spatial, ...openClaw, adjacent];
+  const guarded = classifyPostSyncRefresh(paths);
+  assert.equal(guarded.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  assert.deepEqual(guarded.internal.unknownPaths, [adjacent]);
+  assert.equal(guarded.automaticExecutionAllowed, false);
+  const stopped = await executePostSyncRefreshPlan({beforeHead: A, afterHead: B, changedPaths: paths,
+    adapters: {restartBackend: () => assert.fail('unknown adjacent path must not run the backend')}});
+  assert.deepEqual(stopped.results, []);
+  assert.equal(stopped.ok, false);
+});

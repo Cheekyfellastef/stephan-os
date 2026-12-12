@@ -412,6 +412,8 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // The GitHub Actions escrow steps import this exact helper; no resident target does.
+  'scripts/codex-patch-escrow-publisher.mjs',
   // Reviewed #3616 recovery support is not imported by an admitted live host.
   // These exact offline inputs and model tests confer no native recovery,
   // installation, process, lock, provider, capture or game-launch authority.
