@@ -238,8 +238,22 @@ export function createEngineeringContinuationV1({
     const { fingerprint: fp, action, target, instruction } = decision;
     const stage = decision.goal ? projectGoalBuildJourneyV1(decision.goal, decision.track).currentStage : 'GOAL';
     const hold = async reason => {
-      await journal.put(receipt(a,'HOLD-' + fingerprint([record.eventId,reason,fp,stage]),{ reason, fingerprint: fp, stage }));
-      return result(reason);
+      const held = receipt(a,'HOLD-' + fingerprint([record.eventId,reason,fp,stage]),{ reason, fingerprint: fp, stage });
+      await journal.put(held);
+      if (reason !== 'WAIT_OWNER' || !current()) return result(reason);
+      // Preserve the original hold and ownership. Foreman's existing reconciler
+      // gets an actionable receipt, never execution authority or a new target.
+      const followUp = {
+        holdReceiptId: held.receiptId,
+        retainedAttemptOwner: a.owner,
+        nextAction: 'RECONCILE_EXISTING_OWNER',
+        transferState: 'NOT_ACCEPTED',
+        requiresQualifiedAcceptance: true,
+        executionAuthority: false,
+      };
+      const obligation = receipt(a,'OWNER-FOLLOWUP-V1-' + fingerprint(held.receiptId),followUp);
+      await journal.put(obligation);
+      return result(reason,{ ownerFollowUp: { receiptId: obligation.receiptId, ...followUp } });
     };
     if (decision.requires === 'chatgpt' || decision.requires === 'dot') return hold('WAIT_' + decision.requires.toUpperCase());
     if (a.depth >= 16 || !Array.isArray(decision.ancestors) || decision.ancestors.length !== a.depth ||
