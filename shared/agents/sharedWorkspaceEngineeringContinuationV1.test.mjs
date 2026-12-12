@@ -4,7 +4,7 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ensureSharedWorkspaceLayout } from './sharedAgentWorkspaceStore.mjs';
-import { createEngineeringContinuationV1, engineeringJournal, fingerprint, engineeringEventHooks, nativeEngineeringObservation } from './sharedWorkspaceEngineeringContinuationV1.mjs';
+import { restoreEngineeringLineageV1, prepareLocalEngineeringGatewayV1, createEngineeringContinuationV1, engineeringJournal, fingerprint, engineeringEventHooks, nativeEngineeringObservation } from './sharedWorkspaceEngineeringContinuationV1.mjs';
 
 const source = { key:'agent:openclaw:local', id:'uid', participant:'openclaw' };
 const a = { source, requestId:'instruction', inputId:'input', runId:'run', messageId:'answer',
@@ -434,7 +434,6 @@ test('cross-participant history cap holds wrong child runs, bodies and parent se
   assert.deepEqual(stats(),{reads:4,sends:1});
 });
 
-import {restoreEngineeringLineageV1} from './sharedWorkspaceEngineeringContinuationV1.mjs';
 
 async function lineageFixture() {
   const {root,make,calls}=await fixture();
@@ -534,7 +533,6 @@ test('a partial or conflicting receipt chain cannot confer a new parent',async()
   assert.equal((await readdir(join(root,'receipts'))).length,4);
 });
 
-import { prepareLocalEngineeringGatewayV1 } from './sharedWorkspaceEngineeringContinuationV1.mjs';
 
 function localFixture() {
   const gateway = {mode:'local',bind:'loopback',port:18789};
@@ -895,4 +893,17 @@ test('continuous notifications defer after two reads and Foreman can resume', as
   await host.onForemanReconcile();
   assert.equal(reads, 3);
   host.close();
+});
+
+test('reject foreign session keys and contradictory same-run terminals before dispatch', async () => {
+  for (const fault of ['foreign','duplicate','error']) {
+    const {bind, history, owner} = await nativeFixture();
+    if (fault === 'foreign') history.sessionKey = 'other';
+    else history.messages.push({...history.messages[1], stopReason:fault === 'error' ? 'error' : 'stop'});
+    owner.evaluate = assert.fail;
+    const host = bind();
+    const [observation] = await host.onHelloOk();
+    assert.equal(observation.value.status, 'RECONCILE');
+    host.close();
+  }
 });

@@ -71,7 +71,8 @@ export function engineeringJournal(root) {
 // Use only the authenticated gateway's history. A notification never selects a target.
 export function nativeEngineeringObservation(a, history) {
   const run = a.runId;
-  if (!channelOk(a.source) || history?.sessionId !== a.source.id || !Array.isArray(history.messages)
+  if (!channelOk(a.source) || history?.sessionId !== a.source.id ||
+      (history.sessionKey !== undefined && history.sessionKey !== a.source.key) || !Array.isArray(history.messages)
       || 'regular-chat-' + fingerprint([a.source.key, a.source.id, a.requestId]) !== run) return null;
   const user = history.messages.filter(m => m.role === 'user' && m.__openclaw?.idempotencyKey === run + ':user');
   if (user.length !== 1 || !id(user[0].__openclaw.id)) return null;
@@ -349,6 +350,7 @@ export function engineeringEventHooks({ attempts, reconcile, subscribe, reconcil
 // proves that tool executed. Neither implies the requested repair is installed.
 export function nativeExecutionObservation(facts, history) {
   if (!channelOk(facts.target) || history?.sessionId !== facts.target.id ||
+      (history.sessionKey !== undefined && history.sessionKey !== facts.target.key) ||
       !id(facts.requestId) || !Array.isArray(history.messages)) return null;
   const runId = 'regular-chat-' + fingerprint([facts.target.key, facts.target.id, facts.requestId]);
   const users = history.messages.filter(m => m.role === 'user' && m.__openclaw?.idempotencyKey === runId + ':user');
@@ -418,7 +420,7 @@ export function bindNativeEngineeringContinuationV1({ root, client, router, owne
     if (reply.accepted !== true || !owner.stopEvidence) return result('RECONCILE');
     const {source,runId} = attempt;
     const h = await history(source,runId);
-    if (h?.sessionId !== source.id || !Array.isArray(h.messages)) return result('RECONCILE');
+    if (h?.sessionId !== source.id || (h.sessionKey !== undefined && h.sessionKey !== source.key) || !Array.isArray(h.messages)) return result('RECONCILE');
     const users = h.messages.filter(m => m.role === 'user' && m.__openclaw?.idempotencyKey === runId+':user');
     if (users.length !== 1) return result('RECONCILE');
     const user = users[0];
@@ -513,9 +515,11 @@ export function bindNativeEngineeringContinuationV1({ root, client, router, owne
     if (reply.state === 'PENDING') return pending(attempt,reply);
     if (!['COMPLETED','FAILED'].includes(reply.state)) return result('RECONCILE');
     const h = await history(source,runId);
-    const terminal = h.messages?.findIndex(m => m.__openclaw?.runId === runId &&
+    if (!Array.isArray(h?.messages)) return result('RECONCILE');
+    const terminals = h.messages.filter(m => m?.__openclaw?.runId === runId &&
       m.role === 'assistant' && ['stop','error','aborted'].includes(m.stopReason));
-    if (!(terminal >= 0)) return result('RECONCILE');
+    if (terminals.length !== 1) return result('RECONCILE');
+    const terminal = h.messages.indexOf(terminals[0]);
     const native = nativeEngineeringObservation(attempt,{ ...h, messages:h.messages.slice(0,terminal+1) });
     if (!native || native.outcome !== reply.state || !Array.isArray(reply.replyMessageIds) ||
         !reply.replyMessageIds.includes(native.messageId)) return result('RECONCILE');
