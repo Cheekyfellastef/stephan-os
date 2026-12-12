@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { createHash } from 'node:crypto';
+import { battleBridgeCanonicalRepositoryArgs, resolveBattleBridgeGitExecution } from '../shared/agents/battleBridgeExecutionBoundaryV1.mjs';
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import process from 'node:process';
@@ -35,12 +37,18 @@ export const CONTINUOUS_REPAIR_STEP_TIMEOUTS = Object.freeze({
   controlPlane: 40_000,
   goalBuilderRetry: 50_000,
   coreStatus: 10_000,
+  cpuRelief: 25_000,
 });
 export const CONTINUOUS_REPAIR_MAX_COMPOSED_TIMEOUT_MS = Object.values(
   CONTINUOUS_REPAIR_STEP_TIMEOUTS,
 ).reduce((sum, value) => sum + value, 0);
 
 const STEPS = Object.freeze({
+  cpuRelief: Object.freeze({
+    id: 'verified-orphan-cpu-relief',
+    executable: powershell,
+    timeoutMs: 25_000,
+  }),
   caretaker: Object.freeze({
     id: 'sovereign-control-plane-caretaker',
     executable: powershell,
@@ -123,6 +131,93 @@ export function runFixedStephanosRepairStep(step, { spawnSyncFn = spawnSync } = 
     // Parent exit alone never proves native descendants or scheduled work gone.
     descendantExclusionProven: false,
   });
+}
+
+// Resolve the script from the observed main commit. Pass the verified bytes to
+// PowerShell directly so an edit between verification and launch is harmless.
+const CPU_PROBE_PATH = 'scripts/windows/relieve-verified-orphan-cpu-pressure.ps1';
+const CPU_PROBE_SHA256 = '9e5d58347953427847dad3fef02abbf868e7f1f5ec0ced50cb8fd292d70f6fdc';
+
+export function prepareCpuReliefObservation(spawn = spawnSync) {
+  const gitRunner = resolveBattleBridgeGitExecution();
+  const deadline = Date.now() + 3000;
+  function readGit(args) {
+    const timeout = deadline - Date.now();
+    if (timeout <= 0) throw new Error('CPU_RELIEF_SOURCE_UNPROVEN');
+    const result = spawn(gitRunner.executable, [...gitRunner.fixedConfigArgs,
+      ...battleBridgeCanonicalRepositoryArgs(repoRoot), ...args], {
+      cwd: repoRoot, env: gitRunner.environment, shell: false, windowsHide: true,
+      timeout, maxBuffer: 16_384,
+    });
+    if (result.error || result.status !== 0 || result.signal || !Buffer.isBuffer(result.stdout))
+      throw new Error('CPU_RELIEF_SOURCE_UNPROVEN');
+    return result.stdout;
+  }
+  try {
+    if (readGit(['symbolic-ref', 'HEAD']).toString().trim() !== 'refs/heads/main') return null;
+    const refs = readGit(['rev-parse', 'HEAD', 'refs/remotes/origin/main']).toString().trim().split(/\s+/);
+    if (refs.length !== 2 || !/^[a-f0-9]{40}$/.test(refs[0]) || refs[0] !== refs[1]) return null;
+    const bytes = readGit(['cat-file', 'blob', refs[0] + ':' + CPU_PROBE_PATH]);
+    if (createHash('sha256').update(bytes).digest('hex') !== CPU_PROBE_SHA256) return null;
+    const encoded = Buffer.from(bytes.toString('utf8'), 'utf16le').toString('base64');
+    if (encoded.length > 32000 || Date.now() >= deadline) return null;
+    return Object.freeze({ ...STEPS.cpuRelief, sourceHead: refs[0], timeoutMs: 22_000,
+      args: Object.freeze(['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]) });
+  } catch { return null; }
+}
+
+export function runVerifiedOrphanCpuRelief({ runStep = runFixedStephanosRepairStep,
+  prepare = prepareCpuReliefObservation } = {}) {
+  const step = prepare();
+  if (!step) return Object.freeze({ actionId: STEPS.cpuRelief.id, ok: false, terminated: false,
+    cpuReductionVerified: false, finalVerdict: 'CPU_RELIEF_SOURCE_UNPROVEN', blocker: 'CPU_RELIEF_SOURCE_UNPROVEN' });
+  const outcome = runStep(step);
+  const packet = parseJsonPayload(outcome?.stdout);
+  const valid = outcome?.ok === true
+    && packet?.schemaVersion === 'stephanos.battle-bridge-verified-cpu-relief.v1'
+    && packet?.arbitraryPidAllowed === false
+    && packet?.arbitraryPathAllowed === false
+    && packet?.arbitraryShellAllowed === false
+    && packet?.vrProcessTerminationAllowed === false
+    && packet?.protectedServiceTerminationAllowed === false
+    && packet?.pcRestartAllowed === false
+    && packet?.sourceMutationAllowed === false
+    && packet?.unknownMeansGreen === false
+    && packet?.rootScopedToLifeboat === true
+    && packet?.taskIdentity === 'Stephanos Battle Bridge Recovery Lifeboat'
+    && packet.oneProcessTerminated === false && packet.cpuReductionVerified === false
+    && typeof packet.ok === 'boolean'
+    && ['CPU_RELIEF_HELD','CPU_RELIEF_BLOCKED','CPU_RELIEF_NOT_NEEDED',
+        'CPU_RELIEF_PRESSURE_CLEARED','CPU_RELIEF_TARGET_NOT_HOT',
+        'CPU_RELIEF_NO_VERIFIED_ORPHAN'].includes(packet.finalVerdict)
+    && (packet.finalVerdict !== 'CPU_RELIEF_PRESSURE_CLEARED'
+      || (packet.oneProcessTerminated === false
+        && typeof packet.sampledSystemCpuPct === 'number'
+        && Number.isFinite(packet.sampledSystemCpuPct)
+        && packet.sampledSystemCpuPct >= 0
+        && packet.sampledSystemCpuPct < 80));
+  const numeric = (value) => Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
+  const cpuBefore = numeric(packet?.beforeSystemCpuPct);
+  const cpuAfter = numeric(packet?.afterSystemCpuPct);
+  const cpuSampled = numeric(packet?.sampledSystemCpuPct);
+  const pressureCleared = valid && packet.finalVerdict === 'CPU_RELIEF_PRESSURE_CLEARED'
+    && cpuSampled !== null && cpuSampled < 80 && packet.oneProcessTerminated === false;
+  const limited = Object.freeze({
+    actionId: STEPS.cpuRelief.id,
+    ok: valid && packet.ok === true,
+    finalVerdict: valid ? packet.finalVerdict : 'CPU_RELIEF_EVIDENCE_INVALID',
+    blocker: valid ? text(packet.blocker).slice(0, 120) : 'CPU_RELIEF_EVIDENCE_INVALID',
+    terminated: false,
+    cpuReductionVerified: false,
+    cpuBefore,
+    cpuAfter,
+    cpuSampled,
+    unresolvedCpuPressure: valid && cpuBefore !== null && cpuBefore >= 80
+      && !pressureCleared && packet.cpuReductionVerified !== true,
+    processPid: null,
+    processStartedAtUtc: '',
+  });
+  return limited;
 }
 
 function readCurrentHead() {
@@ -390,8 +485,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const startedAtUtc = text(process.env.STEPHANOS_SOVEREIGN_REPAIR_CYCLE_STARTED_AT_UTC)
     || new Date().toISOString();
   const cycleId = text(process.env.STEPHANOS_SOVEREIGN_REPAIR_CYCLE_ID);
-  const repair = runSovereignCommanderStephanosRepair({
+  // The authenticated, continuously scheduled Sovereign guardian already
+  // owns this cadence. No second scheduler or public shell/PID input exists.
+  // A failed CPU probe never hides the independent goal-builder repairs.
+  const cpuRelief = cycleId ? runVerifiedOrphanCpuRelief() : null;
+  const repairResult = runSovereignCommanderStephanosRepair({
     continuousRepairCycle: Boolean(cycleId),
+  });
+  const repair = Object.freeze({
+    ...repairResult,
+    ...(cpuRelief ? { cpuRelief } : {}),
   });
   const completedAtUtc = new Date().toISOString();
 
