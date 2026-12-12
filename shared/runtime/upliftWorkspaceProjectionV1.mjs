@@ -36,6 +36,7 @@ import {
   buildFullSovereigntySeedV1,
 } from './fullSovereigntySeedV1.mjs';
 import { GOAL_CONVEYOR_FLEET_CARE_MISSION_ID, GOAL_CONVEYOR_FLEET_CARE_ISSUE, GOAL_CONVEYOR_FLEET_CARE_OWNER_GOALS_V1, buildGoalConveyorFleetCareSeedV1 } from './goalConveyorFleetCareSeedV1.mjs';
+import { LAST_WORKING_STEPHANOS_SEED_V1 } from './lastWorkingStephanosSeedV1.mjs';
 
 export const UPLIFT_WORKSPACE_SCHEMA_V1 = 'stephanos.uplift-workspace.v1';
 
@@ -1866,6 +1867,22 @@ function deriveGoalConveyorFleetCareSeedGrowth(payload = {}, nowMs = Date.now())
   });
 }
 
+// Declaration is not a heartbeat or an observed fallback. Keep this seed
+// visible without accepting arbitrary feed events as release-continuity proof.
+function projectLastWorkingStephanosSeedV1() {
+  const seed = LAST_WORKING_STEPHANOS_SEED_V1;
+  return Object.freeze({
+    declared: true, contractTruth: 'SOURCE_PROVEN', planted: false, persistent: seed.persistent,
+    missionId: seed.missionId, issueRef: seed.issueRef, title: seed.title,
+    northStar: seed.northStar, operatingLoop: seed.operatingLoop, growthRungs: seed.growthRungs,
+    existingOwnerIssueRefs: seed.existingOwnerIssueRefs,
+    sourceTruth: 'UNKNOWN', stage: 'AWAITING_LIVE_PROOF', healthState: 'AWAITING_LIVE_PROOF',
+    pressureState: 'UNKNOWN', currentRungIndex: null, currentRung: 'AWAITING_LIVE_PROOF',
+    nextGrowthRung: '', currentGaps: Object.freeze([]), proofCount: null, latestEvidenceAt: '',
+    nextBestAction: 'Prove the normal entry falls back to a reviewed last-working build after a failed update, with work and settings intact.',
+  });
+}
+
 export function deriveFlywheelWorkspaceView(payload = {}, options = {}) {
   const valid = payload?.schemaVersion === 'stephanos.shared-workspace-dashboard-feed.v1'
     && ['ready', 'stale'].includes(String(payload?.state || '').toLowerCase())
@@ -1897,6 +1914,7 @@ export function deriveFlywheelWorkspaceView(payload = {}, options = {}) {
         deriveSovereignMeterIndependenceSeedGrowth({}),
         deriveFullSovereigntySeedGrowth({}),
         deriveGoalConveyorFleetCareSeedGrowth({}, options.nowMs),
+        projectLastWorkingStephanosSeedV1(),
       ]),
       stats: Object.freeze({
         observedAgents: 0,
@@ -1950,6 +1968,7 @@ export function deriveFlywheelWorkspaceView(payload = {}, options = {}) {
       deriveSovereignMeterIndependenceSeedGrowth(payload),
       deriveFullSovereigntySeedGrowth(payload),
       deriveGoalConveyorFleetCareSeedGrowth(payload, options.nowMs),
+      projectLastWorkingStephanosSeedV1(),
     ].map((seed) => Object.freeze({ ...seed,
       growthWork: projectSeedGrowthWorkV1(seed.missionId, payload.records.goalRecords,
         Number.isFinite(options.nowMs) ? options.nowMs : Date.now()),

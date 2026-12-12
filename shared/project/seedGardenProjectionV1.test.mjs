@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildSeedGardenProjectionV1 } from './seedGardenProjectionV1.mjs';
+import { LAST_WORKING_STEPHANOS_SEED_V1 } from '../runtime/lastWorkingStephanosSeedV1.mjs';
 
 test('projects high-level Flywheel seeds above the static capability baseline without pretending it is live', () => {
   const garden = buildSeedGardenProjectionV1({ observedAtUtc: '2026-10-04T19:00:00.000Z' });
   assert.equal(garden.schemaVersion, 'stephanos.seed-garden-projection.v1');
   assert.equal(garden.freshness, 'STATIC');
-  assert.equal(garden.highLevelSeedCount, 9);
+  assert.equal(garden.highLevelSeedCount, 10);
   assert.equal(garden.capabilitySeedCount, 15);
-  assert.equal(garden.seedCount, 24);
+  assert.equal(garden.seedCount, 25);
   assert.deepEqual(garden.highLevelSeeds.map((seed) => seed.seedId), [
     'starfield-vr-outcome-ownership',
     'stephanos-whole-system-capability-closure',
@@ -19,6 +20,7 @@ test('projects high-level Flywheel seeds above the static capability baseline wi
     'stephanos-full-sovereignty-every-function',
     'workspace-integrity-provenance',
     'goal-conveyor-fleet-care',
+    'last-working-stephanos',
   ]);
   assert.equal(garden.highLevelSeeds[0].title, 'Starfield VR Excellence');
   assert.equal(garden.highLevelSeeds[0].northStar, 'Continuously improve Starfield into the best VR experience achievable on the Battle Bridge while preserving safe operator control.');
@@ -102,4 +104,23 @@ test('blocker-only capability state leaves next action unknown', () => {
   });
   assert.deepEqual(garden.capabilitySeeds[0].blockers, ['physical proof required']);
   assert.equal(garden.capabilitySeeds[0].nextAction, '');
+});
+
+
+test('Last Working Stephanos projects launch continuity without granting deployment or state rollback', () => {
+  const garden = buildSeedGardenProjectionV1();
+  const row = garden.highLevelSeeds.find((seed) => seed.seedId === 'last-working-stephanos');
+  assert.equal(row.title, 'Last Working Stephanos');
+  assert.equal(row.issue, '#3620');
+  assert.deepEqual(row.existingOwnerIssueRefs, ['#1281', '#1814', '#2867', '#2898', '#2964']);
+  assert.ok(row.growthRungs.includes('BAD_UPDATE_FALLBACK_WITHOUT_OPERATOR_ACTION_PROVEN'));
+  assert.ok(row.growthRungs.includes('WORK_SETTINGS_AND_PENDING_ACTIONS_PRESERVED'));
+  const seed = LAST_WORKING_STEPHANOS_SEED_V1;
+  assert.equal(seed.bootstrapStage, 'SEEDED');
+  assert.equal(seed.growthContract.incompatibleStateNeverDowngradedOrWritten, true);
+  for (const key of ['sourceMutationAllowedBySeed', 'deploymentAllowedBySeed', 'dataRollbackAllowedBySeed']) {
+    assert.equal(seed.authority[key], false);
+    assert.equal(Object.hasOwn(row, key), false);
+  }
+  assert.equal(Object.hasOwn(row, 'authority'), false);
 });
