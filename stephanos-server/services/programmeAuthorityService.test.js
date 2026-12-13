@@ -10,6 +10,8 @@ import {
   buildGithubGoalMirrorEstate,
   buildProgrammeStallMonitorRegistration,
   closeCanonicalGoalFromProgrammeProjection,
+  createProgrammeConstructionAuthority,
+  withOriginalSourceLeaseFenceGuard,
   claimSourceMutationLease,
   finalizeTerminalImplementationLane,
   publishGithubGoalMirrorEstate,
@@ -2418,5 +2420,361 @@ test('live authority brackets heartbeat reads after asynchronous workspace work 
     await publishWorkerHeartbeat(home, { timestampUtc: new Date(Date.now() + 90000).toISOString() });
     const future = await readAuthoritativeProgrammeProjection(options);
     assert.equal(future.workerHeartbeat.valid, false, 'genuine future heartbeat must remain invalid');
+  });
+});
+
+function programmeReservationFixture(root) {
+  const issuedAt = '2026-12-11T17:00:00.000Z';
+  const expiresAt = '2026-12-11T17:30:00.000Z';
+  const lane = {id:'critical-2002-fixture', goalId:'2002', branch:'fixture/pre-pr', baseSha:'a'.repeat(40),
+    headSha:'b'.repeat(40), state:'ADMITTED', ownership:{paths:['fixtures/owned.js'], contracts:[],
+      invalidPaths:false, invalidContracts:false}, capabilities:['SOURCE_WRITE'], dependencies:[],
+    invalidCapabilities:false, invalidDependencies:false, heartbeatAt:null};
+  const assignment = {repository:'Cheekyfellastef/stephan-os', issueNumber:2002, missionId:lane.id, revision:3,
+    decisionSha256:'c'.repeat(64), proofRef:'proofs/fixture-decision.json', lane, issuedAt, expiresAt};
+  const inventory = {constructionLanes:[], integrationLane:null, completedGoalIds:[]};
+  let commits = 0;
+  const records = new Map();
+  const adapters = {root, nowMs:()=>Date.parse(issuedAt), readAuthenticatedAssignment:async()=>assignment,
+    reserveConstructionLane:async request => {
+      commits++;
+      const {reservationId,bindingSha256,expectedInventoryFingerprint,lease} = request;
+      records.set(reservationId,{reservationId,bindingSha256,lane:request.lane,inventoryFingerprint:expectedInventoryFingerprint,
+        authenticated:true, immutable:true, active:true, issuedAt:lease.issuedAt, expiresAt:lease.expiresAt});
+      throw new Error('fixture lost response after commit');
+    },
+    resolveConstructionLaneReservation:async ({reservationId})=>records.get(reservationId),
+    resolveVerifierEvidence:async()=>null, resolveReadinessAuthoritySnapshot:async()=>null};
+  const host = overrides=>createProgrammeConstructionAuthority({...adapters,...overrides});
+  const issue = (api, candidate=lane)=>api.issueLease(api.evaluateAdmission(candidate,inventory),
+    {laneId:candidate.id,issuedAt,expiresAt,inventorySnapshot:inventory});
+  return {assignment,lane,host,issue,records,commits:()=>commits};
+}
+
+test('pre-PR reservation persists the intent, reconciles lost acknowledgement, and issues only once', async t => {
+  const root=await mkdtemp(path.join(os.tmpdir(),'programme-reservation-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const f=programmeReservationFixture(root);
+  const attempts=await Promise.allSettled([f.issue(f.host()),f.issue(f.host())]);
+  assert.equal(f.commits(),1);
+  assert.equal(attempts.filter(a=>a.status==='fulfilled').length,1);
+  assert.equal(attempts.find(a=>a.status==='rejected').reason.code,'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL');
+  const restarted=f.host();
+  await assert.rejects(f.issue(restarted),{code:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL'});
+  const recovered=await restarted.inspectReservationAttempt(f.lane.id,3);
+  assert.equal(recovered.effect,'ACTIVE_RESERVATION_OBSERVED');
+  assert.equal(recovered.reservationId,attempts.find(a=>a.status==='fulfilled').value.reservationId);
+  assert.equal(recovered.leaseIssued,false);
+  assert.equal(recovered.sourceMutationAllowed,false);
+  assert.equal(f.commits(),1);
+});
+
+test('missing receipt stays unresolved across restart and an altered assignment cannot reuse the revision', async t => {
+  const root=await mkdtemp(path.join(os.tmpdir(),'programme-reservation-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const f=programmeReservationFixture(root);
+  let calls=0;
+  const api=f.host({reserveConstructionLane:async()=>{calls++;throw new Error('unknown effect');}});
+  await assert.rejects(f.issue(api),{code:'CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN'});
+  assert.equal((await f.host().inspectReservationAttempt(f.lane.id,3)).effect,'UNPROVEN');
+  await assert.rejects(f.issue(f.host()),{code:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL'});
+  f.assignment.decisionSha256='d'.repeat(64);
+  await assert.rejects(f.issue(f.host()),/CONSTRUCTION_RESERVATION_INTENT_UNPROVEN/);
+  assert.equal(calls,1);
+  assert.equal(f.commits(),0);
+});
+
+test('unbound scope and unverified readback cannot issue a pre-PR lease', async t => {
+  const root=await mkdtemp(path.join(os.tmpdir(),'programme-reservation-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const f=programmeReservationFixture(root);
+  await assert.rejects(f.issue(f.host(),{...f.lane,branch:'other/branch'}),/ASSIGNMENT_UNPROVEN/);
+  assert.equal(f.commits(),0);
+  const host=f.host({resolveConstructionLaneReservation:async({reservationId})=>({...f.records.get(reservationId),active:false})});
+  await assert.rejects(f.issue(host),{code:'CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN'});
+  assert.equal(f.commits(),1);
+});
+
+test('late receipt is read without a second write; substituted and expired evidence stays held', async t => {
+  const root=await mkdtemp(path.join(os.tmpdir(),'programme-reservation-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const f=programmeReservationFixture(root);
+  let pending;
+  const first=f.host({reserveConstructionLane:async req=>{ pending=req; return null; }});
+  await assert.rejects(f.issue(first),{code:'CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN'});
+  const read=()=>f.host().inspectReservationAttempt(f.lane.id,3);
+  assert.equal((await read()).effect,'UNPROVEN');
+  const record={authenticated:true,active:true,immutable:true,reservationId:pending.reservationId,
+    bindingSha256:pending.bindingSha256,inventoryFingerprint:pending.expectedInventoryFingerprint,
+    lane:pending.lane,issuedAt:pending.lease.issuedAt,expiresAt:pending.lease.expiresAt};
+  f.records.set(record.reservationId,record);
+  assert.equal((await read()).effect,'ACTIVE_RESERVATION_OBSERVED');
+  for (const change of [{inventoryFingerprint:'foreign'}, {bindingSha256:'f'.repeat(64)},
+    {lane:{...record.lane,branch:'unrelated/branch'}}, {expiresAt:'2026-12-12T00:00:00Z'}, {immutable:false}]) {
+    f.records.set(record.reservationId,{...record,...change});
+    assert.equal((await read()).effect,'UNPROVEN');
+  }
+  f.records.set(record.reservationId,record);
+  const expired=f.host({nowMs:()=>Date.parse(record.expiresAt)});
+  assert.equal((await expired.inspectReservationAttempt(f.lane.id,3)).effect,'UNPROVEN');
+  assert.equal(f.commits(),0);
+});
+
+test('explicit refusal requires exact durable evidence and leaves a disjoint mission eligible', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'programme-reservation-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const f = programmeReservationFixture(root);
+  const denied = f.host({reserveConstructionLane:async request => {
+    f.records.set(request.reservationId, {authenticated:true, immutable:true, active:false, disposition:'REFUSED',
+      reservationId:request.reservationId, lane:request.lane, inventoryFingerprint:request.expectedInventoryFingerprint,
+      bindingSha256:request.bindingSha256, issuedAt:request.lease.issuedAt, expiresAt:request.lease.expiresAt});
+    return {accepted:false};
+  }});
+  await assert.rejects(f.issue(denied), {code:'CONSTRUCTION_RESERVATION_HOST_REFUSED'});
+  assert.equal((await denied.inspectReservationAttempt(f.lane.id, 3)).effect, 'REFUSAL_OBSERVED');
+  await assert.rejects(f.issue(f.host()), {code:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL'});
+  const other = programmeReservationFixture(root);
+  Object.assign(other.lane, {id:'disjoint-fixture', goalId:'2020', branch:'fixture/disjoint'});
+  other.lane.ownership.paths = ['fixtures/disjoint.js'];
+  Object.assign(other.assignment, {missionId:other.lane.id, issueNumber:2020});
+  assert.ok((await other.issue(other.host({
+    readAuthenticatedAssignment:async id=>id === f.lane.id ? f.assignment : other.assignment,
+    resolveConstructionLaneReservation:async ({reservationId})=>f.records.get(reservationId) || other.records.get(reservationId),
+  }))).reservationId);
+  assert.equal(other.commits(), 1);
+});
+
+test('a changed owner decision during reservation holds the response', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'programme-reservation-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const f = programmeReservationFixture(root);
+  const changed = f.host({resolveConstructionLaneReservation:async ({reservationId}) => {
+    f.assignment.revision += 1;
+    return f.records.get(reservationId);
+  }});
+  await assert.rejects(f.issue(changed), {code:'CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN'});
+  assert.equal(f.commits(), 1);
+});
+
+test('lost acknowledgement and a changed decision hold issuance but retain historical identity', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'programme-revision-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const f = programmeReservationFixture(root);
+  const original = structuredClone(f.assignment);
+  const host = () => f.host({
+    readAuthenticatedAssignment:async (_, rev) => rev === 3 ? original : f.assignment,
+    resolveConstructionLaneReservation:async ({reservationId}) => {
+      f.assignment.revision = 83;
+      return f.records.get(reservationId);
+    },
+  });
+  await assert.rejects(f.issue(host()), {code:'CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN'});
+  const historical = await host().inspectReservationAttempt(f.lane.id, 3);
+  assert.equal(historical.effect, 'ACTIVE_RESERVATION_OBSERVED');
+  assert.equal(historical.leaseIssued, false);
+  await assert.rejects(f.issue(host()), {code:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL'});
+  assert.equal(f.commits(), 1);
+});
+
+test('a crash before host readback fences a later revision across restart', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'programme-unknown-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const f = programmeReservationFixture(root);
+  await assert.rejects(f.issue(f.host({reserveConstructionLane:async () => null})),
+    {code:'CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN'});
+  f.assignment.revision = 99;
+  await assert.rejects(f.issue(f.host()), {code:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL'});
+  assert.equal(f.commits(), 0);
+});
+
+for (const [scope, shouldConflict] of [['FIXTURES/owned.js', true], ['fixtures', true], ['other/child.js', false]]) {
+  test('two authority instances with stale inventories and second scope ' + scope, async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'programme-writers-'));
+    t.after(() => rm(root, {recursive:true, force:true}));
+    const a = programmeReservationFixture(root);
+    const b = programmeReservationFixture(root);
+    Object.assign(b.lane, {id:'other-mission', goalId:'1660', branch:'fixture/other'});
+    b.lane.ownership.paths = [scope];
+    Object.assign(b.assignment, {missionId:b.lane.id, issueNumber:1660});
+    const shared = {
+      readAuthenticatedAssignment:async id => id === a.lane.id ? a.assignment : b.assignment,
+      resolveConstructionLaneReservation:async ({reservationId}) =>
+        a.records.get(reservationId) || b.records.get(reservationId),
+    };
+    const results = await Promise.allSettled([a.issue(a.host(shared)), b.issue(b.host(shared))]);
+    assert.equal(a.commits() + b.commits(), shouldConflict ? 1 : 2);
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, shouldConflict ? 1 : 2);
+    if (shouldConflict) assert.equal(results.find(r => r.status === 'rejected').reason.code,
+      'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL');
+  });
+}
+
+test('a release failure retains exact append evidence without treating a failed precondition as committed', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'programme-guard-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const event = {eventId:'event-123', duplicate:false, state:{storeMetadata:{lastEventId:'event-123'}}};
+  for (const [change, expected] of [[{}, true], [{duplicate:true}, false],
+    [{eventId:'other-123'}, false], [{preconditionFailed:true}, false], [{state:null}, false]]) {
+    const result = await withOriginalSourceLeaseFenceGuard(async () => ({...event, ...change}), {
+      root, testOnly:true, dependencies:{
+        acquireSharedWorkspaceOperationLock:async () => ({ok:true, release:async () => false}),
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'SOURCE_MUTATION_LEASE_OPERATION_GUARD_RELEASE_FAILED');
+    assert.equal(result.operationCommitted, expected);
+  }
+});
+
+test('an unknown effect holds its scope, distinct work proceeds and only proven release frees the scope', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'programme-recovery-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const a = programmeReservationFixture(root);
+  const b = programmeReservationFixture(root);
+  const original = structuredClone(a.assignment);
+  Object.assign(b.lane, {id:'second-mission', goalId:'1660', branch:'fixture/second'});
+  b.lane.ownership.paths = ['second.js'];
+  Object.assign(b.assignment, {missionId:b.lane.id, issueNumber:1660});
+  const shared = {
+    readAuthenticatedAssignment:async (id, rev) =>
+      id === b.lane.id ? b.assignment : rev === 3 ? original : a.assignment,
+    resolveConstructionLaneReservation:async ({reservationId}) =>
+      a.records.get(reservationId) || b.records.get(reservationId),
+  };
+  let lost;
+  await assert.rejects(a.issue(a.host({...shared, reserveConstructionLane:async req => { lost = req; }})),
+    {code:'CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN'});
+  a.assignment.revision = 101;
+  await assert.rejects(a.issue(a.host(shared)), {code:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL'});
+  assert.ok((await b.issue(b.host(shared))).reservationId);
+  const released = {reservationId:lost.reservationId, immutable:true, authenticated:true,
+    disposition:'RELEASED', active:false, bindingSha256:lost.bindingSha256, lane:lost.lane,
+    issuedAt:lost.lease.issuedAt, expiresAt:lost.lease.expiresAt,
+    inventoryFingerprint:lost.expectedInventoryFingerprint};
+  a.records.set(lost.reservationId, {...released, authenticated:false});
+  await assert.rejects(a.issue(a.host(shared)), {code:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL'});
+  a.records.set(lost.reservationId, released);
+  assert.ok((await a.issue(a.host(shared))).reservationId);
+  assert.equal(a.commits(), 1);
+});
+
+test('two Windows processes cannot commit overlapping reservations from stale inventories', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'programme-process-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const {execFile} = await import('node:child_process');
+  const {promisify} = await import('node:util');
+  const launch = promisify(execFile);
+  const moduleUrl = new URL('./programmeAuthorityService.js', import.meta.url).href;
+  const child = `
+    import {writeFile, readFile} from 'node:fs/promises';
+    import {createProgrammeConstructionAuthority} from '${moduleUrl}';
+    import path from 'node:path';
+    ${programmeReservationFixture.toString()}
+    const [root, index] = process.argv.slice(1);
+    const a = programmeReservationFixture(root), b = programmeReservationFixture(root);
+    Object.assign(b.lane, {id:'process-b', goalId:'1660', branch:'fixture/process-b'});
+    Object.assign(b.assignment, {missionId:b.lane.id, issueNumber:1660});
+    const owner = index === '0' ? a : b;
+    const api = owner.host({
+      readAuthenticatedAssignment:async id => id === a.lane.id ? a.assignment : b.assignment,
+      reserveConstructionLane:async req => {
+        const record = {authenticated:true, immutable:true, active:true, lane:req.lane,
+          bindingSha256:req.bindingSha256, inventoryFingerprint:req.expectedInventoryFingerprint,
+          issuedAt:req.lease.issuedAt, expiresAt:req.lease.expiresAt, reservationId:req.reservationId};
+        await writeFile(path.join(root,req.reservationId), JSON.stringify(record), {flag:'wx'});
+      },
+      resolveConstructionLaneReservation:async ({reservationId}) =>
+        JSON.parse(await readFile(path.join(root, reservationId), 'utf8')),
+    });
+    try { await owner.issue(api); console.log('issued'); }
+    catch (error) { if (error.code !== 'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL') throw error;
+      console.log('held'); }
+  `;
+  const results = await Promise.all(['0','1'].map(index =>
+    launch(process.execPath, ['--input-type=module', '-e', child, root, index], {windowsHide:true})));
+  assert.deepEqual(results.map(r => r.stdout.trim()).sort(), ['held', 'issued']);
+  const {readdir} = await import('node:fs/promises');
+  assert.equal((await readdir(root)).filter(file => file.startsWith('prepr-')).length, 1);
+});
+
+test('invalid decision digests cannot reserve a writer', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'programme-invalid-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const f = programmeReservationFixture(root);
+  f.assignment.decisionSha256 = 'g'.repeat(64);
+  await assert.rejects(f.issue(f.host()), /CONSTRUCTION_RESERVATION_ASSIGNMENT_UNPROVEN/);
+  assert.equal(f.commits(), 0);
+});
+
+test('a second branch for the same goal is not independent work', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'programme-goal-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const a = programmeReservationFixture(root);
+  const b = programmeReservationFixture(root);
+  Object.assign(b.lane, {id:'same-goal', branch:'fixture/new-path'});
+  b.lane.ownership.paths = ['disjoint.js'];
+  b.assignment.missionId = b.lane.id;
+  await a.issue(a.host());
+  await assert.rejects(b.issue(b.host({
+    readAuthenticatedAssignment:async id => id === a.lane.id ? a.assignment : b.assignment,
+    resolveConstructionLaneReservation:async ({reservationId}) => a.records.get(reservationId),
+  })), {code:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL'});
+  assert.equal(b.commits(), 0);
+});
+
+test('a pre-PR reservation cannot supersede the existing PR source lease', async () => {
+  await fixture(async ({root, repoRoot}) => {
+    const claim = await claimSourceMutationLease(leaseInput(), githubAuthorityOptions(root, repoRoot));
+    assert.equal(claim.claimed, true);
+    const f = programmeReservationFixture(root);
+    await assert.rejects(f.issue(f.host({repoRoot})), {code:'CONSTRUCTION_SOURCE_LEASE_NOT_CLEAR'});
+    assert.equal(f.commits(), 0);
+  });
+});
+
+test('an ordinary PR claim cannot race ahead of pre-PR readback or infer release from expiry', async () => {
+  await fixture(async ({root, repoRoot}) => {
+    const f = programmeReservationFixture(root);
+    const options = githubAuthorityOptions(root, repoRoot);
+    const host = f.host({repoRoot});
+    const issued = await f.issue(host);
+    const original = f.records.get(issued.reservationId);
+    assert.ok(original);
+    const input = leaseInput({nowUtc:'2026-12-11T17:10:00.000Z', expiresAtUtc:'2026-12-11T19:10:00.000Z'});
+    const ordinary = await claimSourceMutationLease(input, options);
+    assert.equal(ordinary.claimed, false);
+    assert.equal(ordinary.reason, 'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL');
+    const blocked = async api => {
+      const result = await api.claimSourceMutationLease(input, options);
+      assert.equal(result.claimed, false);
+      assert.equal(result.reason, 'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL');
+    };
+    await blocked(host);
+    await blocked(f.host({repoRoot, nowMs:()=>Date.parse(f.assignment.expiresAt)}));
+    await blocked(f.host({repoRoot, resolveConstructionLaneReservation:async()=>{throw new Error('offline');}}));
+    const released = {...original, active:false, disposition:'RELEASED'};
+    f.records.set(issued.reservationId, {...released, authenticated:false});
+    await blocked(host);
+    f.records.set(issued.reservationId, {...released, bindingSha256:'0'.repeat(64)});
+    await blocked(host);
+    f.records.set(issued.reservationId, released);
+    const restarted = f.host({repoRoot});
+    const allowed = await restarted.claimSourceMutationLease(input, options);
+    assert.equal(allowed.claimed, true, allowed.reason);
+    assert.equal(f.commits(), 1);
+  });
+});
+
+test('a lost pre-PR acknowledgement and malformed history both fence ordinary claims', async () => {
+  await fixture(async ({root, repoRoot}) => {
+    const f = programmeReservationFixture(root);
+    const api = f.host({repoRoot, reserveConstructionLane:async()=>{throw new Error('no reply');}});
+    await assert.rejects(f.issue(api), {code:'CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN'});
+    const options = githubAuthorityOptions(root, repoRoot);
+    assert.equal((await api.claimSourceMutationLease(leaseInput(), options)).claimed, false);
+    await writeFile(path.join(root,'receipts','execution-receipts.jsonl'), '{', {flag:'a'});
+    const claim = await claimSourceMutationLease(leaseInput(), options);
+    assert.equal(claim.claimed, false);
+    assert.equal(claim.reason, 'CONSTRUCTION_RESERVATION_HISTORY_UNPROVEN');
   });
 });

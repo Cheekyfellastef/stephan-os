@@ -3,7 +3,8 @@ import { projectPrimaryOwnerCommentReadRequirementV1, goalEstateCoversPrimaryOwn
 import { createHash } from 'node:crypto';
 import { assertOriginalSourceAttemptNotFenced } from './originalSourceAttemptFenceService.js';
 import { readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { createBoundedParallelConstructionAuthority } from '../../shared/agents/boundedParallelConstructionLanesV1.mjs';
 import { fixedBackendExecutable } from './fixedBackendExecutable.js';
 
 import {
@@ -44,6 +45,9 @@ import {
 import { readSharedWorkspaceDashboardFeed } from '../../shared/agents/shared-workspace-dashboard-feed.mjs';
 import { validateSeedGrowthWorkV1 } from '../../shared/runtime/seedGrowthWorkV1.mjs';
 import {
+  appendExecutionReceipt,
+  readExecutionReceiptHistory,
+  createExecutionReceipt,
   acquireSharedWorkspaceOperationLock,
   readCurrentExecutionReceipt,
 } from '../../shared/agents/executionReceiptV1.mjs';
@@ -1432,7 +1436,10 @@ async function withSourceMutationLeaseOperationGuard({
     return Object.freeze({
       ...failure,
       reason: 'SOURCE_MUTATION_LEASE_OPERATION_GUARD_RELEASE_FAILED',
-      operationCommitted: result?.ok === true,
+      operationCommitted: result?.ok === true || result?.accepted === true
+        || (result?.duplicate === false && result?.preconditionFailed !== true
+          && typeof result?.eventId === 'string' && result.eventId.length > 0
+          && result.state?.storeMetadata?.lastEventId === result.eventId),
       operationResult: result,
       guard,
       leaseOperationGuardIsAuthority: false,
@@ -1637,7 +1644,193 @@ export async function readSourceMutationLease({
   });
 }
 
+// The host resolves the assignment from its authenticated owner record and performs
+// the existing cross-writer compare-and-reserve operation. A queued receipt
+// records intent only. No public handler accepts an assignment or an issuer.
+export function createProgrammeConstructionAuthority({
+  root, repoRoot, readAuthenticatedAssignment, reserveConstructionLane,
+  resolveConstructionLaneReservation, resolveVerifierEvidence, resolveReadinessAuthoritySnapshot, nowMs,
+}) {
+  if (!root || typeof readAuthenticatedAssignment !== 'function' || typeof reserveConstructionLane !== 'function')
+    throw new TypeError('A trusted Programme Authority host is required');
+
+  const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const attemptId = (missionId, revision) => 'prepr-' + digest(['Cheekyfellastef/stephan-os', missionId, revision]);
+  const hold = (code, reservationId) => Object.assign(new Error(code), {code, reservationId});
+
+  const bindingDigest = (assignment, lane, issuedAt, expiresAt, inventoryFingerprint) =>
+    digest([assignment.repository, assignment.issueNumber, assignment.missionId, assignment.revision,
+      assignment.decisionSha256, assignment.proofRef, lane, issuedAt, expiresAt, inventoryFingerprint]);
+
+  // Scope survives a lost acknowledgement. Only an authenticated host may
+  // attest an effect. Expiry never proves that a writer actually stopped.
+  async function observeAttempt(missionId, revision, prior) {
+    if (typeof missionId !== 'string' || !missionId || !Number.isSafeInteger(revision) || revision < 1)
+      throw new TypeError('Mission identity and revision are required');
+    const reservationId = attemptId(missionId, revision);
+    const unknown = {reservationId, effect:'UNPROVEN'};
+    const history = prior ? null : await readCurrentExecutionReceipt(root, {leaseKey:reservationId}, {repoRoot});
+    const record = prior || (history.ok && history.receipt);
+    if (!record || record.phase !== intentPhase(missionId, revision)
+        || record.workerId !== 'programme-authority' || record.sequence !== 1
+        || record.repository !== 'Cheekyfellastef/stephan-os' || record.state !== 'queued'
+        || record.executionId !== reservationId || record.leaseKey !== reservationId) return unknown;
+    const observed = await resolveConstructionLaneReservation({reservationId});
+    const assignment = structuredClone(await readAuthenticatedAssignment(missionId, revision));
+    const lane = assignment?.lane;
+    const inventoryHash = record.proofRefs[1]?.match(/^inventory-([a-f0-9]{64})$/)?.[1];
+    if (!inventoryHash || !lane || assignment.missionId !== missionId || assignment.revision !== revision
+        || assignment.repository !== record.repository || assignment.issueNumber !== record.issueNumber
+        || lane.id !== missionId || lane.branch !== record.branch || lane.headSha !== record.sourceHead
+        || assignment.issuedAt !== record.timestampUtc || assignment.proofRef !== record.proofRefs[0]
+        || record.proofRefs.length !== 2) return unknown;
+    const binding = bindingDigest(assignment, lane, assignment.issuedAt, assignment.expiresAt, inventoryHash);
+    if (record.receiptId !== 'intent-' + binding) return unknown;
+    const bound = observed?.authenticated === true && observed.immutable === true
+      && observed.reservationId === reservationId && isDeepStrictEqual(lane, observed.lane)
+      && assignment.expiresAt === observed.expiresAt && assignment.issuedAt === observed.issuedAt
+      && digest(observed.inventoryFingerprint ?? null) === inventoryHash && observed.bindingSha256 === binding;
+    if (!bound) return {...unknown, lane};
+    const now = nowMs();
+    if (!Number.isFinite(now) || now < Date.parse(observed.issuedAt)) return {...unknown, lane};
+    let effect = 'UNPROVEN';
+    if (observed.active === true && (observed.disposition === undefined || observed.disposition === 'ACTIVE')
+        && now < Date.parse(observed.expiresAt)) effect = 'ACTIVE_RESERVATION_OBSERVED';
+    if (observed.active === false && observed.disposition === 'REFUSED') effect = 'REFUSAL_OBSERVED';
+    if (observed.active === false && observed.disposition === 'RELEASED') effect = 'RELEASE_OBSERVED';
+    return {reservationId, effect, lane};
+  }
+
+
+  async function inspectReservationAttempt(id, revision) {
+    const {reservationId, effect} = await observeAttempt(id, revision);
+    return Object.freeze({reservationId, effect,
+      sourceMutationAllowed:false, leaseIssued:false});
+  }
+
+  const intentPhase = (id, revision) => 'PRE_PR_RESERVATION_INTENT/' + id + '/' + revision;
+  const reconcile = id => hold('CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL', id);
+
+  // Serialize the check, durable intent, host CAS and readback with other
+  // Programme Authority operations. The host must also fence external writers.
+  async function reserveOnce(request) {
+    const guarded = await withOriginalSourceLeaseFenceGuard(() => reserveUnderGuard(request), {root, repoRoot});
+    if (!guarded?.accepted) {
+      const original = guarded?.operationResult?.reservationId;
+      if (original) throw reconcile(original);
+      throw hold(guarded?.reason || 'CONSTRUCTION_RESERVATION_LOCK_UNPROVEN', null);
+    }
+    return guarded;
+  }
+
+  async function reserveUnderGuard(request) {
+
+    const {lane, lease, expectedInventoryFingerprint} = request;
+    const current = structuredClone(await readAuthenticatedAssignment(lane.id));
+    if (!Number.isSafeInteger(current?.revision) || current.revision < 1)
+      throw hold('CONSTRUCTION_RESERVATION_INITIAL_ASSIGNMENT_INVALID', null);
+    const assignment = structuredClone(await readAuthenticatedAssignment(lane.id, current.revision));
+    if (!isDeepStrictEqual(current, assignment)) throw hold('CONSTRUCTION_RESERVATION_ASSIGNMENT_UNPROVEN', null);
+    if (!assignment || assignment.repository !== 'Cheekyfellastef/stephan-os'
+        || !Number.isSafeInteger(assignment.issueNumber) || assignment.issueNumber < 1
+        || String(assignment.issueNumber) !== lane.goalId || assignment.missionId !== lane.id
+        || !Number.isSafeInteger(assignment.revision) || assignment.revision < 1
+        || !/^[a-f0-9]{64}$/.test(assignment.decisionSha256)
+        || typeof assignment.proofRef !== 'string' || !assignment.proofRef
+        || !isDeepStrictEqual(assignment.lane, lane)
+        || assignment.issuedAt !== lease.issuedAt || assignment.expiresAt !== lease.expiresAt)
+      throw new Error('CONSTRUCTION_RESERVATION_ASSIGNMENT_UNPROVEN');
+
+    // Changing approval bytes or paths at the same revision must conflict
+    // with the first receipt, never allocate a new attempt.
+    const receiptRevision = assignment.revision;
+    const reservationId = attemptId(lane.id, receiptRevision);
+    const bindingSha256 = bindingDigest(assignment, lane, lease.issuedAt, lease.expiresAt, digest(expectedInventoryFingerprint));
+    const receipt = createExecutionReceipt({
+      repository:assignment.repository, issueNumber:assignment.issueNumber, prNumber:0,
+      branch:lane.branch, sourceHead:lane.headSha, workerId:'programme-authority',
+      workerType:'orchestration-engine', executionId:reservationId, leaseKey:reservationId,
+      receiptId:'intent-' + bindingSha256, sequence:1, state:'queued', phase:intentPhase(lane.id, receiptRevision),
+      timestampUtc:assignment.issuedAt, proofRefs:[assignment.proofRef, 'inventory-' + digest(expectedInventoryFingerprint)],
+      expectedNextAction:'Reconcile the original reservation before any further source action.',
+    });
+    const existing = await readSourceMutationLease({root, repoRoot, nowUtc:new Date(nowMs()).toISOString()});
+    if (!existing.ok || existing.present) throw hold('CONSTRUCTION_SOURCE_LEASE_NOT_CLEAR', reservationId);
+
+    // A prior unknown write cannot be forgotten just because its revision
+    // changed, its heartbeat expired or a caller supplied an empty inventory.
+    const history = await readExecutionReceiptHistory(root, {}, {repoRoot});
+    if (!history.ok) throw hold('CONSTRUCTION_RESERVATION_HISTORY_UNPROVEN', reservationId);
+    const occupied = [];
+    for (const prior of history.receipts) {
+      if (!prior.phase.startsWith('PRE_PR_RESERVATION_INTENT')) continue;
+      if (prior.executionId === reservationId) {
+        if (prior.receiptId !== receipt.receiptId)
+          throw hold('CONSTRUCTION_RESERVATION_INTENT_UNPROVEN', reservationId);
+        throw reconcile(reservationId);
+      }
+      const [, id, rev] = prior.phase.split('/');
+      if (!id || !Number.isSafeInteger(Number(rev)) || Number(rev) < 1
+          || attemptId(id, Number(rev)) !== prior.executionId) throw reconcile(prior.executionId);
+      const seen = await observeAttempt(id, Number(rev), prior);
+      if (['REFUSAL_OBSERVED', 'RELEASE_OBSERVED'].includes(seen.effect)) continue;
+      if (!seen.lane) throw reconcile(prior.executionId);
+      occupied.push(seen.lane);
+      const decision = authority.evaluateAdmission(lane, {
+        constructionLanes:occupied, integrationLane:null,
+        completedGoalIds:JSON.parse(expectedInventoryFingerprint).completedGoalIds,
+      }, {maxLanes:request.maxLanes});
+      if (decision.status !== 'ADMITTED') throw reconcile(prior.executionId);
+    }
+    const stillCurrent = async () => {
+      const latest = await readAuthenticatedAssignment(lane.id);
+      const now = nowMs();
+      return isDeepStrictEqual(latest, assignment) && Number.isFinite(now)
+        && now >= Date.parse(lease.issuedAt) && now < Date.parse(lease.expiresAt);
+    };
+    if (!await stillCurrent()) throw hold('CONSTRUCTION_RESERVATION_ASSIGNMENT_UNPROVEN', reservationId);
+    const saved = await appendExecutionReceipt(root, receipt, {repoRoot});
+    if (!saved.ok || !['EXECUTION_RECEIPT_APPENDED', 'EXECUTION_RECEIPT_ALREADY_APPENDED'].includes(saved.reason))
+      throw new Error('CONSTRUCTION_RESERVATION_INTENT_UNPROVEN');
+
+    if (saved.reason === 'EXECUTION_RECEIPT_ALREADY_APPENDED')
+      throw hold('CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL', reservationId);
+    // Only the first durable appender may enter the host. A lost reply is
+    // ambiguous, so reconciliation below uses independent read-back.
+    if (!await stillCurrent()) throw reconcile(reservationId);
+    let response;
+    try {
+      response = await reserveConstructionLane({...request, reservationId, bindingSha256,
+        assignmentRef:assignment.proofRef, missionRevision:assignment.revision});
+    } catch { /* Resolve only this attempt. */ }
+    const observation = await inspectReservationAttempt(lane.id, receiptRevision);
+    if (observation.effect === 'REFUSAL_OBSERVED')
+      throw hold('CONSTRUCTION_RESERVATION_HOST_REFUSED', reservationId);
+    if (!await stillCurrent() || response?.accepted === false || observation.effect !== 'ACTIVE_RESERVATION_OBSERVED')
+      throw hold('CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN', reservationId);
+    return {accepted:true, reservationId, inventoryFingerprint:expectedInventoryFingerprint};
+  }
+
+  const authority = createBoundedParallelConstructionAuthority({reserveConstructionLane:reserveOnce,
+    resolveConstructionLaneReservation, resolveVerifierEvidence, resolveReadinessAuthoritySnapshot, nowMs});
+  // A PR lease is workspace-wide. Use the same authenticated historical reader
+  // as pre-PR admission and never acquire the operation guard recursively.
+  const claim = (input, options = {}) => claimUnderProgrammeAuthority(input,
+    {...options, root, repoRoot}, async prior => {
+      const [, id, rev] = prior.phase.split('/');
+      if (!id || !Number.isSafeInteger(Number(rev)) || Number(rev) < 1
+          || attemptId(id, Number(rev)) !== prior.executionId) return false;
+      const seen = await observeAttempt(id, Number(rev), prior);
+      return ['REFUSAL_OBSERVED', 'RELEASE_OBSERVED'].includes(seen.effect);
+    });
+  return Object.freeze({...authority, inspectReservationAttempt, claimSourceMutationLease:claim});
+}
+
 export async function claimSourceMutationLease(input = {}, options = {}) {
+  return claimUnderProgrammeAuthority(input, options, null);
+}
+
+async function claimUnderProgrammeAuthority(input = {}, options, confirmTerminal) {
   const nowUtc = safeNow(input.nowUtc ?? input.acquiredAtUtc);
   const requestedRepository = text(input.repository);
   const requestedPrNumber = positiveInteger(input.prNumber);
@@ -1723,6 +1916,22 @@ export async function claimSourceMutationLease(input = {}, options = {}) {
     }
     try { await assertOriginalSourceAttemptNotFenced(record.laneId, { env: options.env }); }
     catch { return Object.freeze({ ok: false, claimed: false, reason: 'ORIGINAL_SOURCE_ATTEMPT_FENCED_OR_UNOBSERVABLE' }); }
+    // Both admission directions inspect durable intent while holding the same
+    // source guard. An absent host, expiry or a missing reply cannot free it.
+    const history = await readExecutionReceiptHistory(layout.root, {}, {repoRoot:options.repoRoot});
+    if (!history.ok) return Object.freeze({
+      ok:false, claimed:false, reason:'CONSTRUCTION_RESERVATION_HISTORY_UNPROVEN', record:null,
+    });
+    for (const prior of history.receipts) {
+      if (!prior.phase.startsWith('PRE_PR_RESERVATION_INTENT')) continue;
+      let terminal = false;
+      try { terminal = await confirmTerminal?.(prior); }
+      catch { /* Unavailable independent readback retains the original reservation. */ }
+      if (terminal !== true) return Object.freeze({
+        ok:false, claimed:false, reason:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL',
+        reservationId:prior.executionId, record:null,
+      });
+    }
     const releaseMarker = createSourceMutationLeaseReleaseRecord(record, { timestampUtc: nowUtc });
     const releaseMarkerPath = authorityPath(
       layout.root,
