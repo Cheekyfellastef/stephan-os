@@ -73,6 +73,8 @@ Current law categories:
 - Keep unrelated work moving when one lane is blocked. Record recurring manual work and avoidable waits as automation debt with the existing owner. If intervention is necessary, surface one specific decision and why it matters.
 - Automatic behavior does not weaken approval boundaries: consequential mutations, merges, destructive actions, credential changes, and other guarded actions still require their established authority checks.
 
+- **Action first, reporting after.** Take the next authorized step with the existing owner, verify the result, then report. If a blocker remains, record who owns it and what will let the original work resume, fix or escalate it, and keep independent work moving. A report or handoff is not progress by itself. Ask first when a real decision or approval is required.
+
 ## Operator usage
 
 Use the laws as your North Star when diagnosing regressions:
