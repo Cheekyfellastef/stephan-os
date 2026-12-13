@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdtemp, mkdir, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -180,7 +180,18 @@ function New-Object {
 }
 `;
 
-const caretakerObservationFixture = String.raw`
+// Function-only fixtures omit the runner's startup. Capture only its two
+// constant advisory telemetry initializers; no custody or process fact is seeded.
+const caretakerObservationStartup = [
+  ['vrResourceGovernorObservationAttempts', '0'],
+  ['vrResourceGovernorObservationExhausted', '\\$false'],
+].map(([name, literal]) => {
+  const declarations = [...caretaker.matchAll(new RegExp(`^\\$script:${name}[ \\t]*=[ \\t]*${literal}[ \\t]*$`, 'gm'))];
+  assert.equal(declarations.length, 1, `missing or ambiguous actual startup declaration: ${name}`);
+  return declarations[0][0];
+}).join('\n');
+
+const caretakerObservationFixture = caretakerObservationStartup + String.raw`
     $script:observations=0;$script:lifecycleCalls=0;$script:sleeps=0;$script:expectedIds=@()
     $script:governorMutationOwner=$null
     function Get-VrResourceGovernorProcesses {
@@ -215,9 +226,9 @@ test('caretaker observation refreshes every expected owner after transient pre-m
       return New-FixtureLifecycleResult
     }
     $result=Invoke-VrResourceGovernorObservedLifecycle
-    [pscustomobject]@{blocker=$result.blocker;observations=$script:observations;calls=$script:lifecycleCalls;sleeps=$script:sleeps;expectedIds=$script:expectedIds}|ConvertTo-Json -Compress
+    [pscustomobject]@{blocker=$result.blocker;observations=$script:observations;calls=$script:lifecycleCalls;sleeps=$script:sleeps;expectedIds=$script:expectedIds;attempts=$script:vrResourceGovernorObservationAttempts;exhausted=$script:vrResourceGovernorObservationExhausted}|ConvertTo-Json -Compress
   `,[caretaker]);
-  assert.deepEqual(result,{blocker:'',observations:3,calls:3,sleeps:2,expectedIds:[0,102,103]});
+  assert.deepEqual(result,{blocker:'',observations:3,calls:3,sleeps:2,expectedIds:[0,102,103],attempts:3,exhausted:false});
 });
 
 test('caretaker observation state model never retries mutation, custody uncertainty or a terminal result', {skip:!windows},()=>{
@@ -256,9 +267,9 @@ test('caretaker observation has a finite attempt bound when no owner can be prov
       $script:lifecycleCalls++;return New-FixtureLifecycleResult 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN'
     }
     $result=Invoke-VrResourceGovernorObservedLifecycle
-    [pscustomobject]@{blocker=$result.blocker;calls=$script:lifecycleCalls;observations=$script:observations;sleeps=$script:sleeps}|ConvertTo-Json -Compress
+    [pscustomobject]@{blocker=$result.blocker;calls=$script:lifecycleCalls;observations=$script:observations;sleeps=$script:sleeps;attempts=$script:vrResourceGovernorObservationAttempts;exhausted=$script:vrResourceGovernorObservationExhausted}|ConvertTo-Json -Compress
   `,[caretaker]);
-  assert.deepEqual(result,{blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN',calls:24,observations:24,sleeps:23});
+  assert.deepEqual(result,{blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN',calls:24,observations:24,sleeps:23,attempts:24,exhausted:true});
 });
 
 test('caretaker observation deadline expires before lifecycle admission after a slow census', {skip:!windows},()=>{
@@ -269,9 +280,9 @@ test('caretaker observation deadline expires before lifecycle admission after a 
     }
     function Invoke-VrResourceGovernorLifecycle {$script:lifecycleCalls++;throw 'EXPIRED_OBSERVATION_DISPATCHED'}
     $result=Invoke-VrResourceGovernorObservedLifecycle
-    [pscustomobject]@{blocker=$result.blocker;calls=$script:lifecycleCalls;observations=$script:observations;sleeps=$script:sleeps}|ConvertTo-Json -Compress
+    [pscustomobject]@{blocker=$result.blocker;calls=$script:lifecycleCalls;observations=$script:observations;sleeps=$script:sleeps;attempts=$script:vrResourceGovernorObservationAttempts;exhausted=$script:vrResourceGovernorObservationExhausted}|ConvertTo-Json -Compress
   `,[caretaker]);
-  assert.deepEqual(result,{blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN',calls:0,observations:1,sleeps:0});
+  assert.deepEqual(result,{blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN',calls:0,observations:1,sleeps:0,attempts:1,exhausted:true});
 });
 
 const cpuFixture = root => fixtureStatePaths(root) + String.raw`
@@ -435,24 +446,110 @@ test('actual Windows producer and native consumer bind one live owner and deny i
   const root=await realpath(await mkdtemp(join(tmpdir(),'governor-cpu-native-')));
   t.after(()=>rm(root,{recursive:true,force:true}));
   const ready=join(root,'ready');const release=join(root,'release');
-  const producer=launch(cpuFixture(root)+String.raw`
+  const producerBody=cpuFixture(root)+String.raw`
     Start-GovernorCpuProbeContinuity -Signal $signal -Effective $effective
     # No native child is launched in this isolated state/identity fixture.
     Set-GovernorNativeCustodyHold -Held $true -Operation GpuSnapshot -CommandSha256 ('a'*64)
     [IO.File]::WriteAllText('${ready.replaceAll("'","''")}','ready')
     ${fixtureBarrierWait(release)}
     [pscustomobject]@{released=$true}|ConvertTo-Json -Compress
-  `,[governor]);
+  `;
   const nativeDirectory=fileURLToPath(new URL('./windows/starfield-native-build/',import.meta.url));
-  const observe=()=>spawnSync('python',[join(nativeDirectory,'governor_owner_fixture.py'),root],
-    {encoding:'utf8',shell:false,windowsHide:true,timeout:10000});
+  // Fixed source carrier, derived from the canonical Starfield bootstrap. It
+  // admits only these three actual modules; it never changes sys.path or _pth.
+  const names=['owned_job','native_build','governor_owner_fixture'];
+  const modules=await Promise.all(names.map(async name=>{
+    const bytes=await readFile(join(nativeDirectory,name+'.py'));
+    return {name,path:'scripts/windows/starfield-native-build/'+name+'.py',
+      sha256:createHash('sha256').update(bytes).digest('hex'),base64:bytes.toString('base64')};
+  }));
+  const carrier=String.raw`
+import base64,hashlib,json,struct,sys,types
+def unique_object(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result: raise ValueError('duplicate')
+        result[key]=value
+    return result
+try:
+    if struct.calcsize('P')!=8 or sys.version_info<(3,10) or not sys.flags.isolated or not sys.flags.no_site or not sys.dont_write_bytecode:
+        raise ValueError('runtime')
+    raw=sys.stdin.buffer.read(524289)
+    if len(raw)>524288: raise ValueError('bound')
+    p=json.loads(raw,object_pairs_hook=unique_object)
+    if set(p)!={'schemaVersion','root','modules'} or p['schemaVersion']!='stephanos.governor-owner-fixture-input.v1': raise ValueError('schema')
+    if not isinstance(p['root'],str) or not 1<=len(p['root'])<=1024 or chr(0) in p['root']: raise ValueError('root')
+    expected=('owned_job','native_build','governor_owner_fixture')
+    if not isinstance(p['modules'],list) or len(p['modules'])!=3: raise ValueError('members')
+    admitted=[]
+    for name,r in zip(expected,p['modules']):
+        path='scripts/windows/starfield-native-build/'+name+'.py'
+        if set(r)!={'name','path','sha256','base64'} or r['name']!=name or r['path']!=path: raise ValueError('member')
+        b=base64.b64decode(r['base64'],validate=True)
+        if not 1<=len(b)<=262144 or hashlib.sha256(b).hexdigest()!=r['sha256']: raise ValueError('digest')
+        admitted.append((name,path,compile(b,path,'exec')))
+except Exception:
+    print('GOVERNOR_NATIVE_FIXTURE_INPUT_UNPROVEN',file=sys.stderr)
+    raise SystemExit(2)
+for name,path,code in admitted:
+    m=types.ModuleType(name);m.__file__=path;sys.modules[name]=m
+    exec(code,m.__dict__)
+sys.argv=[admitted[-1][1],p['root']]
+sys.modules['governor_owner_fixture'].main()
+`;
+  const arguments_=['-I','-S','-B','-c',"import base64;exec(base64.b64decode('"+Buffer.from(carrier).toString('base64')+"'))"];
+  const input=JSON.stringify({schemaVersion:'stephanos.governor-owner-fixture-input.v1',root,modules});
+  // The verified TEST_ONLY launcher supplies captured image data. Ordinary
+  // standalone tests retain their existing, explicitly required Python tool.
+  const python=process.env.STEPHANOS_SOURCE_FIXTURE_PYTHON_IMAGE??'python';
+  const invokeCarrier=input=>spawnSync(python,arguments_,{input,encoding:'utf8',shell:false,windowsHide:true,timeout:10000,maxBuffer:200000});
+  // No earlier module may execute when any later member is unproven. The
+  // marker body is deliberately harmless; every malformed packet must refuse it.
+  const marker=Buffer.from("print('UNADMITTED_FIXTURE_MODULE_EXECUTED')\n");
+  const negativeBase=()=>{
+    const packet=JSON.parse(input);
+    packet.modules[0].base64=marker.toString('base64');
+    packet.modules[0].sha256=createHash('sha256').update(marker).digest('hex');
+    return packet;
+  };
+  const badDigest=negativeBase();badDigest.modules[2].sha256='0'.repeat(64);
+  const badOrder=negativeBase();[badOrder.modules[1],badOrder.modules[2]]=[badOrder.modules[2],badOrder.modules[1]];
+  const extra=negativeBase();extra.modules.push({...extra.modules[2]});
+  const duplicate=JSON.stringify(negativeBase()).replace('{','{"schemaVersion":"stephanos.governor-owner-fixture-input.v1",');
+  for(const packet of [JSON.stringify(badDigest),JSON.stringify(badOrder),JSON.stringify(extra),duplicate]){
+    const denied=invokeCarrier(packet);
+    assert.equal(denied.error,undefined,'GOVERNOR_NATIVE_CONSUMER_START_UNPROVEN:'+(denied.error?.code??'UNKNOWN'));
+    assert.equal(denied.signal,null,'GOVERNOR_NATIVE_CONSUMER_TERMINAL_UNPROVEN');
+    assert.equal(denied.status,2,denied.stderr||'GOVERNOR_NATIVE_FIXTURE_REFUSAL_UNPROVEN');
+    assert.equal(denied.stdout,'');
+    assert.equal(denied.stderr.trim(),'GOVERNOR_NATIVE_FIXTURE_INPUT_UNPROVEN');
+  }
+  const observe=()=>{
+    const result=invokeCarrier(input);
+    assert.equal(result.error,undefined,'GOVERNOR_NATIVE_CONSUMER_START_UNPROVEN:'+(result.error?.code??'UNKNOWN'));
+    assert.equal(result.signal,null,'GOVERNOR_NATIVE_CONSUMER_TERMINAL_UNPROVEN');
+    assert.equal(result.status,0,result.stderr||'GOVERNOR_NATIVE_CONSUMER_FAILED');
+    return result;
+  };
+  const producer=launch(producerBody,[governor]);
+  const failures=[];
   try{
     await waitForFixture(ready);
-    const alive=observe();assert.equal(alive.status,0,alive.stderr);
+    const alive=observe();
     assert.deepEqual(JSON.parse(alive.stdout),{admitted:true,ownerLive:true});
-  }finally{await writeFile(release,'release');}
-  const terminal=await producer.done;assert.equal(terminal.status,0,terminal.stderr);
-  const dead=observe();assert.equal(dead.status,0,dead.stderr);
+  }catch(error){failures.push(error);
+  }finally{
+    try{await writeFile(release,'release');}
+    catch(error){failures.push(error);}
+    finally{
+      try{
+        const terminal=await producer.done;
+        assert.equal(terminal.status,0,terminal.stderr||'GOVERNOR_FIXTURE_PRODUCER_TERMINAL_UNPROVEN');
+      }catch(error){failures.push(error);}
+    }
+  }
+  if(failures.length)throw new AggregateError(failures,'GOVERNOR_NATIVE_FIXTURE_LIFETIME_UNPROVEN');
+  const dead=observe();
   assert.deepEqual(JSON.parse(dead.stdout),{admitted:false,ownerLive:false});
 });
 

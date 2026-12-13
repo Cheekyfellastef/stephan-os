@@ -1,15 +1,34 @@
 // Explicit proof entry for the registered node-changed escrow profile.
 // Native installation/commissioning is a separate Windows acceptance boundary.
 import './sovereign-fixed-runtime-installer-v1.test.mjs';
+import './sovereign-fixed-runtime-adoption-v1.test.mjs';
+import './sovereign-fixed-runtime-directory-package-v1.test.mjs';
+import './sovereign-fixed-runtime-install-source-package-v1.test.mjs';
+import './sovereign-fixed-runtime-identity-v1.test.mjs';
+import './sovereign-fixed-runtime-parent-v1.test.mjs';
+import './sovereign-fixed-runtime-source-closure-guard.test.mjs';
 import './battle-bridge-post-sync-refresh.test.mjs';
 import '../shared/agents/postSyncRuntimeRefreshCoordinator.test.mjs';
 import '../shared/agents/postSyncGovernorDiagnosticV1.test.mjs';
 import '../shared/agents/sovereignSignedExecutorObservationV1.test.mjs';
+import '../shared/agents/windowsAuthoritySovereignFixedRuntimeReviewV1.test.mjs';
+import '../shared/agents/windowsAuthorityStephanosCoreDaemonReviewV1.test.mjs';
 import './sovereign-owner-observation-source-adoption-v1.test.mjs';
 import './build-sovereign-owner-observer-artifacts-v1.test.mjs';
 import './sovereign-owner-observer-entry-custody-v1.test.mjs';
 import './sovereign-owner-observation-native-acl-v1.test.mjs';
 import './sovereign-owner-observation-acl-v1.test.mjs';
+import './guard-launcher-scripts.test.mjs';
+import './governor-progress-repair.test.mjs';
+import './sovereign-source-fixture-python-v1.test.mjs';
+import './windows/request-battle-bridge-recovery-openclaw.test.mjs';
+import './battle-bridge-recovery-canonical-mailbox-authority.test.mjs';
+import './battle-bridge-recovery-mesh-installer.test.mjs';
+import './battle-bridge-recovery-wake-safe-blocker.test.mjs';
+import '../shared/agents/sovereignCommanderChatGPTTunnel.test.mjs';
+import '../shared/agents/forgeWsl2DesktopBootstrapProductionV1.test.mjs';
+import '../shared/agents/forgeShadowWsl2AuthorizationV1.test.mjs';
+import '../shared/agents/windowsAuthorityForgeWsl2PrerequisiteReviewV1.test.mjs';
 import './sovereign-core-retirement-artifact-v1.test.mjs';
 import './build-sovereign-core-retirement-artifacts-v1.test.mjs';
 import './sovereign-core-retirement-entry-v1.test.mjs';

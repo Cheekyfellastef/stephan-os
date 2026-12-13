@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { buildOwnerObserverCapturedBuildInvocationV1 as buildInvocation }
   from './build-sovereign-owner-observer-artifacts-v1.mjs';
 import { OWNER_OBSERVER_SOURCE_PATHS_V1 } from './sovereign-fixed-runtime-installer-candidate-v1.mjs';
+import {createCapturedSourceFixtureV1,renderCapturedSourceFixtureV1} from './fixtures/windows-source-proof-host-v1.mjs';
 
 const staging = 'C:\\Users\\Stephan Callear\\.codex\\tmp';
 const prefix = staging + '\\OwnerObserverPrepared-';
@@ -91,10 +92,8 @@ function removeOwnedFixture(directory) {
 }
 
 function executeFixture(t, mutate, scriptSource = probe) {
-  const directory = directoryFor(randomBytes(16).toString('hex'));
-  mkdirSync(staging, { recursive: true });
-  mkdirSync(directory); // Own this exact directory exclusively before cleanup.
-  t.after(() => removeOwnedFixture(directory));
+  const scope=createCapturedSourceFixtureV1('observer',directoryFor(randomBytes(16).toString('hex')));
+  const directory=scope.directory;t.after(()=>scope.dispose());
   const expectedInputs = [];
   for (const path of OWNER_OBSERVER_SOURCE_PATHS_V1) {
     const destination = win32.join(directory, 'source', ...path.split('/'));
@@ -110,7 +109,8 @@ function executeFixture(t, mutate, scriptSource = probe) {
   expectedInputs.push(Object.freeze({ path: manifest, bytes: manifestBytes.length, sha256: sha256(manifestBytes) }));
   writeFileSync(win32.join(directory, 'TEST_ONLY_DO_NOT_INSTALL.json'),
     JSON.stringify({ testOnly: true, compilerInvoked: false, installed: false }), { flag: 'wx' });
-  const script = buildInvocation({ directory, target: 'Observer', expectedInputs });
+  const {script,receipt}=renderCapturedSourceFixtureV1('observer',directory,'Observer',expectedInputs);
+  t.diagnostic(JSON.stringify(receipt));
   mutate?.(directory);
   const child = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
@@ -220,9 +220,8 @@ try{
 });
 
 test('actual native fixture excludes unrecorded generated system and optional headers', windowsOnly, t => {
-  const directory = directoryFor(randomBytes(16).toString('hex'));
-  mkdirSync(staging, { recursive: true }); mkdirSync(directory);
-  t.after(() => removeOwnedFixture(directory));
+  const scope=createCapturedSourceFixtureV1('observer',directoryFor(randomBytes(16).toString('hex')));
+  const directory=scope.directory;t.after(()=>scope.dispose());
   const sourceDirectory = win32.join(directory, 'source', 'scripts', 'windows');
   mkdirSync(win32.join(sourceDirectory, 'fixtures'), { recursive: true });
   const headers = win32.join(directory, 'headers'); mkdirSync(headers);

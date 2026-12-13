@@ -5,6 +5,8 @@ import {spawn,execFileSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,statSync,lstatSync,readdirSync,realpathSync,rmSync,existsSync,unlinkSync} from 'node:fs';
 import {join,dirname,win32} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {tmpdir} from 'node:os';
+import {projectCoreToolFixtureV1} from './fixtures/windows-source-proof-host-v1.mjs';
 import {CORE_RETIREMENT_SOURCE_PATHS_V1,buildCoreRetirementSourceManifestV1,buildCoreRetirementPackageV1} from './sovereign-core-retirement-artifact-v1.mjs';
 import {withOriginalSourceLeaseFenceGuard,readSourceMutationLease} from '../stephanos-server/services/programmeAuthorityService.js';
 import {acquireSharedWorkspaceOperationLock} from '../shared/agents/executionReceiptV1.mjs';
@@ -28,8 +30,9 @@ function driver(directory){
  const existing=readFileSync(join(root,'scripts/windows/test-sovereign-core-retirement-guard-v1.ps1'),'utf8');
  const start=existing.indexOf('# Reuse the exact already-owned atomic compiler/child Job transaction.'),end=existing.indexOf('$common=@(',start);assert.ok(start>=0&&end>start);
  const prefix=existing.slice(start,end);
- return String.raw`param([ValidateSet('Guard','Bootstrap','RunBootstrap','RunGuard')][string]$Action)
+ const canonical=String.raw`param([ValidateSet('Guard','Bootstrap','RunBootstrap','RunGuard')][string]$Action)
 $ErrorActionPreference='Stop'
+$FixtureNodePath=__NODE__
 $fixtureRoot=__ROOT__;if([IO.Path]::GetFileName($fixtureRoot)-cnotmatch '^stph-core-entry-fixture-[a-zA-Z0-9]+$'-or([IO.File]::GetAttributes($fixtureRoot)-band 0x410)-ne 0x10){throw 'ENTRY_FIXTURE_PHYSICAL_ROOT_UNPROVEN'}
 $scratch=Join-Path $fixtureRoot 'build';[void][IO.Directory]::CreateDirectory($scratch)
 $framework='C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
@@ -59,12 +62,16 @@ if($Action-eq'Guard'){
  [Console]::Write($result.StandardOutput);[Console]::Write($result.StandardError)
 }
 foreach($path in $sourcePaths){if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()-cne$before[$path]){throw 'ENTRY_FIXTURE_PINNED_SOURCE_CHANGED'}}
-`.replace('__ROOT__',literal(directory)).replace('__SCRIPTS__',literal(join(directory,'scripts/windows'))).replace('__SOURCES__',CORE_RETIREMENT_SOURCE_PATHS_V1.map(path=>literal(join(directory,path))).join(',')).replace('__PREFIX__',prefix);
+`.replace('__ROOT__',literal(directory)).replace('__NODE__',literal(process.execPath)).replace('__SCRIPTS__',literal(join(directory,'scripts/windows'))).replace('__SOURCES__',[...CORE_RETIREMENT_SOURCE_PATHS_V1,'scripts/windows/sovereign-source-fixture-toolchain-v1.ps1'].map(path=>literal(join(directory,path))).join(',')).replace('__PREFIX__',prefix);
+ const projection=projectCoreToolFixtureV1('entry-driver',canonical);
+ writeFileSync(join(directory,'TEST_ONLY-entry-driver-projection.json'),JSON.stringify(projection.receipt));
+ return projection.bytes.toString('utf8');
 }
 async function exerciseEntryScenario(scenario){
- const directory=mkdtempSync(join('C:\\Users\\Stephan Callear\\AppData\\Local\\Temp','stph-core-entry-fixture-')),originalReal=realpathSync(directory),original=statSync(directory,{bigint:true});let ownedOwner,driverPending;
+ const directory=mkdtempSync(join(realpathSync.native(tmpdir()),'stph-core-entry-fixture-')),originalReal=realpathSync(directory),original=statSync(directory,{bigint:true});let ownedOwner,driverPending,driverTerminal;
  try{
   for(const path of CORE_RETIREMENT_SOURCE_PATHS_V1){mkdirSync(dirname(join(directory,path)),{recursive:true});writeFileSync(join(directory,path),readFileSync(join(root,path)));}
+  writeFileSync(join(directory,'scripts/windows/sovereign-source-fixture-toolchain-v1.ps1'),readFileSync(join(root,'scripts/windows/sovereign-source-fixture-toolchain-v1.ps1')));
   gitCommand(directory,['init','--quiet','--initial-branch=main']);gitCommand(directory,['add','--all']);gitCommand(directory,['commit','--quiet','-m','compile-bound Core entry source fixture']);
   const head=gitCommand(directory,['rev-parse','HEAD']).trim();gitCommand(directory,['update-ref','refs/remotes/origin/main',head]);const proof=rawProof(directory,head),nonce=randomBytes(16).toString('hex');
   const sid=execFileSync(ps,['-NoProfile','-NonInteractive','-Command','[Console]::Write([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)'],{encoding:'utf8',env:environment,timeout:10000});
@@ -75,7 +82,7 @@ async function exerciseEntryScenario(scenario){
   const script=join(directory,'scripts/windows/full-entry-fixture.ps1');writeFileSync(script,driver(directory));
   const workspace=join(directory,'fixture-workspace');
   const gate=join(directory,'fixture-before-commit.gate'),ready=join(directory,'fixture-before-commit.ready');
-  const waitReady=async()=>{for(let i=0;i<400;i++){if(existsSync(ready))return;await delay(25);}throw new Error('ENTRY_FIXTURE_READY_DEADLINE');};
+  const waitReady=async()=>{for(let i=0;i<400;i++){if(existsSync(ready))return;if(driverTerminal!==undefined)throw new Error('ENTRY_FIXTURE_TERMINAL_BEFORE_READY:'+driverTerminal+(existsSync(join(directory,'package/fixture-result.txt'))?readFileSync(join(directory,'package/fixture-result.txt'),'utf8'):''));await delay(25);}throw new Error('ENTRY_FIXTURE_READY_DEADLINE');};
   const contender=()=>acquireSharedWorkspaceOperationLock(workspace,['status','source-mutation-lease-operation.lock'],{repoRoot:root,operationLockTimeoutMs:120,operationLockRetryMs:10,operationStaleLockMs:1});
   const action=async context=>{
    assert.equal(context.leaseOperationGuardIsAuthority,false);assert.equal(await context.verifyOwnership(),true);const lease=await readSourceMutationLease({root:workspace,repoRoot:root});assert.equal(lease.ok,true);assert.equal(lease.present,false);
@@ -89,7 +96,7 @@ async function exerciseEntryScenario(scenario){
    await runPs(script,['-Action','Bootstrap']);
    if(scenario==='stale-source')writeFileSync(join(directory,CORE_RETIREMENT_SOURCE_PATHS_V1[0]),'changed source fixture\n');
    if(['success','early-release','owner-exit'].includes(scenario))writeFileSync(gate,'COMPILE_BOUND_FIXTURE');
-   driverPending=runPs(script,['-Action','RunBootstrap']);
+   driverPending=runPs(script,['-Action','RunBootstrap']).then(value=>{driverTerminal=value;return value;},error=>{driverTerminal=error.message;throw error;});
    if(scenario==='early-release'){await waitReady();return {ok:true,sourceOnly:true};}
    if(scenario==='owner-exit'){
     await waitReady();ownedOwner.send('EXIT');await new Promise(resolve=>ownedOwner.once('exit',resolve));

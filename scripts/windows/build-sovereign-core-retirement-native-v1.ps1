@@ -22,7 +22,7 @@ $ownedBytes=[IO.File]::ReadAllBytes($ownedSource)
 if($ownedBytes.Length-lt1024-or$ownedBytes.Length-gt131072){throw 'CORE_RETIREMENT_BUILD_PRIMITIVE_BOUND'}
 $sha=[Security.Cryptography.SHA256]::Create()
 try{$ownedDigest=([BitConverter]::ToString($sha.ComputeHash($ownedBytes))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
-if($ownedDigest-cne'ea3665deba89ebdb8a53631171fe9c207508ea64e65a2bf91e4aa6677f84556b'){throw 'CORE_RETIREMENT_BUILD_PRIMITIVE_CHANGED'}
+if($ownedDigest-cne'6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'){throw 'CORE_RETIREMENT_BUILD_PRIMITIVE_CHANGED'}
 $owned=[Text.UTF8Encoding]::new($false,$true).GetString($ownedBytes).Replace([string][char]13,'')
 $begin=$owned.IndexOf('function Quote-Argument([string]$argument){',[StringComparison]::Ordinal)
 $end=$owned.IndexOf('$script:OwnerObserverCompilerCustodyUnresolvedV1=$false',$begin,[StringComparison]::Ordinal)

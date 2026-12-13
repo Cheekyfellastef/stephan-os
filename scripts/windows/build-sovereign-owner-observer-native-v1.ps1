@@ -40,7 +40,7 @@ if([IO.File]::Exists($binary) -or [IO.File]::Exists($object)){throw 'OWNER_NATIV
 function Digest([string]$file){return (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()}
 function Quote-Argument([string]$argument){
   if($argument -notmatch '[\s"]'){return $argument}
-  return '"'+[regex]::Replace($argument,'(\\*)("|$)',{param($match)
+  return '"'+[regex]::Replace(${argument},'(\\*)("|$)',{param($match)
     $slashes=$match.Groups[1].Value
     if($match.Groups[2].Value -eq '"'){return $slashes+$slashes+'\"'}
     return $slashes+$slashes

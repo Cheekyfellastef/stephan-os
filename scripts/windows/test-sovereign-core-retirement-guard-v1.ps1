@@ -1,5 +1,5 @@
 # Source-only normal-token proof. No production image is executed or installed.
-param()
+param([Parameter(Mandatory=$true)][string]$FixtureNodePath)
 $ErrorActionPreference='Stop'
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 try{if(([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'CORE_RETIREMENT_FIXTURE_NORMAL_TOKEN_REQUIRED'}}finally{$identity.Dispose()}
@@ -10,7 +10,7 @@ $framework='C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
 $units=@('SovereignOwnerObservationNativeV1.cs','SovereignOwnerObservationIdentityV1.cs','SovereignOwnerObservationPipeV1.cs','StephanosCoreLockRecoveryV1.cs','SovereignCoreLockRetirementGuardV1.cs','SovereignCoreRetirementProtectedContextV1.cs')|ForEach-Object{Join-Path $PSScriptRoot $_}
 $fixtureSource=Join-Path $PSScriptRoot 'fixtures\SovereignCoreRetirementGuardFixturesV1.cs'
 $cpp=Join-Path $PSScriptRoot 'SovereignCoreLockRetirementBootstrapV1.cpp'
-$sourcePaths=@($units)+@($fixtureSource,$cpp,(Join-Path $PSScriptRoot 'SovereignOwnerObservationNativeSupportV1.h'),$PSCommandPath)
+$sourcePaths=@($units)+@($fixtureSource,$cpp,(Join-Path $PSScriptRoot 'SovereignOwnerObservationNativeSupportV1.h'),$PSCommandPath,(Join-Path $PSScriptRoot 'sovereign-source-fixture-toolchain-v1.ps1'))
 $before=@{};foreach($path in $sourcePaths){$before[$path]=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
 # Reuse the exact already-owned atomic compiler/child Job transaction. This
 # normal test process owns SELF; each compiler/fixture and all descendants join
@@ -20,14 +20,14 @@ $ownedBytes=[IO.File]::ReadAllBytes($ownedSource)
 if($ownedBytes.Length-lt 1024-or$ownedBytes.Length-gt 131072){throw 'CORE_RETIREMENT_OWNED_PRIMITIVE_SOURCE_BOUND'}
 $ownedSha=[Security.Cryptography.SHA256]::Create()
 try{$ownedDigest=([BitConverter]::ToString($ownedSha.ComputeHash($ownedBytes))).Replace('-','').ToLowerInvariant()}finally{$ownedSha.Dispose()}
-if($ownedDigest-cne 'ea3665deba89ebdb8a53631171fe9c207508ea64e65a2bf91e4aa6677f84556b'){throw 'CORE_RETIREMENT_OWNED_PRIMITIVE_SOURCE_CHANGED'}
+if($ownedDigest-cne '6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'){throw 'CORE_RETIREMENT_OWNED_PRIMITIVE_SOURCE_CHANGED'}
 $owned=[Text.UTF8Encoding]::new($false,$true).GetString($ownedBytes).Replace([string][char]13,'')
 $begin=$owned.IndexOf('function Quote-Argument([string]$argument){',[StringComparison]::Ordinal)
 $end=$owned.IndexOf('$script:OwnerObserverCompilerCustodyUnresolvedV1=$false',$begin,[StringComparison]::Ordinal)
 if($begin-lt 0-or$end-le$begin){throw 'CORE_RETIREMENT_OWNED_PRIMITIVE_BOUNDARY_UNPROVEN'}
 . ([ScriptBlock]::Create($owned.Substring($begin,$end-$begin)))
 $script:OwnerObserverCompilerCustodyUnresolvedV1=$false
-$sourcePaths+=@($ownedSource);$before[$ownedSource]='ea3665deba89ebdb8a53631171fe9c207508ea64e65a2bf91e4aa6677f84556b'
+$sourcePaths+=@($ownedSource);$before[$ownedSource]='6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'
 $script:CoreRetirementProofPinsV1=[Collections.Generic.List[IDisposable]]::new()
 $script:CoreRetirementProofPinHashesV1=[ordered]@{}
 function Pin-CoreRetirementProofInputV1([string]$Path,[string]$ExpectedDigest){
@@ -54,11 +54,14 @@ function Pin-CoreRetirementProofInputV1([string]$Path,[string]$ExpectedDigest){
 # replacement; leaf read handles share no write/delete access through final Job
 # accounting and process exit. This is source proof, not compiler qualification.
 foreach($path in $sourcePaths){Pin-CoreRetirementProofInputV1 $path $before[$path]}
-foreach($path in @((Join-Path $framework 'csc.exe'),'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\cl.exe','C:\Program Files\nodejs\node.exe')){Pin-CoreRetirementProofInputV1 $path ''}
+. (Join-Path $PSScriptRoot 'sovereign-source-fixture-toolchain-v1.ps1')
+$fixtureTools=Get-SovereignSourceFixtureToolchainV1 -FixtureNodeImage $FixtureNodePath
+$toolset=$fixtureTools.toolset;$sdk=$fixtureTools.sdkRoot;$sdkVersion=$fixtureTools.sdkVersion
+foreach($path in @((Join-Path $framework 'csc.exe'),$fixtureTools.compilerPath,$fixtureTools.nodeImage)){Pin-CoreRetirementProofInputV1 $path ''}
 foreach($name in @('mscorlib.dll','System.dll','System.Core.dll','System.Web.Extensions.dll')){Pin-CoreRetirementProofInputV1 (Join-Path $framework $name) ''}
 $script:CoreRetirementOwnedResultsV1=[Collections.Generic.List[object]]::new()
 function Invoke-OwnedCompile([string]$File,[string[]]$Arguments){
-  $compiler=$File;$arguments=$Arguments;$output=$scratch;$sdkBin='C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64'
+  $compiler=$File;$arguments=$Arguments;$output=$scratch;$sdkBin=Join-Path $sdk ('bin\'+$sdkVersion+'\x64')
   $result=Invoke-OwnerCompilerInJobV1
   if($result.ExitCode-ne 0-or -not$result.DescendantsExited){throw ('CORE_RETIREMENT_OWNED_PROOF_FAILED:'+$result.StandardOutput+$result.StandardError)}
   Assert-BuildDescendantsExited
@@ -66,6 +69,16 @@ function Invoke-OwnedCompile([string]$File,[string[]]$Arguments){
   return $result
 }
 $common=@('/nologo','/noconfig','/nostdlib+','/platform:x64','/target:winexe','/optimize+','/warnaserror+')
+$canonicalFixture=[IO.File]::ReadAllText($fixtureSource)
+$nodeLiteral='C:\Program Files\nodejs\node.exe'
+if(($canonicalFixture.Split(@($nodeLiteral),[StringSplitOptions]::None)).Count-ne2){throw 'CORE_FIXTURE_NODE_PROJECTION_COUNT'}
+$projectedFixture=$canonicalFixture.Replace($nodeLiteral,$fixtureTools.nodeImage)
+if($projectedFixture.Replace($fixtureTools.nodeImage,$nodeLiteral)-cne$canonicalFixture){throw 'CORE_FIXTURE_NODE_PROJECTION_NOT_REVERSIBLE'}
+$fixtureSource=Join-Path $scratch 'TEST_ONLY-SovereignCoreRetirementGuardFixturesV1.cs'
+[IO.File]::WriteAllText($fixtureSource,$projectedFixture,[Text.UTF8Encoding]::new($false))
+Pin-CoreRetirementProofInputV1 $fixtureSource ''
+$projectionSha=[Security.Cryptography.SHA256]::Create()
+try{$fixtureProjection=[ordered]@{testOnly=$true;qualification='UNQUALIFIED';projectionApplied=($canonicalFixture-cne$projectedFixture);substitutionCount=1;canonicalSha256=([BitConverter]::ToString($projectionSha.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonicalFixture)))).Replace('-','').ToLowerInvariant();projectedSha256=([BitConverter]::ToString($projectionSha.ComputeHash([Text.Encoding]::UTF8.GetBytes($projectedFixture)))).Replace('-','').ToLowerInvariant()}}finally{$projectionSha.Dispose()}
 foreach($name in @('mscorlib.dll','System.dll','System.Core.dll','System.Web.Extensions.dll')){$common+='/reference:'+(Join-Path $framework $name)}
 $production=Join-Path $scratch 'core-retirement-UNQUALIFIED-compile-only.exe'
 $null=Invoke-OwnedCompile (Join-Path $framework 'csc.exe') ($common+@('/main:Stephanos.Sovereign.CoreRetirement.SovereignCoreLockRetirementGuardEntryV1',('/out:'+$production))+$units)
@@ -73,8 +86,6 @@ Pin-CoreRetirementProofInputV1 $production ''
 $fixture=Join-Path $scratch 'core-retirement-harmless-fixtures.exe'
 $null=Invoke-OwnedCompile (Join-Path $framework 'csc.exe') ($common+@('/define:CORE_RETIREMENT_FIXTURE_V1','/main:Stephanos.Sovereign.CoreRetirement.SovereignCoreRetirementGuardFixturesV1',('/out:'+$fixture))+$units+@($fixtureSource))
 Pin-CoreRetirementProofInputV1 $fixture ''
-$toolset='C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207'
-$sdk='C:\Program Files (x86)\Windows Kits\10';$sdkVersion='10.0.26100.0'
 $native=Join-Path $scratch 'core-retirement-native-UNQUALIFIED-never-run.exe'
 $config=Join-Path $scratch 'SovereignCoreRetirementConfigV1.h';$package=Join-Path $scratch 'SovereignCoreRetirementPackageV1.h'
 $configText=@'
@@ -111,6 +122,7 @@ $result=Invoke-OwnedCompile $fixture @()
 [Console]::Write($result.StandardOutput)
 foreach($path in $sourcePaths){if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()-cne $before[$path]){throw 'CORE_RETIREMENT_PROOF_SOURCE_CHANGED'}}
 foreach($path in @($production,$native,$fixture)){$bytes=[IO.File]::ReadAllBytes($path);$pe=[BitConverter]::ToUInt32($bytes,0x3c);if([BitConverter]::ToUInt16($bytes,$pe+4)-ne 0x8664 -or [BitConverter]::ToUInt16($bytes,$pe+92)-ne 2){throw 'CORE_RETIREMENT_X64_GUI_IMAGE_UNPROVEN'}}
-$receipt=[ordered]@{schemaVersion='stephanos.core-retirement-source-proof.v1';productionCompilePassed=$true;nativeBootstrapCompilePassed=$true;fixtureExecuted=$true;ownedAtomicJobPrimitiveReused=$true;compilerAndFixtureDescendantsExited=$true;ownedProcesses=$script:CoreRetirementOwnedResultsV1;sourceBeforeAfterStable=$true;explicitSourcesAndOutputsReadPinned=$true;pinnedInputs=$script:CoreRetirementProofPinHashesV1;sources=$before;productionImageExecuted=$false;nativeBootstrapExecuted=$false;productionIncidentIngress='UNIMPLEMENTED';specialistQualified=$false;installed=$false;lockAccessedOutsideFixtures=$false;runtimeQualificationGranted=$false;directory=$scratch}
+Assert-SovereignSourceFixtureToolchainStableV1
+$receipt=[ordered]@{schemaVersion='stephanos.core-retirement-source-proof.v1';productionCompilePassed=$true;nativeBootstrapCompilePassed=$true;fixtureExecuted=$true;ownedAtomicJobPrimitiveReused=$true;compilerAndFixtureDescendantsExited=$true;ownedProcesses=$script:CoreRetirementOwnedResultsV1;sourceBeforeAfterStable=$true;explicitSourcesAndOutputsReadPinned=$true;pinnedInputs=$script:CoreRetirementProofPinHashesV1;sources=$before;toolchain=$fixtureTools;fixtureProjection=$fixtureProjection;productionImageExecuted=$false;nativeBootstrapExecuted=$false;productionIncidentIngress='UNPROVEN';specialistQualified=$false;installed=$false;lockAccessedOutsideFixtures=$false;runtimeQualificationGranted=$false;directory=$scratch}
 [IO.File]::WriteAllText((Join-Path $scratch 'receipt.json'),($receipt|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
 [Console]::WriteLine('CORE_RETIREMENT_SOURCE_PROOF_PASS;productionCompile=true;nativeBootstrapCompile=true;productionImagesExecuted=false;installed=false;runtimeQualified=false;receipt='+(Join-Path $scratch 'receipt.json'))

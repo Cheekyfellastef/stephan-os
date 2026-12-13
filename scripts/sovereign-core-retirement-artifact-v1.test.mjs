@@ -61,7 +61,7 @@ test('Core commitment closes actual local producer imports and compiled context 
 });
 test('actual normal native guard source/fixture proof',{skip:process.platform!=='win32',timeout:120000},()=>{
  const script=fileURLToPath(new URL('./windows/test-sovereign-core-retirement-guard-v1.ps1',import.meta.url));
- const output=execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script],{encoding:'utf8',timeout:120000,maxBuffer:1048576,
+ const output=execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,'-FixtureNodePath',process.execPath],{encoding:'utf8',timeout:120000,maxBuffer:1048576,
   env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',PSModulePath:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',TEMP:process.env.TEMP,TMP:process.env.TMP}});
  assert.match(output,/CORE_RETIREMENT_GUARD_FIXTURES_PASS;assertions=[1-9][0-9]+/);assert.match(output,/CORE_RETIREMENT_SOURCE_PROOF_PASS;productionCompile=true;nativeBootstrapCompile=true;productionImagesExecuted=false/);
 });

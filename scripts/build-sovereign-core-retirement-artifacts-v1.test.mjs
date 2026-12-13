@@ -8,6 +8,7 @@ import { buildCoreRetirementCapturedBuildInvocationV1 as buildInvocation,
   buildCoreRetirementApprovalInvocationV1, prepareCoreRetirementArtifactsV1 }
   from './build-sovereign-core-retirement-artifacts-v1.mjs';
 import { CORE_RETIREMENT_SOURCE_PATHS_V1 } from './sovereign-core-retirement-artifact-v1.mjs';
+import {createCapturedSourceFixtureV1,renderCapturedSourceFixtureV1,projectCoreToolFixtureV1} from './fixtures/windows-source-proof-host-v1.mjs';
 
 const staging = 'C:\\Users\\Stephan Callear\\AppData\\Local\\Temp';
 const prefix = staging + '\\CoreRetirementPrepared-';
@@ -100,10 +101,8 @@ function removeOwnedFixture(directory) {
 }
 
 function executeFixture(t, mutate, scriptSource = probe) {
-  const directory = directoryFor(randomBytes(16).toString('hex'));
-  mkdirSync(staging, { recursive: true });
-  mkdirSync(directory); // Own this exact directory exclusively before cleanup.
-  t.after(() => removeOwnedFixture(directory));
+  const scope=createCapturedSourceFixtureV1('core',directoryFor(randomBytes(16).toString('hex')));
+  const directory=scope.directory;t.after(()=>scope.dispose());
   const expectedInputs = [];
   for (const path of CORE_RETIREMENT_SOURCE_PATHS_V1) {
     const destination = win32.join(directory, 'source', ...path.split('/'));
@@ -119,7 +118,8 @@ function executeFixture(t, mutate, scriptSource = probe) {
   expectedInputs.push(Object.freeze({ path: manifest, bytes: manifestBytes.length, sha256: sha256(manifestBytes) }));
   writeFileSync(win32.join(directory, 'TEST_ONLY_DO_NOT_INSTALL.json'),
     JSON.stringify({ testOnly: true, compilerInvoked: false, installed: false }), { flag: 'wx' });
-  const script = buildInvocation({ directory, target: 'Guard', expectedInputs });
+  const {script,receipt}=renderCapturedSourceFixtureV1('core',directory,'Guard',expectedInputs);
+  t.diagnostic(JSON.stringify(receipt));
   mutate?.(directory);
   const child = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
@@ -190,8 +190,8 @@ test('optional original-source fence metadata cannot accept a grant flag, access
 });
 
 test('real normal compiler adapter proves both image roles in a private unqualified package without executing either image', { ...windowsOnly, timeout: 120000 }, t => {
-  const directory = directoryFor(randomBytes(16).toString('hex'));
-  mkdirSync(directory); t.after(() => removeOwnedFixture(directory));
+  const scope=createCapturedSourceFixtureV1('core',directoryFor(randomBytes(16).toString('hex')));
+  const directory=scope.directory;t.after(()=>scope.dispose());
   mkdirSync(win32.join(directory, 'headers')); mkdirSync(win32.join(directory, 'output'));
   const expected = new Map();
   const capture = (path, value) => {
@@ -209,6 +209,7 @@ test('real normal compiler adapter proves both image roles in a private unqualif
     else if (path.endsWith('.cpp')) bytes = '#include "SovereignOwnerObservationNativeSupportV1.h"\n'
       + '#if __has_include(<stephanos-unrecorded-core-fixture.h>)\n#error UNRECORDED_GENERATED_HEADER_ENTERED\n#endif\n'
       + '#ifndef CORE_COMPILE_FIXTURE\n#error EXACT_CONFIG_NOT_FORCED\n#endif\nint wmain(int,wchar_t**) { return 2; }\n';
+    if(path===buildScriptName){const projected=projectCoreToolFixtureV1('build-script',bytes);bytes=projected.bytes;t.diagnostic(JSON.stringify(projected.receipt));}
     capture(win32.join(directory, 'source', ...path.split('/')), bytes);
   }
   capture(win32.join(directory, 'headers', 'Stephanos.CoreRetirement.ManifestV1'), 'UNQUALIFIED_RESOURCE_DO_NOT_EXECUTE');
@@ -216,7 +217,8 @@ test('real normal compiler adapter proves both image roles in a private unqualif
     writeFileSync(win32.join(directory, 'headers', name), '#error UNRECORDED_GENERATED_HEADER_ENTERED\n');
   writeFileSync(win32.join(directory, 'TEST_ONLY_DO_NOT_INSTALL.json'), JSON.stringify({ testOnly: true, productionImagesExecuted: false, installed: false }));
   const run = target => {
-    const body = buildInvocation({ directory, target, expectedInputs: [...expected.values()] });
+    const {script:body,receipt:projection}=renderCapturedSourceFixtureV1('core',directory,target,[...expected.values()]);
+    t.diagnostic(JSON.stringify(projection));
     const child = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(body, 'utf16le').toString('base64')],
       { cwd: directory, windowsHide: true, shell: false, timeout: 90000, maxBuffer: 1048576, encoding: 'utf8',

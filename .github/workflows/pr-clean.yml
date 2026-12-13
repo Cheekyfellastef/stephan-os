@@ -22,3 +22,6 @@ jobs:
 
       - name: Verify canonical fixed runtime dependency closure on every PR
         run: node --test scripts/sovereign-fixed-runtime-source-closure-guard.test.mjs
+
+      - name: Verify launcher and compiler script guard on every PR
+        run: node --test scripts/guard-launcher-scripts.test.mjs

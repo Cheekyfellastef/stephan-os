@@ -129,6 +129,59 @@ on:
       - 'scripts/windows/SovereignMaintenanceSourceJobV3.cs'
       - 'shared/agents/stephanosCoreDaemonV1*'
       - '.github/workflows/sovereign-core-repair-custody.yml'
+      - 'scripts/sovereign-fixed-runtime-installer-v1.test.mjs'
+      - 'scripts/sovereign-fixed-runtime-adoption-v1.test.mjs'
+      - 'scripts/sovereign-fixed-runtime-directory-package-v1.test.mjs'
+      - 'scripts/sovereign-fixed-runtime-install-source-package-v1.test.mjs'
+      - 'scripts/sovereign-fixed-runtime-identity-v1.test.mjs'
+      - 'scripts/sovereign-fixed-runtime-parent-v1.test.mjs'
+      - 'scripts/sovereign-fixed-runtime-source-closure-guard.test.mjs'
+      - 'scripts/battle-bridge-post-sync-refresh.test.mjs'
+      - 'shared/agents/sovereignSignedExecutorObservationV1.test.mjs'
+      - 'shared/agents/windowsAuthoritySovereignFixedRuntimeReviewV1.test.mjs'
+      - 'shared/agents/windowsAuthorityStephanosCoreDaemonReviewV1.test.mjs'
+      - 'scripts/sovereign-owner-observation-source-adoption-v1.test.mjs'
+      - 'scripts/build-sovereign-owner-observer-artifacts-v1.test.mjs'
+      - 'scripts/sovereign-owner-observation-native-acl-v1.test.mjs'
+      - 'scripts/sovereign-owner-observation-acl-v1.test.mjs'
+      - 'scripts/guard-launcher-scripts.test.mjs'
+      - 'scripts/sovereign-core-retirement-artifact-v1.test.mjs'
+      - 'scripts/build-sovereign-core-retirement-artifacts-v1.test.mjs'
+      - 'scripts/sovereign-core-retirement-entry-v1.test.mjs'
+      - 'shared/agents/executionReceiptV1.test.mjs'
+      - 'scripts/sovereign-core-retirement-ci-contract-v1.test.mjs'
+      - 'scripts/guard-launcher-scripts.mjs'
+      - 'scripts/launcher-script-powershell-parser-v1.mjs'
+      - 'scripts/windows/analyze-launcher-scripts-v1.ps1'
+      - 'scripts/windows/configure-sovereign-commander-chatgpt-tunnel.ps1'
+      - 'scripts/windows/forge-wsl2-desktop-bootstrap-v1.ps1'
+      - 'scripts/windows/request-battle-bridge-recovery-openclaw.ps1'
+      - 'scripts/windows/request-battle-bridge-recovery.ps1'
+      - 'scripts/windows/request-battle-bridge-recovery-openclaw.test.mjs'
+      - 'scripts/battle-bridge-recovery-canonical-mailbox-authority.test.mjs'
+      - 'scripts/battle-bridge-recovery-mesh-installer.test.mjs'
+      - 'scripts/battle-bridge-recovery-wake-safe-blocker.test.mjs'
+      - 'shared/agents/sovereignCommanderChatGPTTunnel.test.mjs'
+      - 'shared/agents/forgeWsl2DesktopBootstrapProductionV1.test.mjs'
+      - 'shared/agents/forgeShadowWsl2AuthorizationV1.test.mjs'
+      - 'shared/agents/windowsAuthorityForgeWsl2PrerequisiteReviewV1.test.mjs'
+      - 'shared/agents/windowsAuthoritySovereignFixedRuntimeReviewV1.mjs'
+      - 'shared/agents/windowsAuthorityStephanosCoreDaemonReviewV1.mjs'
+      - 'scripts/governor-progress-repair.test.mjs'
+      - 'scripts/windows/run-sovereign-core-source-fixtures-ci-v1.ps1'
+      - 'scripts/windows/fixtures/SovereignCoreSourceCiLauncherV1.cs'
+      - 'scripts/sovereign-core-source-ci-launcher-v1.test.mjs'
+      - 'scripts/windows-source-proof-host-v1.test.mjs'
+      - 'scripts/fixtures/windows-source-proof-host-v1.mjs'
+      - 'scripts/windows/sovereign-source-fixture-toolchain-v1.ps1'
+      - 'scripts/windows/sovereign-core-source-fixtures-child-v1.ps1'
+      - 'scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1'
+      - 'scripts/sovereign-source-fixture-python-v1.test.mjs'
+      - 'scripts/windows/starfield-native-build/pinned_python_runtime.ps1'
+      - 'scripts/windows/starfield-native-build/python_runtime_v1.json'
+      - 'scripts/windows/starfield-native-build/owned_job.py'
+      - 'scripts/windows/starfield-native-build/native_build.py'
+      - 'scripts/windows/starfield-native-build/governor_owner_fixture.py'
 permissions:
   contents: read
 jobs:
@@ -137,8 +190,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 6
+    # Matrix labels preserve existing required check identities. The actual
+    # Windows image is pinned to VS17; token and tools are measured in the child.
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-2022' || matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -157,38 +212,17 @@ jobs:
         run: node --test scripts/sovereign-maintenance-os-anchor-v1.test.mjs
       - name: Native installer source Job and pinned bootstrap proof
         run: node --test scripts/sovereign-maintenance-installer-source-job-v3.test.mjs
+      - name: Prepare the exact Python package for the source-only fixture
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1
       - name: Observe the actual Windows Core source-proof host
         if: runner.os == 'Windows'
         shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-          try {
-            $normalToken = $identity.ImpersonationLevel -eq [Security.Principal.TokenImpersonationLevel]::None -and
-              -not ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-          } finally { $identity.Dispose() }
-          $requiredTools = @(
-            'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe',
-            'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\cl.exe',
-            'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\dumpbin.exe'
-          )
-          $toolsPresent = @($requiredTools | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) }).Count -eq 0
-          [ordered]@{schemaVersion='stephanos.core-source-proof-host.v1';normalPrimaryTokenObserved=$normalToken;fixedToolsPresent=$toolsPresent;installedRuntimeQualificationGranted=$false} | ConvertTo-Json -Compress
-          if (-not $normalToken -or -not $toolsPresent) { throw 'WINDOWS_CORE_SOURCE_PROOF_HOST_UNQUALIFIED' }
+        run: ./scripts/windows/run-sovereign-core-source-fixtures-ci-v1.ps1
       - name: Bounded owner observer and affected runtime source contracts
-        run: node --test scripts/sovereign-owner-observation-v1.test.mjs
-      - name: Disposable native owner observation fixtures on Windows
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: ./scripts/windows/test-sovereign-owner-observation-v1.ps1
-      - name: Unmanaged launcher custody fixtures on Windows
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $headers = Join-Path $env:RUNNER_TEMP 'owner-observer-fixture-headers'
-          $output = Join-Path $env:RUNNER_TEMP 'owner-observer-fixture-output'
-          New-Item -ItemType Directory -Path $headers, $output -ErrorAction Stop | Out-Null
-          ./scripts/windows/build-sovereign-owner-observer-native-v1.ps1 -Target Fixtures -GeneratedHeaderDirectory $headers -OutputDirectory $output
+        if: runner.os != 'Windows'
+        run: node --test scripts/sovereign-owner-observation-v1.test.mjs scripts/windows-source-proof-host-v1.test.mjs scripts/sovereign-core-source-ci-launcher-v1.test.mjs
       - name: Separate installed reviewer code custody and native physical fixtures
         env:
           STEPHANOS_REVIEWER_NATIVE_FIXTURE: ${{ runner.os == 'Windows' && '1' || '0' }}

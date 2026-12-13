@@ -127,9 +127,9 @@ function Consume-ElevatedReceipt {
     try {
         $json = Get-Content -LiteralPath $ReceiptPath -Raw -Encoding UTF8
         $receipt = $json | ConvertFrom-Json -ErrorAction Stop
-        if ($receipt.schemaVersion -ne 'stephanos.forge-wsl2-prerequisite-receipt.v1'
-            -or $receipt.repository -ne $Repository
-            -or ([string]$receipt.expectedHead).ToLowerInvariant() -ne $ExpectedHead) {
+        if ($receipt.schemaVersion -ne 'stephanos.forge-wsl2-prerequisite-receipt.v1' -or
+            $receipt.repository -ne $Repository -or
+            ([string]$receipt.expectedHead).ToLowerInvariant() -ne $ExpectedHead) {
             Remove-Item -LiteralPath $ReceiptPath -Force -ErrorAction SilentlyContinue
             Exit-Blocked 'WSL2_ELEVATED_RECEIPT_INVALID'
         }
