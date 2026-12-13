@@ -4,6 +4,7 @@ import {
   appendFile,
   mkdir,
   open,
+  opendir,
   readFile,
   readdir,
   rename,
@@ -22,6 +23,7 @@ const MISSION_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{2,127}$/;
 const EVENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{7,127}$/;
 const LOCK_ATTEMPTS = 40;
 const LOCK_DELAY_MS = 50;
+const MAX_LEGACY_MISSION_ROOT_ENTRIES = 4096;
 export const MISSION_STATE_LOCK_BUSY = 'MISSION_STATE_LOCK_BUSY';
 
 function text(value, fallback = '') {
@@ -96,7 +98,9 @@ function missionPaths(root, missionId) {
     root: resolvedRoot,
     statePath: resolve(resolvedRoot, `${safeId}.state.json`),
     eventPath: resolve(resolvedRoot, `${safeId}.events.ndjson`),
-    lockPath: resolve(resolvedRoot, `${safeId}.lock`),
+    // Equivalent original/elastic identities share the original owner's lock
+    // for creation, transitions, queue publication and every pickup kind.
+    lockPath: resolve(resolvedRoot, `${legacyMissionOwner(safeId) || safeId}.lock`),
     safeId,
   };
 }
@@ -347,11 +351,21 @@ export function legacyMissionOwner(id) {
   return '';
 }
 
-async function assertNoOtherIdentity(paths, missionId) {
+async function assertNoOtherIdentity(paths) {
+  const missionId = paths.safeId;
   const owner = legacyMissionOwner(missionId);
-  for (const entry of await readdir(paths.root)) {
-    const id = entry.toLowerCase().replace(/\.(state\.json|events\.ndjson)$/, '');
-    if (id !== entry.toLowerCase() && id !== missionId && legacyMissionOwner(id) === owner)
+  if (!owner) return;
+  // Count every entry to prove the family inventory completed. Async directory
+  // iteration closes on success, refusal or read failure; never follow entries
+  // or infer release from their contents, type or apparent terminal state.
+  const directory = await opendir(paths.root);
+  let inspected = 0;
+  for await (const entry of directory) {
+    if (++inspected > MAX_LEGACY_MISSION_ROOT_ENTRIES)
+      throw new Error('LEGACY_MISSION_ALIAS_OCCUPIED');
+    const name = entry.name.toLowerCase();
+    const id = name.replace(/\.(state\.json|events\.ndjson)$/, '');
+    if (id !== name && id !== missionId && legacyMissionOwner(id) === owner)
       throw new Error('LEGACY_MISSION_ALIAS_OCCUPIED');
   }
 }
@@ -365,12 +379,12 @@ export async function createMissionRecord(input, options = {}) {
   });
   const paths = missionPaths(root, state.missionId);
   await mkdir(paths.root, { recursive: true });
-  const owner = legacyMissionOwner(state.missionId);
+  const owner = legacyMissionOwner(paths.safeId);
   if (!owner) return persistMissionCreation(state, paths, options);
   const lock = missionPaths(root, owner).lockPath;
   const handle = await acquireLock(lock);
   try {
-    await assertNoOtherIdentity(paths,state.missionId);
+    await assertNoOtherIdentity(paths);
     try {
       await readFile(paths.eventPath);
       throw new Error('LEGACY_MISSION_HISTORY_OCCUPIED');
@@ -448,6 +462,7 @@ export async function runWithMissionStatePrecondition(
   await mkdir(paths.root, { recursive: true });
   const lockHandle = await acquireLock(paths.lockPath);
   try {
+    await assertNoOtherIdentity(paths);
     const stored = JSON.parse(await readFile(paths.statePath, 'utf8'));
     const current = await reconcilePendingQuarantineAudit(stored, paths, options);
     if (missionStatePreconditionFailed(current, precondition)) {
@@ -503,6 +518,7 @@ export async function appendMissionEvent(missionId, event, options = {}) {
   await mkdir(paths.root, { recursive: true });
   const lockHandle = await acquireLock(paths.lockPath);
   try {
+    await assertNoOtherIdentity(paths);
     const stored = JSON.parse(await readFile(paths.statePath, 'utf8'));
     const current = await reconcilePendingQuarantineAudit(stored, paths, options);
     // Do not advance away from the only revision that can finish this attempt.
@@ -694,20 +710,19 @@ function verifyParkingSuccessor(completed, lines, current, fail) {
 
 // The caller holds both existing locks. Only the current projection can
 // change here. No state, journal, receipt, lease or marker writes.
-async function convergeParkingSnapshot(current, paths, snapshotRoot, journal, assertIdle, fail) {
+async function convergeParkingSnapshot(current, paths, snapshotRoot, journal, fail) {
   const committed = await readFile(paths.statePath, 'utf8');
   if (!isDeepStrictEqual(JSON.parse(committed), current)
       || await readFile(paths.eventPath, 'utf8') !== journal) fail('READBACK_FAILED');
   // Even a readable pending snapshot must pass the durable writer again.
   const publish = current.storeMetadata.manualWorktreeParkingV1.projectionPending
     || !await missionSnapshotMatches(current, snapshotRoot);
-  if (await assertIdle(current) !== true) fail('CUSTODY_UNPROVEN');
   if (await readFile(paths.statePath, 'utf8') !== committed
       || await readFile(paths.eventPath, 'utf8') !== journal) fail('COMMIT_MOVED');
   const snapshot = publish
     ? await publishSnapshot(current, snapshotRoot)
     : {published:false, path:snapshotPathFor(current.missionId, snapshotRoot)};
-  if (await assertIdle(current) !== true || !await missionSnapshotMatches(current, snapshotRoot)
+  if (!await missionSnapshotMatches(current, snapshotRoot)
       || await readFile(paths.statePath, 'utf8') !== committed
       || await readFile(paths.eventPath, 'utf8') !== journal) fail('PROJECTION_READBACK_FAILED');
   return snapshot;
@@ -718,11 +733,12 @@ async function convergeParkingSnapshot(current, paths, snapshotRoot, journal, as
 // lifecycle events or infer provenance for an older unmarked revision-five state.
 export async function reconcileManualWorktreeParking(missionId, {
   root, snapshotRoot, stateSha256, journalSha256, withLeaseGuard, assertIdle,
+  withMigrationObservation,
 }) {
   const fail = code => { throw new Error('MANUAL_WORKTREE_' + code); };
   if (!root || !snapshotRoot || !/^[a-f0-9]{64}$/.test(stateSha256)
       || !/^[a-f0-9]{64}$/.test(journalSha256)
-      || typeof withLeaseGuard !== 'function' || typeof assertIdle !== 'function')
+      || typeof withLeaseGuard !== 'function')
     fail('CUSTODY_REQUIRED');
   const paths = missionPaths(root, missionId);
   const handle = await acquireLock(paths.lockPath);
@@ -763,7 +779,7 @@ export async function reconcileManualWorktreeParking(missionId, {
       if (replay && lines.length > 5) {
         if (!journal.startsWith(expected)) fail('JOURNAL_CONFLICT');
         verifyParkingSuccessor(completed, lines, current, fail);
-        const snapshot = await convergeParkingSnapshot(current, paths, snapshotRoot, journal, assertIdle, fail);
+        const snapshot = await convergeParkingSnapshot(current, paths, snapshotRoot, journal, fail);
         return {ok:true, missionId, revision:current.revision, eventId:current.storeMetadata.lastEventId,
           attemptId:retained.attemptId, projectionOnly:true, projectionRecovered:snapshot.published, snapshot};
       }
@@ -772,23 +788,36 @@ export async function reconcileManualWorktreeParking(missionId, {
         if (journal !== expected || (!isDeepStrictEqual(current,next)
             && !isDeepStrictEqual(current,completed))) fail('COMMITTED_STATE_INVALID');
       } else {
-        if (await assertIdle(state) !== true) fail('CUSTODY_UNPROVEN');
-        if (await readFile(paths.statePath,'utf8') !== stateBytes
-            || await readFile(paths.eventPath,'utf8') !== journal) fail('COMMIT_MOVED');
-        // A failed sync may leave a complete suffix readable by the next
-        // process. Confirm durability again before freeing capacity.
-        const file = await open(paths.eventPath,'a');
-        try {
-          if (journal !== expected) await file.writeFile(expected.slice(journal.length));
-          await file.sync();
-        } finally { await file.close(); }
-        if (await assertIdle(state) !== true
-            || await readFile(paths.eventPath,'utf8') !== expected
-            || await readFile(paths.statePath,'utf8') !== stateBytes) fail('COMMIT_MOVED');
-        await writeMissionJsonAtomically(paths.statePath,next,{ durable:true });
-        current = next;
+        // Fresh lifecycle changes require a retained execution observation,
+        // not a worker heartbeat or a caller's idle boolean. The adapter owns
+        // that observation and the additional lease/history admission reads.
+        if (typeof withMigrationObservation !== 'function' || typeof assertIdle !== 'function')
+          fail('CUSTODY_REQUIRED');
+        let observed = false;
+        await withMigrationObservation(async () => {
+          if (observed) fail('MIGRATION_OBSERVATION_REUSED');
+          observed = true;
+          if (await assertIdle(state) !== true) fail('CUSTODY_UNPROVEN');
+          if (await readFile(paths.statePath,'utf8') !== stateBytes
+              || await readFile(paths.eventPath,'utf8') !== journal) fail('COMMIT_MOVED');
+          // A failed sync may leave a complete suffix readable by the next
+          // process. Confirm durability again before freeing capacity.
+          const file = await open(paths.eventPath,'a');
+          try {
+            if (journal !== expected) await file.writeFile(expected.slice(journal.length));
+            await file.sync();
+          } finally { await file.close(); }
+          if (await assertIdle(state) !== true
+              || await readFile(paths.eventPath,'utf8') !== expected
+              || await readFile(paths.statePath,'utf8') !== stateBytes) fail('COMMIT_MOVED');
+          await writeMissionJsonAtomically(paths.statePath,next,{ durable:true });
+          current = next;
+        });
+        if (!observed || current !== next) fail('MIGRATION_OBSERVATION_UNPROVEN');
       }
-      const snapshot = await convergeParkingSnapshot(current, paths, snapshotRoot, expected, assertIdle, fail);
+      // Verified committed state/journal owns its current projection. Recovery
+      // must not replay migration admission or require a new global idle claim.
+      const snapshot = await convergeParkingSnapshot(current, paths, snapshotRoot, expected, fail);
       if (current.storeMetadata.manualWorktreeParkingV1.projectionPending)
         await writeMissionJsonAtomically(paths.statePath,completed,{durable:true});
       if (!isDeepStrictEqual(JSON.parse(await readFile(paths.statePath,'utf8')),completed)

@@ -664,6 +664,38 @@ function validateExactActionGrant(state, action, grant, options = {}) {
   return { valid: errors.length === 0, errors };
 }
 
+// One current-action predicate for original-domain pickup on both sides of the
+// pending rename. This never signs or verifies authorization; the existing
+// signed executor must still independently verify its complete envelope.
+export function assertMissionWorkerOriginalActionCurrent(item, state, options = {}) {
+  const payload = item?.payload;
+  const action = buildMissionWorkerAction(state, { ...options, actionGrant: item?.actionGrant || options.actionGrant });
+  const signed = action.actionKind === 'signed-openclaw-operation';
+  const claims = payload?.authorization?.claims;
+  const current = action.executable === true
+    && action.actionId === item?.actionId && action.missionId === item?.missionId
+    && item?.adapter === adapterForAction(action)
+    && payload?.actionId === item.actionId && payload?.missionId === item.missionId
+    && (signed
+      ? payload.schemaVersion === 'stephanos.mission-worker-request.v1'
+        && payload.operation === action.operation
+        && ['authorizationId', 'missionId', 'operation', 'repository', 'repositoryRoot',
+          'defaultBranch', 'baseBranch', 'branch', 'worktreePath', 'allowedFiles',
+          'changedFiles', 'singleUse', 'prNumber', 'expectedHeadSha'].every(key =>
+          isDeepStrictEqual(claims?.[key], action.claims?.[key]))
+      : isDeepStrictEqual(payload, action));
+  if (!current) throw new Error('MISSION_WORKER_ORIGINAL_ACTION_STATE_CHANGED');
+  if (options.actionGrant && !(missionWorkerActionGrantsMatchV1(item.actionGrant, options.actionGrant)
+      || isDeepStrictEqual(item.actionGrant, options.actionGrant)))
+    throw new Error('MISSION_WORKER_ORIGINAL_ACTION_GRANT_CHANGED');
+  if (item.actionGrant && (!validateExactActionGrant(state, action, item.actionGrant, options).valid
+      || !isDeepStrictEqual(item.executionBinding, durableQueueExecutionBinding(item.actionGrant))))
+    throw new Error('MISSION_WORKER_ORIGINAL_ACTION_GRANT_CHANGED');
+  if (!item.actionGrant && item.executionBinding)
+    throw new Error('MISSION_WORKER_ORIGINAL_ACTION_GRANT_CHANGED');
+  return action;
+}
+
 async function beginRepairIfRequired(state, options) {
   if (state.currentPhase !== 'REPAIR_REQUIRED') return { state, repairStarted: false };
   const round = Number.isInteger(state.repair?.currentRound) ? state.repair.currentRound + 1 : 1;

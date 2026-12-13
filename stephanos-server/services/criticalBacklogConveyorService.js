@@ -324,6 +324,13 @@ export async function recoverManualLegacyWorktree(missionId, { paths, env, expec
   return reconcileManualWorktreeParking(missionId, {
     root:paths.orchestratorRoot, snapshotRoot:paths.snapshotRoot, stateSha256, journalSha256,
     withLeaseGuard: operation => withOriginalSourceLeaseFenceGuard(operation,context),
+    async withMigrationObservation() {
+      // No authenticated producer currently proves this original signed
+      // execution domain quiescent. Heartbeat omissions are UNREPORTED, not
+      // custody. Keep fresh lifecycle migration held; committed projection
+      // recovery neither invokes this observation nor replays lifecycle work.
+      throw new Error('MANUAL_WORKTREE_EXECUTION_DOMAIN_UNPROVEN');
+    },
     async assertIdle(state) {
       const nowUtc = new Date().toISOString();
       const lease = await readSourceMutationLease({...context,nowUtc});
@@ -334,12 +341,7 @@ export async function recoverManualLegacyWorktree(missionId, { paths, env, expec
       // Neither age nor a terminal-looking log row establishes owner release.
       if (history.receipts.some(r => r.phase.startsWith('PRE_PR_RESERVATION_INTENT')))
         throw new Error('MANUAL_WORKTREE_RESERVATION_TERMINAL_AUTHORITY_REQUIRED');
-      const worker = JSON.parse(await readFile(path.join(context.root,'status','mission-orchestrator-worker-heartbeat.json'),'utf8'));
-      const proof = projectMissionWorkerHeartbeat(worker,{nowUtc:new Date().toISOString(),
-        expectedRepositoryRoot:paths.repoRoot,expectedHeadSha:expectedHead});
-      return proof.valid && proof.fresh && worker.lastTickVerdict === 'MISSION_WORKER_TICK_PASS'
-        && !worker.activeTaskId && !worker.activeReceiptId && !worker.executionPhase
-        && lstatSync(state.git.worktreePath).isDirectory()
+      return lstatSync(state.git.worktreePath).isDirectory()
         && lstatSync(path.join(state.git.worktreePath,'.git')).isFile()
         && manualQueueClear(state,queue);
     },

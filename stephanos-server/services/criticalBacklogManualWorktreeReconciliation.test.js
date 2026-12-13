@@ -9,9 +9,13 @@ import {promisify} from 'node:util';
 import {appendMissionEvent, createMissionRecord, reconcileManualWorktreeParking, readMissionRecord} from './missionOrchestratorStore.js';
 import {withOriginalSourceLeaseFenceGuard} from './programmeAuthorityService.js';
 import {findManualLegacyWorktreeRecoveryV1, recoverManualLegacyWorktree, requiresManualLegacyWorktreeRecoveryV1} from './criticalBacklogConveyorService.js';
+import {createMissionWorkerHeartbeatRecord, projectMissionWorkerHeartbeat} from '../../scripts/mission-orchestrator-worker-heartbeat.mjs';
 
 const id = 'critical-2002-goal-building-self-hosting';
 const hash = b => createHash('sha256').update(b).digest('hex');
+// Test-only execution observation. This fixture is not a qualified production
+// producer and supplies no evidence about installed or native execution.
+const testOnlyMigrationObservation = async operation => operation();
 async function setup(t) {
   const dir = await mkdtemp(join(tmpdir(),'legacy-backlog-'));
   t.after(() => rm(dir,{recursive:true,force:true}));
@@ -72,7 +76,8 @@ async function legacy(t) {
   const binding={stateSha256:hash(JSON.stringify(state)),journalSha256:hash(log)};
   const run=(assertIdle=async()=>true,overrides={})=>reconcileManualWorktreeParking(id,{
     root:f.root,snapshotRoot:f.snapshotRoot, stateSha256:hash(JSON.stringify(state)),journalSha256:hash(log),
-    withLeaseGuard:work=>withOriginalSourceLeaseFenceGuard(work,{root:f.workspace}),assertIdle,...overrides,
+    withLeaseGuard:work=>withOriginalSourceLeaseFenceGuard(work,{root:f.workspace}),
+    withMigrationObservation:testOnlyMigrationObservation,assertIdle,...overrides,
   });
   return {...f, ...created,run,log,binding,read:async()=>(await readMissionRecord(id,f)).state};
 }
@@ -82,6 +87,91 @@ test('refuse unknown occupancy before appending anything',async t=>{
   await assert.rejects(f.run(async()=>false),/CUSTODY_UNPROVEN/);
   assert.equal(await readFile(f.eventPath,'utf8'),f.log);
   assert.equal((await f.read()).currentPhase,'WORKTREE_READY');
+});
+
+test('fresh migration requires an observation scope, not a positive caller boolean',async t=>{
+  const f=await legacy(t), state=await readFile(f.statePath,'utf8');
+  for (const observation of [undefined,async()=>true]) {
+    await assert.rejects(f.run(undefined,{withMigrationObservation:observation}),
+      /MANUAL_WORKTREE_(?:CUSTODY_REQUIRED|MIGRATION_OBSERVATION_UNPROVEN)/);
+    assert.equal(await readFile(f.statePath,'utf8'),state);
+    assert.equal(await readFile(f.eventPath,'utf8'),f.log);
+  }
+});
+
+test('retained migration observation brackets both admission reads and not committed projection',async t=>{
+  const f=await legacy(t), seen=[];let retained=false;
+  const observation=async operation=>{
+    assert.equal(retained,false);retained=true;seen.push('open');
+    try { return await operation(); }
+    finally {seen.push('close');retained=false;}
+  };
+  const admission=async()=>{assert.equal(retained,true);seen.push('verify');return true;};
+  await f.run(admission,{withMigrationObservation:observation});
+  assert.deepEqual(seen,['open','verify','verify','close']);
+  const state=await readFile(f.statePath,'utf8'), journal=await readFile(f.eventPath,'utf8');
+  await f.run(async()=>assert.fail('committed projection repeated admission'),{
+    withMigrationObservation:async()=>assert.fail('committed projection reopened observation')});
+  assert.equal(await readFile(f.statePath,'utf8'),state);
+  assert.equal(await readFile(f.eventPath,'utf8'),journal);
+});
+
+test('observation loss before initial admission leaves state and journal untouched',async t=>{
+  const f=await legacy(t), state=await readFile(f.statePath,'utf8');
+  await assert.rejects(f.run(async()=>{throw new Error('TEST_OBSERVATION_LOST');}),/TEST_OBSERVATION_LOST/);
+  assert.equal(await readFile(f.statePath,'utf8'),state);
+  assert.equal(await readFile(f.eventPath,'utf8'),f.log);
+});
+
+// Rebind only the two immutable fixture digests so the real production adapter
+// reaches its admission path. No production seam accepts caller-supplied proof.
+async function fixtureRecoveryAdapter(f) {
+  const sourceUrl=new URL('./criticalBacklogConveyorService.js',import.meta.url);
+  let source=await readFile(sourceUrl,'utf8');
+  for (const [original,replacement] of [
+    ['38dcae45a3be2750c34532fea95ba3f2cde7c2bf77403943a775df1af9884d9e',f.binding.stateSha256],
+    ['ec83de020fcddbe14279941db5e9df3d592ed7f0c3a267596261c016fc8253db',f.binding.journalSha256],
+  ]) {
+    assert.equal(source.split(original).length,2);
+    source=source.replace(original,replacement);
+  }
+  source=source.replace(/from (['"])(\.[^'"]+)\1/g,
+    (_match,_quote,specifier)=>'from '+JSON.stringify(new URL(specifier,sourceUrl).href));
+  return (await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))).recoverManualLegacyWorktree;
+}
+
+test('production adapter cannot derive migration custody from real malformed RUNNING heartbeats or falsey metadata',async t=>{
+  const f=await legacy(t), recover=await fixtureRecoveryAdapter(f), head='1'.repeat(40);
+  const repoRoot=join(f.workspace,'repo'),now=Date.now();
+  const heartbeat=activeClaim=>createMissionWorkerHeartbeatRecord({
+    timestampUtc:new Date(now).toISOString(),workerStartedAtUtc:new Date(now-10000).toISOString(),
+    repositoryRoot:repoRoot,branch:'main',headSha:head,pid:123,launchIdentityId:'2'.repeat(64),
+    lastTickVerdict:'MISSION_WORKER_TICK_RUNNING',activeClaim,
+  });
+  const malformed=[heartbeat(null),heartbeat({activeTaskId:'task'}),
+    heartbeat({activeTaskId:'task',activeReceiptId:'receipt',executionPhase:'!invalid-phase'})];
+  for(const record of malformed){
+    assert.equal(record.lastTickVerdict,'MISSION_WORKER_TICK_PASS');
+    assert.equal(Object.hasOwn(record,'activeTaskId'),false);
+  }
+  const omitted=malformed[0];
+  const records=[...malformed,...['',0,false,null].map(value=>({...omitted,
+    activeTaskId:value,activeReceiptId:value,executionPhase:value}))];
+  await mkdir(join(f.workspace,'status'),{recursive:true});
+  const worktree=(await f.read()).git.worktreePath;
+  await mkdir(worktree,{recursive:true});
+  await writeFile(join(worktree,'.git'),'gitdir: test-only-fixture');
+  await mkdir(join(f.root,'worker-queue'),{recursive:true});
+  const before=await readFile(f.statePath,'utf8');
+  for(const record of records){
+    assert.equal(projectMissionWorkerHeartbeat(record,{nowUtc:new Date(now).toISOString(),
+      expectedRepositoryRoot:repoRoot,expectedHeadSha:head}).valid,true);
+    await writeFile(join(f.workspace,'status','mission-orchestrator-worker-heartbeat.json'),JSON.stringify(record));
+    await assert.rejects(recover(id,{paths:{orchestratorRoot:f.root,workspaceRoot:f.workspace,
+      snapshotRoot:f.snapshotRoot,repoRoot},env:{},expectedHead:head}),/MANUAL_WORKTREE_EXECUTION_DOMAIN_UNPROVEN/);
+    assert.equal(await readFile(f.statePath,'utf8'),before);
+    assert.equal(await readFile(f.eventPath,'utf8'),f.log);
+  }
 });
 test('lost commit after journal flush keeps capacity occupied and reuses both original events once',async t=>{
   const f=await legacy(t);let n=0;
@@ -202,19 +292,22 @@ for(const tail of ['{','{}\n','{"eventId":"foreign"}\n'])
     assert.equal(await readFile(f.snapshot.path,'utf8'),before);
   });
 
-test('occupied replay cannot project or clear its retained pending attempt',async t=>{
-  const f=await pendingProjection(t), before=await readFile(f.snapshot.path,'utf8');
-  await assert.rejects(f.run(async()=>false),/CUSTODY_UNPROVEN/);
-  assert.equal((await f.read()).storeMetadata.manualWorktreeParkingV1.projectionPending,true);
-  assert.equal(await readFile(f.snapshot.path,'utf8'),before);
+test('pending projection recovers without repeating migration observation or admission',async t=>{
+  const f=await pendingProjection(t), journal=await readFile(f.eventPath,'utf8');
+  await f.run(async()=>assert.fail('pending projection repeated admission'),{
+    withMigrationObservation:async()=>assert.fail('pending projection reopened observation')});
+  assert.equal((await f.read()).storeMetadata.manualWorktreeParkingV1.projectionPending,false);
+  assert.equal(await readFile(f.eventPath,'utf8'),journal);
 });
 
-test('loss of custody after projection retains pending and recovers once on the original attempt',async t=>{
-  const f=await legacy(t);let calls=0;
-  await assert.rejects(f.run(async()=>++calls!==4),/PROJECTION_READBACK_FAILED/);
+test('observation response loss after state commit recovers only the same pending projection',async t=>{
+  const f=await legacy(t);
+  await assert.rejects(f.run(undefined,{withMigrationObservation:async operation=>{
+    await operation();throw new Error('TEST_OBSERVATION_RESPONSE_LOST');
+  }}),/TEST_OBSERVATION_RESPONSE_LOST/);
   const journal=await readFile(f.eventPath,'utf8');
   assert.equal((await f.read()).storeMetadata.manualWorktreeParkingV1.projectionPending,true);
-  assert.equal((await f.run()).ok,true);
+  assert.equal((await f.run(undefined,{withMigrationObservation:undefined,assertIdle:undefined})).ok,true);
   assert.equal(await readFile(f.eventPath,'utf8'),journal);
   assert.equal((await f.read()).revision,5);
 });
@@ -248,12 +341,32 @@ for(const target of ['state','journal']) test('first custody wait cannot append 
   assert.equal((await readFile(f.eventPath,'utf8')).includes('manual-block-'),false);
 });
 
-test('state moved during projection custody recheck is never overwritten by marker completion',async t=>{
-  const f=await pendingProjection(t);let calls=0;
-  await assert.rejects(f.run(async()=>{
-    if(++calls===2) {const moved=await f.read();moved.operatorIntent+=' new';await writeFile(f.statePath,JSON.stringify(moved));}
-    return true;
-  }),/PROJECTION_READBACK_FAILED/);
+test('state moved during projection publication is never overwritten by marker completion',async t=>{
+  const f=await pendingProjection(t);
+  const script=`
+    import fs from 'node:fs/promises';
+    import {syncBuiltinESMExports} from 'node:module';
+    const p=JSON.parse(process.argv[1]),rename=fs.rename;
+    fs.rename=async(from,to)=>{
+      if(to===p.snapshotPath){
+        const moved=JSON.parse(await fs.readFile(p.statePath,'utf8'));
+        moved.operatorIntent+=' new';await fs.writeFile(p.statePath,JSON.stringify(moved));
+      }
+      return rename(from,to);
+    };
+    syncBuiltinESMExports();
+    const {reconcileManualWorktreeParking}=await import(p.store);
+    const {withOriginalSourceLeaseFenceGuard}=await import(p.lease);
+    try { await reconcileManualWorktreeParking(p.id,{...p,
+      withLeaseGuard:fn=>withOriginalSourceLeaseFenceGuard(fn,{root:p.workspace})});
+      throw new Error('Expected projection readback refusal');
+    } catch(error){if(error.message!=='MANUAL_WORKTREE_PROJECTION_READBACK_FAILED')throw error;}
+  `;
+  await promisify(execFile)(process.execPath,['--input-type=module','-e',script,JSON.stringify({
+    id,root:f.root,snapshotRoot:f.snapshotRoot,snapshotPath:join(f.snapshotRoot,id+'.orchestrator.snapshot.json'),
+    statePath:f.statePath,workspace:f.workspace,...f.binding,
+    store:new URL('./missionOrchestratorStore.js',import.meta.url).href,
+    lease:new URL('./programmeAuthorityService.js',import.meta.url).href})],{windowsHide:true});
   assert.equal((await f.read()).storeMetadata.manualWorktreeParkingV1.projectionPending,true);
   assert.match((await f.read()).operatorIntent,/ new$/);
 });
@@ -265,7 +378,8 @@ test('separate processes reconcile one retained attempt without duplicate lifecy
   const script=`import {reconcileManualWorktreeParking} from ${JSON.stringify(moduleUrl)};
     import {withOriginalSourceLeaseFenceGuard} from ${JSON.stringify(leaseUrl)};
     const p=JSON.parse(process.argv[1]);
-    const r=await reconcileManualWorktreeParking(p.id,{...p,withLeaseGuard:fn=>withOriginalSourceLeaseFenceGuard(fn,{root:p.workspace}),assertIdle:async()=>true});
+    const r=await reconcileManualWorktreeParking(p.id,{...p,withLeaseGuard:fn=>withOriginalSourceLeaseFenceGuard(fn,{root:p.workspace}),
+      withMigrationObservation:async operation=>operation(),assertIdle:async()=>true});
     process.stdout.write(JSON.stringify({eventId:r.eventId,attemptId:r.attemptId,revision:r.revision}));`;
   const run=()=>new Promise((resolve,reject)=>{
     const child=spawn(process.execPath,['--input-type=module','-e',script,JSON.stringify({id,root:f.root,
@@ -302,7 +416,8 @@ test('failed journal sync needs a fresh successful sync after reopen, even with 
     const {withOriginalSourceLeaseFenceGuard}=await import(p.lease);
     try {
       const result=await reconcileManualWorktreeParking(p.id,{...p,
-        withLeaseGuard:fn=>withOriginalSourceLeaseFenceGuard(fn,{root:p.workspace}),assertIdle:async()=>true});
+        withLeaseGuard:fn=>withOriginalSourceLeaseFenceGuard(fn,{root:p.workspace}),
+        withMigrationObservation:async operation=>operation(),assertIdle:async()=>true});
       process.stdout.write(JSON.stringify({syncs,writes,revision:result.revision}));
     } catch(e) {
       if(e.message!=='TEST_SYNC_FAILED')throw e;
@@ -363,7 +478,7 @@ test('snapshot flush failure retains the original pending attempt until a durabl
     try {
       const result = await reconcileManualWorktreeParking(p.id, {...p,
         withLeaseGuard: fn => withOriginalSourceLeaseFenceGuard(fn, {root:p.workspace}),
-        assertIdle: async () => true});
+        withMigrationObservation:async operation=>operation(),assertIdle: async () => true});
       console.log(JSON.stringify({order, attemptId:result.attemptId}));
     } catch (error) {
       if (!['SNAPSHOT_FLUSH_FAILED','SIMULATED_EPERM'].includes(error.message)) throw error;
@@ -454,6 +569,23 @@ async function laterRevision(t) {
   return f;
 }
 
+for(const stage of ['pending','completed','later']) test('real adapter restores '+stage+' committed projection while fresh migration is held',async t=>{
+  const f=stage==='pending'?await pendingProjection(t):stage==='later'?await laterRevision(t):await legacy(t);
+  if(stage==='completed') {
+    const first=await f.run();await rm(first.snapshot.path);
+  }
+  const recover=await fixtureRecoveryAdapter(f),state=await readFile(f.statePath,'utf8');
+  const journal=await readFile(f.eventPath,'utf8'),before=await f.read();
+  const result=await recover(id,{paths:{orchestratorRoot:f.root,workspaceRoot:f.workspace,
+    snapshotRoot:f.snapshotRoot,repoRoot:join(f.workspace,'repo')},env:{},expectedHead:'1'.repeat(40)});
+  assert.equal(result.ok,true);
+  assert.equal(result.revision,before.revision);
+  assert.equal(await readFile(f.eventPath,'utf8'),journal);
+  if(stage!=='pending')assert.equal(await readFile(f.statePath,'utf8'),state);
+  else assert.equal((await f.read()).storeMetadata.manualWorktreeParkingV1.projectionPending,false);
+  assert.equal(JSON.parse(await readFile(result.snapshot.path,'utf8')).currentPhase,before.currentPhase);
+});
+
 test('concurrent projection repair keeps a legitimate later revision and its exact history', async t => {
   const f = await laterRevision(t);
   const state = await readFile(f.statePath,'utf8'), journal = await readFile(f.eventPath,'utf8');
@@ -471,7 +603,7 @@ test('concurrent projection repair keeps a legitimate later revision and its exa
   assert.equal(await readFile(f.eventPath,'utf8'),journal);
 });
 
-for (const damage of ['torn','foreign','stale','moved','custody']) {
+for (const damage of ['torn','foreign','stale','moved']) {
   test('later projection refuses ' + damage + ' authority', async t => {
     const f = await laterRevision(t);
     const log = await readFile(f.eventPath,'utf8');
@@ -479,7 +611,7 @@ for (const damage of ['torn','foreign','stale','moved','custody']) {
     if (damage === 'foreign') await writeFile(f.eventPath,log.replace('later-cancel','foreign-event'));
     if (damage === 'stale') await writeFile(f.eventPath,log.split('\n').slice(0,5).join('\n')+'\n');
     if (damage === 'moved') await writeFile(f.statePath,JSON.stringify({...await f.read(),title:'other'}));
-    await assert.rejects(f.run(async()=>damage !== 'custody'),/MANUAL_WORKTREE_/);
+    await assert.rejects(f.run(),/MANUAL_WORKTREE_/);
     await assert.rejects(readFile(f.snapshot.path),{code:'ENOENT'});
   });
 }
