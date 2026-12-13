@@ -42,7 +42,7 @@ import {
 import { dispatchElasticPrHeadBuildsFromCanonicalLease } from './elasticPrHeadLeaseService.js';
 import { proveMissionWorkerRetryOwnershipReleased } from './missionOrchestratorWorkerConsumer.js';
 import { publishMissionWorkerAction, resolveMissionWorkerQueueRoot } from './missionOrchestratorWorkerService.js';
-import { reconcileManualWorktreeParking, legacyMissionOwner, appendMissionEvent, listMissionRecords, MISSION_STATE_LOCK_BUSY } from './missionOrchestratorStore.js';
+import { missionSnapshotMatches, reconcileManualWorktreeParking, legacyMissionOwner, appendMissionEvent, listMissionRecords, MISSION_STATE_LOCK_BUSY } from './missionOrchestratorStore.js';
 
 const SHA_40 = /^[0-9a-f]{40}$/i;
 const ACTIVE_SOURCE_PHASES = new Set(['AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED']);
@@ -349,10 +349,22 @@ export async function recoverManualLegacyWorktree(missionId, { paths, env, expec
 // Selection is advisory. The locked recovery authenticates the entire attempt.
 export function requiresManualLegacyWorktreeRecoveryV1(state) {
   return MANUAL_RECOVERY.has(state?.missionId)
-    && (state.currentPhase === 'WORKTREE_READY'
+    && ((state.currentPhase === 'WORKTREE_READY' && !state.storeMetadata?.manualWorktreeParkingV1)
       || state.storeMetadata?.manualWorktreeParkingV1?.projectionPending === true);
 }
 
+
+export async function findManualLegacyWorktreeRecoveryV1(states, snapshotRoot) {
+  const unfinished = states.find(requiresManualLegacyWorktreeRecoveryV1);
+  if (unfinished) return unfinished;
+  for (const state of states) {
+    if (!MANUAL_RECOVERY.has(state?.missionId)
+        || !state.storeMetadata?.manualWorktreeParkingV1) continue;
+    if (state.storeMetadata.manualWorktreeParkingV1.projectionPending !== false
+        || !await missionSnapshotMatches(state, snapshotRoot)) return state;
+  }
+  return undefined;
+}
 
 export async function recoverOrphanedLegacyCriticalMission({
   backlog = SELF_HOSTING_CRITICAL_BACKLOG,
@@ -1584,7 +1596,7 @@ export async function ensureCriticalBacklogMission(options = {}) {
       && normalized.allowLegacyMissionCreation === false && selfHostingPolicyActive
       && !normalized.paths && !normalized.env && !normalized.listMissions && !normalized.appendMissionEvent) {
     const existing = await listMissions({root:paths.orchestratorRoot});
-    const conflict = existing.find(requiresManualLegacyWorktreeRecoveryV1);
+    const conflict = await findManualLegacyWorktreeRecoveryV1(existing, paths.snapshotRoot);
     if (conflict) {
       const git = (...args) => {
         const result = defaultGitCommand('git',args,{cwd:paths.repoRoot});

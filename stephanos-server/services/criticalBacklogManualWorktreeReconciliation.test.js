@@ -4,10 +4,11 @@ import {createHash} from 'node:crypto';
 import {mkdtemp, mkdir, readFile, writeFile, readdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {spawn} from 'node:child_process';
-import {createMissionRecord, reconcileManualWorktreeParking, readMissionRecord} from './missionOrchestratorStore.js';
+import {execFile, spawn} from 'node:child_process';
+import {promisify} from 'node:util';
+import {appendMissionEvent, createMissionRecord, reconcileManualWorktreeParking, readMissionRecord} from './missionOrchestratorStore.js';
 import {withOriginalSourceLeaseFenceGuard} from './programmeAuthorityService.js';
-import {recoverManualLegacyWorktree, requiresManualLegacyWorktreeRecoveryV1} from './criticalBacklogConveyorService.js';
+import {findManualLegacyWorktreeRecoveryV1, recoverManualLegacyWorktree, requiresManualLegacyWorktreeRecoveryV1} from './criticalBacklogConveyorService.js';
 
 const id = 'critical-2002-goal-building-self-hosting';
 const hash = b => createHash('sha256').update(b).digest('hex');
@@ -134,12 +135,18 @@ test('same original attempt recovers real snapshot failure without replaying lif
   assert.equal(await readFile(f.eventPath,'utf8'),journal);
 });
 
-for(const damage of ['missing','corrupt']) test('completed attempt can repair its '+damage+' projection without lifecycle effects',async t=>{
+for(const damage of ['missing','corrupt','torn','stale']) test('completed attempt can repair its '+damage+' projection without lifecycle effects',async t=>{
   const f=await legacy(t), first=await f.run();
   const state=await readFile(f.statePath,'utf8'),journal=await readFile(f.eventPath,'utf8');
   if(damage==='missing') await rm(first.snapshot.path);
-  else await writeFile(first.snapshot.path,'{"state":"foreign"}');
+  else if (damage === 'torn') await writeFile(first.snapshot.path,'{');
+  else if (damage === 'stale') {
+    const old = JSON.parse(await readFile(first.snapshot.path,'utf8'));
+    await writeFile(first.snapshot.path, JSON.stringify({...old, title:'obsolete'}));
+  } else await writeFile(first.snapshot.path,'{"state":"foreign"}');
+  assert.equal((await discover(f)).missionId,id);
   const recovered=await f.run();
+  assert.equal(await discover(f),undefined);
   assert.equal(recovered.eventId,first.eventId);
   assert.equal(recovered.attemptId,first.attemptId);
   assert.equal(JSON.parse(await readFile(first.snapshot.path,'utf8')).state,'PARKED_BLOCKED');
@@ -325,4 +332,164 @@ test('failed journal sync needs a fresh successful sync after reopen, even with 
   assert.deepEqual(await run(false),{syncs:1,writes:0,revision:5});
   assert.equal(await readFile(f.eventPath,'utf8'),journal);
   assert.equal((await f.read()).storeMetadata.manualWorktreeParkingV1.projectionPending,false);
+});
+
+test('snapshot flush failure retains the original pending attempt until a durable retry', async t => {
+  const f = await legacy(t);
+  const script = `
+    import fs from 'node:fs/promises';
+    import {syncBuiltinESMExports} from 'node:module';
+    const p = JSON.parse(process.argv[1]);
+    const write = fs.writeFile;
+    const rename = fs.rename;
+    const order = [];
+    fs.rename = async (from, to) => {
+      if ((p.fail === 'snapshot' && to === p.snapshotPath)
+          || (p.fail === 'completion' && to === p.statePath && order[0]?.[0] === 'snapshot'))
+        throw Object.assign(new Error('SIMULATED_EPERM'), {code:'EPERM'});
+      return rename(from, to);
+    };
+    fs.writeFile = async (path, data, options) => {
+      const snapshot = path.startsWith(p.snapshotPath + '.tmp-');
+      if (snapshot || path.startsWith(p.statePath + '.tmp-')) {
+        order.push([snapshot ? 'snapshot' : 'state', options?.flush === true]);
+        if (snapshot && options?.flush && p.fail === 'flush') throw new Error('SNAPSHOT_FLUSH_FAILED');
+      }
+      return write(path, data, options);
+    };
+    syncBuiltinESMExports();
+    const {reconcileManualWorktreeParking} = await import(p.store);
+    const {withOriginalSourceLeaseFenceGuard} = await import(p.lease);
+    try {
+      const result = await reconcileManualWorktreeParking(p.id, {...p,
+        withLeaseGuard: fn => withOriginalSourceLeaseFenceGuard(fn, {root:p.workspace}),
+        assertIdle: async () => true});
+      console.log(JSON.stringify({order, attemptId:result.attemptId}));
+    } catch (error) {
+      if (!['SNAPSHOT_FLUSH_FAILED','SIMULATED_EPERM'].includes(error.message)) throw error;
+      console.log(JSON.stringify({order, failed:true}));
+    }
+  `;
+  const snapshotPath = join(f.snapshotRoot, id + '.orchestrator.snapshot.json');
+  const run = async fail => {
+    const args = {id, fail, snapshotPath, statePath:f.statePath, root:f.root,
+      snapshotRoot:f.snapshotRoot, workspace:f.workspace, ...f.binding,
+      store:new URL('./missionOrchestratorStore.js',import.meta.url).href,
+      lease:new URL('./programmeAuthorityService.js',import.meta.url).href};
+    const {stdout} = await promisify(execFile)(process.execPath,
+      ['--input-type=module', '-e', script, JSON.stringify(args)], {windowsHide:true});
+    return JSON.parse(stdout);
+  };
+  assert.deepEqual(await run('flush'), {order:[['state',true],['snapshot',true]], failed:true});
+  const pending = (await f.read()).storeMetadata.manualWorktreeParkingV1;
+  assert.equal(pending.projectionPending, true);
+  const journal = await readFile(f.eventPath, 'utf8');
+  const before = await readFile(snapshotPath,'utf8');
+  assert.deepEqual(await run('snapshot'), {order:[['snapshot',true]], failed:true});
+  assert.equal(await readFile(snapshotPath,'utf8'),before);
+  assert.deepEqual(await run('completion'), {order:[['snapshot',true],['state',true]], failed:true});
+  assert.deepEqual((await f.read()).storeMetadata.manualWorktreeParkingV1,pending);
+  assert.equal((await discover(f)).missionId,id);
+  assert.deepEqual(await run(false), {order:[['snapshot',true],['state',true]], attemptId:pending.attemptId});
+  assert.equal((await f.read()).storeMetadata.manualWorktreeParkingV1.projectionPending, false);
+  assert.equal(JSON.parse(await readFile(snapshotPath, 'utf8')).state, 'PARKED_BLOCKED');
+  assert.equal(await readFile(f.eventPath, 'utf8'), journal);
+});
+
+const discover = async f => findManualLegacyWorktreeRecoveryV1([await f.read()], f.snapshotRoot);
+
+// Model restart at every complete boundary using bytes produced by the real
+// transaction. Torn rows are refusals, never treated as a valid prefix.
+for (const cut of ['before append','one event','journal only','pending','projected','complete']) {
+  test('parking restart converges at ' + cut, async t => {
+    const f = await legacy(t);
+    const original = await readFile(f.statePath, 'utf8');
+    const first = await f.run();
+    const full = await readFile(f.eventPath, 'utf8');
+    const snapshot = await readFile(first.snapshot.path, 'utf8');
+    const completed = await f.read();
+    if (['before append','one event','journal only'].includes(cut)) {
+      await writeFile(f.statePath, original);
+      if (cut !== 'journal only')
+        await writeFile(f.eventPath, full.split('\n').slice(0,cut === 'one event' ? 4 : 3).join('\n') + '\n');
+    } else if (cut !== 'complete') {
+      const pending = structuredClone(completed);
+      pending.storeMetadata.manualWorktreeParkingV1.projectionPending = true;
+      await writeFile(f.statePath, JSON.stringify(pending));
+    }
+    if (!['projected','complete'].includes(cut)) await rm(first.snapshot.path);
+    assert.equal(Boolean(await discover(f)), cut !== 'complete');
+    const next = await f.run();
+    assert.equal(next.attemptId, first.attemptId);
+    assert.equal(next.eventId, first.eventId);
+    const stable = await readFile(f.statePath,'utf8');
+    const events = await readFile(f.eventPath,'utf8');
+    assert.equal(events.trim().split('\n').length,5);
+    if (cut !== 'before append') {
+      assert.equal(events, full);
+      assert.equal(await readFile(next.snapshot.path,'utf8'),snapshot);
+    }
+    assert.equal(await discover(f), undefined);
+    assert.equal((await f.run()).snapshot.published, false);
+    assert.equal(await readFile(f.statePath,'utf8'), stable);
+    assert.equal(await readFile(f.eventPath,'utf8'), events);
+  });
+}
+
+test('pending projection cannot be stranded by an ordinary transition', async t => {
+  const f = await pendingProjection(t);
+  await assert.rejects(appendMissionEvent(id, {eventId:'later-cancel',eventType:'MISSION_CANCELLED'}, f),
+    /MANUAL_WORKTREE_PROJECTION_PENDING/);
+  assert.deepEqual(await f.read(), f.committed);
+});
+
+async function laterRevision(t) {
+  const f = await legacy(t);
+  const first = await f.run();
+  const later = await appendMissionEvent(id, {eventId:'later-cancel',eventType:'MISSION_CANCELLED',
+    expectedRevision:5,expectedCurrentPhase:'BLOCKED'}, f);
+  assert.equal(later.state.revision,6);
+  assert.equal(later.state.currentPhase,'CANCELLED');
+  await rm(first.snapshot.path);
+  return f;
+}
+
+test('concurrent projection repair keeps a legitimate later revision and its exact history', async t => {
+  const f = await laterRevision(t);
+  const state = await readFile(f.statePath,'utf8'), journal = await readFile(f.eventPath,'utf8');
+  assert.equal((await discover(f)).revision,6);
+  const results = await Promise.all([f.run(),f.run()]);
+  assert.equal(results.filter(r=>r.snapshot.published).length,1);
+  for (const r of results) {
+    assert.equal(r.projectionOnly,true);
+    assert.equal(r.revision,6);
+    assert.equal(r.eventId,'later-cancel');
+    assert.equal(JSON.parse(await readFile(r.snapshot.path,'utf8')).currentPhase,'CANCELLED');
+  }
+  assert.equal(await discover(f),undefined);
+  assert.equal(await readFile(f.statePath,'utf8'),state);
+  assert.equal(await readFile(f.eventPath,'utf8'),journal);
+});
+
+for (const damage of ['torn','foreign','stale','moved','custody']) {
+  test('later projection refuses ' + damage + ' authority', async t => {
+    const f = await laterRevision(t);
+    const log = await readFile(f.eventPath,'utf8');
+    if (damage === 'torn') await writeFile(f.eventPath,log.slice(0,-3));
+    if (damage === 'foreign') await writeFile(f.eventPath,log.replace('later-cancel','foreign-event'));
+    if (damage === 'stale') await writeFile(f.eventPath,log.split('\n').slice(0,5).join('\n')+'\n');
+    if (damage === 'moved') await writeFile(f.statePath,JSON.stringify({...await f.read(),title:'other'}));
+    await assert.rejects(f.run(async()=>damage !== 'custody'),/MANUAL_WORKTREE_/);
+    await assert.rejects(readFile(f.snapshot.path),{code:'ENOENT'});
+  });
+}
+
+test('a healthy first snapshot does not mask the other legacy mission or invite an unrelated writer', async t => {
+  const f = await legacy(t);
+  await f.run();
+  const healthy = await f.read();
+  const other = {...healthy,missionId:'critical-1418-universal-chat-bootstrap'};
+  const foreign = {...healthy,missionId:'critical-2002-elastic-goal'};
+  assert.equal(await findManualLegacyWorktreeRecoveryV1([healthy,foreign,other],f.snapshotRoot),other);
+  assert.equal(await findManualLegacyWorktreeRecoveryV1([healthy,foreign],f.snapshotRoot),undefined);
 });

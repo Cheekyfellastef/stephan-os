@@ -144,9 +144,9 @@ export async function writeMissionJsonAtomically(path, value, options = {}) {
   }
 }
 
-async function atomicWriteJson(path, value) {
+async function atomicWriteJson(path, value, { durable = false } = {}) {
   await writeMissionJsonAtomically(path, value, {
-    durable: Boolean(value.storeMetadata?.supervisedRecoveryMaintenance),
+    durable: durable || Boolean(value.storeMetadata?.supervisedRecoveryMaintenance),
   });
 }
 
@@ -304,12 +304,35 @@ function missionStatePreconditionFailed(state, precondition = {}) {
   );
 }
 
+function snapshotPathFor(missionId, snapshotRoot) {
+  return resolve(snapshotRoot, safeMissionId(missionId) + '.orchestrator.snapshot.json');
+}
+
+// A completion marker records a past write, not the ongoing presence of the
+// derived file. Discovery may request repair, but only locked replay can write.
+export async function missionSnapshotMatches(state, snapshotRoot) {
+  if (!snapshotRoot) throw new Error('MISSION_SNAPSHOT_ROOT_REQUIRED');
+  const path = snapshotPathFor(state.missionId, snapshotRoot);
+  let observed;
+  try {
+    observed = JSON.parse(await readFile(path, 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return false;
+    throw error;
+  }
+  return isDeepStrictEqual(observed, buildMissionOperationsSnapshot(state));
+}
+
 async function publishSnapshot(state, snapshotRoot) {
   if (!snapshotRoot) return { published: false, path: '' };
   const root = resolve(snapshotRoot);
   await mkdir(root, { recursive: true });
-  const path = resolve(root, `${safeMissionId(state.missionId)}.orchestrator.snapshot.json`);
-  await atomicWriteJson(path, buildMissionOperationsSnapshot(state));
+  const path = snapshotPathFor(state.missionId, root);
+  // The projection omits store metadata. A parking receipt must never outlive
+  // the snapshot it acknowledges, including on a retry of the same attempt.
+  await atomicWriteJson(path, buildMissionOperationsSnapshot(state), {
+    durable: Boolean(state.storeMetadata?.manualWorktreeParkingV1),
+  });
   return { published: true, path };
 }
 
@@ -446,6 +469,33 @@ export async function runWithMissionStatePrecondition(
   }
 }
 
+// One pure reducer for normal commits and read-only verification of an
+// already committed tail. Reconstructing state never runs a producer.
+function deriveStoredTransition(current, preparedEvent, options, originalSourceAttemptFence) {
+  const { eventId } = preparedEvent;
+  const processedEventIds = Array.isArray(current.storeMetadata?.processedEventIds)
+    ? current.storeMetadata.processedEventIds : [];
+  const quarantine = preparedEvent.originalSourceQuarantineRequested === true;
+  const logEvent = sanitizeEventForLog(preparedEvent);
+  const serial = JSON.stringify(logEvent);
+  const transitioned = applyMissionOrchestratorEvent(current, preparedEvent, options);
+  const failedResultIdentity = current.dispatch?.status === 'running'
+    && preparedEvent.adapter === current.dispatch?.adapter
+    && transitioned.dispatch?.status === 'failed'
+    ? failedMissionWorkerResultIdentityV1(preparedEvent) : '';
+  return withStoreMetadata(transitioned, {
+    ...(text(preparedEvent.eventType).toUpperCase() === 'AGENT_RESULT_RECEIVED'
+      ? { lastFailedWorkerResultIdentityV1: failedResultIdentity } : {}),
+    ...(originalSourceAttemptFence ? { originalSourceAttemptFence } : {}),
+    processedEventIds: [...processedEventIds, eventId].slice(-1000),
+    lastEventId: eventId,
+    ...(quarantine ? { pendingQuarantineAuditEvent: {
+      schemaVersion: PENDING_QUARANTINE_AUDIT_SCHEMA,
+      eventId, eventSha256: sha256(serial), event: logEvent,
+    } } : {}),
+  });
+}
+
 export async function appendMissionEvent(missionId, event, options = {}) {
   const root = options.root || resolveMissionOrchestratorRoot(options.env || process.env);
   if (!root) throw new Error('Mission orchestrator directory is not configured.');
@@ -455,6 +505,10 @@ export async function appendMissionEvent(missionId, event, options = {}) {
   try {
     const stored = JSON.parse(await readFile(paths.statePath, 'utf8'));
     const current = await reconcilePendingQuarantineAudit(stored, paths, options);
+    // Do not advance away from the only revision that can finish this attempt.
+    const parking = current.storeMetadata?.manualWorktreeParkingV1;
+    if (parking && parking.projectionPending !== false)
+      throw new Error('MANUAL_WORKTREE_PROJECTION_PENDING');
     if (current.storeMetadata?.supervisedRecoveryMaintenance
         && event.eventType !== 'MISSION_CANCELLED') {
       // Preserve the exact reserved revision against stale repair/retry/result
@@ -484,6 +538,9 @@ export async function appendMissionEvent(missionId, event, options = {}) {
       eventId,
       missionId: safeMissionId(missionId),
     };
+    // Preserve the exact reducer time for subsequent projection verification.
+    if (parking && !preparedEvent.timestamp)
+      preparedEvent.timestamp = (options.now instanceof Date ? options.now : new Date()).toISOString();
     const knownPatchRetry = text(preparedEvent.eventType).toUpperCase() === 'AGENT_FAILURE_RETRY_ADMITTED'
       && ((current.missionId === KNOWN_MALFORMED_PATCH_REPAIR_V1.missionId
         && current.blockers?.includes(KNOWN_MALFORMED_PATCH_REPAIR_V1.blocker))
@@ -527,22 +584,7 @@ export async function appendMissionEvent(missionId, event, options = {}) {
       if (quarantine && Buffer.byteLength(serial) > MAX_QUARANTINE_AUDIT_BYTES) {
         throw new Error('ORIGINAL_QUARANTINE_AUDIT_EVENT_UNBOUNDED');
       }
-      const transitioned = applyMissionOrchestratorEvent(current, preparedEvent, options);
-      const failedResultIdentity = current.dispatch?.status === 'running'
-        && preparedEvent.adapter === current.dispatch?.adapter
-        && transitioned.dispatch?.status === 'failed'
-        ? failedMissionWorkerResultIdentityV1(preparedEvent) : '';
-      const next = withStoreMetadata(transitioned, {
-        ...(text(preparedEvent.eventType).toUpperCase() === 'AGENT_RESULT_RECEIVED'
-          ? { lastFailedWorkerResultIdentityV1: failedResultIdentity } : {}),
-        ...(originalSourceAttemptFence ? { originalSourceAttemptFence } : {}),
-        processedEventIds: [...processedEventIds, eventId].slice(-1000),
-        lastEventId: eventId,
-        ...(quarantine ? { pendingQuarantineAuditEvent: {
-          schemaVersion: PENDING_QUARANTINE_AUDIT_SCHEMA,
-          eventId, eventSha256: sha256(serial), event: logEvent,
-        } } : {}),
-      });
+      const next = deriveStoredTransition(current, preparedEvent, options, originalSourceAttemptFence);
       // A result collector may have waited for the mission lock/audit I/O.
       if (options.assertResultCustody) options.assertResultCustody(current, preparedEvent);
       if (text(preparedEvent.eventType).toUpperCase() === 'AGENT_DISPATCHED' && options.assertClaimCustody)
@@ -627,6 +669,50 @@ function deriveManualWorktreeParking(missionId, originalStateBytes, stateSha256,
   return { state, next, completed, events };
 }
 
+// Authenticate a later revision against the original committed prefix and
+// every subsequent journal row. A non-replayable or incomplete tail is a hold.
+// Never persist a reconstructed state or reissue a lifecycle effect.
+function verifyParkingSuccessor(completed, lines, current, fail) {
+  if (current.revision !== lines.length || current.revision <= completed.revision
+      || current.storeMetadata.manualWorktreeParkingV1.projectionPending !== false)
+    fail('COMMITTED_STATE_INVALID');
+  let derived = completed;
+  for (const row of lines.slice(5)) {
+    let event;
+    try { event = JSON.parse(row); } catch { fail('JOURNAL_INVALID'); }
+    if (JSON.stringify(event) !== row || event?.missionId !== current.missionId
+        || typeof event.eventId !== 'string' || !EVENT_ID_PATTERN.test(event.eventId) || !event.eventType
+        || derived.storeMetadata.processedEventIds.includes(event.eventId)
+        || missionStatePreconditionFailed(derived, event)
+        || !Number.isFinite(Date.parse(event.timestamp))
+        || event.originalSourceQuarantineRequested || event.approvalToken === '[REDACTED]')
+      fail('JOURNAL_CONFLICT');
+    derived = deriveStoredTransition(derived, event, {}, undefined);
+  }
+  if (!isDeepStrictEqual(derived, current)) fail('COMMITTED_STATE_INVALID');
+}
+
+// The caller holds both existing locks. Only the current projection can
+// change here. No state, journal, receipt, lease or marker writes.
+async function convergeParkingSnapshot(current, paths, snapshotRoot, journal, assertIdle, fail) {
+  const committed = await readFile(paths.statePath, 'utf8');
+  if (!isDeepStrictEqual(JSON.parse(committed), current)
+      || await readFile(paths.eventPath, 'utf8') !== journal) fail('READBACK_FAILED');
+  // Even a readable pending snapshot must pass the durable writer again.
+  const publish = current.storeMetadata.manualWorktreeParkingV1.projectionPending
+    || !await missionSnapshotMatches(current, snapshotRoot);
+  if (await assertIdle(current) !== true) fail('CUSTODY_UNPROVEN');
+  if (await readFile(paths.statePath, 'utf8') !== committed
+      || await readFile(paths.eventPath, 'utf8') !== journal) fail('COMMIT_MOVED');
+  const snapshot = publish
+    ? await publishSnapshot(current, snapshotRoot)
+    : {published:false, path:snapshotPathFor(current.missionId, snapshotRoot)};
+  if (await assertIdle(current) !== true || !await missionSnapshotMatches(current, snapshotRoot)
+      || await readFile(paths.statePath, 'utf8') !== committed
+      || await readFile(paths.eventPath, 'utf8') !== journal) fail('PROJECTION_READBACK_FAILED');
+  return snapshot;
+}
+
 // Commit both existing lifecycle events as one visibility change, retaining the
 // exact attempt with the state. A replay can finish its projection, never replay
 // lifecycle events or infer provenance for an older unmarked revision-five state.
@@ -658,7 +744,7 @@ export async function reconcileManualWorktreeParking(missionId, {
         fail('JOURNAL_INVALID');
       const lines = journal.slice(0,-1).split('\n');
       const original = lines.slice(0,3).join('\n') + '\n';
-      if (sha256(original) !== journalSha256 || lines.length > 5) fail('JOURNAL_MOVED');
+      if (sha256(original) !== journalSha256 || (!replay && lines.length > 5)) fail('JOURNAL_MOVED');
       let previous, timestamp;
       try {
         previous = JSON.parse(lines[2]);
@@ -673,8 +759,15 @@ export async function reconcileManualWorktreeParking(missionId, {
           || !meta.processedEventIds.includes(previous.eventId)) fail('HISTORY_INVALID');
 
       const suffix = events.map(e => JSON.stringify(e) + '\n');
-      if (journal !== original + suffix.slice(0,lines.length - 3).join('')) fail('JOURNAL_CONFLICT');
       const expected = original + suffix.join('');
+      if (replay && lines.length > 5) {
+        if (!journal.startsWith(expected)) fail('JOURNAL_CONFLICT');
+        verifyParkingSuccessor(completed, lines, current, fail);
+        const snapshot = await convergeParkingSnapshot(current, paths, snapshotRoot, journal, assertIdle, fail);
+        return {ok:true, missionId, revision:current.revision, eventId:current.storeMetadata.lastEventId,
+          attemptId:retained.attemptId, projectionOnly:true, projectionRecovered:snapshot.published, snapshot};
+      }
+      if (journal !== original + suffix.slice(0,lines.length - 3).join('')) fail('JOURNAL_CONFLICT');
       if (replay) {
         if (journal !== expected || (!isDeepStrictEqual(current,next)
             && !isDeepStrictEqual(current,completed))) fail('COMMITTED_STATE_INVALID');
@@ -695,24 +788,12 @@ export async function reconcileManualWorktreeParking(missionId, {
         await writeMissionJsonAtomically(paths.statePath,next,{ durable:true });
         current = next;
       }
-      const committedBytes = await readFile(paths.statePath,'utf8');
-      if (await readFile(paths.eventPath,'utf8') !== expected
-          || !isDeepStrictEqual(JSON.parse(committedBytes),current))
-        fail('READBACK_FAILED');
-      if (await assertIdle(current) !== true) fail('CUSTODY_UNPROVEN');
-      if (await readFile(paths.statePath,'utf8') !== committedBytes
-          || await readFile(paths.eventPath,'utf8') !== expected) fail('COMMIT_MOVED');
-      const snapshot = await publishSnapshot(current,snapshotRoot);
-      const expectedSnapshot = buildMissionOperationsSnapshot(current);
-      if (await assertIdle(current) !== true
-          || !isDeepStrictEqual(JSON.parse(await readFile(snapshot.path,'utf8')),expectedSnapshot)
-          || await readFile(paths.statePath,'utf8') !== committedBytes
-          || await readFile(paths.eventPath,'utf8') !== expected) fail('PROJECTION_READBACK_FAILED');
+      const snapshot = await convergeParkingSnapshot(current, paths, snapshotRoot, expected, assertIdle, fail);
       if (current.storeMetadata.manualWorktreeParkingV1.projectionPending)
         await writeMissionJsonAtomically(paths.statePath,completed,{durable:true});
       if (!isDeepStrictEqual(JSON.parse(await readFile(paths.statePath,'utf8')),completed)
           || await readFile(paths.eventPath,'utf8') !== expected
-          || !isDeepStrictEqual(JSON.parse(await readFile(snapshot.path,'utf8')),expectedSnapshot))
+          || !await missionSnapshotMatches(completed, snapshotRoot))
         fail('READBACK_FAILED');
       return { ok:true, missionId, revision:completed.revision, eventId:events[1].eventId,
         attemptId:completed.storeMetadata.manualWorktreeParkingV1.attemptId,
