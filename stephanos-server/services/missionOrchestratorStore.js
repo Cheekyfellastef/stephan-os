@@ -11,6 +11,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   applyMissionOrchestratorEvent,
   buildMissionOperationsSnapshot,
@@ -312,6 +313,26 @@ async function publishSnapshot(state, snapshotRoot) {
   return { published: true, path };
 }
 
+
+// Use the existing legacy mission lock for both producers. A partially
+// persisted creation remains occupied even when only one file survives.
+export function legacyMissionOwner(id) {
+  if (id === 'critical-2002-goal-building-self-hosting' || /^critical-2002-elastic-goal(?:$|[-_.])/.test(id))
+    return 'critical-2002-goal-building-self-hosting';
+  if (id === 'critical-1418-universal-chat-bootstrap' || /^critical-1418-elastic-goal(?:$|[-_.])/.test(id))
+    return 'critical-1418-universal-chat-bootstrap';
+  return '';
+}
+
+async function assertNoOtherIdentity(paths, missionId) {
+  const owner = legacyMissionOwner(missionId);
+  for (const entry of await readdir(paths.root)) {
+    const id = entry.toLowerCase().replace(/\.(state\.json|events\.ndjson)$/, '');
+    if (id !== entry.toLowerCase() && id !== missionId && legacyMissionOwner(id) === owner)
+      throw new Error('LEGACY_MISSION_ALIAS_OCCUPIED');
+  }
+}
+
 export async function createMissionRecord(input, options = {}) {
   const root = options.root || resolveMissionOrchestratorRoot(options.env || process.env);
   if (!root) throw new Error('Mission orchestrator directory is not configured.');
@@ -321,6 +342,21 @@ export async function createMissionRecord(input, options = {}) {
   });
   const paths = missionPaths(root, state.missionId);
   await mkdir(paths.root, { recursive: true });
+  const owner = legacyMissionOwner(state.missionId);
+  if (!owner) return persistMissionCreation(state, paths, options);
+  const lock = missionPaths(root, owner).lockPath;
+  const handle = await acquireLock(lock);
+  try {
+    await assertNoOtherIdentity(paths,state.missionId);
+    try {
+      await readFile(paths.eventPath);
+      throw new Error('LEGACY_MISSION_HISTORY_OCCUPIED');
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    return await persistMissionCreation(state, paths, options);
+  } finally { await releaseLock(handle,lock); }
+}
+
+async function persistMissionCreation(state, paths, options) {
   try {
     await writeFile(paths.statePath, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
   } catch (error) {
@@ -529,4 +565,158 @@ export async function appendMissionEvent(missionId, event, options = {}) {
   } finally {
     await releaseLock(lockHandle, paths.lockPath);
   }
+}
+
+const MANUAL_WORKTREE_PARKING_SCHEMA = 'stephanos.manual-worktree-parking.v1';
+const MAX_MANUAL_WORKTREE_PREIMAGE_BYTES = 128 * 1024;
+
+// Derive the entire committed record from the original hash-bound preimage.
+// Retained metadata is a locator, never permission to accept a moved record.
+function deriveManualWorktreeParking(missionId, originalStateBytes, stateSha256, journalSha256, timestamp, fail) {
+  if (typeof originalStateBytes !== 'string'
+      || Buffer.byteLength(originalStateBytes) > MAX_MANUAL_WORKTREE_PREIMAGE_BYTES
+      || sha256(originalStateBytes) !== stateSha256) fail('PREIMAGE_INVALID');
+  let state;
+  try { state = JSON.parse(originalStateBytes); } catch { fail('PREIMAGE_INVALID'); }
+  const meta = state?.storeMetadata;
+  if (state?.missionId !== missionId || state.currentPhase !== 'WORKTREE_READY'
+      || state.revision !== 3 || state.activeWriter !== 'none'
+      || state.timeline?.at(-1)?.eventType !== 'WORKTREE_CREATED_MANUALLY'
+      || state.dispatch?.status !== 'ready' || !state.git?.worktreeReady
+      || !Array.isArray(meta?.processedEventIds)
+      || Object.hasOwn(meta, 'manualWorktreeParkingV1')
+      || meta.programmeReservationV1 || meta.pendingQuarantineAuditEvent || meta.originalSourceAttemptFence
+      || meta.supervisedRecoveryMaintenance) fail('PRECONDITION');
+  const time = Date.parse(timestamp);
+  if (!Number.isFinite(time) || new Date(time).toISOString() !== timestamp
+      || time > Date.now() || time <= Date.parse(state.updatedAt)) fail('TIMESTAMP');
+  const attemptId = sha256([missionId, stateSha256, journalSha256].join('/'));
+  const key = attemptId.slice(0,32);
+  const reason = 'Manual worktree has no canonical reentry or worker assignment. Preserve the worktree for its owner.';
+  const events = [
+    { eventId: 'manual-block-' + key, missionId, eventType: 'MISSION_BLOCKED',
+      expectedRevision: 3, expectedCurrentPhase: 'WORKTREE_READY', timestamp, reason,
+      stateSha256, journalSha256, summary: reason },
+    { eventId: 'manual-park-' + key, missionId, eventType: 'MISSION_PARKED_FOR_REPAIR',
+      expectedRevision: 4, expectedCurrentPhase: 'BLOCKED', timestamp, reason,
+      repairOwner: 'goal-building-agent', repairRef: '#2002',
+      receipt: { receiptId: 'manual-idle-' + key, requirement: 'blocked mission construction claim release',
+        source: 'critical-backlog-conveyor', evidenceType: 'scheduler-parking-admission',
+        verified: true, createdAt: timestamp, exitCode: 0 },
+      summary: 'Park the conflicting manual transition for canonical repair.' },
+  ];
+  let next = state;
+  for (const event of events) {
+    if (missionStatePreconditionFailed(next,event) || meta.processedEventIds.includes(event.eventId))
+      fail('EVENT_CONFLICT');
+    next = applyMissionOrchestratorEvent(next,event);
+  }
+  const retained = { schemaVersion:MANUAL_WORKTREE_PARKING_SCHEMA, missionId, attemptId,
+    stateSha256, journalSha256, timestamp, originalStateBytes, projectionPending:true };
+  next = withStoreMetadata(next, {
+    processedEventIds: [...meta.processedEventIds, ...events.map(event => event.eventId)],
+    lastEventId: events[1].eventId,
+    manualWorktreeParkingV1: retained,
+  });
+  if (next.currentPhase !== 'BLOCKED' || next.revision !== 5
+      || next.continuity.parkingStatus !== 'PARKED_BLOCKED'
+      || next.evidenceReceipts.at(-1)?.receiptId !== events[1].receipt.receiptId)
+    fail('TRANSITION_INVALID');
+  const completed = structuredClone(next);
+  completed.storeMetadata.manualWorktreeParkingV1.projectionPending = false;
+  return { state, next, completed, events };
+}
+
+// Commit both existing lifecycle events as one visibility change, retaining the
+// exact attempt with the state. A replay can finish its projection, never replay
+// lifecycle events or infer provenance for an older unmarked revision-five state.
+export async function reconcileManualWorktreeParking(missionId, {
+  root, snapshotRoot, stateSha256, journalSha256, withLeaseGuard, assertIdle,
+}) {
+  const fail = code => { throw new Error('MANUAL_WORKTREE_' + code); };
+  if (!root || !snapshotRoot || !/^[a-f0-9]{64}$/.test(stateSha256)
+      || !/^[a-f0-9]{64}$/.test(journalSha256)
+      || typeof withLeaseGuard !== 'function' || typeof assertIdle !== 'function')
+    fail('CUSTODY_REQUIRED');
+  const paths = missionPaths(root, missionId);
+  const handle = await acquireLock(paths.lockPath);
+  try {
+    return await withLeaseGuard(async () => {
+      if (missionId !== legacyMissionOwner(missionId) || !missionId) fail('OWNER_INVALID');
+      await assertNoOtherIdentity(paths, missionId);
+      const stateBytes = await readFile(paths.statePath, 'utf8');
+      let current;
+      try { current = JSON.parse(stateBytes); } catch { fail('STATE_INVALID'); }
+      const replay = sha256(stateBytes) !== stateSha256;
+      const retained = current?.storeMetadata?.manualWorktreeParkingV1;
+      if (replay && (retained?.schemaVersion !== MANUAL_WORKTREE_PARKING_SCHEMA
+          || retained.missionId !== missionId || retained.stateSha256 !== stateSha256
+          || retained.journalSha256 !== journalSha256
+          || typeof retained.projectionPending !== 'boolean')) fail('STATE_MOVED');
+      const journal = await readFile(paths.eventPath, 'utf8');
+      if (!journal.endsWith('\n') || Buffer.byteLength(journal) > MAX_MISSION_AUDIT_BYTES)
+        fail('JOURNAL_INVALID');
+      const lines = journal.slice(0,-1).split('\n');
+      const original = lines.slice(0,3).join('\n') + '\n';
+      if (sha256(original) !== journalSha256 || lines.length > 5) fail('JOURNAL_MOVED');
+      let previous, timestamp;
+      try {
+        previous = JSON.parse(lines[2]);
+        timestamp = lines.length === 3 ? new Date().toISOString() : JSON.parse(lines[3]).timestamp;
+      } catch { fail('JOURNAL_INVALID'); }
+      const { state, next, completed, events } = deriveManualWorktreeParking(missionId,
+        replay ? retained.originalStateBytes : stateBytes, stateSha256, journalSha256, timestamp, fail);
+      const meta = state.storeMetadata;
+      if (previous.missionId !== missionId || previous.eventId !== meta.lastEventId
+          || previous.eventType !== 'MISSION_PARKED_FOR_REPAIR'
+          || previous.timestamp !== state.continuity.parkedAt
+          || !meta.processedEventIds.includes(previous.eventId)) fail('HISTORY_INVALID');
+
+      const suffix = events.map(e => JSON.stringify(e) + '\n');
+      if (journal !== original + suffix.slice(0,lines.length - 3).join('')) fail('JOURNAL_CONFLICT');
+      const expected = original + suffix.join('');
+      if (replay) {
+        if (journal !== expected || (!isDeepStrictEqual(current,next)
+            && !isDeepStrictEqual(current,completed))) fail('COMMITTED_STATE_INVALID');
+      } else {
+        if (await assertIdle(state) !== true) fail('CUSTODY_UNPROVEN');
+        if (await readFile(paths.statePath,'utf8') !== stateBytes
+            || await readFile(paths.eventPath,'utf8') !== journal) fail('COMMIT_MOVED');
+        // A failed sync may leave a complete suffix readable by the next
+        // process. Confirm durability again before freeing capacity.
+        const file = await open(paths.eventPath,'a');
+        try {
+          if (journal !== expected) await file.writeFile(expected.slice(journal.length));
+          await file.sync();
+        } finally { await file.close(); }
+        if (await assertIdle(state) !== true
+            || await readFile(paths.eventPath,'utf8') !== expected
+            || await readFile(paths.statePath,'utf8') !== stateBytes) fail('COMMIT_MOVED');
+        await writeMissionJsonAtomically(paths.statePath,next,{ durable:true });
+        current = next;
+      }
+      const committedBytes = await readFile(paths.statePath,'utf8');
+      if (await readFile(paths.eventPath,'utf8') !== expected
+          || !isDeepStrictEqual(JSON.parse(committedBytes),current))
+        fail('READBACK_FAILED');
+      if (await assertIdle(current) !== true) fail('CUSTODY_UNPROVEN');
+      if (await readFile(paths.statePath,'utf8') !== committedBytes
+          || await readFile(paths.eventPath,'utf8') !== expected) fail('COMMIT_MOVED');
+      const snapshot = await publishSnapshot(current,snapshotRoot);
+      const expectedSnapshot = buildMissionOperationsSnapshot(current);
+      if (await assertIdle(current) !== true
+          || !isDeepStrictEqual(JSON.parse(await readFile(snapshot.path,'utf8')),expectedSnapshot)
+          || await readFile(paths.statePath,'utf8') !== committedBytes
+          || await readFile(paths.eventPath,'utf8') !== expected) fail('PROJECTION_READBACK_FAILED');
+      if (current.storeMetadata.manualWorktreeParkingV1.projectionPending)
+        await writeMissionJsonAtomically(paths.statePath,completed,{durable:true});
+      if (!isDeepStrictEqual(JSON.parse(await readFile(paths.statePath,'utf8')),completed)
+          || await readFile(paths.eventPath,'utf8') !== expected
+          || !isDeepStrictEqual(JSON.parse(await readFile(snapshot.path,'utf8')),expectedSnapshot))
+        fail('READBACK_FAILED');
+      return { ok:true, missionId, revision:completed.revision, eventId:events[1].eventId,
+        attemptId:completed.storeMetadata.manualWorktreeParkingV1.attemptId,
+        projectionRecovered:replay, snapshot };
+    });
+  } finally { await releaseLock(handle,paths.lockPath); }
 }
