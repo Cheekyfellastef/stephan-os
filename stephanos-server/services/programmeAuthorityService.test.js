@@ -2778,3 +2778,38 @@ test('a lost pre-PR acknowledgement and malformed history both fence ordinary cl
     assert.equal(claim.reason, 'CONSTRUCTION_RESERVATION_HISTORY_UNPROVEN');
   });
 });
+
+for (const unavailable of ['missing', 'throwing']) {
+  test('historical ' + unavailable + ' host evidence retains only authenticated scope', async () => {
+    await fixture(async ({root, repoRoot}) => {
+      const a = programmeReservationFixture(root);
+      const b = programmeReservationFixture(root);
+      const original = structuredClone(a.assignment);
+      Object.assign(b.lane, {id:'second-mission', goalId:'1660', branch:'fixture/second'});
+      Object.assign(b.assignment, {missionId:b.lane.id, issueNumber:1660});
+      let lost;
+      await assert.rejects(a.issue(a.host({repoRoot, reserveConstructionLane:async req => { lost = req; }})),
+        {code:'CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN'});
+      const shared = {
+        repoRoot,
+        readAuthenticatedAssignment:async id => id === b.lane.id ? b.assignment : original,
+        resolveConstructionLaneReservation:async ({reservationId}) => {
+          if (reservationId !== lost.reservationId) return b.records.get(reservationId);
+          if (unavailable === 'throwing') throw new Error('original host offline');
+          return undefined;
+        },
+      };
+      const api = b.host(shared);
+      await assert.rejects(b.issue(api), {code:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL'});
+      assert.equal((await api.claimSourceMutationLease(leaseInput(), githubAuthorityOptions(root, repoRoot))).claimed, false);
+      b.lane.ownership.paths = ['other.js'];
+      const digest = original.decisionSha256;
+      original.decisionSha256 = '0'.repeat(64);
+      await assert.rejects(b.issue(api), {code:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL'});
+      assert.equal(b.commits(), 0);
+      original.decisionSha256 = digest;
+      assert.ok((await b.issue(b.host(shared))).reservationId);
+      assert.equal(b.commits(), 1);
+    });
+  });
+}

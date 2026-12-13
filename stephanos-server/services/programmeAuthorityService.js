@@ -1675,7 +1675,6 @@ export function createProgrammeConstructionAuthority({
         || record.workerId !== 'programme-authority' || record.sequence !== 1
         || record.repository !== 'Cheekyfellastef/stephan-os' || record.state !== 'queued'
         || record.executionId !== reservationId || record.leaseKey !== reservationId) return unknown;
-    const observed = await resolveConstructionLaneReservation({reservationId});
     const assignment = structuredClone(await readAuthenticatedAssignment(missionId, revision));
     const lane = assignment?.lane;
     const inventoryHash = record.proofRefs[1]?.match(/^inventory-([a-f0-9]{64})$/)?.[1];
@@ -1686,6 +1685,11 @@ export function createProgrammeConstructionAuthority({
         || record.proofRefs.length !== 2) return unknown;
     const binding = bindingDigest(assignment, lane, assignment.issuedAt, assignment.expiresAt, inventoryHash);
     if (record.receiptId !== 'intent-' + binding) return unknown;
+    // A failed host lookup cannot erase an independently authenticated scope.
+    // Until that binding is proven, no narrower exclusion would be safe.
+    let observed;
+    try { observed = await resolveConstructionLaneReservation({reservationId}); }
+    catch { return {...unknown, lane}; }
     const bound = observed?.authenticated === true && observed.immutable === true
       && observed.reservationId === reservationId && isDeepStrictEqual(lane, observed.lane)
       && assignment.expiresAt === observed.expiresAt && assignment.issuedAt === observed.issuedAt
