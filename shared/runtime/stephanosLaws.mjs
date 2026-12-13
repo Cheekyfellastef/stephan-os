@@ -250,7 +250,7 @@ export const stephanosLaws = Object.freeze([
     id: STEPHANOS_LAW_IDS.ZERO_FAFF_AUTOMATION,
     title: 'Zero Friction: best click is no click',
     shortStatement: 'Safe routine work defaults to zero operator steps.',
-    fullDescription: 'Automatically discover routes, hydrate shared truth, retry bounded recoverable failures, and recover known state. Manual configuration is a break-glass fallback. Reuse verified standing consent within scope; preserve explicit approval boundaries for consequential actions.',
+    fullDescription: 'Automatically discover routes, hydrate shared truth, retry bounded recoverable failures, and recover known state. Manual configuration is a break-glass fallback. Reuse verified standing consent within scope; preserve explicit approval boundaries for consequential actions. Action first, reporting after: take the next authorized step, verify it, then report. If blocked, retain the owner and resume condition.',
     category: 'operator-experience',
     invariantType: 'hard',
     operatorImplication: 'Ask only when automatic recovery is impossible, a safety boundary requires approval, or the operator must make a real decision. Ask only for that decision.',
