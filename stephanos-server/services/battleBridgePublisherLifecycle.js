@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { observeWorkspacePublication } from '../../scripts/launcher-readiness-live-facts.mjs';
 
 import { createBattleBridgeSupervisorStartupPublisher } from '../../shared/agents/battleBridgePublisherLoop.mjs';
 import { refreshBattleBridgeSharedWorkspacePublisher } from '../../scripts/battle-bridge-shared-workspace-publisher.mjs';
@@ -214,7 +215,8 @@ async function probeBackendCanonicalHttpHealthV1(service, fetchFn = globalThis.f
       if (!(chunk.value instanceof Uint8Array)) return refuse('body-invalid');
       totalBytes += chunk.value.byteLength;
       if (totalBytes > BACKEND_CANONICAL_HEALTH_MAX_BYTES) {
-        await reader.cancel().catch(() => {});
+        // A tee can wait indefinitely for the other reader to cancel.
+        void reader.cancel().catch(() => {});
         return refuse('response-size');
       }
       payload += decoder.decode(chunk.value, { stream: true });
@@ -272,7 +274,12 @@ export async function refreshBackendPublisherCanonicalV1({
     throw new Error('BACKEND_CANONICAL_REFRESH_PROOF_UNPROVEN');
   const result = await publisher({
     repoRoot, sharedWorkspace: workspaceRoot, timestampUtc,
-    facts, mode: 'periodic-existing-backend-publisher',
+    // Observe the previous publication at the same root before writing.
+    // A successful write cannot attest its own readability.
+    facts: { ...facts, observedFacts: { ...facts.observedFacts, services: {
+      ...services, 'shared-workspace': observeWorkspacePublication(repoRoot, workspaceRoot),
+    } } },
+    mode: 'periodic-existing-backend-publisher',
   });
   if (result?.ok !== true) throw new Error('BACKEND_CANONICAL_REFRESH_FAILED');
   return Object.freeze({ ok: true, status: result.status,
