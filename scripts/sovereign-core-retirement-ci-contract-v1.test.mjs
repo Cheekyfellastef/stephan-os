@@ -22,6 +22,11 @@ const required=[...new Set([...CORE_RETIREMENT_SOURCE_PATHS_V1,...suites,...gate
  'scripts/windows/fixtures/SovereignCoreRetirementGuardFixturesV1.cs',
  'stephanos-server/services/programmeAuthorityService.js','shared/agents/executionReceiptV1.mjs',
  'scripts/guard-launcher-scripts.mjs','scripts/guard-launcher-scripts.test.mjs',
+ 'scripts/guard-import-structure.mjs','tests/import-guard.test.mjs',
+ 'scripts/battle-bridge-mobile-install-release-v1.test.mjs','scripts/windows/SovereignMobileInstallReleaseV1.cs',
+ 'shared/vendor/babel-parser-7.29.2.cjs','shared/vendor/babel-parser-7.29.2.LICENSE.txt',
+ 'docs/third-party/babel-parser-7.29.2.md','.gitattributes','.github/workflows/pr-clean.yml',
+ 'scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs',
  'scripts/launcher-script-powershell-parser-v1.mjs','scripts/windows/analyze-launcher-scripts-v1.ps1',
  'scripts/windows/configure-sovereign-commander-chatgpt-tunnel.ps1','scripts/windows/forge-wsl2-desktop-bootstrap-v1.ps1',
  'scripts/windows/request-battle-bridge-recovery-openclaw.ps1','scripts/windows/request-battle-bridge-recovery.ps1',
@@ -64,10 +69,19 @@ test('registered escrow gateway explicitly runs complete Core and canonical sour
  const source=read(gatewayPath);
  for(const path of [...suites,contractPath,'scripts/governor-progress-repair.test.mjs',
   'scripts/guard-launcher-scripts.test.mjs','shared/agents/windowsAuthoritySovereignFixedRuntimeReviewV1.test.mjs',
+  'tests/import-guard.test.mjs',
+  'scripts/battle-bridge-mobile-install-release-v1.test.mjs',
   'shared/agents/windowsAuthorityStephanosCoreDaemonReviewV1.test.mjs']){
   const relative=path.startsWith('scripts/')?'./'+path.slice('scripts/'.length):'../'+path;
   assert.ok(source.includes(`import '${relative}';`),`complete suite omitted: ${path}`);
  }
+});
+
+test('every PR checks the shared import guard and its real direct-entry regression suite',()=>{
+ const source=read('.github/workflows/pr-clean.yml');
+ assert.match(source,/^on:\n  pull_request:\n\njobs:/m,'the shared guard cannot be omitted by a path filter');
+ assert.match(source,/run: node --test tests\/import-guard\.test\.mjs/);
+ assert.match(source,/run: node --test scripts\/sovereign-fixed-runtime-source-closure-guard\.test\.mjs/);
 });
 
 test('Windows proof host observation preserves actual token/tool refusal without a skip or authority grant',()=>{

@@ -7,6 +7,7 @@ import './sovereign-fixed-runtime-install-source-package-v1.test.mjs';
 import './sovereign-fixed-runtime-identity-v1.test.mjs';
 import './sovereign-fixed-runtime-parent-v1.test.mjs';
 import './sovereign-fixed-runtime-source-closure-guard.test.mjs';
+import './battle-bridge-mobile-install-release-v1.test.mjs';
 import './battle-bridge-post-sync-refresh.test.mjs';
 import '../shared/agents/postSyncRuntimeRefreshCoordinator.test.mjs';
 import '../shared/agents/postSyncGovernorDiagnosticV1.test.mjs';
@@ -19,6 +20,7 @@ import './sovereign-owner-observer-entry-custody-v1.test.mjs';
 import './sovereign-owner-observation-native-acl-v1.test.mjs';
 import './sovereign-owner-observation-acl-v1.test.mjs';
 import './guard-launcher-scripts.test.mjs';
+import '../tests/import-guard.test.mjs';
 import './governor-progress-repair.test.mjs';
 import './sovereign-source-fixture-python-v1.test.mjs';
 import './windows/request-battle-bridge-recovery-openclaw.test.mjs';
@@ -43,7 +45,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { OWNER_OBSERVER_SOURCE_PATHS_V1, buildOwnerObserverInstallerCandidateV1,
   buildOwnerObserverInstallerHeaderV1, buildOwnerObserverSourceManifestV1,
-  FIXED_RUNTIME_SOURCE_PATHS_V1 } from './sovereign-fixed-runtime-installer-candidate-v1.mjs';
+  FIXED_RUNTIME_SOURCE_PATHS_V1, FIXED_RUNTIME_SOURCE_MEMBER_LIMIT_V1 } from './sovereign-fixed-runtime-installer-candidate-v1.mjs';
 import { classifyPostSyncRefresh, executePostSyncRefreshPlan, POST_SYNC_REFRESH_CLASSIFICATIONS,
   POST_SYNC_REFRESH_TARGETS } from '../shared/agents/postSyncRuntimeRefreshCoordinator.mjs';
 
@@ -120,9 +122,12 @@ test('captured observer closure agrees across installer and native entry without
 });
 
 test('normal fixed profile and separate caretaker observation retain their exact source boundaries', () => {
-  assert.equal(FIXED_RUNTIME_SOURCE_PATHS_V1.length, 303);
-  assert.equal(new Set(FIXED_RUNTIME_SOURCE_PATHS_V1).size, 303);
-  assert.ok(FIXED_RUNTIME_SOURCE_PATHS_V1.includes('shared/agents/boundedParallelConstructionLanesV1.mjs'));
+  assert.equal(FIXED_RUNTIME_SOURCE_PATHS_V1.length, FIXED_RUNTIME_SOURCE_MEMBER_LIMIT_V1);
+  assert.equal(new Set(FIXED_RUNTIME_SOURCE_PATHS_V1).size, FIXED_RUNTIME_SOURCE_PATHS_V1.length);
+  for (const path of ['shared/agents/boundedParallelConstructionLanesV1.mjs',
+    'shared/vendor/babel-parser-7.29.2.cjs', 'shared/vendor/babel-parser-7.29.2.LICENSE.txt']) {
+    assert.ok(FIXED_RUNTIME_SOURCE_PATHS_V1.includes(path), path);
+  }
   for (const path of ['scripts/windows/run-sovereign-commander-hidden.ps1',
     'scripts/windows/run-vr-resource-governor.ps1', 'scripts/windows/stephanos-core-process-observation.ps1',
     'scripts/windows/sovereign-owner-observation-client-v1.ps1']) {

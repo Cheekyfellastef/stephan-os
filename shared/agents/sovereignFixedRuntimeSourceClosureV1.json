@@ -255,6 +255,8 @@
     "shared/runtime/upliftWorkspaceProjectionV1.mjs",
     "shared/runtime/workspaceIntegritySeedV1.mjs",
     "shared/runtime/workspaceReadCancellation.mjs",
+    "shared/vendor/babel-parser-7.29.2.LICENSE.txt",
+    "shared/vendor/babel-parser-7.29.2.cjs",
     "shared/vr/spatialDesktopSurfaceContractV1.mjs",
     "shared/vr/spatialWorkspaceTelemetryContractV1.mjs",
     "shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs",

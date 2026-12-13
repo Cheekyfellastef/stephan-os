@@ -41,8 +41,8 @@ namespace Stephanos.Sovereign {
     internal const int PackageLimit=16777216, EvidenceLimit=1048576, BootstrapLimit=32768;
     // Exact reviewed membership, independent of a caller's captured manifest.
     // Source changes deliberately update this pin; capacity alone admits nothing.
-    internal const int ExpectedPathCount=303;
-    internal const string ExpectedPathSetSha256="e05e6363f8fb9c38cd76f5c5bf9bd8e17c595f2199969723fbb54a1a814ef36b";
+    internal const int ExpectedPathCount=305;
+    internal const string ExpectedPathSetSha256="8da15e0a3bdff54602bac6cac0d4ea3e3f572b0aa4b4e12c738d5bdbeaac2fd7";
     static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
     static readonly string[] PinKeys={"repository","action","machineHash","operatorSid","enrollmentGeneration",
       "sourceHead","sourceTree","packageSha256","closureSha256","releaseProofSha256","bootstrapSha256"};

@@ -25,3 +25,6 @@ jobs:
 
       - name: Verify launcher and compiler script guard on every PR
         run: node --test scripts/guard-launcher-scripts.test.mjs
+
+      - name: Verify hermetic import structure contracts on every PR
+        run: node --test tests/import-guard.test.mjs
