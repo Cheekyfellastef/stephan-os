@@ -254,7 +254,7 @@ export const stephanosLaws = Object.freeze([
     category: 'operator-experience',
     invariantType: 'hard',
     operatorImplication: 'Ask only when automatic recovery is impossible, a safety boundary requires approval, or the operator must make a real decision. Ask only for that decision.',
-    engineeringImplication: 'Reuse evidence and canonical routes. Avoid duplicate checks, reviews and approvals; match checks to risk. Treat repeated manual steps and avoidable waits as automation debt. Continue independent work in parallel.',
+    engineeringImplication: 'Reuse evidence and canonical routes. Avoid duplicate checks, reviews and approvals; match checks to risk. Treat repeated manual steps and avoidable waits as automation debt. Continue independent work in parallel. Action first, reporting after: take the next authorized step with the existing owner, then verify and report the result. If blocked, retain the owner and resume condition, fix or escalate the blocker, and continue independent work.',
     relatedFiles: ['shared/runtime/stephanosHomeNode.mjs', 'shared/runtime/backendClient.mjs', 'shared/runtime/tileDataContract.mjs', 'stephanos-ui/src/ai/apiConfig.js', 'shared/agents/operatorAutomationLayer.mjs', 'shared/agents/stephanosIdentityPresenceKernelV1.mjs', 'shared/agents/universalProjectChatBootstrapV1.mjs', 'scripts/chatgpt-shared-workspace-github-relay-core.mjs'],
     testCoverageHint: 'tests/stephanos-laws.test.mjs + shared/agents/stephanosIdentityPresenceKernelV1.test.mjs + scripts/chatgpt-universal-project-chat-bootstrap-wiring.test.mjs + tests/hosted-execution-bridge.test.mjs',
     severity: 'critical',
