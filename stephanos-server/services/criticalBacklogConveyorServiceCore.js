@@ -15,6 +15,7 @@ import { MAXIMUM_BUILD_LANES } from '../../shared/agents/elasticBuildCapacityV1.
 import {
   buildMissionWorkerAction,
   createMissionWorkerActionGrantV1,
+  missionWorkerActionGrantsMatchV1,
   projectMissionWorkerActionState,
 } from '../../shared/agents/missionOrchestratorWorker.mjs';
 import {
@@ -494,6 +495,11 @@ export async function dispatchElasticGoalBuilds(admission = {}, {
         capacityReceiptId: capacity.receiptId || null,
         actionId: grant.actionId,
         grantId: grant.grantId,
+        // A summary alone is insufficient for the supervised worker to
+        // follow a disjoint publication. Bind the exact accepted envelope.
+        ...(missionWorkerActionGrantsMatchV1(publication.publishedActionGrant, grant)
+          ? { sourceRevision: grant.sourceRevision, missionRevision: grant.missionRevision }
+          : {}),
         resourceScopes: Object.freeze([...scopes]),
         handoffState: text(publication?.handoffResponsibility?.state, 'PICKUP_PENDING'),
         pickupProven: false,

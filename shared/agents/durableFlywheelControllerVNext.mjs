@@ -45,6 +45,7 @@ import {
   projectMissionWorkerActionState,
 } from './missionOrchestratorWorker.mjs';
 
+import { projectElasticMissionExecutionObligation } from './criticalBacklogConveyor.mjs';
 import { readMissionRecord } from '../../stephanos-server/services/missionOrchestratorStore.js';
 
 export const DURABLE_FLYWHEEL_CONTROLLER_SCHEMA = 'stephanos.durable-flywheel-controller.vnext';
@@ -973,6 +974,58 @@ function productionMachinery(overrides = {}) {
   });
 }
 
+// Selection is ordered by mission recency. The capacity-aware publisher may
+// have admitted a different runnable mission while the first one was held.
+// Recheck that exact publication against fresh routing. Never issue a second
+// publication or treat an outstanding handoff as proof of pickup.
+function publishedRepairGrant(projection, result, sourceRevision, capacity, resolveCandidates) {
+  const admission = result?.elasticAdmission;
+  const ignition = result?.elasticIgnition;
+  const selected = admission?.selectedMission;
+  const entries = ignition?.dispatched;
+  if (projection.status !== 'READY' || projection.lane || projection.mutationLease
+      || result.programmeStatus !== 'READY' || result.workerRuntimeHold !== false
+      || result.elasticAdmissionGate?.admissionPreflightEligible !== true
+      || result.projection?.decision !== 'WAIT_EXTERNAL_ACTIVE_MISSION' || !result.projection.activeMission
+      || projectElasticMissionExecutionObligation(admission, result.projection.activeMission).state !== 'RUNNABLE'
+      || !['AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED'].includes(selected?.currentPhase)
+      || selected.dispatch?.status !== 'pending' || selected.cancelled === true
+      || ignition?.ok !== true || ignition.resourceDisjointOneWriterProven !== true
+      || ignition.indeterminatePublicationCount !== 0 || ignition.prHeadLease?.activeLease
+      || !Array.isArray(entries) || entries.length !== ignition.dispatchCount
+      || entries.some(row => row?.missionId === selected.missionId)) return null;
+  const holds = list(ignition.held).filter(row => row?.missionId === selected.missionId);
+  if (holds.length !== 1 || holds[0].reason !== 'DISTINCT_PROVEN_EXTERNAL_CAPACITY_UNAVAILABLE') return null;
+
+  for (const entry of entries) {
+    if (!entry || entry.sourceRevision !== sourceRevision || !entry.capacityReceiptId
+        || entry.publicationIsTerminal !== false || entry.pickupProven !== false
+        || entry.responsibilityRetained !== true || entry.handoffState !== 'PICKUP_PENDING'
+        || entries.filter(row => row?.missionId === entry.missionId || row?.actionId === entry.actionId
+          || row?.grantId === entry.grantId || row?.capacityReceiptId === entry.capacityReceiptId).length !== 1
+        || list(ignition.held).some(row => row?.missionId === entry.missionId)) continue;
+    const matches = admission.runnableMissions.filter(row => row?.missionId === entry.missionId);
+    if (matches.length !== 1) continue;
+    const [mission] = matches;
+    if (mission.revision !== entry.missionRevision || mission.dispatch?.status !== 'pending'
+        || mission.continuity?.parkingStatus !== 'ACTIVE' || mission.cancelled === true
+        || !['AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED'].includes(mission.currentPhase)
+        || mission.repository !== 'Cheekyfellastef/stephan-os' || mission.git?.worktreeReady !== true
+        || mission.dispatch.startedAt || mission.pullRequest?.number || mission.pullRequest?.headSha
+        || mission.git.branch !== 'openclaw/elastic-goal-' + entry.issueNumber
+        || mission.storeMetadata?.originalSourceAttemptFence || mission.storeMetadata?.supervisedRecoveryMaintenance
+        || projectElasticMissionExecutionObligation({ ...admission, selectedMission: mission }, mission).state !== 'RUNNABLE') continue;
+    const grant = createExactWorkerActionGrant({
+      ...projection, criticalBacklog: { ...result.projection, activeMission: mission },
+    }, sourceRevision, capacity, resolveCandidates);
+    if (grant?.actionKind === 'agent-handoff' && !grant.prNumber && !grant.headSha
+        && grant.capacityRoute === entry.route
+        && ['missionId','missionRevision','issueNumber','actionId','grantId','adapter','workerId',
+          'capacityReceiptId','sourceRevision'].every(key => grant[key] === entry[key])) return grant;
+  }
+  return null;
+}
+
 function shouldAttemptOrphanRecovery(projection = {}) {
   const blockers = list(projection?.blockers).map((blocker) => text(blocker));
   return projection?.status === 'HOLD'
@@ -1531,7 +1584,7 @@ export async function runDurableFlywheelStartupCycle(machinery = {}, options = {
           sourceRevision,
           routedCapacity,
           deps.resolveCapacityCandidates,
-        );
+        ) ?? publishedRepairGrant(projection, actionResult, sourceRevision, routedCapacity, deps.resolveCapacityCandidates);
         controllerLivenessDecision = controllerLivenessDecisionForAdjudicatedGrant(
           options,
           blockDecision,
