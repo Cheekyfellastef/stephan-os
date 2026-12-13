@@ -82,6 +82,81 @@ foreach($case in $cases){try{Assert-SovereignSourceFixturePythonDescriptorV1 ([S
  assert.equal(output,'ACL_MEMORY_CASES=4');
 });
 
+test('ACL diagnostic memory vectors preserve original denials and expose only closed descriptor facts',
+ {skip:process.platform!=='win32'},()=>{
+ const rows=JSON.parse(winps(String.raw`
+$sid=SFPy-Sid;$owner=[Security.Principal.SecurityIdentifier]::new($sid)
+$good='O:'+$sid+'G:'+$sid+'D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;'+$sid+')'
+$empty=[Security.AccessControl.RawAcl]::new(2,0)
+$present=[Security.AccessControl.ControlFlags]::DiscretionaryAclPresent
+$cases=@(
+ [pscustomobject]@{Name='null';Descriptor=$null;Role='ancestor';Code='ACL_UNPROVEN'},
+ [pscustomobject]@{Name='ownerAbsent';Descriptor=[Security.AccessControl.RawSecurityDescriptor]::new($present,$null,$owner,$null,$empty);Role='ancestor';Code='ACL_UNPROVEN'},
+ [pscustomobject]@{Name='ownerOther';Descriptor=[Security.AccessControl.RawSecurityDescriptor]::new($good.Replace(('O:'+$sid),'O:S-1-5-21-1-2-3-999'));Role='source';Code='ACL_UNPROVEN'},
+ [pscustomobject]@{Name='daclAbsent';Descriptor=[Security.AccessControl.RawSecurityDescriptor]::new([Security.AccessControl.ControlFlags]::None,$owner,$owner,$null,$null);Role='ancestor';Code='ACL_UNPROVEN'},
+ [pscustomobject]@{Name='daclNull';Descriptor=[Security.AccessControl.RawSecurityDescriptor]::new($present,$owner,$owner,$null,$null);Role='ancestor';Code='ACL_UNPROVEN'},
+ [pscustomobject]@{Name='daclEmpty';Descriptor=[Security.AccessControl.RawSecurityDescriptor]::new($present,$owner,$owner,$null,$empty);Role='ancestor';Code='ACL_UNPROVEN'},
+ [pscustomobject]@{Name='cacheOwner';Descriptor=[Security.AccessControl.RawSecurityDescriptor]::new($good.Replace(('O:'+$sid),'O:BA'));Role='cache';Code='CACHE_ACL_OWNER_OR_PROTECTION'},
+ [pscustomobject]@{Name='cacheProtection';Descriptor=[Security.AccessControl.RawSecurityDescriptor]::new($good.Replace('D:P','D:'));Role='cache';Code='CACHE_ACL_OWNER_OR_PROTECTION'},
+ [pscustomobject]@{Name='foreignWriter';Descriptor=[Security.AccessControl.RawSecurityDescriptor]::new($good+'(A;;FW;;;WD)');Role='cache';Code='ACL_FOREIGN_WRITER'}
+)
+$original=[Console]::Error;$writer=[IO.StringWriter]::new();$rows=@()
+try{
+ [Console]::SetError($writer)
+ foreach($case in $cases){
+  $writer.GetStringBuilder().Clear()|Out-Null
+  try{Assert-SovereignSourceFixturePythonDescriptorV1 $case.Descriptor $sid $case.Role ([pscustomobject]@{Phase='SOURCE_CAPTURE';ObjectCategory='SOURCE_VOLUME_ROOT'});throw 'DENIAL_DISAPPEARED'}catch{if($_.Exception.Message-cne('SOURCE_FIXTURE_PYTHON_'+$case.Code)){throw}}
+  $line=$writer.ToString().Trim();if(-not$line.StartsWith('SOURCE_FIXTURE_PYTHON_ACL_DIAGNOSTIC ')){throw 'DIAGNOSTIC_MISSING'}
+  $row=$line.Substring('SOURCE_FIXTURE_PYTHON_ACL_DIAGNOSTIC '.Length)|ConvertFrom-Json
+  $rows+=[pscustomobject]@{name=$case.Name;denial=$case.Code;diagnostic=$row}
+ }
+}finally{[Console]::SetError($original);$writer.Dispose()}
+$rows|ConvertTo-Json -Depth 5 -Compress
+`));
+ const expected={null:'DESCRIPTOR_NULL',ownerAbsent:'OWNER_ABSENT',ownerOther:'OWNER_UNTRUSTED',daclAbsent:'DACL_ABSENT',daclNull:'DACL_NULL',daclEmpty:'DACL_EMPTY',cacheOwner:'CACHE_OWNER_NOT_RUNNER',cacheProtection:'CACHE_DACL_UNPROTECTED',foreignWriter:'FOREIGN_WRITE_ALLOW'};
+ assert.equal(rows.length,Object.keys(expected).length);
+ for(const {name,diagnostic:row} of rows){
+  assert.equal(row.status,'OBSERVED');assert.equal(row.subpredicate,expected[name]);
+  assert.equal(row.phase,'SOURCE_CAPTURE');assert.equal(row.objectCategory,'SOURCE_VOLUME_ROOT');
+  assert.equal(row.sourceOnly,true);assert.equal(row.runtimeQualificationGranted,false);
+  assert.doesNotMatch(JSON.stringify(row),/S-1-|\\|O:|G:|D:/);
+ }
+ assert.equal(rows.find(row=>row.name==='ownerOther').diagnostic.ownerClass,'OTHER');
+ assert.equal(rows.find(row=>row.name==='daclNull').diagnostic.daclNull,true);
+ assert.equal(rows.find(row=>row.name==='daclEmpty').diagnostic.daclCount,0);
+ const foreign=rows.find(row=>row.name==='foreignWriter').diagnostic;
+ assert.equal(foreign.daclCount,4);assert.equal(foreign.forbiddenMask,0x500d0156);assert.ok(Number.isInteger(foreign.accessMask));
+});
+
+test('ACL metadata is lexical and diagnostic failure remains UNKNOWN while original HOLD throws',
+ {skip:process.platform!=='win32'},()=>{
+ const row=JSON.parse(winps(String.raw`
+$sid=SFPy-Sid
+$state=[pscustomobject]@{Root=$script:SFPyHomeV1;Phase='SOURCE_CAPTURE';Domain='SOURCE'}
+$rootContext=SFPy-AclContext $state 'C:\' 'ancestor'
+$moduleContext=SFPy-AclContext $state (Join-Path $script:SFPyHomeV1 'starfield-native-build\pinned_python_runtime.ps1') 'source'
+$revalidated=SFPy-AclContext $state 'C:\' 'ancestor' $true
+$untrusted=[pscustomobject]@{Phase=@('SOURCE_CAPTURE','S-1-5-21-1-2-3-999');ObjectCategory='C:\private\sensitive'}
+$sanitized=New-SovereignSourceFixturePythonAclDiagnosticV1 $null $sid 'unrecognized-role' $untrusted 'unrecognized-denial' $null
+$invalid=New-SovereignSourceFixturePythonAclDiagnosticV1 ([pscustomobject]@{BinaryLength='S-1-5-21-1-2-3-999'}) $sid 'ancestor' $null 'ACL_UNPROVEN' $null
+$unknownContext=SFPy-AclContext ([pscustomobject]@{Domain='unexpected'}) 'C:\' 'ancestor'
+$original=[Console]::Error;$writer=[IO.StringWriter]::new()
+try{
+ [Console]::SetError($writer)
+ function New-SovereignSourceFixturePythonAclDiagnosticV1 {throw 'PRIVATE_DIAGNOSTIC_FAILURE'}
+ try{Assert-SovereignSourceFixturePythonDescriptorV1 $null $sid 'ancestor' $rootContext;throw 'DENIAL_DISAPPEARED'}catch{if($_.Exception.Message-cne'SOURCE_FIXTURE_PYTHON_ACL_UNPROVEN'){throw}}
+ $fallback=$writer.ToString().Trim().Substring('SOURCE_FIXTURE_PYTHON_ACL_DIAGNOSTIC '.Length)|ConvertFrom-Json
+}finally{[Console]::SetError($original);$writer.Dispose()}
+[ordered]@{rootContext=$rootContext;moduleContext=$moduleContext;revalidated=$revalidated;sanitized=$sanitized;invalid=$invalid;unknownContext=$unknownContext;fallback=$fallback}|ConvertTo-Json -Depth 5 -Compress
+`));
+ assert.deepEqual(row.rootContext,{Phase:'SOURCE_CAPTURE',ObjectCategory:'SOURCE_VOLUME_ROOT'});
+ assert.equal(row.moduleContext.ObjectCategory,'CANONICAL_MODULE');assert.equal(row.revalidated.Phase,'SOURCE_REVALIDATE');
+ assert.equal(row.sanitized.phase,'UNKNOWN');assert.equal(row.sanitized.role,'UNKNOWN');assert.equal(row.sanitized.objectCategory,'UNKNOWN');assert.equal(row.sanitized.subpredicate,'UNKNOWN');
+ assert.equal(row.invalid.status,'UNKNOWN');assert.equal(row.invalid.descriptorBytes,'UNKNOWN');assert.deepEqual(row.unknownContext,{Phase:'UNKNOWN',ObjectCategory:'UNKNOWN'});
+ assert.doesNotMatch(JSON.stringify(row),/S-1-|private|sensitive|PRIVATE_DIAGNOSTIC_FAILURE/);
+ assert.deepEqual(row.fallback,{status:'UNKNOWN',sourceOnly:true,runtimeQualificationGranted:false});
+});
+
 test('actual memory ZIP inventory rejects missing, duplicate, case, path, reparse and length variants',
  {skip:process.platform!=='win32'},()=>{
  const output=winps(String.raw`
