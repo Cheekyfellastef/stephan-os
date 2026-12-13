@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   QUALIFIED_SPECIALIST_ARTIFACT_SCHEMA_VERSION,
   adjudicateQualifiedSpecialistReview,
+  adjudicateQualifiedSpecialistReviewWithOptionalConnectorPolicyV1,
   qualifiedSpecialistEscalationPaths,
   validateQualifiedSpecialistReviewArtifact,
 } from './qualifiedSpecialistReviewV1.mjs';
@@ -13,6 +14,9 @@ import {
   buildIndependentReviewArtifact,
   validateIndependentReviewArtifact,
 } from './operatorMergeReviewArtifactV1.mjs';
+import {
+  makeFixture, isolatedModules, commentFor, findingsFor,
+} from './fixtures/sovereign-qualified-specialist-fixture-v1.mjs';
 
 const repository = 'Cheekyfellastef/stephan-os';
 const prNumber = 1919;
@@ -96,6 +100,172 @@ function adjudicate(comments, analysisInput = analysis()) {
     baseSha,
   });
 }
+
+function optionalAdjudicate(comments, overrides = {}) {
+  const input = {
+    analysis: analysis(), codexRequired: false, reviews: [], comments,
+    repository, prNumber, branch, sourceHead, baseSha,
+  };
+  Object.defineProperties(input, Object.getOwnPropertyDescriptors(overrides));
+  return adjudicateQualifiedSpecialistReviewWithOptionalConnectorPolicyV1(input);
+}
+
+test('fixed optional source policy consumes the authenticated pair without requiring Codex or reading legacy reviews', () => {
+  const result = optionalAdjudicate([request(), response()], {
+    get reviews() { throw new Error('Optional policy must not inspect legacy reviews.'); },
+  });
+  assert.equal(result.valid, true, result.blockers.join(', '));
+  assert.equal(result.analysis.finalVerdict, 'INDEPENDENT_SECURITY_REVIEW_CLEAN');
+  assert.equal(result.artifact.response.appId, 1144995);
+  assert.equal(result.artifact.response.userId, 199175422);
+  assert.deepEqual(result.artifact, adjudicate([request(), response()]).artifact);
+});
+
+test('optional policy does not turn missing connector evidence or legacy review objects into a result', () => {
+  const original = analysis();
+  const result = optionalAdjudicate([], {
+    analysis: original,
+    get reviews() { throw new Error('Legacy reviews cannot supply optional evidence.'); },
+  });
+  assert.equal(result.valid, false);
+  assert.equal(result.analysis, original);
+  assert.equal(result.artifact, null);
+  assert.deepEqual(result.blockers, ['qualified-specialist-review-missing']);
+});
+
+test('caller policy objects and truthy flags cannot enable the original default-deny adjudicator', () => {
+  for (const changes of [
+    {}, { codexRequired: false }, { codexRequired: 'true' }, { codexRequired: 1 },
+    { optionalConnectorPolicy: true }, { providerAdmission: { admitted: true } },
+    { providerAdmissionPolicy: 'optional-connector' },
+  ]) {
+    const result = adjudicateQualifiedSpecialistReview({
+      analysis: analysis(), reviews: [], comments: [request(), response()],
+      repository, prNumber, branch, sourceHead, baseSha, ...changes,
+    });
+    assert.equal(result.valid, false);
+    assert.deepEqual(result.blockers, ['qualified-specialist-review-provider-route-not-admitted']);
+  }
+});
+
+const malformedOptionalSubjects = [
+  ['foreign repository', { repository: 'elsewhere/stephan-os' }],
+  ['repository object', { repository: { toString: () => repository } }],
+  ['string PR', { prNumber: String(prNumber) }],
+  ['zero PR', { prNumber: 0 }],
+  ['unsafe PR', { prNumber: Number.MAX_SAFE_INTEGER + 1 }],
+  ['empty branch', { branch: '' }],
+  ['branch traversal', { branch: '../topic' }],
+  ['branch backslash', { branch: 'topic\\other' }],
+  ['overlong branch', { branch: 'a'.repeat(241) }],
+  ['abbreviated head', { sourceHead: sourceHead.slice(0, 12) }],
+  ['noncanonical head', { sourceHead: sourceHead.toUpperCase() }],
+  ['abbreviated base', { baseSha: baseSha.slice(0, 12) }],
+  ['equal head/base', { baseSha: sourceHead }],
+  ['missing optional-only declaration', { codexRequired: undefined }],
+  ['legacy true declaration', { codexRequired: true }],
+  ...['/absolute.ps1', 'C:/drive.ps1', 'file:relative.ps1', 'a\\b.ps1',
+    '../escape.ps1', 'a/./b.ps1', 'a//b.ps1', 'a\rb.ps1', 'a\nb.ps1',
+    'a\0b.ps1', ' scripts/windows/padded.ps1', 123].map((path) => [
+    `noncanonical path ${JSON.stringify(path)}`,
+    { analysis: analysisWithFindings([{
+      severity: 'P0', code: 'unsupported-high-risk-surface', path,
+    }]) },
+  ]),
+];
+for (const [name, changes] of malformedOptionalSubjects) {
+  test(`optional policy rejects ${name} before reading either evidence family`, () => {
+    const original = changes.analysis || analysis();
+    const input = {
+      analysis: original, codexRequired: false,
+      repository, prNumber, branch, sourceHead, baseSha, ...changes,
+      get comments() { throw new Error('Malformed subject must not read comments.'); },
+      get reviews() { throw new Error('Malformed subject must not read reviews.'); },
+    };
+    const result = adjudicateQualifiedSpecialistReviewWithOptionalConnectorPolicyV1(input);
+    assert.equal(result.valid, false);
+    assert.equal(result.analysis, original);
+    assert.equal(result.artifact, null);
+    assert.deepEqual(result.blockers, ['qualified-specialist-review-subject-invalid']);
+  });
+}
+
+test('optional policy retains authenticated request/App/head/base/path/time and supersession rejection', () => {
+  const superseding = request({ id: 1002, created_at: '2026-08-20T18:47:00Z',
+    updated_at: '2026-08-20T18:47:00Z', body: '@codex cancel the earlier request' });
+  for (const comments of [
+    [request(), response({ performed_via_github_app: null })],
+    [request(), response({ performed_via_github_app: { slug: 'chatgpt-codex-connector', id: 1 } })],
+    [request(), response({ user: { login: 'chatgpt-codex-connector[bot]', id: 1, type: 'Bot' } })],
+    [request(), response({ resolved_commit_id: 'c'.repeat(40) })],
+    [request({ body: request().body.replace(baseSha, 'c'.repeat(40)) }), response()],
+    [request({ body: request().body.replace(paths[0], '') }), response()],
+    [request({ author_association: 'NONE' }), response()],
+    [request(), response({ updated_at: '2026-08-20T18:50:00Z' })],
+    [request(), response({ created_at: '2026-08-20T19:49:15Z', updated_at: '2026-08-20T19:49:15Z' })],
+    [request(), superseding, response({ id: 1003 })],
+    [response()],
+  ]) {
+    const result = optionalAdjudicate(comments);
+    assert.equal(result.valid, false);
+    assert.equal(result.artifact, null);
+    assert.deepEqual(result.blockers, ['qualified-specialist-review-missing']);
+  }
+});
+
+test('optional source policy preserves residual bootstrap findings and unchanged immutable artifact revalidation', () => {
+  const mixed = analysisWithFindings([...analysis().findings, {
+    severity: 'P0', code: 'approval-boundary-v2-self-change-requires-qualified-review',
+    path: 'shared/agents/qualifiedSpecialistReviewV1.mjs',
+  }]);
+  const result = optionalAdjudicate([request(), response()], { analysis: mixed });
+  assert.equal(result.valid, true);
+  assert.equal(result.analysis.findings.length, 1);
+  assert.equal(isApprovalBoundaryBootstrapAnalysis(result.analysis), true);
+  assert.equal(validateQualifiedSpecialistReviewArtifact(result.artifact, {
+    repository, prNumber, branch, sourceHead, baseSha, paths,
+  }).valid, true);
+});
+
+test('optional source policy cannot cover semantic findings or erase an unknown P0', () => {
+  const unknown = { severity: 'P0', code: 'unknown-boundary', path: 'shared/unknown.mjs' };
+  const result = optionalAdjudicate([request(), response()], {
+    analysis: analysisWithFindings([...analysis().findings, unknown]),
+  });
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.analysis.findings, [unknown]);
+  for (const severity of ['P1', 'P2']) {
+    const findings = [...analysis().findings, { severity, code: 'real-defect', path: 'shared/defect.mjs' }];
+    const original = analysisWithFindings(findings, { P0: paths.length, P1: severity === 'P1' ? 1 : 0,
+      P2: severity === 'P2' ? 1 : 0 });
+    const rejected = optionalAdjudicate([request(), response()], { analysis: original });
+    assert.equal(rejected.valid, false);
+    assert.equal(rejected.analysis, original);
+    assert.equal(rejected.artifact, null);
+  }
+});
+
+test('missing optional connector evidence leaves valid signed-native review available; two providers remain ambiguous', async () => {
+  const f = makeFixture();
+  const modules = await isolatedModules(f);
+  const input = { ...f.expected, analysis: findingsFor(f), codexRequired: false,
+    reviews: [], comments: [commentFor(f)] };
+  const nativeOnly = modules.qualified.adjudicateQualifiedSpecialistReviewWithOptionalConnectorPolicyV1(input);
+  assert.equal(nativeOnly.valid, true, nativeOnly.blockers.join(', '));
+  assert.deepEqual(nativeOnly, modules.qualified.adjudicateQualifiedSpecialistReview(input));
+  const exactRequest = request({ body: [
+    '@codex Perform exactly one read-only qualified Windows-authority specialist review.',
+    `Exact head ${f.identity.sourceHead} against exact base ${f.identity.baseSha}.`,
+    'Review the complete exact-head diff with fixed executable identity.',
+    ...f.artifact.escalationPaths,
+  ].join('\n') });
+  const ambiguous = modules.qualified.adjudicateQualifiedSpecialistReviewWithOptionalConnectorPolicyV1({
+    ...input, comments: [exactRequest, response(), commentFor(f)],
+  });
+  assert.equal(ambiguous.valid, false);
+  assert.equal(ambiguous.artifact, null);
+  assert.deepEqual(ambiguous.blockers, ['qualified-specialist-review-ambiguous']);
+});
 
 test('automation output cannot admit a Codex specialist route when Codex is not required', () => {
   const result = adjudicateQualifiedSpecialistReview({

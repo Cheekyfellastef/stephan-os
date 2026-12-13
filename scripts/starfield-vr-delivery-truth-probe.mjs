@@ -12,6 +12,10 @@ const SHORTCUT_SOURCE_PATHS = Object.freeze([
   'scripts/windows/install-starfield-vr-desktop-shortcut.ps1',
   'scripts/windows/launch-starfield-vr-with-splash.ps1',
   'scripts/windows/launch-starfield-vr.ps1',
+  'scripts/starfield-vr-provider-slot.mjs',
+  'shared/agents/starfieldVrLaunchPolicy.mjs',
+  'scripts/starfield-vr-updates.mjs',
+  'shared/agents/starfieldVrUpdatesV1.mjs',
 ]);
 const MAX_JSON_BYTES = 64 * 1024;
 const home = resolve(process.env.USERPROFILE || homedir());

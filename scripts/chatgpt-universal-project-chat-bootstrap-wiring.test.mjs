@@ -5,8 +5,11 @@ import {
   CHATGPT_SHARED_WORKSPACE_OWNER,
   CHATGPT_SHARED_WORKSPACE_REQUEST_MARKER,
   runChatGptSharedWorkspaceGitHubRelay,
+  validateChatGptSharedWorkspaceResponseBody,
+  renderChatGptSharedWorkspaceResponse,
 } from './chatgpt-shared-workspace-github-relay.mjs';
 import { buildUniversalProjectChatBootstrapV1 } from '../shared/agents/universalProjectChatBootstrapV1.mjs';
+import { STEPHANOS_LAW_IDS, getStephanosLawById, getStephanosZeroFaffPolicy } from '../shared/runtime/stephanosLaws.mjs';
 
 function envelope(request) {
   return `${CHATGPT_SHARED_WORKSPACE_REQUEST_MARKER}\n## Request\n\`\`\`json\n${JSON.stringify({
@@ -90,7 +93,8 @@ test('READ_CURRENT_STATUS carries the universal project-chat bootstrap pack from
       }),
       writeResponse: (body) => {
         responseBody = body;
-        return { ok: true, reason: 'RESPONSE_COMMENT_UPDATED' };
+        const validation = validateChatGptSharedWorkspaceResponseBody(body);
+        return { ok: validation.valid, reason: validation.valid ? 'RESPONSE_COMMENT_UPDATED' : 'RESPONSE_BODY_REJECTED' };
       },
     },
     receiptExistsFn: workspace.receiptExistsFn,
@@ -109,22 +113,22 @@ test('READ_CURRENT_STATUS carries the universal project-chat bootstrap pack from
         allCurrent: false,
         allObservedEnabled: true,
         finalVerdict: 'CONTROLLER_FLEET_ENABLED_BUT_NOT_ALL_BUILDING',
-        controllers: [{
-          controllerId: '6a9067ac08bc8191b2d78fae5d2bfd01',
-          title: 'Stephanos Autonomous Goal Builder',
+        controllers: Array.from({ length: 5 }, (_, index) => ({
+          controllerId: `6a9067ac08bc8191b2d78fae5d2bfd0${index + 1}`,
+          title: index === 0 ? 'Stephanos Autonomous Goal Builder' : `Stephanos Autonomous Goal Builder ${index + 1}`,
           freshness: 'CURRENT',
-          activityState: 'BUILDING',
-          trafficLight: 'GREEN',
+          activityState: index < 2 ? 'BUILDING' : index < 4 ? 'WAITING' : 'UNKNOWN',
+          trafficLight: index < 2 ? 'GREEN' : index < 4 ? 'AMBER' : 'UNKNOWN',
           observedEnabled: true,
-          materialActionsSucceeded: 2,
-          activeLaneCount: 2,
+          materialActionsSucceeded: index < 2 ? 2 : 0,
+          activeLaneCount: index < 2 ? 2 : 0,
           parkedLaneCount: 0,
           safeEligibleWorkRemaining: 1,
           blocker: '',
           lastMaterialActionAtUtc: '2026-09-20T10:59:30.000Z',
           exactNextAction: 'Continue.',
           proofRefs: ['proof/controller-action'],
-        }],
+        })),
       },
       freshnessUtc: '2026-09-20T11:00:00.000Z',
     }),
@@ -135,26 +139,11 @@ test('READ_CURRENT_STATUS carries the universal project-chat bootstrap pack from
       assert.equal(headTruth.windowsCheckoutHead, main);
       assert.equal(workspaceProjection.aggregationOk, true);
       assert.equal(timestampUtc, '2026-09-20T11:00:00.000Z');
-      return Object.freeze({
-        schemaVersion: 'stephanos.universal-project-chat-bootstrap.v1',
-        ready: true,
-        finalVerdict: 'UNIVERSAL_PROJECT_CHAT_BOOTSTRAP_READY',
-        sourceHead: main,
-        requiredBefore: ['CAPABILITY_DENIAL', 'CREATE_GOAL'],
-        runbookOrder: [{ order: 1, path: 'AGENTS.md', purpose: 'Operating doctrine' }],
-        capabilityRegistry: {
-          schemaVersion: 'stephanos.capability-registry.v1',
-          registryVersion: 'v1',
-          sourceHead: main,
-          capabilityCount: 1,
-          finalVerdict: 'STEPHANOS_CAPABILITY_REGISTRY_PASS',
-          capabilities: [{ capabilityId: 'shared-workspace', category: 'coordination', ownerIssue: 1418, discoveryRoute: 'shared-agent-workspace', requiresOperatorApproval: false, runtimeMutationAllowed: false }],
-        },
-      });
+      return buildUniversalProjectChatBootstrapV1({ headTruth, workspaceProjection, timestampUtc });
     },
   });
 
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, true, `Validated response delivery failed at ${Buffer.byteLength(responseBody, 'utf8')} bytes.`);
   assert.equal(result.deliveryStatus, 'WORKSPACE_READ_PASS');
   assert.equal(bootstrapCalls, 1);
   assert.match(responseBody, /"projectChatBootstrap"/);
@@ -162,7 +151,57 @@ test('READ_CURRENT_STATUS carries the universal project-chat bootstrap pack from
   assert.match(responseBody, /"controllerFleet"/);
   assert.match(responseBody, /"CONTROLLER_FLEET_ENABLED_BUT_NOT_ALL_BUILDING"/);
   assert.match(responseBody, /"Stephanos Autonomous Goal Builder"/);
-  assert.match(responseBody, new RegExp(`"sourceHead": "${main}"`));
+  assert.match(responseBody, new RegExp(`"sourceHead":\\s*"${main}"`));
+  const blocks = [...responseBody.matchAll(/```json\s*([\s\S]*?)\s*```/gi)];
+  assert.equal(blocks.length, 1);
+  const response = JSON.parse(blocks[0][1]);
+  const bootstrap = response.projection.projectChatBootstrap;
+  assert.equal(bootstrap.currentStateRef, '#/projection');
+  assert.equal(Object.hasOwn(bootstrap, 'currentState'), false);
+  assert.equal(response.projection.currentGoal.title, 'Operator Attention & Completion Loop V1');
+  assert.equal(response.projection.currentStatus.summary, 'Bootstrap repair active');
+  assert.equal(response.projection.latestProof.summary, 'Shared truth available');
+  assert.equal(response.projection.controllerFleet.controllers.length, 5);
+  assert.equal(new Set(response.projection.controllerFleet.controllers.map((entry) => entry.controllerId)).size, 5);
+  const policy = getStephanosZeroFaffPolicy();
+  assert.deepEqual(bootstrap.zeroFaffPolicy, {
+    lawId: policy.lawId,
+    lawsVersion: policy.lawsVersion,
+    fullDescription: policy.fullDescription,
+    operatorImplication: policy.operatorImplication,
+  });
+  assert.ok(bootstrap.runbookOrder.some((entry) => entry.path === 'shared/runtime/stephanosLaws.mjs'));
+  assert.ok(bootstrap.requiredBefore.includes('REQUEST_MANUAL_SETUP'));
+  assert.ok(bootstrap.requiredBefore.includes('REQUEST_REPEAT_AUTHORIZATION'));
+  assert.equal(bootstrap.operatingRules.standingApprovalMustBeReadNotInferred, true);
+  assert.equal(bootstrap.operatingRules.operatorApprovalMayBeInferred, false);
+  assert.deepEqual(response.authority, {
+    arbitraryFilesystemAccess: false,
+    commandExecutionAccess: false,
+    sourceMutationAccess: false,
+    mergeAuthority: false,
+    selfApprovalAllowed: false,
+  });
+  assert.deepEqual(validateChatGptSharedWorkspaceResponseBody(responseBody), { valid: true, errors: [] },
+    `Serialized bootstrap response is ${Buffer.byteLength(responseBody, 'utf8')} bytes.`);
+});
+
+test('large bootstrap response serialization preserves sanitized content and never relaxes the byte limit', () => {
+  const rows = Array.from({ length: 20 }, () => Object.fromEntries(
+    Array.from({ length: 20 }, (_, index) => [`field${index}`, 'x'.repeat(15)]),
+  ));
+  const body = renderChatGptSharedWorkspaceResponse({ rows });
+  const json = body.match(/```json\s*([\s\S]*?)\s*```/i)[1];
+  const parsed = JSON.parse(json);
+  assert.deepEqual(parsed.rows, rows);
+  assert.equal(json.includes('\n'), false, 'Oversized pretty JSON should use compact serialization.');
+  assert.deepEqual(validateChatGptSharedWorkspaceResponseBody(body), { valid: true, errors: [] });
+
+  const oversized = renderChatGptSharedWorkspaceResponse({
+    rows: rows.map((row) => Object.fromEntries(Object.keys(row).map((key) => [key, 'x'.repeat(100)]))),
+  });
+  assert.equal(validateChatGptSharedWorkspaceResponseBody(oversized).valid, false);
+  assert.ok(validateChatGptSharedWorkspaceResponseBody(oversized).errors.includes('response-body-too-large'));
 });
 
 test('bootstrap is ready only when canonical main, Windows checkout and Shared Workspace truth agree', () => {
@@ -224,7 +263,10 @@ test('bootstrap is ready only when canonical main, Windows checkout and Shared W
   assert.equal(bootstrap.operatingRules.elasticWidthPolicyOwnerIssue, 1637);
   assert.equal(bootstrap.requiredBefore.includes('CAPABILITY_DENIAL'), true);
   assert.equal(bootstrap.requiredBefore.includes('CREATE_PULL_REQUEST'), true);
-  assert.equal(bootstrap.runbookOrder[1].path, 'shared/agents/universalProjectChatBootstrapV1.RUNBOOK.md');
+  assert.equal(bootstrap.runbookOrder[1].path, 'shared/runtime/stephanosLaws.mjs');
+  assert.equal(bootstrap.runbookOrder[2].path, 'docs/stephanos-laws.md');
+  assert.equal(bootstrap.runbookOrder[3].path, 'shared/agents/universalProjectChatBootstrapV1.RUNBOOK.md');
+  assert.deepEqual(bootstrap.zeroFaffPolicy, getStephanosZeroFaffPolicy());
 });
 
 test('bootstrap fails closed when canonical head truth is stale even if observed heads still agree', () => {
@@ -236,6 +278,26 @@ test('bootstrap fails closed when canonical head truth is stale even if observed
   });
   assert.equal(bootstrap.ready, false);
   assert.equal(bootstrap.blockers.includes('CANONICAL_SOURCE_HEAD_TRUTH_NOT_CURRENT'), true);
+});
+
+test('bootstrap cannot claim readiness when the canonical no-faff law is inactive', () => {
+  const law = getStephanosLawById(STEPHANOS_LAW_IDS.ZERO_FAFF_AUTOMATION);
+  const originalStatus = law.status;
+  try {
+    law.status = 'inactive';
+    const main = 'e'.repeat(40);
+    const bootstrap = buildUniversalProjectChatBootstrapV1({
+      headTruth: { githubMainHead: main, windowsCheckoutHead: main, sourceHeadsAgree: true, freshness: 'CURRENT' },
+      workspaceProjection: { aggregationOk: true },
+      timestampUtc: '2026-09-20T11:00:00.000Z',
+    });
+    assert.equal(bootstrap.ready, false);
+    assert.equal(bootstrap.zeroFaffPolicy, null);
+    assert.ok(bootstrap.blockers.includes('ZERO_FAFF_AUTOMATION_LAW_UNAVAILABLE'));
+    assert.equal(bootstrap.operatingRules.operatorApprovalMayBeInferred, false);
+  } finally {
+    law.status = originalStatus;
+  }
 });
 
 test('bootstrap fails closed instead of letting a new chat operate from stale or broken shared truth', () => {

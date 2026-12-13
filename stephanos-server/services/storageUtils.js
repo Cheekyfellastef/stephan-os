@@ -1,4 +1,8 @@
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+// Backend runtime data follows the source module, independent of launcher CWD.
+export const BACKEND_RUNTIME_DATA_ROOT = fileURLToPath(new URL('../data', import.meta.url));
 
 export function ensureDir(dir) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });

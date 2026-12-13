@@ -11,11 +11,39 @@ qualify a reviewer.
 
 The owner remains issue #1574, **Provider-neutral build and review continuity
 when Codex capacity is unavailable**. The explicit provider-admission change
-continues PR #2037, **Fail closed on implicit Codex specialist review**, retaining
-all five original changed-file semantics. Existing callers may admit the legacy
-Codex route only through its existing explicit `codexRequired: true` policy.
-The hosted collector supplies `false`; the new native route does not turn that
-flag on, invent an opt-in, or replace the existing artifact consumer.
+continues PR #2037, **Goal #1574: consume signed local specialist review without
+implicit Codex**, retaining all five original changed-file semantics. The default
+`adjudicateQualifiedSpecialistReview` still denies Codex evidence when
+`codexRequired` is false or absent; its existing explicit true behavior remains
+compatible. The hosted collector keeps both `codexRequired: false` call sites.
+
+The separately protected source policy
+`adjudicateQualifiedSpecialistReviewWithOptionalConnectorPolicyV1` implements the
+6 December operator direction to retain optional Codex integrations. The trusted
+exact-base/current-main collector explicitly imports that named entry under its
+existing local adjudicator name. Authority comes from that protected source
+policy, not an event/environment flag, caller policy object, request comment or
+arriving automation response. Original owner authorization 6705700676 and source
+preparation record 7677485214 on issue #1574 preserve the consumer lineage; these
+records do not themselves qualify a review or release a protected gate.
+
+For a required specialist review, the optional entry validates the canonical
+repository, numeric PR, branch, distinct full head/base and relative escalation
+paths before reading evidence. It consumes only the existing authenticated scoped
+request/response artifact, never legacy review objects. The exact request scope,
+GitHub App 1144995 and bot 199175422 identities, immutable response, head/base/path
+binding, time window, supersession and single-candidate checks remain mandatory.
+It sends no review request and makes no provider availability a prerequisite.
+Missing connector evidence leaves signed-native review available through the
+unchanged common adjudicator; competing valid candidates remain ambiguous.
+
+Artifact schemas and immutable workflow/run/head/base/digest revalidation remain
+unchanged. Optional coverage removes only supported escalation findings;
+semantic and approval-boundary findings remain. A pure allowlisted policy change
+still requires the existing qualified-operator-bootstrap evidence and protected
+environment. Mixed native changes cannot qualify themselves through this path.
+No source-level policy choice enrolls a native reviewer or grants merge,
+installation, runtime, lease or dispatch authority.
 
 PR #3433, **Goal #1574: bind every Sovereign Reviewer request to a local model
 digest**, supplies source prerequisites. Its merge does not install or enroll

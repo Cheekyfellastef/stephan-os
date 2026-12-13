@@ -12,6 +12,55 @@ const expandedInside = (p,b) => p.x>b.minX-HOLODECK_BODY_RADIUS+1e-7
   && p.x<b.maxX+HOLODECK_BODY_RADIUS-1e-7 && p.z>b.minZ-HOLODECK_BODY_RADIUS+1e-7
   && p.z<b.maxZ+HOLODECK_BODY_RADIUS-1e-7;
 
+function createTrackedGl() {
+  const calls=[],resources={buffers:[],textures:[]};
+  const gl={drawingBufferWidth:800,drawingBufferHeight:400};
+  for (const key of ['VERTEX_SHADER','FRAGMENT_SHADER','COMPILE_STATUS','LINK_STATUS','ARRAY_BUFFER',
+    'STATIC_DRAW','DYNAMIC_DRAW','DEPTH_TEST','LEQUAL','BLEND','CULL_FACE','SCISSOR_TEST','FRAMEBUFFER','FLOAT',
+    'TRIANGLES','LINES','FRONT','BACK','SRC_ALPHA','ONE_MINUS_SRC_ALPHA','TEXTURE_2D','TEXTURE_WRAP_S',
+    'TEXTURE_WRAP_T','CLAMP_TO_EDGE','TEXTURE_MIN_FILTER','TEXTURE_MAG_FILTER','LINEAR','RGBA','UNSIGNED_BYTE','TEXTURE0']) gl[key]=key;
+  gl.COLOR_BUFFER_BIT=1;gl.DEPTH_BUFFER_BIT=2;
+  gl.createShader=gl.createProgram=()=>({});
+  gl.createBuffer=()=>{const handle={buffer:resources.buffers.length};resources.buffers.push(handle);return handle;};
+  gl.createTexture=()=>{const handle={texture:resources.textures.length};resources.textures.push(handle);return handle;};
+  gl.getShaderParameter=gl.getProgramParameter=()=>true;
+  gl.getAttribLocation=(_p,name)=>name;gl.getUniformLocation=(_p,name)=>name;
+  const record=(key,args)=>calls.push([key,...args.map(v=>v instanceof Float32Array?Array.from(v):v)]);
+  for (const key of ['shaderSource','compileShader','deleteShader','attachShader','linkProgram','deleteProgram',
+    'vertexAttrib1f','vertexAttrib2f','vertexAttrib3f','bindFramebuffer','enable','depthFunc','depthMask','disable',
+    'clearColor','clear','useProgram','uniformMatrix4fv','uniform1f','uniform3f','blendFunc','cullFace','viewport',
+    'deleteBuffer','bindTexture','texParameteri','texImage2D','activeTexture','deleteTexture'])
+    gl[key]=(...args)=>record(key,args);
+  let boundBuffer,useTexture=0;
+  const sizes=new Map(),enabled=new Set(),attributes=new Map();
+  gl.bindBuffer=(target,handle)=>{boundBuffer=handle;record('bindBuffer',[target,handle]);};
+  gl.bufferData=(target,data,usage)=>{sizes.set(boundBuffer,data.byteLength);record('bufferData',[target,data,usage]);};
+  gl.enableVertexAttribArray=location=>{enabled.add(location);record('enableVertexAttribArray',[location]);};
+  gl.disableVertexAttribArray=location=>{enabled.delete(location);record('disableVertexAttribArray',[location]);};
+  gl.vertexAttribPointer=(location,size,type,normalized,stride,offset)=>{
+    assert.equal(type,gl.FLOAT);
+    attributes.set(location,{buffer:boundBuffer,size,stride,offset});
+    record('vertexAttribPointer',[location,size,type,normalized,stride,offset]);
+  };
+  gl.uniform1i=(location,value)=>{if(location==='uUseTexture')useTexture=value;record('uniform1i',[location,value]);};
+  gl.drawArrays=(primitive,first,count)=>{
+    for(const location of enabled) {
+      const attribute=attributes.get(location);
+      assert.ok(attribute,`${location}: enabled attribute has no buffer binding`);
+      const {buffer,size,stride,offset}=attribute;
+      const required=count===0?0:offset+(first+count-1)*(stride||size*4)+size*4;
+      assert.ok(sizes.get(buffer)>=required,
+        `${primitive} ${location}: ${sizes.get(buffer)} bytes cannot cover ${first}+${count} vertices (${required} bytes)`);
+    }
+    if(primitive===gl.LINES) {
+      assert.equal(enabled.has('aTexCoord'),false,'line vertices must not consume the solid UV buffer');
+      assert.equal(useTexture,0,'line colors must not be sampled from the viewport image');
+    }
+    record('drawArrays',[primitive,first,count]);
+  };
+  return {gl,calls,resources};
+}
+
 test('solid furniture, lighting and collisions share the same scene dimensions', () => {
   const g=createHolodeckRoomGeometry();
   assert.equal(g.table,HOLODECK_TABLE);
@@ -28,6 +77,34 @@ test('solid furniture, lighting and collisions share the same scene dimensions',
   for (let i=0;i<g.normals.length;i+=3) close(Math.hypot(...g.normals.slice(i,i+3)),1);
   assert.ok(g.emissions.some(n=>n===1));
   assert.ok(HOLODECK_CUBE.center[1]-HOLODECK_CUBE.size/2>HOLODECK_TABLE.top);
+});
+
+test('viewport UVs align with their own solid vertices while furniture and lights receive neutral UVs', () => {
+  for(const keyboardTilt of [0,Math.PI/2]) {
+    const geometry=createHolodeckRoomGeometry({keyboardTilt});
+    assert.equal(geometry.texCoords.length,geometry.solidVertexCount*2);
+    assert.ok(geometry.texCoords.every(Number.isFinite));
+    const viewportUvs=[];
+    for(let vertex=0;vertex<geometry.solidVertexCount;vertex++) {
+      const uv=Array.from(geometry.texCoords.slice(vertex*2,vertex*2+2));
+      if(Math.abs(geometry.emissions[vertex]-0.4)<0.00001) viewportUvs.push(uv);
+      else assert.deepEqual(uv,[0,0],`non-viewport vertex ${vertex}`);
+    }
+    assert.equal(viewportUvs.length,18,'three windows each contain two textured triangles');
+    const quadUvs=[[0,1],[1,0],[0,0],[0,1],[1,1],[1,0]];
+    for(let window=0;window<3;window++)assert.deepEqual(viewportUvs.slice(window*6,window*6+6),quadUvs);
+  }
+});
+
+test('room draws without a texture still keep every enabled attribute within its buffer', () => {
+  const {gl,calls,resources}=createTrackedGl();
+  const renderer=createHolodeckRoomRenderer({gl});
+  renderer.drawPreview();
+  assert.ok(calls.some(call=>call[0]==='drawArrays'&&call[1]===gl.TRIANGLES));
+  assert.ok(calls.some(call=>call[0]==='drawArrays'&&call[1]===gl.LINES));
+  assert.equal(resources.textures.length,0);
+  renderer.dispose();
+  assert.deepEqual(new Set(calls.filter(call=>call[0]==='deleteBuffer').map(call=>call[1])),new Set(resources.buffers));
 });
 
 test('floor, ceiling and every wall have grid lines in both directions', () => {
@@ -110,21 +187,12 @@ test('offline shell includes the shared layout and collision modules', () => {
 });
 
 test('lit renderer draws both eyes with distinct tracked matrices and releases GPU resources', () => {
-  const calls=[];
-  const gl={drawingBufferWidth:800,drawingBufferHeight:400};
-  for (const key of ['VERTEX_SHADER','FRAGMENT_SHADER','COMPILE_STATUS','LINK_STATUS','ARRAY_BUFFER',
-    'STATIC_DRAW','DYNAMIC_DRAW','DEPTH_TEST','LEQUAL','BLEND','CULL_FACE','SCISSOR_TEST','FRAMEBUFFER','FLOAT','TRIANGLES','LINES','FRONT','BACK','SRC_ALPHA','ONE_MINUS_SRC_ALPHA']) gl[key]=key;
-  gl.COLOR_BUFFER_BIT=1; gl.DEPTH_BUFFER_BIT=2;
-  for (const key of ['createShader','createProgram','createBuffer']) gl[key]=()=>({});
-  gl.getShaderParameter=gl.getProgramParameter=()=>true;
-  gl.getAttribLocation=(_p,name)=>name;
-  gl.getUniformLocation=(_p,name)=>name;
-  for (const key of ['shaderSource','compileShader','deleteShader','attachShader','linkProgram','deleteProgram',
-    'bindBuffer','bufferData','enableVertexAttribArray','vertexAttribPointer','disableVertexAttribArray',
-    'vertexAttrib1f','vertexAttrib3f','bindFramebuffer','enable','depthFunc','depthMask','disable','clearColor',
-    'clear','useProgram','uniformMatrix4fv','uniform1f','uniform3f','blendFunc','cullFace','drawArrays','viewport','deleteBuffer'])
-    gl[key]=(...args)=>calls.push([key,...args.map(v=>v instanceof Float32Array?Array.from(v):v)]);
-  const renderer=createHolodeckRoomRenderer({gl});
+  const {gl,calls,resources}=createTrackedGl();
+  const renderer=createHolodeckRoomRenderer({gl,textureImage:{width:1248,height:832}});
+  for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) {
+    assert.ok(calls.some(call=>call[0]==='texParameteri'&&call[2]===axis&&call[3]===gl.CLAMP_TO_EDGE),
+      `${axis}: the existing non-power-of-two image requires clamping in WebGL 1`);
+  }
   const identity=()=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,-1.7,0,1]);
   const views=[-0.032,0.032].map((eyeX,i)=>{
     const matrix=identity(); matrix[12]=-eyeX;
@@ -145,6 +213,7 @@ test('lit renderer draws both eyes with distinct tracked matrices and releases G
   renderer.drawPreview();
   for (const call of calls.filter(c=>c[0]==='uniformMatrix4fv')) assert.ok(call[3].every(Number.isFinite));
   renderer.dispose();
-  assert.equal(calls.filter(c=>c[0]==='deleteBuffer').length,12);
+  assert.deepEqual(new Set(calls.filter(call=>call[0]==='deleteBuffer').map(call=>call[1])),new Set(resources.buffers));
+  assert.deepEqual(new Set(calls.filter(call=>call[0]==='deleteTexture').map(call=>call[1])),new Set(resources.textures));
   assert.equal(calls.filter(c=>c[0]==='deleteProgram').length,1);
 });

@@ -152,6 +152,30 @@ export function mailboxRotationCommandAllowed(command, commentId, record, { appr
   return false;
 }
 
+// Admission can only reject an earlier outer-guard certificate. It cannot
+// certify drain, reserve a request, or promote DRAINING to FROZEN in the child.
+export function mailboxRotationVerifyAdmissionReady(state, { now, sourceHead } = {}) {
+  const record = state?.mailboxRotation;
+  try { validateMailboxRotationRecord(record); } catch { return false; }
+  if (!record || record.phase !== 'FROZEN' || record.drained !== true
+    || CANONICAL_MAILBOX_ISSUE !== record.successorIssue
+    || record.globalFencePublished !== true || record.outboxPendingCount !== 0
+    || !MAILBOX_ROTATION_SHA.test(sourceHead || '')
+    || !Number.isFinite(Date.parse(now)) || !Number.isFinite(Date.parse(record.settledAt))
+    || Date.parse(now) - Date.parse(record.settledAt) < 0
+    || Date.parse(now) - Date.parse(record.settledAt) > 120000
+    || !Array.isArray(state.acceptedRequestIds) || state.acceptedRequestIds.length
+    || !Array.isArray(state.pendingReceiptPublications) || state.pendingReceiptPublications.length) return false;
+  const inventory = state.mailboxRotationInventory;
+  if (inventory?.issueNumber !== record.predecessorIssue
+    || !/^[a-f0-9]{64}$/.test(inventory.inventoryDigest || '')
+    || !['pendingBeforeBarrier', 'pendingAfterBarrier', 'acceptedIds']
+      .every(key => Array.isArray(inventory[key]) && inventory[key].length === 0)) return false;
+  return mailboxActionsExecutionQuiescent(state.mailboxRotationActions, {
+    now, mainHead: sourceHead, activationHead: record.cutoverHead,
+  });
+}
+
 // Called only by the existing outer guard AFTER the child and its segmented
 // receipt outbox have settled. A child can never self-attest an empty outbox.
 export function settleMailboxRotationDrain(state, { outboxPendingCount, now = new Date().toISOString() } = {}) {

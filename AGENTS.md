@@ -46,6 +46,14 @@ Operator order confirmed 16 November 2026: work built as a direct request of the
 - Ask a focused question only when a necessary next action needs genuinely new scope or authority, or a real external gate requires an operator action that cannot be fulfilled through an already authorized route. First finish the authorized preparation so the operator can assess the concrete action; name the exact missing authority or gate and its source. An already approved intent, changed session or missing client button is not a reason to ask again.
 - If a required proof or qualified route is unavailable, retain the same original intent and typed blocker, continue independent eligible work, and pursue the existing recovery/provider-neutral route. A blocked step is not completion of the parent outcome and is not permission to fabricate evidence or create a duplicate owner.
 
+## Project-wide no-faff law
+
+Every Stephanos agent, chat and controller must load `shared/runtime/stephanosLaws.mjs` and apply `ZERO_FAFF_AUTOMATION` (`law-best-click-is-no-click-project-wide`) alongside this instruction pack. The law applies across project work, devices, providers and runtime surfaces; it is not limited to launcher or routing edits. `docs/stephanos-laws.md` describes its application.
+
+- Recover the original outcome, existing owner and applicable authorization; discover and use qualified capabilities before asking for routine setup, repeated permission or manual courier work.
+- Carry authorized work through verification, complete authorized preparation and continue eligible independent work when one lane is blocked. Ask only for genuinely missing information, scope, authority or an operator action required by an actual gate; identify the gate and its source.
+- Treat repeated manual setup as automation debt under the existing owner. The law and its prompt/bootstrap projections supply operating doctrine, not credentials, execution authority, review, approval evidence or proof of completion. Preserve every existing safety, custody and protected execution boundary.
+
 ## Protected Command Deck rules
 - Treat composer/input/execute flow as protected surface.
 - Preserve answer pane visibility, scrollability, and autoscroll to latest final answer.

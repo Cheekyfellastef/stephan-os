@@ -1,4 +1,9 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { guardGitHubFetch } from './githubApiFetchGuardV1.mjs';
+import { recordBrokeredGithubRateLimitHold } from './githubObservationBrokerV1.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -33,7 +38,10 @@ function response(url, value, { status = 200, raw, headers = {} } = {}) {
   Object.defineProperty(result, 'url', { value: url });
   return result;
 }
+const roots = [];
+after(() => { for (const path of roots) rmSync(path, { recursive: true, force: true }); });
 function fixture(mutate) {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'mailbox-github-guard-')); roots.push(workspaceRoot);
   const consent = { schemaVersion: schema, repository: REPO, operatorApproval: 'operator-approved',
     transitionId: 'fixture-transition-1', rotationAction: 'FREEZE', state: 'PRE_MERGE',
     source: { protectedMainHead: git('a'), protectedMainTreeSha: git('b'), installedHead: git('a'),
@@ -85,7 +93,7 @@ function fixture(mutate) {
     const replacement = mutate ? await mutate({ path, n, value, url, options, routes, observation, consent, comment }) : null;
     return replacement || response(url, value);
   };
-  return { reader: createReader(fetch), input: { commentId: 12345, token: secret, observation },
+  return { reader: createReader(guardGitHubFetch({ repository: REPO, workspaceRoot, baseFetcher: fetch })), workspaceRoot, input: { commentId: 12345, token: secret, observation },
     consent, observation, comment, routes, calls };
 }
 
@@ -280,4 +288,13 @@ test('fixture transport is unavailable outside node:test and never installs glob
     + `try { f(() => {}); process.exit(1); } catch(e) { if(e.message !== 'TEST_TRANSPORT_NOT_ADMITTED') process.exit(2); }`],
   { env, encoding: 'utf8', timeout: 10000 });
   assert.equal(result.status, 0, result.stderr);
+});
+
+
+test('canonical broker hold prevents owner reads without fabricating consent or retrying', async () => {
+  const f = fixture();
+  recordBrokeredGithubRateLimitHold({ repository: REPO, workspaceRoot: f.workspaceRoot });
+  const result = await f.reader.read(f.input);
+  assert.equal(result.ok, false); assert.equal(result.blocker, 'OWNER_CONTROL_GITHUB_RATE_LIMIT_BACKOFF');
+  assert.equal(f.calls.length, 0); noAuthority(result);
 });

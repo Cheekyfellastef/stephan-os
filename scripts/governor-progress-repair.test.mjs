@@ -805,7 +805,7 @@ test('real concurrent owner makes every one-shot, Watch and caretaker busy witho
   const stateRoot = join(root, 'Documents', 'Stephanos-openclaw-workspace', 'vr');
   await mkdir(stateRoot, { recursive: true });
   await writeFile(join(stateRoot, 'vr-resource-governor-current.json'), JSON.stringify({
-    phase: 'NORMAL', active: false, profile: null, nativeProbeCustodyHeld: false,
+    phase: 'NORMAL', active: false, localModelAllowed: true, profile: null, nativeProbeCustodyHeld: false,
   }));
   const sources = isolatedMutexSources();
   const ready = join(root, 'ready'), release = join(root, 'release');
@@ -1224,4 +1224,314 @@ test('caretaker preserves a restrictive hold when a child appears between census
     $state=[IO.File]::ReadAllText($file)|ConvertFrom-Json
     [pscustomobject]@{reason=$reason;killed=$retained.Killed;held=$state.nativeProbeCustodyHeld;heavy=$state.heavyModelAllowed;local=$state.localModelAllowed}|ConvertTo-Json -Compress`, [caretaker]);
   assert.deepEqual(r, { reason: 'GOVERNOR_CHILD_CUSTODY_UNPROVEN', killed: true, held: true, heavy: false, local: false });
+});
+
+test('override permission requires a readable scalar object and preserves malformed evidence', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-override-validation-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const schemaVersion = 'stephanos.gaming-resource-override.v1';
+  const examples = [
+    ...['AUTO', 'FORCE_ON', 'FORCE_OFF'].map(mode => ({ name: mode, raw: JSON.stringify({ schemaVersion, mode }), expected: mode })),
+    ...[
+      null, [], [{ schemaVersion, mode: 'FORCE_OFF' }], 42, 'FORCE_OFF', {},
+      { schemaVersion: [schemaVersion], mode: 'FORCE_OFF' },
+      { schemaVersion, mode: ['FORCE_OFF'] },
+      { schemaVersion, mode: false },
+      { schemaVersion: 'wrong', mode: 'FORCE_OFF' },
+      { schemaVersion, mode: 'UNRECOGNIZED' },
+    ].map((value, index) => ({ name: `invalid-${index}`, raw: JSON.stringify(value), expected: 'FORCE_ON' })),
+    { name: 'truncated', raw: '{"schemaVersion":', expected: 'FORCE_ON' },
+    { name: 'empty', raw: '', expected: 'FORCE_ON' },
+    { name: 'oversized', raw: JSON.stringify({ schemaVersion, mode: 'FORCE_OFF', padding: 'x'.repeat(33000) }), expected: 'FORCE_ON' },
+  ];
+  const encoded = Buffer.from(JSON.stringify(examples)).toString('base64');
+  const result = run(String.raw`
+    $overridePath=Join-Path '${root.replaceAll("'", "''")}' 'override.json'
+    $missing=Read-OverrideMode
+    $cases=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))|ConvertFrom-Json
+    $rows=@()
+    foreach($case in $cases){
+      [IO.File]::WriteAllText($overridePath,[string]$case.raw)
+      $mode=Read-OverrideMode
+      $rows+=,[pscustomobject]@{name=$case.name;mode=$mode;unchanged=([IO.File]::ReadAllText($overridePath) -ceq [string]$case.raw)}
+    }
+    [IO.File]::Delete($overridePath)
+    [void][IO.Directory]::CreateDirectory($overridePath)
+    $directory=Read-OverrideMode
+    [pscustomobject]@{missing=$missing;directory=$directory;rows=$rows}|ConvertTo-Json -Compress -Depth 5
+  `);
+  assert.equal(result.missing, 'AUTO');
+  assert.equal(result.directory, 'FORCE_ON');
+  assert.equal(result.rows.length, examples.length);
+  for (let i = 0; i < examples.length; i++) {
+    assert.deepEqual(result.rows[i], { name: examples[i].name, mode: examples[i].expected, unchanged: true });
+  }
+});
+
+test('prepare leases round-trip through the real writer and reject expired, unbounded or wrong-typed authority', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-lease-validation-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const now = Date.now();
+  const good = { schemaVersion: 'stephanos.gaming-resource-prepare.v1', active: true,
+    processName: 'Starfield', profileName: 'heavy-game-maximum',
+    createdAtUtc: new Date(now - 10000).toISOString(), expiresAtUtc: new Date(now + 50000).toISOString() };
+  const invalid = [
+    null, [], [good], {}, { ...good, schemaVersion: [good.schemaVersion] },
+    { ...good, active: [true] }, { ...good, active: 'true' }, { ...good, active: false },
+    { ...good, processName: ['Starfield'] }, { ...good, processName: ' ' },
+    { ...good, profileName: ['heavy-game-maximum'] },
+    { ...good, createdAtUtc: [good.createdAtUtc] }, { ...good, expiresAtUtc: [good.expiresAtUtc] },
+    { ...good, createdAtUtc: now }, { ...good, expiresAtUtc: {} },
+    { ...good, createdAtUtc: 'not-a-date' },
+    { ...good, createdAtUtc: new Date(now + 30000).toISOString(), expiresAtUtc: new Date(now + 60000).toISOString() },
+    { ...good, createdAtUtc: new Date(now - 180000).toISOString(), expiresAtUtc: new Date(now - 60000).toISOString() },
+    { ...good, expiresAtUtc: new Date(now + 180000).toISOString() },
+    { ...good, expiresAtUtc: new Date(now - 20000).toISOString() },
+  ];
+  const examples = [
+    { name: 'valid-utc', raw: JSON.stringify(good), active: true },
+    { name: 'valid-offset', raw: JSON.stringify({ ...good,
+      createdAtUtc: good.createdAtUtc.replace('Z', '+00:00'),
+      expiresAtUtc: good.expiresAtUtc.replace('Z', '+00:00') }), active: true },
+    ...invalid.map((value, index) => ({ name: `invalid-${index}`, raw: JSON.stringify(value), active: false })),
+    { name: 'truncated', raw: '{"active":', active: false },
+  ];
+  const encoded = Buffer.from(JSON.stringify(examples)).toString('base64');
+  const result = run(String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$preparePath=Join-Path $stateRoot 'prepare.json'
+    $missing=Read-PrepareLease
+    $written=Write-PrepareLease -RequestedProcessName Starfield -RequestedProfileName heavy-game-maximum
+    $roundTrip=Read-PrepareLease
+    $created=[DateTimeOffset]::Parse([string]$written.createdAtUtc)
+    $expires=[DateTimeOffset]::Parse([string]$written.expiresAtUtc)
+    $cases=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))|ConvertFrom-Json
+    $rows=@()
+    foreach($case in $cases){
+      [IO.File]::WriteAllText($preparePath,[string]$case.raw)
+      $lease=Read-PrepareLease
+      $present=Test-Path -LiteralPath $preparePath
+      $unchanged=$false
+      if($present){$unchanged=([IO.File]::ReadAllText($preparePath) -ceq [string]$case.raw)}
+      $rows+=,[pscustomobject]@{name=$case.name;active=$lease.active;present=$present;unchanged=$unchanged;processName=$lease.processName;profileName=$lease.profileName}
+    }
+    [pscustomobject]@{missing=$missing.active;roundTrip=$roundTrip.active;processName=$roundTrip.processName;profileName=$roundTrip.profileName;durationSeconds=($expires-$created).TotalSeconds;rows=$rows}|ConvertTo-Json -Compress -Depth 5
+  `);
+  assert.equal(result.missing, false);
+  assert.equal(result.roundTrip, true);
+  assert.equal(result.processName, 'Starfield');
+  assert.equal(result.profileName, 'heavy-game-maximum');
+  assert.equal(result.durationSeconds, 120);
+  assert.equal(result.rows.length, examples.length);
+  for (let i = 0; i < examples.length; i++) {
+    const sample = examples[i];
+    assert.deepEqual(result.rows[i], { name: sample.name, active: sample.active,
+      present: sample.active, unchanged: sample.active,
+      processName: sample.active ? 'Starfield' : '', profileName: sample.active ? 'heavy-game-maximum' : '' });
+  }
+});
+
+test('typed governor state preserves held-attempt fields and never normalizes malformed permission into authority', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-state-validation-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const held = { schemaVersion: 'stephanos.vr-resource-governor.v1', governorVersion: 3,
+    phase: 'NORMAL', active: false, localModelAllowed: false, heavyModelAllowed: false,
+    nativeProbeCustodyHeld: true, dependencyObservationKnown: false,
+    nativeProbeAttempt: { schemaVersion: 'stephanos.governor-probe-attempt.v1',
+      attemptId: 'a'.repeat(32), operation: 'OllamaInventory',
+      commandSha256: '1'.repeat(64),
+      phase: 'PREPARING', ownerProcessId: 4242, ownerCreationFileTime: 0,
+      machineHash: 'UNOBSERVED', bootIdentifier: 'UNOBSERVED', preparedAtUtc: '2026-01-01T00:00:00.0000000Z' } };
+  const minimal = { phase: 'NORMAL', active: false, localModelAllowed: true };
+  const invalid = [null, [], [minimal], {}, { phase: 'NORMAL' },
+    { active: false, localModelAllowed: true }, { phase: 'NORMAL', localModelAllowed: true },
+    { phase: 'NORMAL', active: false }, { ...minimal, phase: ['NORMAL'] },
+    { ...minimal, active: 'false' }, { ...minimal, active: [false] },
+    { ...minimal, localModelAllowed: 'true' }, { ...minimal, localModelAllowed: [true] },
+    { ...minimal, localModelAllowed: null }, { ...held, active: null }];
+  const encodedHeld = Buffer.from(JSON.stringify(held)).toString('base64');
+  const encodedInvalid = Buffer.from(JSON.stringify(invalid.map(value => JSON.stringify(value)))).toString('base64');
+  const result = run(String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'state.json'
+    $CooldownSeconds=90;$ReleaseGraceSeconds=45;$script:governorNativeProbeOwnedHold=$false
+    $missing=Read-GovernorState
+    $original=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedHeld}'))
+    [IO.File]::WriteAllText($statePath,$original)
+    $held=Read-GovernorState
+    $custodyReason='';try{Assert-GovernorNativeCustodyUnheld}catch{$custodyReason=$_.Exception.Message}
+    $heldUnchanged=([IO.File]::ReadAllText($statePath) -ceq $original)
+    $cases=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedInvalid}'))|ConvertFrom-Json
+    $rows=@()
+    foreach($content in $cases){
+      [IO.File]::WriteAllText($statePath,[string]$content)
+      $readReason='';$holdReason='';$reconcileReason='';$publicationReason=''
+      try{$null=Read-GovernorState}catch{$readReason=$_.Exception.Message}
+      try{Set-GovernorNativeCustodyHold}catch{$holdReason=$_.Exception.Message}
+      try{$null=Invoke-Reconcile}catch{$reconcileReason=$_.Exception.Message}
+      try{$null=Write-GovernorState -Phase NORMAL}catch{$publicationReason=$_.Exception.Message}
+      $rows+=,[pscustomobject]@{read=$readReason;hold=$holdReason;reconcile=$reconcileReason;publication=$publicationReason;unchanged=([IO.File]::ReadAllText($statePath) -ceq [string]$content)}
+    }
+    [pscustomobject]@{missing=($null -eq $missing);held=$held.nativeProbeCustodyHeld;localAllowed=$held.localModelAllowed;active=$held.active;phase=$held.phase;attempt=$held.nativeProbeAttempt;custodyReason=$custodyReason;heldUnchanged=$heldUnchanged;rows=$rows}|ConvertTo-Json -Compress -Depth 8
+  `);
+  assert.equal(result.missing, true);
+  assert.equal(result.held, true);
+  assert.equal(result.localAllowed, false);
+  assert.equal(result.active, false);
+  assert.equal(result.phase, 'NORMAL');
+  assert.deepEqual(result.attempt, held.nativeProbeAttempt);
+  assert.equal(result.custodyReason, 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN');
+  assert.equal(result.heldUnchanged, true);
+  assert.equal(result.rows.length, invalid.length);
+  for (const row of result.rows) {
+    assert.deepEqual(row, { read: 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN', hold: 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN',
+      reconcile: 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN', publication: 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN', unchanged: true });
+  }
+});
+
+const realSharingReader = String.raw`
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+public static class GovernorSharingReaderFixture {
+    public static string Captured;
+    public static Task Hold(string path, int milliseconds) {
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Captured = File.ReadAllText(path);
+        return Task.Run(() => { try { Thread.Sleep(milliseconds); } finally { stream.Dispose(); } });
+    }
+}
+'@
+function Read-FixtureIOExceptionCode {
+    param($Failure)
+    $cause=$Failure.Exception
+    for($depth=0;$depth -lt 8 -and $null -ne $cause -and $cause -isnot [IO.IOException];$depth++){$cause=$cause.InnerException}
+    if($cause -is [IO.IOException]){return ($cause.HResult -band 65535)}
+    return -1
+}
+`;
+
+test('real concurrent readers cannot strand short BOUND writes and persistent readers preserve PREPARING custody', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-sharing-bind-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = run(realSharingReader + String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'private-state.json'
+    $CooldownSeconds=90;$ReleaseGraceSeconds=45
+    $script:governorMutationOwner=Enter-GovernorMutationOwner
+    if(-not $script:governorMutationOwner.acquired){throw 'PRIVATE_FIXTURE_OWNER_UNAVAILABLE'}
+    $script:readerTask=$null;$script:readerMilliseconds=0
+    # This IO fixture substitutes epoch observations only. It does not grant
+    # native qualification, run a governor probe or access production state.
+    function Get-GovernorNativeEpochV1 {
+      $script:readerTask=[GovernorSharingReaderFixture]::Hold($statePath,$script:readerMilliseconds)
+      [pscustomobject]@{machineHash=('a'*64);bootIdentifier=('b'*32);ownerProcessId=$PID;ownerCreationFileTime=([Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().ToFileTimeUtc())}
+    }
+    $rows=@()
+    try {
+      foreach($milliseconds in @(100,600)){
+        $script:readerMilliseconds=$milliseconds;$script:readerTask=$null
+        $script:governorNativeProbeOwnedHold=$false;$script:governorNativeAttemptDigest=''
+        $initial=[pscustomobject]@{schemaVersion='stephanos.vr-resource-governor.v1';governorVersion=3;phase='NORMAL';active=$false;localModelAllowed=$true;heavyModelAllowed=$true;nativeProbeCustodyHeld=$false}
+        [IO.File]::WriteAllText($statePath,($initial|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+        $script:governorNativeClock=[Diagnostics.Stopwatch]::StartNew()
+        $completed=$false;$code=-1
+        try{Set-GovernorNativeCustodyHold -Held $true -Operation OllamaInventory -CommandSha256 ('c'*64);$completed=$true}catch{$code=Read-FixtureIOExceptionCode $_}
+        $elapsed=$script:governorNativeClock.Elapsed.TotalMilliseconds
+        if($null -ne $script:readerTask){[void]$script:readerTask.Wait(2000)}
+        $bytes=[IO.File]::ReadAllText($statePath);$after=$bytes|ConvertFrom-Json
+        $rows+=,[pscustomobject]@{milliseconds=$milliseconds;completed=$completed;code=$code;elapsedMs=$elapsed;phase=$after.nativeProbeAttempt.phase;held=$after.nativeProbeCustodyHeld;localAllowed=$after.localModelAllowed;heavyAllowed=$after.heavyModelAllowed;owned=$script:governorNativeProbeOwnedHold;originalPreparingPreserved=($bytes -ceq [GovernorSharingReaderFixture]::Captured)}
+      }
+    } finally {Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}
+    ConvertTo-Json -InputObject $rows -Depth 5 -Compress
+  `, isolatedMutexSources());
+  const [short, persistent] = result;
+  assert.equal(short.completed, true);
+  assert.equal(short.phase, 'BOUND');
+  assert.equal(short.owned, true);
+  assert.equal(persistent.completed, false);
+  assert.equal(persistent.code, 32);
+  assert.equal(persistent.phase, 'PREPARING');
+  assert.equal(persistent.owned, false);
+  assert.equal(persistent.originalPreparingPreserved, true);
+  assert.ok(persistent.elapsedMs < 550, JSON.stringify(persistent));
+  for (const row of result) {
+    assert.equal(row.held, true);
+    assert.equal(row.localAllowed, false);
+    assert.equal(row.heavyAllowed, false);
+  }
+});
+
+test('state write retries preserve the original cycle deadline, refuse other IO errors and retain mandatory first writes', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-sharing-budget-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = run(realSharingReader + String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'private-state.json'
+    $script:governorMutationOwner=Enter-GovernorMutationOwner
+    if(-not $script:governorMutationOwner.acquired){throw 'PRIVATE_FIXTURE_OWNER_UNAVAILABLE'}
+    $script:sleeps=0
+    function Start-Sleep {param($Milliseconds) $script:sleeps++;Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds}
+    $rows=@()
+    try {
+      foreach($mode in @('expired','expires-during-wait','no-cycle')){
+        [IO.File]::WriteAllText($statePath,'original')
+        $reader=[GovernorSharingReaderFixture]::Hold($statePath,600)
+        $script:sleeps=0
+        # Deterministic clock fault injection checks the existing cycle boundary;
+        # sharing itself is an actual Windows handle, not a mocked IO failure.
+        $script:governorNativeClock=if($mode -ceq 'no-cycle'){$null}else{[pscustomobject]@{Elapsed=[pscustomobject]@{TotalMilliseconds=if($mode -ceq 'expired'){5001.0}else{4995.0}}}}
+        function Start-Sleep {param($Milliseconds)
+          $script:sleeps++
+          Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds
+          if($null -ne $script:governorNativeClock){$script:governorNativeClock.Elapsed.TotalMilliseconds=5001.0}
+        }
+        $clock=[Diagnostics.Stopwatch]::StartNew();$code=-1;$completed=$false
+        try{Write-GovernorOwnedStateJsonV1 -Json 'replacement';$completed=$true}catch{$code=Read-FixtureIOExceptionCode $_}
+        $elapsed=$clock.Elapsed.TotalMilliseconds
+        [void]$reader.Wait(2000)
+        $rows+=,[pscustomobject]@{mode=$mode;completed=$completed;code=$code;sleeps=$script:sleeps;elapsedMs=$elapsed;unchanged=([IO.File]::ReadAllText($statePath) -ceq 'original')}
+      }
+      $script:governorNativeClock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalMilliseconds=5001.0}}
+      $script:sleeps=0
+      Write-GovernorOwnedStateJsonV1 -Json 'mandatory-restrictive-cleanup'
+      $mandatory=([IO.File]::ReadAllText($statePath) -ceq 'mandatory-restrictive-cleanup')
+      $script:governorNativeClock=$null
+      [IO.File]::SetAttributes($statePath,[IO.FileAttributes]::ReadOnly)
+      $denied=$false;$script:sleeps=0
+      try{Write-GovernorOwnedStateJsonV1 -Json 'must-not-write'}catch{$denied=$true}
+      finally{[IO.File]::SetAttributes($statePath,[IO.FileAttributes]::Normal)}
+      $nonSharingSleeps=$script:sleeps
+      $nonSharingUnchanged=([IO.File]::ReadAllText($statePath) -ceq 'mandatory-restrictive-cleanup')
+      $savedOwner=$script:governorMutationOwner;$script:governorMutationOwner=$null;$ownerDenied=''
+      try{Write-GovernorOwnedStateJsonV1 -Json 'must-not-write'}catch{$ownerDenied=$_.Exception.Message}
+      finally{$script:governorMutationOwner=$savedOwner}
+      [pscustomobject]@{rows=$rows;mandatory=$mandatory;nonSharingDenied=$denied;nonSharingSleeps=$nonSharingSleeps;nonSharingUnchanged=$nonSharingUnchanged;ownerDenied=$ownerDenied}|ConvertTo-Json -Compress -Depth 5
+    } finally {Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}
+  `, isolatedMutexSources());
+  for (const row of result.rows) {
+    assert.equal(row.completed, false, row.mode);
+    assert.equal(row.code, 32, row.mode);
+    assert.equal(row.unchanged, true, row.mode);
+    assert.ok(row.elapsedMs < 550, JSON.stringify(row));
+  }
+  assert.equal(result.rows[0].sleeps, 0);
+  assert.equal(result.rows[1].sleeps, 1);
+  assert.ok(result.rows[2].sleeps > 0);
+  assert.equal(result.mandatory, true);
+  assert.equal(result.nonSharingDenied, true);
+  assert.equal(result.nonSharingSleeps, 0);
+  assert.equal(result.nonSharingUnchanged, true);
+  assert.equal(result.ownerDenied, 'GOVERNOR_MUTATION_OWNER_UNPROVEN');
+});
+
+
+test('publisher-qualified Ollama 0.40.21 pin admits exactly the three known digests', {skip:!windows},()=>{
+  const match=governor.match(/if\(\$pin\.hash -cnotin @(\([^\r\n]+\))\)\{throw 'GOVERNOR_RECOVERY_IDENTITY_UNPROVEN'\}/);
+  assert.ok(match,'exact recovery predicate must exist');
+  const predicate="$pin.hash -cnotin @"+match[1];
+  const result=run(String.raw`
+    $values=@('4ccefcbfecc50fb6526471adabbc20869dd614e29e351120b15083cb174b0b8a','61bb47664837c91af44e6bb0a9d3237e89ae9d87ed20ecdccf53284125db74b0','38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73e','38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73f','FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF','')
+    $out=@(); foreach($value in $values){$pin=[pscustomobject]@{hash=$value};$out+=(-not (`+predicate+String.raw`))}
+    ConvertTo-Json -InputObject $out -Compress
+  `);
+  assert.deepEqual(result,[true,true,true,false,false,false]);
 });

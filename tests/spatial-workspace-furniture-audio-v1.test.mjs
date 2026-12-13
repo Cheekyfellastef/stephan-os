@@ -28,7 +28,7 @@ const tracked = (point) => ({transform:{
   position:{x:point[0],y:point[1],z:point[2]},
   orientation:{x:0,y:0,z:0,w:1},
 }});
-test('table and keyboard each preserve their precise released position after reload, separately from height/tilt', () => {
+test('released table preserves its horizontal placement on the floor while keyboard height remains independent', () => {
   const storage=store(),furniture=createHolodeckFurniture({storage});
   furniture.setOffset('keyboard',[0.34,0.18,0.86]);
   furniture.setOffset('table',[-0.46,0.07,0.23]);
@@ -38,14 +38,14 @@ test('table and keyboard each preserve their precise released position after rel
   assert.equal(storage.writes[0].key,SPATIAL_FURNITURE_STORAGE_KEY);
   const next=createHolodeckFurniture({storage});
   vec(next.getOffset('keyboard'),[0.34,0.18,0.86]);
-  vec(next.getOffset('table'),[-0.46,0.07,0.23]);
+  vec(next.getOffset('table'),[-0.46,0,0.23]);
   next.nudge('keyboard',0,0.1);
-  vec(next.getOffset('table'),[-0.46,0.07,0.23]);
+  vec(next.getOffset('table'),[-0.46,0,0.23]);
   const latest=createHolodeckFurniture({storage});
   vec(latest.getOffset('keyboard'),[0.44,0.18,0.86]);
-  vec(latest.getOffset('table'),[-0.46,0.07,0.23]);
+  vec(latest.getOffset('table'),[-0.46,0,0.23]);
   latest.reset('keyboard');
-  vec(latest.getOffset('table'),[-0.46,0.07,0.23]);
+  vec(latest.getOffset('table'),[-0.46,0,0.23]);
   vec(createHolodeckFurniture({storage}).getOffset('keyboard'),[0,0,0]);
 });
 
@@ -160,6 +160,7 @@ test('launcher exposes persistent furniture and real device testing without inve
   for(const marker of ['furniture-position','furniture-target','furniture-reset','furniture.flush()',
     'audio-test-microphone','audio-test-speakers','audio-voice-help','probe-capture'])assert.ok(page.includes(marker),marker);
   assert.match(worker,/holodeck-furniture-v1\.mjs/);
+  assert.match(worker,/holodeck-furniture-bounds-v1\.mjs/);
   assert.match(worker,/holodeck-audio-v1\.mjs/);
-  assert.match(worker,/stephanos-spatial-workspace-v1-furniture-physics-v9/);
+  assert.match(worker,/stephanos-spatial-workspace-v1-shared-checkpoint-v10/);
 });

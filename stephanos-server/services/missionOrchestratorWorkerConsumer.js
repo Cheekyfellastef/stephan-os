@@ -17,6 +17,7 @@ import {
   OFFLINE_PUBLICATION_OUTBOX_STATE,
 } from '../../shared/agents/offlinePublicationOutboxV1.mjs';
 import { appendMissionEvent, readMissionRecord, runWithMissionStatePrecondition } from './missionOrchestratorStore.js';
+import { missionWorkerActionGrantsMatchV1 } from '../../shared/agents/missionOrchestratorWorker.mjs';
 import { assertMissionWorkerPendingCapacityCurrent, collectAgentWorkerResult, resolveMissionWorkerQueueRoot } from './missionOrchestratorWorkerService.js';
 import { finalizeSourceArtifactEscrowFromWorktreeV1 } from './sourceArtifactEscrowStore.js';
 
@@ -528,6 +529,8 @@ export async function claimNextMissionWorkerItem(adapter, options = {}) {
           'ORIGINAL_SOURCE_ATTEMPT_FENCED', options);
         continue;
       }
+      const unscopedPoll = !actionGrant && !options.assertPendingClaimContract && !options.assertClaimCustody;
+      const deferPending = (reason) => Object.freeze({ deferredReason: reason });
       const acquirePending = async (state) => {
         if (state?.cancelled === true || state?.currentPhase === 'CANCELLED'
             || state?.storeMetadata?.originalSourceAttemptFence
@@ -541,12 +544,36 @@ export async function claimNextMissionWorkerItem(adapter, options = {}) {
           if (!(await readFile(pendingPath)).equals(bytes)) {
             throw new Error('MISSION_WORKER_PENDING_ITEM_CHANGED');
           }
-          await assertMissionWorkerPendingCapacityCurrent(item, bytes, options, state);
+          try {
+            await assertMissionWorkerPendingCapacityCurrent(item, bytes, options, state);
+          } catch (error) {
+            // Keep the held grant and its history intact. Only a general queue
+            // poll may move on to a different mission; an exact caller must
+            // still see the original refusal and never select a second item.
+            // The same revision with changed bytes is not an expired grant:
+            // keep that integrity failure visible to the caller.
+            const storedGrant = item.actionGrant;
+            if (unscopedPoll && error?.message === 'MISSION_WORKER_PENDING_CAPACITY_EXACT_GRANT_REQUIRED') {
+              return deferPending(error.message);
+            }
+            if (unscopedPoll && error?.message === 'MISSION_WORKER_PENDING_CAPACITY_MISSION_CHANGED'
+                && state?.missionId === storedGrant?.missionId
+                && Number.isSafeInteger(state.revision)
+                && missionWorkerActionGrantsMatchV1(storedGrant, storedGrant)
+                && state.revision > storedGrant.missionRevision) {
+              return deferPending(error.message);
+            }
+            throw error;
+          }
           const existing = await readFile(processingPath).catch(error => {
             if (error?.code === 'ENOENT') return null;
             throw error;
           });
-          if (existing) throw new Error('MISSION_WORKER_PROCESSING_CLAIM_ALREADY_PRESENT');
+          if (existing) {
+            const reason = 'MISSION_WORKER_PROCESSING_CLAIM_ALREADY_PRESENT';
+            if (unscopedPoll) return deferPending(reason);
+            throw new Error(reason);
+          }
         }
         // Custody and the complete grant must survive all awaited reads.
         if (options.assertPendingClaimContract) options.assertPendingClaimContract(item);
@@ -555,7 +582,17 @@ export async function claimNextMissionWorkerItem(adapter, options = {}) {
       };
       const actionIsHandoff = item.payload.actionKind === 'agent-handoff';
       if (actionIsHandoff) {
-        await runWithMissionStatePrecondition(item.missionId, {}, acquirePending, options);
+        const outcome = await runWithMissionStatePrecondition(item.missionId, {}, acquirePending, options);
+        if (outcome.result?.deferredReason) {
+          await publishPendingQueueDiagnostic(options, Object.freeze({
+            schemaVersion: 'stephanos.mission-worker-processing-claim.v1',
+            adapter,
+            missionId: normalizedText(item.missionId).toLowerCase(),
+            actionId: normalizedText(item.actionId).toLowerCase(),
+            reason: outcome.result.deferredReason,
+          }));
+          continue;
+        }
       } else await acquirePending();
       const claim = { adapter, item, processingPath, paths };
       try {

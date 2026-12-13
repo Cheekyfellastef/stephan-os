@@ -1,3 +1,4 @@
+import { requestStephanosBackend } from '../../shared/runtime/backendClient.mjs';
 import { TRACK_LIBRARY } from './data/trackLibrary.js';
 import { SEEDED_TASTE_TRACKS } from './data/musicTasteSeeds.js';
 import { buildSpotifySearchUrl, buildYouTubeSearchUrl, resolveSpotifyReference, getSpotifyLinkState } from './utils/spotifyEmbed.js';
@@ -13,7 +14,7 @@ import { reducePresenceState, getPresenceSummary, acknowledgePresenceItem, dismi
 import { emitPresenceEvent as emitGlobalPresenceEvent } from '../../shared/runtime/stephanosPresenceBridge.mjs';
 import { runAiActionLifecycle } from '../../shared/runtime/aiActionLifecycle.mjs';
 import { initStephanosSurfacePanels } from '../../shared/runtime/stephanosSurfacePanels.mjs';
-import { catalogResultActionKey, catalogResultToMusicTileTrack, findExistingCatalogTrack, requestNativeCatalogSearch, normalizeCatalogArtworkUrl } from './engine/nativeCatalogSearch.js';
+import { DEFAULT_BROWSER_TIMEOUT_MS, catalogResultActionKey, catalogResultToMusicTileTrack, findExistingCatalogTrack, requestNativeCatalogSearch, normalizeCatalogArtworkUrl } from './engine/nativeCatalogSearch.js';
 import { canonicalYouTubeWatchUrl } from './engine/automaticMediaOverlay.js';
 import { mergePersistedCatalogState } from './engine/nativeCatalogAutoApply.js';
 import { applyTasteTeachingContribution, buildConversationAiPayload, buildMusicConversationPlan, removeTasteTeachingContribution, retainConversationTeachingHistory, summarizeTasteEvidence } from './engine/musicConversationPlanner.js';
@@ -220,7 +221,6 @@ globalThis.addEventListener?.('stephanos:music-catalog-enriched', (event) => {
     || persisted.spotifyUrl !== detail.spotifyUrl) return;
   mergePersistedCatalogState(state, detail);
 });
-initStephanosSurfacePanels({ surfaceId: 'music-tile' }); renderAll(); wireEvents(); updateAiStatus(); renderPresencePanel(); wireIntelligenceExperience(); refreshIntegrationSetupStatus({ announce: false }); refreshVerifiedSpotifyLinks(); void hydrateDurableConversationTeachings(); setInterval(() => { if (!document.hidden) refreshVerifiedSpotifyLinks(); }, SPOTIFY_LINK_FEED_POLL_MS);
 
 function updateAiStatus(extra = {}) {
   if (!ui.aiStatusText) return;
@@ -1291,10 +1291,12 @@ function safeRenderAll(context = 'render') { logBuildJourney('renderAll:start', 
 
 
 let integrationSetupSnapshot = null;
-async function refreshIntegrationSetupStatus({ announce = true } = {}) { try { const response = await fetch('/api/setup/integrations'); const payload = await response.json(); const spotify = (payload.integrations || []).find((row) => row.id === 'spotify-catalog'); integrationSetupSnapshot = spotify || null; if (!spotify) return; const missing = Array.isArray(spotify.missingSecrets) ? spotify.missingSecrets : []; const missingLabel = missing.length ? missing.join(', ') : 'none'; if (ui.assistedSetupStatus) ui.assistedSetupStatus.innerHTML = `Spotify Catalogue Search · <strong>${spotify.status}</strong><br/>SPOTIFY_CLIENT_ID: ${spotify.requiredSecretPresence?.SPOTIFY_CLIENT_ID ? 'present' : 'missing'}<br/>SPOTIFY_CLIENT_SECRET: ${spotify.requiredSecretPresence?.SPOTIFY_CLIENT_SECRET ? 'present' : 'missing'}<br/>What it enables: Resolve Spotify links automatically for Music Tile.`; if (ui.assistedSetupPlan) ui.assistedSetupPlan.textContent = `Next action: ${spotify.nextAction}
+async function refreshIntegrationSetupStatus({ announce = true } = {}) { try { const { json: payload } = await requestStephanosBackend({ path: '/api/setup/integrations' }); const spotify = (payload.integrations || []).find((row) => row.id === 'spotify-catalog'); integrationSetupSnapshot = spotify || null; if (!spotify) return; const missing = Array.isArray(spotify.missingSecrets) ? spotify.missingSecrets : []; const missingLabel = missing.length ? missing.join(', ') : 'none'; if (ui.assistedSetupStatus) ui.assistedSetupStatus.innerHTML = `Spotify Catalogue Search · <strong>${spotify.status}</strong><br/>SPOTIFY_CLIENT_ID: ${spotify.requiredSecretPresence?.SPOTIFY_CLIENT_ID ? 'present' : 'missing'}<br/>SPOTIFY_CLIENT_SECRET: ${spotify.requiredSecretPresence?.SPOTIFY_CLIENT_SECRET ? 'present' : 'missing'}<br/>What it enables: Resolve Spotify links automatically for Music Tile.`; if (ui.assistedSetupPlan) ui.assistedSetupPlan.textContent = `Next action: ${spotify.nextAction}
 Missing secrets: ${missingLabel}`; if (announce) { const kind = !spotify.configured ? 'setup.spotify_catalog_missing' : 'setup.spotify_catalog_configured'; emitPresenceEvent({ kind, severity: spotify.configured ? 'info' : 'warning', summary: spotify.configured ? 'Spotify catalog setup configured' : 'Spotify catalog setup missing', impact: spotify.nextAction, suggestedAction: spotify.nextAction }); } } catch { if (ui.assistedSetupStatus) ui.assistedSetupStatus.textContent = 'Assisted Setup unavailable. Check backend /api/setup/integrations.'; }}
 
-function wireEvents() { ui.resetBtn?.addEventListener('click', resetAll); ui.resolveAllBtn?.addEventListener('click', resolveAllMissingLinks); ui.resolveAllAiBtn?.addEventListener('click', resolveAllMissingLinksAiAssisted); ui.resolveArtistSpotifyBtn?.addEventListener('click', resolveArtistOnSpotify); ui.jumpAiSmarterJourneyBtn?.addEventListener('click',()=>ui.aiSmarterJourneyPanel?.scrollIntoView({behavior:'smooth',block:'start'})); ui.addTraitBtn?.addEventListener('click', addCustomTrait); ui.aiBtn?.addEventListener('click', () => { ui.status.textContent = 'AI interpretation not connected yet. Rule-based interpretation applied.'; }); ui.aiBuildJourneyBtn?.addEventListener('click', buildJourneyAiAssisted); ui.synthesiseTasteDnaBtn?.addEventListener('click', synthesiseTasteDnaWithAi); ui.buildImmersionSessionBtn?.addEventListener('click', buildImmersionSessionWithAi); ui.aiSummariseDnaBtn?.addEventListener('click', summariseDnaWithAi); ui.aiSuggestTraitsBtn?.addEventListener('click', suggestTraitsWithAi); ui.testAiRouteBtn?.addEventListener('click', testAiRouteAction); ui.promoteMemoryBtn?.addEventListener('click', promoteTasteMemory); ui.addTrackBtn?.addEventListener('click', addTrackByUrl); ui.copyAiSuggestionsBtn?.addEventListener('click', ()=>copyTextAction('Copied AI Suggestions.', JSON.stringify(state.aiSuggestions || [], null, 2))); ui.copyJourneySummaryBtn?.addEventListener('click', ()=>copyTextAction('Copied Journey Summary.', JSON.stringify({ candidates: state.candidates || [], listeningDeck: state.listeningDeck || [] }, null, 2))); ui.exportJourneyJsonBtn?.addEventListener('click', ()=>copyTextAction('Exported Journey JSON.', JSON.stringify({ controls: {}, tasteDNA: state.tasteDNA, currentJourney: { candidates: state.candidates || [] }, aiSuggestions: state.aiSuggestions || [], immersionSession: state.immersionSession || state.aiImmersionSession || null, listeningQueue: state.listeningDeck || [], timestamp: new Date().toISOString() }, null, 2))); ui.copyCodexPromptBtn?.addEventListener('click', ()=>copyTextAction('Copied Codex Prompt.', `Improve music journey.\nTaste DNA:${JSON.stringify(state.tasteDNA)}\nJourney:${JSON.stringify(state.candidates || [])}`)); ui.setupViewStepsBtn?.addEventListener('click', ()=>{ ui.status.textContent = 'View setup steps: create Spotify app credentials, add backend .env entries, restart backend, then retest.'; }); ui.setupPrepareEnvBtn?.addEventListener('click', ()=>{ const block = 'SPOTIFY_CLIENT_ID=\nSPOTIFY_CLIENT_SECRET='; ui.assistedSetupPlan && (ui.assistedSetupPlan.textContent = `Copy into stephanos-server/.env (operator approval required):\n${block}\nRestart backend after saving.`); emitPresenceEvent({ kind: 'setup.secret_write_requires_approval', severity: 'warning', summary: 'Secret write requires operator approval', impact: 'Guided mode only: copy .env block manually.', requiresApproval: true }); }); ui.setupMarkAddedBtn?.addEventListener('click', ()=>refreshIntegrationSetupStatus({ announce: true })); ui.setupRetestBtn?.addEventListener('click', ()=>refreshIntegrationSetupStatus({ announce: true })); ui.setupTestSpotifyBtn?.addEventListener('click', async ()=>{ try { const r = await fetch('/api/music/spotify/search?q=Sevdaliza%20Save%20Me&type=track&limit=1'); const p = await r.json(); if (p?.configured && !p?.error) { emitPresenceEvent({ kind: 'setup.spotify_catalog_test_passed', severity: 'info', summary: 'Spotify catalog resolver test passed', impact: 'Route returned configured response.' }); ui.status.textContent = 'Spotify resolver test passed.'; } else { emitPresenceEvent({ kind: 'setup.spotify_catalog_test_failed', severity: 'warning', summary: 'Spotify catalog resolver test failed', impact: p?.error || 'Unknown Spotify resolver issue.' }); ui.status.textContent = p?.error || 'Spotify resolver test failed.'; } } catch (error) { emitPresenceEvent({ kind: 'setup.spotify_catalog_test_failed', severity: 'warning', summary: 'Spotify catalog resolver test failed', impact: String(error?.message || error) }); } }); ui.setupAskCodexBtn?.addEventListener('click', ()=>{ const mission = `Mission: Enable Spotify Catalogue Search for Music Tile
+async function testSpotifyCatalogSetup() { try { const { json: p } = await requestStephanosBackend({ path: '/api/music/spotify/search?q=Sevdaliza%20Save%20Me&type=track&limit=1', timeoutMs: DEFAULT_BROWSER_TIMEOUT_MS }); if (p?.configured && !p?.error) { emitPresenceEvent({ kind: 'setup.spotify_catalog_test_passed', severity: 'info', summary: 'Spotify catalog resolver test passed', impact: 'Route returned configured response.' }); ui.status.textContent = 'Spotify resolver test passed.'; } else { emitPresenceEvent({ kind: 'setup.spotify_catalog_test_failed', severity: 'warning', summary: 'Spotify catalog resolver test failed', impact: p?.error || 'Unknown Spotify resolver issue.' }); ui.status.textContent = p?.error || 'Spotify resolver test failed.'; } } catch (error) { emitPresenceEvent({ kind: 'setup.spotify_catalog_test_failed', severity: 'warning', summary: 'Spotify catalog resolver test failed', impact: String(error?.message || error) }); } }
+
+function wireEvents() { ui.resetBtn?.addEventListener('click', resetAll); ui.resolveAllBtn?.addEventListener('click', resolveAllMissingLinks); ui.resolveAllAiBtn?.addEventListener('click', resolveAllMissingLinksAiAssisted); ui.resolveArtistSpotifyBtn?.addEventListener('click', resolveArtistOnSpotify); ui.jumpAiSmarterJourneyBtn?.addEventListener('click',()=>ui.aiSmarterJourneyPanel?.scrollIntoView({behavior:'smooth',block:'start'})); ui.addTraitBtn?.addEventListener('click', addCustomTrait); ui.aiBtn?.addEventListener('click', () => { ui.status.textContent = 'AI interpretation not connected yet. Rule-based interpretation applied.'; }); ui.aiBuildJourneyBtn?.addEventListener('click', buildJourneyAiAssisted); ui.synthesiseTasteDnaBtn?.addEventListener('click', synthesiseTasteDnaWithAi); ui.buildImmersionSessionBtn?.addEventListener('click', buildImmersionSessionWithAi); ui.aiSummariseDnaBtn?.addEventListener('click', summariseDnaWithAi); ui.aiSuggestTraitsBtn?.addEventListener('click', suggestTraitsWithAi); ui.testAiRouteBtn?.addEventListener('click', testAiRouteAction); ui.promoteMemoryBtn?.addEventListener('click', promoteTasteMemory); ui.addTrackBtn?.addEventListener('click', addTrackByUrl); ui.copyAiSuggestionsBtn?.addEventListener('click', ()=>copyTextAction('Copied AI Suggestions.', JSON.stringify(state.aiSuggestions || [], null, 2))); ui.copyJourneySummaryBtn?.addEventListener('click', ()=>copyTextAction('Copied Journey Summary.', JSON.stringify({ candidates: state.candidates || [], listeningDeck: state.listeningDeck || [] }, null, 2))); ui.exportJourneyJsonBtn?.addEventListener('click', ()=>copyTextAction('Exported Journey JSON.', JSON.stringify({ controls: {}, tasteDNA: state.tasteDNA, currentJourney: { candidates: state.candidates || [] }, aiSuggestions: state.aiSuggestions || [], immersionSession: state.immersionSession || state.aiImmersionSession || null, listeningQueue: state.listeningDeck || [], timestamp: new Date().toISOString() }, null, 2))); ui.copyCodexPromptBtn?.addEventListener('click', ()=>copyTextAction('Copied Codex Prompt.', `Improve music journey.\nTaste DNA:${JSON.stringify(state.tasteDNA)}\nJourney:${JSON.stringify(state.candidates || [])}`)); ui.setupViewStepsBtn?.addEventListener('click', ()=>{ ui.status.textContent = 'View setup steps: create Spotify app credentials, add backend .env entries, restart backend, then retest.'; }); ui.setupPrepareEnvBtn?.addEventListener('click', ()=>{ const block = 'SPOTIFY_CLIENT_ID=\nSPOTIFY_CLIENT_SECRET='; ui.assistedSetupPlan && (ui.assistedSetupPlan.textContent = `Copy into stephanos-server/.env (operator approval required):\n${block}\nRestart backend after saving.`); emitPresenceEvent({ kind: 'setup.secret_write_requires_approval', severity: 'warning', summary: 'Secret write requires operator approval', impact: 'Guided mode only: copy .env block manually.', requiresApproval: true }); }); ui.setupMarkAddedBtn?.addEventListener('click', ()=>refreshIntegrationSetupStatus({ announce: true })); ui.setupRetestBtn?.addEventListener('click', ()=>refreshIntegrationSetupStatus({ announce: true })); ui.setupTestSpotifyBtn?.addEventListener('click', testSpotifyCatalogSetup); ui.setupAskCodexBtn?.addEventListener('click', ()=>{ const mission = `Mission: Enable Spotify Catalogue Search for Music Tile
 1) confirm backend route exists
 2) confirm env vars present
 3) guide operator credentials
@@ -1475,7 +1477,7 @@ async function resetAll() {
     endMusicMemoryMutation();
   }
 }
-function renderAll() { renderTasteDNA(); renderCandidates(); renderListeningDeck(); renderDiscoveryResults(); renderAiSuggestions(); renderPendingTasteDnaChanges(); renderAppliedTasteDnaChanges(); renderImmersionSession(); renderJourneyQueue(); renderActiveJourneySummary(); renderMusicIntelligenceCentre(); renderNativeCatalogResults(); renderMusicConversation(); }
+function renderAll() { renderTasteDNA(); renderCandidates(); renderListeningDeck(); renderDiscoveryResults(); renderAiSuggestions(); renderPendingTasteDnaChanges(); renderAppliedTasteDnaChanges(); renderImmersionSession(); renderJourneyQueue(); renderActiveJourneySummary(); renderJourneyTemplates(); renderMusicIntelligenceCentre(); renderNativeCatalogResults(); renderMusicConversation(); }
 function renderTasteDNA() { const anchors = Object.entries(state.tasteDNA).filter(([,meta]) => meta?.polarity !== 'negative' && Number(meta?.weight || 0) > 0).map(([name]) => name).filter(Boolean); ui.positiveAnchors.innerHTML = `<h3>✨ Positive anchors</h3>${anchors.length ? anchors.slice(0, 10).map((name) => `<div class="meta">${name}</div>`).join('') : '<div class="music-empty-state">🎯 No positive anchors yet. Rate tracks or add custom traits to shape your sound.</div>'}`; ui.rejectPatterns.innerHTML = '<h3>🚫 Reject patterns</h3>'; const counts = RATING_VALUES.reduce((acc, val) => ({ ...acc, [val]: 0 }), {}); for (const value of Object.values(state.ratings)) counts[value] = (counts[value] || 0) + 1; ui.ratingCounts.innerHTML = `<h3>Rating counts</h3><div class="card">${Object.entries(counts).map(([k,v]) => `<div>${k}: ${v}</div>`).join('')}</div>`; const weights = buildTasteWeightsForState(); const topPositive = topSignals(weights.positiveWeights); const topReject = topSignals(weights.rejectWeights); const recent = Object.entries(state.tasteDNA).sort((a,b)=>String(b[1].updatedAt||'').localeCompare(String(a[1].updatedAt||''))).slice(0,5).map(([k])=>k); ui.learningSignals.innerHTML = `<h3>🧬 Learning Signals</h3><div class="card dna-grid"><div><strong>Strongest positive</strong>${topPositive.map(([k,v])=>`<div class="dna-row dna-row--positive"><span>${k}</span><strong>+${v.toFixed(2)}</strong></div>`).join('') || '<div class="meta">None</div>'}</div><div><strong>Strongest negative</strong>${topReject.map(([k,v])=>`<div class="dna-row dna-row--negative"><span>${k}</span><strong>-${v.toFixed(2)}</strong></div>`).join('') || '<div class="meta">None</div>'}</div><div><strong>Recently changed</strong>${recent.map((x)=>`<div class="meta">${x}</div>`).join('') || '<div class="meta">None</div>'}</div><div class="meta"><strong>Ratings contributed</strong> ${Object.keys(state.ratings).length}</div><div class="meta"><strong>Last feedback interpreted</strong> ${state.lastFeedbackInterpreted?.raw || 'none yet'}</div></div>`; ui.traitRows.innerHTML = Object.entries(state.tasteDNA).map(([name, meta]) => `<div class="card trait-row"><strong>${name}</strong><div class="meta">${meta.polarity} · ${meta.category} · tracks ${Number(meta.contributions || 0)} · teachings ${Number(meta.teachingContributions || 0)}</div><div class="actions"><button data-action="weight-dec" data-trait="${name}">-</button><span data-weight="${name}">${Number(meta.weight).toFixed(2)}</span><button data-action="weight-inc" data-trait="${name}">+</button><input type="range" min="-5" max="10" step="0.2" value="${Number(meta.weight)}" data-action="weight-slider" data-trait="${name}" /></div></div>`).join(''); ui.traitRows.querySelectorAll('[data-action="weight-inc"]').forEach((btn)=>btn.addEventListener('click',()=>adjustTraitWeight(btn.dataset.trait,0.5))); ui.traitRows.querySelectorAll('[data-action="weight-dec"]').forEach((btn)=>btn.addEventListener('click',()=>adjustTraitWeight(btn.dataset.trait,-0.5))); ui.traitRows.querySelectorAll('[data-action="weight-slider"]').forEach((input)=>input.addEventListener('input',()=>setTraitWeight(input.dataset.trait, Number(input.value)))); }
 function adjustTraitWeight(name, delta) { if (!state.tasteDNA[name]) return; state.tasteDNA[name].weight = Number((state.tasteDNA[name].weight + delta).toFixed(2)); state.tasteDNA[name].updatedAt = new Date().toISOString(); state.candidates = rankCandidatesByTaste(state.candidates, buildTasteWeightsForState()); saveState(); renderAll(); }
 function setTraitWeight(name, value) { if (!state.tasteDNA[name]) return; state.tasteDNA[name].weight = Number(value.toFixed(2)); state.tasteDNA[name].updatedAt = new Date().toISOString(); state.candidates = rankCandidatesByTaste(state.candidates, buildTasteWeightsForState()); saveState(); renderAll(); }
@@ -1519,7 +1521,7 @@ function findSpotifyCandidate(track) { const identity = normalizeTrackIdentity(t
   return { openUrl: first.parsed.openUrl, uri: first.parsed.uri, title: first.item.title || track.title, artist: first.item.artist || track.artist, confidence: matches.length === 1 ? 0.99 : 0.85 };
 }
 
-async function searchSpotifyCatalogForTrack(track) { const query = `${track.artist || ''} ${track.title || track.name || ''}`.trim(); const response = await fetch(`/api/music/spotify/search?q=${encodeURIComponent(query)}&type=track&limit=10`); const payload = await response.json(); return { query, payload }; }
+async function searchSpotifyCatalogForTrack(track) { const query = `${track.artist || ''} ${track.title || track.name || ''}`.trim(); const { json: payload } = await requestStephanosBackend({ path: `/api/music/spotify/search?q=${encodeURIComponent(query)}&type=track&limit=10`, timeoutMs: DEFAULT_BROWSER_TIMEOUT_MS }); return { query, payload }; }
 function applyResolvedSpotifyTrack(track, candidate) { const parsed = resolveSpotifyReference(candidate.url || candidate.uri || ''); if (!parsed.valid || parsed.type !== 'track') return false; track.spotifyUrl = parsed.openUrl; track.spotifyUri = parsed.uri; track.candidateVerificationStatus = track.aiSuggested ? AI_CANDIDATE_STATUSES.userConfirmed : AI_CANDIDATE_STATUSES.verified; return true; }
 async function resolveSpotifyLink(trackId, { operationGeneration = musicOperationGeneration } = {}) { const track = state.listeningDeck.find((item) => `${item.id}` === `${trackId}`); if (!track) return;
   state.linkMessages = state.linkMessages || {};
@@ -1763,10 +1765,7 @@ function updateConnectorTargetCard(track, parsed) {
 async function refreshVerifiedSpotifyLinks() {
   const operationGeneration=musicOperationGeneration;
   try {
-    const response = await fetch('/api/music/spotify/verified-links', { headers: { Accept: 'application/json' } });
-    if (!isCurrentMusicOperation(operationGeneration)) return;
-    if (!response.ok) return;
-    const payload = await response.json();
+    const { json: payload } = await requestStephanosBackend({ path: '/api/music/spotify/verified-links' });
     if (!isCurrentMusicOperation(operationGeneration)) return;
     const consumed = new Set(state.appliedSpotifyLinkRequestIds || []);
     for (const candidate of Array.isArray(payload.candidates) ? payload.candidates : []) {
@@ -1808,3 +1807,103 @@ function renderDiscoveryResults(){ if (!ui.discoveryResults) return; const p = s
   ui.discoveryResults.querySelector('[data-action="jump-discovery-pipeline"]')?.addEventListener('click', jumpToDiscoveryPipeline);
 }
 function renderActiveJourneySummary(){ if (!ui.activeJourneySummary) return; ui.activeJourneySummary.textContent = state.candidates?.length ? `${state.candidates.length} journey candidates · ${state.listeningDeck?.length || 0} in listening deck.` : 'No active journey yet.'; }
+
+// Journey Templates Data and Functions
+const JOURNEY_TEMPLATES = [
+  {
+    id: 'afterlife',
+    name: 'Afterlife',
+    description: 'Tale Of Us spiritual journey with Courtyard architecture, ghost in the track, and dark atmosphere.',
+    traits: ['Courtyard architecture', 'ghost in the track', 'dark atmosphere', 'wide club sound', 'emotional lift'],
+    artists: ['Tale Of Us', 'Mau P', 'Andra & The Moods', 'Afterlife Collective'],
+    color: 'from-violet-700 to-purple-900'
+  },
+  {
+    id: 'anyma',
+    name: 'Anyma',
+    description: 'Future Sound of Egypt meets modern melodic techno with Universal Nation spine and complex riffs.',
+    traits: ['Universal Nation spine', 'complex riff', 'off-kilter rhythm', 'serious trance DNA', 'club engine'],
+    artists: ['Anyma', 'Artbat', 'Monolink', "L'Amour toujours"],
+    color: 'from-cyan-600 to-blue-800'
+  },
+  {
+    id: 'universal-nation',
+    name: 'Universal Nation',
+    description: 'Greece 2000 festival energy with slow-build payoff, haunting vocals, and emotional lift.',
+    traits: ['haunting female vocal', 'slow-build payoff', 'emotional lift', 'reverb vocal', 'echo vocal'],
+    artists: ['Mind Against', 'Afterlife', 'Paul Kalkbrenner', 'Lane 8'],
+    color: 'from-pink-600 to-rose-800'
+  },
+  {
+    id: 'dark-club',
+    name: 'Dark Club Engine',
+    description: 'Industrial pressure with dark club drive, wide sound staging, and complex motion.',
+    traits: ['dark club pressure', 'wide sound', 'complex riff', 'off-kilter rhythm', 'no cheese'],
+    artists: ['Boris Dlugosch', 'Mace Plex', 'Paula Temple', 'Kobosil'],
+    color: 'from-slate-700 to-gray-900'
+  },
+  {
+    id: 'ghost-in-track',
+    name: 'Ghost in the Track',
+    description: 'Haunting atmosphere with Lana-coded vocals, Courtyard architecture, and mysterious depth.',
+    traits: ['Lana-coded', 'Sevdaliza-coded', 'ghost in the track', 'Courtyard architecture', 'haunting female vocal'],
+    artists: ['Sevdaliza', 'Lana Del Rey ambient remixes', 'Rampa', 'Nora En Pure'],
+    color: 'from-indigo-600 to-violet-900'
+  },
+  {
+    id: 'meditation',
+    name: 'Deep Meditation',
+    description: 'Slow-burn spiritual journey with reverb tails, processed vocals, and meditative flow.',
+    traits: ['processed vocal', 'echo/reverb', 'slow-build', 'dark atmosphere', 'no Goa/psy'],
+    artists: ['Richie Hawtin', 'Jealous System', 'Chris Liebing', 'Basic Channel'],
+    color: 'from-emerald-600 to-teal-800'
+  }
+];
+
+function renderJourneyTemplates() {
+  const journeyTemplatesContainer = document.getElementById('journey-templates-container');
+  if (!journeyTemplatesContainer) return;
+
+  const templatesHtml = JOURNEY_TEMPLATES.map(template => `
+    <button
+      class="template-btn"
+      data-template-id="${template.id}"
+      data-template-name="${template.name}"
+      style="--gradient: var(${template.color})">
+      <div class="template-card__header">
+        <h3>${template.name}</h3>
+      </div>
+      <p class="template-card__description">${template.description}</p>
+      <div class="template-card__traits">
+        ${template.traits.slice(0, 4).map(trait => `<span class="trait-chip">${trait}</span>`).join('')}
+      </div>
+      <div class="template-card__artists">
+        <small>Artists: ${template.artists.slice(0, 3).join(', ')}${template.artists.length > 3 ? '...' : ''}</small>
+      </div>
+    </button>
+  `).join('');
+
+  journeyTemplatesContainer.innerHTML = templatesHtml;
+}
+
+function attachJourneyTemplateListeners() {
+  const container = document.getElementById('journey-templates-container');
+  container?.addEventListener('click', event => {
+    const button = event.target.closest('[data-template-id]');
+    if (!button) return;
+    const template = JOURNEY_TEMPLATES.find(item => item.id === button.dataset.templateId);
+    if (!template) return;
+
+    ui.artistInput.value = template.artists[0];
+    const existing = new Set(Object.keys(state.tasteDNA).map(name => name.toLowerCase()));
+    for (const trait of template.traits) {
+      if (existing.has(trait.toLowerCase())) continue;
+      ensureTrait(trait);
+      existing.add(trait.toLowerCase());
+    }
+    saveState();
+    void buildJourney();
+  });
+}
+
+initStephanosSurfacePanels({ surfaceId: 'music-tile' }); renderAll(); wireEvents(); attachJourneyTemplateListeners(); updateAiStatus(); renderPresencePanel(); wireIntelligenceExperience(); refreshIntegrationSetupStatus({ announce: false }); refreshVerifiedSpotifyLinks(); void hydrateDurableConversationTeachings(); setInterval(() => { if (!document.hidden) refreshVerifiedSpotifyLinks(); }, SPOTIFY_LINK_FEED_POLL_MS);

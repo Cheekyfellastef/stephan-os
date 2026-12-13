@@ -604,7 +604,47 @@ function validateSpecialistReviewCandidate(review = {}, options = {}) {
   });
 }
 
+function optionalConnectorSubjectIsValid(input, paths) {
+  return input.codexRequired === false
+    && input.repository === 'Cheekyfellastef/stephan-os'
+    && typeof input.prNumber === 'number'
+    && Number.isSafeInteger(input.prNumber)
+    && input.prNumber > 0
+    && typeof input.branch === 'string'
+    && /^[a-z0-9][a-z0-9._/-]{0,239}$/i.test(input.branch)
+    && !input.branch.includes('..')
+    && typeof input.sourceHead === 'string'
+    && /^[a-f0-9]{40}$/.test(input.sourceHead)
+    && typeof input.baseSha === 'string'
+    && /^[a-f0-9]{40}$/.test(input.baseSha)
+    && input.sourceHead !== input.baseSha
+    && paths.length > 0
+    && paths.every((path) => (
+      !/^[\/]/.test(path)
+      && !/[\\:\0\r\n]/.test(path)
+      && path.split('/').every((part) => part && part !== '.' && part !== '..')
+    ))
+    && input.analysis.findings
+      .filter((item) => text(item?.code) === QUALIFIED_SPECIALIST_FINDING_CODE)
+      .every((item) => typeof item.path === 'string' && item.path === text(item.path));
+}
+
+// Retain the original explicit-admission API: false or omission admits no
+// Codex evidence, while true preserves its existing legacy/artifact semantics.
 export function adjudicateQualifiedSpecialistReview(input = {}) {
+  return adjudicateQualifiedSpecialistReviewUnderPolicy(input, false);
+}
+
+// This fixed source policy continues Goal #1574's 6 December optional-provider
+// direction and original PR #2037 consumer lineage (owner record 6705700676).
+// Only the trusted exact-base/current-main collector selects this entry. It
+// consumes an existing authenticated scoped pair; it never requests Codex or
+// makes its availability a dependency. No caller policy or comment can enable it.
+export function adjudicateQualifiedSpecialistReviewWithOptionalConnectorPolicyV1(input = {}) {
+  return adjudicateQualifiedSpecialistReviewUnderPolicy(input, true);
+}
+
+function adjudicateQualifiedSpecialistReviewUnderPolicy(input, optionalConnectorPolicy) {
   const analysis = input.analysis && typeof input.analysis === 'object' ? input.analysis : {};
   if (analysis?.finalVerdict === 'INDEPENDENT_SECURITY_REVIEW_CLEAN'
     && analysis?.verdict === 'clean'
@@ -626,14 +666,27 @@ export function adjudicateQualifiedSpecialistReview(input = {}) {
     });
   }
 
+  if (optionalConnectorPolicy && !optionalConnectorSubjectIsValid(input, paths)) {
+    return Object.freeze({
+      required: true,
+      valid: false,
+      analysis,
+      receipt: null,
+      artifact: null,
+      reviewId: 0,
+      blockers: Object.freeze(['qualified-specialist-review-subject-invalid']),
+    });
+  }
+
   // Provider-specific Codex review evidence is optional capacity, never an
   // implicit critical-path fallback.  Callers must positively admit that
   // route for this exact adjudication.  In particular, automation-authored
   // GitHub comments cannot make the route eligible merely by mentioning
   // @codex or by arriving from an account with repository authority.
-  const codexRouteAdmitted = input.codexRequired === true;
+  const legacyCodexRouteAdmitted = !optionalConnectorPolicy && input.codexRequired === true;
+  const codexArtifactRouteAdmitted = optionalConnectorPolicy || legacyCodexRouteAdmitted;
 
-  const legacyCandidates = (codexRouteAdmitted && Array.isArray(input.reviews) ? input.reviews : [])
+  const legacyCandidates = (legacyCodexRouteAdmitted && Array.isArray(input.reviews) ? input.reviews : [])
     .map((review) => validateSpecialistReviewCandidate(review, {
       repository: input.repository,
       prNumber: input.prNumber,
@@ -644,7 +697,7 @@ export function adjudicateQualifiedSpecialistReview(input = {}) {
     }))
     .filter((candidate) => candidate.valid);
   const artifactCandidates = providerNeutralArtifactCandidates(
-    codexRouteAdmitted && Array.isArray(input.comments) ? input.comments : [],
+    codexArtifactRouteAdmitted && Array.isArray(input.comments) ? input.comments : [],
     {
       repository: input.repository,
       prNumber: input.prNumber,
@@ -672,7 +725,7 @@ export function adjudicateQualifiedSpecialistReview(input = {}) {
       reviewId: 0,
       blockers: Object.freeze([
         candidates.length === 0
-          ? (codexRouteAdmitted
+          ? (codexArtifactRouteAdmitted
             ? 'qualified-specialist-review-missing'
             : 'qualified-specialist-review-provider-route-not-admitted')
           : 'qualified-specialist-review-ambiguous',

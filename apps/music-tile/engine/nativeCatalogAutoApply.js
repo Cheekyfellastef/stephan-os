@@ -1,4 +1,5 @@
 import { resolveSpotifyReference } from '../utils/spotifyEmbed.js';
+import { requestStephanosBackend } from '../../../shared/runtime/backendClient.mjs';
 
 const STORAGE_KEY = 'stephanos.musicTile.dashboardState.v1';
 const AUTO_APPLY_MESSAGE = 'Spotify track URL found by Stephanos and applied automatically.';
@@ -328,18 +329,17 @@ function catalogResultDetailForTrack(track, result) {
 async function requestAutomaticCatalogResolution(track, {
   fetchImpl = globalThis.fetch,
   timeoutMs = AUTO_RESOLVE_TIMEOUT_MS,
+  runtimeContext = {},
 } = {}) {
   if (typeof fetchImpl !== 'function') return null;
   const query = (String(track?.artist || '').trim() + ' ' + String(track?.title || track?.name || '').trim()).trim();
   if (!query) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(1, Number(timeoutMs || AUTO_RESOLVE_TIMEOUT_MS)));
   try {
-    const response = await fetchImpl('/api/music/catalog/search?q=' + encodeURIComponent(query) + '&limit=10', {
-      signal: controller.signal,
+    const { json: payload } = await requestStephanosBackend({
+      path: '/api/music/catalog/search?q=' + encodeURIComponent(query) + '&limit=10',
+      fetchImpl, runtimeContext, timeoutMs: Math.max(1, Number(timeoutMs || AUTO_RESOLVE_TIMEOUT_MS)),
     });
-    const payload = await response.json();
-    if (!response.ok || !payload?.ok || !Array.isArray(payload.results)) return null;
+    if (!payload?.ok || !Array.isArray(payload.results)) return null;
     const ranked = payload.results
       .map((result) => ({ result, score: catalogMatchScore(track, result) }))
       .filter((entry) => entry.score > 0)
@@ -347,8 +347,6 @@ async function requestAutomaticCatalogResolution(track, {
     return ranked[0]?.result || null;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -357,6 +355,7 @@ export async function resolveUnlinkedDeckTracks({
   fetchImpl = globalThis.fetch,
   maxTracks = AUTO_RESOLVE_MAX_TRACKS,
   timeoutMs = AUTO_RESOLVE_TIMEOUT_MS,
+  runtimeContext = {},
 } = {}) {
   if (!storage) return { ok: false, reason: 'music-state-storage-unavailable', attemptedCount: 0, resolvedCount: 0 };
   const snapshot = readStoredState(storage);
@@ -378,7 +377,7 @@ export async function resolveUnlinkedDeckTracks({
       const track = pending[cursor];
       cursor += 1;
       attemptedAutoResolveKeys.add(automaticResolutionKey(track));
-      const result = await requestAutomaticCatalogResolution(track, { fetchImpl, timeoutMs });
+      const result = await requestAutomaticCatalogResolution(track, { fetchImpl, timeoutMs, runtimeContext });
       if (!result) continue;
       const detail = catalogResultDetailForTrack(track, result);
       if (!detail) continue;

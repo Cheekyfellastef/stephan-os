@@ -53,6 +53,26 @@ test('fixture is byte-identical to the exact native publisher installer blob rev
   assert.equal(gitBlobSha(FIXTURE), EXPECTED_BLOB);
 });
 
+test('native publisher task starts hidden while retaining the reviewed bootstrap and task ownership', () => {
+  const installer = readFileSync(new URL('../../scripts/windows/install-stephanos-native-capacity-publisher.ps1', import.meta.url), 'utf8');
+  const argumentsAssignment = installer.match(/^\$arguments = '([^']+)' \+ \$encodedBootstrap$/mu);
+  assert.ok(argumentsAssignment, 'Task arguments must still append the guarded encoded bootstrap.');
+  assert.deepEqual(argumentsAssignment[1].trim().split(/\s+/u), [
+    '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand',
+  ]);
+
+  const bootstrapPattern = /^\$bootstrap = @"\r?\n[\s\S]*?^"@\r?\n\$encodedBootstrap = [^\r\n]+/mu;
+  const bootstrap = installer.match(bootstrapPattern)?.[0];
+  assert.ok(bootstrap, 'The original encoded bootstrap must remain present.');
+  assert.equal(bootstrap, REPAIRED_FIXTURE.match(bootstrapPattern)?.[0], 'Source denials and pinned environment must be byte-identical to the reviewed bootstrap.');
+
+  const taskPattern = /^\$action = New-ScheduledTaskAction[\s\S]*?^if \(\$StartNow\) \{ Start-ScheduledTask -TaskName \$taskName \}/mu;
+  const taskDefinition = installer.match(taskPattern)?.[0];
+  assert.ok(taskDefinition, 'The original task registration and same-task start must remain present.');
+  assert.equal(taskDefinition, REPAIRED_FIXTURE.match(taskPattern)?.[0], 'Task executable, logon trigger, Limited principal, IgnoreNew, retries, registration and readback must remain unchanged.');
+  assert.equal(installer.match(/^\$taskName = [^\r\n]+/mu)?.[0], REPAIRED_FIXTURE.match(/^\$taskName = [^\r\n]+/mu)?.[0]);
+});
+
 test('exact pinned installer is eligible and clean with zero mutation authority', () => {
   const result = analyzeWindowsAuthorityStephanosNativeCapacityPublisherReviewV1({
     repository: REPOSITORY,

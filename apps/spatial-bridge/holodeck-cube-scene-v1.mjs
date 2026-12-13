@@ -41,7 +41,7 @@ export function createHolodeckCubeScene({ store = null, environmentSolids = () =
     createHolodeckCubePhysics({ cube, extraSolids: () => otherSolids(cube.id),
       furnitureSource: () => furniture?.physicsShapes?.()??null }));
   const getStates = () => [...bodies.values()].map(body => body.getState());
-  const saved = store?.load();
+  const saved = store?.load(furniture?.getCheckpoint?.());
   let migrated=false;
   if (saved) {
     const original=saved.map(state=>({...state,size:HOLODECK_CUBES.find(cube=>cube.id===state.id)?.size}));
@@ -82,18 +82,24 @@ export function createHolodeckCubeScene({ store = null, environmentSolids = () =
     // The preview can be asleep while a DOM nudge moves a resting table. Save
     // its cargo at the same release/nudge boundary, never on each held frame.
     flushed(){checkpoint(0,true);},
+    ...(store?{persist(){return checkpoint(0,true);}}:{}),
   });
   const snapshot = () => getStates().map(({id,position,orientation,velocity,angularVelocity,sleeping,heldBy}) =>
     ({id,position,orientation,velocity,angularVelocity,sleeping:sleeping && !heldBy}));
   // A migrated pose is unsaved even though it is already the current snapshot.
   // The furniture flush must persist it before a later reload loses the delta.
-  let lastSnapshot = JSON.stringify(migrated?saved:snapshot()), lastSaveTime = -Infinity;
+  const checkpointState=cubes=>({cubes,...(furniture?{furniture:{version:1,offsets:furniture.getState()}}:{})});
+  let lastSnapshot = JSON.stringify(checkpointState(migrated?saved:snapshot())), lastSaveTime = -Infinity;
   let accumulator = 0;
   function checkpoint(time = 0, force = false) {
-    if (!store) return;
-    const states = snapshot(), encoded = JSON.stringify(states);
-    if (encoded === lastSnapshot || (!force && time - lastSaveTime < 400)) return;
-    if (store.save(states)) { lastSnapshot = encoded; lastSaveTime = time; }
+    if (!store) return false;
+    const states = snapshot(),record=checkpointState(states),encoded=JSON.stringify(record);
+    if(!force&&encoded===lastSnapshot)return true;
+    if(!force&&time-lastSaveTime<400)return false;
+    if(store.save(states,record.furniture?{furniture:record.furniture}:{})) {
+      lastSnapshot=encoded;lastSaveTime=time;return true;
+    }
+    return false;
   }
   function advance(seconds) {
     if (!Number.isFinite(seconds) || seconds <= 0) return getStates();
@@ -115,5 +121,8 @@ export function createHolodeckCubeScene({ store = null, environmentSolids = () =
     accumulator = 0;
     checkpoint(0, true);
   }
+  // Saved raised furniture can settle only after restored bodies, support
+  // observers and persistence are all ready. The model keeps the sole pose.
+  furniture?.completeRestore?.();
   return { getStates, getBody: id => bodies.get(id), advance, checkpoint, setEnvironmentSolids, stop };
 }

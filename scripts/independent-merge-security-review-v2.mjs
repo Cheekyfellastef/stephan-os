@@ -30,7 +30,7 @@ import {
 } from '../shared/agents/githubReadResilienceV1.mjs';
 import { resolve } from 'node:path';
 import {
-  adjudicateQualifiedSpecialistReview,
+  adjudicateQualifiedSpecialistReviewWithOptionalConnectorPolicyV1 as adjudicateQualifiedSpecialistReview,
   qualifiedSpecialistCommentHeadRef,
 } from '../shared/agents/qualifiedSpecialistReviewV1.mjs';
 import {

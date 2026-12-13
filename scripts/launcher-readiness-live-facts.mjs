@@ -193,7 +193,28 @@ function currentRecordEvidence(repoRoot, absolutePath, record, now, maxRecordAge
   };
 }
 
-function collectWorkspaceFacts(repoRoot, { now = null, maxRecordAgeMs = DEFAULT_MAX_RECORD_AGE_MS, workspaceCurrentDir = null, sharedWorkspace = null, env = process.env, platform = process.platform } = {}) {
+const DIRECTORY_UNPROVEN = 'SHARED_WORKSPACE_CURRENT_DIRECTORY_READ_UNPROVEN';
+const BACKEND_MAX_LEGACY_ENTRIES = 64;
+
+function readLegacyEntries(currentDir, limit) {
+  const stat = fs.lstatSync(currentDir, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('UNSAFE_DIRECTORY');
+  const dir = fs.opendirSync(currentDir);
+  try {
+    const files = [];
+    let count = 0;
+    for (let entry; (entry = dir.readSync());) {
+      if (++count > limit) throw new Error('DIRECTORY_LIMIT');
+      if (entry.isFile()) files.push(entry);
+    }
+    return files;
+  } finally {
+    dir.closeSync();
+  }
+}
+
+function collectWorkspaceFacts(repoRoot, { maxLegacyEntries = Infinity, now = null, maxRecordAgeMs = DEFAULT_MAX_RECORD_AGE_MS, workspaceCurrentDir = null, sharedWorkspace = null, env = process.env, platform = process.platform } = {}) {
   const observeNow = () => now ?? Date.now();
   const resolvedWorkspace = workspaceCurrentDir
     ? { root: path.resolve(repoRoot, workspaceCurrentDir, '..'), source: 'legacy-current-dir-option', fallback: false, currentDir: path.resolve(repoRoot, workspaceCurrentDir) }
@@ -206,8 +227,14 @@ function collectWorkspaceFacts(repoRoot, { now = null, maxRecordAgeMs = DEFAULT_
   const missingPaths = [];
   const staleRecords = [];
 
-  if (fs.existsSync(currentDir)) {
-    const currentEntries = fs.readdirSync(currentDir, { withFileTypes: true }).filter((entry) => entry.isFile());
+  // A failure in the optional legacy directory must not hide canonical evidence.
+  let currentEntries;
+  try {
+    currentEntries = readLegacyEntries(currentDir, maxLegacyEntries);
+  } catch {
+    staleRecords.push(DIRECTORY_UNPROVEN);
+  }
+  if (currentEntries) {
     if (!currentEntries.length) missingPaths.push(`${workspaceEvidencePath(repoRoot, currentDir)} empty`);
     for (const entry of currentEntries) {
       const absolutePath = path.join(currentDir, entry.name);
@@ -216,7 +243,7 @@ function collectWorkspaceFacts(repoRoot, { now = null, maxRecordAgeMs = DEFAULT_
       const record = readWorkspaceRecord(absolutePath);
       foundRecords.push(currentRecordEvidence(repoRoot, absolutePath, record, observeNow(), maxRecordAgeMs));
     }
-  } else {
+  } else if (currentEntries === null) {
     missingPaths.push(`${workspaceEvidencePath(repoRoot, currentDir)} missing`);
   }
 
@@ -252,6 +279,19 @@ function collectWorkspaceFacts(repoRoot, { now = null, maxRecordAgeMs = DEFAULT_
     runtimeUnknownRecords: foundRecords.filter(record => record.unknownStatus).map(record => record.path),
   };
   return { ready: foundRecords.length > 0 && staleRecords.length === 0, evidence, staleRecords };
+}
+
+// Reuse launcher validation without probing TCP, running Git or publishing
+// raw paths and previous records back into the very files being observed.
+export function observeWorkspacePublication(repoRoot, workspaceRoot) {
+  const { ready, evidence, staleRecords } = collectWorkspaceFacts(repoRoot, {
+    sharedWorkspace: workspaceRoot, maxLegacyEntries: BACKEND_MAX_LEGACY_ENTRIES,
+  });
+  const invalid = evidence.records.find(record => !record.publicationReady);
+  const detail = ready ? 'PUBLICATION_CURRENT'
+    : staleRecords.includes(DIRECTORY_UNPROVEN) ? DIRECTORY_UNPROVEN
+      : invalid?.publicationBlocker ?? 'PUBLICATION_STATE_MISSING';
+  return { ready, evidence: { probe: 'workspace-publication', detail } };
 }
 
 export { resolveSharedWorkspaceRoot };

@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { BACKEND_RUNTIME_DATA_ROOT } from './storageUtils.js';
 import { createLogger } from '../utils/logger.js';
 import { createError, ERROR_CODES } from './errors.js';
 import { activityLogService } from './activityLogService.js';
 
 const logger = createLogger('simulation-presets');
-const PRESET_DIR = path.resolve(process.cwd(), 'data', 'simulations');
+const PRESET_DIR = path.join(BACKEND_RUNTIME_DATA_ROOT, 'simulations');
 const PRESET_FILE = path.join(PRESET_DIR, 'presets.json');
 
 function ensurePresetStorage() {

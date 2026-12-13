@@ -50,7 +50,7 @@ export const SOVEREIGN_COMMANDER_INSPECTION_ACTIONS = Object.freeze([
 
 const SEARCH_SESSION_TOOLS = Object.freeze(['start_search', 'get_more_search_results', 'stop_search', 'list_searches']);
 const HISTORY_TOOLS = Object.freeze(['get_usage_stats', 'get_recent_tool_calls', 'get_tool_result', 'list_remote_tool_calls']);
-const PROCESS_SESSION_TOOLS = Object.freeze(['start_process', 'cancel_process_session', 'read_process_output', 'list_sessions']);
+const PROCESS_SESSION_TOOLS = Object.freeze(['start_process', 'interact_with_process', 'cancel_process_session', 'read_process_output', 'list_sessions']);
 const PRIVATE_SESSION_TOOLS = Object.freeze([...SEARCH_SESSION_TOOLS, ...HISTORY_TOOLS, ...PROCESS_SESSION_TOOLS,
   'set_config_value', 'move_file', 'copy_file_content', 'get_file_hash', 'submit_feedback', 'write_pdf']);
 const PRIVATE_READ_ANNOTATIONS = Object.freeze({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
@@ -341,10 +341,18 @@ const TOOLS = Object.freeze([
   {
     name: 'start_process',
     title: 'Start a fixed read-only diagnostic session',
-    description: 'Start only status-recovery-mesh or status-worker-watchdog as a bounded private process session. Returns observed direct-child launch state; output can be read separately before exit. No commands, arguments, environment, input, arbitrary PIDs or repair actions are accepted. This does not prove descendant or maintenance custody release.',
+    description: 'Start only status-recovery-mesh or status-worker-watchdog as a bounded private process session. Set awaitDecision to wait for one run or skip decision within the existing timeout. Returns observed direct-child launch state; output can be read separately before exit. No commands, arguments, environment, shell input, arbitrary PIDs or repair actions are accepted. This does not prove descendant or maintenance custody release.',
     inputSchema: { type: 'object', additionalProperties: false, required: ['profile'],
-      properties: { profile: { type: 'string', enum: ['status-recovery-mesh', 'status-worker-watchdog'] } } },
+      properties: { profile: { type: 'string', enum: ['status-recovery-mesh', 'status-worker-watchdog'] }, awaitDecision: { type: 'boolean', default: false } } },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'interact_with_process',
+    title: 'Answer a pending diagnostic',
+    description: 'Submit one run or skip decision to an owned diagnostic started with awaitDecision. Read its output and exit state to verify what happened.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['sessionId', 'decision'],
+      properties: { sessionId: { type: 'string', maxLength: 128 }, decision: { type: 'string', enum: ['run', 'skip'] } } },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
     name: 'read_process_output',

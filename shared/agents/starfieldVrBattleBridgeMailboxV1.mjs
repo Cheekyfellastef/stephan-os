@@ -30,7 +30,11 @@ const INSTALLER_RELATIVE_PATH = 'scripts/windows/install-starfield-vr-desktop-sh
 const PROBE_RELATIVE_PATH = 'scripts/starfield-vr-delivery-truth-probe.mjs';
 const LAUNCHER_RELATIVE_PATH = 'scripts/windows/launch-starfield-vr.ps1';
 const SPLASH_RELATIVE_PATH = 'scripts/windows/launch-starfield-vr-with-splash.ps1';
-const SHORTCUT_SOURCE_PATHS = Object.freeze([INSTALLER_RELATIVE_PATH, SPLASH_RELATIVE_PATH, LAUNCHER_RELATIVE_PATH]);
+const SHORTCUT_SOURCE_PATHS = Object.freeze([
+  INSTALLER_RELATIVE_PATH, SPLASH_RELATIVE_PATH, LAUNCHER_RELATIVE_PATH,
+  'scripts/starfield-vr-provider-slot.mjs', 'shared/agents/starfieldVrLaunchPolicy.mjs',
+  'scripts/starfield-vr-updates.mjs', 'shared/agents/starfieldVrUpdatesV1.mjs',
+]);
 const DECISION_RELATIVE_PATH = 'scripts/starfield-vr-launch-decision.mjs';
 const POLICY_RELATIVE_PATH = 'shared/agents/starfieldVrLaunchPolicy.mjs';
 const SHORTCUT_INSPECTION_COMMAND = [
@@ -90,6 +94,7 @@ function fixedPaths({ env = process.env, home = homedir() } = {}) {
     splashScript: win32.resolve(repoRoot, SPLASH_RELATIVE_PATH),
     profilePath: win32.resolve(userProfile, 'Documents', 'Stephanos-openclaw-workspace', 'vr', 'starfield-vr-launch-profile.json'),
     mutarProfilePath: win32.resolve(userProfile, 'Documents', 'Stephanos-openclaw-workspace', 'vr', 'starfield-vr-launch-profile-mutar-openxr.json'),
+    starfield2VrProfilePath: win32.resolve(userProfile, 'Documents', 'Stephanos-openclaw-workspace', 'vr', 'starfield-vr-launch-profile-starfield2vr.json'),
     simAirLinkStatePath: win32.resolve(userProfile, 'Documents', 'Stephanos-openclaw-workspace', 'vr', 'starfield-vr-sim-air-link.json'),
     powershellExe: win32.resolve(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
   });
@@ -265,7 +270,7 @@ function validateObservation(value, expectedHead, shortcutInspection) {
   });
 }
 
-function normalizeReadinessResult(record, status) {
+function normalizeReadinessResult(record, status, expectedProvider) {
   if (!record || ![0, 2].includes(status)) return null;
   const decision = record.decision && typeof record.decision === 'object' && !Array.isArray(record.decision)
     ? record.decision
@@ -277,13 +282,16 @@ function normalizeReadinessResult(record, status) {
   const verdict = explicitVerdict || inferredVerdict;
   const launchReady = status === 0
     && verdict === 'STARFIELD_VR_LAUNCH_READY'
-    && decision?.ok === true;
+    && decision?.ok === true
+    && decision?.selectedProvider === expectedProvider;
   const blocked = status === 2
     && verdict === 'STARFIELD_VR_LAUNCH_BLOCKED'
     && decision?.ok === false;
   if (!launchReady && !blocked) return null;
   return Object.freeze({
+    provider: expectedProvider,
     launchReady,
+    launchAllowed: false,
     verdict,
     selectedProvider: String(decision?.selectedProvider || 'unknown'),
     blockers: Object.freeze(Array.isArray(decision?.blockers) ? decision.blockers.map(String) : []),
@@ -410,20 +418,31 @@ export async function executeStarfieldVrBattleBridgeCommand(command = {}, {
       spawnSyncFn,
     );
     if (!policyIdentity.ok) return policyIdentity;
-    const readinessInvocation = spawnSyncFn(paths.powershellExe, [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy', 'Bypass',
-      '-File', paths.launcherScript,
-      '-ProfilePath', paths.mutarProfilePath,
-      '-ReadinessOnly',
-      '-NodeExecutablePath', nodeExecutable,
-    ], invocationOptions(paths.repoRoot, 120_000));
-    if (readinessInvocation?.error || ![0, 2].includes(readinessInvocation?.status)) {
-      return fail('STARFIELD_VR_READINESS_EXECUTION_FAILED');
+    const providerReadiness = [];
+    for (const [provider, profilePath] of [
+      ['vorpx', paths.profilePath],
+      ['starfield2vr', paths.starfield2VrProfilePath],
+      ['mutar-openxr', paths.mutarProfilePath],
+    ]) {
+      const readinessInvocation = spawnSyncFn(paths.powershellExe, [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy', 'Bypass',
+        '-File', paths.launcherScript,
+        '-ProfilePath', profilePath,
+        '-ReadinessOnly',
+        '-NodeExecutablePath', nodeExecutable,
+      ], invocationOptions(paths.repoRoot, 120_000));
+      if (readinessInvocation?.error || ![0, 2].includes(readinessInvocation?.status)) {
+        return fail('STARFIELD_VR_READINESS_EXECUTION_FAILED', { provider });
+      }
+      const item = normalizeReadinessResult(parseJson(readinessInvocation?.stdout), readinessInvocation.status, provider);
+      if (!item) return fail('STARFIELD_VR_READINESS_RECEIPT_INVALID', { provider });
+      providerReadiness.push(item);
     }
-    const readiness = normalizeReadinessResult(parseJson(readinessInvocation?.stdout), readinessInvocation.status);
-    if (!readiness) return fail('STARFIELD_VR_READINESS_RECEIPT_INVALID');
+    // Preserve the existing MutaR projection and current-readiness file for old
+    // consumers. Each additional fixed profile retains independent proof.
+    const readiness = providerReadiness.find((item) => item.provider === 'mutar-openxr');
     return Object.freeze({
       ok: true,
       schemaVersion: STARFIELD_VR_BATTLE_BRIDGE_SCHEMA,
@@ -435,6 +454,7 @@ export async function executeStarfieldVrBattleBridgeCommand(command = {}, {
       blockers: readiness.blockers,
       warnings: readiness.warnings,
       receiptWritten: readiness.receiptWritten,
+      providerReadiness: Object.freeze(providerReadiness),
       arbitraryShellAllowed: false,
       arbitraryPowerShellAllowed: false,
       arbitraryPathAllowed: false,

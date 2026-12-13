@@ -27,7 +27,7 @@ test('Starfield VR splash exposes bounded provider cockpit without auto-launch',
   assert.match(source, /\$simulationLight\.BackColor/);
   assert.match(source, /Status = 'MONITOR TEST'/);
   assert.match(source, /function New-ProviderCard/);
-  assert.match(source, /\$titleLabel\.Font = New-Object System\.Drawing\.Font\(\$fontFamily, 12/);
+  assert.match(source, /\$titleLabel\.Font = New-Object System\.Drawing\.Font\(\$fontFamily, 10\.5/);
   assert.match(source, /\$statusLabel\.Font = New-Object System\.Drawing\.Font\(\$fontFamily, 8\.5/);
   assert.match(source, /\$button\.Font = New-Object System\.Drawing\.Font\(\$fontFamily, 9/);
   assert.match(source, /ActionText = 'Launch VorpX'/);
@@ -47,7 +47,7 @@ test('Starfield VR splash exposes bounded provider cockpit without auto-launch',
   assert.match(source, /\$detailsBox\.ScrollBars = \[System\.Windows\.Forms\.ScrollBars\]::Vertical/);
   assert.match(source, /\$statusLabel\.AutoEllipsis = \$true/);
   assert.match(source, /\$statusPanel\.BackColor = \[System\.Drawing\.Color\]::FromArgb\(6, 14, 24\)/);
-  assert.match(source, /\$panel\.Size = New-Object System\.Drawing\.Size\(280, 138\)/);
+  assert.match(source, /\$panel\.Size = New-Object System\.Drawing\.Size\(210, 138\)/);
   assert.match(source, /\$button\.Location = New-Object System\.Drawing\.Point\(16, 94\)/);
   assert.match(source, /\$closeButton\.Text = 'Close'/);
   assert.doesNotMatch(source, /\$closeButton\.Enabled = \$false/);
@@ -88,4 +88,53 @@ test('Starfield VR splash exposes bounded provider cockpit without auto-launch',
   assert.doesNotMatch(source, /EXPERIMENTAL • READY|VorpX Baseline[^\n]*VERIFIED/);
   assert.doesNotMatch(source, /Copy-Item|Invoke-WebRequest|Expand-Archive|Start-BitsTransfer/i);
   assert.doesNotMatch(source, /Start-Process\s+-FilePath\s+.*Starfield|sfse_loader\.exe|dxgi\.dll/i);
+});
+
+test('four distinct cards fit the existing viewport and the new provider retains its identity', async () => {
+  const source = await readFile(splashUrl, 'utf8');
+  const width = Number(source.match(/\$panel\.Size = New-Object System\.Drawing\.Size\((\d+), 138\)/)?.[1]);
+  const viewport = Number(source.match(/\$form\.ClientSize = New-Object System\.Drawing\.Size\((\d+),/)?.[1]);
+  const cards = ['vorpx', 'mutar', 'hybrid', 'starfield2Vr'].map(name => {
+    const body = source.match(new RegExp(`\\$${name}Args = @\\{([\\s\\S]*?)\\n\\}`))?.[1];
+    assert.ok(body, `missing ${name} card`);
+    return {name, x: Number(body.match(/X = (\d+)/)?.[1])};
+  });
+  assert.equal((source.match(/= New-ProviderCard @/g) ?? []).length, 4);
+  for (let i = 0; i < cards.length; i++) {
+    assert.ok(cards[i].x >= 0 && cards[i].x + width <= viewport, `${cards[i].name} outside viewport`);
+    if (i) assert.ok(cards[i - 1].x + width < cards[i].x, 'provider cards overlap');
+  }
+  assert.match(source, /starfield-vr-launch-profile-starfield2vr\.json/);
+  assert.match(source, /Test-ProviderProfileConfigured -Path \$Starfield2VrProfilePath -Provider 'starfield2vr'/);
+  assert.match(source, /Start-ProviderRoute -Provider 'starfield2vr' -SelectedProfilePath \$Starfield2VrProfilePath/);
+  const handler = source.match(/\$starfield2VrButton\.Add_Click\(\{([\s\S]*?)\n\}\)/)?.[1];
+  assert.ok(handler);
+  assert.doesNotMatch(handler, /mutar-openxr|AER_OBSERVE|Start-AerObserve/);
+  assert.match(source, /COMPATIBILITY PROOF PENDING/);
+  assert.match(source, /ActionText = 'Awaiting qualification'/);
+  assert.match(source, /if \(\$Provider -eq 'starfield2vr'\) \{ return \$false \}/);
+  assert.match(source, /starfield2vr-native-qualification-unavailable/);
+  assert.match(source, /\$starfield2VrButton\.Enabled = \$released -and -not \$processState\.ProviderBusy/);
+});
+
+test('updates use one bounded canonical child and do not gate current launch routes', async () => {
+  const source = await readFile(splashUrl, 'utf8');
+  const start = source.slice(source.indexOf('function Start-UpdatesAction {'), source.indexOf('$updatesButton = New-Object'));
+  assert.match(start, /ValidateSet\('status', 'check', 'automatic', 'rollback', 'pin', 'unpin', 'experimental-on', 'experimental-off'\)/);
+  assert.match(start, /ValidateSet\('', 'mutar-openxr', 'starfield2vr'\)/);
+  assert.match(start, /@\(\$updatesScript, '--action', \$Action\)/);
+  assert.match(start, /New-MonitorProcessStartInfo -Executable \$nodeExecutable -Arguments \$arguments/);
+  assert.match(start, /New-Object Stephanos\.Starfield\.MonitorPipe\(\$process\)/);
+  assert.doesNotMatch(start, /ProviderBusy\s*=|(?:vorpx|mutar|starfield2Vr)Button\.Enabled\s*=|WaitForExit|Start-Sleep|Invoke-WebRequest|Copy-Item|Invoke-Expression/);
+  assert.match(source, /\$form\.Add_Shown\(\{\s*Start-UpdatesAction -Action 'automatic'/);
+  const providerRoute = source.slice(source.indexOf('function Start-ProviderRoute {'), source.indexOf('$vorpxButton.Add_Click'));
+  assert.doesNotMatch(providerRoute, /updatesState|updatesPollTimer|Start-UpdatesAction/);
+  assert.match(source, /\$updatesState\.Lines\.Count -ne 1/);
+  assert.match(source, /updates-exit-result-mismatch/);
+  assert.match(source, /\$updatesRollback\.Enabled = [\s\S]*?\$provider\.canRollback[\s\S]*?\$monitorState\.DurableCustodyReleased/);
+  for (const text of ['Updates', 'Check now', 'Use previous version', 'Keep this version', 'Release notes']) {
+    assert.ok(source.includes(`'${text}'`), `missing ${text}`);
+  }
+  assert.match(source, /\$updatesExperimental\.Checked = \$provider -and \$provider\.experimentalOptIn/);
+  assert.match(source, /if \(\$updatesState\.ApplyingProjection\) \{ return \}/);
 });

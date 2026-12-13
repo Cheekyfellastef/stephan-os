@@ -1,4 +1,6 @@
 import test from 'node:test';
+import './music-tile-backend-routing.test.mjs';
+import './music-tile-native-catalog-ui.test.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
@@ -356,13 +358,10 @@ test('automatic deck resolution persists verified Spotify URL and artwork withou
     storage,
     fetchImpl: async (url) => {
       requestedUrl = String(url);
-      return {
-        ok: true,
-        json: async () => ({
+      return new Response(JSON.stringify({
           ok: true,
           results: [verifiedCatalogResult({ artworkUrl: AUTO_ARTWORK_URL })],
-        }),
-      };
+      }));
     },
   });
   const stored = JSON.parse(storage.getItem(STORAGE_KEY_FOR_TEST));
@@ -388,16 +387,13 @@ test('automatic deck resolution rejects the wrong track identity and unsafe artw
   };
   const result = await resolveUnlinkedDeckTracks({
     storage,
-    fetchImpl: async () => ({
-      ok: true,
-      json: async () => ({
+    fetchImpl: async () => new Response(JSON.stringify({
         ok: true,
         results: [verifiedCatalogResult({
           title: 'Personal Jesus',
           artworkUrl: 'https://attacker.invalid/cover.jpg',
         })],
-      }),
-    }),
+    })),
   });
   const stored = JSON.parse(storage.getItem(STORAGE_KEY_FOR_TEST));
   assert.equal(result.resolvedCount, 0);
@@ -421,13 +417,10 @@ test('automatic deck resolution rejects a same-title result with only incidental
   };
   const result = await resolveUnlinkedDeckTracks({
     storage,
-    fetchImpl: async () => ({
-      ok: true,
-      json: async () => ({
+    fetchImpl: async () => new Response(JSON.stringify({
         ok: true,
         results: [verifiedCatalogResult({ artist: 'Mode Seven' })],
-      }),
-    }),
+    })),
   });
   const stored = JSON.parse(storage.getItem(STORAGE_KEY_FOR_TEST));
   assert.equal(result.resolvedCount, 0);

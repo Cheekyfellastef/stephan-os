@@ -54,7 +54,7 @@ A healthy process is reusable only when all gates pass:
 4. launcher-critical module MIME checks pass,
 5. launcher-critical source parity check (`/__stephanos/source-truth`) matches on-disk SHA-256 hashes.
 
-Any mismatch => reject reuse and force operator restart.
+Any mismatch => reject reuse and use the existing authorized supervised restart handoff below when its safety gates permit. Preserve explicit no-restart/no-reboot constraints. If safe automatic handoff is unavailable, keep the exact restart-required blocker visible and ask for operator action only when that action is genuinely required; never reuse the mismatched process.
 
 ### Restart handoff policy (localhost convergence)
 - `scripts/serve-stephanos-dist.mjs` now exposes `POST /__stephanos/restart` for supervised local ignition handoff.
@@ -98,6 +98,10 @@ Guardrails v2 is now mirrored by a structured law layer:
 
 When changing launcher/runtime/routing behavior, update tests/docs/law mappings together. Do not let prose policy and structured law source diverge.
 
+
+## Zero Friction guardrail
+
+Apply the existing [project-wide no-faff law](stephanos-laws.md#project-wide-zero-faff-law) across tools, devices, project workflows and runtime surfaces. Normal work within verified standing approval should need zero operator steps. Reuse existing evidence, keep unrelated work moving, and send repeated manual steps back to the existing owner as automation debt. Use checks and specialist review proportionate to risk under the applicable protected policy. Preserve all applicable safety, custody, independent verification, release and approval boundaries. This guardrail is operating doctrine, not permission or proof.
 
 ## Reality Sync policy (stale-screen correlation)
 

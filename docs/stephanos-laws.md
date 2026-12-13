@@ -63,10 +63,14 @@ Current law categories:
 
 ## Project-wide zero-faff law
 
+**Zero Friction guardrail:** normal work should need no operator steps.
+
 - **Best click is no click.** Safe discovery, hydration, routing, recovery, and routine orchestration should happen automatically.
 - Hosted workspaces must prefer canonical automatic route discovery over asking the operator to enter a backend or bridge URL.
 - Manual configuration is a break-glass fallback, not the normal experience.
 - A repeated manual setup step is automation debt and should be promoted into a shared-runtime improvement rather than copied into another tile.
+- Routine work within verified standing approval should take zero operator steps. Reuse existing proof, require only the applicable checks and independent review, and do not repeat approvals or review without changed scope, evidence, or risk.
+- Keep unrelated work moving when one lane is blocked. Record recurring manual work and avoidable waits as automation debt with the existing owner. If intervention is necessary, surface one specific decision and why it matters.
 - Automatic behavior does not weaken approval boundaries: consequential mutations, merges, destructive actions, credential changes, and other guarded actions still require their established authority checks.
 
 ## Operator usage
@@ -80,12 +84,16 @@ Use the laws as your North Star when diagnosing regressions:
 
 ## Coding-agent usage
 
-Any coding agent editing launcher/runtime/routing/build-truth paths must:
+Every Stephanos project agent, chat and controller must load the canonical laws at startup and apply the laws relevant to its task; the project-wide zero-faff law is required across all tasks and surfaces.
 
 1. Read `shared/runtime/stephanosLaws.mjs` first.
 2. Preserve law invariants and categories.
 3. Update laws/docs/tests together if behavior or policy changes.
 4. Reference applicable law IDs in targeted guard logs where helpful.
+
+`getStephanosZeroFaffPolicy()` projects the existing `law-best-click-is-no-click-project-wide` text into the identity kernel's AI system context and the universal project-chat bootstrap. The Shared Workspace relay must preserve the canonical behavioral description and operator boundary through compact `READ_CURRENT_STATUS` responses. Its `currentStateRef: '#/projection'` points to the enclosing goal/status/proof/fleet state instead of duplicating it inside the bootstrap; the standalone bootstrap still contains `currentState`. These are consumers of one law, not new authorities or stores.
+
+Regression proof must cover the law's required presence, canonical behavioral text in the identity context, and the real bootstrap-to-relay serialized response with existing authority and size limits intact. Source tests and prompt delivery do not prove live adoption or successful behavior on every device; those claims still require installed/served and cross-surface outcome evidence under #1630 — Goal: Universal Intent Surface and Invisible Capability Routing V1.
 
 
 ## Reality Sync rationale (stale-screen lies)
