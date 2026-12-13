@@ -16,6 +16,31 @@ on:
       - 'scripts/fixtures/sovereign-fixed-runtime-*'
       - 'scripts/windows/install-sovereign-fixed-runtime-v1.ps1'
       - 'scripts/windows/SovereignFixedRuntime*'
+      - 'scripts/windows/SovereignOwnerObservation*'
+      - 'scripts/windows/build-sovereign-owner-observer-native-v1.ps1'
+      - 'scripts/windows/sovereign-owner-observation-client-v1.ps1'
+      - 'scripts/windows/test-sovereign-owner-observation-v1.ps1'
+      - 'scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp'
+      - 'scripts/build-sovereign-owner-observer-artifacts-v1*'
+      - 'scripts/sovereign-owner-observation*v1.test.mjs'
+      - 'scripts/sovereign-owner-observer-entry-custody-v1.test.mjs'
+      - 'scripts/fixtures/sovereign-owner-observation-acl-v1.json'
+      - 'shared/agents/sovereignSignedExecutorObservationV1*'
+      - 'shared/agents/sovereignOwnerObservationClientBootstrapV1*'
+      - 'shared/agents/postSyncGovernorDiagnosticV1.test.mjs'
+      # Separate Core package plus the existing caller's live source fence.
+      - 'scripts/sovereign-core-retirement*'
+      - 'scripts/build-sovereign-core-retirement*'
+      - 'scripts/windows/*Core*Retirement*'
+      - 'scripts/windows/*core-retirement*'
+      - 'scripts/windows/StephanosCoreLockRecoveryV1.cs'
+      - 'scripts/windows/fixtures/*CoreRetirement*'
+      - 'shared/agents/executionReceiptV1*'
+      - 'stephanos-server/services/programmeAuthorityService.js'
+      - 'stephanos-server/services/programmeAuthorityService.test.js'
+      - 'scripts/battle-bridge-post-sync-refresh.mjs'
+      - 'scripts/windows/run-sovereign-commander-hidden.ps1'
+      - 'scripts/windows/stephanos-core-process-observation.ps1'
       - 'scripts/sovereign-installed-reviewer*'
       - 'scripts/build-sovereign-reviewer-installation*'
       - 'scripts/windows/SovereignReviewer*'
@@ -132,6 +157,38 @@ jobs:
         run: node --test scripts/sovereign-maintenance-os-anchor-v1.test.mjs
       - name: Native installer source Job and pinned bootstrap proof
         run: node --test scripts/sovereign-maintenance-installer-source-job-v3.test.mjs
+      - name: Observe the actual Windows Core source-proof host
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          try {
+            $normalToken = $identity.ImpersonationLevel -eq [Security.Principal.TokenImpersonationLevel]::None -and
+              -not ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          } finally { $identity.Dispose() }
+          $requiredTools = @(
+            'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe',
+            'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\cl.exe',
+            'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\dumpbin.exe'
+          )
+          $toolsPresent = @($requiredTools | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) }).Count -eq 0
+          [ordered]@{schemaVersion='stephanos.core-source-proof-host.v1';normalPrimaryTokenObserved=$normalToken;fixedToolsPresent=$toolsPresent;installedRuntimeQualificationGranted=$false} | ConvertTo-Json -Compress
+          if (-not $normalToken -or -not $toolsPresent) { throw 'WINDOWS_CORE_SOURCE_PROOF_HOST_UNQUALIFIED' }
+      - name: Bounded owner observer and affected runtime source contracts
+        run: node --test scripts/sovereign-owner-observation-v1.test.mjs
+      - name: Disposable native owner observation fixtures on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./scripts/windows/test-sovereign-owner-observation-v1.ps1
+      - name: Unmanaged launcher custody fixtures on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $headers = Join-Path $env:RUNNER_TEMP 'owner-observer-fixture-headers'
+          $output = Join-Path $env:RUNNER_TEMP 'owner-observer-fixture-output'
+          New-Item -ItemType Directory -Path $headers, $output -ErrorAction Stop | Out-Null
+          ./scripts/windows/build-sovereign-owner-observer-native-v1.ps1 -Target Fixtures -GeneratedHeaderDirectory $headers -OutputDirectory $output
       - name: Separate installed reviewer code custody and native physical fixtures
         env:
           STEPHANOS_REVIEWER_NATIVE_FIXTURE: ${{ runner.os == 'Windows' && '1' || '0' }}

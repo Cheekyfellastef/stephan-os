@@ -23,6 +23,7 @@ import {
   projectPostSyncSovereignRelayObservation,
   projectPostSyncSovereignRelayProof,
   projectPostSyncGovernorProof,
+  capturePostSyncGovernorDiagnosticV1,
   projectPostSyncTargetFailureHistory,
   reducePostSyncTargetFailureHistory,
 } from '../shared/agents/postSyncRuntimeRefreshCoordinator.mjs';
@@ -329,6 +330,10 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
         capabilityVersion: capabilityVersionAfter,
         requiredCapabilityVersion,
         watchdogExitStatus: result.status,
+        governorDiagnostic: capturePostSyncGovernorDiagnosticV1(payload, {
+          sourceHead, expectedHead: text(afterHead).toLowerCase(),
+          watchdogExitStatus: result.status,
+        }),
         staleCapabilityRecycleRequested: payload?.staleCapabilityRecycleRequested === true,
       };
     },

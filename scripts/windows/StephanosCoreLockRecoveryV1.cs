@@ -16,7 +16,8 @@ public sealed class StephanosCoreLockRecoveryV1 : IDisposable {
         public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
     }
     [StructLayout(LayoutKind.Sequential)]
-    private struct Disposition { [MarshalAs(UnmanagedType.Bool)] public bool Delete; }
+    // FILE_DISPOSITION_INFO.DeleteFile is a one-byte Windows BOOLEAN.
+    private struct Disposition { [MarshalAs(UnmanagedType.U1)] public bool Delete; }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -98,6 +99,18 @@ public sealed class StephanosCoreLockRecoveryV1 : IDisposable {
     public void Commit(string expectedDigest) {
         if (absentPath != null) throw new IOException("CORE_RECOVERY_ABSENCE_IS_READ_ONLY");
         if (committed || !String.Equals(Digest, expectedDigest, StringComparison.Ordinal)) throw new IOException("CORE_RECOVERY_DIGEST_CHANGED");
+        var info = Inspect(handle, false);
+        string identity = info.Volume.ToString("x8") + ":" + info.IndexHigh.ToString("x8") + info.IndexLow.ToString("x8");
+        if (identity != FileIdentity || FileTime(info.Created) != CreatedUtc || FileTime(info.Written) != WrittenUtc || info.SizeLow != bytes.Length)
+            throw new IOException("CORE_RECOVERY_SAME_OBJECT_CHANGED");
+        stream.Position = 0;
+        var current = new byte[bytes.Length];
+        int offset = 0;
+        while (offset < current.Length) { int count = stream.Read(current, offset, current.Length - offset); if (count == 0) throw new EndOfStreamException(); offset += count; }
+        using (var sha = SHA256.Create()) {
+            if (BitConverter.ToString(sha.ComputeHash(current)).Replace("-", "").ToLowerInvariant() != expectedDigest)
+                throw new IOException("CORE_RECOVERY_SAME_OBJECT_DIGEST_CHANGED");
+        }
         var value = new Disposition { Delete = true };
         if (!SetFileInformationByHandle(handle, 4, ref value, (uint)Marshal.SizeOf(typeof(Disposition)))) throw new Win32Exception(Marshal.GetLastWin32Error());
         committed = true;

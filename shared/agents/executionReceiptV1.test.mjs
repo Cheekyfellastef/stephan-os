@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFile, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, unlink, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import {
@@ -30,6 +30,122 @@ import {
 } from './codexDispatchQueue.mjs';
 
 const HEAD = 'a'.repeat(40);
+
+async function removePrivateLockFixture(root, prefix) {
+  const actual = await realpath(root);
+  assert.equal(dirname(actual).toLowerCase(), (await realpath(tmpdir())).toLowerCase());
+  assert.ok(basename(actual).startsWith(prefix));
+  assert.equal((await lstat(root)).isSymbolicLink(), false);
+  await rm(actual, { recursive: true, force: true });
+}
+
+async function denyOwnerUnlink(ownerPath, directoryPath, denyRead = false) {
+  if (process.platform !== 'win32') {
+    assert.notEqual(process.getuid?.(), 0, 'permission-denial fixture needs an ordinary token');
+    if (denyRead) { await chmod(ownerPath, 0o000); return async () => chmod(ownerPath, 0o600); }
+    await chmod(directoryPath, 0o500);
+    return async () => chmod(directoryPath, 0o700);
+  }
+  // Read-only, normal-token helper. The fixed program consumes only our
+  // private fixture filename as data and never compiles or spawns children.
+  const script = String.raw`$ErrorActionPreference='Stop'
+$PSModuleAutoLoadingPreference='None'
+$path=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()))
+$sharing=[Console]::ReadLine()
+$pin=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare][int]$sharing)
+try{[Console]::WriteLine('PINNED');[Console]::ReadLine()|Out-Null}finally{$pin.Dispose()}`;
+  const child = spawn('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+    { windowsHide: true, env: { SystemRoot:'C:\\Windows', WINDIR:'C:\\Windows', PATH:'C:\\Windows\\System32' } });
+  let stderr = '', output = '';
+  child.stderr.setEncoding('utf8');child.stderr.on('data', value => { stderr += value; });
+  const completion = once(child, 'close');
+  const ready = new Promise((resolveReady, rejectReady) => {
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', value => { output += value; if (output.includes('PINNED')) resolveReady(); });
+    child.once('error', rejectReady);
+    completion.then(() => { if (!output.includes('PINNED')) rejectReady(new Error(stderr || 'pin child exited early')); });
+  });
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('private owner pin deadline')), 5_000); });
+  const unpin = async () => {
+    child.stdin.end('\n');
+    let deadline;
+    const outcome = await Promise.race([completion, new Promise(resolveTimeout => { deadline=setTimeout(()=>resolveTimeout(null),5_000); })]);
+    clearTimeout(deadline);
+    if (!outcome) { child.kill(); await completion; throw new Error('private owner pin failed to exit'); }
+    assert.equal(outcome[0], 0, stderr);
+  };
+  try {
+    child.stdin.write(Buffer.from(ownerPath).toString('base64')+'\n'+(denyRead?'0':'3')+'\n');
+    await Promise.race([ready, timeout]);
+    return unpin;
+  } catch (error) { await unpin(); throw error; }
+  finally { clearTimeout(timer); }
+}
+
+test('operation lock exposes immutable live coordination metadata without authority or release delegation', async () => {
+  const root=await mkdtemp(join(tmpdir(),'stephanos-lock-context-'));
+  let lock;
+  try {
+    lock=await acquireSharedWorkspaceOperationLock(root,['status','source-mutation-lease-operation.lock']);
+    assert.equal(lock.ok,true);
+    const owner=lock.ownership;
+    assert.ok(Object.isFrozen(owner) && Object.isFrozen(owner.record) && Object.isFrozen(owner.directoryIdentity));
+    assert.equal(owner.record.pid,process.pid);
+    assert.equal(owner.record.hostname,hostname().toLowerCase());
+    assert.equal(owner.ownerFileName,`owner-${owner.record.token}.json`);
+    const actual=await stat(owner.directoryPath,{bigint:true});
+    assert.deepEqual(owner.directoryIdentity,{dev:String(actual.dev),ino:String(actual.ino)});
+    assert.equal(lock.custodyState,'ACTIVE');
+    assert.equal(await lock.verifyOwnership(),true);
+    assert.equal(await lock.release(),true);
+    assert.equal(lock.custodyState,'RELEASED');
+    assert.equal(await lock.verifyOwnership(),false);
+  } finally { if(lock && lock.custodyState!=='RELEASED')await lock.release();await removePrivateLockFixture(root,'stephanos-lock-context-'); }
+});
+
+test('a failed owner unlink retains genuine ownership until an exact retry can release it',
+  {skip:process.platform!=='win32' && process.getuid?.()===0,timeout:15_000}, async () => {
+    const root=await mkdtemp(join(tmpdir(),'stephanos-lock-unlink-'));
+    let lock,unpin;
+    try {
+      lock=await acquireSharedWorkspaceOperationLock(root,['status','source-mutation-lease-operation.lock']);
+      assert.equal(lock.ok,true);
+      const descriptor=lock.ownership;
+      unpin=await denyOwnerUnlink(join(descriptor.directoryPath,descriptor.ownerFileName),descriptor.directoryPath);
+      assert.equal(await lock.release(),false);
+      assert.equal(lock.custodyState,'RELEASE_UNRESOLVED');
+      assert.equal(await lock.verifyOwnership(),true,'a real held owner must not be reported lost');
+      const contender=await acquireSharedWorkspaceOperationLock(root,['status','source-mutation-lease-operation.lock'],{operationLockTimeoutMs:40,operationLockRetryMs:2,operationStaleLockMs:5});
+      assert.equal(contender.ok,false,'failed release grants no contender ownership');
+      await unpin();unpin=null;
+      assert.equal(await lock.release(),true);
+      assert.equal(lock.custodyState,'RELEASED');
+      assert.equal(await lock.verifyOwnership(),false);
+    } finally { if(unpin)await unpin();if(lock && lock.custodyState!=='RELEASED')await lock.release();await removePrivateLockFixture(root,'stephanos-lock-unlink-'); }
+  });
+
+test('owner-read uncertainty refuses verification and retains the acquired handle until evidence recovers',
+  {skip:process.platform!=='win32' && process.getuid?.()===0,timeout:15_000}, async () => {
+    const root=await mkdtemp(join(tmpdir(),'stephanos-lock-read-'));
+    let lock,unpin;
+    try {
+      lock=await acquireSharedWorkspaceOperationLock(root,['status','source-mutation-lease-operation.lock']);
+      assert.equal(lock.ok,true);
+      const descriptor=lock.ownership,ownerPath=join(descriptor.directoryPath,descriptor.ownerFileName);
+      const before=await readFile(ownerPath,'utf8');
+      unpin=await denyOwnerUnlink(ownerPath,descriptor.directoryPath,true);
+      await assert.rejects(readFile(ownerPath,'utf8'),'fixture must genuinely deny the owner read');
+      assert.equal(await lock.verifyOwnership(),false,'UNKNOWN grants no live verification');
+      assert.equal(await lock.release(),false);
+      assert.equal(lock.custodyState,'RELEASE_UNRESOLVED');
+      await unpin();unpin=null;
+      assert.equal(await readFile(ownerPath,'utf8'),before);
+      assert.equal(await lock.verifyOwnership(),true,'the original directory handle survived uncertainty');
+      assert.equal(await lock.release(),true);
+    } finally {if(unpin)await unpin();if(lock && lock.custodyState!=='RELEASED')await lock.release();await removePrivateLockFixture(root,'stephanos-lock-read-');}
+  });
 
 test('shared workspace operation lock exposes existing lock machinery only for lock paths', async () => {
   const refused = await acquireSharedWorkspaceOperationLock(

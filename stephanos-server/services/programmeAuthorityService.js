@@ -1425,8 +1425,16 @@ async function withSourceMutationLeaseOperationGuard({
 
   let result;
   let actionError = null;
+  const liveContext = Object.freeze({
+    schemaVersion: 'stephanos.original-source-lease-fence-context.v1',
+    ownership: guard.ownership || null,
+    verifyOwnership: async () => typeof guard.verifyOwnership === 'function'
+      && await guard.verifyOwnership() === true,
+    leaseOperationGuardIsAuthority: false,
+    leaseSeizureAllowed: false,
+  });
   try {
-    result = await action();
+    result = await action(liveContext);
   } catch (error) {
     actionError = error;
   }

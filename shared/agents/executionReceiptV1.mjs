@@ -54,6 +54,10 @@ export const DEFAULT_EXECUTION_RECEIPT_STALE_LOCK_MS = 5 * 60 * 1000;
 
 const EXECUTION_RECEIPT_LOCK_SCHEMA_VERSION = 'stephanos.execution-receipt-lock.v1';
 const EXECUTION_RECEIPT_LOCK_HOSTNAME = hostname().toLowerCase();
+// A failed unlink is not a release. Keep the acquired directory alive while
+// the same owner still verifies, including after its caller returns a failure.
+// A later successful retry removes the pin; otherwise OS process exit closes it.
+const UNRESOLVED_EXECUTION_RECEIPT_LOCK_PINS = new Set();
 
 const REQUIRED_KEYS = Object.freeze([
   'schemaVersion',
@@ -453,60 +457,89 @@ async function acquireExecutionReceiptFileLock(root, segments, reasons, options 
       await writeFile(ownerPath, `${JSON.stringify(owner)}\n`, { flag: 'wx', mode: 0o600 });
       const directoryHandle = await open(resolved.path, 'r');
       const acquiredDirectoryIdentity = await directoryHandle.stat({ bigint: true });
-      const verifyOwnership = async () => {
+      const ownership = Object.freeze({
+        directoryPath: resolved.path,
+        ownerFileName,
+        directoryIdentity: Object.freeze({
+          dev: String(acquiredDirectoryIdentity.dev),
+          ino: String(acquiredDirectoryIdentity.ino),
+        }),
+        record: owner,
+      });
+      let custodyState = 'ACTIVE';
+      let releasing = null;
+      const closeDirectory = async (state) => {
+        custodyState = state;
+        UNRESOLVED_EXECUTION_RECEIPT_LOCK_PINS.delete(directoryHandle);
+        try { await directoryHandle.close(); } catch {}
+      };
+      const observeOwnership = async () => {
+        if (custodyState === 'RELEASED' || custodyState === 'LOST') return 'LOST';
         try {
-          const [openedIdentity, pathnameIdentity, currentOwner] = await Promise.all([
+          const [openedIdentity, pathnameIdentity, ownerIdentity] = await Promise.all([
             directoryHandle.stat({ bigint: true }),
             lstat(resolved.path, { bigint: true }),
-            readFile(ownerPath, 'utf8').then(JSON.parse),
+            lstat(ownerPath, { bigint: true }),
           ]);
-          return openedIdentity.isDirectory()
-            && pathnameIdentity.isDirectory()
-            && openedIdentity.dev === acquiredDirectoryIdentity.dev
-            && openedIdentity.ino === acquiredDirectoryIdentity.ino
-            && pathnameIdentity.dev === acquiredDirectoryIdentity.dev
-            && pathnameIdentity.ino === acquiredDirectoryIdentity.ino
-            && currentOwner?.token === token
-            && currentOwner?.pid === process.pid
-            && text(currentOwner?.hostname).toLowerCase() === EXECUTION_RECEIPT_LOCK_HOSTNAME;
+          if (!openedIdentity.isDirectory() || !pathnameIdentity.isDirectory()
+              || openedIdentity.dev !== acquiredDirectoryIdentity.dev
+              || openedIdentity.ino !== acquiredDirectoryIdentity.ino
+              || pathnameIdentity.dev !== acquiredDirectoryIdentity.dev
+              || pathnameIdentity.ino !== acquiredDirectoryIdentity.ino
+              || !ownerIdentity.isFile() || ownerIdentity.isSymbolicLink()) return 'LOST';
+          const currentOwner = JSON.parse(await readFile(ownerPath, 'utf8'));
+          if (!currentOwner || typeof currentOwner.token !== 'string'
+              || !Number.isSafeInteger(currentOwner.pid) || currentOwner.pid <= 0
+              || typeof currentOwner.hostname !== 'string') return 'UNKNOWN';
+          return currentOwner.token === token && currentOwner.pid === process.pid
+            && text(currentOwner.hostname).toLowerCase() === EXECUTION_RECEIPT_LOCK_HOSTNAME ? 'HELD' : 'LOST';
+        } catch (error) {
+          return error?.code === 'ENOENT' ? 'LOST' : 'UNKNOWN';
+        }
+      };
+      const verifyOwnership = async () => await observeOwnership() === 'HELD';
+      const retainUnresolved = () => {
+        custodyState = 'RELEASE_UNRESOLVED';
+        UNRESOLVED_EXECUTION_RECEIPT_LOCK_PINS.add(directoryHandle);
+      };
+      const stopHeartbeat = startExecutionReceiptLockHeartbeat(ownerPath, token, heartbeatMs);
+      const release = async () => {
+        await stopHeartbeat();
+        const before = await observeOwnership();
+        if (before !== 'HELD') {
+          if (before === 'UNKNOWN') { retainUnresolved(); return false; }
+          await closeDirectory(custodyState === 'RELEASED' ? 'RELEASED' : 'LOST');
+          return false;
+        }
+        try {
+          // The one ownership observation above classifies HELD/LOST/UNKNOWN.
+          // Do not reinterpret a second read failure as positive ownership loss.
+          await unlink(ownerPath);
         } catch {
+          if (await observeOwnership() === 'LOST') await closeDirectory('LOST');
+          else retainUnresolved();
+          return false;
+        }
+        try {
+          await rmdir(resolved.path);
+          await closeDirectory('RELEASED');
+          return true;
+        } catch {
+          // The owner marker was removed; there is no retained owner to attest.
+          await closeDirectory('LOST');
           return false;
         }
       };
-      const stopHeartbeat = startExecutionReceiptLockHeartbeat(ownerPath, token, heartbeatMs);
       return Object.freeze({
         ok: true,
         reason: reasons.acquired,
+        ownership,
+        get custodyState() { return custodyState; },
         verifyOwnership,
         async release() {
-          await stopHeartbeat();
-          if (!(await verifyOwnership())) {
-            try { await directoryHandle.close(); } catch {}
-            return false;
-          }
-          try {
-            const currentOwner = JSON.parse(await readFile(ownerPath, 'utf8'));
-            if (
-              currentOwner?.token !== token
-              || currentOwner?.pid !== process.pid
-              || text(currentOwner?.hostname).toLowerCase() !== EXECUTION_RECEIPT_LOCK_HOSTNAME
-            ) {
-              await directoryHandle.close();
-              return false;
-            }
-            await unlink(ownerPath);
-          } catch {
-            try { await directoryHandle.close(); } catch {}
-            return false;
-          }
-          try {
-            await rmdir(resolved.path);
-            await directoryHandle.close();
-            return true;
-          } catch {
-            try { await directoryHandle.close(); } catch {}
-            return false;
-          }
+          if (releasing) return releasing;
+          releasing = release();
+          try { return await releasing; } finally { releasing = null; }
         },
       });
     } catch (error) {
