@@ -498,7 +498,7 @@ export async function dispatchElasticGoalBuilds(admission = {}, {
         // A summary alone is insufficient for the supervised worker to
         // follow a disjoint publication. Bind the exact accepted envelope.
         ...(missionWorkerActionGrantsMatchV1(publication.publishedActionGrant, grant)
-          ? { sourceRevision: grant.sourceRevision, missionRevision: grant.missionRevision }
+          ? { sourceRevision: grant.sourceRevision, missionRevision: grant.missionRevision, publishedActionGrant: grant }
           : {}),
         resourceScopes: Object.freeze([...scopes]),
         handoffState: text(publication?.handoffResponsibility?.state, 'PICKUP_PENDING'),

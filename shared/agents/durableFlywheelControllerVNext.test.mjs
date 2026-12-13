@@ -342,8 +342,7 @@ test('ACTIVE one-file repair materializes verified elastic Native capacity into 
   assert.equal(result.workerActionGrant.leaseSeizureAllowed, false);
 });
 
-test('ACTIVE worker grant retrieves relevant Shared Lesson engineering memory', async () => {
-  const nativeCandidate = await verifiedNativeControllerCandidate();
+function controllerLesson() {
   const engineeringRecord = buildEngineeringIncidentMethodRecordV1({
     recordKey: 'controller-render-loop-method',
     recordClass: 'REUSABLE_METHOD',
@@ -363,7 +362,7 @@ test('ACTIVE worker grant retrieves relevant Shared Lesson engineering memory', 
     privacyAndSensitivity: 'INTERNAL_BOUNDED',
     status: 'CURRENT',
   });
-  const lesson = createSharedWorkspaceLessonRecord({
+  return createSharedWorkspaceLessonRecord({
     lessonId: 'controller-render-loop-method',
     participantId: 'stephanos',
     timestampUtc: NOW,
@@ -372,6 +371,11 @@ test('ACTIVE worker grant retrieves relevant Shared Lesson engineering memory', 
     sourceEventIds: ['render-loop-incident'],
     engineeringRecord,
   });
+}
+
+test('ACTIVE worker grant retrieves relevant Shared Lesson engineering memory', async () => {
+  const nativeCandidate = await verifiedNativeControllerCandidate();
+  const lesson = controllerLesson();
   const sourceMission = {
     missionId: 'critical-1497-controller-test',
     revision: 4,
@@ -416,7 +420,7 @@ test('ACTIVE worker grant retrieves relevant Shared Lesson engineering memory', 
     { nowUtc: NOW, sourceRevision: SOURCE_REVISION, env: {} },
   );
   assert.equal(result.status, 'ACTIVE');
-  assert.equal(result.workerActionGrant.engineeringMemoryPack?.records?.[0]?.recordId, engineeringRecord.recordId);
+  assert.equal(result.workerActionGrant.engineeringMemoryPack?.records?.[0]?.recordId, lesson.engineeringRecord.recordId);
   assert.equal(result.workerActionGrant.engineeringMemoryPack?.authority?.mergeAllowed, false);
   assert.equal(result.workerActionGrant.engineeringMemoryPackId, result.workerActionGrant.engineeringMemoryPack.packId);
 });
@@ -1039,7 +1043,7 @@ test('live authority refresh failure holds before any projection or worker grant
   assert.ok(result.blockers.includes('controller-heartbeat:observation-refresh-failed'));
 });
 
-async function runSourceRefill({ change = () => {}, reverse = false, after = {}, hold = false, queue = null, echo = true } = {}) {
+async function runSourceRefill({ change = () => {}, reverse = false, after = {}, hold = false, queue = null, engineeringLessonRecords = [], echo = true } = {}) {
   const { ensureCriticalBacklogMission, dispatchElasticGoalBuilds } = await import('../../stephanos-server/services/criticalBacklogConveyorServiceCore.js');
   const { ensureElasticGoalMissions } = await import('../../stephanos-server/services/elasticGoalMissionAdmissionService.js');
   const { resolveElasticExternalCapacityCandidates } = await import('../../stephanos-server/services/elasticOpenClawProviderPoolService.js');
@@ -1080,6 +1084,7 @@ async function runSourceRefill({ change = () => {}, reverse = false, after = {},
   const scheduler = { schemaVersion: 'stephanos.mission-scheduler.v1', readOnly: true, failClosed: false,
     elasticCapacity: { status: 'RUNNING', remainingAdmissionSlots: 0, desiredWidth: 1 }, parallelCandidateDetails: [] };
   const ready = projection(hold ? 'HOLD' : 'READY', {
+    engineeringLessonRecords,
     scheduler, machineryInventory: { sourceHead: SOURCE_REVISION },
     criticalBacklog: { decision: 'PARKED_BLOCKERS_ONLY', activeMission: null },
   });
@@ -1138,14 +1143,14 @@ test('a programme hold cannot become a worker grant through refill', async () =>
 });
 
 
-test('worker claims the actual pending publication once while the incompatible mission stays pending', async () => {
+for (const reverse of [false, true]) test('worker claims exactly the queued envelope once with lessons, reverse=' + reverse, async () => {
   const { claimNextMissionWorkerItem } = await import('../../stephanos-server/services/missionOrchestratorWorkerConsumer.js');
   const { readMissionRecord } = await import('../../stephanos-server/services/missionOrchestratorStore.js');
   const parent = await mkdtemp(join(tmpdir(), 'refill-publication-'));
   const queue = { parent, env: {}, root: join(parent, 'state'), snapshotRoot: join(parent, 'proof'),
     queueRoot: join(parent, 'queue'), sharedWorkspaceRoot: join(parent, 'workspace'), repoRoot: join(parent, 'repo'),
     now: new Date(NOW), nowUtc: NOW };
-  const { result, publications } = await runSourceRefill({ queue });
+  const { result, publications } = await runSourceRefill({ queue, reverse, engineeringLessonRecords: [controllerLesson()] });
   assert.equal(publications.length, 1);
   assert.equal(queue.observed?.published, true, JSON.stringify(queue.observed));
   assert.deepEqual(result.workerActionGrant, publications[0], JSON.stringify(result.blockers));
@@ -1188,5 +1193,23 @@ test('refill needs both the exact publisher acknowledgement and still available 
     assert.equal(publications.length, 1);
     assert.equal(result.allowWorkerTick, false);
     assert.equal(result.workerActionGrant, undefined);
+  }
+});
+
+test('both selection orders refuse a missing or altered accepted envelope', async () => {
+  for (const reverse of [false, true]) {
+    for (const alter of [
+      entry => { delete entry.publishedActionGrant; },
+      entry => { entry.publishedActionGrant.engineeringMemoryPackId = 'late'; },
+      entry => { entry.publishedActionGrant.capacityProofRefs = ['foreign']; },
+      entry => { entry.publishedActionGrant.mergeAuthority = true; },
+    ]) {
+      const { result, publications } = await runSourceRefill({
+        reverse, change: r => alter(r.elasticIgnition.dispatched[0]),
+      });
+      assert.equal(publications.length, 1);
+      assert.equal(result.allowWorkerTick, false);
+      assert.equal(result.workerActionGrant, undefined);
+    }
   }
 });

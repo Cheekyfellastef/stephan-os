@@ -42,6 +42,7 @@ import {
 import {
   buildMissionWorkerAction,
   createMissionWorkerActionGrantV1,
+  missionWorkerActionGrantsMatchV1,
   projectMissionWorkerActionState,
 } from './missionOrchestratorWorker.mjs';
 
@@ -974,6 +975,25 @@ function productionMachinery(overrides = {}) {
   });
 }
 
+// A queued grant is immutable. External publication has no lesson pack.
+// Rebuild the current authority without attaching later advisory memory,
+// then require the entire accepted envelope, including both memory fields.
+function grantForPublication(projection, result, sourceRevision, capacity, resolveCandidates) {
+  const missionId = projection.criticalBacklog?.activeMission?.missionId;
+  const rows = list(result?.elasticIgnition?.dispatched).filter(row => row?.missionId === missionId);
+  const grant = createExactWorkerActionGrant(
+    rows.length ? { ...projection, engineeringLessonRecords: [] } : projection,
+    sourceRevision, capacity, resolveCandidates,
+  );
+  if (!rows.length) return grant;
+  const [entry] = rows;
+  if (rows.length !== 1 || !grant || !missionWorkerActionGrantsMatchV1(entry.publishedActionGrant, grant)
+      || entry.route !== grant.capacityRoute
+      || !['missionId', 'missionRevision', 'issueNumber', 'actionId', 'grantId', 'adapter', 'workerId',
+        'capacityReceiptId', 'sourceRevision'].every(key => entry[key] === grant[key])) return null;
+  return freeze(entry.publishedActionGrant);
+}
+
 // Selection is ordered by mission recency. The capacity-aware publisher may
 // have admitted a different runnable mission while the first one was held.
 // Recheck that exact publication against fresh routing. Never issue a second
@@ -1015,13 +1035,10 @@ function publishedRepairGrant(projection, result, sourceRevision, capacity, reso
         || mission.git.branch !== 'openclaw/elastic-goal-' + entry.issueNumber
         || mission.storeMetadata?.originalSourceAttemptFence || mission.storeMetadata?.supervisedRecoveryMaintenance
         || projectElasticMissionExecutionObligation({ ...admission, selectedMission: mission }, mission).state !== 'RUNNABLE') continue;
-    const grant = createExactWorkerActionGrant({
+    const grant = grantForPublication({
       ...projection, criticalBacklog: { ...result.projection, activeMission: mission },
-    }, sourceRevision, capacity, resolveCandidates);
-    if (grant?.actionKind === 'agent-handoff' && !grant.prNumber && !grant.headSha
-        && grant.capacityRoute === entry.route
-        && ['missionId','missionRevision','issueNumber','actionId','grantId','adapter','workerId',
-          'capacityReceiptId','sourceRevision'].every(key => grant[key] === entry[key])) return grant;
+    }, result, sourceRevision, capacity, resolveCandidates);
+    if (grant?.actionKind === 'agent-handoff' && !grant.prNumber && !grant.headSha) return grant;
   }
   return null;
 }
@@ -1579,8 +1596,9 @@ export async function runDurableFlywheelStartupCycle(machinery = {}, options = {
         )(serviceOptions);
         const blockDecision = controllerLivenessBlockDecision(options);
         const routedCapacity = capacityRoutingWithLiveness(capacityRouting, blockDecision);
-        const workerActionGrant = createExactWorkerActionGrant(
+        const workerActionGrant = grantForPublication(
           grantProjection,
+          actionResult,
           sourceRevision,
           routedCapacity,
           deps.resolveCapacityCandidates,
