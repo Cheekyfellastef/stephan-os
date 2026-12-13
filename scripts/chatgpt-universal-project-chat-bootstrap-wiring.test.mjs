@@ -170,6 +170,8 @@ test('READ_CURRENT_STATUS carries the universal project-chat bootstrap pack from
     fullDescription: policy.fullDescription,
     operatorImplication: policy.operatorImplication,
   });
+  assert.match(bootstrap.zeroFaffPolicy.fullDescription, /Action first, reporting after: take the next authorized step, verify it, then report\./);
+  assert.match(bootstrap.zeroFaffPolicy.fullDescription, /If blocked, retain the owner and resume condition\./);
   assert.ok(bootstrap.runbookOrder.some((entry) => entry.path === 'shared/runtime/stephanosLaws.mjs'));
   assert.ok(bootstrap.requiredBefore.includes('REQUEST_MANUAL_SETUP'));
   assert.ok(bootstrap.requiredBefore.includes('REQUEST_REPEAT_AUTHORIZATION'));

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {posix} from 'node:path';
 import {CORE_RETIREMENT_SOURCE_PATHS_V1} from './sovereign-core-retirement-artifact-v1.mjs';
+import {SOURCE_FIXTURE_STAGE_ENTRY_PATHS_V1,renderSourceFixtureStageEntryV1} from './sovereign-source-fixture-stage-entry-v1.mjs';
 
 const workflowPath='.github/workflows/sovereign-core-repair-custody.yml';
 const gatewayPath='scripts/sovereign-owner-observation-v1.test.mjs';
@@ -24,6 +25,8 @@ const required=[...new Set([...CORE_RETIREMENT_SOURCE_PATHS_V1,...suites,...gate
  'scripts/guard-launcher-scripts.mjs','scripts/guard-launcher-scripts.test.mjs',
  'scripts/guard-import-structure.mjs','tests/import-guard.test.mjs',
  'scripts/battle-bridge-mobile-install-release-v1.test.mjs','scripts/windows/SovereignMobileInstallReleaseV1.cs',
+ ...SOURCE_FIXTURE_STAGE_ENTRY_PATHS_V1,
+ 'scripts/sovereign-source-fixture-stage-entry-v1.mjs','scripts/sovereign-source-fixture-stage-v1.test.mjs','scripts/sovereign-source-fixture-current-git-capsule-v1.test.mjs',
  'shared/vendor/babel-parser-7.29.2.cjs','shared/vendor/babel-parser-7.29.2.LICENSE.txt',
  'docs/third-party/babel-parser-7.29.2.md','.gitattributes','.github/workflows/pr-clean.yml',
  'scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs',
@@ -71,6 +74,7 @@ test('registered escrow gateway explicitly runs complete Core and canonical sour
   'scripts/guard-launcher-scripts.test.mjs','shared/agents/windowsAuthoritySovereignFixedRuntimeReviewV1.test.mjs',
   'tests/import-guard.test.mjs',
   'scripts/battle-bridge-mobile-install-release-v1.test.mjs',
+  'scripts/sovereign-source-fixture-stage-v1.test.mjs','scripts/sovereign-source-fixture-current-git-capsule-v1.test.mjs',
   'shared/agents/windowsAuthorityStephanosCoreDaemonReviewV1.test.mjs']){
   const relative=path.startsWith('scripts/')?'./'+path.slice('scripts/'.length):'../'+path;
   assert.ok(source.includes(`import '${relative}';`),`complete suite omitted: ${path}`);
@@ -86,17 +90,24 @@ test('every PR checks the shared import guard and its real direct-entry regressi
 
 test('Windows proof host observation preserves actual token/tool refusal without a skip or authority grant',()=>{
  const source=read(workflowPath);
+ const checkout=source.split('      - uses: actions/checkout@v4\n')[1]?.split('      - uses:')[0];
+ for(const line of ["GIT_CONFIG_COUNT: '2'",'GIT_CONFIG_KEY_0: core.autocrlf',"GIT_CONFIG_VALUE_0: 'false'",'GIT_CONFIG_KEY_1: core.eol','GIT_CONFIG_VALUE_1: lf'])assert.ok(checkout?.includes(line),'raw checkout config omitted: '+line);
+ assert.equal((source.match(/GIT_CONFIG_COUNT:/g)??[]).length,1,'checkout-only configuration must not become ambient job authority');
  const step=source.split('      - name: Observe the actual Windows Core source-proof host\n')[1]?.split('      - name:')[0];
- assert.ok(step);assert.match(step,/run: \.\/scripts\/windows\/run-sovereign-core-source-fixtures-ci-v1\.ps1/);
+ assert.ok(step);assert.match(step,/STEPHANOS_SOURCE_FIXTURE_EXPECTED_HEAD: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/);
+ const literal=step.split('        run: |\n')[1]?.replace(/^          /gm,'').trimEnd();
+ assert.equal(literal,renderSourceFixtureStageEntryV1(),'actual CI must capture exactly the reviewed dependency bytes before evaluation');
  const child=read(childPath);assert.match(child,/WindowsIdentity\]::GetCurrent\(\)/);assert.match(child,/ImpersonationLevel/);
  assert.match(child,/GetTokenInformation\(\$token,8/);assert.match(child,/GetTokenInformation\(\$token,20/);
  assert.match(child,/IsInRole\(\[Security\.Principal\.WindowsBuiltInRole\]::Administrator\)/);
  assert.match(child,/installedRuntimeQualificationGranted=\$false/);assert.match(child,/throw 'WINDOWS_CORE_SOURCE_PROOF_HOST_UNQUALIFIED'/);
  for(const proof of ['scripts/sovereign-owner-observation-v1.test.mjs','scripts/windows-source-proof-host-v1.test.mjs','scripts/sovereign-core-source-ci-launcher-v1.test.mjs','test-sovereign-owner-observation-v1.ps1','-Target Fixtures'])assert.ok(child.includes(proof),proof);
  assert.match(source,/timeout-minutes: 30/);
- const python=source.split('      - name: Prepare the exact Python package for the source-only fixture\n')[1]?.split('      - name:')[0];
- assert.ok(python);assert.match(python,/if: runner\.os == 'Windows'/);assert.match(python,/run: \.\/scripts\/windows\/prepare-sovereign-source-fixture-python-v1\.ps1/);
- assert.doesNotMatch(python,/continue-on-error|OperatorApproved|Start-Process|runas|qualified=\$true/i);
+ assert.doesNotMatch(source,/run: \.\/scripts\/windows\/prepare-sovereign-source-fixture-python-v1\.ps1/,'unqualified checkout must never be the Python source entry');
+ const stage=read('scripts/windows/stage-sovereign-core-source-fixtures-ci-v1.ps1');
+ assert.ok(stage.includes("'prepare-sovereign-source-fixture-python-v1.ps1'))"));assert.ok(stage.includes("'run-sovereign-core-source-fixtures-ci-v1.ps1'))"));
+ assert.ok(stage.indexOf("$verification=Invoke-SourceFixtureStageOwnedV1 'CAPSULE' 'verify'")<stage.indexOf('$preparationReceipt=&'));
+ assert.match(stage,/HOST_SOURCE_NAMESPACE_UNQUALIFIED/);assert.match(stage,/runtimeQualificationGranted=\$false/);
  assert.doesNotMatch(step+child,/continue-on-error|OperatorApproved|Start-Process|SetToken|runas|qualified=\$true/i);
  const ordinary=source.split('      - name: Bounded owner observer and affected runtime source contracts\n')[1]?.split('      - name:')[0];assert.match(ordinary,/if: runner\.os != 'Windows'/);
 });

@@ -18,6 +18,12 @@ shared/**/*.json text eol=lf
 # Preserve the unchanged, lock-verified third-party bytes in every checkout.
 shared/vendor/babel-parser-7.29.2.cjs -text
 shared/vendor/babel-parser-7.29.2.LICENSE.txt -text
+# The workflow authenticates these raw TEST_ONLY source-entry bytes before load.
+scripts/windows/stage-sovereign-core-source-fixtures-ci-v1.ps1 text eol=lf
+scripts/sovereign-source-fixture-stage-entry-v1.mjs text eol=lf
+scripts/sovereign-source-fixture-stage-v1.test.mjs text eol=lf
+scripts/sovereign-source-fixture-current-git-capsule-v1.mjs text eol=lf
+scripts/sovereign-source-fixture-current-git-capsule-v1.test.mjs text eol=lf
 # Native admission hashes raw installed bytes against the immutable Git blob.
 scripts/windows/SovereignCoreJobCustodyV1.cs text eol=lf
 scripts/sovereign-installed-reviewer-v1.mjs text eol=lf

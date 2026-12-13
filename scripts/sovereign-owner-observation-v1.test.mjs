@@ -23,6 +23,8 @@ import './guard-launcher-scripts.test.mjs';
 import '../tests/import-guard.test.mjs';
 import './governor-progress-repair.test.mjs';
 import './sovereign-source-fixture-python-v1.test.mjs';
+import './sovereign-source-fixture-current-git-capsule-v1.test.mjs';
+import './sovereign-source-fixture-stage-v1.test.mjs';
 import './windows/request-battle-bridge-recovery-openclaw.test.mjs';
 import './battle-bridge-recovery-canonical-mailbox-authority.test.mjs';
 import './battle-bridge-recovery-mesh-installer.test.mjs';
