@@ -1,0 +1,154 @@
+import { readFileSync } from 'node:fs';
+import { test, expect } from '@playwright/test';
+import { CAPABILITY_RADAR_SOURCES } from '../../shared/capability-radar/capabilitySources.mjs';
+import { createStephanosBuildMetadata } from '../../scripts/stephanos-build-utils.mjs';
+
+const WORKSPACE_FRAME = '#workspace iframe[data-stephanos-workspace-id="capability-radar"]';
+const REQUIRED_SOURCE_URLS = [
+  'https://awesomesites.ai/',
+  'https://developers.openai.com/showcase',
+  'https://learn.chatgpt.com/showcase/websites',
+  'https://hub.openclaw.ai/',
+  'https://polyhaven.com/',
+];
+
+function sourceAt(url) {
+  const source = CAPABILITY_RADAR_SOURCES.find((entry) => entry.url === url);
+  expect(source, `The discovery catalogue must include ${url}`).toBeDefined();
+  return source;
+}
+
+async function openDiscoveryFromRoot(page) {
+  // This curated directory must remain usable without a connected backend.
+  await page.route('**/api/**', (route) => route.abort('connectionfailed'));
+  await page.goto('/');
+  const tile = page.locator('#project-registry [data-tile-id="capability-radar"]');
+  await expect(tile).toHaveCount(1);
+  await expect(tile).toHaveAccessibleName('Open Capability Discovery');
+  await expect(tile).toHaveAttribute('aria-disabled', 'false');
+  await expect(tile.locator('.app-tile-action')).toContainText('Open Discovery');
+  await tile.click();
+
+  // Start with the real root launcher: a direct runtime URL cannot prove registration.
+  expect(new URL(page.url()).pathname).toBe('/');
+  const iframe = page.locator(WORKSPACE_FRAME);
+  await expect(iframe).toHaveCount(1);
+  await expect(iframe).toBeVisible();
+  await expect(iframe).toHaveAttribute('title', 'Capability Discovery runtime');
+  const destination = new URL(await iframe.getAttribute('src'), page.url());
+  expect(destination.pathname).toBe('/apps/stephanos/dist/index.html');
+  expect(destination.searchParams.get('surface')).toBe('capability-radar');
+  expect(destination.searchParams.get('destination')).toBe('capability-radar');
+
+  const runtime = page.frameLocator(WORKSPACE_FRAME);
+  const panel = runtime.getByTestId('pane-capabilityRadarPanel');
+  const directory = runtime.getByTestId('capability-discovery-directory');
+  await expect(panel.getByRole('heading', { name: 'Capability Discovery', exact: true })).toBeVisible();
+  await expect(directory).toBeVisible();
+  return { runtime, panel, directory };
+}
+
+test.describe('Capability Discovery from the root landing page', () => {
+  test.setTimeout(60_000);
+
+  test('opens the existing workspace route, exposes curated links, and preserves panel collapse', async ({ page }, testInfo) => {
+    const { runtime, panel, directory } = await openDiscoveryFromRoot(page);
+
+    await test.step('bind the served and rendered build to this checkout', async () => {
+      const current = createStephanosBuildMetadata();
+      const expected = {
+        gitCommit: current.gitCommit,
+        sourceFingerprint: current.sourceFingerprint,
+        runtimeMarker: current.runtimeMarker,
+      };
+      expect(expected.gitCommit).toMatch(/^[a-f0-9]{40}$/);
+      expect(expected.sourceFingerprint).toMatch(/^[a-f0-9]{64}$/);
+      const local = JSON.parse(readFileSync(new URL('../../apps/stephanos/dist/stephanos-build.json', import.meta.url), 'utf8'));
+      const response = await page.request.get('/apps/stephanos/dist/stephanos-build.json');
+      expect(response.ok()).toBe(true);
+      const served = await response.json();
+      const embedded = JSON.parse(await runtime.locator('#stephanos-build-metadata').textContent());
+      expect(local).toMatchObject(expected);
+      expect(served).toMatchObject(expected);
+      expect(embedded).toMatchObject(expected);
+      await testInfo.attach('capability-discovery-build-identity', {
+        body: Buffer.from(JSON.stringify({ expected, local, served, embedded }, null, 2)),
+        contentType: 'application/json',
+      });
+    });
+
+    await test.step('retain the required source destinations without opening external sessions', async () => {
+      for (const url of REQUIRED_SOURCE_URLS) {
+        const source = sourceAt(url);
+        const link = directory.getByRole('link', { name: `Browse ${source.name}`, exact: true });
+        await expect(link).toHaveCount(1);
+        await expect(link).toHaveAttribute('href', url);
+        await expect(link).toHaveAttribute('target', '_blank');
+        await expect(link).toHaveAttribute('rel', /noreferrer/);
+      }
+    });
+
+    await test.step('collapse and reopen the canonical panel', async () => {
+      const body = runtime.getByTestId('pane-capabilityRadarPanel-body');
+      const toggle = runtime.getByTestId('pane-capabilityRadarPanel-toggle');
+      await expect(body).toBeVisible();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await toggle.click();
+      await expect(body).toBeHidden();
+      await expect(directory).toBeHidden();
+      await expect(panel).toBeVisible();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await toggle.click();
+      await expect(body).toBeVisible();
+      await expect(directory).toBeVisible();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    await testInfo.attach('capability-discovery-open-from-root', {
+      body: await page.screenshot({ fullPage: true }),
+      contentType: 'image/png',
+    });
+  });
+
+  test('combines source category and text search, shows an empty state, and restores results', async ({ page }) => {
+    const { directory } = await openDiscoveryFromRoot(page);
+    const polyHaven = sourceAt('https://polyhaven.com/');
+    const showcase = sourceAt('https://developers.openai.com/showcase');
+    const search = directory.getByLabel('Search discoveries', { exact: true });
+    const category = directory.getByRole('combobox', { name: 'Source category', exact: true });
+    const allCategories = await category.inputValue();
+    const polyHeading = directory.getByRole('heading', { name: polyHaven.name, exact: true });
+    const showcaseHeading = directory.getByRole('heading', { name: showcase.name, exact: true });
+    expect(polyHaven.category).not.toBe(showcase.category);
+
+    await category.selectOption({ label: polyHaven.category });
+    await expect(polyHeading).toBeVisible();
+    await expect(showcaseHeading).toHaveCount(0);
+
+    await search.fill('pOlY hAvEn');
+    await expect(polyHeading).toBeVisible();
+    await expect(directory.getByRole('link', { name: /^Browse / })).toHaveCount(1);
+
+    // The query still matches Poly Haven, but the selected category must also match.
+    await category.selectOption({ label: showcase.category });
+    await expect(polyHeading).toHaveCount(0);
+    await expect(directory.getByText('No sources match your search.', { exact: true })).toBeVisible();
+    await expect(directory.getByRole('link', { name: /^Browse / })).toHaveCount(0);
+
+    await category.selectOption(allCategories);
+    await expect(polyHeading).toBeVisible();
+    await category.selectOption({ label: polyHaven.category });
+    await search.fill('no-such-discovery-source-2535');
+    await expect(directory.getByText('No sources match your search.', { exact: true })).toBeVisible();
+    await expect(category).not.toHaveValue(allCategories);
+    await directory.getByRole('button', { name: 'Reset filters', exact: true }).click();
+    await expect(search).toHaveValue('');
+    await expect(category).toHaveValue(allCategories);
+    await expect(polyHeading).toBeVisible();
+    await expect(showcaseHeading).toBeVisible();
+    for (const url of REQUIRED_SOURCE_URLS) {
+      await expect(directory.getByRole('link', { name: `Browse ${sourceAt(url).name}`, exact: true })).toBeVisible();
+    }
+    await expect(directory.getByText('No sources match your search.', { exact: true })).toHaveCount(0);
+  });
+});

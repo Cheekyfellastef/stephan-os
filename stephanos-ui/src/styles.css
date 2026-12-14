@@ -6676,6 +6676,44 @@ pre {
 }
 
 /* ===== Capability Scout / External Scout Styles ===== */
+.capability-discovery-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.7rem;
+}
+
+.capability-discovery-controls label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  font-size: 0.9rem;
+}
+
+.capability-discovery-controls input,
+.capability-discovery-controls select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0.55rem;
+  border: 1px solid rgba(112, 219, 255, 0.5);
+  border-radius: 6px;
+  background: #0c1d2b;
+  color: #dff4ff;
+}
+
+.capability-discovery-controls :focus-visible,
+.scout-actions a:focus-visible {
+  outline: 2px solid #77ffd6;
+  outline-offset: 3px;
+}
+
+@media (max-width: 640px) {
+  .capability-discovery-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .capability-scout-section {
   margin-bottom: 1rem;
   padding: 0.75rem;
@@ -6699,7 +6737,7 @@ pre {
 .capability-scout-grid {
   display: grid;
   gap: 0.85rem;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
 }
 
 .capability-scout-card {
@@ -6735,8 +6773,7 @@ pre {
 .scout-metadata li {
   font-size: 0.85rem;
   color: #9bb5c9;
-  display: flex;
-  justify-content: space-between;
+  display: block;
 }
 
 .scout-actions {
@@ -6825,4 +6862,3 @@ pre {
   color: #a3d7ff;
   font-size: 1.05rem;
 }
-
