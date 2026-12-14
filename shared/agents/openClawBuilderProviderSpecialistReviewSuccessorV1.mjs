@@ -1069,6 +1069,123 @@ function analyzeSharedConversationPr3563(input, repository, prNumber, branch, so
   });
 }
 
+// BEGIN exact PR #3659 reviewed-source profile.
+// This is a fixed-source specialist profile, not a parser for arbitrary future
+// delivery implementations. The separately governed bootstrap admits these six
+// complete source blobs only. Git identity AND SHA-256 bind every import, active
+// statement, alias, fixture worker and test; even an otherwise benign byte change
+// requires a new independent assessment and protected reviewer bootstrap.
+//
+// The reviewed snapshot uses bounded identities and an 8 KiB closed canonical
+// payload, with immutable root/port/envelope plans for all recipients before any
+// adapter callback. It preserves atomic durable SEND_INTENT before the single
+// effect, no replay after uncertainty, separate authenticated recipient ACK,
+// post-await binding checks, contradictory-transport checks and blocked custody.
+// Test fixtures have fixed temporary-workspace and child-worker routes. Their
+// full bytes are covered, not merely test names or asserted success markers.
+// Native recipient enrollment, live delivery and custody remain separate gates.
+const AUTO_REPLY_PR3659_REVIEWED_SOURCE_V1 = Object.freeze({
+  "shared/agents/fixtures/openclawAutoReplyCrashWorkerV1.mjs": Object.freeze({
+    gitBlobSha: 'd6cfc2462d42cca2ee5e66d28df04ef2f7707c1a',
+    sha256: '653749ee6589f84bbe85a6f181da2e36026230b85b189802ffd921bbd728097e',
+    bytes: 1593,
+  }),
+  "shared/agents/fixtures/openclawAutoReplyTestFixturesV1.mjs": Object.freeze({
+    gitBlobSha: '335de49275d9c2c91fac8d732a34f0e40060f949',
+    sha256: 'd7d79add2ed27fb0cf967c670436acde1c27d9254e8d393597d4f18a7e95fa71',
+    bytes: 2306,
+  }),
+  "shared/agents/openclawAutoReplyIntegrationV1.mjs": Object.freeze({
+    gitBlobSha: '40682d5aa2850543c45a95178b7e188d138a7575',
+    sha256: 'ef7459d21c44e7afe3bcca3c385baf5ffc4d68c20fe1711ff8571a92bdf47433',
+    bytes: 24402,
+  }),
+  "shared/agents/openclawAutoReplyIntegrationV1.test.mjs": Object.freeze({
+    gitBlobSha: '9d051b08d72d8b3877a2e897e8d39953e9073080',
+    sha256: '6c6f0818de099fd7a95253d901b8fe601b48f3512548e0c5237bcf9a3ce8ddab',
+    bytes: 42254,
+  }),
+  "shared/agents/openclawChatTunnelOwnershipHandoffV1.mjs": Object.freeze({
+    gitBlobSha: 'dac0b6641c1982e341ec8b45ff3291b77e018da5',
+    sha256: '504fb1066fd412c3ea24a3ca85826514816e47dd59bbffcd19d58d5bd561b87d',
+    bytes: 1298,
+  }),
+  "shared/agents/openclawChatTunnelOwnershipHandoffV1.test.mjs": Object.freeze({
+    gitBlobSha: '054024d3867330677d926be9c87b688204c79c69',
+    sha256: '9da3969afdabc280706fc1cdcc0389a6d47c8f67e9b33d83ae6c8ebd8884d86b',
+    bytes: 2079,
+  }),
+});
+export const OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1 = Object.freeze(
+  Object.keys(AUTO_REPLY_PR3659_REVIEWED_SOURCE_V1),
+);
+
+function exactAutoReplyPr3659Escalation(analysis) {
+  const counts = analysis?.counts;
+  const changedFileProofs = (Array.isArray(analysis?.proofRefs) ? analysis.proofRefs : [])
+    .filter((proof) => typeof proof === 'string' && proof.startsWith('proofs/changed-file/'));
+  return analysis?.schemaVersion === 'stephanos.independent-security-analysis.v1'
+    && analysis.verdict === 'findings'
+    && analysis.finalVerdict === 'INDEPENDENT_SECURITY_REVIEW_FINDINGS'
+    && counts && typeof counts === 'object' && !Array.isArray(counts)
+    && JSON.stringify(Object.keys(counts).sort()) === JSON.stringify(['P0', 'P1', 'P2'])
+    && counts.P0 === OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1.length
+    && counts.P1 === 0 && counts.P2 === 0
+    && changedFileProofs.length === OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1.length
+    && new Set(changedFileProofs).size === changedFileProofs.length
+    && OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1
+      .every((path) => changedFileProofs.includes('proofs/changed-file/' + path))
+    && exactUnsupportedEscalation(analysis, OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1)
+    && analysis.findings.every((item) => item.severity === 'P0'
+      && item.code === 'unsupported-high-risk-surface'
+      && OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1.includes(item.path));
+}
+
+function analyzeAutoReplyPr3659(input, repository, prNumber, branch, sourceHead, baseSha) {
+  const reviewedPaths = OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1;
+  const eligible = repository === CANONICAL_REPOSITORY
+    && input.repository === repository
+    && prNumber === 3659 && input.prNumber === prNumber
+    && branch === 'issue-1506-autoreply-receipt-fence' && input.branch === branch
+    && FULL_SHA.test(sourceHead) && input.sourceHead === sourceHead
+    && FULL_SHA.test(baseSha) && input.baseSha === baseSha && sourceHead !== baseSha
+    && exactAutoReplyPr3659Escalation(input.analysis);
+  if (!eligible) return null;
+
+  const findings = [];
+  const proofRefs = [];
+  if (!exactLineage(input.lineageEvidence, sourceHead, baseSha)) {
+    findings.push(finding('auto-reply-pr3659-exact-lineage-invalid', reviewedPaths[0]));
+  }
+  const sources = Array.isArray(input.sources) ? input.sources : [];
+  if (sources.length !== reviewedPaths.length) {
+    findings.push(finding('auto-reply-pr3659-source-estate-mismatch', reviewedPaths[0]));
+  }
+  for (const path of reviewedPaths) {
+    const candidates = sources.filter((source) => source?.path === path);
+    const source = candidates[0];
+    const pin = AUTO_REPLY_PR3659_REVIEWED_SOURCE_V1[path];
+    if (candidates.length !== 1 || !exactSource(source, sourceHead, path, pin.gitBlobSha)
+      || source.size !== pin.bytes
+      || createHash('sha256').update(source.content, 'utf8').digest('hex') !== pin.sha256) {
+      findings.push(finding('auto-reply-pr3659-reviewed-source-evidence-invalid', path));
+      continue;
+    }
+    proofRefs.push(`proofs/openclaw-auto-reply-pr3659-specialist/${path}@${sourceHead}#${pin.gitBlobSha}:${pin.sha256}:${pin.bytes}`);
+  }
+  const clean = findings.length === 0;
+  return Object.freeze({
+    schemaVersion: 'stephanos.openclaw-auto-reply-pr3659-specialist-review.v1',
+    eligible: true, clean, reviewedPaths,
+    findings: Object.freeze(findings), proofRefs: Object.freeze(proofRefs),
+    finalVerdict: clean
+      ? 'OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_CLEAN'
+      : 'OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_FINDINGS',
+  });
+}
+// END exact PR #3659 reviewed-source profile.
+
+
 export function analyzeOpenClawBuilderProviderSpecialistReviewSuccessorV1(input = {}) {
   const repository = text(input.repository);
   const prNumber = Number(input.prNumber);
@@ -1087,6 +1204,8 @@ export function analyzeOpenClawBuilderProviderSpecialistReviewSuccessorV1(input 
   if (oc2.eligible) return oc2;
   const sharedConversation = analyzeSharedConversationPr3563(input, repository, prNumber, branch, sourceHead, baseSha);
   if (sharedConversation) return sharedConversation;
+  const autoReply = analyzeAutoReplyPr3659(input, repository, prNumber, branch, sourceHead, baseSha);
+  if (autoReply) return autoReply;
   return Object.freeze({
     schemaVersion: SCHEMA, eligible: false, clean: false, reviewedPaths: Object.freeze([]), findings: Object.freeze([]), proofRefs: Object.freeze([]),
     finalVerdict: 'OPENCLAW_BUILDER_PROVIDER_SUCCESSOR_SPECIALIST_NOT_APPLICABLE',
