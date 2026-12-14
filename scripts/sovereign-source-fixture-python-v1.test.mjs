@@ -172,3 +172,104 @@ foreach($case in @('missing','duplicate','case','path','reparse','length','extra
 `.replace('__MANIFEST__',literal(manifestPath)));
  assert.equal(output,'ZIP_MEMORY_CASES=8');
 });
+
+test('object diagnostics preserve the original native identity predicate and query surface',()=>{
+ const native=source.slice(source.indexOf('function SFPy-Native {'),source.indexOf('function SFPy-Sid {'));
+ assert.equal([...native.matchAll(/@\('[A-Za-z]+','[a-z0-9]+\.dll'/g)].length,14);
+ const identity=source.slice(source.indexOf('function SFPy-Identity('),source.indexOf('function SFPy-Hash('));
+ assert.ok(identity.includes("if(($attrs-band0x400)-ne0-or(($attrs-band0x10)-ne0)-ne$directory-or(-not$directory-and[Runtime.InteropServices.Marshal]::ReadInt32($memory,40)-ne1)){SFPy-WriteObjectDiagnostic $memory $directory $DiagnosticContext;SFPy-Deny 'OBJECT_TYPE_REPARSE_OR_LINK'}"));
+ assert.equal([...identity.matchAll(/GetFileInformationByHandle\(/g)].length,1);
+ assert.equal([...identity.matchAll(/GetFinalPathNameByHandleW\(/g)].length,1);
+ assert.match(identity,/AllocHGlobal\(52\)/);
+ const formatter=source.slice(source.indexOf('function New-SovereignSourceFixturePythonObjectDiagnosticV1 {'),source.indexOf('function SFPy-Identity('));
+ assert.doesNotMatch(formatter,/GetFileInformation|GetFinalPath|CreateFile|GetSecurityInfo|GetFolderPath|SFPy-Native|SFPy-Sid/);
+ assert.match(formatter,/Marshal\]::Copy\(\$Information,\$bytes,0,52\)/);
+});
+
+test('object diagnostic memory vectors expose closed context and bounded facts without identifiers',
+ {skip:process.platform!=='win32'},()=>{
+ const result=JSON.parse(winps(String.raw`
+function New-Info([uint32]$attributes,[uint32]$links){
+ $bytes=[byte[]]::new(52);[BitConverter]::GetBytes($attributes).CopyTo($bytes,0);[BitConverter]::GetBytes($links).CopyTo($bytes,40)
+ [BitConverter]::GetBytes([uint32]305419896).CopyTo($bytes,28);[BitConverter]::GetBytes([uint32]2596069104).CopyTo($bytes,44)
+ return ,$bytes
+}
+$cases=@(
+ [pscustomobject]@{Name='reparse';Attributes=0x400;Links=[uint32]1;Directory=$false},
+ [pscustomobject]@{Name='wrongFile';Attributes=0x10;Links=[uint32]1;Directory=$false},
+ [pscustomobject]@{Name='wrongDirectory';Attributes=0;Links=[uint32]1;Directory=$true},
+ [pscustomobject]@{Name='zeroLinks';Attributes=0;Links=[uint32]0;Directory=$false},
+ [pscustomobject]@{Name='multipleLinks';Attributes=0;Links=[uint32]2;Directory=$false},
+ [pscustomobject]@{Name='maximumLinks';Attributes=0;Links=[uint32]::MaxValue;Directory=$false},
+ [pscustomobject]@{Name='combined';Attributes=0x410;Links=[uint32]2;Directory=$false},
+ [pscustomobject]@{Name='validFile';Attributes=0;Links=[uint32]1;Directory=$false},
+ [pscustomobject]@{Name='validDirectory';Attributes=0x10;Links=[uint32]0;Directory=$true}
+)
+$rows=@();$phases=@('CAPTURE','WRITE','REVALIDATE','NAMESPACE');$index=0
+foreach($case in $cases){
+ $context=[pscustomobject]@{Phase=$phases[$index%4];StateRole='TRANSPORT';ObjectCategory='DIRECTORY';AncestorOrdinal=32};$index++
+ $rows+=[pscustomobject]@{name=$case.Name;diagnostic=(New-SovereignSourceFixturePythonObjectDiagnosticV1 (New-Info $case.Attributes $case.Links) $case.Directory $context)}
+}
+$hostile=[pscustomobject]@{StateRole='C:\private\sentinel';ObjectCategory=@('FILE','S-1-5-21-1-2-3-999');AncestorOrdinal='1'}
+$hostile|Add-Member -MemberType ScriptProperty -Name Phase -Value {throw 'SCRIPT_PROPERTY_EVALUATED'}
+$sanitized=New-SovereignSourceFixturePythonObjectDiagnosticV1 (New-Info 0x400 1) $false $hostile
+$default=New-SovereignSourceFixturePythonObjectDiagnosticV1 (New-Info 0x400 1) $false $null
+$negativeOrdinal=New-SovereignSourceFixturePythonObjectDiagnosticV1 (New-Info 0x400 1) $false ([pscustomobject]@{AncestorOrdinal=-1})
+$largeOrdinal=New-SovereignSourceFixturePythonObjectDiagnosticV1 (New-Info 0x400 1) $false ([pscustomobject]@{AncestorOrdinal=33})
+$zeroOrdinal=New-SovereignSourceFixturePythonObjectDiagnosticV1 (New-Info 0x400 1) $false ([pscustomobject]@{AncestorOrdinal=[long]0})
+$invalid=@((New-SovereignSourceFixturePythonObjectDiagnosticV1 ([byte[]]::new(51)) $false $null),(New-SovereignSourceFixturePythonObjectDiagnosticV1 ([byte[]]::new(53)) $false $null),(New-SovereignSourceFixturePythonObjectDiagnosticV1 'PRIVATE_BUFFER' $false $null),(New-SovereignSourceFixturePythonObjectDiagnosticV1 (New-Info 0 1) 'false' $null))
+[ordered]@{rows=$rows;sanitized=$sanitized;default=$default;negativeOrdinal=$negativeOrdinal;largeOrdinal=$largeOrdinal;zeroOrdinal=$zeroOrdinal;invalid=$invalid}|ConvertTo-Json -Depth 6 -Compress
+`));
+ const expected={reparse:'REPARSE_POINT',wrongFile:'DIRECTORY_TYPE_MISMATCH',wrongDirectory:'DIRECTORY_TYPE_MISMATCH',zeroLinks:'FILE_LINK_COUNT_NOT_ONE',multipleLinks:'FILE_LINK_COUNT_NOT_ONE',maximumLinks:'FILE_LINK_COUNT_NOT_ONE',combined:'REPARSE_POINT',validFile:'UNKNOWN',validDirectory:'UNKNOWN'};
+ const keys=['schemaVersion','status','phase','stateRole','objectCategory','ancestorOrdinal','expectedDirectory','actualDirectory','reparse','linkClass','subpredicate','sourceOnly','runtimeQualificationGranted'].sort();
+ assert.equal(result.rows.length,9);
+ for(const {name,diagnostic:row} of result.rows){
+  assert.deepEqual(Object.keys(row).sort(),keys);assert.equal(row.schemaVersion,'stephanos.source-fixture-python-object-diagnostic.v1');
+  assert.equal(row.status,'OBSERVED');assert.equal(row.subpredicate,expected[name]);assert.equal(row.stateRole,'TRANSPORT');assert.equal(row.objectCategory,'DIRECTORY');assert.equal(row.ancestorOrdinal,32);
+  assert.ok(['CAPTURE','WRITE','REVALIDATE','NAMESPACE'].includes(row.phase));assert.ok(['ZERO','ONE','MULTIPLE'].includes(row.linkClass));
+  assert.equal(typeof row.expectedDirectory,'boolean');assert.equal(typeof row.actualDirectory,'boolean');assert.equal(typeof row.reparse,'boolean');assert.equal(row.sourceOnly,true);assert.equal(row.runtimeQualificationGranted,false);
+ }
+ for(const row of [result.sanitized,result.default])for(const key of ['phase','stateRole','objectCategory','ancestorOrdinal'])assert.equal(row[key],'UNKNOWN');
+ assert.equal(result.negativeOrdinal.ancestorOrdinal,'UNKNOWN');assert.equal(result.largeOrdinal.ancestorOrdinal,'UNKNOWN');assert.equal(result.zeroOrdinal.ancestorOrdinal,0);
+ for(const row of result.invalid){assert.equal(row.status,'UNKNOWN');assert.equal(row.subpredicate,'UNKNOWN');assert.equal(row.actualDirectory,'UNKNOWN');}
+ assert.doesNotMatch(JSON.stringify(result),/S-1-|private|sentinel|SCRIPT_PROPERTY|PRIVATE_BUFFER|305419896|2596069104|\\/);
+});
+
+test('the actual identity denial uses one captured buffer and survives formatter or emitter failure',
+ {skip:process.platform!=='win32'},()=>{
+ const result=JSON.parse(winps(String.raw`
+$assembly=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('SourceFixturePythonObjectMemory_'+[Guid]::NewGuid().ToString('N')),[Reflection.Emit.AssemblyBuilderAccess]::Run)
+$builder=$assembly.DefineDynamicModule('Memory').DefineType('NativeMemoryOnly','Public,Abstract,Sealed')
+$data=$builder.DefineField('Information',[byte[]],[Reflection.FieldAttributes]'Public,Static');$reads=$builder.DefineField('InformationCalls',[int],[Reflection.FieldAttributes]'Public,Static');$finals=$builder.DefineField('FinalPathCalls',[int],[Reflection.FieldAttributes]'Public,Static')
+$method=$builder.DefineMethod('GetFileInformationByHandle',[Reflection.MethodAttributes]'Public,Static',[bool],[type[]]@([IntPtr],[IntPtr]));$il=$method.GetILGenerator()
+$il.Emit([Reflection.Emit.OpCodes]::Ldsfld,$reads);$il.Emit([Reflection.Emit.OpCodes]::Ldc_I4_1);$il.Emit([Reflection.Emit.OpCodes]::Add);$il.Emit([Reflection.Emit.OpCodes]::Stsfld,$reads)
+$il.Emit([Reflection.Emit.OpCodes]::Ldsfld,$data);$il.Emit([Reflection.Emit.OpCodes]::Ldc_I4_0);$il.Emit([Reflection.Emit.OpCodes]::Ldarg_1);$il.Emit([Reflection.Emit.OpCodes]::Ldc_I4,52)
+$il.Emit([Reflection.Emit.OpCodes]::Call,[Runtime.InteropServices.Marshal].GetMethod('Copy',[type[]]@([byte[]],[int],[IntPtr],[int])));$il.Emit([Reflection.Emit.OpCodes]::Ldc_I4_1);$il.Emit([Reflection.Emit.OpCodes]::Ret)
+$method=$builder.DefineMethod('GetFinalPathNameByHandleW',[Reflection.MethodAttributes]'Public,Static',[uint32],[type[]]@([IntPtr],[Text.StringBuilder],[uint32],[uint32]));$il=$method.GetILGenerator()
+$il.Emit([Reflection.Emit.OpCodes]::Ldsfld,$finals);$il.Emit([Reflection.Emit.OpCodes]::Ldc_I4_1);$il.Emit([Reflection.Emit.OpCodes]::Add);$il.Emit([Reflection.Emit.OpCodes]::Stsfld,$finals)
+$il.Emit([Reflection.Emit.OpCodes]::Ldstr,'UNEXPECTED_SECOND_QUERY');$il.Emit([Reflection.Emit.OpCodes]::Newobj,[InvalidOperationException].GetConstructor([type[]]@([string])));$il.Emit([Reflection.Emit.OpCodes]::Throw)
+$native=$builder.CreateType();$context=[pscustomobject]@{Phase='CAPTURE';StateRole='TRANSPORT';ObjectCategory='FILE';AncestorOrdinal=0}
+$original=[Console]::Error;$writer=[IO.StringWriter]::new();$rows=@();$formatterFallback=$null;$emitterHeld=$false
+try{
+ [Console]::SetError($writer)
+ foreach($case in @(@(0x400,1,$false),@(0x10,1,$false),@(0,1,$true),@(0,0,$false),@(0,2,$false))){
+  $native::Information=[byte[]]::new(52);[BitConverter]::GetBytes([uint32]$case[0]).CopyTo($native::Information,0);[BitConverter]::GetBytes([uint32]$case[1]).CopyTo($native::Information,40);$writer.GetStringBuilder().Clear()|Out-Null
+  try{SFPy-Identity $native ([IntPtr]::Zero) 'C:\private\sentinel' $case[2] $context;throw 'DENIAL_DISAPPEARED'}catch{if($_.Exception.Message-cne'SOURCE_FIXTURE_PYTHON_OBJECT_TYPE_REPARSE_OR_LINK'){throw}}
+  $lines=@($writer.ToString().Trim()-split'[\r\n]+'|Where-Object{$_});if($lines.Count-ne1-or-not$lines[0].StartsWith('SOURCE_FIXTURE_PYTHON_OBJECT_DIAGNOSTIC ')){throw 'DIAGNOSTIC_SHAPE'}
+  $rows+=($lines[0].Substring('SOURCE_FIXTURE_PYTHON_OBJECT_DIAGNOSTIC '.Length)|ConvertFrom-Json)
+ }
+ $writer.GetStringBuilder().Clear()|Out-Null
+ function New-SovereignSourceFixturePythonObjectDiagnosticV1 {throw 'PRIVATE_FORMATTER_FAILURE'}
+ try{SFPy-Identity $native ([IntPtr]::Zero) 'C:\private\sentinel' $false $context;throw 'DENIAL_DISAPPEARED'}catch{if($_.Exception.Message-cne'SOURCE_FIXTURE_PYTHON_OBJECT_TYPE_REPARSE_OR_LINK'){throw}}
+ $formatterFallback=$writer.ToString().Trim().Substring('SOURCE_FIXTURE_PYTHON_OBJECT_DIAGNOSTIC '.Length)|ConvertFrom-Json
+ $writer.Dispose()
+ try{SFPy-Identity $native ([IntPtr]::Zero) 'C:\private\sentinel' $false $context;throw 'DENIAL_DISAPPEARED'}catch{if($_.Exception.Message-cne'SOURCE_FIXTURE_PYTHON_OBJECT_TYPE_REPARSE_OR_LINK'){throw};$emitterHeld=$true}
+}finally{[Console]::SetError($original);$writer.Dispose()}
+[ordered]@{rows=$rows;formatterFallback=$formatterFallback;emitterHeld=$emitterHeld;informationCalls=$native::InformationCalls;finalPathCalls=$native::FinalPathCalls}|ConvertTo-Json -Depth 5 -Compress
+`));
+ assert.equal(result.rows.length,5);assert.equal(result.informationCalls,7);assert.equal(result.finalPathCalls,0);assert.equal(result.emitterHeld,true);
+ assert.deepEqual(result.rows.map(r=>r.subpredicate),['REPARSE_POINT','DIRECTORY_TYPE_MISMATCH','DIRECTORY_TYPE_MISMATCH','FILE_LINK_COUNT_NOT_ONE','FILE_LINK_COUNT_NOT_ONE']);
+ for(const row of result.rows){assert.equal(row.phase,'CAPTURE');assert.equal(row.stateRole,'TRANSPORT');assert.equal(row.objectCategory,'FILE');assert.equal(row.ancestorOrdinal,0);}
+ assert.deepEqual(result.formatterFallback,{schemaVersion:'stephanos.source-fixture-python-object-diagnostic.v1',status:'UNKNOWN',sourceOnly:true,runtimeQualificationGranted:false});
+ assert.doesNotMatch(JSON.stringify(result),/private|sentinel|PRIVATE_FORMATTER_FAILURE|UNEXPECTED_SECOND_QUERY|S-1-/);
+});

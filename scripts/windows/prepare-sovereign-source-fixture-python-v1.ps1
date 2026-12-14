@@ -109,12 +109,44 @@ function SFPy-CheckAcl($native,[IntPtr]$handle,[string]$sid,[string]$role,$diagn
   Assert-SovereignSourceFixturePythonDescriptorV1 ([Security.AccessControl.RawSecurityDescriptor]::new($bytes,0)) $sid $role $diagnostic
  }finally{if($descriptor-ne[IntPtr]::Zero){[void]$native::LocalFree($descriptor)};[Runtime.InteropServices.Marshal]::FreeHGlobal($output)}
 }
-function SFPy-Identity($native,[IntPtr]$handle,[string]$path,[bool]$directory){
+function New-SovereignSourceFixturePythonObjectDiagnosticV1 {
+ param($Information,$ExpectedDirectory,$Context)
+ $row=[ordered]@{schemaVersion='stephanos.source-fixture-python-object-diagnostic.v1';status='UNKNOWN';phase='UNKNOWN';stateRole='UNKNOWN';objectCategory='UNKNOWN';ancestorOrdinal='UNKNOWN';expectedDirectory='UNKNOWN';actualDirectory='UNKNOWN';reparse='UNKNOWN';linkClass='UNKNOWN';subpredicate='UNKNOWN';sourceOnly=$true;runtimeQualificationGranted=$false}
+ try{
+  if($Information-isnot[byte[]]-or$Information.Length-ne52-or$ExpectedDirectory-isnot[bool]){throw 'DIAGNOSTIC_BUFFER_SHAPE'}
+  $attrs=[BitConverter]::ToUInt32($Information,0);$links=[BitConverter]::ToUInt32($Information,40)
+  $row.expectedDirectory=$ExpectedDirectory;$row.actualDirectory=($attrs-band0x10)-ne0;$row.reparse=($attrs-band0x400)-ne0
+  $row.linkClass=if($links-eq0){'ZERO'}elseif($links-eq1){'ONE'}else{'MULTIPLE'}
+  if($null-ne$Context){
+   foreach($spec in @(
+    @('Phase','phase',@('CAPTURE','WRITE','REVALIDATE','NAMESPACE','UNKNOWN')),
+    @('StateRole','stateRole',@('TRANSPORT','STAGE','OS_TOOL','FIXTURE_NODE','SOURCE','CACHE','UNKNOWN')),
+    @('ObjectCategory','objectCategory',@('VOLUME_ROOT','ANCESTOR','STATE_ROOT','DIRECTORY','FILE','UNKNOWN'))
+   )){
+    $property=$Context.PSObject.Properties[$spec[0]]
+    if($null-ne$property-and$property.Name-ceq$spec[0]-and$property.MemberType-eq[Management.Automation.PSMemberTypes]::NoteProperty-and$property.Value-is[string]-and$property.Value-cin$spec[2]){$row[$spec[1]]=$property.Value}
+   }
+   $property=$Context.PSObject.Properties['AncestorOrdinal']
+   if($null-ne$property-and$property.Name-ceq'AncestorOrdinal'-and$property.MemberType-eq[Management.Automation.PSMemberTypes]::NoteProperty-and($property.Value-is[int]-or$property.Value-is[long])-and$property.Value-ge0-and$property.Value-le32){$row.ancestorOrdinal=[int]$property.Value}
+  }
+  $row.subpredicate=if($row.reparse){'REPARSE_POINT'}elseif($row.actualDirectory-ne$ExpectedDirectory){'DIRECTORY_TYPE_MISMATCH'}elseif(-not$ExpectedDirectory-and$links-ne1){'FILE_LINK_COUNT_NOT_ONE'}else{'UNKNOWN'}
+  $row.status='OBSERVED'
+ }catch{$row.status='UNKNOWN';$row.subpredicate='UNKNOWN'}
+ return [pscustomobject]$row
+}
+function SFPy-WriteObjectDiagnostic([IntPtr]$Information,[bool]$ExpectedDirectory,$Context){
+ try{
+  $bytes=[byte[]]::new(52);[Runtime.InteropServices.Marshal]::Copy($Information,$bytes,0,52)
+  $row=New-SovereignSourceFixturePythonObjectDiagnosticV1 $bytes $ExpectedDirectory $Context
+  [Console]::Error.WriteLine(('SOURCE_FIXTURE_PYTHON_OBJECT_DIAGNOSTIC '+($row|ConvertTo-Json -Depth 3 -Compress)))
+ }catch{try{[Console]::Error.WriteLine('SOURCE_FIXTURE_PYTHON_OBJECT_DIAGNOSTIC {"schemaVersion":"stephanos.source-fixture-python-object-diagnostic.v1","status":"UNKNOWN","sourceOnly":true,"runtimeQualificationGranted":false}')}catch{}}
+}
+function SFPy-Identity($native,[IntPtr]$handle,[string]$path,[bool]$directory,$DiagnosticContext=$null){
  $memory=[Runtime.InteropServices.Marshal]::AllocHGlobal(52)
  try{
   if(-not$native::GetFileInformationByHandle($handle,$memory)){SFPy-Deny 'OBJECT_INFO'}
   $attrs=[Runtime.InteropServices.Marshal]::ReadInt32($memory,0)
-  if(($attrs-band0x400)-ne0-or(($attrs-band0x10)-ne0)-ne$directory-or(-not$directory-and[Runtime.InteropServices.Marshal]::ReadInt32($memory,40)-ne1)){SFPy-Deny 'OBJECT_TYPE_REPARSE_OR_LINK'}
+  if(($attrs-band0x400)-ne0-or(($attrs-band0x10)-ne0)-ne$directory-or(-not$directory-and[Runtime.InteropServices.Marshal]::ReadInt32($memory,40)-ne1)){SFPy-WriteObjectDiagnostic $memory $directory $DiagnosticContext;SFPy-Deny 'OBJECT_TYPE_REPARSE_OR_LINK'}
   $final=[Text.StringBuilder]::new(32768);$count=$native::GetFinalPathNameByHandleW($handle,$final,32768,0)
   if($count-le0-or$count-ge32768-or$final.ToString().TrimEnd('\')-ine('\\?\'+[IO.Path]::GetFullPath($path).TrimEnd('\'))){SFPy-Deny 'PHYSICAL_PATH'}
   return @([Runtime.InteropServices.Marshal]::ReadInt32($memory,28),[Runtime.InteropServices.Marshal]::ReadInt32($memory,44),[Runtime.InteropServices.Marshal]::ReadInt32($memory,48))-join':'

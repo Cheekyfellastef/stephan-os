@@ -146,4 +146,3 @@ test('input records reject getters and symbol fields instead of evaluating admis
   rejects(()=>verifyCurrentSourceCapsuleV1({...input,[Symbol('extra')]:true}),'INPUT_SHAPE');
   assert.ok(Object.isFrozen(limits));
 });
-

@@ -73,10 +73,10 @@ test('stage entry remains a finite test-only source-data path with unchanged pol
  assert.match(source,/GIT_NO_LAZY_FETCH/);assert.match(source,/GIT_CONFIG_NOSYSTEM/);assert.match(source,/core\.multiPackIndex=false/);
  assert.doesNotMatch(source,/Start-Process|Process\]::Start|\.Kill\(|-Verb RunAs|Add-Type|Register-ScheduledTask|SetAccessControl/);
  for(const [path,pin] of [
-  ['scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1','2548d02a65b64e43a5ef1d5f1f04d025662bbf37a2e490c003fcb257315b53f5'],
+  ['scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1','565194dffbd80d671e41a4f73d17b8ab0adddae6bbbd804c039c0d009d198e3c'],
   ['scripts/windows/build-sovereign-owner-observer-native-v1.ps1','6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'],
   ['scripts/windows/sovereign-source-fixture-toolchain-v1.ps1','74e614313c443254a7c5cafbbd16f77ef3f1637d9d334d8d2da2dfe7974de9f7'],
-  ['scripts/sovereign-source-fixture-current-git-capsule-v1.mjs','1e4a861d87a1344d7d6f167a14a151baa0ca580e3268ec40fc505bce4e95c50e'],
+  ['scripts/sovereign-source-fixture-current-git-capsule-v1.mjs','f052a76fd7f6f820c0916a4be8cca51b8ec52416ff5968f2c6c953a7463ecf1e'],
  ]){assert.equal(hash(readFileSync(join(root,path))),pin);assert.ok(source.includes(pin));}
 });
 test('source policy buffers reject substituted helper bytes before module evaluation',win,()=>{
@@ -102,6 +102,37 @@ try{
 [IO.File]::WriteAllText(${quoted(file)},'after-close')
 'PHYSICAL_DATA_PINS_PASS;namespaceQualification=UNQUALIFIED'`);
   assert.match(output,/PHYSICAL_DATA_PINS_PASS/);assert.equal(readFileSync(file,'utf8'),'after-close');
+ }finally{f.dispose();}
+});
+test('stage identity refusals preserve the original denial with closed same-object diagnostic context',win,()=>{
+ const f=fixture();try{
+  const file=join(f.directory,'object.txt');writeFileSync(file,'fixed diagnostic fixture\n');
+  const output=ps(`$state=New-SourceFixtureStageStateV1 ${quoted(f.directory)} 'unused-fixture-sid' 'TRANSPORT'
+$diagnosticPath=[IO.Path]::GetFullPath(${quoted(file)})
+$handle=$script:SFCStageNativeV1::CreateFileW($diagnosticPath,2147483648,1,[IntPtr]::Zero,3,0x00200000,[IntPtr]::Zero)
+if($handle-eq[IntPtr]::Zero-or$handle-eq[IntPtr]::new(-1)){throw 'DIAGNOSTIC_FIXTURE_OPEN'}
+$previous=[Console]::Error;$writer=[IO.StringWriter]::new();[Console]::SetError($writer)
+try{
+ foreach($phase in @('CAPTURE','WRITE','REVALIDATE','NAMESPACE')){
+  try{Get-SourceFixtureStageIdentityV1 $handle $diagnosticPath $true $state $phase;throw 'TYPE_MISMATCH_ACCEPTED'}catch{if($_.Exception.Message-cne'SOURCE_FIXTURE_PYTHON_OBJECT_TYPE_REPARSE_OR_LINK'){throw}}
+ }
+}finally{[Console]::SetError($previous);[void]$script:SFCStageNativeV1::CloseHandle($handle)}
+[Console]::Write($writer.ToString());$writer.Dispose()`);
+  const rows=output.trim().split(/\r?\n/).map(line=>{
+   assert.ok(line.startsWith('SOURCE_FIXTURE_PYTHON_OBJECT_DIAGNOSTIC '));
+   return JSON.parse(line.slice('SOURCE_FIXTURE_PYTHON_OBJECT_DIAGNOSTIC '.length));
+  });
+  assert.deepEqual(rows.map(row=>row.phase),['CAPTURE','WRITE','REVALIDATE','NAMESPACE']);
+  for(const row of rows){
+   assert.equal(row.schemaVersion,'stephanos.source-fixture-python-object-diagnostic.v1');
+   assert.equal(row.status,'OBSERVED');assert.equal(row.stateRole,'TRANSPORT');assert.equal(row.objectCategory,'DIRECTORY');
+   assert.equal(row.expectedDirectory,true);assert.equal(row.actualDirectory,false);assert.equal(row.reparse,false);
+   assert.equal(row.linkClass,'ONE');assert.equal(row.subpredicate,'DIRECTORY_TYPE_MISMATCH');
+   assert.equal(row.sourceOnly,true);assert.equal(row.runtimeQualificationGranted,false);
+   assert.ok(Number.isSafeInteger(row.ancestorOrdinal));assert.ok(row.ancestorOrdinal>=0&&row.ancestorOrdinal<=32);
+  }
+  assert.equal(output.includes(file),false,'diagnostics must not expose the source path');
+  assert.doesNotMatch(output,/"(?:path|sid|fileId|hash|attributes)"/i);
  }finally{f.dispose();}
 });
 test('actual KnownFolder source namespace is measured and a denial stays held without provisioning',win,t=>{
@@ -403,7 +434,7 @@ test('real capsule driver validates fixed staged bytes and rejects a changed mem
 $data=New-SourceFixtureStageStateV1 ${quoted(f.directory)} $sid 'TRANSPORT'
 $node=New-SourceFixtureStageStateV1 ${quoted(dirname(process.execPath))} $sid 'FIXTURE_NODE'
 try{
- $null=Add-SourceFixtureStageFilePinV1 $data ${quoted(modulePath)} 2097152 '1e4a861d87a1344d7d6f167a14a151baa0ca580e3268ec40fc505bce4e95c50e'
+ $null=Add-SourceFixtureStageFilePinV1 $data ${quoted(modulePath)} 2097152 'f052a76fd7f6f820c0916a4be8cca51b8ec52416ff5968f2c6c953a7463ecf1e'
  $nodePin=Add-SourceFixtureStageFilePinV1 $node ${quoted(process.execPath)} 134217728
  Assert-SourceFixtureStageSignatureV1 ${quoted(process.execPath)} ${quoted(String.raw`(?:^|,\s*)O=(?:OpenJS Foundation|Node\.js Foundation)(?:,|$)`)}
  $script:SFCStageControlV1=${quoted(f.directory)};$script:SFCStageReaderGitV1=${quoted(f.directory)};$script:SFCStageGitObjectsV1=${quoted(f.directory)};$script:SFCStageIndexV1=${quoted(join(f.directory,'unused.index'))}

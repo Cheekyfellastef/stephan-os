@@ -5,7 +5,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $script:SFCStageSourceHomeV1=[IO.Path]::Combine((Get-Location).ProviderPath,'scripts','windows')
-$script:SFCStageModuleHashV1='1e4a861d87a1344d7d6f167a14a151baa0ca580e3268ec40fc505bce4e95c50e'
+$script:SFCStageModuleHashV1='f052a76fd7f6f820c0916a4be8cca51b8ec52416ff5968f2c6c953a7463ecf1e'
 $script:SFCStagePolicyV1=$null
 $script:SFCStageNativeV1=$null
 $script:SFCStageRetainedV1=[Collections.Generic.List[object]]::new()
@@ -42,15 +42,24 @@ function Assert-SourceFixtureStageAclV1($state,[IntPtr]$handle,[string]$path,[bo
   & $script:SFCStagePolicyV1 {param($d,$r) Assert-SovereignOwnerObservationAclV1 $d $r} $descriptor $role
  }
 }
-function Get-SourceFixtureStageIdentityV1([IntPtr]$handle,[string]$path,[bool]$directory){
- return & $script:SFCStagePolicyV1 {param($api,$h,$p,$d) SFPy-Identity $api $h $p $d} $script:SFCStageNativeV1 $handle $path $directory
+function Get-SourceFixtureStageIdentityV1([IntPtr]$handle,[string]$path,[bool]$directory,$state=$null,[string]$phase='UNKNOWN'){
+ $context=$null
+ try{
+  if($null-ne$state){
+   $volume=[IO.Path]::GetPathRoot($path);$atRoot=$path.TrimEnd('\')-ieq$volume.TrimEnd('\')
+   $category=if($atRoot){'VOLUME_ROOT'}elseif($path.TrimEnd('\')-ieq$state.Root.TrimEnd('\')){'STATE_ROOT'}elseif(-not$directory){'FILE'}elseif($path.StartsWith($state.Root.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){'DIRECTORY'}else{'ANCESTOR'}
+   $ordinal=if($directory){$tail=$path.Substring($volume.Length).Trim('\');if($tail){@($tail.Split('\')).Count}else{0}}else{'UNKNOWN'}
+   $context=[pscustomobject]@{Phase=$phase;StateRole=$state.Role;ObjectCategory=$category;AncestorOrdinal=$ordinal}
+  }
+ }catch{$context=$null}
+ return & $script:SFCStagePolicyV1 {param($api,$h,$p,$d,$ctx) SFPy-Identity $api $h $p $d $ctx} $script:SFCStageNativeV1 $handle $path $directory $context
 }
 function Add-SourceFixtureStageDirectoryPinV1($state,[string]$path){
  $path=[IO.Path]::GetFullPath($path);if($path.Length-ge248){Stop-SourceFixtureStageV1 'PATH_PLATFORM_BOUND'};if(-not$state.Seen.Add($path)){return}
  $api=$script:SFCStageNativeV1;$handle=$api::CreateFileW($path,2147614720,3,[IntPtr]::Zero,3,0x02200000,[IntPtr]::Zero)
  if($handle-eq[IntPtr]::Zero-or$handle-eq[IntPtr]::new(-1)){Stop-SourceFixtureStageV1 'DIRECTORY_PIN'}
  try{
-  $identity=Get-SourceFixtureStageIdentityV1 $handle $path $true;Assert-SourceFixtureStageAclV1 $state $handle $path $true
+  $identity=Get-SourceFixtureStageIdentityV1 $handle $path $true $state 'CAPTURE';Assert-SourceFixtureStageAclV1 $state $handle $path $true
   $state.Directories.Add([pscustomobject]@{Path=$path;Handle=$handle;Identity=$identity});$handle=[IntPtr]::Zero
  }finally{if($handle-ne[IntPtr]::Zero){[void]$api::CloseHandle($handle)}}
 }
@@ -65,7 +74,7 @@ function Add-SourceFixtureStageFilePinV1($state,[string]$path,[long]$maximum,[st
  $handle=$api::CreateFileW($path,2147614720,1,[IntPtr]::Zero,3,0x00200000,[IntPtr]::Zero);$safe=$stream=$null
  if($handle-eq[IntPtr]::Zero-or$handle-eq[IntPtr]::new(-1)){Stop-SourceFixtureStageV1 'FILE_PIN'}
  try{
-  $identity=Get-SourceFixtureStageIdentityV1 $handle $path $false;Assert-SourceFixtureStageAclV1 $state $handle $path $false
+  $identity=Get-SourceFixtureStageIdentityV1 $handle $path $false $state 'CAPTURE';Assert-SourceFixtureStageAclV1 $state $handle $path $false
   $safe=[Microsoft.Win32.SafeHandles.SafeFileHandle]::new($handle,$true);$stream=[IO.FileStream]::new($safe,[IO.FileAccess]::Read)
   if($stream.Length-lt0-or$stream.Length-gt$maximum){Stop-SourceFixtureStageV1 'FILE_BOUND'}
   $hash=& $script:SFCStagePolicyV1 {param($s) SFPy-Hash $s} $stream
@@ -82,10 +91,10 @@ function Read-SourceFixtureStageBytesV1($pin){
 }
 function Assert-SourceFixtureStageStateV1($state){
  if($state.Closed){Stop-SourceFixtureStageV1 'CAPTURE_CLOSED'}
- foreach($row in $state.Directories){if((Get-SourceFixtureStageIdentityV1 $row.Handle $row.Path $true)-cne$row.Identity){Stop-SourceFixtureStageV1 'DIRECTORY_CHANGED'};Assert-SourceFixtureStageAclV1 $state $row.Handle $row.Path $true}
+ foreach($row in $state.Directories){if((Get-SourceFixtureStageIdentityV1 $row.Handle $row.Path $true $state 'REVALIDATE')-cne$row.Identity){Stop-SourceFixtureStageV1 'DIRECTORY_CHANGED'};Assert-SourceFixtureStageAclV1 $state $row.Handle $row.Path $true}
  foreach($row in $state.Files){
   $hash=& $script:SFCStagePolicyV1 {param($s) SFPy-Hash $s} $row.Stream
-  if((Get-SourceFixtureStageIdentityV1 $row.Handle $row.Path $false)-cne$row.Identity-or$row.Stream.Length-ne$row.Bytes-or$hash-cne$row.Sha256){Stop-SourceFixtureStageV1 'FILE_CHANGED'}
+  if((Get-SourceFixtureStageIdentityV1 $row.Handle $row.Path $false $state 'REVALIDATE')-cne$row.Identity-or$row.Stream.Length-ne$row.Bytes-or$hash-cne$row.Sha256){Stop-SourceFixtureStageV1 'FILE_CHANGED'}
   Assert-SourceFixtureStageAclV1 $state $row.Handle $row.Path $false
  }
 }
@@ -107,14 +116,14 @@ function Assert-SourceFixtureStageNamespaceV1($state,[string]$root){
    if($directories.Contains($path)){$pending.Push($path)}elseif(-not$files.Contains($path)){Stop-SourceFixtureStageV1 'NAMESPACE_EXTRA_UNPROVEN'}
   }
  }
- foreach($row in $state.Directories){if($directories.Contains($row.Path)-and(Get-SourceFixtureStageIdentityV1 $row.Handle $row.Path $true)-cne$row.Identity){Stop-SourceFixtureStageV1 'NAMESPACE_DIRECTORY_CHANGED'}}
- foreach($row in $state.Files){if($files.Contains($row.Path)-and(Get-SourceFixtureStageIdentityV1 $row.Handle $row.Path $false)-cne$row.Identity){Stop-SourceFixtureStageV1 'NAMESPACE_FILE_CHANGED'}}
+ foreach($row in $state.Directories){if($directories.Contains($row.Path)-and(Get-SourceFixtureStageIdentityV1 $row.Handle $row.Path $true $state 'NAMESPACE')-cne$row.Identity){Stop-SourceFixtureStageV1 'NAMESPACE_DIRECTORY_CHANGED'}}
+ foreach($row in $state.Files){if($files.Contains($row.Path)-and(Get-SourceFixtureStageIdentityV1 $row.Handle $row.Path $false $state 'NAMESPACE')-cne$row.Identity){Stop-SourceFixtureStageV1 'NAMESPACE_FILE_CHANGED'}}
 }
 function Initialize-SourceFixtureStagePoliciesV1([string]$sourceHome){
  # Bootstrap may read these fixed inputs only. Every evaluated buffer has a
  # source-owned literal digest, independent of the untrusted checkout owner.
  $provider=[IO.File]::ReadAllBytes((Join-Path $sourceHome 'prepare-sovereign-source-fixture-python-v1.ps1'))
- if((Get-SourceFixtureStageHashV1 $provider)-cne'2548d02a65b64e43a5ef1d5f1f04d025662bbf37a2e490c003fcb257315b53f5'){Stop-SourceFixtureStageV1 'POLICY_BYTES'}
+ if((Get-SourceFixtureStageHashV1 $provider)-cne'565194dffbd80d671e41a4f73d17b8ab0adddae6bbbd804c039c0d009d198e3c'){Stop-SourceFixtureStageV1 'POLICY_BYTES'}
  $utf8=[Text.UTF8Encoding]::new($false,$true);$text=$utf8.GetString($provider)
  $marker='if($MyInvocation.InvocationName-ne''.''){';$at=$text.IndexOf($marker,[StringComparison]::Ordinal)
  if($at-lt1-or$text.LastIndexOf($marker,[StringComparison]::Ordinal)-ne$at){Stop-SourceFixtureStageV1 'POLICY_BOUNDARY'}
@@ -155,7 +164,7 @@ function Copy-SourceFixtureStageFileV1($state,[string]$path,[IO.Stream]$inputStr
  try{
   $handle=$script:SFCStageNativeV1::CreateFileW($path,3221356672,1,$security.Attributes,1,0x00200000,[IntPtr]::Zero)
   if($handle-eq[IntPtr]::Zero-or$handle-eq[IntPtr]::new(-1)){Stop-SourceFixtureStageV1 'CREATE_ONLY_FILE'}
-  $identity=Get-SourceFixtureStageIdentityV1 $handle $path $false;Assert-SourceFixtureStageAclV1 $state $handle $path $false
+  $identity=Get-SourceFixtureStageIdentityV1 $handle $path $false $state 'WRITE';Assert-SourceFixtureStageAclV1 $state $handle $path $false
   $safe=[Microsoft.Win32.SafeHandles.SafeFileHandle]::new($handle,$true);$stream=[IO.FileStream]::new($safe,[IO.FileAccess]::ReadWrite);$handle=[IntPtr]::Zero
   $inputStream.Position=0;$inputStream.CopyTo($stream,65536);$inputStream.Position=0;$stream.Flush($true)
  }finally{if($null-ne$stream){$stream.Dispose()}elseif($null-ne$safe){$safe.Dispose()}elseif($handle-ne[IntPtr]::Zero){[void]$script:SFCStageNativeV1::CloseHandle($handle)};& $script:SFCStagePolicyV1 {param($s) SFPy-FreeSecurity $s} $security}
@@ -374,7 +383,7 @@ function Invoke-SourceFixtureStageV1 {
  try{
   $transport=New-SourceFixtureStageStateV1 $sourceRoot $sid 'TRANSPORT'
   # These exact closure inputs remain pinned as transport through terminal.
-  foreach($pair in @(@('scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1','2548d02a65b64e43a5ef1d5f1f04d025662bbf37a2e490c003fcb257315b53f5'),@('scripts/windows/build-sovereign-owner-observer-native-v1.ps1','6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'),@('scripts/windows/sovereign-source-fixture-toolchain-v1.ps1','74e614313c443254a7c5cafbbd16f77ef3f1637d9d334d8d2da2dfe7974de9f7'),@('scripts/sovereign-source-fixture-current-git-capsule-v1.mjs',$script:SFCStageModuleHashV1))){$null=Add-SourceFixtureStageFilePinV1 $transport ([IO.Path]::Combine($sourceRoot,$pair[0].Replace('/','\'))) 2097152 $pair[1]}
+  foreach($pair in @(@('scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1','565194dffbd80d671e41a4f73d17b8ab0adddae6bbbd804c039c0d009d198e3c'),@('scripts/windows/build-sovereign-owner-observer-native-v1.ps1','6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'),@('scripts/windows/sovereign-source-fixture-toolchain-v1.ps1','74e614313c443254a7c5cafbbd16f77ef3f1637d9d334d8d2da2dfe7974de9f7'),@('scripts/sovereign-source-fixture-current-git-capsule-v1.mjs',$script:SFCStageModuleHashV1))){$null=Add-SourceFixtureStageFilePinV1 $transport ([IO.Path]::Combine($sourceRoot,$pair[0].Replace('/','\'))) 2097152 $pair[1]}
   $local=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
   if($local-cnotmatch'^[A-Za-z]:\\'-or$local.Substring(2).Contains(':')){Stop-SourceFixtureStageV1 'HOST_SOURCE_NAMESPACE_UNQUALIFIED'}
   $temp=[IO.Path]::GetFullPath([IO.Path]::Combine($local,'Temp'));$stagePath=[IO.Path]::Combine($temp,('SCore-'+[Guid]::NewGuid().ToString('N')))

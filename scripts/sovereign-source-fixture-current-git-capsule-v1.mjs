@@ -138,4 +138,3 @@ export function buildCurrentSourceLooseObjectsV1(verified){
     sha:object.sha,type:object.type,rawBytes:Buffer.from(object.rawBytes),compressedBytes:Buffer.from(object.compressedBytes),
   })));
 }
-

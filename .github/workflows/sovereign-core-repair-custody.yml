@@ -267,11 +267,11 @@ jobs:
           }
           try{
            foreach($row in @(
-           @('scripts/windows/stage-sovereign-core-source-fixtures-ci-v1.ps1','912e1cc3aee6514384bd1705b29c5f68a14240d97f325966c5d3949488f7fa6a'),
-           @('scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1','2548d02a65b64e43a5ef1d5f1f04d025662bbf37a2e490c003fcb257315b53f5'),
+           @('scripts/windows/stage-sovereign-core-source-fixtures-ci-v1.ps1','0f637c6fa4f9ea5efe2fc3162c9202413398808d4ba32244f9856ff7e8d631c7'),
+           @('scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1','565194dffbd80d671e41a4f73d17b8ab0adddae6bbbd804c039c0d009d198e3c'),
            @('scripts/windows/build-sovereign-owner-observer-native-v1.ps1','6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'),
            @('scripts/windows/sovereign-source-fixture-toolchain-v1.ps1','74e614313c443254a7c5cafbbd16f77ef3f1637d9d334d8d2da2dfe7974de9f7'),
-           @('scripts/sovereign-source-fixture-current-git-capsule-v1.mjs','1e4a861d87a1344d7d6f167a14a151baa0ca580e3268ec40fc505bce4e95c50e')
+           @('scripts/sovereign-source-fixture-current-git-capsule-v1.mjs','f052a76fd7f6f820c0916a4be8cca51b8ec52416ff5968f2c6c953a7463ecf1e')
            )){
             $path=[IO.Path]::GetFullPath([IO.Path]::Combine($sourceRoot,$row[0].Replace('/','\')))
             $parents=[Collections.Generic.Stack[string]]::new()
