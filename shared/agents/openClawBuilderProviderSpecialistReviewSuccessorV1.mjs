@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { types } from 'node:util';
 
 export const OPENCLAW_PROVIDER_POOL_SUCCESSOR_SPECIALIST_PATHS_V1 = Object.freeze([
   'scripts/windows/restart-approved-stephanos-runtime.ps1',
@@ -1185,6 +1186,137 @@ function analyzeAutoReplyPr3659(input, repository, prNumber, branch, sourceHead,
 }
 // END exact PR #3659 reviewed-source profile.
 
+// BEGIN exact PR #3662 reviewed-source profile.
+// The existing governor-only reviewer cannot adjudicate the paired caretaker
+// change. This separately bootstrapped profile covers one reviewed three-file
+// snapshot, not arbitrary PowerShell or future native census implementations.
+// Both original unsupported-surface findings and the complete changed-file
+// estate must match before the wrapper may collect all three exact-head files.
+//
+// Independent source review established the original-row validation, bounded
+// invocation-local census clock, QUERY_LIMITED_INFORMATION | SYNCHRONIZE access
+// to the original opaque PID, retained-handle identity/liveness checks around
+// two identical bounded command reads, and fail-closed cleanup and completion.
+// Existing exact-match refusal, mutex re-census, lifecycle and gaming protection
+// remain in the complete source contract. The test file includes the actual
+// PowerShell behavioral regressions and the explicit normal-token witness gate.
+// Full Git/SHA-256/length identities cover every active statement and test;
+// literal markers, caller-selected pins or claimed passing results cannot qualify
+// different bytes. Changed bytes require independent review and a new protected
+// bootstrap. Qualification here grants no install, custody or runtime authority,
+// and cannot turn a hosted elevated-runner skip into a normal-token native proof.
+const GOVERNOR_PR3662_REVIEWED_SOURCE_V1 = Object.freeze({
+  'scripts/governor-progress-repair.test.mjs': Object.freeze({
+    gitBlobSha: 'd71790f5ba54ac4a5d55ff47cc4daad6f1e6c934',
+    sha256: '6915b6556f351112a62534413ca4d18de9b31326624e109d5ec3d39753bcb929',
+    bytes: 123056,
+  }),
+  'scripts/windows/run-sovereign-commander-hidden.ps1': Object.freeze({
+    gitBlobSha: '44704e7ca773c6da95b5898f275dbe3d13a486ac',
+    sha256: '11302fee747b02422dc6c2fb8fce5f5142e2bc535bffbb228d72f35751b1086e',
+    bytes: 70825,
+  }),
+  'scripts/windows/run-vr-resource-governor.ps1': Object.freeze({
+    gitBlobSha: 'b20f5b7742be28b2e4e518930184468ed54c453f',
+    sha256: '5f0221060c0f079d77158d52866ba6f6c3ffef75a46271ace543f5001976bbee',
+    bytes: 111168,
+  }),
+});
+export const GOVERNOR_PR3662_SPECIALIST_PATHS_V1 = Object.freeze(
+  Object.keys(GOVERNOR_PR3662_REVIEWED_SOURCE_V1),
+);
+const GOVERNOR_PR3662_ESCALATION_PATHS_V1 = Object.freeze(
+  GOVERNOR_PR3662_SPECIALIST_PATHS_V1.slice(1),
+);
+
+function governorPr3662WireData(value, seen = new Set(), depth = 0) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (!value || typeof value !== 'object' || types.isProxy(value)
+    || depth > 8 || seen.has(value) || seen.size >= 256) return false;
+  const array = Array.isArray(value);
+  if (array && Object.getPrototypeOf(value) !== Array.prototype) return false;
+  if (!array && Object.getPrototypeOf(value) !== Object.prototype
+    && Object.getPrototypeOf(value) !== null) return false;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (Reflect.ownKeys(descriptors).some((key) => typeof key !== 'string')) return false;
+  const keys = Object.keys(descriptors).filter((key) => !array || key !== 'length');
+  if (array && (keys.length !== value.length
+    || keys.some((key, index) => key !== String(index)))) return false;
+  seen.add(value);
+  return keys.every((key) => Object.hasOwn(descriptors[key], 'value')
+    && governorPr3662WireData(descriptors[key].value, seen, depth + 1));
+}
+
+function exactGovernorPr3662Escalation(analysis) {
+  const counts = analysis?.counts;
+  const proofRefs = analysis?.proofRefs;
+  return analysis?.schemaVersion === 'stephanos.independent-security-analysis.v1'
+    && analysis.verdict === 'findings'
+    && analysis.finalVerdict === 'INDEPENDENT_SECURITY_REVIEW_FINDINGS'
+    && (!Object.hasOwn(analysis, 'clean') || analysis.clean === false)
+    && counts && !Array.isArray(counts)
+    && JSON.stringify(Object.keys(counts).sort()) === JSON.stringify(['P0', 'P1', 'P2'])
+    && counts.P0 === 2 && counts.P1 === 0 && counts.P2 === 0
+    && Array.isArray(proofRefs) && proofRefs.length === GOVERNOR_PR3662_SPECIALIST_PATHS_V1.length
+    && new Set(proofRefs).size === proofRefs.length
+    && GOVERNOR_PR3662_SPECIALIST_PATHS_V1.every((path) => proofRefs.includes('proofs/changed-file/' + path))
+    && exactUnsupportedEscalation(analysis, GOVERNOR_PR3662_ESCALATION_PATHS_V1)
+    && analysis.findings.every((item) => item.severity === 'P0'
+      && item.code === 'unsupported-high-risk-surface'
+      && GOVERNOR_PR3662_ESCALATION_PATHS_V1.includes(item.path));
+}
+
+function analyzeGovernorPr3662(input, repository, prNumber, branch, sourceHead, baseSha) {
+  const reviewedPaths = GOVERNOR_PR3662_SPECIALIST_PATHS_V1;
+  const eligible = governorPr3662WireData(input)
+    && repository === CANONICAL_REPOSITORY && input.repository === repository
+    && prNumber === 3662 && input.prNumber === prNumber
+    && branch === 'fix/2961-governor-census-native-fallback-20261214' && input.branch === branch
+    && FULL_SHA.test(sourceHead) && input.sourceHead === sourceHead
+    && FULL_SHA.test(baseSha) && input.baseSha === baseSha && sourceHead !== baseSha
+    && exactGovernorPr3662Escalation(input.analysis);
+  if (!eligible) return null;
+
+  const findings = [];
+  if (!exactLineage(input.lineageEvidence, sourceHead, baseSha)
+    || !input.lineageEvidence.parents.every((parent) => typeof parent === 'string' && FULL_SHA.test(parent))
+    || new Set(input.lineageEvidence.parents).size !== input.lineageEvidence.parents.length) {
+    findings.push(finding('governor-pr3662-exact-lineage-invalid', reviewedPaths[0]));
+  }
+  const sources = Array.isArray(input.sources) ? input.sources : [];
+  if (sources.length !== reviewedPaths.length) {
+    findings.push(finding('governor-pr3662-source-estate-mismatch', reviewedPaths[0]));
+  }
+  for (const path of reviewedPaths) {
+    const candidates = sources.filter((source) => source?.path === path);
+    const source = candidates[0];
+    const pin = GOVERNOR_PR3662_REVIEWED_SOURCE_V1[path];
+    if (candidates.length !== 1 || !exactSource(source, sourceHead, path, pin.gitBlobSha)
+      || source.blobSha !== pin.gitBlobSha || source.size !== pin.bytes
+      || createHash('sha256').update(source.content, 'utf8').digest('hex') !== pin.sha256) {
+      findings.push(finding('governor-pr3662-reviewed-source-evidence-invalid', path));
+    }
+  }
+  const clean = findings.length === 0;
+  return Object.freeze({
+    schemaVersion: 'stephanos.governor-pr3662-specialist-review.v1',
+    eligible: true, clean, reviewedPaths,
+    findings: Object.freeze(findings),
+    // No positive partial proof survives a bad sibling or stale lineage.
+    proofRefs: Object.freeze(clean ? reviewedPaths.map((path) => {
+      const pin = GOVERNOR_PR3662_REVIEWED_SOURCE_V1[path];
+      return `proofs/governor-pr3662-specialist/${path}@${sourceHead}#${pin.gitBlobSha}:${pin.sha256}:${pin.bytes}`;
+    }) : []),
+    sourceMutationAllowed: false,
+    mergeAuthority: false,
+    runtimeMutationAllowed: false,
+    providerQualificationAuthority: false,
+    finalVerdict: clean ? 'GOVERNOR_PR3662_SPECIALIST_CLEAN' : 'GOVERNOR_PR3662_SPECIALIST_FINDINGS',
+  });
+}
+// END exact PR #3662 reviewed-source profile.
+
 
 export function analyzeOpenClawBuilderProviderSpecialistReviewSuccessorV1(input = {}) {
   const repository = text(input.repository);
@@ -1206,6 +1338,8 @@ export function analyzeOpenClawBuilderProviderSpecialistReviewSuccessorV1(input 
   if (sharedConversation) return sharedConversation;
   const autoReply = analyzeAutoReplyPr3659(input, repository, prNumber, branch, sourceHead, baseSha);
   if (autoReply) return autoReply;
+  const governor = analyzeGovernorPr3662(input, repository, prNumber, branch, sourceHead, baseSha);
+  if (governor) return governor;
   return Object.freeze({
     schemaVersion: SCHEMA, eligible: false, clean: false, reviewedPaths: Object.freeze([]), findings: Object.freeze([]), proofRefs: Object.freeze([]),
     finalVerdict: 'OPENCLAW_BUILDER_PROVIDER_SUCCESSOR_SPECIALIST_NOT_APPLICABLE',
