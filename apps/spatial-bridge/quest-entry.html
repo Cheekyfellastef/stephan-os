@@ -30,6 +30,7 @@
     button:disabled { opacity: .58; cursor: default; }
     #session-reason { margin: 0; min-height: 1.4em; color: #ffd38a; }
     #holodeck-canvas { width: 100%; aspect-ratio: 16 / 8; border: 1px solid rgba(120,216,255,.25); border-radius: 12px; background: linear-gradient(#061226, #02040a); }
+    #holodeck-canvas:focus-visible { outline: 2px solid #78d8ff; outline-offset: 3px; }
     .truth-boundary { color: #ffd38a; line-height: 1.5; }
     .comfort-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; margin: 18px 0; }
     .comfort-grid label { display: flex; justify-content: space-between; gap: 12px; font-weight: 650; }
@@ -138,8 +139,14 @@
       <p id="audio-meter" class="muted" role="status">Microphone test inactive.</p>
     </section>
     <section class="panel">
-      <canvas id="holodeck-canvas" aria-label="Stephanos Spatial Workspace Holodeck chamber preview surface"></canvas>
+      <canvas id="holodeck-canvas" tabindex="0" aria-label="Stephanos Spatial Workspace Holodeck chamber preview surface" aria-describedby="preview-navigation-hint" aria-disabled="true"></canvas>
       <p id="preview-status" class="muted">Room preview · illuminated workstation and full chamber grid</p>
+      <p id="preview-navigation-hint" class="muted">Drag the room to look around. With the preview focused, use arrow keys to look, + / − to zoom, and Home to reset.</p>
+      <div class="controls" aria-label="Preview camera controls">
+        <button type="button" id="preview-zoom-in" disabled>Zoom in</button>
+        <button type="button" id="preview-zoom-out" disabled>Zoom out</button>
+        <button type="button" id="preview-view-reset" disabled>Reset view</button>
+      </div>
       <label for="preview-cube">Preview cube</label>
       <select id="preview-cube"><option value="small">Small glass cube · 5.7 cm</option><option value="large">Large glass cube · 11.4 cm</option></select>
       <div class="controls" aria-label="Cube preview controls">
@@ -182,6 +189,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     import { createHolodeckFurniture } from './holodeck-furniture-v1.mjs';
     import { createHolodeckAudioControls } from './holodeck-audio-v1.mjs';
     import { createSpatialWorkspaceTelemetryRecorderV1 } from './spatial-telemetry-client.mjs';
+    import { attachPreviewCameraControls } from './preview-camera-controls.mjs';
     const webxrStatus = document.getElementById('webxr-status');
     const sessionStatus = document.getElementById('session-status');
     const backendStatus = document.getElementById('backend-status');
@@ -200,6 +208,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     let immersiveActive = false;
     let workspaceEntry = null;
     let inspectKeyboard = false;
+    let previewControls = null;
     function refreshComfortUI(state) {
       for(const mode of ['seated','standing'])document.getElementById('comfort-'+mode).setAttribute('aria-pressed',String(state.mode===mode));
       const height=Math.round(state.heightOffset*100),tilt=state.keyboardTilt;
@@ -415,9 +424,11 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     for(const [id,action] of [['comfort-lower','height-down'],['comfort-raise','height-up'],['comfort-flat','tilt-flat'],['comfort-vertical','tilt-vertical'],['comfort-reset','comfort-reset']])
       document.getElementById(id).addEventListener('click',()=>{screen.action(action);comfort.flush();});
     document.getElementById('comfort-preview').addEventListener('click',()=>{
+      if(!canDrawPreview())return;
       inspectKeyboard=!inspectKeyboard;
       document.getElementById('comfort-preview').setAttribute('aria-pressed',String(inspectKeyboard));
       document.getElementById('comfort-preview').textContent=inspectKeyboard?'View whole room':'View keyboard';
+      previewControls.reset();
       drawPreview();canvas.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
     });
     const selectedCube = () => cubeScene.getBody(document.getElementById('preview-cube').value);
@@ -431,11 +442,30 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       return previewReady && !previewContextLost && !previewPageHidden && !document.hidden
         && !immersiveActive && !workspaceEntry?.isBusy();
     }
+    function refreshPreviewControls() {
+      const enabled = previewControls?.syncEnabled() ?? false;
+      const view = previewControls?.getState();
+      canvas.setAttribute('aria-disabled', String(!enabled));
+      document.getElementById('preview-zoom-in').disabled = !enabled || !view?.canZoomIn;
+      document.getElementById('preview-zoom-out').disabled = !enabled || !view?.canZoomOut;
+      document.getElementById('preview-view-reset').disabled = !enabled || view?.isDefault;
+      document.getElementById('comfort-preview').disabled = !enabled;
+      document.getElementById('cube-inspect').disabled = !enabled;
+    }
+    previewControls = attachPreviewCameraControls({ canvas, isEnabled: canDrawPreview,
+      onChange: () => { refreshPreviewControls(); drawPreview(); } });
+    for (const [id, action] of [
+      ['preview-zoom-in', () => previewControls.zoom(1 / 1.2)],
+      ['preview-zoom-out', () => previewControls.zoom(1.2)],
+      ['preview-view-reset', () => previewControls.reset()],
+    ]) document.getElementById(id).addEventListener('click', action);
     function stopPreviewFrame() {
       previewGeneration += 1;
       if (previewFrame !== null) cancelAnimationFrame(previewFrame);
       previewFrame = null;
       previewTime = null;
+      previewControls?.cancel();
+      refreshPreviewControls();
     }
     function suspendLostPreview() {
       previewContextLost = true;
@@ -484,7 +514,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         const distance = Math.max(0.55, Math.hypot(...cubes[0].position.map((v,i)=>v-cubes[1].position[i])) * 1.4);
         const camera = inspectKeyboard ? {eye:[2.4,1.6+comfort.getState().heightOffset,-2.4],target:[0,1.3,-5.05]}
           : inspectCube ? { target, eye:target.map((v,i)=>v+distance*[0.5,0.4,1.1][i]) } : {eye:[3.7,2.2,1.7],target:[0,1.5,-4.0]};
-        previewRenderer.drawPreview({ cube:{cubes}, ...camera });
+        previewRenderer.drawPreview({ cube:{cubes}, ...previewControls.getCamera(camera) });
         if (gl.isContextLost()) { suspendLostPreview(); return false; }
 
         // Check for rendering errors
@@ -537,7 +567,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       'cube-drop': () => { const cube=selectedCube(),reset=cube.reset(); if(reset.resetPlaced===false)return reset; cube.grab('preview'); const p=cube.getState().position; cube.moveHeld([p[0],1.6,p[2]]); cube.release(); },
       'cube-throw': () => { const cube=selectedCube(),reset=cube.reset(); if(reset.resetPlaced===false)return reset; cube.grab('preview'); const p=cube.getState().position; cube.moveHeld([p[0],1.5,p[2]]); cube.release([0,2.5,-6],[3,4,1]); },
       'cube-reset': () => selectedCube().reset(),
-      'cube-inspect': () => { inspectCube = !inspectCube; document.getElementById('cube-inspect').textContent = inspectCube ? 'View whole room' : 'Inspect glass cubes'; },
+      'cube-inspect': () => { inspectCube = !inspectCube; document.getElementById('cube-inspect').textContent = inspectCube ? 'View whole room' : 'Inspect glass cubes'; previewControls.reset(); },
     })) document.getElementById(id).addEventListener('click', () => { if (!immersiveActive) {
       const result=action();
       if(result?.resetPlaced===false) {
