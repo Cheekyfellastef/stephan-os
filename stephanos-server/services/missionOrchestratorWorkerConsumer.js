@@ -16,9 +16,9 @@ import {
   OFFLINE_PUBLICATION_OUTBOX_V1_SCHEMA,
   OFFLINE_PUBLICATION_OUTBOX_STATE,
 } from '../../shared/agents/offlinePublicationOutboxV1.mjs';
-import { appendMissionEvent, readMissionRecord, runWithMissionStatePrecondition } from './missionOrchestratorStore.js';
+import { appendMissionEvent, readMissionRecord, runWithMissionStatePrecondition, legacyMissionOwner } from './missionOrchestratorStore.js';
 import { missionWorkerActionGrantsMatchV1 } from '../../shared/agents/missionOrchestratorWorker.mjs';
-import { assertMissionWorkerPendingCapacityCurrent, collectAgentWorkerResult, resolveMissionWorkerQueueRoot } from './missionOrchestratorWorkerService.js';
+import { assertMissionWorkerOriginalActionCurrent, assertMissionWorkerPendingCapacityCurrent, collectAgentWorkerResult, resolveMissionWorkerQueueRoot } from './missionOrchestratorWorkerService.js';
 import { finalizeSourceArtifactEscrowFromWorktreeV1 } from './sourceArtifactEscrowStore.js';
 
 function providerNeutralTerminalQueueReleaseProven(item, result, adapter) {
@@ -336,7 +336,21 @@ function pendingQueueItemIdentityValid(item, adapter, entryName) {
     && normalizedText(entryName).toLowerCase() === `${actionId}.json`
     && item?.payload
     && typeof item.payload === 'object'
-    && !Array.isArray(item.payload);
+    && !Array.isArray(item.payload)
+    && normalizedText(item.payload.missionId).toLowerCase() === missionId
+    && normalizedText(item.payload.actionId).toLowerCase() === actionId
+    && (!Object.hasOwn(item.payload, 'adapter') || item.payload.adapter === item.adapter)
+    && (!item.payload.authorization
+      || (normalizedText(item.payload.authorization.claims?.missionId).toLowerCase() === missionId
+        && normalizedText(item.payload.authorization.claims?.authorizationId).toLowerCase() === actionId))
+    && (!item.actionGrant
+      || (normalizedText(item.actionGrant.missionId).toLowerCase() === missionId
+        && normalizedText(item.actionGrant.actionId).toLowerCase() === actionId
+        && item.actionGrant.adapter === item.adapter))
+    && (!item.executionBinding
+      || (normalizedText(item.executionBinding.missionId).toLowerCase() === missionId
+        && normalizedText(item.executionBinding.executionId).toLowerCase() === actionId
+        && (!Object.hasOwn(item.executionBinding, 'adapter') || item.executionBinding.adapter === item.adapter)));
 }
 
 async function publishPendingQueueDiagnostic(options, diagnostic) {
@@ -394,11 +408,23 @@ async function quarantinePendingQueueItem(paths, adapter, entry, pendingPath, ob
   }));
 }
 
-async function proveProcessingClaim(claim, options = {}) {
+function assertOriginalSelectedGrantUnchanged(selected, options) {
+  if (options.actionGrant !== selected.value || JSON.stringify(options.actionGrant ?? null) !== selected.json)
+    throw new Error('MISSION_WORKER_ORIGINAL_ACTION_GRANT_CHANGED');
+}
+
+async function proveProcessingClaim(claim, options = {}, selected) {
   const action = claim?.item?.payload;
   const missionId = normalizedText(claim?.item?.missionId).toLowerCase();
+  const originalDomain = Boolean(legacyMissionOwner(missionId));
+  const assertCurrentCustody = () => {
+    if (originalDomain) assertOriginalSelectedGrantUnchanged(selected, options);
+    if (options.assertPendingClaimContract) options.assertPendingClaimContract(claim.item);
+    if (options.assertClaimCustody) options.assertClaimCustody();
+    if (originalDomain) assertOriginalSelectedGrantUnchanged(selected, options);
+  };
   if (action?.actionKind !== 'agent-handoff') {
-    if (/^critical-[1-9]\d*-elastic-goal$/.test(missionId)) {
+    if (originalDomain || /^critical-[1-9]\d*-elastic-goal$/.test(missionId)) {
       // Even signed worktree/publication actions must cross the same mission
       // lock after rename. A preflight read alone can race fence commit.
       const guarded = await runWithMissionStatePrecondition(missionId, {}, async (state) => {
@@ -407,7 +433,10 @@ async function proveProcessingClaim(claim, options = {}) {
             || state.storeMetadata?.supervisedRecoveryMaintenance) {
           throw new Error('ORIGINAL_SOURCE_ATTEMPT_FENCED');
         }
-        return Object.freeze({ proven: true, state: 'NON_AGENT_MISSION_FENCE_CHECKED' });
+        if (originalDomain) assertMissionWorkerOriginalActionCurrent(claim.item, state, options);
+        assertCurrentCustody();
+        return Object.freeze({ proven: true, state: originalDomain
+          ? 'ORIGINAL_ACTION_PROCESSING_CLAIM_PROVEN' : 'NON_AGENT_MISSION_FENCE_CHECKED' });
       }, options);
       return guarded.result;
     }
@@ -421,6 +450,7 @@ async function proveProcessingClaim(claim, options = {}) {
       || record.state.storeMetadata?.supervisedRecoveryMaintenance) {
     throw new Error('ORIGINAL_SOURCE_ATTEMPT_FENCED');
   }
+  if (originalDomain) assertMissionWorkerOriginalActionCurrent(claim.item, record.state, options);
   const status = normalizedText(record?.state?.dispatch?.status).toLowerCase();
   const currentAdapter = normalizedText(record?.state?.dispatch?.adapter).toLowerCase();
 
@@ -436,7 +466,8 @@ async function proveProcessingClaim(claim, options = {}) {
     throw new Error(`MISSION_WORKER_PROCESSING_CLAIM_STATE_INVALID:${status || 'unknown'}`);
   }
 
-  if (options.assertClaimCustody) options.assertClaimCustody();
+  if (originalDomain) assertCurrentCustody();
+  else if (options.assertClaimCustody) options.assertClaimCustody();
   const claimed = await appendMissionEvent(missionId, {
     eventId: `pickup-${normalizedText(claim?.item?.actionId)}`.slice(0, 128),
     eventType: 'AGENT_DISPATCHED',
@@ -445,7 +476,7 @@ async function proveProcessingClaim(claim, options = {}) {
     expectedRevision: record.state.revision,
     expectedCurrentPhase: record.state.currentPhase,
     summary: `${adapter} atomically claimed the durable worker queue item; pending-to-processing pickup is proven.`,
-  }, options);
+  }, originalDomain ? { ...options, assertClaimCustody: assertCurrentCustody } : options);
 
   if (claimed?.preconditionFailed === true) {
     throw new Error('MISSION_WORKER_PROCESSING_CLAIM_STATE_PRECONDITION_FAILED');
@@ -460,12 +491,13 @@ async function proveProcessingClaim(claim, options = {}) {
 }
 
 export async function claimNextMissionWorkerItem(adapter, options = {}) {
+  const selected = { value: options.actionGrant, json: JSON.stringify(options.actionGrant ?? null) };
   const root = options.queueRoot || resolveMissionWorkerQueueRoot(options.env || process.env);
   if (!root) throw new Error('Mission worker queue directory is not configured.');
   const paths = queuePaths(root, adapter);
   await ensurePaths(paths);
   const entries = (await readdir(paths.pending, { withFileTypes: true })).filter((entry) => entry.isFile() && entry.name.endsWith('.json')).sort((left, right) => left.name.localeCompare(right.name));
-  const actionGrant = options.actionGrant;
+  const actionGrant = selected.value;
   if (actionGrant?.adapter && actionGrant.adapter !== adapter) return null;
   const candidateEntries = actionGrant?.actionId
     ? entries.filter((entry) => (
@@ -529,6 +561,7 @@ export async function claimNextMissionWorkerItem(adapter, options = {}) {
           'ORIGINAL_SOURCE_ATTEMPT_FENCED', options);
         continue;
       }
+      const originalDomain = Boolean(legacyMissionOwner(normalizedText(item.missionId).toLowerCase()));
       const unscopedPoll = !actionGrant && !options.assertPendingClaimContract && !options.assertClaimCustody;
       const deferPending = (reason) => Object.freeze({ deferredReason: reason });
       const acquirePending = async (state) => {
@@ -537,14 +570,24 @@ export async function claimNextMissionWorkerItem(adapter, options = {}) {
             || state?.storeMetadata?.supervisedRecoveryMaintenance) {
           throw new Error('ORIGINAL_SOURCE_ATTEMPT_FENCED');
         }
-        if (actionIsHandoff) {
+        if (actionIsHandoff || originalDomain) {
           // Publication and pickup share the existing mission lock. Re-read
           // after acquiring it; never rename a refreshed envelope using stale
           // in-memory grant bytes or overwrite an existing processing owner.
           if (!(await readFile(pendingPath)).equals(bytes)) {
             throw new Error('MISSION_WORKER_PENDING_ITEM_CHANGED');
           }
-          try {
+          if (originalDomain) {
+            try {
+              assertOriginalSelectedGrantUnchanged(selected, options);
+              assertMissionWorkerOriginalActionCurrent(item, state, options);
+            } catch (error) {
+              if (unscopedPoll && error.message === 'MISSION_WORKER_ORIGINAL_ACTION_STATE_CHANGED')
+                return deferPending(error.message);
+              throw error;
+            }
+          }
+          if (actionIsHandoff) try {
             await assertMissionWorkerPendingCapacityCurrent(item, bytes, options, state);
           } catch (error) {
             // Keep the held grant and its history intact. Only a general queue
@@ -578,11 +621,20 @@ export async function claimNextMissionWorkerItem(adapter, options = {}) {
         // Custody and the complete grant must survive all awaited reads.
         if (options.assertPendingClaimContract) options.assertPendingClaimContract(item);
         if (options.assertClaimCustody) options.assertClaimCustody();
+        if (originalDomain) {
+          assertOriginalSelectedGrantUnchanged(selected, options);
+          assertMissionWorkerOriginalActionCurrent(item, state, options);
+        }
         await rename(pendingPath, processingPath);
       };
       const actionIsHandoff = item.payload.actionKind === 'agent-handoff';
-      if (actionIsHandoff) {
-        const outcome = await runWithMissionStatePrecondition(item.missionId, {}, acquirePending, options);
+      if (actionIsHandoff || originalDomain) {
+        const outcome = await runWithMissionStatePrecondition(item.missionId, {}, acquirePending, options)
+          .catch(error => {
+            if (unscopedPoll && error?.message === 'LEGACY_MISSION_ALIAS_OCCUPIED')
+              return { result: deferPending(error.message) };
+            throw error;
+          });
         if (outcome.result?.deferredReason) {
           await publishPendingQueueDiagnostic(options, Object.freeze({
             schemaVersion: 'stephanos.mission-worker-processing-claim.v1',
@@ -596,7 +648,7 @@ export async function claimNextMissionWorkerItem(adapter, options = {}) {
       } else await acquirePending();
       const claim = { adapter, item, processingPath, paths };
       try {
-        claim.pickupProof = await proveProcessingClaim(claim, options);
+        claim.pickupProof = await proveProcessingClaim(claim, options, selected);
       } catch (claimError) {
         if (claimError?.message === 'ORIGINAL_SOURCE_ATTEMPT_FENCED') {
           await rename(processingPath, pendingPath);

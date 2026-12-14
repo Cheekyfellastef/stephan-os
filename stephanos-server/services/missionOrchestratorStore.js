@@ -4,6 +4,7 @@ import {
   appendFile,
   mkdir,
   open,
+  opendir,
   readFile,
   readdir,
   rename,
@@ -11,6 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   applyMissionOrchestratorEvent,
   buildMissionOperationsSnapshot,
@@ -21,6 +23,7 @@ const MISSION_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{2,127}$/;
 const EVENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{7,127}$/;
 const LOCK_ATTEMPTS = 40;
 const LOCK_DELAY_MS = 50;
+const MAX_LEGACY_MISSION_ROOT_ENTRIES = 4096;
 export const MISSION_STATE_LOCK_BUSY = 'MISSION_STATE_LOCK_BUSY';
 
 function text(value, fallback = '') {
@@ -95,7 +98,9 @@ function missionPaths(root, missionId) {
     root: resolvedRoot,
     statePath: resolve(resolvedRoot, `${safeId}.state.json`),
     eventPath: resolve(resolvedRoot, `${safeId}.events.ndjson`),
-    lockPath: resolve(resolvedRoot, `${safeId}.lock`),
+    // Equivalent original/elastic identities share the original owner's lock
+    // for creation, transitions, queue publication and every pickup kind.
+    lockPath: resolve(resolvedRoot, `${legacyMissionOwner(safeId) || safeId}.lock`),
     safeId,
   };
 }
@@ -143,9 +148,9 @@ export async function writeMissionJsonAtomically(path, value, options = {}) {
   }
 }
 
-async function atomicWriteJson(path, value) {
+async function atomicWriteJson(path, value, { durable = false } = {}) {
   await writeMissionJsonAtomically(path, value, {
-    durable: Boolean(value.storeMetadata?.supervisedRecoveryMaintenance),
+    durable: durable || Boolean(value.storeMetadata?.supervisedRecoveryMaintenance),
   });
 }
 
@@ -303,13 +308,66 @@ function missionStatePreconditionFailed(state, precondition = {}) {
   );
 }
 
+function snapshotPathFor(missionId, snapshotRoot) {
+  return resolve(snapshotRoot, safeMissionId(missionId) + '.orchestrator.snapshot.json');
+}
+
+// A completion marker records a past write, not the ongoing presence of the
+// derived file. Discovery may request repair, but only locked replay can write.
+export async function missionSnapshotMatches(state, snapshotRoot) {
+  if (!snapshotRoot) throw new Error('MISSION_SNAPSHOT_ROOT_REQUIRED');
+  const path = snapshotPathFor(state.missionId, snapshotRoot);
+  let observed;
+  try {
+    observed = JSON.parse(await readFile(path, 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return false;
+    throw error;
+  }
+  return isDeepStrictEqual(observed, buildMissionOperationsSnapshot(state));
+}
+
 async function publishSnapshot(state, snapshotRoot) {
   if (!snapshotRoot) return { published: false, path: '' };
   const root = resolve(snapshotRoot);
   await mkdir(root, { recursive: true });
-  const path = resolve(root, `${safeMissionId(state.missionId)}.orchestrator.snapshot.json`);
-  await atomicWriteJson(path, buildMissionOperationsSnapshot(state));
+  const path = snapshotPathFor(state.missionId, root);
+  // The projection omits store metadata. A parking receipt must never outlive
+  // the snapshot it acknowledges, including on a retry of the same attempt.
+  await atomicWriteJson(path, buildMissionOperationsSnapshot(state), {
+    durable: Boolean(state.storeMetadata?.manualWorktreeParkingV1),
+  });
   return { published: true, path };
+}
+
+
+// Use the existing legacy mission lock for both producers. A partially
+// persisted creation remains occupied even when only one file survives.
+export function legacyMissionOwner(id) {
+  if (id === 'critical-2002-goal-building-self-hosting' || /^critical-2002-elastic-goal(?:$|[-_.])/.test(id))
+    return 'critical-2002-goal-building-self-hosting';
+  if (id === 'critical-1418-universal-chat-bootstrap' || /^critical-1418-elastic-goal(?:$|[-_.])/.test(id))
+    return 'critical-1418-universal-chat-bootstrap';
+  return '';
+}
+
+async function assertNoOtherIdentity(paths) {
+  const missionId = paths.safeId;
+  const owner = legacyMissionOwner(missionId);
+  if (!owner) return;
+  // Count every entry to prove the family inventory completed. Async directory
+  // iteration closes on success, refusal or read failure; never follow entries
+  // or infer release from their contents, type or apparent terminal state.
+  const directory = await opendir(paths.root);
+  let inspected = 0;
+  for await (const entry of directory) {
+    if (++inspected > MAX_LEGACY_MISSION_ROOT_ENTRIES)
+      throw new Error('LEGACY_MISSION_ALIAS_OCCUPIED');
+    const name = entry.name.toLowerCase();
+    const id = name.replace(/\.(state\.json|events\.ndjson)$/, '');
+    if (id !== name && id !== missionId && legacyMissionOwner(id) === owner)
+      throw new Error('LEGACY_MISSION_ALIAS_OCCUPIED');
+  }
 }
 
 export async function createMissionRecord(input, options = {}) {
@@ -321,6 +379,21 @@ export async function createMissionRecord(input, options = {}) {
   });
   const paths = missionPaths(root, state.missionId);
   await mkdir(paths.root, { recursive: true });
+  const owner = legacyMissionOwner(paths.safeId);
+  if (!owner) return persistMissionCreation(state, paths, options);
+  const lock = missionPaths(root, owner).lockPath;
+  const handle = await acquireLock(lock);
+  try {
+    await assertNoOtherIdentity(paths);
+    try {
+      await readFile(paths.eventPath);
+      throw new Error('LEGACY_MISSION_HISTORY_OCCUPIED');
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    return await persistMissionCreation(state, paths, options);
+  } finally { await releaseLock(handle,lock); }
+}
+
+async function persistMissionCreation(state, paths, options) {
   try {
     await writeFile(paths.statePath, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
   } catch (error) {
@@ -389,6 +462,7 @@ export async function runWithMissionStatePrecondition(
   await mkdir(paths.root, { recursive: true });
   const lockHandle = await acquireLock(paths.lockPath);
   try {
+    await assertNoOtherIdentity(paths);
     const stored = JSON.parse(await readFile(paths.statePath, 'utf8'));
     const current = await reconcilePendingQuarantineAudit(stored, paths, options);
     if (missionStatePreconditionFailed(current, precondition)) {
@@ -410,6 +484,33 @@ export async function runWithMissionStatePrecondition(
   }
 }
 
+// One pure reducer for normal commits and read-only verification of an
+// already committed tail. Reconstructing state never runs a producer.
+function deriveStoredTransition(current, preparedEvent, options, originalSourceAttemptFence) {
+  const { eventId } = preparedEvent;
+  const processedEventIds = Array.isArray(current.storeMetadata?.processedEventIds)
+    ? current.storeMetadata.processedEventIds : [];
+  const quarantine = preparedEvent.originalSourceQuarantineRequested === true;
+  const logEvent = sanitizeEventForLog(preparedEvent);
+  const serial = JSON.stringify(logEvent);
+  const transitioned = applyMissionOrchestratorEvent(current, preparedEvent, options);
+  const failedResultIdentity = current.dispatch?.status === 'running'
+    && preparedEvent.adapter === current.dispatch?.adapter
+    && transitioned.dispatch?.status === 'failed'
+    ? failedMissionWorkerResultIdentityV1(preparedEvent) : '';
+  return withStoreMetadata(transitioned, {
+    ...(text(preparedEvent.eventType).toUpperCase() === 'AGENT_RESULT_RECEIVED'
+      ? { lastFailedWorkerResultIdentityV1: failedResultIdentity } : {}),
+    ...(originalSourceAttemptFence ? { originalSourceAttemptFence } : {}),
+    processedEventIds: [...processedEventIds, eventId].slice(-1000),
+    lastEventId: eventId,
+    ...(quarantine ? { pendingQuarantineAuditEvent: {
+      schemaVersion: PENDING_QUARANTINE_AUDIT_SCHEMA,
+      eventId, eventSha256: sha256(serial), event: logEvent,
+    } } : {}),
+  });
+}
+
 export async function appendMissionEvent(missionId, event, options = {}) {
   const root = options.root || resolveMissionOrchestratorRoot(options.env || process.env);
   if (!root) throw new Error('Mission orchestrator directory is not configured.');
@@ -417,8 +518,13 @@ export async function appendMissionEvent(missionId, event, options = {}) {
   await mkdir(paths.root, { recursive: true });
   const lockHandle = await acquireLock(paths.lockPath);
   try {
+    await assertNoOtherIdentity(paths);
     const stored = JSON.parse(await readFile(paths.statePath, 'utf8'));
     const current = await reconcilePendingQuarantineAudit(stored, paths, options);
+    // Do not advance away from the only revision that can finish this attempt.
+    const parking = current.storeMetadata?.manualWorktreeParkingV1;
+    if (parking && parking.projectionPending !== false)
+      throw new Error('MANUAL_WORKTREE_PROJECTION_PENDING');
     if (current.storeMetadata?.supervisedRecoveryMaintenance
         && event.eventType !== 'MISSION_CANCELLED') {
       // Preserve the exact reserved revision against stale repair/retry/result
@@ -448,6 +554,9 @@ export async function appendMissionEvent(missionId, event, options = {}) {
       eventId,
       missionId: safeMissionId(missionId),
     };
+    // Preserve the exact reducer time for subsequent projection verification.
+    if (parking && !preparedEvent.timestamp)
+      preparedEvent.timestamp = (options.now instanceof Date ? options.now : new Date()).toISOString();
     const knownPatchRetry = text(preparedEvent.eventType).toUpperCase() === 'AGENT_FAILURE_RETRY_ADMITTED'
       && ((current.missionId === KNOWN_MALFORMED_PATCH_REPAIR_V1.missionId
         && current.blockers?.includes(KNOWN_MALFORMED_PATCH_REPAIR_V1.blocker))
@@ -491,22 +600,7 @@ export async function appendMissionEvent(missionId, event, options = {}) {
       if (quarantine && Buffer.byteLength(serial) > MAX_QUARANTINE_AUDIT_BYTES) {
         throw new Error('ORIGINAL_QUARANTINE_AUDIT_EVENT_UNBOUNDED');
       }
-      const transitioned = applyMissionOrchestratorEvent(current, preparedEvent, options);
-      const failedResultIdentity = current.dispatch?.status === 'running'
-        && preparedEvent.adapter === current.dispatch?.adapter
-        && transitioned.dispatch?.status === 'failed'
-        ? failedMissionWorkerResultIdentityV1(preparedEvent) : '';
-      const next = withStoreMetadata(transitioned, {
-        ...(text(preparedEvent.eventType).toUpperCase() === 'AGENT_RESULT_RECEIVED'
-          ? { lastFailedWorkerResultIdentityV1: failedResultIdentity } : {}),
-        ...(originalSourceAttemptFence ? { originalSourceAttemptFence } : {}),
-        processedEventIds: [...processedEventIds, eventId].slice(-1000),
-        lastEventId: eventId,
-        ...(quarantine ? { pendingQuarantineAuditEvent: {
-          schemaVersion: PENDING_QUARANTINE_AUDIT_SCHEMA,
-          eventId, eventSha256: sha256(serial), event: logEvent,
-        } } : {}),
-      });
+      const next = deriveStoredTransition(current, preparedEvent, options, originalSourceAttemptFence);
       // A result collector may have waited for the mission lock/audit I/O.
       if (options.assertResultCustody) options.assertResultCustody(current, preparedEvent);
       if (text(preparedEvent.eventType).toUpperCase() === 'AGENT_DISPATCHED' && options.assertClaimCustody)
@@ -529,4 +623,210 @@ export async function appendMissionEvent(missionId, event, options = {}) {
   } finally {
     await releaseLock(lockHandle, paths.lockPath);
   }
+}
+
+const MANUAL_WORKTREE_PARKING_SCHEMA = 'stephanos.manual-worktree-parking.v1';
+const MAX_MANUAL_WORKTREE_PREIMAGE_BYTES = 128 * 1024;
+
+// Derive the entire committed record from the original hash-bound preimage.
+// Retained metadata is a locator, never permission to accept a moved record.
+function deriveManualWorktreeParking(missionId, originalStateBytes, stateSha256, journalSha256, timestamp, fail) {
+  if (typeof originalStateBytes !== 'string'
+      || Buffer.byteLength(originalStateBytes) > MAX_MANUAL_WORKTREE_PREIMAGE_BYTES
+      || sha256(originalStateBytes) !== stateSha256) fail('PREIMAGE_INVALID');
+  let state;
+  try { state = JSON.parse(originalStateBytes); } catch { fail('PREIMAGE_INVALID'); }
+  const meta = state?.storeMetadata;
+  if (state?.missionId !== missionId || state.currentPhase !== 'WORKTREE_READY'
+      || state.revision !== 3 || state.activeWriter !== 'none'
+      || state.timeline?.at(-1)?.eventType !== 'WORKTREE_CREATED_MANUALLY'
+      || state.dispatch?.status !== 'ready' || !state.git?.worktreeReady
+      || !Array.isArray(meta?.processedEventIds)
+      || Object.hasOwn(meta, 'manualWorktreeParkingV1')
+      || meta.programmeReservationV1 || meta.pendingQuarantineAuditEvent || meta.originalSourceAttemptFence
+      || meta.supervisedRecoveryMaintenance) fail('PRECONDITION');
+  const time = Date.parse(timestamp);
+  if (!Number.isFinite(time) || new Date(time).toISOString() !== timestamp
+      || time > Date.now() || time <= Date.parse(state.updatedAt)) fail('TIMESTAMP');
+  const attemptId = sha256([missionId, stateSha256, journalSha256].join('/'));
+  const key = attemptId.slice(0,32);
+  const reason = 'Manual worktree has no canonical reentry or worker assignment. Preserve the worktree for its owner.';
+  const events = [
+    { eventId: 'manual-block-' + key, missionId, eventType: 'MISSION_BLOCKED',
+      expectedRevision: 3, expectedCurrentPhase: 'WORKTREE_READY', timestamp, reason,
+      stateSha256, journalSha256, summary: reason },
+    { eventId: 'manual-park-' + key, missionId, eventType: 'MISSION_PARKED_FOR_REPAIR',
+      expectedRevision: 4, expectedCurrentPhase: 'BLOCKED', timestamp, reason,
+      repairOwner: 'goal-building-agent', repairRef: '#2002',
+      receipt: { receiptId: 'manual-idle-' + key, requirement: 'blocked mission construction claim release',
+        source: 'critical-backlog-conveyor', evidenceType: 'scheduler-parking-admission',
+        verified: true, createdAt: timestamp, exitCode: 0 },
+      summary: 'Park the conflicting manual transition for canonical repair.' },
+  ];
+  let next = state;
+  for (const event of events) {
+    if (missionStatePreconditionFailed(next,event) || meta.processedEventIds.includes(event.eventId))
+      fail('EVENT_CONFLICT');
+    next = applyMissionOrchestratorEvent(next,event);
+  }
+  const retained = { schemaVersion:MANUAL_WORKTREE_PARKING_SCHEMA, missionId, attemptId,
+    stateSha256, journalSha256, timestamp, originalStateBytes, projectionPending:true };
+  next = withStoreMetadata(next, {
+    processedEventIds: [...meta.processedEventIds, ...events.map(event => event.eventId)],
+    lastEventId: events[1].eventId,
+    manualWorktreeParkingV1: retained,
+  });
+  if (next.currentPhase !== 'BLOCKED' || next.revision !== 5
+      || next.continuity.parkingStatus !== 'PARKED_BLOCKED'
+      || next.evidenceReceipts.at(-1)?.receiptId !== events[1].receipt.receiptId)
+    fail('TRANSITION_INVALID');
+  const completed = structuredClone(next);
+  completed.storeMetadata.manualWorktreeParkingV1.projectionPending = false;
+  return { state, next, completed, events };
+}
+
+// Authenticate a later revision against the original committed prefix and
+// every subsequent journal row. A non-replayable or incomplete tail is a hold.
+// Never persist a reconstructed state or reissue a lifecycle effect.
+function verifyParkingSuccessor(completed, lines, current, fail) {
+  if (current.revision !== lines.length || current.revision <= completed.revision
+      || current.storeMetadata.manualWorktreeParkingV1.projectionPending !== false)
+    fail('COMMITTED_STATE_INVALID');
+  let derived = completed;
+  for (const row of lines.slice(5)) {
+    let event;
+    try { event = JSON.parse(row); } catch { fail('JOURNAL_INVALID'); }
+    if (JSON.stringify(event) !== row || event?.missionId !== current.missionId
+        || typeof event.eventId !== 'string' || !EVENT_ID_PATTERN.test(event.eventId) || !event.eventType
+        || derived.storeMetadata.processedEventIds.includes(event.eventId)
+        || missionStatePreconditionFailed(derived, event)
+        || !Number.isFinite(Date.parse(event.timestamp))
+        || event.originalSourceQuarantineRequested || event.approvalToken === '[REDACTED]')
+      fail('JOURNAL_CONFLICT');
+    derived = deriveStoredTransition(derived, event, {}, undefined);
+  }
+  if (!isDeepStrictEqual(derived, current)) fail('COMMITTED_STATE_INVALID');
+}
+
+// The caller holds both existing locks. Only the current projection can
+// change here. No state, journal, receipt, lease or marker writes.
+async function convergeParkingSnapshot(current, paths, snapshotRoot, journal, fail) {
+  const committed = await readFile(paths.statePath, 'utf8');
+  if (!isDeepStrictEqual(JSON.parse(committed), current)
+      || await readFile(paths.eventPath, 'utf8') !== journal) fail('READBACK_FAILED');
+  // Even a readable pending snapshot must pass the durable writer again.
+  const publish = current.storeMetadata.manualWorktreeParkingV1.projectionPending
+    || !await missionSnapshotMatches(current, snapshotRoot);
+  if (await readFile(paths.statePath, 'utf8') !== committed
+      || await readFile(paths.eventPath, 'utf8') !== journal) fail('COMMIT_MOVED');
+  const snapshot = publish
+    ? await publishSnapshot(current, snapshotRoot)
+    : {published:false, path:snapshotPathFor(current.missionId, snapshotRoot)};
+  if (!await missionSnapshotMatches(current, snapshotRoot)
+      || await readFile(paths.statePath, 'utf8') !== committed
+      || await readFile(paths.eventPath, 'utf8') !== journal) fail('PROJECTION_READBACK_FAILED');
+  return snapshot;
+}
+
+// Commit both existing lifecycle events as one visibility change, retaining the
+// exact attempt with the state. A replay can finish its projection, never replay
+// lifecycle events or infer provenance for an older unmarked revision-five state.
+export async function reconcileManualWorktreeParking(missionId, {
+  root, snapshotRoot, stateSha256, journalSha256, withLeaseGuard, assertIdle,
+  withMigrationObservation,
+}) {
+  const fail = code => { throw new Error('MANUAL_WORKTREE_' + code); };
+  if (!root || !snapshotRoot || !/^[a-f0-9]{64}$/.test(stateSha256)
+      || !/^[a-f0-9]{64}$/.test(journalSha256)
+      || typeof withLeaseGuard !== 'function')
+    fail('CUSTODY_REQUIRED');
+  const paths = missionPaths(root, missionId);
+  const handle = await acquireLock(paths.lockPath);
+  try {
+    return await withLeaseGuard(async () => {
+      if (missionId !== legacyMissionOwner(missionId) || !missionId) fail('OWNER_INVALID');
+      await assertNoOtherIdentity(paths, missionId);
+      const stateBytes = await readFile(paths.statePath, 'utf8');
+      let current;
+      try { current = JSON.parse(stateBytes); } catch { fail('STATE_INVALID'); }
+      const replay = sha256(stateBytes) !== stateSha256;
+      const retained = current?.storeMetadata?.manualWorktreeParkingV1;
+      if (replay && (retained?.schemaVersion !== MANUAL_WORKTREE_PARKING_SCHEMA
+          || retained.missionId !== missionId || retained.stateSha256 !== stateSha256
+          || retained.journalSha256 !== journalSha256
+          || typeof retained.projectionPending !== 'boolean')) fail('STATE_MOVED');
+      const journal = await readFile(paths.eventPath, 'utf8');
+      if (!journal.endsWith('\n') || Buffer.byteLength(journal) > MAX_MISSION_AUDIT_BYTES)
+        fail('JOURNAL_INVALID');
+      const lines = journal.slice(0,-1).split('\n');
+      const original = lines.slice(0,3).join('\n') + '\n';
+      if (sha256(original) !== journalSha256 || (!replay && lines.length > 5)) fail('JOURNAL_MOVED');
+      let previous, timestamp;
+      try {
+        previous = JSON.parse(lines[2]);
+        timestamp = lines.length === 3 ? new Date().toISOString() : JSON.parse(lines[3]).timestamp;
+      } catch { fail('JOURNAL_INVALID'); }
+      const { state, next, completed, events } = deriveManualWorktreeParking(missionId,
+        replay ? retained.originalStateBytes : stateBytes, stateSha256, journalSha256, timestamp, fail);
+      const meta = state.storeMetadata;
+      if (previous.missionId !== missionId || previous.eventId !== meta.lastEventId
+          || previous.eventType !== 'MISSION_PARKED_FOR_REPAIR'
+          || previous.timestamp !== state.continuity.parkedAt
+          || !meta.processedEventIds.includes(previous.eventId)) fail('HISTORY_INVALID');
+
+      const suffix = events.map(e => JSON.stringify(e) + '\n');
+      const expected = original + suffix.join('');
+      if (replay && lines.length > 5) {
+        if (!journal.startsWith(expected)) fail('JOURNAL_CONFLICT');
+        verifyParkingSuccessor(completed, lines, current, fail);
+        const snapshot = await convergeParkingSnapshot(current, paths, snapshotRoot, journal, fail);
+        return {ok:true, missionId, revision:current.revision, eventId:current.storeMetadata.lastEventId,
+          attemptId:retained.attemptId, projectionOnly:true, projectionRecovered:snapshot.published, snapshot};
+      }
+      if (journal !== original + suffix.slice(0,lines.length - 3).join('')) fail('JOURNAL_CONFLICT');
+      if (replay) {
+        if (journal !== expected || (!isDeepStrictEqual(current,next)
+            && !isDeepStrictEqual(current,completed))) fail('COMMITTED_STATE_INVALID');
+      } else {
+        // Fresh lifecycle changes require a retained execution observation,
+        // not a worker heartbeat or a caller's idle boolean. The adapter owns
+        // that observation and the additional lease/history admission reads.
+        if (typeof withMigrationObservation !== 'function' || typeof assertIdle !== 'function')
+          fail('CUSTODY_REQUIRED');
+        let observed = false;
+        await withMigrationObservation(async () => {
+          if (observed) fail('MIGRATION_OBSERVATION_REUSED');
+          observed = true;
+          if (await assertIdle(state) !== true) fail('CUSTODY_UNPROVEN');
+          if (await readFile(paths.statePath,'utf8') !== stateBytes
+              || await readFile(paths.eventPath,'utf8') !== journal) fail('COMMIT_MOVED');
+          // A failed sync may leave a complete suffix readable by the next
+          // process. Confirm durability again before freeing capacity.
+          const file = await open(paths.eventPath,'a');
+          try {
+            if (journal !== expected) await file.writeFile(expected.slice(journal.length));
+            await file.sync();
+          } finally { await file.close(); }
+          if (await assertIdle(state) !== true
+              || await readFile(paths.eventPath,'utf8') !== expected
+              || await readFile(paths.statePath,'utf8') !== stateBytes) fail('COMMIT_MOVED');
+          await writeMissionJsonAtomically(paths.statePath,next,{ durable:true });
+          current = next;
+        });
+        if (!observed || current !== next) fail('MIGRATION_OBSERVATION_UNPROVEN');
+      }
+      // Verified committed state/journal owns its current projection. Recovery
+      // must not replay migration admission or require a new global idle claim.
+      const snapshot = await convergeParkingSnapshot(current, paths, snapshotRoot, expected, fail);
+      if (current.storeMetadata.manualWorktreeParkingV1.projectionPending)
+        await writeMissionJsonAtomically(paths.statePath,completed,{durable:true});
+      if (!isDeepStrictEqual(JSON.parse(await readFile(paths.statePath,'utf8')),completed)
+          || await readFile(paths.eventPath,'utf8') !== expected
+          || !await missionSnapshotMatches(completed, snapshotRoot))
+        fail('READBACK_FAILED');
+      return { ok:true, missionId, revision:completed.revision, eventId:events[1].eventId,
+        attemptId:completed.storeMetadata.manualWorktreeParkingV1.attemptId,
+        projectionRecovered:replay, snapshot };
+    });
+  } finally { await releaseLock(handle,paths.lockPath); }
 }
