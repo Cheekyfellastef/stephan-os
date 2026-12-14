@@ -9,6 +9,8 @@ import {
 
 const HEAD_A = 'a'.repeat(40);
 const HEAD_D = 'd'.repeat(40);
+const NO_PROOF_SAMPLE = Object.freeze({ outcome: 'NO_SAMPLE', healthOk: null, distOk: null,
+  gitCommitMatches: null, runtimeMarkerMatches: null });
 
 test('Windows build and verify steps use the controlled cmd npm wrapper', () => {
   assert.deepEqual(resolveNpmStep('win32', 'stephanos:build'), {
@@ -192,7 +194,8 @@ test('UI failure observation identifies the actual throwing boundary and preserv
     const original = Object.freeze(new TypeError('PRIVATE_THROWN_COMMAND_AND_PATH'));
     const fx = observedRefreshFixture(boundary, original);
     await assert.rejects(refreshStephanosUi4173(fx.options), error => {
-      assert.deepEqual(error.uiRefreshFailure, { phase, errorClass: 'TYPE_ERROR' });
+      assert.deepEqual(error.uiRefreshFailure, { phase, errorClass: 'TYPE_ERROR',
+        ...(phase === 'EXACT_HEAD_PROOF' ? { proofSample: NO_PROOF_SAMPLE } : {}) });
       assert.equal(Object.isFrozen(error.uiRefreshFailure), true);
       assert.equal(error.cause, original);
       assert.doesNotMatch(JSON.stringify(error.uiRefreshFailure), /PRIVATE_/);
@@ -210,7 +213,8 @@ test('UI failure observation includes original guard refusals without weakening 
   ]) await t.test(phase, async () => {
     const fx = observedRefreshFixture('never');
     await assert.rejects(refreshStephanosUi4173({ ...fx.options, ...change }), error => {
-      assert.deepEqual(error.uiRefreshFailure, { phase, errorClass: 'ERROR' });
+      assert.deepEqual(error.uiRefreshFailure, { phase, errorClass: 'ERROR',
+        ...(phase === 'EXACT_HEAD_PROOF' ? { proofSample: NO_PROOF_SAMPLE } : {}) });
       return true;
     });
     if (forbidden) assert.equal(fx.calls.includes(forbidden), false);
@@ -231,4 +235,157 @@ test('UI failure observation treats non-Error throws as unknown without reading 
     });
   }
   assert.equal(accessed, false);
+});
+
+async function runProofSampleSequence(t, samples) {
+  let elapsed = 0, calls = 0;
+  t.mock.method(Date, 'now', () => elapsed);
+  const result = await waitForExactHeadProof({ currentHead: HEAD_A, intervalMs: 0, timeoutMs: 100,
+    proofFn: async ({ currentHead }) => {
+      assert.equal(currentHead, HEAD_A);
+      assert.ok(calls < samples.length, 'The existing deadline must stop further sampling');
+      const sample = samples[calls++];
+      if (calls === samples.length) elapsed = 100;
+      if (sample instanceof Error) throw sample;
+      return sample;
+    },
+  });
+  assert.equal(calls, samples.length, 'Diagnostic changes must preserve retry count');
+  return result;
+}
+
+test('UI proof sample clears an earlier exception after the latest completed negative sample', async t => {
+  const negative = { ready: false, healthOk: true, distOk: false, gitCommitMatches: true,
+    runtimeMarkerMatches: false, health: { secret: 'PRIVATE_HEALTH' } };
+  const result = await runProofSampleSequence(t, [new Error('PRIVATE_EARLIER_FETCH_FAILURE'), negative]);
+  assert.equal(result.ready, false);
+  assert.equal(result.proof, negative);
+  assert.equal(result.error, 'served runtime did not converge to exact HEAD before timeout');
+  assert.deepEqual(result.proofSample, { outcome: 'NEGATIVE', healthOk: true, distOk: false,
+    gitCommitMatches: true, runtimeMarkerMatches: false });
+  assert.doesNotMatch(JSON.stringify(result.proofSample), /PRIVATE_/);
+});
+
+test('UI proof sample clears prior predicates and proof when the latest attempt throws', async t => {
+  const result = await runProofSampleSequence(t, [
+    { ready: false, healthOk: true, distOk: true, gitCommitMatches: false, runtimeMarkerMatches: false },
+    new TypeError('PRIVATE_LATEST_FETCH_FAILURE'),
+  ]);
+  assert.equal(result.ready, false);
+  assert.equal(result.proof, null, 'A previous completed sample must not be presented as the latest proof');
+  assert.equal(result.error, 'PRIVATE_LATEST_FETCH_FAILURE');
+  assert.deepEqual(result.proofSample, { ...NO_PROOF_SAMPLE, outcome: 'THREW' });
+});
+
+test('UI proof sample keeps eventual success and its original returned proof unchanged', async t => {
+  const success = { ready: true, currentHead: HEAD_A, gitCommit: HEAD_A };
+  const result = await runProofSampleSequence(t, [new Error('transient'), { ready: false }, success]);
+  assert.deepEqual(result, { ready: true, proof: success, error: '' });
+  assert.equal(result.proof, success);
+});
+
+test('UI proof sample contains only the latest completed predicates without evaluating getters', async t => {
+  let getters = 0;
+  const latest = Object.assign(Object.create({ gitCommitMatches: true }), { ready: false, healthOk: false });
+  Object.defineProperties(latest, {
+    distOk: { get() { getters += 1; throw new Error('PRIVATE_PREDICATE_GETTER'); } },
+    runtimeMarkerMatches: { value: 'PRIVATE_NOT_A_BOOLEAN' },
+    health: { get() { getters += 1; throw new Error('PRIVATE_HEALTH_GETTER'); } },
+  });
+  const result = await runProofSampleSequence(t, [
+    { ready: false, healthOk: true, distOk: true, gitCommitMatches: true, runtimeMarkerMatches: false }, latest,
+  ]);
+  assert.equal(getters, 0);
+  assert.equal(result.proof, latest);
+  assert.deepEqual(result.proofSample, { outcome: 'NEGATIVE', healthOk: false, distOk: null,
+    gitCommitMatches: null, runtimeMarkerMatches: null });
+  assert.equal(Object.isFrozen(result.proofSample), true);
+  assert.doesNotMatch(JSON.stringify(result.proofSample), /PRIVATE_/);
+});
+
+test('UI proof sample treats the original ready getter failure as a thrown latest attempt', async t => {
+  let readyReads = 0;
+  const sample = { get ready() { readyReads += 1; throw new Error('PRIVATE_READY_FAILURE'); },
+    healthOk: true, distOk: true, gitCommitMatches: true, runtimeMarkerMatches: true };
+  const result = await runProofSampleSequence(t, [sample]);
+  assert.equal(readyReads, 1, 'Do not add or remove acceptance-predicate reads');
+  assert.equal(result.proof, null);
+  assert.deepEqual(result.proofSample, { ...NO_PROOF_SAMPLE, outcome: 'THREW' });
+});
+
+test('UI proof sample reaches the actual refresh failure wrapper with the original effect prefix', async () => {
+  const fx = observedRefreshFixture('never');
+  fx.options.waitForExactHeadFn = ({ currentHead }) => {
+    fx.calls.push('proof');
+    return waitForExactHeadProof({ currentHead, timeoutMs: 0, proofFn: async () => ({ ready: false,
+      healthOk: true, distOk: true, gitCommitMatches: false, runtimeMarkerMatches: false,
+      marker: 'PRIVATE_MARKER', command: 'PRIVATE_COMMAND', health: { secret: 'PRIVATE_HEALTH' },
+    }) });
+  };
+  await assert.rejects(refreshStephanosUi4173(fx.options), error => {
+    assert.deepEqual(error.uiRefreshFailure, { phase: 'EXACT_HEAD_PROOF', errorClass: 'ERROR',
+      proofSample: { outcome: 'NEGATIVE', healthOk: true, distOk: true,
+        gitCommitMatches: false, runtimeMarkerMatches: false } });
+    assert.equal(Object.isFrozen(error.uiRefreshFailure.proofSample), true);
+    assert.doesNotMatch(JSON.stringify(error.uiRefreshFailure), /PRIVATE_/);
+    assert.match(error.message, /PRIVATE_LOG_PATH/, 'Existing private failure text remains private and unchanged');
+    return true;
+  });
+  assert.deepEqual(fx.calls, ['head', 'build', 'verify', 'head', 'health', 'head', 'restart',
+    'stop', 'head', 'start', 'proof']);
+});
+
+test('UI proof sample uses no-sample for an unobserved wait failure and ignores diagnostic accessors', async t => {
+  let getters = 0;
+  for (const [name, wait] of [
+    ['wait threw before reporting a sample', async () => { throw new Error('PRIVATE_WAIT_FAILURE'); }],
+    ['missing diagnostic', async () => ({ ready: false, proof: { healthOk: true }, error: 'PRIVATE_ERROR' })],
+    ['accessor diagnostic', async () => ({ ready: false, get proofSample() { getters += 1; throw new Error('PRIVATE_GETTER'); } })],
+  ]) await t.test(name, async () => {
+    const fx = observedRefreshFixture('never');
+    fx.options.waitForExactHeadFn = wait;
+    await assert.rejects(refreshStephanosUi4173(fx.options), error => {
+      assert.deepEqual(error.uiRefreshFailure.proofSample, NO_PROOF_SAMPLE);
+      assert.doesNotMatch(JSON.stringify(error.uiRefreshFailure), /PRIVATE_/);
+      return true;
+    });
+  });
+  assert.equal(getters, 0);
+});
+
+test('UI proof sample normalizes malformed imported diagnostics without exposing extra fields', async t => {
+  let getters = 0;
+  const valid = { outcome: 'NEGATIVE', healthOk: true, distOk: false, gitCommitMatches: null, runtimeMarkerMatches: null };
+  const malformed = { outcome: 'NEGATIVE', healthOk: true, distOk: 'PRIVATE_BOOLEAN',
+    get gitCommitMatches() { getters += 1; throw new Error('PRIVATE_GETTER'); },
+    runtimeMarkerMatches: new Boolean(false), message: 'PRIVATE_MESSAGE', stack: 'PRIVATE_STACK' };
+  const proxy = new Proxy(valid, { getOwnPropertyDescriptor() { getters += 1; throw new Error('PRIVATE_PROXY'); } });
+  for (const [name, input, expected] of [
+    ['wrong field types and getter', malformed, { ...valid, distOk: null }],
+    ['unknown outcome', { ...valid, outcome: 'PRIVATE_OUTCOME' }, NO_PROOF_SAMPLE],
+    ['thrown outcome cannot carry old values', { ...valid, outcome: 'THREW' }, { ...NO_PROOF_SAMPLE, outcome: 'THREW' }],
+    ['proxy', proxy, NO_PROOF_SAMPLE],
+  ]) await t.test(name, async () => {
+    const fx = observedRefreshFixture('never');
+    fx.options.waitForExactHeadFn = async () => ({ ready: false, proofSample: input });
+    await assert.rejects(refreshStephanosUi4173(fx.options), error => {
+      assert.deepEqual(error.uiRefreshFailure.proofSample, expected);
+      assert.doesNotMatch(JSON.stringify(error.uiRefreshFailure), /PRIVATE_/);
+      return true;
+    });
+  });
+  assert.equal(getters, 0);
+});
+
+test('UI proof sample rejects a revoked diagnostic proxy without masking the original refresh failure', async () => {
+  const { proxy, revoke } = Proxy.revocable({ outcome: 'NEGATIVE', healthOk: true }, {});
+  revoke();
+  const fx = observedRefreshFixture('never');
+  fx.options.waitForExactHeadFn = async () => ({ ready: false, error: 'PRIVATE_ORIGINAL_PROOF_FAILURE', proofSample: proxy });
+  await assert.rejects(refreshStephanosUi4173(fx.options), error => {
+    assert.match(error.message, /PRIVATE_ORIGINAL_PROOF_FAILURE/);
+    assert.deepEqual(error.uiRefreshFailure, { phase: 'EXACT_HEAD_PROOF', errorClass: 'ERROR', proofSample: NO_PROOF_SAMPLE });
+    assert.doesNotMatch(JSON.stringify(error.uiRefreshFailure), /PRIVATE_/);
+    return true;
+  });
 });

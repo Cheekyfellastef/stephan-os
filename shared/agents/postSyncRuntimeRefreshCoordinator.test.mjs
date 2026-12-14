@@ -15,7 +15,7 @@ import {
 import { collectPostSyncRefreshDebt, projectPostSyncSovereignRelayProof as projectSyncPolicyRelayProof }
   from '../../scripts/battle-bridge-github-sync-policy.mjs';
 import { getPostSyncOpenClawAdoptionScope } from './postSyncPluginSourceAdoptionV1.mjs';
-import { refreshStephanosUi4173 } from '../../scripts/refresh-stephanos-ui-4173.mjs';
+import { refreshStephanosUi4173, waitForExactHeadProof } from '../../scripts/refresh-stephanos-ui-4173.mjs';
 import { buildBattleBridgeOutboundBeacon, buildBattleBridgeOutboundBeaconBody,
   buildBattleBridgeOutboundBeaconMaterialBody } from '../../scripts/battle-bridge-outbound-health-beacon-core.mjs';
 
@@ -508,6 +508,133 @@ test('UI failure observation reaches the canonical public beacon as bounded hist
   assert.notEqual(buildBattleBridgeOutboundBeaconMaterialBody(buildBattleBridgeOutboundBeaconBody(changedBeacon)),
     buildBattleBridgeOutboundBeaconMaterialBody(buildBattleBridgeOutboundBeaconBody(beacon)),
     'A newly observed different phase must remain a material public update');
+});
+
+test('UI proof sample crosses actual refresh execution history and public beacon without admitting later targets', async () => {
+  let history = null;
+  const calls = [];
+  const execution = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B, changedPaths: ['main.js'],
+    adapters: {
+      refreshUi: ({ afterHead }) => refreshStephanosUi4173({ expectedHead: afterHead, currentHeadFn: () => B,
+        runStepFn: label => { calls.push(label); return true; },
+        probeHealthFn: async () => { calls.push('health'); return { reachable: false }; },
+        startServerFn: () => { calls.push('start'); return { pid: 123, logPath: 'PRIVATE_STARTUP_PATH' }; },
+        waitForExactHeadFn: ({ currentHead }) => waitForExactHeadProof({ currentHead, timeoutMs: 0,
+          proofFn: async () => { calls.push('proof'); return { ready: false,
+            healthOk: true, distOk: false, gitCommitMatches: true, runtimeMarkerMatches: false,
+            health: { token: 'PRIVATE_HEALTH' }, marker: 'PRIVATE_MARKER', command: 'PRIVATE_COMMAND' }; },
+        }),
+      }),
+      restartBackend: () => { calls.push('backend'); return pass(); },
+    },
+    onTargetComplete: (results, observation) => {
+      assert.deepEqual(results, []);
+      history = reducePostSyncTargetFailureHistory(history, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME, ...observation });
+    },
+  });
+  const sample = { outcome: 'NEGATIVE', healthOk: true, distOk: false, gitCommitMatches: true, runtimeMarkerMatches: false };
+  assert.equal(execution.ok, false);
+  assert.equal(execution.exactHeadProofOk, false);
+  assert.deepEqual(execution.results, []);
+  assert.deepEqual(calls, ['build-current-ui', 'verify-current-ui', 'health', 'start', 'proof']);
+  assert.deepEqual(execution.uiRefreshFailure.proofSample, sample);
+  assert.deepEqual(history.failures[0].uiRefreshFailure, { phase: 'EXACT_HEAD_PROOF', errorClass: 'ERROR', proofSample: sample });
+  assert.equal(history.failures[0].reportedSourceHead, '');
+  const roundtrip = projectPostSyncTargetFailureHistory(JSON.parse(JSON.stringify(history)),
+    { expectedSourceHead: B, nowMs: Date.parse(NEXT_OUTCOME_TIME) });
+  assert.deepEqual(roundtrip, history);
+  const beacon = buildBattleBridgeOutboundBeacon({ sourceHead: B, now: new Date(NEXT_OUTCOME_TIME),
+    statusRecords: { postSyncRefresh: { timestampUtc: NEXT_OUTCOME_TIME, afterHead: B,
+      classification: 'BLOCKED_REFRESH_FAILED', targetIds: [POST_SYNC_REFRESH_TARGETS.UI_4173],
+      resultTargets: [], exactHeadProofOk: false, targetFailureHistory: roundtrip } } });
+  const runtime = beacon.surfaces.find(surface => surface.id === 'postSyncRefresh').runtimeRefresh;
+  assert.deepEqual(runtime.targetFailureHistory.failures[0].uiRefreshFailure.proofSample, sample);
+  assert.equal(runtime.targetFailureHistory.failures[0].diagnosticOnly, true);
+  assert.deepEqual(runtime.resultTargets, []);
+  assert.doesNotMatch(buildBattleBridgeOutboundBeaconBody(beacon), /PRIVATE_/);
+});
+
+test('UI proof sample history projects own booleans only and never evaluates malformed diagnostic getters', () => {
+  let getterCalls = 0;
+  const noSample = { outcome: 'NO_SAMPLE', healthOk: null, distOk: null, gitCommitMatches: null, runtimeMarkerMatches: null };
+  const valid = { outcome: 'NEGATIVE', healthOk: false, distOk: true, gitCommitMatches: false, runtimeMarkerMatches: true };
+  const hostile = Object.assign(Object.create({ runtimeMarkerMatches: true }), { outcome: 'NEGATIVE', healthOk: false,
+    gitCommitMatches: 'PRIVATE_BOOLEAN', rawError: 'PRIVATE_ERROR', health: { token: 'PRIVATE_HEALTH' } });
+  Object.defineProperty(hostile, 'distOk', { get() { getterCalls += 1; throw new Error('PRIVATE_GETTER'); } });
+  const outcomeGetter = { get outcome() { getterCalls += 1; throw new Error('PRIVATE_OUTCOME_GETTER'); }, ...valid };
+  Object.defineProperty(outcomeGetter, 'outcome', { get() { getterCalls += 1; throw new Error('PRIVATE_OUTCOME_GETTER'); } });
+  const proxy = new Proxy(valid, { getOwnPropertyDescriptor() { getterCalls += 1; throw new Error('PRIVATE_PROXY'); } });
+  for (const [input, expected] of [
+    [hostile, { outcome: 'NEGATIVE', healthOk: false, distOk: null, gitCommitMatches: null, runtimeMarkerMatches: null }],
+    [outcomeGetter, noSample], [proxy, noSample], [null, noSample],
+    [{ ...valid, outcome: 'PRIVATE_OUTCOME' }, noSample],
+    [{ ...valid, outcome: 'THREW' }, { ...noSample, outcome: 'THREW' }],
+    [Object.assign([], valid), noSample],
+  ]) {
+    const history = reducePostSyncTargetFailureHistory(null, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME,
+      targetId: POST_SYNC_REFRESH_TARGETS.UI_4173, failureKind: 'INVOCATION_FAILED',
+      uiRefreshFailure: { phase: 'EXACT_HEAD_PROOF', errorClass: 'ERROR', proofSample: input, message: 'PRIVATE_MESSAGE' },
+    });
+    assert.deepEqual(history.failures[0].uiRefreshFailure.proofSample, expected);
+    assert.equal(Object.isFrozen(history.failures[0].uiRefreshFailure.proofSample), true);
+    assert.doesNotMatch(JSON.stringify(history), /PRIVATE_/);
+  }
+  assert.equal(getterCalls, 0);
+});
+
+test('UI proof sample history keeps only the latest failure and cannot revive older completed predicates', () => {
+  const complete = { outcome: 'NEGATIVE', healthOk: true, distOk: true, gitCommitMatches: true, runtimeMarkerMatches: true };
+  const failed = { outcome: 'THREW', healthOk: null, distOk: null, gitCommitMatches: null, runtimeMarkerMatches: null };
+  const observe = (previous, observedAtUtc, proofSample) => reducePostSyncTargetFailureHistory(previous,
+    { expectedSourceHead: B, observedAtUtc, targetId: POST_SYNC_REFRESH_TARGETS.UI_4173,
+      failureKind: 'INVOCATION_FAILED', uiRefreshFailure: { phase: 'EXACT_HEAD_PROOF', errorClass: 'ERROR', proofSample } });
+  const earlier = observe(null, OUTCOME_TIME, complete);
+  const latest = observe(earlier, NEXT_OUTCOME_TIME, { ...complete, outcome: 'THREW' });
+  assert.equal(latest.failures.length, 1);
+  assert.deepEqual(latest.failures[0].uiRefreshFailure.proofSample, failed);
+  assert.deepEqual(observe(latest, OUTCOME_TIME, complete), latest, 'Older evidence cannot replace the latest refusal');
+  assert.deepEqual(projectPostSyncTargetFailureHistory(JSON.parse(JSON.stringify(latest)),
+    { expectedSourceHead: B, nowMs: Date.parse(NEXT_OUTCOME_TIME) }), latest);
+  assert.equal(latest.historical, true);
+  assert.equal(latest.diagnosticOnly, true);
+  const body = history => buildBattleBridgeOutboundBeaconBody(buildBattleBridgeOutboundBeacon({ sourceHead: B,
+    now: new Date(NEXT_OUTCOME_TIME), statusRecords: { postSyncRefresh: { timestampUtc: NEXT_OUTCOME_TIME,
+      afterHead: B, classification: 'BLOCKED_REFRESH_FAILED', targetIds: [POST_SYNC_REFRESH_TARGETS.UI_4173],
+      resultTargets: [], exactHeadProofOk: false, targetFailureHistory: history } } }));
+  assert.notEqual(buildBattleBridgeOutboundBeaconMaterialBody(body(earlier)),
+    buildBattleBridgeOutboundBeaconMaterialBody(body(latest)), 'A changed latest-sample outcome is a material diagnostic update');
+});
+
+test('UI proof sample history preserves legacy absence and ignores samples outside the exact-head phase', () => {
+  let getterCalls = 0;
+  const sample = { outcome: 'NEGATIVE', healthOk: true, distOk: false, gitCommitMatches: true, runtimeMarkerMatches: false };
+  const exact = { phase: 'EXACT_HEAD_PROOF', errorClass: 'ERROR' };
+  const accessor = { ...exact, get proofSample() { getterCalls += 1; throw new Error('PRIVATE_GETTER'); } };
+  for (const input of [exact, accessor, { phase: 'VERIFY', errorClass: 'ERROR', proofSample: sample }]) {
+    const history = reducePostSyncTargetFailureHistory(null, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME,
+      targetId: POST_SYNC_REFRESH_TARGETS.UI_4173, failureKind: 'INVOCATION_FAILED', uiRefreshFailure: input });
+    assert.equal(Object.hasOwn(history.failures[0].uiRefreshFailure, 'proofSample'), false);
+  }
+  assert.equal(getterCalls, 0);
+});
+
+test('UI proof sample history and public beacon tolerate a revoked diagnostic proxy', () => {
+  const { proxy, revoke } = Proxy.revocable({ outcome: 'NEGATIVE', healthOk: true }, {});
+  revoke();
+  const history = reducePostSyncTargetFailureHistory(null, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME,
+    targetId: POST_SYNC_REFRESH_TARGETS.UI_4173, failureKind: 'INVOCATION_FAILED',
+    uiRefreshFailure: { phase: 'EXACT_HEAD_PROOF', errorClass: 'ERROR', proofSample: proxy } });
+  const noSample = { outcome: 'NO_SAMPLE', healthOk: null, distOk: null, gitCommitMatches: null, runtimeMarkerMatches: null };
+  assert.deepEqual(history.failures[0].uiRefreshFailure.proofSample, noSample);
+  assert.equal(history.failures[0].blocker, 'REFRESH_TARGET_INVOCATION_FAILED');
+  assert.equal(history.failures[0].reportedSourceHead, '');
+  const beacon = buildBattleBridgeOutboundBeacon({ sourceHead: B, now: new Date(NEXT_OUTCOME_TIME),
+    statusRecords: { postSyncRefresh: { timestampUtc: NEXT_OUTCOME_TIME, afterHead: B,
+      classification: 'BLOCKED_REFRESH_FAILED', targetIds: [POST_SYNC_REFRESH_TARGETS.UI_4173],
+      resultTargets: [], exactHeadProofOk: false, targetFailureHistory: history } } });
+  const runtime = beacon.surfaces.find(surface => surface.id === 'postSyncRefresh').runtimeRefresh;
+  assert.deepEqual(runtime.targetFailureHistory.failures[0].uiRefreshFailure.proofSample, noSample);
+  assert.deepEqual(runtime.resultTargets, []);
 });
 
 test('checkpoint publication failure after a proven handler is never a target invocation failure', async () => {
