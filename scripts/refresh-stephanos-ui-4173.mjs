@@ -184,6 +184,24 @@ export function startStaticServerDetached({
   };
 }
 
+const UI_PROOF_SAMPLE_FIELDS = Object.freeze(['healthOk', 'distOk', 'gitCommitMatches', 'runtimeMarkerMatches']);
+const UI_PROOF_SAMPLE_OUTCOMES = new Set(['NEGATIVE', 'THREW', 'NO_SAMPLE']);
+
+function ownUiProofField(value, key) {
+  if (!value || typeof value !== 'object' || nodeTypes.isProxy(value) || Array.isArray(value)) return undefined;
+  const field = Object.getOwnPropertyDescriptor(value, key);
+  return field && Object.hasOwn(field, 'value') ? field.value : undefined;
+}
+
+function uiProofSample(outcome, value) {
+  const sample = { outcome: UI_PROOF_SAMPLE_OUTCOMES.has(outcome) ? outcome : 'NO_SAMPLE' };
+  for (const key of UI_PROOF_SAMPLE_FIELDS) {
+    const field = sample.outcome === 'NEGATIVE' ? ownUiProofField(value, key) : undefined;
+    sample[key] = typeof field === 'boolean' ? field : null;
+  }
+  return Object.freeze(sample);
+}
+
 export async function waitForExactHeadProof({
   currentHead,
   proofFn = collectServedRuntimeExactHeadProof,
@@ -194,6 +212,7 @@ export async function waitForExactHeadProof({
   const deadline = Date.now() + timeoutMs;
   let last = null;
   let lastError = '';
+  let proofSample = uiProofSample('NO_SAMPLE');
 
   do {
     try {
@@ -201,7 +220,11 @@ export async function waitForExactHeadProof({
       if (last?.ready === true) {
         return { ready: true, proof: last, error: '' };
       }
+      lastError = '';
+      proofSample = uiProofSample('NEGATIVE', last);
     } catch (error) {
+      last = null;
+      proofSample = uiProofSample('THREW');
       lastError = error?.message || String(error);
     }
 
@@ -213,6 +236,7 @@ export async function waitForExactHeadProof({
     ready: false,
     proof: last,
     error: lastError || 'served runtime did not converge to exact HEAD before timeout',
+    proofSample,
   };
 }
 
@@ -222,7 +246,7 @@ const UI_REFRESH_ERROR_PROTOTYPES = new Map([
   [URIError.prototype, 'URI_ERROR'], [EvalError.prototype, 'EVAL_ERROR'], [AggregateError.prototype, 'AGGREGATE_ERROR'],
 ]);
 
-function uiRefreshFailure(error, phase) {
+function uiRefreshFailure(error, phase, proofSample) {
   // Preserve existing private Error messages without evaluating caller getters.
   // Only the separate closed diagnostic is eligible for durable/public history.
   const nativeError = nodeTypes.isNativeError(error);
@@ -231,6 +255,8 @@ function uiRefreshFailure(error, phase) {
   Object.defineProperty(failure, 'uiRefreshFailure', { value: Object.freeze({
     phase,
     errorClass: nativeError ? UI_REFRESH_ERROR_PROTOTYPES.get(Object.getPrototypeOf(error)) || 'UNKNOWN' : 'UNKNOWN',
+    ...(phase === 'EXACT_HEAD_PROOF'
+      ? { proofSample: uiProofSample(ownUiProofField(proofSample, 'outcome'), proofSample) } : {}),
   }) });
   return failure;
 }
@@ -247,6 +273,7 @@ export async function refreshStephanosUi4173({
   waitForExactHeadFn = waitForExactHeadProof,
 } = {}) {
   let phase = 'HEAD_CHECK';
+  let proofSample;
   try {
     const expected = String(expectedHead || '').trim().toLowerCase();
     if (!/^[0-9a-f]{40}$/.test(expected)) throw new Error('UI_4173_REFRESH_EXPECTED_HEAD_REQUIRED');
@@ -287,6 +314,7 @@ export async function refreshStephanosUi4173({
     phase = 'EXACT_HEAD_PROOF';
     const exactHead = await waitForExactHeadFn({ currentHead: expected });
     if (!exactHead.ready) {
+      proofSample = ownUiProofField(exactHead, 'proofSample');
       throw new Error(`Replacement 4173 server failed exact-head proof (${exactHead.error || 'unknown proof failure'}). Logs: ${start.logPath || 'unavailable'}`);
     }
 
@@ -300,7 +328,7 @@ export async function refreshStephanosUi4173({
       exactHeadProof: exactHead.proof,
     };
   } catch (error) {
-    throw uiRefreshFailure(error, phase);
+    throw uiRefreshFailure(error, phase, proofSample);
   }
 }
 

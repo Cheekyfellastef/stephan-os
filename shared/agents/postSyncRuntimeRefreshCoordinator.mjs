@@ -992,16 +992,29 @@ const UI_REFRESH_FAILURE_PHASES = new Set(['HEAD_CHECK', 'BUILD', 'VERIFY', 'HEA
   'RESTART_REQUEST', 'STOP_WAIT', 'DETACHED_START', 'EXACT_HEAD_PROOF']);
 const UI_REFRESH_ERROR_CLASSES = new Set(['ERROR', 'TYPE_ERROR', 'RANGE_ERROR', 'SYNTAX_ERROR',
   'REFERENCE_ERROR', 'URI_ERROR', 'EVAL_ERROR', 'AGGREGATE_ERROR']);
+const UI_PROOF_SAMPLE_FIELDS = Object.freeze(['healthOk', 'distOk', 'gitCommitMatches', 'runtimeMarkerMatches']);
+const UI_PROOF_SAMPLE_OUTCOMES = new Set(['NEGATIVE', 'THREW', 'NO_SAMPLE']);
 function ownDiagnosticField(value, key) {
   if (!value || typeof value !== 'object' || nodeTypes.isProxy(value)) return undefined;
   const field = Object.getOwnPropertyDescriptor(value, key);
   return field && Object.hasOwn(field, 'value') ? field.value : undefined;
 }
+function projectUiProofSample(value) {
+  const outcome = nodeTypes.isProxy(value) || Array.isArray(value) ? undefined : ownDiagnosticField(value, 'outcome');
+  const sample = { outcome: UI_PROOF_SAMPLE_OUTCOMES.has(outcome) ? outcome : 'NO_SAMPLE' };
+  for (const key of UI_PROOF_SAMPLE_FIELDS) {
+    const field = sample.outcome === 'NEGATIVE' ? ownDiagnosticField(value, key) : undefined;
+    sample[key] = typeof field === 'boolean' ? field : null;
+  }
+  return Object.freeze(sample);
+}
 function projectUiRefreshFailure(value) {
   const phase = ownDiagnosticField(value, 'phase');
   const errorClass = ownDiagnosticField(value, 'errorClass');
+  const proofSample = phase === 'EXACT_HEAD_PROOF' ? ownDiagnosticField(value, 'proofSample') : undefined;
   return Object.freeze({ phase: UI_REFRESH_FAILURE_PHASES.has(phase) ? phase : 'UNKNOWN',
-    errorClass: UI_REFRESH_ERROR_CLASSES.has(errorClass) ? errorClass : 'UNKNOWN' });
+    errorClass: UI_REFRESH_ERROR_CLASSES.has(errorClass) ? errorClass : 'UNKNOWN',
+    ...(proofSample !== undefined ? { proofSample: projectUiProofSample(proofSample) } : {}) });
 }
 
 export function projectPostSyncTargetFailureHistory(value, { expectedSourceHead = '', nowMs } = {}) {
