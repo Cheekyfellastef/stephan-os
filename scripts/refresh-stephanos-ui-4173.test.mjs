@@ -157,3 +157,78 @@ test('refresh child blocks an expected-head change before build or restart mutat
   }), /UI_4173_REFRESH_EXPECTED_HEAD_MISMATCH/);
   assert.deepEqual(steps, ['build-current-ui', 'verify-current-ui']);
 });
+
+function observedRefreshFixture(failAt, thrown = new TypeError('PRIVATE_REFRESH_ERROR')) {
+  const calls = [];
+  const observe = (name, result) => {
+    calls.push(name);
+    if (name === failAt) throw thrown;
+    return result;
+  };
+  return { calls, options: {
+    expectedHead: HEAD_A,
+    currentHeadFn: () => observe('head', HEAD_A),
+    runStepFn: label => observe(label === 'build-current-ui' ? 'build' : 'verify', true),
+    probeHealthFn: async () => observe('health', { reachable: true }),
+    requestRestartFn: async () => observe('restart', { accepted: true }),
+    waitForHealthStateFn: async () => observe('stop', { reached: true }),
+    startServerFn: () => observe('start', { started: true, pid: 123, logPath: 'PRIVATE_LOG_PATH' }),
+    waitForExactHeadFn: async () => observe('proof', { ready: true, proof: { ready: true, currentHead: HEAD_A } }),
+  } };
+}
+
+test('UI failure observation identifies the actual throwing boundary and preserves the executed prefix', async t => {
+  const cases = [
+    ['head', 'HEAD_CHECK', ['head']],
+    ['build', 'BUILD', ['head', 'build']],
+    ['verify', 'VERIFY', ['head', 'build', 'verify']],
+    ['health', 'HEALTH_PROBE', ['head', 'build', 'verify', 'head', 'health']],
+    ['restart', 'RESTART_REQUEST', ['head', 'build', 'verify', 'head', 'health', 'head', 'restart']],
+    ['stop', 'STOP_WAIT', ['head', 'build', 'verify', 'head', 'health', 'head', 'restart', 'stop']],
+    ['start', 'DETACHED_START', ['head', 'build', 'verify', 'head', 'health', 'head', 'restart', 'stop', 'head', 'start']],
+    ['proof', 'EXACT_HEAD_PROOF', ['head', 'build', 'verify', 'head', 'health', 'head', 'restart', 'stop', 'head', 'start', 'proof']],
+  ];
+  for (const [boundary, phase, prefix] of cases) await t.test(phase, async () => {
+    const original = Object.freeze(new TypeError('PRIVATE_THROWN_COMMAND_AND_PATH'));
+    const fx = observedRefreshFixture(boundary, original);
+    await assert.rejects(refreshStephanosUi4173(fx.options), error => {
+      assert.deepEqual(error.uiRefreshFailure, { phase, errorClass: 'TYPE_ERROR' });
+      assert.equal(Object.isFrozen(error.uiRefreshFailure), true);
+      assert.equal(error.cause, original);
+      assert.doesNotMatch(JSON.stringify(error.uiRefreshFailure), /PRIVATE_/);
+      return true;
+    });
+    assert.deepEqual(fx.calls, prefix, 'No later refresh operation may run after the original failure');
+  });
+});
+
+test('UI failure observation includes original guard refusals without weakening head stop or proof checks', async t => {
+  for (const [phase, change, forbidden] of [
+    ['HEAD_CHECK', { expectedHead: HEAD_D }, 'build'],
+    ['STOP_WAIT', { waitForHealthStateFn: async () => ({ reached: false }) }, 'start'],
+    ['EXACT_HEAD_PROOF', { waitForExactHeadFn: async () => ({ ready: false, error: 'PRIVATE_PROOF_ERROR' }) }, null],
+  ]) await t.test(phase, async () => {
+    const fx = observedRefreshFixture('never');
+    await assert.rejects(refreshStephanosUi4173({ ...fx.options, ...change }), error => {
+      assert.deepEqual(error.uiRefreshFailure, { phase, errorClass: 'ERROR' });
+      return true;
+    });
+    if (forbidden) assert.equal(fx.calls.includes(forbidden), false);
+  });
+});
+
+test('UI failure observation treats non-Error throws as unknown without reading private object getters', async () => {
+  let accessed = false;
+  const hostile = { get message() { accessed = true; throw new Error('PRIVATE_GETTER'); } };
+  for (const thrown of [undefined, 'PRIVATE_STRING', hostile]) {
+    const fx = observedRefreshFixture('build', thrown);
+    // The fixture default is intentionally bypassed for an undefined throw.
+    fx.options.runStepFn = () => { throw thrown; };
+    await assert.rejects(refreshStephanosUi4173(fx.options), error => {
+      assert.deepEqual(error.uiRefreshFailure, { phase: 'BUILD', errorClass: 'UNKNOWN' });
+      assert.equal(error.message, 'UI_4173_REFRESH_FAILED');
+      return true;
+    });
+  }
+  assert.equal(accessed, false);
+});

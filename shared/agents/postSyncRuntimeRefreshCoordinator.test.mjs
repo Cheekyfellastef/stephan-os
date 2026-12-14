@@ -15,6 +15,9 @@ import {
 import { collectPostSyncRefreshDebt, projectPostSyncSovereignRelayProof as projectSyncPolicyRelayProof }
   from '../../scripts/battle-bridge-github-sync-policy.mjs';
 import { getPostSyncOpenClawAdoptionScope } from './postSyncPluginSourceAdoptionV1.mjs';
+import { refreshStephanosUi4173 } from '../../scripts/refresh-stephanos-ui-4173.mjs';
+import { buildBattleBridgeOutboundBeacon, buildBattleBridgeOutboundBeaconBody,
+  buildBattleBridgeOutboundBeaconMaterialBody } from '../../scripts/battle-bridge-outbound-health-beacon-core.mjs';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -405,6 +408,106 @@ test('terminal target observation distinguishes refusal invocation and missing h
     assert.equal(history.failures[0].reportedSourceHead, kind === 'RESULT_UNPROVEN' ? B : '');
     assert.equal(JSON.stringify(history).includes('PRIVATE_'), false);
   }
+});
+
+test('UI failure observation survives the actual refresh invocation and canonical history without authorizing later targets', async () => {
+  let history = null;
+  const calls = [];
+  const execution = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B, changedPaths: ['main.js'],
+    adapters: {
+      refreshUi: ({ afterHead }) => refreshStephanosUi4173({ expectedHead: afterHead,
+        currentHeadFn: () => B,
+        runStepFn: label => { calls.push(label); if (label === 'verify-current-ui') throw new SyntaxError('PRIVATE_COMMAND_PATH_AND_STACK'); },
+        probeHealthFn: async () => { calls.push('health'); return { reachable: false }; },
+      }),
+      restartBackend: () => { calls.push('backend'); return pass(); },
+    },
+    onTargetComplete: (results, observation) => {
+      assert.deepEqual(results, []);
+      history = reducePostSyncTargetFailureHistory(history, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME, ...observation });
+    },
+  });
+  assert.equal(execution.ok, false);
+  assert.equal(execution.exactHeadProofOk, false);
+  assert.deepEqual(execution.results, []);
+  assert.deepEqual(calls, ['build-current-ui', 'verify-current-ui']);
+  const row = history.failures[0];
+  assert.equal(row.failureKind, 'INVOCATION_FAILED');
+  assert.equal(row.blocker, 'REFRESH_TARGET_INVOCATION_FAILED');
+  assert.equal(row.reportedSourceHead, '');
+  assert.deepEqual(row.uiRefreshFailure, { phase: 'VERIFY', errorClass: 'SYNTAX_ERROR' });
+  assert.doesNotMatch(JSON.stringify(history), /PRIVATE_/);
+  assert.deepEqual(projectPostSyncTargetFailureHistory(JSON.parse(JSON.stringify(history)),
+    { expectedSourceHead: B, nowMs: Date.parse(NEXT_OUTCOME_TIME) }), history);
+});
+
+test('UI failure observation falls back to unknown for unannotated errors and never evaluates diagnostic getters', async () => {
+  let accessed = false;
+  const withGetter = new Error('PRIVATE_RAW_ERROR');
+  Object.defineProperty(withGetter, 'uiRefreshFailure', { get() { accessed = true; throw new Error('PRIVATE_DIAGNOSTIC_GETTER'); } });
+  const inherited = Object.create({ phase: 'BUILD', errorClass: 'TYPE_ERROR' });
+  const withInherited = Object.assign(new Error('PRIVATE_RAW_ERROR'), { uiRefreshFailure: inherited });
+  for (const thrown of [new Error('PRIVATE_UNANNOTATED'), withGetter, withInherited]) {
+    let observed;
+    const execution = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B, changedPaths: ['main.js'],
+      adapters: { refreshUi: () => { throw thrown; } }, onTargetComplete: (_, value) => { observed = value; } });
+    assert.equal(execution.ok, false);
+    assert.deepEqual(observed.uiRefreshFailure, { phase: 'UNKNOWN', errorClass: 'UNKNOWN' });
+    assert.doesNotMatch(JSON.stringify(observed), /PRIVATE_/);
+  }
+  assert.equal(accessed, false);
+});
+
+test('UI failure observation preserves legacy absence and ignores diagnostics outside UI invocation failures', () => {
+  const raw = { schemaVersion: 'stephanos.post-sync-target-failure-history.v1', expectedSourceHead: B,
+    failures: [{ targetId: POST_SYNC_REFRESH_TARGETS.UI_4173, failureKind: 'INVOCATION_FAILED',
+      observedAtUtc: OUTCOME_TIME, reportedSourceHead: '', blocker: 'REFRESH_TARGET_INVOCATION_FAILED' }] };
+  const project = value => projectPostSyncTargetFailureHistory(value, { expectedSourceHead: B, nowMs: Date.parse(NEXT_OUTCOME_TIME) });
+  assert.equal(Object.hasOwn(project(raw).failures[0], 'uiRefreshFailure'), false, 'Do not invent historical phase observations');
+  const enriched = { ...raw, failures: [{ ...raw.failures[0], uiRefreshFailure: {
+    phase: 'PRIVATE_PHASE', errorClass: 'PRIVATE_CLASS', message: 'PRIVATE_RAW', stack: 'PRIVATE_STACK', path: 'PRIVATE_PATH',
+  } }] };
+  assert.deepEqual(project(enriched).failures[0].uiRefreshFailure, { phase: 'UNKNOWN', errorClass: 'UNKNOWN' });
+  assert.doesNotMatch(JSON.stringify(project(enriched)), /PRIVATE_/);
+  for (const change of [
+    { targetId: POST_SYNC_REFRESH_TARGETS.BACKEND_8787 },
+    { failureKind: 'HANDLER_MISSING', blocker: 'REFRESH_TARGET_HANDLER_MISSING' },
+    { failureKind: 'RESULT_UNPROVEN', blocker: 'REFRESH_TARGET_PROOF_FAILED' },
+  ]) {
+    const other = project({ ...enriched, failures: [{ ...enriched.failures[0], ...change }] });
+    assert.equal(Object.hasOwn(other.failures[0], 'uiRefreshFailure'), false);
+  }
+});
+
+test('UI failure observation reaches the canonical public beacon as bounded historical data only', () => {
+  const now = new Date(NEXT_OUTCOME_TIME);
+  const history = reducePostSyncTargetFailureHistory(null, { expectedSourceHead: B,
+    observedAtUtc: OUTCOME_TIME, targetId: POST_SYNC_REFRESH_TARGETS.UI_4173,
+    failureKind: 'INVOCATION_FAILED', uiRefreshFailure: { phase: 'VERIFY', errorClass: 'SYNTAX_ERROR' },
+  });
+  const input = { timestampUtc: now.toISOString(), afterHead: B, classification: 'REFRESH_READY',
+    targetIds: [POST_SYNC_REFRESH_TARGETS.UI_4173], resultTargets: [], exactHeadProofOk: false,
+    targetFailureHistory: { ...history, failures: [{ ...history.failures[0],
+      uiRefreshFailure: { ...history.failures[0].uiRefreshFailure, message: 'PRIVATE_MESSAGE', stack: 'PRIVATE_STACK',
+        path: 'PRIVATE_PATH', command: 'PRIVATE_COMMAND', cause: { token: 'PRIVATE_TOKEN' } },
+    }] } };
+  const beacon = buildBattleBridgeOutboundBeacon({ sourceHead: B, now, statusRecords: { postSyncRefresh: input } });
+  const runtime = beacon.surfaces.find(surface => surface.id === 'postSyncRefresh').runtimeRefresh;
+  const row = runtime.targetFailureHistory.failures[0];
+  assert.deepEqual(row.uiRefreshFailure, { phase: 'VERIFY', errorClass: 'SYNTAX_ERROR' });
+  assert.equal(row.ageMs, 60_000);
+  assert.equal(row.historical, true);
+  assert.equal(row.diagnosticOnly, true);
+  assert.deepEqual(runtime.resultTargets, []);
+  assert.equal(runtime.classification, 'REFRESH_READY');
+  assert.doesNotMatch(buildBattleBridgeOutboundBeaconBody(beacon), /PRIVATE_/);
+
+  const changed = { ...input, targetFailureHistory: { ...history,
+    failures: [{ ...history.failures[0], uiRefreshFailure: { phase: 'BUILD', errorClass: 'SYNTAX_ERROR' } }] } };
+  const changedBeacon = buildBattleBridgeOutboundBeacon({ sourceHead: B, now, statusRecords: { postSyncRefresh: changed } });
+  assert.notEqual(buildBattleBridgeOutboundBeaconMaterialBody(buildBattleBridgeOutboundBeaconBody(changedBeacon)),
+    buildBattleBridgeOutboundBeaconMaterialBody(buildBattleBridgeOutboundBeaconBody(beacon)),
+    'A newly observed different phase must remain a material public update');
 });
 
 test('checkpoint publication failure after a proven handler is never a target invocation failure', async () => {
