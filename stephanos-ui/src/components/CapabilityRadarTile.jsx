@@ -7,17 +7,18 @@ import { buildCapabilityHandoff, scoreCapabilityCandidate } from '../../../share
 const FILTERS = ['all', 'high-fit', 'zero-cost', 'local-first', 'needs-review', 'risk-flagged', 'agent-related', 'memory-rag', 'openclaw-related', 'vr-xr-related', 'external-scout'];
 
 const EXTERNAL_SCOUT_DOMAINS = [
-  { id: 'openclaw-ecosystem', name: 'OpenClaw Ecosystem', description: 'ClawHub skills, plugins, MCP servers, A2A capabilities', url: 'https://github.com/openclaw' },
-  { id: 'mcp-clawhub', name: 'MCP Servers & ClawHub', description: 'Model Context Protocol servers and OpenClaw skill marketplace', url: 'https://mcpservers.org' },
-  { id: 'chatgpt-sites-community', name: 'ChatGPT Sites & Community', description: 'Community showcase of ChatGPT-powered sites, GPTs directory, custom actions', url: 'https://community.openai.com' },
-  { id: 'openai-showcases', name: 'OpenAI Official Showcases', description: 'Official OpenAI examples, API reference, model cards and integration guides', url: 'https://platform.openai.com/showcase' },
-  { id: 'github-discovery', name: 'GitHub Discovery', description: 'Trending AI/ML repositories, open-source agent frameworks, automation tools', url: 'https://github.com/trending?l=javascript&since=week' },
-  { id: 'huggingface-models-spaces', name: 'Hugging Face Models & Spaces', description: 'Model hub, demo spaces, papers repository for discovery and evaluation', url: 'https://huggingface.co/spaces' },
-  { id: 'local-ai-runtimes', name: 'Local AI Runtimes', description: 'Ollama alternatives, inference engines, model quantization tools', url: 'https://huggingface.co/models?sort=trending' },
-  { id: 'agent-frameworks', name: 'Agent Frameworks', description: 'LangGraph, AutoGen, LlamaIndex patterns for stateful workflows', url: 'https://github.com/langchain-ai/langgraph' },
-  { id: 'browser-computer-use', name: 'Browser & Computer Use', description: 'Local-first browser automation tools with approval gating', url: 'https://mcpservers.org' },
-  { id: 'memory-rag-systems', name: 'Memory & RAG Systems', description: 'Local retrieval, snapshot search, project memory patterns', url: 'https://github.com/run-llama/llama_index' },
-  { id: 'vr-xr-assets', name: 'VR/XR Assets & Tools', description: 'Immersive interfaces, 3D workspace tools, spatial computing for agent interaction', url: 'https://github.com/topics/webxr' },
+  { id: 'mcp-servers', name: 'MCP Servers Registry', description: 'Model Context Protocol server implementations', url: 'https://github.com/modelcontextprotocol/servers', category: 'protocols', sovereigntyClass: 'unknown', freshness: 'unknown' },
+  { id: 'mcpservers-org', name: 'mcpservers.org Directory', description: 'Curated MCP servers discovery and documentation', url: 'https://mcpservers.org', category: 'directories', sovereigntyClass: 'unknown', freshness: 'unknown' },
+  { id: 'openclaw-ecosystem', name: 'OpenClaw Ecosystem', description: 'ClawHub skills, plugins, MCP servers, A2A capabilities', url: 'https://github.com/openclaw', category: 'platforms', sovereigntyClass: 'unknown', freshness: 'unknown' },
+  { id: 'openai-showcases', name: 'OpenAI Showcases', description: 'Official GPTs showcase and custom actions examples', url: 'https://gpt-openai-com.ghost.io/category/showcase/', category: 'showcases', sovereigntyClass: 'unknown', freshness: 'unknown' },
+  { id: 'github-trending-ai', name: 'GitHub Trending AI/ML', description: 'Trending repositories filtered for AI/machine learning topics', url: 'https://github.com/topics?q=artificial-intelligence&sort=trending', category: 'repositories', sovereigntyClass: 'unknown', freshness: 'unknown' },
+  { id: 'huggingface-spaces', name: 'Hugging Face Spaces', description: 'Demo spaces showcasing machine learning applications', url: 'https://huggingface.co/spaces', category: 'demos', sovereigntyClass: 'unknown', freshness: 'unknown' },
+  { id: 'huggingface-models', name: 'Hugging Face Models', description: 'Model hub with thousands of pretrained models', url: 'https://huggingface.co/models', category: 'models', sovereigntyClass: 'unknown', freshness: 'unknown' },
+  { id: 'langgraph', name: 'LangGraph Framework', description: 'Stateful multi-agent orchestration framework', url: 'https://github.com/langchain-ai/langgraph', category: 'frameworks', sovereigntyClass: 'unknown', freshness: 'unknown' },
+  { id: 'llama-index', name: 'LlamaIndex Framework', description: 'RAG and data framework for LLM applications', url: 'https://github.com/run-llama/llama_index', category: 'frameworks', sovereigntyClass: 'unknown', freshness: 'unknown' },
+  { id: 'ollama', name: 'Ollama Local Inference', description: 'Local-first LLM inference runtime', url: 'https://github.com/ollama/ollama', category: 'runtimes', sovereigntyClass: 'unknown', freshness: 'unknown' },
+  { id: 'awesome-agents-2026', name: 'Awesome AI Agents 2026', description: 'Curated list of AI agent frameworks and tools (2026 edition)', url: 'https://github.com/caramaschiHG/awesome-ai-agents-2026', category: 'curated-lists', sovereigntyClass: 'unknown', freshness: 'unknown' },
+  { id: 'vr-xr-webxr', name: 'WebXR & VR Assets', description: 'WebXR repositories and immersive computing topics', url: 'https://github.com/topics/webxr', category: 'immersive', sovereigntyClass: 'unknown', freshness: 'unknown' },
 ];
 
 export default function CapabilityRadarTile({ uiLayout, togglePanel, runtimeStatusModel }) {
@@ -86,10 +87,21 @@ export default function CapabilityRadarTile({ uiLayout, togglePanel, runtimeStat
               <h5>{domain.name}</h5>
               <p>{domain.description}</p>
               <ul className="scout-metadata">
-                <li><strong>Category:</strong> {domain.id.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}</li>
-                <li><strong>Sovereignty Class:</strong> local-first / open-source</li>
-                <li><strong>Freshness:</strong> monitored</li>
+                <li><strong>Category:</strong> {domain.category.charAt(0).toUpperCase() + domain.category.slice(1)}</li>
+                <li><strong>Sovereignty Class:</strong> {domain.sovereigntyClass ? `unknown (verify: ${domain.url})` : 'unknown'}</li>
+                <li><strong>Freshness:</strong> {domain.freshness || 'unknown'}</li>
+                <li><strong>License/Reuse:</strong> unknown (curated link, verify per-source)</li>
               </ul>
+              {/* Per-source External Mind Status Card */}
+              <div className="external-mind-status-card">
+                <h6>📊 Source Status</h6>
+                <ul className="mind-status-list">
+                  <li><strong>Discovered:</strong> ✓ Yes (curated)</li>
+                  <li><strong>Connected:</strong> ✗ No (read-only links)</li>
+                  <li><strong>Sandboxed:</strong> ✗ No</li>
+                  <li><strong>Live feed:</strong> ✗ No (static curated list)</li>
+                </ul>
+              </div>
               <div className="scout-actions">
                 <a href={domain.url} target="_blank" rel="noreferrer" className="primary-action">Browse Source →</a>
                 <button type="button" className="secondary-action" onClick={() => setFilter('external-scout')}>View Candidates</button>
@@ -119,9 +131,17 @@ export default function CapabilityRadarTile({ uiLayout, togglePanel, runtimeStat
         <p className="muted">Tracked ecosystems and repositories (static seed mode). Ledger connection: pending phase 2.</p>
         <ul className="capability-radar-watchlist">
           {CAPABILITY_RADAR_SOURCES.map((source) => (
-            <li key={source.id}>
-              <span>{source.name}</span>
-              <a href={source.url} target="_blank" rel="noreferrer">{source.ecosystem}</a>
+            <li key={source.id} className="source-watchlist-item">
+              <div className="source-info">
+                <span className="source-name">{source.name}</span>
+                <a href={source.url} target="_blank" rel="noreferrer" className="source-url">{source.ecosystem}</a>
+              </div>
+              {/* Per-source External Mind Status Card */}
+              <div className="external-mind-status-card source-status">
+                <span className={`status-badge ${source.externalMindStatus?.discovered ? 'discovered' : ''}`} title="Discovered">🔍 Discovered: {source.externalMindStatus?.discovered ? '✓' : '✗'}</span>
+                <span className={`status-badge ${source.externalMindStatus?.connected ? 'connected' : ''}`} title="Connected">🔌 Connected: {source.externalMindStatus?.connected ? '✓' : '✗'}</span>
+                <span className={`status-badge ${source.externalMindStatus?.sandboxed ? 'sandboxed' : ''}`} title="Sandboxed">🧪 Sandboxed: {source.externalMindStatus?.sandboxed ? '✓' : '✗'}</span>
+              </div>
             </li>
           ))}
         </ul>
