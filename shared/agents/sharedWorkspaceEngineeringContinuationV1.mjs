@@ -292,12 +292,61 @@ export function createEngineeringContinuationV1({
   };
 }
 
-// Attach to the incumbent connection; no timers, secondary client or model polling.
-// Re-read admitted attempts on startup, reconnect and existing Foreman recovery.
-export function engineeringEventHooks({ attempts, reconcile, subscribe, reconcileClaim }) {
+// Attach to the incumbent connection; no secondary client or periodic model polling.
+// The native composition must bind its existing canonical register explicitly.
+// A callback return is not admission, acceptance or proof of a closed obligation.
+const registerObservation = (state, blocker = '') => Object.freeze({
+  state, blocker, executionAuthority: false, completionProven: false,
+});
+
+// Reconcile the incumbent register before taking a fresh admitted-attempt snapshot.
+// No callback means UNBOUND, not an empty or successfully reconciled register.
+export function engineeringEventHooks({ attempts, reconcile, subscribe, reconcileClaim, reconcileRegister }) {
   let generation = 0, stopped = false, connected = false;
+  let registerState = typeof reconcileRegister === 'function'
+    ? registerObservation('UNKNOWN', 'OWNER_REGISTER_NOT_RECONCILED')
+    : registerObservation('UNBOUND', 'OWNER_REGISTER_CALLBACK_UNBOUND');
+  let registerFlight;
   const active = new Set(), attaching = new Map();
-  function invalidate() { generation++; connected = false; active.clear(); attaching.clear(); }
+  function invalidate() {
+    generation++; connected = false; active.clear(); attaching.clear();
+    if (registerFlight) registerState = registerObservation('UNKNOWN', 'OWNER_REGISTER_GENERATION_CHANGED');
+  }
+  async function reconcileRegistered(trigger, epoch) {
+    if (typeof reconcileRegister !== 'function') return;
+    // Retain a pending call through reconnect. A new generation is not proof
+    // that the original callback had no effect and must not start a second one.
+    if (!registerFlight) {
+      const flight = { expired: false };
+      const current = () => !stopped && !flight.expired && epoch === generation;
+      registerState = registerObservation('RECONCILING');
+      flight.promise = Promise.resolve().then(async () => {
+        if (!current()) return;
+        await reconcileRegister(Object.freeze({ trigger, current }));
+      }).then(() => {
+        registerState = current() ? registerObservation('RETURNED')
+          : registerObservation('UNKNOWN', 'OWNER_REGISTER_RECONCILIATION_UNCERTAIN');
+      }, () => {
+        registerState = registerObservation('UNKNOWN', 'OWNER_REGISTER_CALLBACK_FAILED');
+      }).finally(() => {
+        flight.expired = true;
+        if (registerFlight === flight) registerFlight = undefined;
+      });
+      registerFlight = flight;
+    }
+    const flight = registerFlight;
+    if (flight.expired) return;
+    let timer;
+    try {
+      await Promise.race([flight.promise, new Promise(resolve => {
+        timer = setTimeout(() => {
+          flight.expired = true;
+          registerState = registerObservation('UNKNOWN', 'OWNER_REGISTER_CALLBACK_PENDING');
+          resolve();
+        }, 5000);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
   const ready = (key,epoch) => !stopped && epoch === generation &&
     (typeof subscribe !== 'function' || (connected && active.has(key)));
   function attach(key, epoch) {
@@ -336,6 +385,8 @@ export function engineeringEventHooks({ attempts, reconcile, subscribe, reconcil
     if (stopped) return [];
     if (reconnect) { invalidate(); connected = true; }
     const epoch = generation;
+    if (!key) await reconcileRegistered(reconnect ? 'RECONNECT' : 'FOREMAN', epoch);
+    if (epoch !== generation || stopped) return [];
     const current = await attempts();
     if (epoch !== generation || stopped) return [];
     const selected = current.filter(a => !key || a.source.key === key);
@@ -362,6 +413,7 @@ export function engineeringEventHooks({ attempts, reconcile, subscribe, reconcil
     onGap: () => connected && !stopped ? Promise.allSettled([...active].map(k => recover(k))) : undefined,
     close: () => { stopped=true; invalidate(); },
     onForemanReconcile: () => recover(null),
+    getRegisterReconciliation: () => registerState,
     onEvent: e => {
       if (!id(e?.payload?.sessionKey) || !ready(e.payload.sessionKey,generation)) return;
       if (e.event === 'session.message' || (e.event === 'chat' && ['final','error','aborted'].includes(e.payload.state)))
@@ -403,7 +455,7 @@ export function nativeExecutionObservation(facts, history) {
 // Compose with the incumbent Deluxe Bridge router and authenticated read client.
 // The existing mission register supplies attempts, evidence, approval and pickup
 // reconciliation. Its qualified actions, never model prose, choose the next step.
-export function bindNativeEngineeringContinuationV1({ root, client, router, owner }) {
+export function bindNativeEngineeringContinuationV1({ root, client, router, owner, reconcileRegister }) {
   const journal = engineeringJournal(root);
   const target = c => ({ sessionKey:c.key, sessionId:c.id });
   const history = (c, runId) => client.request('chat.history', {
@@ -608,6 +660,7 @@ export function bindNativeEngineeringContinuationV1({ root, client, router, owne
   }
   return engineeringEventHooks({
     attempts: () => owner.attempts(), reconcile:once,
+    reconcileRegister,
     reconcileClaim: attempt => reconcile(attempt,()=>false),
     subscribe: key => client.request('sessions.messages.subscribe',{ key },{ timeoutMs:5000 }),
   });
@@ -791,6 +844,8 @@ export async function prepareLocalEngineeringGatewayV1({
       try { client.start(); } catch { refuse(); throw held(); }
     },
     onForemanReconcile: () => closed || !started ? [] : hooks.onForemanReconcile(),
+    getRegisterReconciliation: () => hooks.getRegisterReconciliation?.()
+      ?? registerObservation('UNBOUND', 'OWNER_REGISTER_CALLBACK_UNBOUND'),
     async close() {
       closed = true;
       invalidate();
