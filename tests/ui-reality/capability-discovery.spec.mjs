@@ -151,4 +151,72 @@ test.describe('Capability Discovery from the root landing page', () => {
     }
     await expect(directory.getByText('No sources match your search.', { exact: true })).toHaveCount(0);
   });
+
+  test('keeps directory content and controls inside the panel at 390px', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { panel, directory } = await openDiscoveryFromRoot(page);
+
+    async function assertHorizontalFit(state) {
+      const geometry = await panel.evaluate((panelElement) => {
+        const body = panelElement.querySelector('[data-testid="pane-capabilityRadarPanel-body"]');
+        const sources = panelElement.querySelector('[data-testid="capability-discovery-directory"]');
+        const reset = Array.from(sources.querySelectorAll('button')).find((button) => button.textContent.trim() === 'Reset filters');
+        const targets = [
+          ['panel', panelElement, null],
+          ['panel body', body, panelElement],
+          ['directory', sources, body],
+          ['search', sources.querySelector('#capability-source-query'), sources],
+          ['category', sources.querySelector('#capability-source-category'), sources],
+          ['reset', reset, sources],
+          ['source grid', sources.querySelector('.capability-scout-grid'), sources],
+          ['candidate grid', panelElement.querySelector('.capability-radar-cards'), body],
+        ];
+        const viewportWidth = panelElement.ownerDocument.documentElement.clientWidth;
+        const bounds = targets.map(([name, element, container]) => {
+          if (!element) throw new Error(`Missing mobile geometry target: ${name}`);
+          const rect = element.getBoundingClientRect();
+          const containerRect = container?.getBoundingClientRect() || { left: 0, right: viewportWidth };
+          return {
+            name,
+            left: rect.left,
+            right: rect.right,
+            width: rect.width,
+            containerLeft: containerRect.left,
+            containerRight: containerRect.right,
+            clientWidth: element.clientWidth,
+            scrollWidth: element.scrollWidth,
+          };
+        });
+        const tolerance = 2; // Allow fractional CSS pixels and integer scroll-width rounding.
+        const violations = bounds.filter((item) => item.width <= 0
+          || item.left < item.containerLeft - tolerance
+          || item.right > item.containerRight + tolerance
+          || item.scrollWidth > item.clientWidth + tolerance);
+        return { viewportWidth, bounds, violations };
+      });
+      await testInfo.attach(`capability-discovery-mobile-bounds-${state}`, {
+        body: Buffer.from(JSON.stringify(geometry, null, 2)),
+        contentType: 'application/json',
+      });
+      await testInfo.attach(`capability-discovery-mobile-${state}`, {
+        body: await page.screenshot({ fullPage: true }),
+        contentType: 'image/png',
+      });
+      expect(geometry.violations, `Horizontal clipping in ${state}: ${JSON.stringify(geometry.violations)}`).toEqual([]);
+    }
+
+    await assertHorizontalFit('initial');
+    const search = directory.getByLabel('Search discoveries', { exact: true });
+    const category = directory.getByRole('combobox', { name: 'Source category', exact: true });
+    const allCategories = await category.inputValue();
+    const polyHaven = sourceAt('https://polyhaven.com/');
+    await category.selectOption({ label: polyHaven.category });
+    await search.fill(polyHaven.name);
+    await expect(directory.getByRole('link', { name: `Browse ${polyHaven.name}`, exact: true })).toHaveCount(1);
+    await assertHorizontalFit('filtered');
+    await directory.getByRole('button', { name: 'Reset filters', exact: true }).click();
+    await expect(search).toHaveValue('');
+    await expect(category).toHaveValue(allCategories);
+    await assertHorizontalFit('reset');
+  });
 });

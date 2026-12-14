@@ -6676,6 +6676,25 @@ pre {
 }
 
 /* ===== Capability Scout / External Scout Styles ===== */
+[data-panel-id="capabilityRadarPanel"] .panel-body {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+[data-panel-id="capabilityRadarPanel"] .panel-body > section {
+  min-width: 0;
+}
+
+[data-panel-id="capabilityRadarPanel"] .capability-radar-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+}
+
+[data-panel-id="capabilityRadarPanel"] .capability-radar-card,
+.capability-scout-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .capability-discovery-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
