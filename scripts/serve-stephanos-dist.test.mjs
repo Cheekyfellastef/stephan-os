@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { spawn } from 'node:child_process';
+import { createServer as createHttpServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { gzipSync } from 'node:zlib';
 
 import {
   canReuseStephanosServer,
@@ -384,4 +389,285 @@ test('legacy launcher bookmark redirects to the working launcher and preserves i
     assert.equal(existingRoute.headers.get('location'), null, path);
     await existingRoute.text();
   }
+});
+
+// These fixtures run the actual CLI on an ephemeral loopback port. They exercise
+// the existing EADDRINUSE/accepted-restart/port-close path, not a replacement
+// implementation of its guards. Only fixture-owned listeners and children stop.
+async function withinFixtureDeadline(promise, label, timeoutMs = 8_000) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`fixture timeout: ${label}`)), timeoutMs);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+async function listenForHandoffFixture(t, server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    server.closeAllConnections?.();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+  });
+  return server.address().port;
+}
+
+function runActualDistCli(t, targetPort, restartWindowMs = 20_000) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./serve-stephanos-dist.mjs', import.meta.url))], {
+    cwd: repoRoot,
+    env: { ...process.env, STEPHANOS_SERVE_HOST: '127.0.0.1', STEPHANOS_SERVE_PORT: String(targetPort),
+      STEPHANOS_RESTART_WINDOW_MS: String(restartWindowMs) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  let output = '', exited = false;
+  const capture = chunk => {
+    output += chunk.toString();
+    if (output.length > 32_768) child.kill();
+  };
+  child.stdout.on('data', capture);
+  child.stderr.on('data', capture);
+  const completion = new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code, signal) => { exited = true; resolve({ code, signal }); });
+  });
+  t.after(async () => {
+    if (!exited) child.kill();
+    await withinFixtureDeadline(completion, 'fixture child cleanup');
+  });
+  return { child, completion, output: () => output, exited: () => exited };
+}
+
+function canonicalUnavailablePayload(overrides = {}) {
+  return {
+    service: 'stephanos-dist-server', staticRootPath: repoRoot, distMountPath,
+    ok: false, runtimeBuildCurrent: false, buildFreshness: 'UNKNOWN',
+    blocker: 'SERVED_BUILD_IDENTITY_UNPROVEN', ignitionRestart: { supported: true },
+    ...overrides,
+  };
+}
+
+async function scriptedHandoffListener(t, { status = 503, payload = canonicalUnavailablePayload(), rawBody,
+  restartStatus = 409, accepted = false, healthWriter } = {}) {
+  const requests = [];
+  const server = createHttpServer((request, response) => {
+    const record = { method: request.method, path: request.url, responseClosed: false };
+    requests.push(record);
+    response.once('close', () => { record.responseClosed = true; });
+    if (request.url === '/__stephanos/restart') {
+      const chunks = [];
+      request.on('data', chunk => chunks.push(chunk));
+      request.on('end', () => {
+        record.body = JSON.parse(Buffer.concat(chunks).toString());
+        response.writeHead(restartStatus, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ accepted }));
+      });
+      return;
+    }
+    if (request.url === '/__stephanos/health' && healthWriter) {
+      healthWriter(response);
+      return;
+    }
+    response.writeHead(status, { 'Content-Type': 'application/json', 'X-Handoff-Fixture': 'incumbent' });
+    response.end(rawBody ?? JSON.stringify({ ...payload,
+      runtimeUrl: `http://127.0.0.1:${server.address().port}/must-not-follow-untrusted-runtime` }));
+  });
+  const targetPort = await listenForHandoffFixture(t, server);
+  return { server, targetPort, requests };
+}
+
+test('canonical 503 listener handoff uses actual wire shapes and closes before replacement', async t => {
+  const snapshots = [
+    ['source head unproven', () => ({})],
+    ['build identity unproven', () => ({ expectedHead: 'a'.repeat(40), observedHead: 'a'.repeat(40) })],
+    ['build source mismatch', () => ({ ...currentBuildSnapshot(), expectedHead: 'c'.repeat(40), observedHead: 'c'.repeat(40) })],
+    ['snapshot catch', () => { throw new Error('fixture snapshot unavailable'); }],
+  ];
+  for (const [name, readRuntimeSnapshot] of snapshots) {
+    await t.test(name, async t => {
+      const events = [];
+      const server = createStephanosDistServer({ readRuntimeSnapshot,
+        shutdownForRestart: async old => {
+          events.push('shutdown');
+          const result = await shutdownServerForRestart(old, { exitProcess: false });
+          events.push('closed');
+          return result;
+        },
+      });
+      server.on('request', (request, response) => {
+        response.setHeader('X-Handoff-Fixture', 'incumbent');
+        if (request.url === '/__stephanos/restart') events.push('restart-request');
+      });
+      const targetPort = await listenForHandoffFixture(t, server);
+      const before = await fetch(`http://127.0.0.1:${targetPort}/__stephanos/health`);
+      assert.equal(before.status, 503);
+      const originalText = await before.text();
+      const wireBytes = Buffer.byteLength(originalText);
+      assert.ok(wireBytes <= 64 * 1024, 'actual canonical health wire must fit the bounded reader');
+      t.diagnostic(`actual canonical health body bytes=${wireBytes}; reader capacity=65536`);
+      const original = JSON.parse(originalText);
+      assert.equal(original.service, 'stephanos-dist-server');
+      assert.equal(original.staticRootPath, repoRoot);
+      assert.equal(original.distMountPath, distMountPath);
+      const run = runActualDistCli(t, targetPort);
+      const replacement = await withinFixtureDeadline((async () => {
+        while (!run.exited()) {
+          if (events.includes('closed')) {
+            try {
+              const response = await fetch(`http://127.0.0.1:${targetPort}/__stephanos/health`, {
+                signal: AbortSignal.timeout(500),
+              });
+              const body = await response.json();
+              if (response.headers.get('X-Handoff-Fixture') !== 'incumbent') {
+                events.push('replacement-response');
+                return body;
+              }
+            } catch { /* the bounded handoff may still be between listeners */ }
+          }
+          await delay(10);
+        }
+        throw new Error(`actual CLI exited before guarded handoff: ${run.output()}`);
+      })(), 'actual canonical 503 handoff');
+      assert.equal(replacement.service, 'stephanos-dist-server');
+      assert.deepEqual(events, ['restart-request', 'shutdown', 'closed', 'replacement-response']);
+      assert.equal(server.listening, false);
+      assert.equal(run.exited(), false);
+      assert.doesNotMatch(run.output(), /reusing current process/);
+    });
+  }
+});
+
+test('canonical 503 listener handoff refuses unknown and malformed listener identity', async t => {
+  const cases = [
+    ['wrong service', { payload: canonicalUnavailablePayload({ service: 'unowned-listener' }) }],
+    ['wrong root', { payload: canonicalUnavailablePayload({ staticRootPath: '/different/source/root' }) }],
+    ['wrong mount', { payload: canonicalUnavailablePayload({ distMountPath: '/different/runtime/' }) }],
+    ['missing restart capability', { payload: canonicalUnavailablePayload({ ignitionRestart: {} }) }],
+    ['contradictory health', { payload: canonicalUnavailablePayload({ ok: true }) }],
+    ['contradictory current identity', { payload: canonicalUnavailablePayload({ runtimeBuildCurrent: true }) }],
+    ['unrecognized blocker', { payload: canonicalUnavailablePayload({ blocker: 'CALLER_SUPPLIED_RESTART' }) }],
+    ['mismatched freshness pair', { payload: canonicalUnavailablePayload({ buildFreshness: 'STALE' }) }],
+    ['non-503 status', { status: 401 }],
+    ['malformed JSON', { rawBody: '{' }],
+    ['array payload', { rawBody: '[]' }],
+    ['null payload', { rawBody: 'null' }],
+  ];
+  for (const [name, options] of cases) {
+    await t.test(name, async t => {
+      const fixture = await scriptedHandoffListener(t, options);
+      const run = runActualDistCli(t, fixture.targetPort);
+      assert.deepEqual(await withinFixtureDeadline(run.completion, 'unknown-listener refusal'), { code: 1, signal: null });
+      assert.equal(fixture.server.listening, true);
+      assert.deepEqual(fixture.requests.map(row => row.path).sort(), ['/__stephanos/health', '/apps/stephanos/runtime-status.json'].sort());
+      assert.equal(fixture.requests.some(row => row.method === 'POST'), false);
+      assert.match(run.output(), /occupied by a non-Stephanos process/);
+    });
+  }
+});
+
+test('canonical 503 listener handoff retains restart acceptance and fixed request destination', async t => {
+  const fixture = await scriptedHandoffListener(t);
+  const run = runActualDistCli(t, fixture.targetPort);
+  assert.deepEqual(await withinFixtureDeadline(run.completion, 'restart refusal'), { code: 1, signal: null });
+  const posts = fixture.requests.filter(row => row.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].path, '/__stephanos/restart');
+  assert.equal(posts[0].body.reason, 'runtime-marker-mismatch');
+  assert.equal(posts[0].body.source, 'auto-restart-handoff');
+  assert.equal(fixture.server.listening, true);
+  assert.equal(fixture.requests.some(row => row.path.includes('must-not-follow')), false);
+  assert.match(run.output(), /Refusing process reuse/);
+});
+
+test('canonical 503 listener handoff cannot replace an accepted listener until its port closes', async t => {
+  const fixture = await scriptedHandoffListener(t, { restartStatus: 202, accepted: true });
+  const run = runActualDistCli(t, fixture.targetPort, 150);
+  assert.deepEqual(await withinFixtureDeadline(run.completion, 'retained listener refusal'), { code: 1, signal: null });
+  assert.equal(fixture.requests.filter(row => row.method === 'POST').length, 1);
+  assert.equal(fixture.server.listening, true);
+  assert.equal(fixture.requests.some(row => row.path.includes('must-not-follow')), false);
+  assert.match(run.output(), /stale server did not exit in time/);
+});
+
+function paddedUnavailableBody(byteLength) {
+  const payload = canonicalUnavailablePayload({ padding: '' });
+  const extraBytes = byteLength - Buffer.byteLength(JSON.stringify(payload));
+  assert.ok(extraBytes >= 0);
+  payload.padding = 'é'.repeat(Math.floor(extraBytes / 2)) + 'x'.repeat(extraBytes % 2);
+  const body = Buffer.from(JSON.stringify(payload));
+  assert.equal(body.length, byteLength);
+  return body;
+}
+
+function writeChunkedFixtureBody(response, body) {
+  response.writeHead(503, { 'Content-Type': 'application/json', 'Transfer-Encoding': 'chunked' });
+  response.write(body.subarray(0, 16 * 1024));
+  setImmediate(() => {
+    if (response.destroyed) return;
+    response.write(body.subarray(16 * 1024, 48 * 1024));
+    setImmediate(() => { if (!response.destroyed) response.end(body.subarray(48 * 1024)); });
+  });
+}
+
+test('canonical 503 body bounds reject oversized or invalid encoded bodies before restart', async t => {
+  const oversized = paddedUnavailableBody(64 * 1024 + 2);
+  const compressed = gzipSync(oversized);
+  assert.ok(compressed.length < 64 * 1024);
+  const malformedUtf8 = Buffer.concat([
+    Buffer.from(JSON.stringify(canonicalUnavailablePayload()).slice(0, -1) + ',"padding":"'),
+    Buffer.from([0xff]), Buffer.from('"}'),
+  ]);
+  const cases = [
+    ['chunked UTF-8 byte overflow without Content-Length', response => writeChunkedFixtureBody(response, oversized)],
+    ['decompressed overflow despite small declared Content-Length', response => {
+      response.writeHead(503, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Content-Length': compressed.length });
+      response.end(compressed);
+    }],
+    ['malformed UTF-8 in an otherwise valid identity', response => {
+      response.writeHead(503, { 'Content-Type': 'application/json' });
+      response.end(malformedUtf8);
+    }],
+  ];
+  for (const [name, healthWriter] of cases) {
+    await t.test(name, async t => {
+      const fixture = await scriptedHandoffListener(t, { healthWriter });
+      const run = runActualDistCli(t, fixture.targetPort);
+      assert.deepEqual(await withinFixtureDeadline(run.completion, 'bounded encoded-body refusal'), { code: 1, signal: null });
+      assert.equal(fixture.requests.some(row => row.method === 'POST'), false);
+      assert.equal(fixture.requests.some(row => row.path.includes('must-not-follow')), false);
+      assert.equal(fixture.server.listening, true);
+      assert.equal(fixture.requests.find(row => row.path === '/__stephanos/health').responseClosed, true);
+    });
+  }
+});
+
+test('canonical 503 body bounds cancel stalled complete-JSON prefixes without partial acceptance', async t => {
+  const body = Buffer.from(JSON.stringify(canonicalUnavailablePayload()));
+  for (const declaredLength of [null, body.length + 100]) {
+    await t.test(declaredLength === null ? 'absent Content-Length' : 'false Content-Length', async t => {
+      const fixture = await scriptedHandoffListener(t, { healthWriter: response => {
+        response.writeHead(503, { 'Content-Type': 'application/json',
+          ...(declaredLength === null ? { 'Transfer-Encoding': 'chunked' } : { 'Content-Length': declaredLength }) });
+        response.write(body); // Complete JSON is not a complete HTTP response.
+      } });
+      const run = runActualDistCli(t, fixture.targetPort);
+      assert.deepEqual(await withinFixtureDeadline(run.completion, 'stalled body refusal'), { code: 1, signal: null });
+      assert.equal(fixture.requests.some(row => row.method === 'POST'), false);
+      assert.equal(fixture.server.listening, true);
+      assert.equal(fixture.requests.find(row => row.path === '/__stephanos/health').responseClosed, true);
+    });
+  }
+});
+
+test('canonical 503 body bounds accept the complete inclusive byte limit through the same guard', async t => {
+  const body = paddedUnavailableBody(64 * 1024);
+  const fixture = await scriptedHandoffListener(t, { healthWriter: response => writeChunkedFixtureBody(response, body) });
+  const run = runActualDistCli(t, fixture.targetPort);
+  assert.deepEqual(await withinFixtureDeadline(run.completion, 'inclusive bounded-body handoff'), { code: 1, signal: null });
+  const posts = fixture.requests.filter(row => row.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].path, '/__stephanos/restart');
+  assert.equal(posts[0].body.reason, 'runtime-marker-mismatch');
+  assert.equal(fixture.server.listening, true);
 });
