@@ -152,6 +152,23 @@ test.describe('Capability Discovery from the root landing page', () => {
     await expect(directory.getByText('No sources match your search.', { exact: true })).toHaveCount(0);
   });
 
+  test('browses using visual tiles and reveals source details on demand', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { panel, directory } = await openDiscoveryFromRoot(page);
+    const polyHaven = sourceAt('https://polyhaven.com/');
+    const assets = directory.getByRole('button', { name: '3D Assets', exact: true });
+    await assets.click();
+    await expect(assets).toHaveAttribute('aria-pressed', 'true');
+    await expect(directory.getByRole('combobox', { name: 'Source category' })).toHaveValue(polyHaven.category);
+    const card = directory.locator('article').filter({ has: directory.getByRole('heading', { name: polyHaven.name, exact: true }) });
+    await expect(card.getByText('Reuse:', { exact: true })).toBeHidden();
+    await card.getByText('Details & reuse', { exact: true }).click();
+    await expect(card.getByText('Reuse:', { exact: true })).toBeVisible();
+    await expect(panel.locator('.discovery-secondary[open]')).toHaveCount(0);
+    await panel.getByText('Existing capability candidates', { exact: false }).first().click();
+    await expect(panel.locator('.capability-radar-cards')).toBeVisible();
+  });
+
   test('keeps directory content and controls inside the panel at 390px', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { panel, directory } = await openDiscoveryFromRoot(page);
@@ -169,7 +186,7 @@ test.describe('Capability Discovery from the root landing page', () => {
           ['category', sources.querySelector('#capability-source-category'), sources],
           ['reset', reset, sources],
           ['source grid', sources.querySelector('.capability-scout-grid'), sources],
-          ['candidate grid', panelElement.querySelector('.capability-radar-cards'), body],
+          ['category tiles', sources.querySelector('.discovery-categories'), sources],
         ];
         const viewportWidth = panelElement.ownerDocument.documentElement.clientWidth;
         const bounds = targets.map(([name, element, container]) => {
