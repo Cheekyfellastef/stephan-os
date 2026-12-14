@@ -17,6 +17,93 @@ $script:SourceFixtureFixedImagePrivateModuleV1=New-Module -ArgumentList @(${func
   param($NodeDescriptor)
   $script:SourceFixtureImageNodeDescriptorV1=$NodeDescriptor
   $script:SourceFixtureToolSourceHomeV1=$PSScriptRoot
+# Advisory projections never select an image or satisfy admission.
+function Get-SovereignSourceFixtureImageDiagnosticFieldV1 {
+  param($Object,[string]$Name,[string]$Kind)
+  if($null-eq$Object){return $null}
+  $p=$Object.PSObject.Properties[$Name]
+  if($p-isnot[Management.Automation.PSNoteProperty]-or$p.MemberType-ne[Management.Automation.PSMemberTypes]::NoteProperty){return $null}
+  $v=$p.Value
+  if(($Kind-ceq'S'-and$v-is[string])-or($Kind-ceq'I'-and$v-is[int])-or($Kind-ceq'B'-and$v-is[bool])-or($Kind-ceq'L'-and$v-is[long])-or($Kind-ceq'U'-and$v-is[uint32])){return $v}
+  return $null
+}
+function Get-SovereignSourceFixtureImagePrincipalClassV1 {
+  param([Security.Principal.SecurityIdentifier]$Principal,[string]$RunnerSid)
+  if($null-eq$Principal){return 'MISSING'}
+  switch -CaseSensitive ($Principal.Value){
+    'S-1-5-18'{return 'SYSTEM'}
+    'S-1-5-32-544'{return 'ADMINISTRATORS'}
+    'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'{return 'TRUSTED_INSTALLER'}
+    'S-1-1-0'{return 'EVERYONE'}
+    'S-1-5-11'{return 'AUTHENTICATED_USERS'}
+    'S-1-5-32-545'{return 'USERS'}
+  }
+  if($RunnerSid-cmatch'^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-[0-9]+$'-and$Principal.Value-ceq$RunnerSid){return 'RUNNER'}
+  return 'OTHER'
+}
+function Format-SovereignSourceFixtureImageAdmissionDiagnosticV1 {
+  param($Context,[Security.AccessControl.RawSecurityDescriptor]$Descriptor,$Ace,[int]$AceOrdinal,[string]$Code)
+  $get=(Get-Item 'Function:\Get-SovereignSourceFixtureImageDiagnosticFieldV1').ScriptBlock
+  $row=[ordered]@{schemaVersion='stephanos.source-fixture-image-admission-diagnostic.v1';leafHashSignatureAvailabilityScope='CAPTURE_BASELINE_AVAILABILITY'}
+  foreach($entry in @(@('ImageKind','imageKind',@('GIT','NODE')),@('SelectedDomain','selectedDomain',@('FIXED_GIT_PROGRAM_FILES','NODE_PROGRAM_FILES','NODE_HOSTED_CACHE')),@('Phase','phase',@('CAPTURE','REVALIDATE')),@('BindingRole','bindingRole',@('IMAGE_ANCESTOR','IMAGE_LEAF')),@('Policy','policy',@('NODE_RUNNER','OS_ANCESTOR','OS_TOOL')))){
+    $v=&$get $Context $entry[0] 'S';$row[$entry[1]]=if($v-cin$entry[2]){$v}else{'UNKNOWN'}
+  }
+  $ordinal=&$get $Context 'BindingOrdinal' 'I';$row.bindingOrdinal=if($null-ne$ordinal-and$ordinal-ge0-and$ordinal-le32){$ordinal}else{-1}
+  $runner=&$get $Context 'RunnerSid' 'S';if($null-eq$runner){$runner=''}
+  $codes=@('SOURCE_FIXTURE_NODE_RUNNER_UNPROVEN','SOURCE_FIXTURE_NODE_ACL_UNPROVEN','SOURCE_FIXTURE_NODE_ACL_UNSUPPORTED','SOURCE_FIXTURE_NODE_ACL_WRITER_UNPROVEN','OWNER_OBSERVATION_ACL_ROLE_UNPROVEN','OWNER_OBSERVATION_ACL_OWNER_UNPROVEN','OWNER_OBSERVATION_ACL_NULL_OR_MISSING_DACL','OWNER_OBSERVATION_ACL_PROTECTION_REQUIRED','OWNER_OBSERVATION_ACL_UNSUPPORTED_ACE','OWNER_OBSERVATION_ACL_WRITER_UNPROVEN')
+  $row.code=if($Code-cin$codes){$Code}else{'UNKNOWN'}
+  $information=$null;$p=if($null-ne$Context){$Context.PSObject.Properties['Information']}else{$null}
+  if($p-is[Management.Automation.PSNoteProperty]-and$p.MemberType-eq[Management.Automation.PSMemberTypes]::NoteProperty){$information=$p.Value}
+  $directory=&$get $information 'Directory' 'B';$links=&$get $information 'LinkCount' 'U';$bytes=&$get $information 'Bytes' 'L'
+  $row.objectType=if($null-eq$directory){'NOT_CAPTURED'}elseif($directory){'DIRECTORY'}else{'FILE'}
+  $row.linkCount=if($null-ne$links-and$links-le65535){[long]$links}else{-1}
+  $row.bytes=if($null-ne$bytes-and$bytes-ge0-and$bytes-le134217728){$bytes}else{-1}
+  foreach($entry in @(@('LeafStatus','leaf',@('CAPTURED','NOT_CAPTURED'),'NOT_CAPTURED'),@('HashStatus','hash',@('CAPTURED','NOT_REACHED'),'NOT_REACHED'),@('SignatureStatus','signature',@('CAPTURED','NOT_REACHED','NOT_APPLICABLE'),'NOT_REACHED'))){
+    $v=&$get $Context $entry[0] 'S';$row[$entry[1]]=if($v-cin$entry[2]){$v}else{$entry[3]}
+  }
+  $row.descriptorBytes=-1;$row.descriptorFlags=-1;$row.ownerClass='NOT_CAPTURED';$row.daclPresent='UNKNOWN';$row.daclNull='UNKNOWN';$row.daclProtected='UNKNOWN';$row.aceCount=-1
+  if($null-ne$Descriptor){
+    $row.descriptorBytes=if($Descriptor.BinaryLength-le65536){$Descriptor.BinaryLength}else{-1};$row.descriptorFlags=[int]$Descriptor.ControlFlags
+    $row.ownerClass=Get-SovereignSourceFixtureImagePrincipalClassV1 $Descriptor.Owner $runner
+    $row.daclPresent=if(($Descriptor.ControlFlags-band[Security.AccessControl.ControlFlags]::DiscretionaryAclPresent)-ne0){'YES'}else{'NO'}
+    $row.daclProtected=if(($Descriptor.ControlFlags-band[Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)-ne0){'YES'}else{'NO'}
+    $row.daclNull=if($null-eq$Descriptor.DiscretionaryAcl){'YES'}else{'NO'}
+    if($null-ne$Descriptor.DiscretionaryAcl-and$Descriptor.DiscretionaryAcl.Count-le4096){$row.aceCount=$Descriptor.DiscretionaryAcl.Count}
+  }
+  $row.failedAceOrdinal=-1;$row.failedAceType='NOT_CAPTURED';$row.failedAceQualifier='NOT_CAPTURED';$row.failedAcePrincipalClass='NOT_CAPTURED';$row.failedAceFlags=-1;$row.failedAceAccessMask=-1;$row.failedAceEffective='UNKNOWN';$row.failedAceInherited='UNKNOWN'
+  if($null-ne$Ace){
+    if($AceOrdinal-ge0-and$AceOrdinal-le4095){$row.failedAceOrdinal=$AceOrdinal}
+    $row.failedAceType=if($Ace-is[Security.AccessControl.CommonAce]){'COMMON'}elseif($Ace-is[Security.AccessControl.ObjectAce]){'OBJECT'}else{'OTHER'}
+    if($Ace-is[Security.AccessControl.GenericAce]){$row.failedAceFlags=[int]$Ace.AceFlags;$row.failedAceEffective=if(([int]$Ace.AceFlags-band8)-eq0){'YES'}else{'NO'};$row.failedAceInherited=if(([int]$Ace.AceFlags-band16)-ne0){'YES'}else{'NO'}}
+    if($Ace-is[Security.AccessControl.QualifiedAce]){
+      $row.failedAceQualifier=if($Ace.AceQualifier-eq[Security.AccessControl.AceQualifier]::AccessAllowed){'ALLOW'}elseif($Ace.AceQualifier-eq[Security.AccessControl.AceQualifier]::AccessDenied){'DENY'}else{'OTHER'}
+      $row.failedAcePrincipalClass=Get-SovereignSourceFixtureImagePrincipalClassV1 $Ace.SecurityIdentifier $runner
+      $row.failedAceAccessMask=[long][BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$Ace.AccessMask),0)
+    }
+  }
+  $json=Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject $row -Compress -Depth 3
+  if($json.Length-gt4096){throw 'SOURCE_FIXTURE_IMAGE_DIAGNOSTIC_BOUND'}
+  return $json
+}
+function Write-SovereignSourceFixtureImageAdmissionDiagnosticV1 {
+  param($Context,[Security.AccessControl.RawSecurityDescriptor]$Descriptor,$Ace,[int]$AceOrdinal,[string]$Code)
+  try{[Console]::Error.WriteLine('SOURCE_FIXTURE_IMAGE_ADMISSION_DIAGNOSTIC '+(Format-SovereignSourceFixtureImageAdmissionDiagnosticV1 $Context $Descriptor $Ace $AceOrdinal $Code))}
+  catch{try{[Console]::Error.WriteLine('SOURCE_FIXTURE_IMAGE_ADMISSION_DIAGNOSTIC {"schemaVersion":"stephanos.source-fixture-image-admission-diagnostic.v1","code":"UNKNOWN"}')}catch{}}
+}
+function ConvertTo-SovereignSourceFixtureImageDiagnosticPolicyV1 {
+  param([string]$Text,[string]$Kind)
+  $codes=if($Kind-ceq'NODE'){@('SOURCE_FIXTURE_NODE_RUNNER_UNPROVEN','SOURCE_FIXTURE_NODE_ACL_UNPROVEN','SOURCE_FIXTURE_NODE_ACL_UNSUPPORTED','SOURCE_FIXTURE_NODE_ACL_WRITER_UNPROVEN')}elseif($Kind-ceq'OS'){@('OWNER_OBSERVATION_ACL_ROLE_UNPROVEN','OWNER_OBSERVATION_ACL_OWNER_UNPROVEN','OWNER_OBSERVATION_ACL_NULL_OR_MISSING_DACL','OWNER_OBSERVATION_ACL_PROTECTION_REQUIRED','OWNER_OBSERVATION_ACL_UNSUPPORTED_ACE','OWNER_OBSERVATION_ACL_WRITER_UNPROVEN')}else{throw 'SOURCE_FIXTURE_IMAGE_DIAGNOSTIC_POLICY_KIND'}
+  foreach($code in $codes){
+    $needle="throw '"+$code+"'"
+    if(($Text.Split([string[]]@($needle),[StringSplitOptions]::None).Length-1)-ne1){throw 'SOURCE_FIXTURE_IMAGE_DIAGNOSTIC_POLICY_BOUNDARY'}
+    $ace=if($code-cmatch'(?:UNSUPPORTED(?:_ACE)?|WRITER_UNPROVEN)$'){'$ace $diagnosticAceOrdinal'}else{'$null -1'}
+    $Text=$Text.Replace($needle,("Write-SovereignSourceFixtureImageAdmissionDiagnosticV1 "+'$script:SourceFixtureImageDiagnosticV1 $Descriptor '+$ace+" '"+$code+"';"+$needle))
+  }
+  $loop='foreach($ace in $Descriptor.DiscretionaryAcl){'
+  if(($Text.Split([string[]]@($loop),[StringSplitOptions]::None).Length-1)-ne1){throw 'SOURCE_FIXTURE_IMAGE_DIAGNOSTIC_POLICY_LOOP'}
+  return $Text.Replace($loop,('$diagnosticAceOrdinal=-1;'+$loop+'$diagnosticAceOrdinal++;'))
+}
+
 # Fixed external images are distinct from private source/package files.
 # Pin-only native initialization emits declarations, never a Job or compiler.
 function New-SovereignSourceFixtureImageNativeV1 {
@@ -81,6 +168,7 @@ function New-SovereignSourceFixtureStageImageV1 {
   $readDescriptor=${function:Read-SovereignSourceFixtureImageDescriptorV1}
   $nodeAcl=$script:SourceFixtureImageNodeDescriptorV1
   $context=[pscustomobject]@{Disposed=$false;Held=$false;Capture=$null;Expected=$null}
+  $diagnostic=[pscustomobject]@{ImageKind=$(if($Node){'NODE'}else{'GIT'});SelectedDomain=$(if(-not$Node){'FIXED_GIT_PROGRAM_FILES'}elseif($Cache){'NODE_HOSTED_CACHE'}else{'NODE_PROGRAM_FILES'});Phase='CAPTURE';BindingRole='UNKNOWN';BindingOrdinal=-1;Policy='UNKNOWN';RunnerSid='';Information=$null;LeafStatus='NOT_CAPTURED';HashStatus='NOT_REACHED';SignatureStatus=$(if($Node){'NOT_REACHED'}else{'NOT_APPLICABLE'})}
   $open={
     param([string]$Path,[bool]$Directory)
     $flags=if($Directory){0x02200000}else{0x00200000};$sharing=if($Directory){3}else{1}
@@ -115,28 +203,41 @@ function New-SovereignSourceFixtureStageImageV1 {
     $end=$text.IndexOf('function Assert-InstalledToolAcl([string]$path){',$start,[StringComparison]::Ordinal)
     if($start-lt0-or$end-le$start-or$text.IndexOf('function script:Assert-SovereignOwnerObservationAclV1 {',$start+1,[StringComparison]::Ordinal)-ge0){throw 'SOURCE_FIXTURE_IMAGE_ACL_BOUNDARY_UNPROVEN'}
     # Evaluate only the authenticated pure predicate, never the Job prefix.
-    $policyModule=New-Module -ScriptBlock ([scriptblock]::Create($text.Substring($start,$end-$start)))
-    $osAcl={param($Descriptor,[string]$Role)&$policyModule {param($d,$r)Assert-SovereignOwnerObservationAclV1 $d $r} $Descriptor $Role}.GetNewClosure()
+    $diagnosticDefinitions=''
+    foreach($functionName in @('Get-SovereignSourceFixtureImageDiagnosticFieldV1','Get-SovereignSourceFixtureImagePrincipalClassV1','Format-SovereignSourceFixtureImageAdmissionDiagnosticV1','Write-SovereignSourceFixtureImageAdmissionDiagnosticV1')){$diagnosticDefinitions+='function '+$functionName+' {'+(Get-Item ('Function:\'+$functionName)).ScriptBlock.ToString()+'}'+[Environment]::NewLine}
+    $osPolicy=ConvertTo-SovereignSourceFixtureImageDiagnosticPolicyV1 $text.Substring($start,$end-$start) 'OS'
+    $policyModule=New-Module -ScriptBlock ([scriptblock]::Create($diagnosticDefinitions+$osPolicy))
+    $nodePolicy=ConvertTo-SovereignSourceFixtureImageDiagnosticPolicyV1 $nodeAcl.ToString() 'NODE'
+    $nodePolicyModule=New-Module -ScriptBlock ([scriptblock]::Create($diagnosticDefinitions+'function Assert-ImageNodeDescriptor {'+$nodePolicy+'}'))
+    $nodeAcl={param($Descriptor,[string]$RunnerSid)&$nodePolicyModule {param($d,$s,$c)$script:SourceFixtureImageDiagnosticV1=$c;Assert-ImageNodeDescriptor $d $s} $Descriptor $RunnerSid $diagnostic}.GetNewClosure()
+    $osAcl={param($Descriptor,[string]$Role)&$policyModule {param($d,$r,$c)$script:SourceFixtureImageDiagnosticV1=$c;Assert-SovereignOwnerObservationAclV1 $d $r} $Descriptor $Role $diagnostic}.GetNewClosure()
     $sid=$null
     if($Cache){
       $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
       try{if($identity.ImpersonationLevel-ne[Security.Principal.TokenImpersonationLevel]::None){throw 'SOURCE_FIXTURE_IMAGE_RUNNER_IMPERSONATION'};$sid=$identity.User.Value}finally{$identity.Dispose()}
       if($sid-cnotmatch'^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-[0-9]+$'){throw 'SOURCE_FIXTURE_NODE_RUNNER_UNPROVEN'}
     }
+    $diagnostic.RunnerSid=if($null-ne$sid){$sid}else{''}
     $checkAcl={
       param($Binding)
+      $diagnostic.Information=$Binding.Information
+      $diagnostic.BindingRole=if($Binding.Directory){'IMAGE_ANCESTOR'}else{'IMAGE_LEAF'}
+      $diagnostic.BindingOrdinal=if($Binding.Directory){$directories.IndexOf($Binding)}else{$directories.Count}
+      $diagnostic.Policy=if($Cache-and$Binding.Path.StartsWith('C:\hostedtoolcache',[StringComparison]::OrdinalIgnoreCase)){'NODE_RUNNER'}elseif($Binding.Path-cin@('C:\','C:\Program Files','C:\Program Files (x86)')){'OS_ANCESTOR'}else{'OS_TOOL'}
       $descriptor=&$readDescriptor $native $Binding.Pin.DangerousGetHandle()
       if($Cache-and$Binding.Path.StartsWith('C:\hostedtoolcache',[StringComparison]::OrdinalIgnoreCase)){&$nodeAcl $descriptor $sid}
       else{$role=if($Binding.Path-cin@('C:\','C:\Program Files','C:\Program Files (x86)')){'os-ancestor'}else{'os-tool'};&$osAcl $descriptor $role}
     }.GetNewClosure()
     &$pinParents $Image $true
     foreach($directory in $directories){&$checkAcl $directory}
-    $leaf=&$open $Image $false;&$checkAcl $leaf
+    $leaf=&$open $Image $false;$diagnostic.LeafStatus='CAPTURED';&$checkAcl $leaf
     $stream=[IO.FileStream]::new($leaf.Pin,[IO.FileAccess]::Read);$pins.Add($stream)
     $hash=[Security.Cryptography.SHA256]::Create()
     try{$digest=([BitConverter]::ToString($hash.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose();$stream.Position=0}
+    $diagnostic.HashStatus='CAPTURED'
     if($Node){
       $signature=Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $Image
+      $diagnostic.SignatureStatus='CAPTURED'
       if($signature.Status-ne[Management.Automation.SignatureStatus]::Valid-or$null-eq$signature.SignerCertificate-or$signature.SignerCertificate.Subject-notmatch'(?:^|,\s*)O=(?:OpenJS Foundation|Node\.js Foundation)(?:,|$)'){throw 'SOURCE_FIXTURE_STAGE_NODE_SIGNATURE_UNPROVEN'}
     }
     $provenance=if(-not$Node){'FIXED_STAGE_GIT_STRICT_OS'}elseif($Cache){'TEST_INPUT_CAPTURED_NODE_NOT_PRODUCTION_TOOL:RUNNER_CACHE'}else{'TEST_INPUT_CAPTURED_NODE_NOT_PRODUCTION_TOOL:STRICT_OS'}
@@ -160,6 +261,7 @@ function New-SovereignSourceFixtureStageImageV1 {
       }
       $sourceStream.Position=0;$sourceDigest=[Security.Cryptography.SHA256]::Create()
       try{if(([BitConverter]::ToString($sourceDigest.ComputeHash($sourceStream))).Replace('-','').ToLowerInvariant()-cne$sourceHash){throw 'SOURCE_FIXTURE_IMAGE_SOURCE_HASH_CHANGED'}}finally{$sourceDigest.Dispose();$sourceStream.Position=0}
+      $diagnostic.Phase='REVALIDATE'
       foreach($binding in @($directories.ToArray())+@($leaf)){
         $current=&$readInfo $native $binding.Pin.DangerousGetHandle() $binding.Path $binding.Directory
         foreach($field in @('Identity','FinalPath','Bytes','LinkCount','Directory')){if($current.$field-cne$binding.Information.$field){throw 'SOURCE_FIXTURE_IMAGE_OBJECT_CHANGED'}}

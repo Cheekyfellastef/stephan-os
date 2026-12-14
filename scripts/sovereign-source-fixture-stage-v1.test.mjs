@@ -75,7 +75,7 @@ test('stage entry remains a finite test-only source-data path with unchanged pol
  for(const [path,pin] of [
   ['scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1','565194dffbd80d671e41a4f73d17b8ab0adddae6bbbd804c039c0d009d198e3c'],
   ['scripts/windows/build-sovereign-owner-observer-native-v1.ps1','6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'],
-  ['scripts/windows/sovereign-source-fixture-toolchain-v1.ps1','2d570fcafccd017d090c3cbe4e9b597df4942e043ee1fe2f5331339d79ea17bd'],
+  ['scripts/windows/sovereign-source-fixture-toolchain-v1.ps1','dc71e89c404812b6ec334f5096865b273d0506d2f140ec6e1744993ccb318640'],
   ['scripts/sovereign-source-fixture-current-git-capsule-v1.mjs','f052a76fd7f6f820c0916a4be8cca51b8ec52416ff5968f2c6c953a7463ecf1e'],
  ]){assert.equal(hash(readFileSync(join(root,path))),pin);assert.ok(source.includes(pin));}
 });

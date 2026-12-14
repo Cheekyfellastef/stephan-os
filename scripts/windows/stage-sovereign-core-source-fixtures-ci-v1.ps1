@@ -128,7 +128,7 @@ function Initialize-SourceFixtureStagePoliciesV1([string]$sourceHome){
  if((Get-SourceFixtureStageHashV1 $primitive)-cne'6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'){Stop-SourceFixtureStageV1 'PRIMITIVE_BYTES'}
  $primitiveText=$utf8.GetString($primitive)
  $node=[IO.File]::ReadAllBytes((Join-Path $sourceHome 'sovereign-source-fixture-toolchain-v1.ps1'))
- if((Get-SourceFixtureStageHashV1 $node)-cne'2d570fcafccd017d090c3cbe4e9b597df4942e043ee1fe2f5331339d79ea17bd'){Stop-SourceFixtureStageV1 'NODE_POLICY_BYTES'}
+ if((Get-SourceFixtureStageHashV1 $node)-cne'dc71e89c404812b6ec334f5096865b273d0506d2f140ec6e1744993ccb318640'){Stop-SourceFixtureStageV1 'NODE_POLICY_BYTES'}
  $nodeText=$utf8.GetString($node);$nodeStart=$nodeText.IndexOf('function Assert-SovereignSourceFixtureNodeDescriptorV1 {',[StringComparison]::Ordinal)
  $nodeEnd=$nodeText.IndexOf('function Get-SovereignSourceFixtureToolchainV1 {',$nodeStart,[StringComparison]::Ordinal)
  if($nodeStart-lt0-or$nodeEnd-le$nodeStart){Stop-SourceFixtureStageV1 'NODE_POLICY_BOUNDARY'}
@@ -381,7 +381,7 @@ function Invoke-SourceFixtureStageV1 {
  try{
   $transport=New-SourceFixtureStageStateV1 $sourceRoot $sid 'TRANSPORT'
   # These exact closure inputs remain pinned as transport through terminal.
-  foreach($pair in @(@('scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1','565194dffbd80d671e41a4f73d17b8ab0adddae6bbbd804c039c0d009d198e3c'),@('scripts/windows/build-sovereign-owner-observer-native-v1.ps1','6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'),@('scripts/windows/sovereign-source-fixture-toolchain-v1.ps1','2d570fcafccd017d090c3cbe4e9b597df4942e043ee1fe2f5331339d79ea17bd'),@('scripts/sovereign-source-fixture-current-git-capsule-v1.mjs',$script:SFCStageModuleHashV1))){$null=Add-SourceFixtureStageFilePinV1 $transport ([IO.Path]::Combine($sourceRoot,$pair[0].Replace('/','\'))) 2097152 $pair[1]}
+  foreach($pair in @(@('scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1','565194dffbd80d671e41a4f73d17b8ab0adddae6bbbd804c039c0d009d198e3c'),@('scripts/windows/build-sovereign-owner-observer-native-v1.ps1','6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'),@('scripts/windows/sovereign-source-fixture-toolchain-v1.ps1','dc71e89c404812b6ec334f5096865b273d0506d2f140ec6e1744993ccb318640'),@('scripts/sovereign-source-fixture-current-git-capsule-v1.mjs',$script:SFCStageModuleHashV1))){$null=Add-SourceFixtureStageFilePinV1 $transport ([IO.Path]::Combine($sourceRoot,$pair[0].Replace('/','\'))) 2097152 $pair[1]}
   $local=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
   if($local-cnotmatch'^[A-Za-z]:\\'-or$local.Substring(2).Contains(':')){Stop-SourceFixtureStageV1 'HOST_SOURCE_NAMESPACE_UNQUALIFIED'}
   $temp=[IO.Path]::GetFullPath([IO.Path]::Combine($local,'Temp'));$stagePath=[IO.Path]::Combine($temp,('SCore-'+[Guid]::NewGuid().ToString('N')))
