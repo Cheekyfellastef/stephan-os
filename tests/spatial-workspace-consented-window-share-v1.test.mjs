@@ -47,7 +47,13 @@ test('hologram can focus actual consented video without forwarding pointer or ke
   const h=harness();await h.client.shareScreen();
   const contexts=[];
   const documentRef={createElement:()=>{
-    const ctx={pictures:[],fillRect(){},clearRect(){},strokeRect(){},fillText(){},drawImage(...args){this.pictures.push(args);}};
+    const gradient = () => ({ addColorStop() {} });
+    const ctx = {
+      pictures: [], createLinearGradient: gradient, createRadialGradient: gradient,
+      beginPath() {}, arc() {}, ellipse() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {},
+      fillRect() {}, clearRect() {}, strokeRect() {}, fillText() {},
+      drawImage(...args) { this.pictures.push(args); },
+    };
     contexts.push(ctx);return {getContext:()=>ctx};
   }};
   const screen=createHolodeckScreen({client:h.client,documentRef});screen.render();

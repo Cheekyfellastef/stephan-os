@@ -208,6 +208,12 @@ export async function assertMissionWorkerPendingCapacityCurrent(item, bytes, opt
   )) {
     throw capacityRefusal('GRANT_MISMATCH');
   }
+  // A verified renewal is reserved for its exact caller. A general scan can
+  // defer it without deferring malformed history or authorizing the claim.
+  if (history.entries.length && !options.actionGrant && !options.assertPendingClaimContract
+      && !options.assertClaimCustody && missionWorkerActionGrantsMatchV1(item.actionGrant, item.actionGrant)) {
+    throw capacityRefusal('EXACT_GRANT_REQUIRED');
+  }
   if (history.entries.length && !missionWorkerActionGrantsMatchV1(item.actionGrant, options.actionGrant)) {
     throw capacityRefusal('GRANT_MISMATCH');
   }

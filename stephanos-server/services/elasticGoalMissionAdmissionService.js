@@ -177,11 +177,17 @@ function missionAdmissionExclusionReason(state = {}) {
   return '';
 }
 
+function sourceDispatchOccupies(state = {}) {
+  return text(state.dispatch?.status).toLowerCase() === 'running'
+    && ['AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED', 'LIVE_RUNTIME_INVESTIGATION']
+      .includes(text(state.currentPhase).toUpperCase());
+}
+
 function missionRunnable(state = {}) {
   if (projectExternalMergeExecutionObligationV1(state).acceptanceOnly) return false;
   const phase = text(state.currentPhase).toUpperCase();
   if (!phase || TERMINAL_PHASES.has(phase) || NON_RUNNABLE_PHASES.has(phase)) return false;
-  if (state.dispatch?.status === 'running' && ['AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED', 'LIVE_RUNTIME_INVESTIGATION'].includes(phase)) return false;
+  if (sourceDispatchOccupies(state)) return false;
   return true;
 }
 
@@ -198,9 +204,12 @@ function schedulerEligible(scheduler = {}) {
 }
 
 function missionSourceResources(state, goal = {}) {
-  const repository = text(state.repository || goal?.repository);
+  const running = sourceDispatchOccupies(state);
+  // Mutable goal mirrors do not establish the scope of an existing writer.
+  const repository = text(running ? state.repository : state.repository || goal?.repository);
   if (!SAFE_REPOSITORY.test(repository)) return [];
   const paths = list(state.allowedFiles).map(value => text(value));
+  if (running && !paths.length) return ['repo:' + repository.toLowerCase()];
   const supplied = paths.includes('**') ? ['repo:' + repository] : paths.map(path =>
     'repo:' + repository + ':path:' + (path.endsWith('/**') ? path.slice(0, -3) : path));
   const scope = projectCanonicalResourceIds([...new Set(supplied.length ? supplied : list(goal?.resourceIds))]);
@@ -214,12 +223,21 @@ function retainedSourceReservations(records, goalRecords = [], scheduler = {}) {
     if (!issueNumber || state.missionId !== missionIdForIssue(issueNumber) || missionTerminal(state)) return [];
     const retained = /^[a-f0-9]{64}$/i.test(text(state.sourcePublication?.artifactSha256))
       || (positiveInteger(state.pullRequest?.number) && /^[a-f0-9]{40}$/i.test(text(state.pullRequest?.headSha)));
-    if (!retained) return [];
+    if (!retained && !sourceDispatchOccupies(state)) return [];
     const goal = recordForIssue(goalRecords, issueNumber) || goalForIssue(scheduler, issueNumber);
     const resources = missionSourceResources(state, goal);
     return resources.length ? [{ missionId: state.missionId, resourceIds: resources }] : [];
   });
 }
+function unscopedOccupiedSourceMissionIds(records, reservations) {
+  const reserved = new Set(reservations.map(row => row.missionId));
+  return records.filter(state => {
+    const issueNumber = issueFromMissionId(state?.missionId);
+    return issueNumber && state.missionId === missionIdForIssue(issueNumber)
+      && sourceDispatchOccupies(state) && !reserved.has(state.missionId);
+  }).map(state => state.missionId);
+}
+
 function sourceReservationConflict(resourceIds, reservations, ownMissionId = '') {
   const conflicts = reservations.filter(owner => owner.missionId !== ownMissionId)
     .map(owner => ({ owner, overlap: adjudicateResourceScopeOverlap(owner.resourceIds, resourceIds) }))
@@ -229,10 +247,12 @@ function sourceReservationConflict(resourceIds, reservations, ownMissionId = '')
     resourceIds: [...new Set(conflicts.flatMap(row => row.overlap.conflictingResourceIds))] } : null;
 }
 
-function pendingSourceReservationConflict(state, reservations) {
+function pendingSourceReservationConflict(state, reservations, unscopedOccupied = []) {
   if (state.dispatch?.status === 'running'
       || !['CREATE_WORKTREE', 'AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED', 'LIVE_RUNTIME_INVESTIGATION']
         .includes(text(state.currentPhase).toUpperCase())) return null;
+  if (unscopedOccupied.length) return { reason: 'RUNNING_SOURCE_SCOPE_UNPROVEN',
+    reservedMissionIds: unscopedOccupied, resourceIds: [] };
   const resources = missionSourceResources(state);
   return resources.length ? sourceReservationConflict(resources, reservations, state.missionId) : null;
 }
@@ -240,24 +260,26 @@ function pendingSourceReservationConflict(state, reservations) {
 export function projectElasticRetainedSourceHoldsV1(missionRecords = [], options = {}) {
   const records = list(missionRecords);
   const reservations = retainedSourceReservations(records, options.goalRecords, options.scheduler);
+  const unscopedOccupied = unscopedOccupiedSourceMissionIds(records, reservations);
   return freeze(records.flatMap((state) => {
     if (!issueFromMissionId(state?.missionId)) return [];
-    const conflict = pendingSourceReservationConflict(state, reservations);
+    const conflict = pendingSourceReservationConflict(state, reservations, unscopedOccupied);
     return conflict ? [{ issueNumber: issueFromMissionId(state.missionId),
       missionId: state.missionId, ...conflict }] : [];
   }));
 }
 
-function compatibilityCandidateInventory(scheduler = {}, goalRecords = [], excludedIssueReasons = new Map()) {
+function compatibilityCandidateInventory(scheduler = {}, goalRecords = [], excludedIssueReasons = new Map(), unaccountedOccupiedCount = 0) {
   const projectedCandidates = list(scheduler.parallelCandidateDetails);
-  const candidates = projectedCandidates.filter((candidate) => !excludedIssueReasons.has(candidateIssue(candidate)));
+  const eligible = projectedCandidates.filter((candidate) => !excludedIssueReasons.has(candidateIssue(candidate)));
   const excluded = projectedCandidates.filter((candidate) => excludedIssueReasons.has(candidateIssue(candidate)));
-  const admissionLimit = Math.min(
+  const admissionLimit = Math.max(0, Math.min(
     MAXIMUM_BUILD_LANES,
     Number.isSafeInteger(scheduler.elasticCapacity?.remainingAdmissionSlots)
       ? scheduler.elasticCapacity.remainingAdmissionSlots
       : 0,
-  );
+  ) - unaccountedOccupiedCount);
+  const candidates = unaccountedOccupiedCount ? eligible.slice(0, admissionLimit) : eligible;
   const excludedHeld = excluded.map((candidate) => ({
     candidateId: candidate.candidateId ?? `#${candidateIssue(candidate)}`,
     issue: candidateIssue(candidate),
@@ -265,6 +287,15 @@ function compatibilityCandidateInventory(scheduler = {}, goalRecords = [], exclu
       || 'EXISTING_GOAL_MISSION_NOT_ADMISSIBLE',
     conflictingResourceIds: [],
   }));
+
+  if (unaccountedOccupiedCount) {
+    excludedHeld.push(...eligible.slice(admissionLimit).map((candidate) => ({
+      candidateId: candidate.candidateId ?? `#${candidateIssue(candidate)}`,
+      issue: candidateIssue(candidate),
+      reasonCode: 'SOURCE_DISPATCH_CAPACITY_OCCUPIED',
+      conflictingResourceIds: [],
+    })));
+  }
 
   if (candidates.length >= admissionLimit) {
     return freeze({
@@ -361,15 +392,42 @@ export function planElasticGoalMissionAdmissions(scheduler = {}, missionRecords 
   }
   const records = list(missionRecords);
   const excludedMissionIssueReasons = new Map();
+  const occupiedIssues = new Set();
   for (const state of records) {
     const issueNumber = issueFromMissionId(state?.missionId);
     const reason = missionAdmissionExclusionReason(state);
     if (issueNumber && reason) excludedMissionIssueReasons.set(issueNumber, reason);
+    if (issueNumber && state.missionId === missionIdForIssue(issueNumber) && sourceDispatchOccupies(state)) {
+      occupiedIssues.add(issueNumber);
+      excludedMissionIssueReasons.set(issueNumber, 'EXISTING_GOAL_MISSION_SOURCE_DISPATCH_OCCUPIED');
+    }
   }
   const reservations = retainedSourceReservations(records, options.goalRecords, scheduler);
+  const unscopedOccupied = unscopedOccupiedSourceMissionIds(records, reservations);
   const sourceHolds = new Map(projectElasticRetainedSourceHoldsV1(records, { ...options, scheduler })
     .map(hold => [hold.missionId, hold]));
   const reservationHolds = new Map();
+  // An existing pending writer may be present in the projected set without a
+  // corresponding portfolio row. Preserve its hold before candidate refill.
+  for (const hold of sourceHolds.values()) {
+    excludedMissionIssueReasons.set(hold.issueNumber, hold.reason);
+    reservationHolds.set(hold.issueNumber, hold);
+  }
+  for (const candidate of list(scheduler.parallelCandidateDetails)) {
+    const issueNumber = candidateIssue(candidate);
+    if (!issueNumber || excludedMissionIssueReasons.has(issueNumber)
+        || goalForIssue(scheduler, issueNumber) || records.some(state => missionMatchesIssue(state, issueNumber))) continue;
+    const resources = projectCanonicalResourceIds(candidate.resourceIds);
+    const conflict = unscopedOccupied.length
+      ? { reason: 'RUNNING_SOURCE_SCOPE_UNPROVEN', reservedMissionIds: unscopedOccupied, resourceIds: [] }
+      : resources.valid && resources.resourceIds.length
+        ? sourceReservationConflict(resources.resourceIds, reservations)
+        : null;
+    if (conflict) {
+      excludedMissionIssueReasons.set(issueNumber, conflict.reason);
+      reservationHolds.set(issueNumber, conflict);
+    }
+  }
   for (const goal of list(scheduler.portfolio)) {
     const issueNumber = positiveInteger(goal.issue);
     if (!issueNumber || text(goal.lifecycle).toUpperCase() !== 'READY' || excludedMissionIssueReasons.has(issueNumber)) continue;
@@ -377,6 +435,12 @@ export function planElasticGoalMissionAdmissions(scheduler = {}, missionRecords 
     if (existing && (existing.dispatch?.status === 'running'
       || !['CREATE_WORKTREE', 'AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED', 'LIVE_RUNTIME_INVESTIGATION']
         .includes(text(existing.currentPhase).toUpperCase()))) continue;
+    if (unscopedOccupied.length) {
+      const reason = 'RUNNING_SOURCE_SCOPE_UNPROVEN';
+      excludedMissionIssueReasons.set(issueNumber, reason);
+      reservationHolds.set(issueNumber, { reason, reservedMissionIds: unscopedOccupied, resourceIds: [] });
+      continue;
+    }
     const record = recordForIssue(options.goalRecords, issueNumber);
     const resources = projectCanonicalResourceIds(record?.resourceIds || goal.resourceIds);
     if (!resources.valid || !resources.resourceIds.length) continue;
@@ -386,7 +450,13 @@ export function planElasticGoalMissionAdmissions(scheduler = {}, missionRecords 
       reservationHolds.set(issueNumber, conflict);
     }
   }
-  const inventory = compatibilityCandidateInventory(scheduler, options.goalRecords, excludedMissionIssueReasons);
+  // A running dispatch is still in custody, even if it has not emitted an artifact.
+  // Do not give it a new candidate or silently return its slot to the pool.
+  const schedulerActiveIssues = new Set(list(scheduler.activeGoals).map(positiveInteger));
+  const unaccountedOccupiedCount = [...occupiedIssues].filter(issue => !schedulerActiveIssues.has(issue)).length;
+  const inventory = compatibilityCandidateInventory(
+    scheduler, options.goalRecords, excludedMissionIssueReasons, unaccountedOccupiedCount,
+  );
   const admitted = [];
   const held = inventory.held.map((item) => ({
     issueNumber: candidateIssue(item),
@@ -434,6 +504,15 @@ export function planElasticGoalMissionAdmissions(scheduler = {}, missionRecords 
       held.push({ issueNumber, reason: scope.reason, resourceIds: scope.resourceIds });
       continue;
     }
+    // Preflight can lack a declared resource list, but final admission may
+    // still derive an exact scope from the selected candidate. Check it too.
+    const finalConflict = unscopedOccupied.length
+      ? { reason: 'RUNNING_SOURCE_SCOPE_UNPROVEN', reservedMissionIds: unscopedOccupied, resourceIds: [] }
+      : sourceReservationConflict(scope.resourceIds, reservations);
+    if (finalConflict) {
+      held.push({ issueNumber, ...finalConflict });
+      continue;
+    }
     const ownerTests = projectOwnerGoalRequiredTestsV1(record, issueNumber, scope.repository);
     // Derive legacy acceptance only from exact declared paths. The existing
     // validator rejects unsafe or overlarge plans; never truncate acceptance.
@@ -466,7 +545,9 @@ export function planElasticGoalMissionAdmissions(scheduler = {}, missionRecords 
     held,
     runnableMissions,
     desiredWidth: scheduler.elasticCapacity.desiredWidth,
-    remainingAdmissionSlots: scheduler.elasticCapacity.remainingAdmissionSlots,
+    remainingAdmissionSlots: unaccountedOccupiedCount ? Math.max(0,
+      (Number.isSafeInteger(scheduler.elasticCapacity.remainingAdmissionSlots) ? scheduler.elasticCapacity.remainingAdmissionSlots : 0)
+      - unaccountedOccupiedCount) : scheduler.elasticCapacity.remainingAdmissionSlots,
     compatibilityEnrichmentUsed: inventory.compatibilityEnrichmentUsed,
     mergeAuthority: false,
     runtimeMutationAuthority: false,

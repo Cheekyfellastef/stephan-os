@@ -1,3 +1,4 @@
+import { guardGitHubFetch, GithubFetchGuardError } from './githubApiFetchGuardV1.mjs';
 // #1574: one bounded execution on the existing manually invoked GitHub route.
 // Host adapters are authority dependencies, never fields from a goal/comment.
 import { createHash } from 'node:crypto';
@@ -27,7 +28,7 @@ const overlap = (a,b) => a.toLowerCase() === b.toLowerCase()
  * injected test adapters do not constitute production custody/qualification.
  */
 export function createChatgptGithubGoalExecutorV1(host = {}) {
-  const { token, fetchImpl = fetch, authority, readCustody, verifyReservation,
+  const { token, fetchImpl = fetch, workspaceRoot, authority, readCustody, verifyReservation,
     appendReceipt, readExecution, confirmProtectedMerge, completeAndRefill,
     now = () => new Date().toISOString() } = host;
   if (typeof token !== 'string' || !token.trim()) throw new TypeError('trusted GitHub credential required');
@@ -38,14 +39,19 @@ export function createChatgptGithubGoalExecutorV1(host = {}) {
   if (typeof authority?.evaluateAdmission !== 'function' || typeof authority?.issueLease !== 'function')
     throw new TypeError('existing canonical construction authority required');
 
+  const guardedFetch = guardGitHubFetch({ repository: REPO, baseFetcher: fetchImpl, workspaceRoot });
+
   async function request(url, method = 'GET', body) {
     let response;
     try {
-      response = await fetchImpl(url, {method, redirect:'error', signal:AbortSignal.timeout(15_000),
+      response = await guardedFetch(url, {method, redirect:'error', signal:AbortSignal.timeout(15_000),
         headers:{Accept:'application/vnd.github+json', Authorization:`Bearer ${token}`,
           'Content-Type':'application/json', 'User-Agent':'stephanos-chatgpt-source-executor-v1'},
         ...(body === undefined ? {} : {body:JSON.stringify(body)})});
-    } catch { stop(method === 'GET' ? 'GITHUB_READ_FAILED' : 'GITHUB_WRITE_OUTCOME_UNKNOWN'); }
+    } catch (error) {
+      if (error instanceof GithubFetchGuardError) stop(error.code);
+      stop(method === 'GET' ? 'GITHUB_READ_FAILED' : 'GITHUB_WRITE_OUTCOME_UNKNOWN');
+    }
     if (!response?.ok) stop(response?.status === 403 || response?.status === 429
       ? 'GITHUB_QUOTA_OR_PERMISSION_HOLD' : 'GITHUB_REQUEST_REJECTED');
     try { return await response.json(); }
@@ -86,7 +92,7 @@ export function createChatgptGithubGoalExecutorV1(host = {}) {
 
   async function estate(task) {
     const observed = await readChatgptGithubGoalEstateV1({issueNumber:task.issueNumber,
-      token, fetchImpl, nowUtc:now()});
+      token, fetchImpl, workspaceRoot, nowUtc:now()});
     if (observed.disposition === 'HELD') stop(observed.blocker);
     if (observed.mainHead !== task.expectedMain) stop('MAIN_CHANGED_REAPPROVAL_REQUIRED');
     return observed;

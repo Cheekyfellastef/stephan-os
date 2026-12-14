@@ -98,16 +98,19 @@ function scopeAllowsPath(scope, value) {
 
 // A repaired failed-task plan may reduce mutation authority, never enlarge it.
 // Evaluate containment with the same path semantics used at result ingestion.
-export function projectNarrowedMissionSourceScopeV1(previous, next) {
-  const invalid = () => Object.freeze({ valid: false, allowedFiles: Object.freeze([]) });
-  const validScope = value => typeof value === 'string' && value === normalizePath(value)
+function validMissionSourceScope(value) {
+  return typeof value === 'string' && value === normalizePath(value)
     && !isUnsafePath(value)
     && (value === '**' || /^[A-Za-z0-9._/-]+(?:\/\*\*)?$/.test(value))
     && !value.split('/').some(part => !part || part === '.')
     && !value.replace(/\/\*\*$/, '').includes('*');
+}
+
+export function projectNarrowedMissionSourceScopeV1(previous, next) {
+  const invalid = () => Object.freeze({ valid: false, allowedFiles: Object.freeze([]) });
   if (!Array.isArray(previous) || !previous.length || !Array.isArray(next) || !next.length
-      || [...previous].some(value => value !== '**' && !validScope(value))
-      || [...next].some(value => value === '**' || !validScope(value))) return invalid();
+      || [...previous].some(value => value !== '**' && !validMissionSourceScope(value))
+      || [...next].some(value => value === '**' || !validMissionSourceScope(value))) return invalid();
   const allowedFiles = [...new Set(next)];
   if (new Set(allowedFiles.map(value => value.toLowerCase())).size !== allowedFiles.length) return invalid();
   for (const candidate of allowedFiles) {
@@ -330,8 +333,9 @@ function block(state, reason, timestamp) {
   return refreshDerivedState(state, timestamp);
 }
 
-export function createMissionOrchestratorState(input = {}, options = {}) {
-  const timestamp = nowIso(options);
+// Intake and read-only readiness share these existing checks. This projection
+// does not create a mission, derive lifecycle or grant execution authority.
+export function projectMissionOrchestratorInputValidationV1(input = {}) {
   const resolvedMissionKind = missionKind(input);
   const missionId = text(input.missionId).toLowerCase();
   const allowedFiles = unique(list(input.allowedFiles).map(normalizePath));
@@ -349,6 +353,48 @@ export function createMissionOrchestratorState(input = {}, options = {}) {
 
   const branch = text(input.branch || `orchestrator/${missionId}`);
   if (!SAFE_BRANCH_PATTERN.test(branch)) blockers.push('Mission branch is missing or outside the approved agent branch families.');
+  return Object.freeze({ missionKind: resolvedMissionKind, missionId, branch,
+    allowedFiles: Object.freeze(allowedFiles),
+    requiredEvidence: Object.freeze(unique(list(input.requiredEvidence).map(text))),
+    requiredTests: Object.freeze(unique(list(input.requiredTests).map(text))),
+    blockers: Object.freeze(blockers), valid: blockers.length === 0 });
+}
+
+// Validate an existing record without manufacturing intake defaults or resetting
+// custody. Capacity selection is still separate from authenticated pickup.
+export function projectMissionOrchestratorSourceAdmissionV1(state = {}) {
+  const mission = state && typeof state === 'object' && !Array.isArray(state) ? state : {};
+  const intake = projectMissionOrchestratorInputValidationV1({ ...mission, branch: mission.git?.branch });
+  const blockers = [...intake.blockers];
+  if (mission.schemaVersion !== MISSION_ORCHESTRATOR_SCHEMA_VERSION) blockers.push('Canonical mission state schema is not proven.');
+  if (mission.missionKind !== 'implementation') blockers.push('Existing implementation mission kind is not proven.');
+  if (mission.missionId !== intake.missionId) blockers.push('Canonical mission identity is not proven.');
+  if (typeof mission.git?.branch !== 'string' || mission.git.branch !== intake.branch) blockers.push('Existing mission branch is not proven; intake defaults cannot supply it.');
+  for (const field of ['allowedFiles', 'requiredTests', 'requiredEvidence']) {
+    if (!Array.isArray(mission[field]) || JSON.stringify(mission[field]) !== JSON.stringify(intake[field])) {
+      blockers.push(`Existing mission ${field} is not canonical.`);
+    }
+  }
+  if (!intake.allowedFiles.every(value => value === '**' || validMissionSourceScope(value))) blockers.push('Existing mission source scope is not canonical.');
+  const tests = projectGoalAdmissionRequiredTestsV1(mission.requiredTests);
+  if (!tests.valid || !tests.supplied) blockers.push('Existing mission test plan is not admissible.');
+  if (!Array.isArray(mission.blockers) || mission.blockers.length) blockers.push('Existing mission blockers are unresolved or unproven.');
+  if (mission.cancelled !== false) blockers.push('Existing mission cancellation state is not proven clear.');
+  if (mission.continuity?.parkingStatus !== MISSION_CONTINUITY_PARKING_STATUS.ACTIVE) blockers.push('Existing mission continuity is not active.');
+  if (mission.dispatch?.status !== 'pending') blockers.push('Existing mission dispatch is not pending; preserve its current custody.');
+  let derivedPhase = '';
+  try { derivedPhase = derivePhase(mission); } catch { /* Incomplete state cannot prove a source phase. */ }
+  if (!['AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED'].includes(mission.currentPhase) || mission.currentPhase !== derivedPhase) {
+    blockers.push('Existing mission source phase is not proven by canonical lifecycle.');
+  }
+  return Object.freeze({ valid: blockers.length === 0, blockers: Object.freeze(unique(blockers)) });
+}
+
+export function createMissionOrchestratorState(input = {}, options = {}) {
+  const timestamp = nowIso(options);
+  const validation = projectMissionOrchestratorInputValidationV1(input);
+  const { missionId, branch, allowedFiles, missionKind: resolvedMissionKind } = validation;
+  const blockers = [...validation.blockers];
   const state = {
     schemaVersion: MISSION_ORCHESTRATOR_SCHEMA_VERSION,
     missionId,
@@ -365,8 +411,8 @@ export function createMissionOrchestratorState(input = {}, options = {}) {
     repositoryRoot: text(input.repositoryRoot),
     baseBranch: text(input.baseBranch, 'main'),
     allowedFiles: allowedFiles.filter((path) => !isUnsafePath(path)),
-    requiredEvidence: unique(list(input.requiredEvidence).map(text)),
-    requiredTests: unique(list(input.requiredTests).map(text)),
+    requiredEvidence: [...validation.requiredEvidence],
+    requiredTests: [...validation.requiredTests],
     browserProofRequired: input.browserProofRequired === true,
     activeAgent: { agentId: 'none', label: 'None', role: 'none', status: 'idle' },
     supportingAgents: resolvedMissionKind === 'live-runtime-investigation'

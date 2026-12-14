@@ -2615,3 +2615,86 @@ test('Caravan source classifications retain the separate OpenClaw approval gate'
   assert.equal(result.exactHeadProofOk, false);
   assert.equal(result.plan.openClawPathCount, 1);
 });
+
+test('exact offline Starfield recovery support and tests do not activate a native host', () => {
+ const exact = [
+  "scripts/windows/starfield-native-monitor/recovery_support/.gitattributes",
+  "scripts/windows/starfield-native-monitor/recovery_support/DELEGATION-ISSUER-CONTRACT.txt",
+  "scripts/windows/starfield-native-monitor/recovery_support/PASSIVE-RECOVERY-V2-CONTRACT.txt",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_delegation_policy.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_process_arguments.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_recovery_v2.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_passive_reconciliation_composition.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_delegation_policy.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_recovery_v2.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_command_observation_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_controller_handles_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_prelaunch_debugger_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_process_census_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_command_observation.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_controller_handles.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_os_image_pins.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_prelaunch_debugger.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_process_census.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_retained_inputs.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_retained_processes.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_cleanup_invocation.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_ownership.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_reconciliation.py",
+  "scripts/windows/starfield-native-monitor/test_windows_cleanup_ack.py"
+];
+ const plan = classifyPostSyncRefresh(exact);
+ assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+ assert.equal(plan.noRuntimePathCount, exact.length);
+ assert.deepEqual(plan.internal.noRuntimePaths, exact);
+ assert.deepEqual(plan.targetIds, []);
+ assert.equal(plan.unknownPathCount, 0);
+ for (const unknown of [
+   'scripts/windows/starfield-native-monitor/recovery_support/native_recovery_host.py',
+   'scripts/windows/starfield-native-monitor/recovery_support/test_unregistered.py',
+   'scripts/windows/starfield-native-monitor/recovery_support/prelaunch_recovery_v3.py'
+ ]) {
+   const mixed = classifyPostSyncRefresh([...exact, unknown]);
+   assert.equal(mixed.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+   assert.deepEqual(mixed.internal.unknownPaths, [unknown]);
+   assert.equal(mixed.automaticExecutionAllowed, false);
+ }
+ const held = classifyPostSyncRefresh([...exact, 'scripts/spatial-window-host.mjs']);
+ assert.equal(held.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+ assert.equal(held.spatialAdoptionRequired,true);
+});
+
+test('hosted patch escrow helper is not a resident runtime input; adjacent paths and adoption retain their gates', async () => {
+  const publisher = 'scripts/codex-patch-escrow-publisher.mjs';
+  const adjacent = 'scripts/codex-patch-escrow-publisher-next.mjs';
+  const spatial = ['scripts/spatial-window-host.mjs', 'shared/vr/spatialDesktopSurfaceContractV1.mjs'];
+  const openClaw = [
+    'integrations/openclaw/stephanos-builder-provider/index.js',
+    'integrations/openclaw/stephanos-builder-provider/lib/oc2-deterministic-test-build.mjs',
+    'integrations/openclaw/stephanos-builder-provider/lib/oc2-gateway-provider.mjs',
+    'integrations/openclaw/stephanos-builder-provider/openclaw.plugin.json',
+    'scripts/battle-bridge-github-sync-policy.mjs',
+  ];
+  const exact = classifyPostSyncRefresh([publisher]);
+  assert.equal(exact.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(exact.internal.noRuntimePaths, [publisher]);
+  assert.deepEqual(exact.targetIds, []);
+
+  const mixed = classifyPostSyncRefresh([publisher, ...spatial, ...openClaw]);
+  assert.equal(mixed.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+  assert.deepEqual(mixed.internal.openClawPaths, openClaw);
+  assert.deepEqual(mixed.internal.spatialAdoptionPaths, spatial);
+  assert.equal(mixed.spatialAdoptionRequired, true);
+  assert.equal(classifyPostSyncRefresh([publisher, ...spatial]).classification,
+    POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+
+  const paths = [publisher, ...spatial, ...openClaw, adjacent];
+  const guarded = classifyPostSyncRefresh(paths);
+  assert.equal(guarded.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  assert.deepEqual(guarded.internal.unknownPaths, [adjacent]);
+  assert.equal(guarded.automaticExecutionAllowed, false);
+  const stopped = await executePostSyncRefreshPlan({beforeHead: A, afterHead: B, changedPaths: paths,
+    adapters: {restartBackend: () => assert.fail('unknown adjacent path must not run the backend')}});
+  assert.deepEqual(stopped.results, []);
+  assert.equal(stopped.ok, false);
+});

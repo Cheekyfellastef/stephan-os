@@ -237,7 +237,9 @@ test('full retained rollout keeps separate resident debts and rejects every unkn
   assert.equal(plan.pluginHostActivationRequired, true);
   assert.equal(plan.sovereignRelayRefreshRequired, true);
   assert.equal(plan.governorRefreshRequired, true);
-  assert.equal(plan.classification, 'BLOCKED_SPATIAL_ADOPTION_REQUIRED');
+  assert.equal(plan.classification, 'APPROVAL_REQUIRED_OPENCLAW');
+  assert.equal(plan.openClawApprovalRequired, true);
+  assert.ok(plan.internal.openClawPaths.includes('scripts/battle-bridge-github-sync-policy.mjs'));
   const forbidden = new Proxy({}, { get() { return () => assert.fail('held unknown debt invoked an adapter'); } });
   for (const path of [...ownership.freshCapture, ...ownership.offlineBuild, ...ownership.offlinePackage].filter(path => !path.endsWith('.md'))) {
     const sibling = path.replace(/([^/]+)$/, 'unreviewed-$1');
@@ -268,7 +270,9 @@ test('complete repair rollout, including its regression corpus, has existing act
     'docs/architecture/ignition-source-activation-routing.md'];
   const plan = classifyPostSyncRefresh(paths);
   assert.equal(plan.unknownPathCount, 0);
-  assert.equal(plan.classification, 'REFRESH_READY');
+  assert.equal(plan.classification, 'APPROVAL_REQUIRED_OPENCLAW');
+  assert.deepEqual(plan.internal.openClawPaths, ['scripts/battle-bridge-github-sync-policy.mjs']);
+  assert.equal(plan.openClawApprovalRequired, true);
   assert.deepEqual(plan.targetIds, ['mission-orchestrator-worker', 'github-command-mailbox', 'sovereign-commander', 'natural-reload']);
   assert.equal(classifyPostSyncRefresh(['tests/fixtures/post-sync-native-build-retained-delta-v1.json']).classification,
     'NO_RUNTIME_REFRESH_REQUIRED');

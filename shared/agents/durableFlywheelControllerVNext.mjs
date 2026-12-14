@@ -42,9 +42,11 @@ import {
 import {
   buildMissionWorkerAction,
   createMissionWorkerActionGrantV1,
+  missionWorkerActionGrantsMatchV1,
   projectMissionWorkerActionState,
 } from './missionOrchestratorWorker.mjs';
 
+import { projectElasticMissionExecutionObligation } from './criticalBacklogConveyor.mjs';
 import { readMissionRecord } from '../../stephanos-server/services/missionOrchestratorStore.js';
 
 export const DURABLE_FLYWHEEL_CONTROLLER_SCHEMA = 'stephanos.durable-flywheel-controller.vnext';
@@ -204,13 +206,17 @@ function missionSpecificCapacityRouting(
   if (!capacityRouting || typeof capacityRouting !== 'object' || Array.isArray(capacityRouting)) {
     return capacityRouting;
   }
+  // Even when enumeration finds no candidate, action composition must use the
+  // controller's current source identity, never a stale capacity snapshot head.
+  const routedSourceHead = sha(sourceRevision);
+  const currentCapacityRouting = freeze({ ...capacityRouting, sourceHead: routedSourceHead });
   const candidates = resolveCapacityCandidates(
     mission,
-    capacityRouting,
+    currentCapacityRouting,
     sourceRevision,
     nowUtc,
   );
-  if (!Array.isArray(candidates) || candidates.length === 0) return capacityRouting;
+  if (!Array.isArray(candidates) || candidates.length === 0) return currentCapacityRouting;
 
   let nativeRoutingCandidate = capacityRouting.nativeRoutingCandidate ?? null;
   let forgeLaneReceipt = capacityRouting.forgeLaneReceipt ?? null;
@@ -243,16 +249,13 @@ function missionSpecificCapacityRouting(
     }
   }
 
-  const routedSourceHead = sha(sourceRevision) || sha(capacityRouting.sourceHead);
   if (
     nativeRoutingCandidate === (capacityRouting.nativeRoutingCandidate ?? null)
     && forgeLaneReceipt === (capacityRouting.forgeLaneReceipt ?? null)
-    && (!routedSourceHead || routedSourceHead === sha(capacityRouting.sourceHead))
-  ) return capacityRouting;
+  ) return currentCapacityRouting;
 
   return freeze({
-    ...capacityRouting,
-    ...(routedSourceHead ? { sourceHead: routedSourceHead } : {}),
+    ...currentCapacityRouting,
     ...(nativeRoutingCandidate ? { nativeRoutingCandidate } : {}),
     ...(forgeLaneReceipt ? { forgeLaneReceipt } : {}),
   });
@@ -972,6 +975,74 @@ function productionMachinery(overrides = {}) {
   });
 }
 
+// A queued grant is immutable. External publication has no lesson pack.
+// Rebuild the current authority without attaching later advisory memory,
+// then require the entire accepted envelope, including both memory fields.
+function grantForPublication(projection, result, sourceRevision, capacity, resolveCandidates) {
+  const missionId = projection.criticalBacklog?.activeMission?.missionId;
+  const rows = list(result?.elasticIgnition?.dispatched).filter(row => row?.missionId === missionId);
+  const grant = createExactWorkerActionGrant(
+    rows.length ? { ...projection, engineeringLessonRecords: [] } : projection,
+    sourceRevision, capacity, resolveCandidates,
+  );
+  if (!rows.length) return grant;
+  const [entry] = rows;
+  if (rows.length !== 1 || !grant || !missionWorkerActionGrantsMatchV1(entry.publishedActionGrant, grant)
+      || entry.route !== grant.capacityRoute
+      || !['missionId', 'missionRevision', 'issueNumber', 'actionId', 'grantId', 'adapter', 'workerId',
+        'capacityReceiptId', 'sourceRevision'].every(key => entry[key] === grant[key])) return null;
+  return freeze(entry.publishedActionGrant);
+}
+
+// Selection is ordered by mission recency. The capacity-aware publisher may
+// have admitted a different runnable mission while the first one was held.
+// Recheck that exact publication against fresh routing. Never issue a second
+// publication or treat an outstanding handoff as proof of pickup.
+function publishedRepairGrant(projection, result, sourceRevision, capacity, resolveCandidates) {
+  const admission = result?.elasticAdmission;
+  const ignition = result?.elasticIgnition;
+  const selected = admission?.selectedMission;
+  const entries = ignition?.dispatched;
+  if (projection.status !== 'READY' || projection.lane || projection.mutationLease
+      || result.programmeStatus !== 'READY' || result.workerRuntimeHold !== false
+      || result.elasticAdmissionGate?.admissionPreflightEligible !== true
+      || result.projection?.decision !== 'WAIT_EXTERNAL_ACTIVE_MISSION' || !result.projection.activeMission
+      || projectElasticMissionExecutionObligation(admission, result.projection.activeMission).state !== 'RUNNABLE'
+      || !['AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED'].includes(selected?.currentPhase)
+      || selected.dispatch?.status !== 'pending' || selected.cancelled === true
+      || ignition?.ok !== true || ignition.resourceDisjointOneWriterProven !== true
+      || ignition.indeterminatePublicationCount !== 0 || ignition.prHeadLease?.activeLease
+      || !Array.isArray(entries) || entries.length !== ignition.dispatchCount
+      || entries.some(row => row?.missionId === selected.missionId)) return null;
+  const holds = list(ignition.held).filter(row => row?.missionId === selected.missionId);
+  if (holds.length !== 1 || holds[0].reason !== 'DISTINCT_PROVEN_EXTERNAL_CAPACITY_UNAVAILABLE') return null;
+
+  for (const entry of entries) {
+    if (!entry || entry.sourceRevision !== sourceRevision || !entry.capacityReceiptId
+        || entry.publicationIsTerminal !== false || entry.pickupProven !== false
+        || entry.responsibilityRetained !== true || entry.handoffState !== 'PICKUP_PENDING'
+        || entries.filter(row => row?.missionId === entry.missionId || row?.actionId === entry.actionId
+          || row?.grantId === entry.grantId || row?.capacityReceiptId === entry.capacityReceiptId).length !== 1
+        || list(ignition.held).some(row => row?.missionId === entry.missionId)) continue;
+    const matches = admission.runnableMissions.filter(row => row?.missionId === entry.missionId);
+    if (matches.length !== 1) continue;
+    const [mission] = matches;
+    if (mission.revision !== entry.missionRevision || mission.dispatch?.status !== 'pending'
+        || mission.continuity?.parkingStatus !== 'ACTIVE' || mission.cancelled === true
+        || !['AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED'].includes(mission.currentPhase)
+        || mission.repository !== 'Cheekyfellastef/stephan-os' || mission.git?.worktreeReady !== true
+        || mission.dispatch.startedAt || mission.pullRequest?.number || mission.pullRequest?.headSha
+        || mission.git.branch !== 'openclaw/elastic-goal-' + entry.issueNumber
+        || mission.storeMetadata?.originalSourceAttemptFence || mission.storeMetadata?.supervisedRecoveryMaintenance
+        || projectElasticMissionExecutionObligation({ ...admission, selectedMission: mission }, mission).state !== 'RUNNABLE') continue;
+    const grant = grantForPublication({
+      ...projection, criticalBacklog: { ...result.projection, activeMission: mission },
+    }, result, sourceRevision, capacity, resolveCandidates);
+    if (grant?.actionKind === 'agent-handoff' && !grant.prNumber && !grant.headSha) return grant;
+  }
+  return null;
+}
+
 function shouldAttemptOrphanRecovery(projection = {}) {
   const blockers = list(projection?.blockers).map((blocker) => text(blocker));
   return projection?.status === 'HOLD'
@@ -1525,12 +1596,13 @@ export async function runDurableFlywheelStartupCycle(machinery = {}, options = {
         )(serviceOptions);
         const blockDecision = controllerLivenessBlockDecision(options);
         const routedCapacity = capacityRoutingWithLiveness(capacityRouting, blockDecision);
-        const workerActionGrant = createExactWorkerActionGrant(
+        const workerActionGrant = grantForPublication(
           grantProjection,
+          actionResult,
           sourceRevision,
           routedCapacity,
           deps.resolveCapacityCandidates,
-        );
+        ) ?? publishedRepairGrant(projection, actionResult, sourceRevision, routedCapacity, deps.resolveCapacityCandidates);
         controllerLivenessDecision = controllerLivenessDecisionForAdjudicatedGrant(
           options,
           blockDecision,

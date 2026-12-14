@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile, unlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, unlink, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -21,7 +21,7 @@ async function writeJson(root, directory, name, record) {
   await writeFile(join(root, directory, name), JSON.stringify(record, null, 2) + '\n', 'utf8');
 }
 
-test('dashboard backend projects each goal build journey without borrowing another goal track', async () => {
+test('dashboard backend projects each goal build journey without borrowing another goal track', async t => {
   const root = await tempDir('goal-conveyor-workspace-');
   const repoRoot = await tempDir('goal-conveyor-repo-');
   const home = await tempDir('goal-conveyor-home-');
@@ -117,7 +117,7 @@ test('dashboard backend projects each goal build journey without borrowing anoth
       sourceHead: '', missionId: 'mission-2002', issueNumber: 2002,
       currentGate: 'CLAIM', currentState: 'WAITING', gates: [{ id: 'CLAIM', state: 'WAITING' }] },
   });
-  const payload = await readBackendSharedWorkspaceDashboardFeed({
+  const readPayload = () => readBackendSharedWorkspaceDashboardFeed({
     env: {
       HOME: home,
       USERPROFILE: home,
@@ -130,6 +130,7 @@ test('dashboard backend projects each goal build journey without borrowing anoth
     liveProjection: null,
   });
 
+  const payload = await readPayload();
   const building = payload.projection.goals.find((goal) => goal.issue === '#2002');
   const queued = payload.projection.goals.find((goal) => goal.issue === '#2003');
 
@@ -140,13 +141,18 @@ test('dashboard backend projects each goal build journey without borrowing anoth
   assert.equal(payload.projection.goalBuildConveyorOverview.trace.observedAtUtc, NOW);
   assert.equal(payload.projection.goalBuildConveyorOverview.trace.sourceBinding, 'SOURCE_HEAD_MISSING');
   assert.equal(payload.projection.goalBuildConveyorOverview.stages.find(stage => stage.id === 'claim').operational.label, 'Waiting here');
-  assert.equal(payload.projection.goalBuildConveyorOverview.buildingGoalCount, 1);
-  assert.equal(payload.projection.goalBuildConveyorOverview.workers[0].id, 'openclaw-local');
+  assert.equal(payload.projection.goalBuildConveyorOverview.buildingGoalCount, 0);
+  assert.deepEqual(payload.projection.goalBuildConveyorOverview.workers, [], 'a builder label is not an authenticated worker inventory');
   assert.equal(payload.projection.goalBuildConveyorOverview.stages.find(stage => stage.id === 'merge').state, 'UNKNOWN');
   assert.equal(building.buildJourney.schemaVersion, 'stephanos.goal-build-conveyor.v1');
   assert.equal(building.buildJourney.builder, 'openclaw-local');
-  assert.equal(building.buildJourney.stages.find((stage) => stage.id === 'PICKED_UP').trafficLight, 'GREEN');
-  assert.equal(building.buildJourney.stages.find((stage) => stage.id === 'BUILDING').trafficLight, 'GREEN');
+  assert.equal(building.buildJourney.physicalPickupProven, false);
+  assert.equal(building.buildJourney.logicalWorkerHandoffReported, false);
+  for (const id of ['GOAL', 'READY', 'SELECTED'])
+    assert.equal(building.buildJourney.stages.find(stage => stage.id === id).trafficLight, 'GREEN', id);
+  assert.equal(building.buildJourney.stages.find(stage => stage.id === 'DISPATCHED').trafficLight, 'AMBER');
+  assert.equal(building.buildJourney.stages.find((stage) => stage.id === 'PICKED_UP').trafficLight, 'AMBER');
+  assert.equal(building.buildJourney.stages.find((stage) => stage.id === 'BUILDING').trafficLight, 'GREY');
   assert.equal(building.buildJourney.stages.find((stage) => stage.id === 'COMPLETED').trafficLight, 'GREY');
 
   assert.equal(queued.buildJourney.exactAutonomyTrackBound, false);
@@ -154,10 +160,60 @@ test('dashboard backend projects each goal build journey without borrowing anoth
   assert.equal(queued.buildJourney.stages.find((stage) => stage.id === 'BUILDING').trafficLight, 'GREY');
 
   assert.equal(payload.projection.goalBuildConveyor.visibleGoalCount, 2);
-  assert.equal(payload.projection.goalBuildConveyor.provenToBuilderCount, 1);
-  assert.equal(payload.projection.goalBuildConveyor.buildingCount, 1);
+  assert.equal(payload.projection.goalBuildConveyor.provenToBuilderCount, 0);
+  assert.equal(payload.projection.goalBuildConveyor.buildingCount, 0);
   assert.equal(payload.projection.goalBuildConveyor.completedCount, 0);
   assert.match(payload.projection.goalBuildConveyor.truthBoundary, /read-only projection/i);
+
+  // Real backend projections of caller-owned logical traces never authenticate
+  // native STARTED custody, even with downstream PASS or fabricated metadata.
+  const originalTruth = JSON.parse(await readFile(join(root, 'status', 'stephanos-build-truth-current.json'), 'utf8'));
+  const originalTrack = JSON.parse(await readFile(join(root, 'status', 'autonomy-build-track-current.json'), 'utf8'));
+  const passGates = ['ELIGIBLE_GOAL', 'SELECT', 'MISSION', 'CLAIM', 'WORKER',
+    'SOURCE_CHANGED', 'TESTED', 'TERMINAL_RECEIPT'].map(id => ({ id, state: 'PASS' }));
+  for (const variant of ['logical PASS only', 'wrong goal', 'stale build truth', 'blocked SELECT', 'forged pickup metadata']) {
+    await t.test(variant, async () => {
+      const truth = structuredClone(originalTruth), trace = structuredClone(originalTrack);
+      trace.autonomyTrack.gates = structuredClone(passGates);
+      // sourceHead intentionally remains absent: a diagnostic trace is not a source proof.
+      trace.autonomyTrack.currentGate = 'WORKER'; trace.autonomyTrack.currentState = 'PASS';
+      if (variant === 'wrong goal') trace.autonomyTrack.issueNumber = 2003;
+      if (variant === 'stale build truth') {
+        truth.timestampUtc = new Date(Date.parse(NOW) - 120000).toISOString();
+        truth.stephanosBuildTruth.observedAtUtc = truth.timestampUtc;
+      }
+      if (variant === 'blocked SELECT') trace.autonomyTrack.gates.find(g => g.id === 'SELECT').state = 'BLOCKED';
+      if (variant === 'forged pickup metadata') Object.assign(truth.stephanosBuildTruth.goals[0], {
+        physicalPickupProven: true, nativeStartedAuthenticated: true,
+        proofRefs: ['fixture:unverified-native-pickup-claim'],
+      });
+      await writeJson(root, 'status', 'stephanos-build-truth-current.json', truth);
+      await writeJson(root, 'status', 'autonomy-build-track-current.json', trace);
+      const observed = await readPayload();
+      const card = observed.projection.goals.find(g => g.issue === '#2002');
+      assert.equal(card.buildJourney.physicalPickupProven, false);
+      assert.equal(card.buildJourney.exactAutonomyTrackBound, variant !== 'wrong goal');
+      assert.equal(card.buildJourney.logicalWorkerHandoffReported,
+        !['wrong goal', 'stale build truth', 'blocked SELECT'].includes(variant));
+      for (const id of ['PICKED_UP', 'BUILDING', 'BUILT', 'TESTED', 'COMPLETED'])
+        assert.notEqual(card.buildJourney.stages.find(stage => stage.id === id).trafficLight, 'GREEN', id);
+      for (const key of ['provenToBuilderCount', 'buildingCount', 'completedCount'])
+        assert.equal(observed.projection.goalBuildConveyor[key], 0, key);
+      assert.equal(observed.projection.goalBuildConveyorOverview.buildingGoalCount,
+        variant === 'stale build truth' ? null : 0, 'stale aggregate remains unknown');
+      if (variant === 'blocked SELECT') {
+        assert.equal(card.buildJourney.stages.find(stage => stage.id === 'SELECTED').trafficLight, 'RED');
+        assert.equal(card.buildJourney.stages.find(stage => stage.id === 'PICKED_UP').trafficLight, 'RED');
+      }
+      if (variant === 'wrong goal') assert.equal(card.buildJourney.missionId, '');
+      if (variant === 'stale build truth') assert.equal(card.buildTruthTruth, 'STALE');
+      if (variant === 'logical PASS only') {
+        for (const id of ['GOAL', 'READY', 'SELECTED', 'MISSION', 'DISPATCHED'])
+          assert.equal(card.buildJourney.stages.find(stage => stage.id === id).trafficLight, 'GREEN', id);
+      }
+      if (variant === 'forged pickup metadata') assert.equal(card.nativeStartedAuthenticated, undefined);
+    });
+  }
 });
 
 

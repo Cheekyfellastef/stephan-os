@@ -6,6 +6,8 @@ import process from 'node:process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { executePostSyncRefreshPlan, buildPostSyncRefreshProjection, projectThreeAppDesktopStartupAdmissionV1 }
+  from '../shared/agents/postSyncRuntimeRefreshCoordinator.mjs';
 
 import './battle-bridge-ignition-sync-preflight.test.mjs';
 import './windows-ignition-preflight-recovery.test.mjs';
@@ -18,6 +20,14 @@ const aiCoreHtml = new URL('../stephanos-ui/index.html', import.meta.url);
 const aiCoreMain = new URL('../stephanos-ui/src/main.jsx', import.meta.url);
 const packageJson = new URL('../package.json', import.meta.url);
 const ignitionEntry = new URL('./run-battle-bridge-ignition.mjs', import.meta.url);
+// Existing browser cases start with eligible source-entry proof so each keeps
+// exercising its original service/window invariant independently.
+const fixtureHead='a'.repeat(40);
+const sourceExecution=await executePostSyncRefreshPlan({beforeHead:'0'.repeat(40),afterHead:fixtureHead,
+  changedPaths:['docs/browser-proof-fixture.md']});
+const fixtureStartupAdmission=projectThreeAppDesktopStartupAdmissionV1({
+  ...buildPostSyncRefreshProjection(sourceExecution,{beforeHead:'0'.repeat(40),afterHead:fixtureHead}),phase:'complete'},fixtureHead);
+assert(fixtureStartupAdmission?.admitted);
 
 function runPowerShell(command, timeout = 10_000) {
   const directory = mkdtempSync(join(tmpdir(), 'ignition-observation-fixture-'));
@@ -133,7 +143,7 @@ ConvertTo-Json -InputObject @{ held=$held; stops=$script:stops; queries=$script:
   }
 });
 
-test('actual launcher helper process stays hidden unattended and preserves interactive window behavior', { skip: process.platform !== 'win32' },async()=>{
+test('actual launcher helper console stays hidden in both attended and unattended modes', { skip: process.platform !== 'win32' },async()=>{
   const source=await readFile(launcherPs1,'utf8');
   for(const unattended of [true,false]){
     const result=runPowerShell(`
@@ -149,7 +159,7 @@ $value=Start-DevWindow -Title 'Existing Helper' -Command 'guarded-command' -Retu
 ConvertTo-Json -InputObject @{ style=$script:style; result=$value.Id; logs=$script:ignitionHelperLogFiles.Count } -Compress
 `);
     assert.equal(result.status,0,result.stderr||result.stdout);const value=JSON.parse(result.stdout.trim());
-    assert.equal(value.style,unattended?'Hidden':'Minimized');assert.equal(value.result,42);assert.equal(value.logs,2);
+    assert.equal(value.style,'Hidden');assert.equal(value.result,42);assert.equal(value.logs,2);
   }
 });
 
@@ -177,7 +187,7 @@ Fail-Step -Step 'helper stopped before service readiness'
 });
 
 function launcherStatusHarness(source) {
-  const names = ['Convert-SupervisorRecordToIgnitionStatus', 'Test-IgnitionBrowserReceiptSet', 'Resolve-IgnitionStatusProjection', 'Get-IgnitionStatusProjection', 'Publish-IgnitionStatusProjection', 'Write-IgnitionStatus', 'Publish-IgnitionTerminalOutcome', 'Complete-IgnitionLaunch', 'Test-BattleBridgeSupervisorFinalContract', 'Write-IgnitionSupportSnapshot', 'Fail-Step'];
+  const names = ['Convert-SupervisorRecordToIgnitionStatus', 'Test-IgnitionBrowserReceiptSet', 'ConvertTo-ThreeAppDesktopStartupAdmission', 'Resolve-IgnitionStatusProjection', 'Get-IgnitionStatusProjection', 'Publish-IgnitionStatusProjection', 'Write-IgnitionStatus', 'Publish-IgnitionTerminalOutcome', 'Complete-IgnitionLaunch', 'Test-BattleBridgeSupervisorFinalContract', 'Write-IgnitionSupportSnapshot', 'Fail-Step'];
   const optional = ['New-IgnitionBrowserObservationClock', 'Get-IgnitionBrowserObservationSet', 'Get-IgnitionRequiredBrowserSurfaces', 'Get-IgnitionOptionalBrowserOutcome'];
   const functions = [...names, ...optional].map(name => {
     const definition = source.match(new RegExp(`^function ${name}\\([\\s\\S]*?^}\\r?$`, 'm'))?.[0];
@@ -221,6 +231,7 @@ function Write-IgnitionJson { param($Path, $Value, $Depth); if ($script:publicat
 function Write-IgnitionTranscript { param($Event); if ($script:publicationFailure -eq 'transcript') { throw 'fixture-publication-failed' }; $script:events += 'transcript:' + $Event.event }
 function Update-IgnitionSplashScreen { param($Status) }
 function Get-LauncherChildBlocker { return $script:childFixture }
+function Get-CurrentIgnitionStartupObservation { return ('${JSON.stringify({packetType:'ignition-startup-admission',sourceCohortState:'CURRENT',sourceHead:fixtureHead,currentSourceHead:fixtureHead,startupAdmission:fixtureStartupAdmission})}' | ConvertFrom-Json) }
 function Write-Host { param($Object, $ForegroundColor); if ($Object -eq 'Stephanos local server ready') { $script:events += 'console:ready' } }
 function Read-Host {}
 function Write-LiveLog { param($Message) }
@@ -708,6 +719,41 @@ ConvertTo-Json -InputObject $script:snapshot -Depth 16 -Compress
   assert.deepEqual(snapshot.browserTargets, ['fixture-launcher', 'fixture-runtime', 'fixture-openclaw']);
   assert.equal(snapshot.ignitionOutcome.phase, 'blocked');
   assert.equal(snapshot.browserSurfaceReceipts.length, 3);
+});
+
+test('actual cold Edge app and browser launch keep URL, profile and first-run arguments separate', { skip: process.platform !== 'win32' }, async () => {
+  const source = await readFile(launcherPs1, 'utf8');
+  for (const browserWindow of [false, true]) {
+    const proof = runPowerShell(`
+$ErrorActionPreference='Stop'; Set-StrictMode -Version Latest
+$script:Observed=0; $script:Captured=@()
+function Resolve-StephanosEdgeExecutable { return 'C:\\fixture\\msedge.exe' }
+function Get-VerifiedEdgeAppSurface {
+  param($Surface,$EdgeExecutable)
+  $script:Observed++
+  if($script:Observed -eq 1){return $null}
+  return [pscustomobject]@{pid=42;windowHandle=7}
+}
+function Write-LiveLog { }
+function New-Item { }
+function Start-Sleep { }
+function Start-Process { param($FilePath,$ArgumentList) $script:Captured=@($ArgumentList) }
+function Write-StephanosBrowserSurfaceReceipt {
+  param($Surface,$WindowProof,$Action)
+  return [pscustomobject]@{arguments=$script:Captured;action=$Action}
+}
+${actualDefinition(source, 'Ensure-StephanosBrowserSurface')}
+$surface=@{Id='argument-fixture';Label='argument fixture';MutexName=('Local\\Stephanos-Argument-Fixture-'+[guid]::NewGuid().ToString('N'))
+  UseBrowserWindow=$${browserWindow};Url='http://127.0.0.1:4173/';ProfilePath='C:\\fixture\\Profile With Spaces'}
+$result=Ensure-StephanosBrowserSurface -Surface $surface
+ConvertTo-Json -InputObject $result -Depth 4 -Compress
+`);
+    assert.equal(proof.status, 0, proof.stderr || proof.stdout);
+    const result = JSON.parse(proof.stdout.trim());
+    const leading = browserWindow ? ['--new-window', 'http://127.0.0.1:4173/'] : ['--app=http://127.0.0.1:4173/'];
+    assert.deepEqual(result.arguments, [...leading, '--user-data-dir="C:\\fixture\\Profile With Spaces"', '--no-first-run']);
+    assert.equal(result.action, 'opened-new-window');
+  }
 });
 
 test('repeat ignition presses reuse exact verified Edge app windows instead of duplicating cockpit surfaces', async () => {

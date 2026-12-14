@@ -1,8 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 import { createRuntimeStatusModel } from './runtimeStatusModel.mjs';
 import { deriveExpectedProviderEligibility, evaluateRuntimeGuardrails } from './runtimeGuardrails.mjs';
+
+// Keep these browser-global and temporary-project fixtures in their own test
+// processes while exercising them from the existing runtime guardrail CI entry.
+test('launcher memory, learning, recovery and spatial regressions run in isolated processes', (t) => {
+  const files = [
+    'shared/runtime/conversationMemory.test.mjs',
+    'shared/runtime/flywheelLearningEngine.test.mjs',
+    'shared/runtime/launcherInsightsDisplay.test.mjs',
+    'tests/regression-protection-test.js',
+    'tests/phase2-functional-test.mjs',
+    'scripts/validate-landing-page.test.mjs',
+    'tests/spatial-workspace-chamber-v2.test.mjs',
+    'shared/agents/mainMovementTolerantProtectedMergeIntegrationV1.test.mjs',
+  ];
+  // The fixed list excludes this entry; start a new runner rather than inherit
+  // the parent's internal worker context, which suppresses nested --test runs.
+  const launcherTestEnv = { ...process.env };
+  delete launcherTestEnv.NODE_TEST_CONTEXT;
+  const result = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=tap', ...files], {
+    cwd: fileURLToPath(new URL('../../', import.meta.url)),
+    encoding: 'utf8',
+    timeout: 60_000,
+    maxBuffer: 2 * 1024 * 1024,
+    windowsHide: true,
+    env: launcherTestEnv,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /^# tests [1-9]\d*$/m, 'isolated test runner must actually execute tests');
+  for (const line of result.stdout.split(/\r?\n/)) {
+    if (/^# (tests|pass|fail|skipped) /.test(line)) t.diagnostic(`isolated launcher regressions: ${line.slice(2)}`);
+  }
+});
 
 test('deriveExpectedProviderEligibility keeps provider truth derived from finalRoute semantics', () => {
   const eligibility = deriveExpectedProviderEligibility({

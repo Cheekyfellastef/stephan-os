@@ -131,6 +131,159 @@ function readyPlanner() {
   return report();
 }
 
+function virtualClock() {
+  let now = 0;
+  let sequence = 0;
+  const timers = new Map();
+  const clock = {
+    now: () => now,
+    setTimeout(callback, delay) {
+      const id = ++sequence;
+      timers.set(id, { at: now + delay, callback });
+      return id;
+    },
+    clearTimeout: (id) => timers.delete(id),
+    async run(promise) {
+      let settled = false;
+      let value;
+      let failure;
+      promise.then((result) => { value = result; settled = true; }, (error) => { failure = error; settled = true; });
+      for (let turns = 0; !settled && turns < 2_000; turns += 1) {
+        // Drain real microtasks before advancing the next virtual timer, so
+        // immediately completed HTTP probes clear their timeouts first.
+        await new Promise(setImmediate);
+        if (settled) break;
+        const [id, timer] = [...timers].sort((a, b) => a[1].at - b[1].at)[0] || [];
+        assert.ok(timer, 'pending operation must have a bounded timer');
+        timers.delete(id);
+        now = timer.at;
+        timer.callback();
+      }
+      assert.equal(settled, true, 'operation must finish within a finite number of probes');
+      assert.equal(timers.size, 0, 'completed probes must release their timers');
+      if (failure) throw failure;
+      return value;
+    },
+  };
+  return clock;
+}
+
+function coldRepairOptions(stdout, clock, overrides = {}) {
+  return {
+    ...exactHeadProof(),
+    dryRun: false,
+    collectFactsFn: fakeCollector,
+    plannerFn: readyPlanner,
+    preflightDepsFn: depsOk,
+    spawnFn: () => fakeChild(),
+    stdout,
+    clock,
+    ...overrides,
+  };
+}
+
+test('observed 68-second Windows cold build reaches exact-head ready after one detached spawn', async () => {
+  const clock = virtualClock();
+  const calls = [];
+  const { stdout, json } = stdoutCapture();
+  const code = await clock.run(runUi4173Repair(coldRepairOptions(stdout, clock, {
+    platform: 'win32',
+    spawnFn(command, args, options) {
+      calls.push({ command, args, options });
+      return fakeChild();
+    },
+    probeFetch: (url) => clock.now() < 68_000 ? failFetch() : okFetch(url),
+  })));
+  assert.equal(code, 0);
+  assert.equal(clock.now(), 68_000);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, 'cmd.exe');
+  assert.equal(calls[0].options.detached, true);
+  assert.equal(json().ready, true);
+  assert.equal(json().servedRuntimeProof.gitCommitMatches, true);
+  assert.equal(json().servedRuntimeProof.runtimeMarkerMatches, true);
+  assert.equal(json().servedRuntimeProof.distOk, true);
+});
+
+test('UI that never listens fails after the default 120-second budget without a second spawn', async () => {
+  const clock = virtualClock();
+  let spawns = 0;
+  const { stdout, json } = stdoutCapture();
+  const code = await clock.run(runUi4173Repair(coldRepairOptions(stdout, clock, {
+    spawnFn: () => { spawns += 1; return fakeChild(); },
+    probeFetch: failFetch,
+  })));
+  assert.equal(code, 1);
+  assert.equal(clock.now(), 120_000);
+  assert.equal(spawns, 1);
+  assert.equal(json().portProof.timeoutMs, 120_000);
+  assert.equal(json().action, 'start-ui-4173-spawned-but-not-ready');
+  assert.equal(json().ready, false);
+});
+
+test('a listener at 100 seconds with stale served head uses only the remaining shared budget', async () => {
+  const clock = virtualClock();
+  const { stdout, json } = stdoutCapture();
+  const code = await clock.run(runUi4173Repair(coldRepairOptions(stdout, clock, {
+    probeFetch: (url) => clock.now() < 100_000 ? failFetch() : Promise.resolve({
+      ok: true,
+      status: 200,
+      text: async () => String(url).includes('__stephanos/health')
+        ? JSON.stringify({ gitCommit: 'b'.repeat(40), runtimeMarker: `antifriction-live-v3::${'b'.repeat(40)}::stale` })
+        : '<html></html>',
+    }),
+  })));
+  assert.equal(code, 1);
+  assert.equal(clock.now(), 120_000);
+  assert.equal(json().portProof.ready, true);
+  assert.equal(json().exactHeadProof.ready, false);
+  assert.equal(json().servedRuntimeProof.gitCommitMatches, false);
+  assert.equal(json().action, 'start-ui-4173-exact-head-unproven');
+  assert.equal(json().ready, false);
+});
+
+for (const stage of ['headers', 'body']) {
+  test(`stalled HTTP ${stage} abort within five seconds and cannot exceed the readiness deadline`, async () => {
+    const clock = virtualClock();
+    const calls = [];
+    const { stdout, json } = stdoutCapture();
+    const code = await clock.run(runUi4173Repair(coldRepairOptions(stdout, clock, {
+      probeFetch(url, options) {
+        calls.push({ at: clock.now(), signal: options.signal });
+        return stage === 'headers' ? new Promise(() => {}) : Promise.resolve({
+          ok: true, status: 200, text: () => new Promise(() => {}),
+        });
+      },
+    })));
+    assert.equal(code, 1);
+    assert.equal(clock.now(), 120_000);
+    assert.equal(calls[1].at - calls[0].at, 5_000);
+    assert.ok(calls.every((call) => call.signal.aborted));
+    assert.ok(json().portProof.attempts.every((attempt) => attempt.error === 'UI_4173_PROBE_TIMEOUT'));
+    assert.equal(json().ready, false);
+  });
+}
+
+test('exact-head dist body probe is capped by the final 250 milliseconds of the shared budget', async () => {
+  const clock = virtualClock();
+  let distSignal;
+  const { stdout, json } = stdoutCapture();
+  const code = await clock.run(runUi4173Repair(coldRepairOptions(stdout, clock, {
+    probeFetch(url, options) {
+      if (clock.now() < 119_750) return failFetch();
+      if (!String(url).includes('/apps/stephanos/dist/')) return okFetch(url);
+      distSignal = options.signal;
+      return Promise.resolve({ ok: true, status: 200, text: () => new Promise(() => {}) });
+    },
+  })));
+  assert.equal(code, 1);
+  assert.equal(clock.now(), 120_000);
+  assert.equal(distSignal.aborted, true);
+  assert.equal(json().portProof.ready, true);
+  assert.equal(json().exactHeadProof.ready, false);
+  assert.equal(json().ready, false);
+});
+
 test('UI repair current-head proof uses the fixed platform Git boundary', () => {
   const calls = [];
   const head = getUi4173RepairCurrentGitHead({
@@ -176,8 +329,9 @@ test('UI repair blocks exact-head drift immediately before spawn', async () => {
 });
 
 test('UI repair post-start proof rejects a served runtime that drifted from the proven head', async () => {
+  const clock = virtualClock();
   const { stdout, json } = stdoutCapture();
-  const code = await runUi4173Repair({
+  const code = await clock.run(runUi4173Repair({
     ...exactHeadProof(),
     dryRun: false,
     collectFactsFn: fakeCollector,
@@ -188,7 +342,8 @@ test('UI repair post-start proof rejects a served runtime that drifted from the 
     probeFetch: okFetch,
     servedRuntimeProofFn: async () => ({ ready: false, expectedHead: EXACT_HEAD, gitCommit: 'b'.repeat(40) }),
     readyTimeoutMs: 1,
-  });
+    clock,
+  }));
   const output = json();
   assert.equal(code, 1);
   assert.equal(output.ready, false);
@@ -197,9 +352,10 @@ test('UI repair post-start proof rejects a served runtime that drifted from the 
 });
 
 test('UI repair rechecks the fixed source head after served-runtime proof before ready', async () => {
+  const clock = virtualClock();
   let headReads = 0;
   const { stdout, json } = stdoutCapture();
-  const code = await runUi4173Repair({
+  const code = await clock.run(runUi4173Repair({
     ...exactHeadProof({
       currentHeadFn: () => {
         headReads += 1;
@@ -214,7 +370,8 @@ test('UI repair rechecks the fixed source head after served-runtime proof before
     spawnFn: () => fakeChild(4173),
     probeFetch: okFetch,
     readyTimeoutMs: 1,
-  });
+    clock,
+  }));
   const output = json();
   assert.equal(code, 1);
   assert.equal(headReads, 3);
@@ -233,9 +390,10 @@ test('served UI repair exact-head proof requires health commit marker and dist p
 });
 
 test('Windows start uses controlled cmd.exe wrapper with fixed args for the canonical npm script', async () => {
+  const clock = virtualClock();
   const calls = [];
   const { stdout, json } = stdoutCapture();
-  const code = await runUi4173Repair({
+  const code = await clock.run(runUi4173Repair({
     ...exactHeadProof(),
     dryRun: false,
     platform: 'win32',
@@ -249,7 +407,8 @@ test('Windows start uses controlled cmd.exe wrapper with fixed args for the cano
     preflightDepsFn: depsOk,
     probeFetch: okFetch,
     readyTimeoutMs: 1,
-  });
+    clock,
+  }));
   assert.equal(code, 0);
   assert.equal(calls[0].command, 'cmd.exe');
   assert.deepEqual(calls[0].args, ['/d', '/s', '/c', 'npm.cmd', 'run', 'stephanos:ignite:launcher-root']);
@@ -276,9 +435,10 @@ test('Windows start uses controlled cmd.exe wrapper with fixed args for the cano
 });
 
 test('non-Windows start remains controlled direct npm for the canonical npm script', async () => {
+  const clock = virtualClock();
   const calls = [];
   const { stdout, json } = stdoutCapture();
-  const code = await runUi4173Repair({
+  const code = await clock.run(runUi4173Repair({
     ...exactHeadProof(),
     dryRun: false,
     platform: 'linux',
@@ -292,7 +452,8 @@ test('non-Windows start remains controlled direct npm for the canonical npm scri
     preflightDepsFn: depsOk,
     probeFetch: okFetch,
     readyTimeoutMs: 1,
-  });
+    clock,
+  }));
   assert.equal(code, 0);
   assert.equal(calls[0].command, 'npm');
   assert.deepEqual(calls[0].args, ['run', 'stephanos:ignite:launcher-root']);

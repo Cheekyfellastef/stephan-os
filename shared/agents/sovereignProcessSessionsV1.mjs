@@ -31,7 +31,7 @@ export const SOVEREIGN_PROCESS_SESSION_LIMITS_V1 = Object.freeze({
 const RECOVERY_SCRIPT = fileURLToPath(new URL('../../scripts/windows/status-battle-bridge-recovery-mesh.ps1', import.meta.url));
 const WATCHDOG_SCRIPT = fileURLToPath(new URL('../../scripts/windows/status-battle-bridge-worker-watchdog.ps1', import.meta.url));
 const SYSTEM_MODULES = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules';
-const OPERATIONS = new Set(['START_PROCESS_SESSION', 'READ_PROCESS_OUTPUT', 'LIST_SESSIONS', 'CANCEL_PROCESS_SESSION']);
+const OPERATIONS = new Set(['START_PROCESS_SESSION', 'READ_PROCESS_OUTPUT', 'LIST_SESSIONS', 'CANCEL_PROCESS_SESSION', 'INTERACT_WITH_PROCESS']);
 const ID = /^process-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const PRESPAWN_ERRORS = new Set(['ENOENT', 'EACCES', 'EMFILE', 'ENFILE', 'ENOMEM', 'EAGAIN', 'EINVAL', 'ENOTDIR', 'ENAMETOOLONG', 'ENOEXEC']);
 const LIMITS = SOVEREIGN_PROCESS_SESSION_LIMITS_V1;
@@ -66,13 +66,18 @@ function capture(raw, keys) {
 
 export function validateSovereignProcessSessionArgumentsV1(operation, raw) {
   if (!OPERATIONS.has(operation)) return fail(operation, 'SOVEREIGN_PROCESS_OPERATION_INVALID');
-  const args = capture(raw, operation === 'START_PROCESS_SESSION' ? ['profile']
+  const args = capture(raw, operation === 'START_PROCESS_SESSION' ? ['profile', 'awaitDecision']
     : operation === 'READ_PROCESS_OUTPUT' ? ['sessionId', 'offset', 'limit']
+      : operation === 'INTERACT_WITH_PROCESS' ? ['sessionId', 'decision']
       : operation === 'CANCEL_PROCESS_SESSION' ? ['sessionId'] : []);
   if (!args) return fail(operation, 'SOVEREIGN_PROCESS_ARGUMENTS_INVALID');
   if (operation === 'START_PROCESS_SESSION') {
+    if (own(args, 'awaitDecision') && typeof args.awaitDecision !== 'boolean') return fail(operation, 'SOVEREIGN_PROCESS_ARGUMENTS_INVALID');
     if (typeof args.profile !== 'string' || !own(SOVEREIGN_PROCESS_SESSION_PROFILES_V1, args.profile))
       return fail(operation, 'SOVEREIGN_PROCESS_PROFILE_INVALID');
+  } else if (operation === 'INTERACT_WITH_PROCESS') {
+    if (typeof args.sessionId !== 'string' || !ID.test(args.sessionId) || !['run', 'skip'].includes(args.decision))
+      return fail(operation, 'SOVEREIGN_PROCESS_ARGUMENTS_INVALID');
   } else if (operation === 'READ_PROCESS_OUTPUT' || operation === 'CANCEL_PROCESS_SESSION') {
     if (typeof args.sessionId !== 'string' || !ID.test(args.sessionId)) return fail(operation, 'SOVEREIGN_PROCESS_SESSION_ID_INVALID');
     if (operation === 'CANCEL_PROCESS_SESSION') return Object.freeze({ ok: true, args: Object.freeze(args) });
@@ -86,15 +91,23 @@ export function validateSovereignProcessSessionArgumentsV1(operation, raw) {
   return Object.freeze({ ok: true, args: Object.freeze(args) });
 }
 
-function encodedScript(script) {
+function encodedScript(script, awaitDecision) {
   // CmdletBinding/param remain the first statements of their own script block.
-  // Nothing from the request is interpolated into code or sent as stdin.
+  // Only this fixed wrapper reads stdin. The diagnostic never receives caller text.
+  const gate = awaitDecision ? [
+    "$choice=[Console]::ReadLine()",
+    "if ($choice -ceq 'skip') { [Console]::WriteLine('SOVEREIGN_DIAGNOSTIC_SKIPPED'); exit 0 }",
+    "if ($choice -cne 'run') { exit 2 }",
+    "[Console]::WriteLine('SOVEREIGN_DIAGNOSTIC_RUNNING')",
+    '',
+  ].join('\n') : '';
   const source = script.toString('base64');
   const wrapper = `$ErrorActionPreference='Stop'\n$PSModuleAutoLoadingPreference='None'\ntry {\n`
     + `[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n`
     + `Import-Module '${SYSTEM_MODULES}\\Microsoft.PowerShell.Utility\\Microsoft.PowerShell.Utility.psd1' -ErrorAction Stop\n`
     + `Import-Module '${SYSTEM_MODULES}\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1' -ErrorAction Stop\n`
     + `Import-Module '${SYSTEM_MODULES}\\ScheduledTasks\\ScheduledTasks.psd1' -ErrorAction Stop\n`
+    + gate
     + `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${source}'))))\n`
     + `} catch { [Console]::Error.WriteLine('SOVEREIGN_PROCESS_PROFILE_FAILED'); exit 2 }`;
   return Buffer.from(wrapper, 'utf16le').toString('base64');
@@ -169,7 +182,7 @@ export function createSovereignProcessSessionsV1(options = {}) {
         return Promise.resolve(fail(operation, 'SOVEREIGN_PROCESS_HOST_PROFILE_UNAVAILABLE'));
     } catch { return Promise.resolve(fail(operation, 'SOVEREIGN_PROCESS_SOURCE_UNAVAILABLE')); }
     // Capture before launch; mutable checkout bytes cannot be reopened by PS.
-    const command = encodedScript(script);
+    const command = encodedScript(script, args.awaitDecision);
     const createdAt = now();
     const record = { id: `process-${randomUUID()}`, profile: args.profile, state: 'STARTING',
       createdAt, startedAt: null, endedAt: null, expiresAt: createdAt + ttlMs,
@@ -178,7 +191,7 @@ export function createSovereignProcessSessionsV1(options = {}) {
       terminationUnproven: false, chunks: [], bytesSeen: 0, bytesStored: 0, truncated: false,
       cancellationRequested: false, terminationHandleAvailable: false, lifecycleReady: false,
       signalAttempted: false, signalAttemptResult: 'NOT_ATTEMPTED', signalErrorObserved: false,
-      hidden: false, decodersFlushed: false,
+      hidden: false, decodersFlushed: false, sendDecision: null, inputAttempted: false,
       decoders: { stdout: new TextDecoder('utf-8', { fatal: true }), stderr: new TextDecoder('utf-8', { fatal: true }) } };
     sessions.set(record.id, record);
     activeNativeProcesses++;
@@ -294,7 +307,7 @@ export function createSovereignProcessSessionsV1(options = {}) {
       try {
         child = (options.spawnFn || spawn)(SOVEREIGN_PROCESS_SESSION_EXECUTABLE_V1,
           ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', command],
-          { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: environment });
+          { shell: false, windowsHide: true, stdio: [args.awaitDecision ? 'pipe' : 'ignore', 'pipe', 'pipe'], env: environment });
       } catch {
         // The returned handle is absent; a synchronous exception cannot prove
         // the OS did not create a process. Admission remains held permanently.
@@ -338,6 +351,13 @@ export function createSovereignProcessSessionsV1(options = {}) {
           // Await the genuine pre-spawn error when no process identity exists.
           if (knownPid) record.terminate('SOVEREIGN_PROCESS_SETUP_UNPROVEN');
           return;
+        }
+        if (args.awaitDecision) {
+          if (!child.stdin || typeof child.stdin.end !== 'function') {
+            record.terminate('SOVEREIGN_PROCESS_SETUP_UNPROVEN'); return;
+          }
+          child.stdin.on('error', () => record.terminate('SOVEREIGN_PROCESS_INPUT_UNPROVEN'));
+          record.sendDecision = decision => child.stdin.end(decision === 'run' ? 'run\n' : 'skip\n');
         }
         child.stdout.on('error', () => overflow('SOVEREIGN_PROCESS_STREAM_UNPROVEN'));
         child.stderr.on('error', () => overflow('SOVEREIGN_PROCESS_STREAM_UNPROVEN'));
@@ -391,8 +411,21 @@ export function createSovereignProcessSessionsV1(options = {}) {
     if (operation === 'LIST_SESSIONS') return Object.freeze({ ...base,
       sessions: Object.freeze([...sessions.values()].filter(record => !record.hidden).map(snapshot)) });
     const record = sessions.get(args.sessionId);
-    if (!record || record.hidden) return fail(operation, 'SOVEREIGN_PROCESS_SESSION_UNAVAILABLE');
+    if (!record || record.hidden) return fail(operation, 'SOVEREIGN_PROCESS_SESSION_UNAVAILABLE',
+      operation === 'INTERACT_WITH_PROCESS' ? { sessionId: args.sessionId, inputState: 'REFUSED', retryAllowed: false } : {});
     if (operation === 'CANCEL_PROCESS_SESSION') return cancel(record);
+    if (operation === 'INTERACT_WITH_PROCESS') {
+      if (!record.sendDecision || record.inputAttempted || !record.spawnObserved || record.closed
+        || record.rootExitObserved || record.terminationReason || record.state !== 'RUNNING')
+        return fail(operation, 'SOVEREIGN_PROCESS_INPUT_UNAVAILABLE', { sessionId: record.id, inputState: 'REFUSED', retryAllowed: false });
+      record.inputAttempted = true;
+      try {
+        record.sendDecision(args.decision);
+      } catch {
+        return fail(operation, 'SOVEREIGN_PROCESS_INPUT_UNPROVEN', { sessionId: record.id, inputState: 'UNKNOWN', retryAllowed: false });
+      }
+      return Object.freeze({ ...base, sessionId: record.id, inputState: 'SUBMITTED', retryAllowed: false });
+    }
     if (args.offset > record.chunks.length) return fail(operation, 'SOVEREIGN_PROCESS_OFFSET_UNAVAILABLE');
     const session = snapshot(record), chunks = [];
     const page = () => ({ ...base, sessionId: record.id, session, chunks,

@@ -1,3 +1,4 @@
+import { projectStephanosBackendTransport } from './backendClient.mjs';
 import {
   AI_SETTINGS_STORAGE_KEY,
   CLOUD_FIRST_PROVIDER_KEYS,
@@ -1215,6 +1216,7 @@ export function normalizeRuntimeContext(runtimeContext = {}, { backendAvailable 
       } : {}),
       'backend-target': backendTargetRouteDiagnostic,
     },
+    backendTransport: projectStephanosBackendTransport(runtimeContext.backendTransport),
     backendTargetResolutionSource,
     backendTargetResolvedUrl,
     backendTargetFallbackUsed,

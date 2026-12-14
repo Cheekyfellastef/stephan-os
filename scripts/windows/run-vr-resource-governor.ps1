@@ -319,7 +319,7 @@ function Invoke-GovernorHeldProbeRecoveryV1 {
             # Actual 0.40.14 Ollama Inc image independently observed 2026-11-18.
             # This pin restricts legacy serve exclusion only; no online trust or
             # revocation request can stall the existing watcher.
-            if($pin.hash -cne '4ccefcbfecc50fb6526471adabbc20869dd614e29e351120b15083cb174b0b8a'){throw 'GOVERNOR_RECOVERY_IDENTITY_UNPROVEN'}
+            if($pin.hash -cnotin @('4ccefcbfecc50fb6526471adabbc20869dd614e29e351120b15083cb174b0b8a','61bb47664837c91af44e6bb0a9d3237e89ae9d87ed20ecdccf53284125db74b0','38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73e')){throw 'GOVERNOR_RECOVERY_IDENTITY_UNPROVEN'}
             Assert-GovernorRecoveryDeadlineV1 $clock
         }
         $second=@(Get-GovernorProbeCandidatesV1 $clock)
@@ -431,6 +431,59 @@ function Assert-GovernorMutationOwner {
         ($script:governorMutationOwner.abandoned -and -not $AllowAbandoned)) { throw 'GOVERNOR_MUTATION_OWNER_UNPROVEN' }
 }
 
+function Write-GovernorOwnedStateJsonV1 {
+    param([Parameter(Mandatory=$true)][string]$Json, [switch]$AllowAbandoned)
+    # Keep the exact already-serialized observation. A brief read/share-read
+    # handle can otherwise strand PREPARING before the BOUND write, or prevent
+    # restrictive cleanup. This does not renew an observation or a probe budget.
+    $writeClock = [Diagnostics.Stopwatch]::StartNew()
+    $firstFailure = $null
+    $sharingFailures = 0
+    $sleepBeforeRetry = $false
+    $lastCycleElapsed = -1.0
+    while ($true) {
+        Assert-GovernorMutationOwner -AllowAbandoned:$AllowAbandoned
+        if ($null -ne $firstFailure) {
+            $remaining = 250.0 - $writeClock.Elapsed.TotalMilliseconds
+            $cycle = Get-Variable -Name governorNativeClock -Scope Script -ErrorAction SilentlyContinue
+            if ($null -ne $cycle -and $null -ne $cycle.Value) {
+                try { $elapsed = $cycle.Value.Elapsed.TotalMilliseconds }
+                catch { throw $firstFailure }
+                if ($elapsed -isnot [double] -or [double]::IsNaN($elapsed) -or [double]::IsInfinity($elapsed) -or
+                    $elapsed -lt 0 -or $elapsed -lt $lastCycleElapsed) { throw $firstFailure }
+                $lastCycleElapsed = $elapsed
+                $remaining = [Math]::Min($remaining, 5000.0 - $elapsed)
+            }
+            if ($remaining -lt 1 -or $sharingFailures -ge 25) { throw $firstFailure }
+            if ($sleepBeforeRetry) {
+                Start-Sleep -Milliseconds ([int][Math]::Min(10, [Math]::Floor($remaining)))
+                $sleepBeforeRetry = $false
+                # Recheck ownership and both deadlines after sleeping. Never
+                # issue a late retry merely because time remained before sleep.
+                continue
+            }
+        }
+        try {
+            [IO.File]::WriteAllText($statePath, $Json, [Text.UTF8Encoding]::new($false))
+            return
+        } catch {
+            # PowerShell wraps static .NET failures in MethodInvocationException.
+            # Retry only the actual Win32 sharing/lock IOException, never an
+            # access denial, missing directory, disk fault or identity failure.
+            $cause = $_.Exception
+            for ($depth=0; $depth -lt 8 -and $null -ne $cause -and $cause -isnot [IO.IOException]; $depth++) {
+                $cause = $cause.InnerException
+            }
+            if ($cause -isnot [IO.IOException] -or
+                ($cause.HResult -band 0x7fff0000) -ne 0x00070000 -or
+                ($cause.HResult -band 0xffff) -notin @(32,33)) { throw }
+            if ($null -eq $firstFailure) { $firstFailure = $_ }
+            $sharingFailures++
+            $sleepBeforeRetry = $true
+        }
+    }
+}
+
 
 # A fresh idle reconciliation may preserve ONLY an already-admitted cooperative
 # CPU job. Model grants and initial admission remain restrictive during probes.
@@ -449,7 +502,7 @@ function Revoke-GovernorCpuProbeContinuity {
     foreach ($pair in @(@('localModelAllowed',$false),@('heavyModelAllowed',$false),@('dependencyObservationKnown',$false),@('evictionHealthy',$false),@('ollamaLoadMode','unknown'))) {
         $state | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] -Force
     }
-    [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    Write-GovernorOwnedStateJsonV1 -Json ($state | ConvertTo-Json -Depth 8) -AllowAbandoned
     $script:governorCpuProbeCycleId = ''
 }
 
@@ -523,7 +576,7 @@ function Start-GovernorCpuProbeContinuity {
         bootIdentifier = $epoch.bootIdentifier
     }
     $state | Add-Member -NotePropertyName cpuProbeContinuity -NotePropertyValue ([pscustomobject]$record) -Force
-    [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    Write-GovernorOwnedStateJsonV1 -Json ($state | ConvertTo-Json -Depth 8)
     $script:governorCpuProbeCycleId = $cycle
 }
 
@@ -681,13 +734,13 @@ function Set-GovernorNativeCustodyHold {
         $heldState | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] -Force
     }
     Ensure-StateRoot
-    [IO.File]::WriteAllText($statePath, ($heldState | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    Write-GovernorOwnedStateJsonV1 -Json ($heldState | ConvertTo-Json -Depth 8) -AllowAbandoned:$Held
     if($Held -and -not $script:governorNativeProbeOwnedHold){
         $epoch=Get-GovernorNativeEpochV1
         Assert-GovernorNativeEpochV1 $epoch
         foreach($key in @('machineHash','bootIdentifier','ownerProcessId','ownerCreationFileTime')){$heldState.nativeProbeAttempt.$key=$epoch.$key}
         $heldState.nativeProbeAttempt.phase='BOUND'
-        [IO.File]::WriteAllText($statePath, ($heldState|ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        Write-GovernorOwnedStateJsonV1 -Json ($heldState|ConvertTo-Json -Depth 8) -AllowAbandoned:$Held
         $script:governorNativeAttemptDigest=Get-GovernorBytesDigestV1 ([Text.UTF8Encoding]::new($false).GetBytes(($heldState.nativeProbeAttempt|ConvertTo-Json -Depth 8 -Compress)))
         $script:governorNativeProbeExitProven=$false
     }
@@ -1106,13 +1159,32 @@ function Get-GamingSignal {
 }
 
 function Read-OverrideMode {
-    if (-not (Test-Path -LiteralPath $overridePath -PathType Leaf)) { return 'AUTO' }
+    # A truly absent override is a clean first boot. A PRESENT but unreadable,
+    # wrong-schema or wrong-typed override is not proof that the operator ended
+    # a forced gaming session. Keep gaming protection until an explicit
+    # SetAuto/ForceOff writes a fresh, valid override.
     try {
-        $state = Get-Content -LiteralPath $overridePath -Raw | ConvertFrom-Json
-        $mode = [string]$state.mode
-        if ($mode -in @('AUTO','FORCE_ON','FORCE_OFF')) { return $mode }
+        if (-not (Test-Path -LiteralPath $overridePath -ErrorAction Stop)) { return 'AUTO' }
+        $info = Get-Item -LiteralPath $overridePath -ErrorAction Stop
+        if ($info.PSIsContainer -or $info.Length -lt 2 -or $info.Length -gt 32768 -or
+            ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return 'FORCE_ON' }
+        $raw = [IO.File]::ReadAllText($overridePath)
+        # Windows PowerShell 5.1 unwraps single-object JSON arrays in its pipeline.
+        # A present override must have an object wire root, never an array.
+        # Wrong roots retain FORCE_ON until an explicit valid operator override.
+        if ($raw -isnot [string] -or $raw -notmatch '^\s*\{') { return 'FORCE_ON' }
+        $state = $raw | ConvertFrom-Json
+        if (
+            $state -is [pscustomobject] -and
+            $state.schemaVersion -is [string] -and
+            $state.schemaVersion -eq 'stephanos.gaming-resource-override.v1' -and
+            $state.mode -is [string] -and
+            $state.mode -in @('AUTO','FORCE_ON','FORCE_OFF')
+        ) {
+            return [string]$state.mode
+        }
     } catch {}
-    return 'AUTO'
+    return 'FORCE_ON'
 }
 
 function Write-OverrideMode {
@@ -1165,24 +1237,55 @@ function Read-PrepareLease {
         return [pscustomobject]@{ active = $false; processName = ''; profileName = ''; expiresAtUtc = '' }
     }
     try {
-        $lease = Get-Content -LiteralPath $preparePath -Raw | ConvertFrom-Json
-        if ($lease.schemaVersion -ne 'stephanos.gaming-resource-prepare.v1' -or $lease.active -ne $true) {
-            return [pscustomobject]@{ active = $false; processName = ''; profileName = ''; expiresAtUtc = '' }
+        $raw = Get-Content -LiteralPath $preparePath -Raw
+        # Windows PowerShell 5.1 may enumerate a single-object top-level JSON
+        # array into a scalar when piping ConvertFrom-Json. Reject the root
+        # array before parsing, not only after it has been unwrapped.
+        if ($raw -notmatch '^\s*\{') { throw 'GOVERNOR_PREPARE_LEASE_INVALID_ROOT' }
+        $lease = $raw | ConvertFrom-Json
+        # A persisted preparation lease is a bounded two-minute
+        # capability. Array-valued or wrong-typed JSON must not be coerced by
+        # PowerShell collection comparisons into a live reservation.
+        if ($lease -isnot [pscustomobject] -or
+            $lease.schemaVersion -isnot [string] -or
+            $lease.schemaVersion -ne 'stephanos.gaming-resource-prepare.v1' -or
+            $lease.active -isnot [bool] -or $lease.active -ne $true -or
+            $lease.processName -isnot [string] -or
+            [string]::IsNullOrWhiteSpace($lease.processName) -or
+            $lease.profileName -isnot [string] -or
+            ($lease.createdAtUtc -isnot [string] -and $lease.createdAtUtc -isnot [datetime]) -or
+            ($lease.expiresAtUtc -isnot [string] -and $lease.expiresAtUtc -isnot [datetime])) {
+            throw 'GOVERNOR_PREPARE_LEASE_INVALID_SCHEMA'
         }
-        $expiry = [DateTime]::MinValue
-        if (-not [DateTime]::TryParse([string]$lease.expiresAtUtc, [ref]$expiry)) {
-            Clear-PrepareLease
-            return [pscustomobject]@{ active = $false; processName = ''; profileName = ''; expiresAtUtc = '' }
+        $created = [DateTimeOffset]::MinValue
+        $expiry = [DateTimeOffset]::MinValue
+        $style = [System.Globalization.DateTimeStyles]::AssumeUniversal
+        $culture = [System.Globalization.CultureInfo]::InvariantCulture
+        # ConvertFrom-Json on modern PowerShell materialises ISO UTC JSON strings
+        # as DateTime values. Keep that scalar typed conversion, but never accept
+        # arrays, objects or date-shaped numeric values as preparation authority.
+        $createdText = if ($lease.createdAtUtc -is [datetime]) {
+            $lease.createdAtUtc.ToUniversalTime().ToString('o', $culture)
+        } else { [string]$lease.createdAtUtc }
+        $expiryText = if ($lease.expiresAtUtc -is [datetime]) {
+            $lease.expiresAtUtc.ToUniversalTime().ToString('o', $culture)
+        } else { [string]$lease.expiresAtUtc }
+        if (-not [DateTimeOffset]::TryParse($createdText, $culture, $style, [ref]$created) -or
+            -not [DateTimeOffset]::TryParse($expiryText, $culture, $style, [ref]$expiry)) {
+            throw 'GOVERNOR_PREPARE_LEASE_INVALID_TIME'
         }
-        if ((Get-Date).ToUniversalTime() -ge $expiry.ToUniversalTime()) {
-            Clear-PrepareLease
-            return [pscustomobject]@{ active = $false; processName = ''; profileName = ''; expiresAtUtc = '' }
+        $nowUtc = [DateTimeOffset]::UtcNow
+        if ($created -gt $nowUtc.AddSeconds(5) -or
+            $expiry -le $created -or
+            $expiry -gt $created.AddMinutes(2) -or
+            $nowUtc -ge $expiry) {
+            throw 'GOVERNOR_PREPARE_LEASE_OUTSIDE_BOUNDED_WINDOW'
         }
         return [pscustomobject]@{
             active = $true
-            processName = [string]$lease.processName
-            profileName = [string]$lease.profileName
-            expiresAtUtc = [string]$lease.expiresAtUtc
+            processName = $lease.processName
+            profileName = $lease.profileName
+            expiresAtUtc = $lease.expiresAtUtc
         }
     }
     catch {
@@ -1421,8 +1524,14 @@ function Read-GovernorState {
         $info = Get-Item -LiteralPath $statePath -ErrorAction Stop
         if ($info.PSIsContainer -or $info.Length -lt 2 -or $info.Length -gt 32768 -or
             ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'STATE_UNPROVEN' }
-        $state = [IO.File]::ReadAllText($statePath) | ConvertFrom-Json -ErrorAction Stop
-        if ($null -eq $state -or $state.GetType().FullName -cne 'System.Management.Automation.PSCustomObject') { throw 'STATE_UNPROVEN' }
+        $raw = [IO.File]::ReadAllText($statePath)
+        # PowerShell 5.1 unwraps singleton JSON arrays. Validate the wire root
+        # and permission-bearing scalars before applying legacy field defaults.
+        if ($raw -notmatch '^\s*\{') { throw 'STATE_UNPROVEN' }
+        $state = $raw | ConvertFrom-Json -ErrorAction Stop
+        if ($null -eq $state -or $state.GetType().FullName -cne 'System.Management.Automation.PSCustomObject' -or
+            $state.phase -isnot [string] -or $state.active -isnot [bool] -or
+            $state.localModelAllowed -isnot [bool]) { throw 'STATE_UNPROVEN' }
         return Normalize-GovernorState -State $state
     } catch {
         # An existing unreadable record can conceal an unresolved native child.
@@ -1572,11 +1681,7 @@ function Write-GovernorState {
         publisherStartedAtUtc = $publisherStartedAtUtc
     }
     $publishedJson = $payload | ConvertTo-Json -Depth 8
-    [System.IO.File]::WriteAllText(
-        $statePath,
-        $publishedJson,
-        (New-Object System.Text.UTF8Encoding($false))
-    )
+    Write-GovernorOwnedStateJsonV1 -Json $publishedJson
     # Complete publication removes the bounded overlap record. It is never renewed here.
     $script:governorCpuProbeCycleId = ''
     $script:governorCpuPriorStateSha256 = Get-GovernorBytesDigestV1 ([Text.UTF8Encoding]::new($false).GetBytes($publishedJson))

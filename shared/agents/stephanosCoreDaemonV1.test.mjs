@@ -27,6 +27,7 @@ test('core daemon is a coordinator, not a second authority plane', () => {
     sourceHead: HEAD,
     sovereignCommanderHealthy: true,
     backendHealthy: true,
+    ui4173BuildIdentityHealthy: true,
     missionWorkerHeartbeatAgeMs: 10_000,
     gamingActive: false,
   });
@@ -79,6 +80,7 @@ test('worker health requires a measured age within the existing five minute wind
   for (const [age, healthy] of [[0, true], [299999.5, true], [300000, true], [300001, false]]) {
     const state = projectStephanosCoreDaemonState({
       sourceHead: HEAD, sovereignCommanderHealthy: true, backendHealthy: true,
+      ui4173BuildIdentityHealthy: true,
       missionWorkerHeartbeatAgeMs: age,
     });
     assert.equal(state.missionWorkerHeartbeatAgeMs, age);

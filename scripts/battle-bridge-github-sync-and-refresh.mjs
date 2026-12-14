@@ -23,7 +23,9 @@ export const MAX_SYNC_REFRESH_CYCLES = 3;
 // consume the whole Windows Scheduled Task window.
 export const SYNC_AND_REFRESH_CHILD_BUDGET_MS = 180_000;
 export const SYNC_AND_REFRESH_MIN_REMAINING_MS = 5_000;
-export const SYNC_AND_REFRESH_CHILD_TIMEOUTS_MS = Object.freeze({ sync: 60_000, refresh: 150_000, mailbox: 30_000 });
+// An epoch sync performs two fresh drain preflights. Let it use the remaining
+// child envelope; the parent still reserves cleanup and bounds later phases.
+export const SYNC_AND_REFRESH_CHILD_TIMEOUTS_MS = Object.freeze({ sync: SYNC_AND_REFRESH_CHILD_BUDGET_MS, refresh: 150_000, mailbox: 30_000 });
 export const SYNC_CONTENTION_WAIT_MS = 30_000;
 export const SYNC_CONTENTION_POLL_MS = 1_000;
 const MAX_SYNC_CONTENTION_POLLS = SYNC_CONTENTION_WAIT_MS / SYNC_CONTENTION_POLL_MS;
@@ -797,10 +799,13 @@ export async function runBattleBridgeSyncAndRefresh({
         });
       }
 
+      // Normal NoChange can have no refresh child because the original work
+      // was already paid. Reuse the same canonical witness as the auxiliary
+      // hold; empty output alone never supplies ordinary-startup admission.
+      const settledRefreshEvidence = await readSettledIgnitionRefreshEvidence({ paths, sourceHead, sync,
+        pendingReader, adapter, remaining: safeRemaining });
+      if (safeRemaining() <= 0) return budgetHeld('POST_SETTLED_REFRESH_EVIDENCE', sourceHead);
       if (!controlPlaneRepair.ok) {
-        const settledRefreshEvidence = await readSettledIgnitionRefreshEvidence({ paths, sourceHead, sync,
-          pendingReader, adapter, remaining: safeRemaining });
-        if (safeRemaining() <= 0) return budgetHeld('POST_SETTLED_REFRESH_EVIDENCE', sourceHead);
         return Object.freeze({
           settledRefreshEvidence,
           ...capacityResult(),
@@ -823,9 +828,11 @@ export async function runBattleBridgeSyncAndRefresh({
       }
 
       return Object.freeze({
+        settledRefreshEvidence,
         ...capacityResult(),
         schemaVersion: BATTLE_BRIDGE_SYNC_AND_REFRESH_SCHEMA,
         ok: true,
+        blocker: '',
         sourceHead,
         syncClassification: sync.result.evaluation.classification,
         refreshes: Object.freeze(refreshes),

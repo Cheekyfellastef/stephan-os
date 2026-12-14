@@ -47,10 +47,7 @@ function persistEnrichment(storage) {
 }
 
 function unavailableYouTubeResponse() {
-  return {
-    ok: true,
-    async json() { return { ok: false, reason: 'youtube-exact-track-not-proven', result: null }; },
-  };
+  return new Response(JSON.stringify({ ok: false, reason: 'youtube-exact-track-not-proven', result: null }));
 }
 
 test('a transient catalogue failure is retried and the missing Spotify link is populated automatically', async () => {
@@ -66,19 +63,13 @@ test('a transient catalogue failure is retried and the missing Spotify link is p
   let catalogRequests = 0;
   let youtubeRequests = 0;
   const fetchImpl = async (url) => {
-    const requestUrl = String(url);
+    const requestUrl = new URL(String(url), 'http://127.0.0.1:8787').pathname;
     if (requestUrl.startsWith('/api/music/catalog/search')) {
       catalogRequests += 1;
       if (catalogRequests === 1) {
-        return {
-          ok: false,
-          async json() { return { ok: false, error: 'catalogue warming up' }; },
-        };
+        return new Response(JSON.stringify({ ok: false, error: 'catalogue warming up' }), { status: 503 });
       }
-      return {
-        ok: true,
-        async json() { return { ok: true, results: [verifiedResult()] }; },
-      };
+      return new Response(JSON.stringify({ ok: true, results: [verifiedResult()] }));
     }
     if (requestUrl.startsWith('/api/music/youtube/resolve-track')) {
       youtubeRequests += 1;
@@ -126,13 +117,10 @@ test('automatic link retries remain bounded when both catalogue and YouTube stay
   let catalogRequests = 0;
   let youtubeRequests = 0;
   const fetchImpl = async (url) => {
-    const requestUrl = String(url);
+    const requestUrl = new URL(String(url), 'http://127.0.0.1:8787').pathname;
     if (requestUrl.startsWith('/api/music/catalog/search')) {
       catalogRequests += 1;
-      return {
-        ok: false,
-        async json() { return { ok: false, error: 'still unavailable' }; },
-      };
+      return new Response(JSON.stringify({ ok: false, error: 'still unavailable' }), { status: 503 });
     }
     if (requestUrl.startsWith('/api/music/youtube/resolve-track')) {
       youtubeRequests += 1;
