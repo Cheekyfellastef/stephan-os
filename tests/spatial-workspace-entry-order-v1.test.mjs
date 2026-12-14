@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { attachPreviewCameraControls } from '../apps/spatial-bridge/preview-camera-controls.mjs';
 import {
   createHolodeckEntryLifecycle,
   createHolodeckCapabilityObserver,
@@ -101,23 +100,13 @@ function previewFixture() {
   const initialRenderer = makeRenderer();
   const gl = { NO_ERROR: 0, getError: () => 0, isContextLost: () => lost };
   const canvas = new EventTarget();
-  const canvasAttributes = new Map();
   Object.assign(canvas, { id: 'holodeck-canvas', width: 800, height: 400,
-    clientWidth: 800, clientHeight: 400, style: {}, getContext: () => gl,
-    setAttribute: (name, value) => canvasAttributes.set(name, value),
-    getAttribute: name => canvasAttributes.get(name) });
+    clientWidth: 800, clientHeight: 400, style: {}, getContext: () => gl });
   const status = { textContent: 'Preview ready' };
-  const elements = new Map([['preview-status', status]]);
   const document = new EventTarget();
   Object.assign(document, { hidden: false,
-    getElementById: id => {
-      if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), { value: 'small', disabled: false }));
-      return elements.get(id);
-    } });
+    getElementById: id => id === 'preview-status' ? status : { value: 'small' } });
   const window = new EventTarget(); window.devicePixelRatio = 1;
-  document.defaultView = window;
-  canvas.ownerDocument = document;
-  canvas.focus = () => { document.activeElement = canvas; };
   const comfort = { state: { heightOffset: 0.17, keyboardTilt: 37 }, flushes: 0,
     getState() { return this.state; }, flush() { this.flushes++; } };
   const furniture = { state: { table: [0.1, 0, 0.2] }, flushes: 0,
@@ -130,7 +119,6 @@ function previewFixture() {
   const client = { pagehide() { calls.pagehides++; } };
   const context = vm.createContext({ canvas, document, window, comfort, furniture,
     cubeScene, workspaceEntry, client, previewReady: true, immersiveActive: false,
-    attachPreviewCameraControls, previewControls: null,
     previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
     screen: { render() {} }, stopMicTest() { calls.micStops++; },
     refreshCapabilities() { calls.capabilities++; return onCapabilityRefresh(); },

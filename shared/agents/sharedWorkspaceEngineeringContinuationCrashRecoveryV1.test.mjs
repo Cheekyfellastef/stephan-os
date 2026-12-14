@@ -5,8 +5,8 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateSharedWorkspaceRecord } from '../shared/agents/sharedAgentWorkspaceStore.mjs';
-import { ATTEMPT, INSTRUCTION, SOURCE, readFixtureLog } from './fixtures/shared-workspace-continuation-crash-child.mjs';
+import { validateSharedWorkspaceRecord } from './sharedAgentWorkspaceStore.mjs';
+import { ATTEMPT, INSTRUCTION, SOURCE, readFixtureLog } from '../../tests/fixtures/shared-workspace-continuation-crash-child.mjs';
 
 // Newly authored adaptation of the baseline/log-point/effect-point comparison
 // described at https://stately.ai/docs/packages/agent/persistence#crash-testing
@@ -14,7 +14,7 @@ import { ATTEMPT, INSTRUCTION, SOURCE, readFixtureLog } from './fixtures/shared-
 // Stephanos intentionally holds an ambiguous fenced effect instead of adopting
 // the upstream at-least-once retry contract. This suite tests process death, not
 // power loss or native transport commissioning.
-const childPath = fileURLToPath(new URL('./fixtures/shared-workspace-continuation-crash-child.mjs', import.meta.url));
+const childPath = fileURLToPath(new URL('../../tests/fixtures/shared-workspace-continuation-crash-child.mjs', import.meta.url));
 
 function runChild(options) {
   return new Promise((resolve, reject) => {

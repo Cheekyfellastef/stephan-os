@@ -162,5 +162,5 @@ test('launcher exposes persistent furniture and real device testing without inve
   assert.match(worker,/holodeck-furniture-v1\.mjs/);
   assert.match(worker,/holodeck-furniture-bounds-v1\.mjs/);
   assert.match(worker,/holodeck-audio-v1\.mjs/);
-  assert.match(worker,/stephanos-spatial-workspace-v1-preview-camera-v13/);
+  assert.match(worker,/stephanos-spatial-workspace-v1-shared-checkpoint-v10/);
 });
