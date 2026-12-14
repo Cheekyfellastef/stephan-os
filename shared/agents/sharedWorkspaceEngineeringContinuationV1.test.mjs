@@ -574,7 +574,8 @@ test('only the configured authenticated local loopback Gateway is eligible',asyn
 });
 test('local SDK connection cannot expose a send method or accept events before scoped hello',async()=>{
   const f=localFixture(), host=await prepareLocalEngineeringGatewayV1(f);
-  assert.deepEqual(Object.keys(host).sort(),['close','onForemanReconcile','start']);
+  assert.deepEqual(Object.keys(host).sort(),['close','getRegisterReconciliation','onForemanReconcile','start']);
+  assert.equal(host.getRegisterReconciliation().state,'UNBOUND');
   assert.equal(f.options.sharedStateMode,'read-only');
   assert.deepEqual(f.options.scopes,['operator.read']);
   assert.equal(f.options.url,'ws://127.0.0.1:18789');
