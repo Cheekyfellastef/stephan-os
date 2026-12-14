@@ -21,6 +21,23 @@
  * One durable SEND_INTENT admits at most one dispatch. An uncertain intent is
  * never re-dispatched here, including after restart. Absence/timeout cannot
  * establish non-delivery. The existing owner must reconcile unresolved work.
+ *
+ * One canonical envelope is shared by identity derivation and every adapter
+ * port. Source/destination carry only their validated identity fields; display
+ * labels and extra origin/route metadata cannot influence the effect. Payload
+ * and content have closed field sets. Optional requestId/correlationId are
+ * origin aliases: omitted or empty legacy defaults are allowed, while supplied
+ * values must equal the source identity. They are then omitted from the wire
+ * payload because the canonical source already carries them. targetChannel is
+ * an optional orchestration hint, never a recipient route at this boundary;
+ * it is omitted so fanout can use one payload with each exact destination.
+ * The validated semantic payload tuple and existing effect/receipt IDs stay
+ * unchanged. Unknown effectful fields are rejected before qualification or IO.
+ * The complete canonical wire payload, including trigger, is at most 8 KiB.
+ * Every entry prepares immutable execution plans before calling any adapter:
+ * the host's canonical journal root, bound adapter methods, and all recipient
+ * envelopes are captured together. Adapter authority remains live through the
+ * bound isCurrent method; caller mutation cannot select a new journal or route.
  */
 import { isDeepStrictEqual as same } from 'node:util';
 import { engineeringJournal, fingerprint } from './sharedWorkspaceEngineeringContinuationV1.mjs';
@@ -67,7 +84,7 @@ function freeze(x) {
 }
 function snapshot(x) { return freeze(structuredClone(x)); }
 function sourceTuple(source) {
-  if (!object(source) || !/^#[1-9][0-9]*$/.test(source.goalId)
+  if (!object(source) || !id(source.goalId) || !/^#[1-9][0-9]*$/.test(source.goalId)
       || !participant(source.participant)
       || !['key','id','requestId','runId','messageId','correlationId'].every(k => id(source[k]))) {
     throw Error('SOURCE_IDENTITY_REQUIRED');
@@ -91,13 +108,45 @@ function recipientTuple(destination) {
 }
 function payloadTuple(payload) {
   const c = payload?.content;
-  if (payload?.schemaVersion !== OPENCLAW_AUTO_REPLY_SCHEMA_VERSION || !object(c)
+  const allowedPayload = ['schemaVersion','requestId','correlationId','targetChannel','triggerType','content'];
+  const allowedContent = ['kind','subject','body','status','operatorActionRequired','nextOperatorAction'];
+  if (!object(payload) || payload.schemaVersion !== OPENCLAW_AUTO_REPLY_SCHEMA_VERSION || !object(c)
+      || Object.keys(payload).some(k => !allowedPayload.includes(k))
+      || Object.keys(c).some(k => !allowedContent.includes(k))
       || c.kind !== 'openclaw-completion-notification'
       || !['subject','body','status','nextOperatorAction'].every(k => typeof c[k] === 'string')
       || typeof c.operatorActionRequired !== 'boolean' || typeof payload.triggerType !== 'string'
-      || Buffer.byteLength(JSON.stringify(c), 'utf8') > 8192) throw Error('INVALID_PAYLOAD');
+      || Buffer.byteLength(JSON.stringify({ schemaVersion: payload.schemaVersion,
+        triggerType: payload.triggerType, content: c }), 'utf8') > 8192) throw Error('INVALID_PAYLOAD');
+  for (const field of ['requestId','correlationId','targetChannel']) {
+    if (payload[field] !== undefined && payload[field] !== '' && !id(payload[field])) {
+      throw Error('INVALID_PAYLOAD_ORIGIN_ALIAS');
+    }
+  }
   return [payload.triggerType, c.kind, c.subject, c.body, c.status,
     c.operatorActionRequired, c.nextOperatorAction];
+}
+function canonicalDeliveryEnvelopeV1(input) {
+  const rawSource = snapshot(input.source), rawDestination = snapshot(input.destination);
+  const rawPayload = snapshot(input.payload);
+  const s = sourceTuple(rawSource), r = recipientTuple(rawDestination);
+  payloadTuple(rawPayload);
+  const source = { goalId: s[0], key: s[1], id: s[2], participant: s[3],
+    requestId: s[4], runId: s[5], messageId: s[6], correlationId: s[7] };
+  for (const field of ['requestId','correlationId']) {
+    const alias = rawPayload[field];
+    if (alias !== undefined && alias !== '' && alias !== source[field]) {
+      throw Error('PAYLOAD_SOURCE_IDENTITY_MISMATCH');
+    }
+  }
+  const destination = r[0] === 'external'
+    ? { type: r[0], providerId: r[1], recipientId: r[2], conversationRef: r[3] }
+    : { type: r[0], providerId: r[1], recipientId: r[2], agentId: r[3], sessionKey: r[4], sessionId: r[5] };
+  const c = rawPayload.content;
+  const payload = { schemaVersion: OPENCLAW_AUTO_REPLY_SCHEMA_VERSION, triggerType: rawPayload.triggerType,
+    content: { kind: c.kind, subject: c.subject, body: c.body, status: c.status,
+      operatorActionRequired: c.operatorActionRequired, nextOperatorAction: c.nextOperatorAction } };
+  return freeze({ source, destination, payload });
 }
 export function buildAutoReplyPayload(input = {}) {
   return freeze({
@@ -141,7 +190,7 @@ export function buildReplyStatePacket(input = {}) {
     canRetry: false, requiresAuthoritativeReconciliation: true,
   });
 }
-export function deriveAutoReplyIdentityV1({ source, destination, payload }) {
+function identityForCanonicalEnvelope({ source, destination, payload }) {
   const sourceDigest = fingerprint([PROTOCOL, 'source', sourceTuple(source)]);
   const recipientDigest = fingerprint([PROTOCOL, 'recipient', recipientTuple(destination)]);
   const payloadDigest = fingerprint([PROTOCOL, 'payload', payloadTuple(payload)]);
@@ -156,11 +205,29 @@ export function deriveAutoReplyIdentityV1({ source, destination, payload }) {
     ackId: key([PROTOCOL, effectId, 'RECIPIENT_ACK']),
   });
 }
+export function deriveAutoReplyIdentityV1(input) {
+  return identityForCanonicalEnvelope(canonicalDeliveryEnvelopeV1(input));
+}
 function adapterPort(adapter) {
   if (!object(adapter) || !['qualify','isCurrent','send','readAcknowledgement']
     .every(k => typeof adapter[k] === 'function')) return null;
-  return Object.fromEntries(['qualify','isCurrent','send','readAcknowledgement']
-    .map(k => [k, adapter[k].bind(adapter)]));
+  return Object.freeze(Object.fromEntries(['qualify','isCurrent','send','readAcknowledgement']
+    .map(k => [k, adapter[k].bind(adapter)])));
+}
+function deliveryContext(input) {
+  const workspaceRoot = input.workspaceRoot, port = adapterPort(input.recipientAdapter);
+  if (!port) return Object.freeze({ result: outcome('unbound', 'QUALIFIED_RECIPIENT_ADAPTER_REQUIRED') });
+  if (typeof workspaceRoot !== 'string' || !workspaceRoot) {
+    return Object.freeze({ result: outcome('unbound', 'CANONICAL_WORKSPACE_ROOT_REQUIRED') });
+  }
+  return Object.freeze({ workspaceRoot, port });
+}
+function prepareDeliveryPlan(input, context = deliveryContext(input)) {
+  if (context.result) return context;
+  try {
+    const envelope = canonicalDeliveryEnvelopeV1(input);
+    return Object.freeze({ ...context, ...envelope, identity: identityForCanonicalEnvelope(envelope) });
+  } catch { return Object.freeze({ result: outcome('blocked', 'INVALID_OR_UNQUALIFIED_DELIVERY') }); }
 }
 function bound(q, identity, now) {
   return object(q) && q.status === 'BOUND' && q.authenticated === true
@@ -229,21 +296,18 @@ function validAck(f) {
  * sessionsSendFn/conversationsTurnFn alone are deliberately insufficient.
  */
 export async function deliverToSingleRecipient(input = {}) {
-  const port = adapterPort(input.recipientAdapter);
-  if (!port) return outcome('unbound', 'QUALIFIED_RECIPIENT_ADAPTER_REQUIRED');
-  if (typeof input.workspaceRoot !== 'string' || !input.workspaceRoot) {
-    return outcome('unbound', 'CANONICAL_WORKSPACE_ROOT_REQUIRED');
-  }
-  let source, destination, payload, i, q;
+  return executeDeliveryPlan(prepareDeliveryPlan(input));
+}
+async function executeDeliveryPlan(plan) {
+  if (plan.result) return plan.result;
+  const { workspaceRoot, port, source, destination, payload, identity: i } = plan;
+  let q;
   try {
-    source = snapshot(input.source); destination = snapshot(input.destination);
-    payload = snapshot(input.payload);
-    i = deriveAutoReplyIdentityV1({ source, destination, payload });
     q = snapshot(await port.qualify(Object.freeze({ source, destination, payload, identity: i })));
     if (!bound(q, i, Date.now())) return outcome('unbound', 'RECIPIENT_BINDING_UNPROVEN');
   } catch { return outcome('blocked', 'INVALID_OR_UNQUALIFIED_DELIVERY'); }
   const facts = factsFor(i, q);
-  const journal = engineeringJournal(input.workspaceRoot);
+  const journal = engineeringJournal(workspaceRoot);
   const common = { effectId: i.effectId, recipientDigest: i.recipientDigest };
   const current = async () => {
     if (!bound(q, i, Date.now())) return false;
@@ -353,10 +417,14 @@ export async function orchestrateMultiRecipientDelivery(input = {}) {
     return outcome('blocked', 'INVALID_PAYLOAD', { recipientResults: [], allAcknowledged: false });
   }
   const entries = Object.entries(destinations);
-  const recipientResults = await Promise.all(entries.map(async ([channel, destination]) => {
+  const context = deliveryContext(input), source = input.source;
+  // Complete every plan before the first qualify callback can mutate caller
+  // input. Invalid recipients retain their own result in the bounded fanout.
+  const plans = entries.map(([channel, destination]) => Object.freeze({ channel,
+    plan: prepareDeliveryPlan({ source, destination, payload }, context) }));
+  const recipientResults = await Promise.all(plans.map(async ({ channel, plan }) => {
     try {
-      return { channel, ...await deliverToSingleRecipient({ source: input.source, destination, payload,
-        workspaceRoot: input.workspaceRoot, recipientAdapter: input.recipientAdapter }) };
+      return { channel, ...await executeDeliveryPlan(plan) };
     } catch { return { channel, ...outcome('blocked', 'RECIPIENT_RESULT_UNAVAILABLE') }; }
   }));
   const acknowledgedCount = recipientResults.filter(r => r.recipientAcknowledged === true
@@ -378,8 +446,8 @@ export async function orchestrateAutoReplyDelivery(input = {}) {
   if (input.multiRecipient === true) return orchestrateMultiRecipientDelivery(input);
   const destination = input.config?.destinations?.[input.targetChannel];
   if (!destination) return outcome('unbound', 'DESTINATION_NOT_CONFIGURED');
-  return deliverToSingleRecipient({
+  const context = deliveryContext(input);
+  return executeDeliveryPlan(prepareDeliveryPlan({
     source: input.source, destination, payload: buildAutoReplyPayload(input),
-    workspaceRoot: input.workspaceRoot, recipientAdapter: input.recipientAdapter,
-  });
+  }, context));
 }
