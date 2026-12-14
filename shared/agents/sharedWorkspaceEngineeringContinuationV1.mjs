@@ -317,8 +317,9 @@ export function engineeringEventHooks({ attempts, reconcile, subscribe, reconcil
     // Retain a pending call through reconnect. A new generation is not proof
     // that the original callback had no effect and must not start a second one.
     if (!registerFlight) {
-      const flight = { expired: false };
-      const current = () => !stopped && !flight.expired && epoch === generation;
+      const flight = { expired: false, deadline: performance.now() + 5000 };
+      const current = () => !stopped && !flight.expired && epoch === generation
+        && performance.now() < flight.deadline;
       registerState = registerObservation('RECONCILING');
       flight.promise = Promise.resolve().then(async () => {
         if (!current()) return;
