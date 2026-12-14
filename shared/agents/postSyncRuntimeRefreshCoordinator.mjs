@@ -988,6 +988,22 @@ const strictHead = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(v
 const strictTimestamp = value => typeof value === 'string' && value.length === 24
   && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 
+const UI_REFRESH_FAILURE_PHASES = new Set(['HEAD_CHECK', 'BUILD', 'VERIFY', 'HEALTH_PROBE',
+  'RESTART_REQUEST', 'STOP_WAIT', 'DETACHED_START', 'EXACT_HEAD_PROOF']);
+const UI_REFRESH_ERROR_CLASSES = new Set(['ERROR', 'TYPE_ERROR', 'RANGE_ERROR', 'SYNTAX_ERROR',
+  'REFERENCE_ERROR', 'URI_ERROR', 'EVAL_ERROR', 'AGGREGATE_ERROR']);
+function ownDiagnosticField(value, key) {
+  if (!value || typeof value !== 'object' || nodeTypes.isProxy(value)) return undefined;
+  const field = Object.getOwnPropertyDescriptor(value, key);
+  return field && Object.hasOwn(field, 'value') ? field.value : undefined;
+}
+function projectUiRefreshFailure(value) {
+  const phase = ownDiagnosticField(value, 'phase');
+  const errorClass = ownDiagnosticField(value, 'errorClass');
+  return Object.freeze({ phase: UI_REFRESH_FAILURE_PHASES.has(phase) ? phase : 'UNKNOWN',
+    errorClass: UI_REFRESH_ERROR_CLASSES.has(errorClass) ? errorClass : 'UNKNOWN' });
+}
+
 export function projectPostSyncTargetFailureHistory(value, { expectedSourceHead = '', nowMs } = {}) {
   if (!value || Array.isArray(value) || value.schemaVersion !== POST_SYNC_TARGET_FAILURE_HISTORY_SCHEMA
     || !strictHead(value.expectedSourceHead) || (expectedSourceHead && value.expectedSourceHead !== expectedSourceHead)
@@ -1003,8 +1019,11 @@ export function projectPostSyncTargetFailureHistory(value, { expectedSourceHead 
       || (row.failureKind === 'INVOCATION_FAILED' && (row.blocker !== 'REFRESH_TARGET_INVOCATION_FAILED' || row.reportedSourceHead !== ''))
       || (row.failureKind === 'HANDLER_MISSING' && (row.blocker !== 'REFRESH_TARGET_HANDLER_MISSING' || row.reportedSourceHead !== ''))) return null;
     seen.add(row.targetId);
+    const uiFailure = row.targetId === POST_SYNC_REFRESH_TARGETS.UI_4173 && row.failureKind === 'INVOCATION_FAILED'
+      && Object.hasOwn(row, 'uiRefreshFailure')
+      ? { uiRefreshFailure: projectUiRefreshFailure(ownDiagnosticField(row, 'uiRefreshFailure')) } : {};
     failures.push(Object.freeze({ targetId: row.targetId, failureKind: row.failureKind,
-      observedAtUtc: row.observedAtUtc, reportedSourceHead: row.reportedSourceHead, blocker: row.blocker }));
+      observedAtUtc: row.observedAtUtc, reportedSourceHead: row.reportedSourceHead, blocker: row.blocker, ...uiFailure }));
   }
   return Object.freeze({ schemaVersion: POST_SYNC_TARGET_FAILURE_HISTORY_SCHEMA,
     expectedSourceHead: value.expectedSourceHead,
@@ -1017,7 +1036,7 @@ export function projectPostSyncTargetFailureHistory(value, { expectedSourceHead 
 // retires its own refusal; replayed/resumed rows never become new observations.
 // This memory is never an input to resultPass, resumable results or debt proof.
 export function reducePostSyncTargetFailureHistory(previous, {
-  expectedSourceHead, observedAtUtc, nowMs, targetId, result, failureKind = '',
+  expectedSourceHead, observedAtUtc, nowMs, targetId, result, failureKind = '', uiRefreshFailure,
 } = {}) {
   const retained = projectPostSyncTargetFailureHistory(previous, { expectedSourceHead, nowMs });
   if (!strictHead(expectedSourceHead) || !Number.isFinite(nowMs) || !strictTimestamp(observedAtUtc)
@@ -1040,7 +1059,8 @@ export function reducePostSyncTargetFailureHistory(previous, {
       : TARGET_FAILURE_CODES.has(result?.blocker) ? result.blocker : 'REFRESH_TARGET_PROOF_FAILED';
   failures.push({ targetId, failureKind, observedAtUtc,
     reportedSourceHead: failureKind === 'RESULT_UNPROVEN' && strictHead(result?.sourceHead) ? result.sourceHead : '',
-    blocker });
+    blocker, ...(targetId === POST_SYNC_REFRESH_TARGETS.UI_4173 && failureKind === 'INVOCATION_FAILED'
+      ? { uiRefreshFailure: projectUiRefreshFailure(uiRefreshFailure) } : {}) });
   return projectPostSyncTargetFailureHistory({ schemaVersion: POST_SYNC_TARGET_FAILURE_HISTORY_SCHEMA,
     expectedSourceHead, failures }, { expectedSourceHead, nowMs });
 }
@@ -1146,13 +1166,16 @@ export async function executePostSyncRefreshPlan({
     try {
       result = await handler({ beforeHead, afterHead, targetId, plan });
     } catch (error) {
-      const publicationFailure = await checkpoint({ targetId, failureKind: 'INVOCATION_FAILED' });
+      const uiFailure = targetId === POST_SYNC_REFRESH_TARGETS.UI_4173
+        ? { uiRefreshFailure: projectUiRefreshFailure(ownDiagnosticField(error, 'uiRefreshFailure')) } : {};
+      const publicationFailure = await checkpoint({ targetId, failureKind: 'INVOCATION_FAILED', ...uiFailure });
       if (publicationFailure) return publicationFailure;
       return Object.freeze({
         ok: false,
         classification: POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_REFRESH_FAILED,
         blocker: `REFRESH_EXECUTION_FAILED:${targetId}`,
         error: error?.message || String(error),
+        ...uiFailure,
         plan,
         exactHeadProofOk: false,
         results: Object.freeze(results),
