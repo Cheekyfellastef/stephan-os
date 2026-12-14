@@ -377,4 +377,3 @@ test('killed worker after intent but before effect is held rather than blindly r
   await restart.wait('ready');restart.child.send('start');assert.equal((await restart.wait('done')).result.status,'unknown');
   assert.equal(await countEffects(p),0);
 });
-

@@ -31,4 +31,3 @@ test('existing private marker and journal remain byte-identical, no receipt is c
   assert.equal(await readFile(journal,'utf8'),'existing immutable journal');
   assert.deepEqual((await readdir(root)).sort(),['connect-marker','recovery-journal']);
 });
-

@@ -27,4 +27,3 @@ export async function validateOwnershipHandoff() {
 export async function createContinuityActivation() {
   throw new Error('GENUINE_INCUMBENT_NATIVE_CUSTODY_ROUTE_REQUIRED');
 }
-

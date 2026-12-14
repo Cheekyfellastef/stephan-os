@@ -47,4 +47,3 @@ export function adapter(options = {}) {
   };
   return { port:{...port,...options.port}, state };
 }
-
