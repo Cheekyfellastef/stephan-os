@@ -8,11 +8,13 @@ $script:SFCStageSourceHomeV1=[IO.Path]::Combine((Get-Location).ProviderPath,'scr
 $script:SFCStageModuleHashV1='f052a76fd7f6f820c0916a4be8cca51b8ec52416ff5968f2c6c953a7463ecf1e'
 $script:SFCStagePolicyV1=$null
 $script:SFCStageNativeV1=$null
+$script:SFCStageGitImageV1=$null
+$script:SFCStageNodeImageV1=$null
 $script:SFCStageRetainedV1=[Collections.Generic.List[object]]::new()
 function Stop-SourceFixtureStageV1([string]$code){throw ('SOURCE_FIXTURE_STAGE_'+$code)}
 function Get-SourceFixtureStageHashV1([byte[]]$bytes){$hash=[Security.Cryptography.SHA256]::Create();try{return([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}}
 function New-SourceFixtureStageStateV1([string]$root,[string]$sid,[string]$role){
- if($role-cnotin@('TRANSPORT','STAGE','OS_TOOL','FIXTURE_NODE')){Stop-SourceFixtureStageV1 'ROLE_UNPROVEN'}
+ if($role-cnotin@('TRANSPORT','STAGE')){Stop-SourceFixtureStageV1 'ROLE_UNPROVEN'}
  return [pscustomobject]@{Root=[IO.Path]::GetFullPath($root);Sid=$sid;Role=$role;Directories=[Collections.Generic.List[object]]::new();Files=[Collections.Generic.List[object]]::new();Seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);Closed=$false}
 }
 function Read-SourceFixtureStageDescriptorV1([IntPtr]$handle){
@@ -35,12 +37,7 @@ function Assert-SourceFixtureStageAclV1($state,[IntPtr]$handle,[string]$path,[bo
   $category=if($below){if($directory){'CACHE_STAGE_DIRECTORY'}else{'CACHE_MEMBER'}}elseif($path.TrimEnd('\')-ieq[IO.Path]::GetPathRoot($path).TrimEnd('\')){'SOURCE_VOLUME_ROOT'}elseif($path-ieq[IO.Path]::Combine([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData),'Temp')){'CACHE_TEMP'}else{'SOURCE_ANCESTOR'}
   $context=[pscustomobject]@{Phase=$(if($below){'CACHE_STAGE'}elseif($category-ceq'CACHE_TEMP'){'CACHE_ROOT'}else{'SOURCE_CAPTURE'});ObjectCategory=$category}
   & $script:SFCStagePolicyV1 {param($d,$sid,$r,$ctx) Assert-SovereignSourceFixturePythonDescriptorV1 $d $sid $r $ctx} $descriptor $state.Sid $role $context
- }elseif($state.Role-ceq'FIXTURE_NODE'-and($path-ieq'C:\hostedtoolcache'-or$path.StartsWith('C:\hostedtoolcache\',[StringComparison]::OrdinalIgnoreCase))){
-  & $script:SFCStagePolicyV1 {param($d,$sid) Assert-SovereignSourceFixtureNodeDescriptorV1 $d $sid} $descriptor $state.Sid
- }else{
-  $role=if($directory-and$path-cin@('C:\','C:\Program Files','C:\Program Files (x86)')){'os-ancestor'}else{'os-tool'}
-  & $script:SFCStagePolicyV1 {param($d,$r) Assert-SovereignOwnerObservationAclV1 $d $r} $descriptor $role
- }
+ }else{Stop-SourceFixtureStageV1 'ROLE_UNPROVEN'}
 }
 function Get-SourceFixtureStageIdentityV1([IntPtr]$handle,[string]$path,[bool]$directory,$state=$null,[string]$phase='UNKNOWN'){
  $context=$null
@@ -130,16 +127,13 @@ function Initialize-SourceFixtureStagePoliciesV1([string]$sourceHome){
  $primitive=[IO.File]::ReadAllBytes((Join-Path $sourceHome 'build-sovereign-owner-observer-native-v1.ps1'))
  if((Get-SourceFixtureStageHashV1 $primitive)-cne'6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'){Stop-SourceFixtureStageV1 'PRIMITIVE_BYTES'}
  $primitiveText=$utf8.GetString($primitive)
- $aclStart=$primitiveText.IndexOf('function script:Assert-SovereignOwnerObservationAclV1 {',[StringComparison]::Ordinal)
- $aclEnd=$primitiveText.IndexOf('function Assert-InstalledToolAcl(',$aclStart,[StringComparison]::Ordinal)
- if($aclStart-lt0-or$aclEnd-le$aclStart){Stop-SourceFixtureStageV1 'ACL_BOUNDARY'}
- $acl=$primitiveText.Substring($aclStart,$aclEnd-$aclStart).Replace('function script:','function ')
  $node=[IO.File]::ReadAllBytes((Join-Path $sourceHome 'sovereign-source-fixture-toolchain-v1.ps1'))
- if((Get-SourceFixtureStageHashV1 $node)-cne'74e614313c443254a7c5cafbbd16f77ef3f1637d9d334d8d2da2dfe7974de9f7'){Stop-SourceFixtureStageV1 'NODE_POLICY_BYTES'}
+ if((Get-SourceFixtureStageHashV1 $node)-cne'2d570fcafccd017d090c3cbe4e9b597df4942e043ee1fe2f5331339d79ea17bd'){Stop-SourceFixtureStageV1 'NODE_POLICY_BYTES'}
  $nodeText=$utf8.GetString($node);$nodeStart=$nodeText.IndexOf('function Assert-SovereignSourceFixtureNodeDescriptorV1 {',[StringComparison]::Ordinal)
  $nodeEnd=$nodeText.IndexOf('function Get-SovereignSourceFixtureToolchainV1 {',$nodeStart,[StringComparison]::Ordinal)
  if($nodeStart-lt0-or$nodeEnd-le$nodeStart){Stop-SourceFixtureStageV1 'NODE_POLICY_BOUNDARY'}
- $script:SFCStagePolicyV1=New-Module -Name ('SourceFixtureStagePolicies_'+[Guid]::NewGuid().ToString('N')) -ScriptBlock ([scriptblock]::Create($text.Substring(0,$at)+"`n"+$acl+"`n"+$nodeText.Substring($nodeStart,$nodeEnd-$nodeStart)))
+ $script:SFCStagePolicyV1=New-Module -Name ('SourceFixtureStagePolicies_'+[Guid]::NewGuid().ToString('N')) -ScriptBlock ([scriptblock]::Create($text.Substring(0,$at)+"`n"+$nodeText.Substring($nodeStart,$nodeEnd-$nodeStart)))
+ & $script:SFCStagePolicyV1 {param($home) $script:SourceFixtureToolSourceHomeV1=[IO.Path]::GetFullPath($home)} $sourceHome
  $script:SFCStageNativeV1=& $script:SFCStagePolicyV1 {SFPy-Native}
  return [pscustomobject]@{PrimitiveBytes=$primitive;PrimitiveText=$primitiveText;ProviderBytes=$provider;NodePolicyBytes=$node}
 }
@@ -262,9 +256,12 @@ if(mode==='listing'){
  process.stdout.write(JSON.stringify({schemaVersion:'stephanos.source-fixture-capsule-output.v1',head:verified.head,tree:verified.tree,files:rows.length,packetBytes:packet.length,packetSha256:crypto.createHash('sha256').update(packet).digest('hex')}));
 }
 '@
-function Assert-SourceFixtureStageSignatureV1([string]$path,[string]$organization){
- $signature=Get-AuthenticodeSignature -LiteralPath $path
- if($signature.Status-ne[Management.Automation.SignatureStatus]::Valid-or$null-eq$signature.SignerCertificate-or$signature.SignerCertificate.Subject-notmatch$organization){Stop-SourceFixtureStageV1 'TOOL_SIGNATURE'}
+function Assert-SourceFixtureStageImageV1([string]$kind){
+ $image=if($kind-ceq'GIT'){$script:SFCStageGitImageV1}elseif($kind-ceq'NODE'){$script:SFCStageNodeImageV1}else{Stop-SourceFixtureStageV1 'IMAGE_KIND_UNPROVEN'}
+ if($null-eq$image){Stop-SourceFixtureStageV1 'IMAGE_CAPTURE_UNPROVEN'}
+ $null=$image.AssertStable()
+ if($kind-ceq'GIT'-and$image.Path-ine'C:\Program Files\Git\cmd\git.exe'){Stop-SourceFixtureStageV1 'GIT_IMAGE_UNPROVEN'}
+ return $image.Path
 }
 function Get-SourceFixtureStageQueryLimitsV1 {
  # Private dynamic scope is the retained inner Job created by the exact query
@@ -357,14 +354,15 @@ function Invoke-SourceFixtureStageOwnedV1([string]$role,[string]$mode=''){
  # read/verification roles can select its image and arguments.
  $compiler='';$arguments=@();$sdkBin='C:\Windows\System32';$output=$script:SFCStageControlV1
  $gitPrefix=@('--no-pager','--no-optional-locks','--no-replace-objects','-c','protocol.allow=never','-c','core.fsmonitor=false','-c','core.hooksPath=NUL','-c','core.multiPackIndex=false','-c','core.commitGraph=false','-c','advice.graftFileDeprecated=false')
- if($role-ceq'GIT_COMMIT'){$compiler='C:\Program Files\Git\cmd\git.exe';$arguments=$gitPrefix+@('cat-file','commit',$script:SFCStageHeadV1)}
- elseif($role-ceq'GIT_LISTING'){$compiler='C:\Program Files\Git\cmd\git.exe';$arguments=$gitPrefix+@('ls-tree','--full-tree','-r','-z',$script:SFCStageHeadV1)}
- elseif($role-ceq'GIT_INDEX'){$compiler='C:\Program Files\Git\cmd\git.exe';$arguments=$gitPrefix+@('read-tree',$script:SFCStageHeadV1)}
- elseif($role-ceq'CAPSULE'-and$mode-cin@('listing','verify')){$compiler=$script:SFCStageNodeV1;$arguments=@('--input-type=module','--eval',$script:SFCStageNodeDriverV1,$script:SFCStageCapsuleModuleV1,$mode,$script:SFCStageInputV1,$script:SFCStageResultV1,$script:SFCStageRepositoryV1)}
+ if($role-ceq'GIT_COMMIT'){$compiler=Assert-SourceFixtureStageImageV1 'GIT';$arguments=$gitPrefix+@('cat-file','commit',$script:SFCStageHeadV1)}
+ elseif($role-ceq'GIT_LISTING'){$compiler=Assert-SourceFixtureStageImageV1 'GIT';$arguments=$gitPrefix+@('ls-tree','--full-tree','-r','-z',$script:SFCStageHeadV1)}
+ elseif($role-ceq'GIT_INDEX'){$compiler=Assert-SourceFixtureStageImageV1 'GIT';$arguments=$gitPrefix+@('read-tree',$script:SFCStageHeadV1)}
+ elseif($role-ceq'CAPSULE'-and$mode-cin@('listing','verify')){$compiler=Assert-SourceFixtureStageImageV1 'NODE';$arguments=@('--input-type=module','--eval',$script:SFCStageNodeDriverV1,$script:SFCStageCapsuleModuleV1,$mode,$script:SFCStageInputV1,$script:SFCStageResultV1,$script:SFCStageRepositoryV1)}
  else{Stop-SourceFixtureStageV1 'QUERY_ROLE_UNPROVEN'}
  if($role.StartsWith('GIT_',[StringComparison]::Ordinal)){Assert-SourceFixtureStageNamespaceV1 $script:SFCStageNamespaceStateV1 $script:SFCStageReaderGitV1}
  $result=Invoke-OwnerCompilerInJobV1
  if($result.ExitCode-ne0-or$result.DescendantsExited-ne$true-or$result.StandardError.Length-ne0){Stop-SourceFixtureStageV1 'QUERY_RESULT_UNPROVEN'}
+ $null=Assert-SourceFixtureStageImageV1 $(if($role.StartsWith('GIT_',[StringComparison]::Ordinal)){'GIT'}else{'NODE'})
  if($role.StartsWith('GIT_',[StringComparison]::Ordinal)){Assert-SourceFixtureStageNamespaceV1 $script:SFCStageNamespaceStateV1 $script:SFCStageReaderGitV1}
  return $result.StandardOutput
 }
@@ -379,11 +377,11 @@ function Invoke-SourceFixtureStageV1 {
  if($sourceRoot-cnotmatch'^[A-Za-z]:\\'-or$sourceRoot.Substring(2).Contains(':')){Stop-SourceFixtureStageV1 'CHECKOUT_LOCAL_PATH_UNPROVEN'}
  if($sourceRoot-ine[IO.Path]::GetFullPath($env:GITHUB_WORKSPACE)){Stop-SourceFixtureStageV1 'CHECKOUT_LOCATOR_UNPROVEN'}
  $policies=Initialize-SourceFixtureStagePoliciesV1 $script:SFCStageSourceHomeV1
- $sid=& $script:SFCStagePolicyV1 {SFPy-Sid};$transport=$stage=$tool=$nodeState=$null;$complete=$false;$stagePath=''
+ $sid=& $script:SFCStagePolicyV1 {SFPy-Sid};$transport=$stage=$null;$script:SFCStageGitImageV1=$script:SFCStageNodeImageV1=$null;$complete=$false;$stagePath=''
  try{
   $transport=New-SourceFixtureStageStateV1 $sourceRoot $sid 'TRANSPORT'
   # These exact closure inputs remain pinned as transport through terminal.
-  foreach($pair in @(@('scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1','565194dffbd80d671e41a4f73d17b8ab0adddae6bbbd804c039c0d009d198e3c'),@('scripts/windows/build-sovereign-owner-observer-native-v1.ps1','6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'),@('scripts/windows/sovereign-source-fixture-toolchain-v1.ps1','74e614313c443254a7c5cafbbd16f77ef3f1637d9d334d8d2da2dfe7974de9f7'),@('scripts/sovereign-source-fixture-current-git-capsule-v1.mjs',$script:SFCStageModuleHashV1))){$null=Add-SourceFixtureStageFilePinV1 $transport ([IO.Path]::Combine($sourceRoot,$pair[0].Replace('/','\'))) 2097152 $pair[1]}
+  foreach($pair in @(@('scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1','565194dffbd80d671e41a4f73d17b8ab0adddae6bbbd804c039c0d009d198e3c'),@('scripts/windows/build-sovereign-owner-observer-native-v1.ps1','6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'),@('scripts/windows/sovereign-source-fixture-toolchain-v1.ps1','2d570fcafccd017d090c3cbe4e9b597df4942e043ee1fe2f5331339d79ea17bd'),@('scripts/sovereign-source-fixture-current-git-capsule-v1.mjs',$script:SFCStageModuleHashV1))){$null=Add-SourceFixtureStageFilePinV1 $transport ([IO.Path]::Combine($sourceRoot,$pair[0].Replace('/','\'))) 2097152 $pair[1]}
   $local=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
   if($local-cnotmatch'^[A-Za-z]:\\'-or$local.Substring(2).Contains(':')){Stop-SourceFixtureStageV1 'HOST_SOURCE_NAMESPACE_UNQUALIFIED'}
   $temp=[IO.Path]::GetFullPath([IO.Path]::Combine($local,'Temp'));$stagePath=[IO.Path]::Combine($temp,('SCore-'+[Guid]::NewGuid().ToString('N')))
@@ -402,11 +400,8 @@ function Invoke-SourceFixtureStageV1 {
   if($utf8.GetString((Read-SourceFixtureStageBytesV1 $headPin))-cne($expectedHead+"`n")){Stop-SourceFixtureStageV1 'CHECKOUT_HEAD_UNPROVEN'}
   $script:SFCStageGitObjectsV1=[IO.Path]::Combine($script:SFCStageReaderGitV1,'objects')
   $gitTransport=Copy-SourceFixtureStageGitTransportV1 $transport $stage ([IO.Path]::Combine($gitRoot,'objects')) $script:SFCStageGitObjectsV1
-  $tool=New-SourceFixtureStageStateV1 'C:\Program Files\Git' $sid 'OS_TOOL';$gitPin=Add-SourceFixtureStageFilePinV1 $tool 'C:\Program Files\Git\cmd\git.exe' 134217728
-  $nodeCommand=@(Get-Command node.exe -CommandType Application -ErrorAction Stop)[0];$script:SFCStageNodeV1=[IO.Path]::GetFullPath($nodeCommand.Source)
-  if($script:SFCStageNodeV1-ine'C:\Program Files\nodejs\node.exe'-and$script:SFCStageNodeV1-inotmatch'^C:\\hostedtoolcache\\windows\\node\\[0-9]+\.[0-9]+\.[0-9]+\\x64\\node\.exe$'){Stop-SourceFixtureStageV1 'NODE_PATH_UNPROVEN'}
-  $nodeState=New-SourceFixtureStageStateV1 ([IO.Path]::GetDirectoryName($script:SFCStageNodeV1)) $sid 'FIXTURE_NODE';$nodePin=Add-SourceFixtureStageFilePinV1 $nodeState $script:SFCStageNodeV1 134217728
-  Assert-SourceFixtureStageSignatureV1 $script:SFCStageNodeV1 '(?:^|,\s*)O=(?:OpenJS Foundation|Node\.js Foundation)(?:,|$)'
+  $script:SFCStageGitImageV1=& $script:SFCStagePolicyV1 {Read-SovereignSourceFixtureStageGitImageV1}
+  $script:SFCStageNodeImageV1=& $script:SFCStagePolicyV1 {Read-SovereignSourceFixtureStageNodeImageV1}
   $jobScript=Get-SourceFixtureStageJobScriptV1 $policies.PrimitiveText
   . ([scriptblock]::Create($jobScript))
   $script:OwnerObserverCompilerCustodyUnresolvedV1=$false
@@ -438,7 +433,7 @@ function Invoke-SourceFixtureStageV1 {
   $null=Write-SourceFixtureStageFileV1 $stage ([IO.Path]::Combine($privateGit,'index')) (Read-SourceFixtureStageBytesV1 $indexPin)
   [long]$storageBytes=0;foreach($row in $stage.Files){$storageBytes+=$row.Bytes};$storageBytes+=$packetPin.Bytes+$indexPin.Bytes
   if($storageBytes-gt402653184){Stop-SourceFixtureStageV1 'STORAGE_BOUND'}
-  Assert-SourceFixtureStageStateV1 $transport;Assert-SourceFixtureStageStateV1 $stage;Assert-SourceFixtureStageStateV1 $tool;Assert-SourceFixtureStageStateV1 $nodeState
+  Assert-SourceFixtureStageStateV1 $transport;Assert-SourceFixtureStageStateV1 $stage;$null=Assert-SourceFixtureStageImageV1 'GIT';$null=Assert-SourceFixtureStageImageV1 'NODE'
   Push-Location $script:SFCStageRepositoryV1
   try{
    $preparationReceipt=& ([IO.Path]::Combine($script:SFCStageRepositoryV1,'scripts','windows','prepare-sovereign-source-fixture-python-v1.ps1'))
@@ -452,12 +447,12 @@ function Invoke-SourceFixtureStageV1 {
   }finally{Pop-Location}
   Assert-BuildDescendantsExited
   Assert-SourceFixtureStageNamespaceV1 $stage $privateGit
-  foreach($state in @($transport,$stage,$tool,$nodeState)){Assert-SourceFixtureStageStateV1 $state}
-  [ordered]@{schemaVersion='stephanos.source-fixture-stage.v1';status='COMPLETE';head=$expectedHead;tree=$packet.tree;trackedFiles=$parsed.rows.Count;trackedBytes=$sourceBytes;gitObjects=$packet.objectCount;verifiedCapsuleSha256=$packetPin.Sha256;transportFiles=$gitTransport.Files;transportBytes=$gitTransport.Bytes;transportPackPairs=$gitTransport.PackPairs;transportManifestSha256=$gitTransport.ManifestSha256;gitImageSha256=$gitPin.Sha256;nodeImageSha256=$nodePin.Sha256;queryAdapterSha256=(Get-SourceFixtureStageHashV1 $utf8.GetBytes($jobScript));queryMemoryScope=$script:SFCStageLastQueryLimitsV1.scope;queryMemoryBytes=$script:SFCStageLastQueryLimitsV1.jobMemoryBytes;queryRetainedBytes=$script:SFCStageLastQueryLimitsV1.outputRetainedBytes;stagingBytes=$storageBytes;allTrackedBytesPinnedThroughTerminal=$true;knownJobsTerminal=$true;stageRetainedForEvidence=$true;sourceOnly=$true;installed=$false;runtimeQualificationGranted=$false}|ConvertTo-Json -Compress
+  foreach($state in @($transport,$stage)){Assert-SourceFixtureStageStateV1 $state};$null=Assert-SourceFixtureStageImageV1 'GIT';$null=Assert-SourceFixtureStageImageV1 'NODE'
+  [ordered]@{schemaVersion='stephanos.source-fixture-stage.v1';status='COMPLETE';head=$expectedHead;tree=$packet.tree;trackedFiles=$parsed.rows.Count;trackedBytes=$sourceBytes;gitObjects=$packet.objectCount;verifiedCapsuleSha256=$packetPin.Sha256;transportFiles=$gitTransport.Files;transportBytes=$gitTransport.Bytes;transportPackPairs=$gitTransport.PackPairs;transportManifestSha256=$gitTransport.ManifestSha256;gitImageSha256=$script:SFCStageGitImageV1.Sha256;gitImageLinkCount=$script:SFCStageGitImageV1.LinkCount;nodeImageSha256=$script:SFCStageNodeImageV1.Sha256;nodeImageLinkCount=$script:SFCStageNodeImageV1.LinkCount;nodeImageProvenance=$script:SFCStageNodeImageV1.Provenance;queryAdapterSha256=(Get-SourceFixtureStageHashV1 $utf8.GetBytes($jobScript));queryMemoryScope=$script:SFCStageLastQueryLimitsV1.scope;queryMemoryBytes=$script:SFCStageLastQueryLimitsV1.jobMemoryBytes;queryRetainedBytes=$script:SFCStageLastQueryLimitsV1.outputRetainedBytes;stagingBytes=$storageBytes;allTrackedBytesPinnedThroughTerminal=$true;knownJobsTerminal=$true;stageRetainedForEvidence=$true;sourceOnly=$true;installed=$false;runtimeQualificationGranted=$false}|ConvertTo-Json -Compress
   $complete=$true
  }finally{
-  if($complete){foreach($state in @($transport,$stage,$tool,$nodeState)){Close-SourceFixtureStageStateV1 $state}}
-  else{foreach($state in @($transport,$stage,$tool,$nodeState)){if($null-ne$state){$script:SFCStageRetainedV1.Add($state)}}}
+  if($complete){foreach($state in @($transport,$stage)){Close-SourceFixtureStageStateV1 $state};foreach($image in @($script:SFCStageGitImageV1,$script:SFCStageNodeImageV1)){if($null-ne$image){$image.Dispose()}}}
+  else{foreach($state in @($transport,$stage,$script:SFCStageGitImageV1,$script:SFCStageNodeImageV1)){if($null-ne$state){$script:SFCStageRetainedV1.Add($state)}}}
   # Evidence is never recursively deleted here. On UNKNOWN all pins remain
   # rooted until this dedicated source-fixture process exits.
  }

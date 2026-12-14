@@ -75,7 +75,7 @@ test('stage entry remains a finite test-only source-data path with unchanged pol
  for(const [path,pin] of [
   ['scripts/windows/prepare-sovereign-source-fixture-python-v1.ps1','565194dffbd80d671e41a4f73d17b8ab0adddae6bbbd804c039c0d009d198e3c'],
   ['scripts/windows/build-sovereign-owner-observer-native-v1.ps1','6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'],
-  ['scripts/windows/sovereign-source-fixture-toolchain-v1.ps1','74e614313c443254a7c5cafbbd16f77ef3f1637d9d334d8d2da2dfe7974de9f7'],
+  ['scripts/windows/sovereign-source-fixture-toolchain-v1.ps1','2d570fcafccd017d090c3cbe4e9b597df4942e043ee1fe2f5331339d79ea17bd'],
   ['scripts/sovereign-source-fixture-current-git-capsule-v1.mjs','f052a76fd7f6f820c0916a4be8cca51b8ec52416ff5968f2c6c953a7463ecf1e'],
  ]){assert.equal(hash(readFileSync(join(root,path))),pin);assert.ok(source.includes(pin));}
 });
@@ -84,6 +84,51 @@ test('source policy buffers reject substituted helper bytes before module evalua
   writeFileSync(join(f.directory,'prepare-sovereign-source-fixture-python-v1.ps1'),"throw 'UNTRUSTED_BODY_EVALUATED'\n");
   const output=ps(`try{Initialize-SourceFixtureStagePoliciesV1 ${quoted(f.directory)};throw 'SUBSTITUTION_ACCEPTED'}catch{if($_.Exception.Message-cne'SOURCE_FIXTURE_STAGE_POLICY_BYTES'){throw}}\n'PRE_EVALUATION_SUBSTITUTION_REFUSED'`);
   assert.match(output,/PRE_EVALUATION_SUBSTITUTION_REFUSED/);
+ }finally{f.dispose();}
+});
+
+test('private data roles cannot select the external image admission contract',win,()=>{
+ const output=ps(`foreach($role in @('OS_TOOL','FIXTURE_NODE','image','true')){
+ try{New-SourceFixtureStageStateV1 'C:\\not-an-image-authority' 'unused' $role;throw 'ROLE_SELECTED_IMAGE_POLICY'}catch{if($_.Exception.Message-cne'SOURCE_FIXTURE_STAGE_ROLE_UNPROVEN'){throw}}
+ }
+ if((Get-Command New-SovereignSourceFixtureStageImageV1 -ErrorAction SilentlyContinue)){throw 'GENERIC_IMAGE_CORE_LEAKED_TO_CALLER_SCOPE'}
+ foreach($name in @('Read-SovereignSourceFixtureStageGitImageV1','Read-SovereignSourceFixtureStageNodeImageV1')){
+  if(-not(Get-Command $name -ErrorAction SilentlyContinue)){throw 'FIXED_IMAGE_CONSTRUCTOR_NOT_VISIBLE'}
+  $count=& $script:SFCStagePolicyV1 {param($n) @((Get-Command $n).Parameters.Keys).Count} $name
+  if($count-ne0){throw 'CALLER_SELECTED_IMAGE_ARGUMENT'}
+ }
+ 'CLOSED_IMAGE_CONSTRUCTORS_PASS;privateRolesUnchanged=true'`);
+ assert.match(output,/CLOSED_IMAGE_CONSTRUCTORS_PASS/);
+ assert.doesNotMatch(source,/New-SourceFixtureStageStateV1[^\n]*'(?:OS_TOOL|FIXTURE_NODE)'/);
+ assert.match(source,/SourceFixtureToolSourceHomeV1=\[IO\.Path\]::GetFullPath\(\$home\)/);
+ for(const name of ['Read-SovereignSourceFixtureStageGitImageV1','Read-SovereignSourceFixtureStageNodeImageV1'])assert.ok(source.includes(name));
+ assert.ok(source.indexOf("$compiler=Assert-SourceFixtureStageImageV1 'GIT'")<source.indexOf('$result=Invoke-OwnerCompilerInJobV1',source.indexOf('function Invoke-SourceFixtureStageOwnedV1')));
+});
+
+test('an actual private source hardlink remains refused by the unchanged single-link identity',win,()=>{
+ const f=fixture();try{
+  const file=join(f.directory,'source.txt'),alias=join(f.directory,'source-alias.txt');writeFileSync(file,'private source with two names');
+  const output=ps(`New-Item -ItemType HardLink -Path ${quoted(alias)} -Target ${quoted(file)} -ErrorAction Stop|Out-Null
+ $sid=& $script:SFCStagePolicyV1 {SFPy-Sid};$state=New-SourceFixtureStageStateV1 ${quoted(f.directory)} $sid 'TRANSPORT'
+ try{
+  try{Add-SourceFixtureStageFilePinV1 $state ${quoted(file)} 2097152;throw 'PRIVATE_MULTILINK_ACCEPTED'}catch{if($_.Exception.Message-cne'SOURCE_FIXTURE_PYTHON_OBJECT_TYPE_REPARSE_OR_LINK'){throw}}
+  'PRIVATE_MULTILINK_REFUSED;imageAdmissionNotSelected=true'
+ }finally{Close-SourceFixtureStageStateV1 $state}`);
+  assert.match(output,/PRIVATE_MULTILINK_REFUSED/);
+ }finally{f.dispose();}
+});
+
+test('missing live image custody refuses before the fixed query invokes its owned adapter',win,()=>{
+ const f=fixture();try{
+  const output=ps(`$script:SFCStageControlV1=${quoted(f.directory)};$script:SFCStageHeadV1=('a'*40)
+ $script:SFCStageGitImageV1=$null;$script:SFCStageNodeImageV1=$null;$script:ModelOnlyAdapterCalls=0
+ function Invoke-OwnerCompilerInJobV1{$script:ModelOnlyAdapterCalls++;throw 'MODEL_ONLY_ADAPTER_SHOULD_NOT_RUN'}
+ foreach($role in @('GIT_COMMIT','GIT_LISTING','GIT_INDEX','CAPSULE')){
+  try{Invoke-SourceFixtureStageOwnedV1 $role 'verify';throw 'MISSING_IMAGE_QUERY_ADMITTED'}catch{if($_.Exception.Message-cne'SOURCE_FIXTURE_STAGE_IMAGE_CAPTURE_UNPROVEN'){throw}}
+ }
+ if($script:ModelOnlyAdapterCalls-ne0){throw 'QUERY_PRECEDES_LIVE_CAPTURE'}
+ 'IMAGE_CAPTURE_PRECEDES_ADAPTER_PASS;adapterBody=MODEL_ONLY_NOT_EXECUTED'`);
+  assert.match(output,/IMAGE_CAPTURE_PRECEDES_ADAPTER_PASS/);
  }finally{f.dispose();}
 });
 test('physical data pins prevent byte writes, leaf replacement and parent rename until close',win,()=>{
@@ -356,6 +401,7 @@ test('one pinned metadata manifest closes local commondir, shallow, graft and am
 try{
  foreach($path in @(${dirs.map(quoted).join(',')})){Add-SourceFixtureStageDirectoryPinV1 $decoyState $path};foreach($path in @(${files.map(quoted).join(',')})){$null=Add-SourceFixtureStageFilePinV1 $decoyState $path 2097152}
  $script:SFCStageControlV1=${quoted(f.directory)};$script:SFCStageReaderGitV1=${quoted(evil)};$script:SFCStageGitObjectsV1=${quoted(join(evil,'objects'))};$script:SFCStageIndexV1=${quoted(join(f.directory,'unused.index'))};$script:SFCStageHeadV1=${quoted(c.head)};$script:SFCStageNamespaceStateV1=$decoyState
+ $script:SFCStageGitImageV1=& $script:SFCStagePolicyV1 {Read-SovereignSourceFixtureStageGitImageV1}
  . ([scriptblock]::Create((Get-SourceFixtureStageJobScriptV1 $policies.PrimitiveText)));$script:OwnerObserverCompilerCustodyUnresolvedV1=$false
  $commit=Invoke-SourceFixtureStageOwnedV1 'GIT_COMMIT';$listing=Invoke-SourceFixtureStageOwnedV1 'GIT_LISTING'
  if([Convert]::ToBase64String([Text.UTF8Encoding]::new($false,$true).GetBytes($commit))-cne${quoted(c.commit.toString('base64'))}-or[Convert]::ToBase64String([Text.UTF8Encoding]::new($false,$true).GetBytes($listing))-cne${quoted(c.listing.toString('base64'))}){throw 'EXPLICIT_CONTEXT_REDIRECTED'}
@@ -384,7 +430,7 @@ try{
  if($head.ExitCode-ne0-or$head.StandardOutput.Trim()-cne${quoted(c.head)}-or$head.StandardError.Length-ne0){throw 'CANONICAL_HEAD_PEEL_UNPROVEN'}
  Assert-BuildDescendantsExited;Assert-SourceFixtureStageStateV1 $ownerState
  'CLOSED_METADATA_CONTEXT_PASS;localDecoyOnly=true;canonicalLikeHeadPeel=true;namespaceQualification=CONTROLLED_UNQUALIFIED_FIXTURE'
-}finally{Close-SourceFixtureStageStateV1 $inputState;Close-SourceFixtureStageStateV1 $ownerState;Close-SourceFixtureStageStateV1 $decoyState}`);
+}finally{Close-SourceFixtureStageStateV1 $inputState;Close-SourceFixtureStageStateV1 $ownerState;Close-SourceFixtureStageStateV1 $decoyState;if($null-ne$script:SFCStageGitImageV1){$script:SFCStageGitImageV1.Dispose()}}`);
   assert.match(output,/CLOSED_METADATA_CONTEXT_PASS/);
  }finally{f.dispose();}
 });
@@ -412,6 +458,7 @@ try{
  $script:SFCStageNamespaceStateV1=$destination
  $extra=[IO.Path]::Combine(${quoted(join(reader,'objects','pack'))},'unadmitted.tmp');[IO.File]::WriteAllText($extra,'data')
  try{Assert-SourceFixtureStageNamespaceV1 $destination ${quoted(reader)};throw 'EXTRA_NAMESPACE_ADMITTED'}catch{if($_.Exception.Message-cne'SOURCE_FIXTURE_STAGE_NAMESPACE_EXTRA_UNPROVEN'){throw}}finally{[IO.File]::Delete($extra)}
+ $script:SFCStageGitImageV1=& $script:SFCStagePolicyV1 {Read-SovereignSourceFixtureStageGitImageV1}
  . ([scriptblock]::Create((Get-SourceFixtureStageJobScriptV1 $policies.PrimitiveText)))
  $script:OwnerObserverCompilerCustodyUnresolvedV1=$false
  $commit=Invoke-SourceFixtureStageOwnedV1 'GIT_COMMIT';$listing=Invoke-SourceFixtureStageOwnedV1 'GIT_LISTING'
@@ -419,7 +466,7 @@ try{
  if([Convert]::ToBase64String([Text.UTF8Encoding]::new($false,$true).GetBytes($listing))-cne${quoted(c.listing.toString('base64'))}){throw 'LISTING_BYTES'}
  Assert-BuildDescendantsExited;Assert-SourceFixtureStageStateV1 $input;Assert-SourceFixtureStageStateV1 $destination
  'PRIVATE_PACK_GIT_PASS;namespaceQualification=CONTROLLED_UNQUALIFIED_DATA_FIXTURE;ownedQueriesTerminal=true'
-}finally{Close-SourceFixtureStageStateV1 $input;Close-SourceFixtureStageStateV1 $destination}`);
+}finally{Close-SourceFixtureStageStateV1 $input;Close-SourceFixtureStageStateV1 $destination;if($null-ne$script:SFCStageGitImageV1){$script:SFCStageGitImageV1.Dispose()}}`);
   assert.match(output,/PRIVATE_PACK_GIT_PASS/);
  }finally{f.dispose();}
 });
@@ -432,13 +479,12 @@ test('real capsule driver validates fixed staged bytes and rejects a changed mem
   const result=join(f.directory,'result.json');
   const output=ps(`$sid=& $script:SFCStagePolicyV1 {SFPy-Sid}
 $data=New-SourceFixtureStageStateV1 ${quoted(f.directory)} $sid 'TRANSPORT'
-$node=New-SourceFixtureStageStateV1 ${quoted(dirname(process.execPath))} $sid 'FIXTURE_NODE'
+$script:SFCStageNodeImageV1=& $script:SFCStagePolicyV1 {Read-SovereignSourceFixtureStageNodeImageV1}
 try{
  $null=Add-SourceFixtureStageFilePinV1 $data ${quoted(modulePath)} 2097152 'f052a76fd7f6f820c0916a4be8cca51b8ec52416ff5968f2c6c953a7463ecf1e'
- $nodePin=Add-SourceFixtureStageFilePinV1 $node ${quoted(process.execPath)} 134217728
- Assert-SourceFixtureStageSignatureV1 ${quoted(process.execPath)} ${quoted(String.raw`(?:^|,\s*)O=(?:OpenJS Foundation|Node\.js Foundation)(?:,|$)`)}
  $script:SFCStageControlV1=${quoted(f.directory)};$script:SFCStageReaderGitV1=${quoted(f.directory)};$script:SFCStageGitObjectsV1=${quoted(f.directory)};$script:SFCStageIndexV1=${quoted(join(f.directory,'unused.index'))}
- $script:SFCStageNodeV1=${quoted(process.execPath)};$script:SFCStageCapsuleModuleV1=${quoted(modulePath)};$script:SFCStageInputV1=${quoted(input)};$script:SFCStageResultV1=${quoted(result)};$script:SFCStageRepositoryV1=${quoted(repository)}
+ if($script:SFCStageNodeImageV1.Path-ine${quoted(process.execPath)}){throw 'CAPTURED_NODE_NOT_ACTUAL_FIXTURE_INPUT'}
+ $script:SFCStageCapsuleModuleV1=${quoted(modulePath)};$script:SFCStageInputV1=${quoted(input)};$script:SFCStageResultV1=${quoted(result)};$script:SFCStageRepositoryV1=${quoted(repository)}
  . ([scriptblock]::Create((Get-SourceFixtureStageJobScriptV1 $policies.PrimitiveText)))
  $script:OwnerObserverCompilerCustodyUnresolvedV1=$false
  $proof=Invoke-SourceFixtureStageOwnedV1 'CAPSULE' 'verify'|ConvertFrom-Json
@@ -446,38 +492,37 @@ try{
  $script:SFCStageRepositoryV1=${quoted(wrong)};$script:SFCStageResultV1=${quoted(join(f.directory,'wrong.json'))}
  try{Invoke-SourceFixtureStageOwnedV1 'CAPSULE' 'verify';throw 'CHANGED_SOURCE_ACCEPTED'}catch{if($_.Exception.Message-cne'SOURCE_FIXTURE_STAGE_QUERY_RESULT_UNPROVEN'){throw}}
  if($script:OwnerObserverCompilerCustodyUnresolvedV1){throw 'DRIVER_CUSTODY_UNKNOWN'}
- Assert-BuildDescendantsExited;Assert-SourceFixtureStageStateV1 $data;Assert-SourceFixtureStageStateV1 $node
+ Assert-BuildDescendantsExited;Assert-SourceFixtureStageStateV1 $data;$null=$script:SFCStageNodeImageV1.AssertStable()
  'REAL_CAPSULE_DRIVER_PASS;namespaceQualification=CONTROLLED_UNQUALIFIED_DATA_FIXTURE;ownedQueriesTerminal=true'
-}finally{Close-SourceFixtureStageStateV1 $data;Close-SourceFixtureStageStateV1 $node}`);
+}finally{Close-SourceFixtureStageStateV1 $data;if($null-ne$script:SFCStageNodeImageV1){$script:SFCStageNodeImageV1.Dispose()}}`);
   assert.match(output,/REAL_CAPSULE_DRIVER_PASS/);
   const packet=JSON.parse(readFileSync(result));assert.equal(packet.head,c.head);assert.equal(packet.tree,c.tree);
   for(const object of packet.objects){const raw=inflateSync(Buffer.from(object.compressedBase64,'base64'));assert.equal(hash(raw,'sha1'),object.sha);assert.equal(raw.length,object.rawBytes);}
  }finally{f.dispose();}
 });
-test('actual finalizer retains every data pin on UNKNOWN and releases only its controlled complete branch',win,()=>{
+test('actual finalizer retains private data and image references on UNKNOWN and releases only its controlled complete branch',win,()=>{
  const f=fixture();try{
   const file=join(f.directory,'held.txt');writeFileSync(file,'held');
-  for(const name of ['destination.txt','tool.txt','node.txt'])writeFileSync(join(f.directory,name),'held fixture data');
+  writeFileSync(join(f.directory,'destination.txt'),'held fixture data');
   const output=ps(`$sid=& $script:SFCStagePolicyV1 {SFPy-Sid}
 $transport=New-SourceFixtureStageStateV1 ${quoted(f.directory)} $sid 'TRANSPORT'
 $stage=New-SourceFixtureStageStateV1 ${quoted(f.directory)} $sid 'TRANSPORT'
-$tool=New-SourceFixtureStageStateV1 ${quoted(f.directory)} $sid 'TRANSPORT'
-$nodeState=New-SourceFixtureStageStateV1 ${quoted(f.directory)} $sid 'TRANSPORT'
+# These are explicit MODEL_ONLY disposal sentinels, not admitted image captures.
+$script:SFCStageGitImageV1=[pscustomobject]@{Disposed=$false};$script:SFCStageNodeImageV1=[pscustomobject]@{Disposed=$false}
+foreach($image in @($script:SFCStageGitImageV1,$script:SFCStageNodeImageV1)){$image|Add-Member -MemberType ScriptMethod -Name Dispose -Value {$this.Disposed=$true}}
 $null=Add-SourceFixtureStageFilePinV1 $transport ${quoted(file)} 2097152
 $null=Add-SourceFixtureStageFilePinV1 $stage ${quoted(join(f.directory,'destination.txt'))} 2097152
-$null=Add-SourceFixtureStageFilePinV1 $tool ${quoted(join(f.directory,'tool.txt'))} 2097152
-$null=Add-SourceFixtureStageFilePinV1 $nodeState ${quoted(join(f.directory,'node.txt'))} 2097152
 $ast=(Get-Command Invoke-SourceFixtureStageV1).ScriptBlock.Ast
 $handlers=@($ast.FindAll({param($n) $n-is[System.Management.Automation.Language.TryStatementAst]-and$null-ne$n.Finally-and$n.Finally.Extent.Text.Contains('$script:SFCStageRetainedV1.Add($state)')},$true))
 if($handlers.Count-ne1){throw 'FINALIZER_BINDING'}
 $text=$handlers[0].Finally.Extent.Text;$body=[scriptblock]::Create($text.Substring(1,$text.Length-2))
 $complete=$false;. $body
-if($transport.Closed-or$stage.Closed-or$tool.Closed-or$nodeState.Closed-or$script:SFCStageRetainedV1.Count-ne4){throw 'UNKNOWN_PINS_RELEASED'}
+if($transport.Closed-or$stage.Closed-or$script:SFCStageGitImageV1.Disposed-or$script:SFCStageNodeImageV1.Disposed-or$script:SFCStageRetainedV1.Count-ne4){throw 'UNKNOWN_PINS_RELEASED'}
 $denied=$false;try{[IO.File]::WriteAllText(${quoted(file)},'bad')}catch{$denied=$true};if(-not$denied){throw 'UNKNOWN_SOURCE_WRITABLE'}
 $complete=$true;. $body
-if(-not$transport.Closed-or-not$stage.Closed-or-not$tool.Closed-or-not$nodeState.Closed){throw 'CONTROLLED_COMPLETE_NOT_CLOSED'}
+if(-not$transport.Closed-or-not$stage.Closed-or-not$script:SFCStageGitImageV1.Disposed-or-not$script:SFCStageNodeImageV1.Disposed){throw 'CONTROLLED_COMPLETE_NOT_CLOSED'}
 [IO.File]::WriteAllText(${quoted(file)},'fixture-complete')
-'ACTUAL_FINALIZER_PASS;terminalBranch=CONTROLLED_FIXTURE;runtimeQualificationGranted=false'`);
+'ACTUAL_FINALIZER_PASS;terminalBranch=CONTROLLED_FIXTURE;imageSentinels=MODEL_ONLY;runtimeQualificationGranted=false'`);
   assert.match(output,/ACTUAL_FINALIZER_PASS/);assert.equal(readFileSync(file,'utf8'),'fixture-complete');
  }finally{f.dispose();}
 });

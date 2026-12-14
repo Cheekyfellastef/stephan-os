@@ -11,6 +11,211 @@ function Assert-SovereignSourceFixtureNodeDescriptorV1 {
     if($ace.AceQualifier-eq[Security.AccessControl.AceQualifier]::AccessAllowed-and([int]$ace.AceFlags-band[Security.AccessControl.AceFlags]::InheritOnly)-eq0-and($ace.AccessMask-band0x500d0156)-ne0-and$ace.SecurityIdentifier.Value-cnotin$trusted){throw 'SOURCE_FIXTURE_NODE_ACL_WRITER_UNPROVEN'}
   }
 }
+# The generic physical core stays inside this unimported private module.
+$script:SourceFixtureToolSourceHomeV1=$PSScriptRoot
+$script:SourceFixtureFixedImagePrivateModuleV1=New-Module -ArgumentList @(${function:Assert-SovereignSourceFixtureNodeDescriptorV1}) -ScriptBlock {
+  param($NodeDescriptor)
+  $script:SourceFixtureImageNodeDescriptorV1=$NodeDescriptor
+  $script:SourceFixtureToolSourceHomeV1=$PSScriptRoot
+# Fixed external images are distinct from private source/package files.
+# Pin-only native initialization emits declarations, never a Job or compiler.
+function New-SovereignSourceFixtureImageNativeV1 {
+  if([IntPtr]::Size-ne8-or$PSVersionTable.PSEdition-cne'Desktop'){throw 'SOURCE_FIXTURE_IMAGE_WINPS_X64_REQUIRED'}
+  $assembly=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('StephanosFixtureImagePins_'+[Guid]::NewGuid().ToString('N')),[Reflection.Emit.AssemblyBuilderAccess]::Run)
+  $type=$assembly.DefineDynamicModule('Native').DefineType('SourceFixtureImagePins','Public,Abstract,Sealed')
+  foreach($row in @(
+    @('CreateFileW','kernel32.dll',[IntPtr],@([string],[uint32],[uint32],[IntPtr],[uint32],[uint32],[IntPtr])),
+    @('GetFileInformationByHandle','kernel32.dll',[bool],@([IntPtr],[IntPtr])),
+    @('GetFinalPathNameByHandleW','kernel32.dll',[uint32],@([IntPtr],[Text.StringBuilder],[uint32],[uint32])),
+    @('GetSecurityInfo','advapi32.dll',[uint32],@([IntPtr],[int],[uint32],[IntPtr],[IntPtr],[IntPtr],[IntPtr],[IntPtr])),
+    @('GetSecurityDescriptorLength','advapi32.dll',[uint32],@([IntPtr])),
+    @('LocalFree','kernel32.dll',[IntPtr],@([IntPtr]))
+  )){
+    $method=$type.DefinePInvokeMethod($row[0],('C:\Windows\System32\'+$row[1]),$row[0],[Reflection.MethodAttributes]'Public,Static,PinvokeImpl',[Reflection.CallingConventions]::Standard,$row[2],[type[]]$row[3],[Runtime.InteropServices.CallingConvention]::Winapi,[Runtime.InteropServices.CharSet]::Unicode)
+    $method.SetImplementationFlags($method.GetMethodImplementationFlags()-bor[Reflection.MethodImplAttributes]::PreserveSig)
+  }
+  return $type.CreateType()
+}
+function ConvertFrom-SovereignSourceFixtureImageInformationV1 {
+  param([byte[]]$Information,[string]$FinalPath,[string]$ExpectedPath,[bool]$Directory)
+  if($null-eq$Information-or$Information.Length-ne52){throw 'SOURCE_FIXTURE_IMAGE_INFORMATION_UNPROVEN'}
+  $attrs=[BitConverter]::ToUInt32($Information,0);$links=[BitConverter]::ToUInt32($Information,40)
+  if(($attrs-band0x400)-ne0-or(($attrs-band0x10)-ne0)-ne$Directory){throw 'SOURCE_FIXTURE_IMAGE_TYPE_UNPROVEN'}
+  if($FinalPath.Length-lt1-or$FinalPath.Length-ge32768-or$FinalPath.TrimEnd('\')-ine('\\?\'+$ExpectedPath.TrimEnd('\'))){throw 'SOURCE_FIXTURE_IMAGE_FINAL_PATH_UNPROVEN'}
+  $length=([uint64][BitConverter]::ToUInt32($Information,32))*4294967296+[BitConverter]::ToUInt32($Information,36)
+  if(-not$Directory-and($links-lt1-or$links-gt16-or$length-lt1-or$length-gt134217728)){throw 'SOURCE_FIXTURE_IMAGE_LINK_OR_BYTE_BOUND'}
+  $identity=([BitConverter]::ToUInt32($Information,28)).ToString('x8')+':'+([BitConverter]::ToUInt32($Information,44)).ToString('x8')+':'+([BitConverter]::ToUInt32($Information,48)).ToString('x8')
+  return [pscustomobject]@{Identity=$identity;FinalPath=$FinalPath;Bytes=[long]$length;LinkCount=[uint32]$links;Directory=$Directory}
+}
+function Read-SovereignSourceFixtureImageInformationV1 {
+  param($Native,[IntPtr]$Handle,[string]$Path,[bool]$Directory)
+  $memory=[Runtime.InteropServices.Marshal]::AllocHGlobal(52)
+  try{
+    if(-not$Native::GetFileInformationByHandle($Handle,$memory)){throw 'SOURCE_FIXTURE_IMAGE_INFORMATION_UNAVAILABLE'}
+    $bytes=[byte[]]::new(52);[Runtime.InteropServices.Marshal]::Copy($memory,$bytes,0,52)
+    $final=[Text.StringBuilder]::new(32768);$length=$Native::GetFinalPathNameByHandleW($Handle,$final,32768,0)
+    if($length-lt1-or$length-ge32768){throw 'SOURCE_FIXTURE_IMAGE_FINAL_PATH_UNAVAILABLE'}
+    return ConvertFrom-SovereignSourceFixtureImageInformationV1 $bytes $final.ToString() $Path $Directory
+  }finally{[Runtime.InteropServices.Marshal]::FreeHGlobal($memory)}
+}
+function Read-SovereignSourceFixtureImageDescriptorV1 {
+  param($Native,[IntPtr]$Handle)
+  $output=[Runtime.InteropServices.Marshal]::AllocHGlobal(8);$descriptor=[IntPtr]::Zero
+  try{
+    [Runtime.InteropServices.Marshal]::WriteIntPtr($output,[IntPtr]::Zero)
+    if($Native::GetSecurityInfo($Handle,1,5,[IntPtr]::Zero,[IntPtr]::Zero,[IntPtr]::Zero,[IntPtr]::Zero,$output)-ne0){throw 'SOURCE_FIXTURE_IMAGE_SECURITY_UNAVAILABLE'}
+    $descriptor=[Runtime.InteropServices.Marshal]::ReadIntPtr($output)
+    if($descriptor-eq[IntPtr]::Zero){throw 'SOURCE_FIXTURE_IMAGE_SECURITY_MISSING'}
+    $length=$Native::GetSecurityDescriptorLength($descriptor)
+    if($length-lt20-or$length-gt65536){throw 'SOURCE_FIXTURE_IMAGE_SECURITY_BOUND'}
+    $bytes=[byte[]]::new($length);[Runtime.InteropServices.Marshal]::Copy($descriptor,$bytes,0,$length)
+    return [Security.AccessControl.RawSecurityDescriptor]::new($bytes,0)
+  }finally{if($descriptor-ne[IntPtr]::Zero){[void]$Native::LocalFree($descriptor)};[Runtime.InteropServices.Marshal]::FreeHGlobal($output)}
+}
+function New-SovereignSourceFixtureStageImageV1 {
+  param([string]$Image,[bool]$Node,[bool]$Cache)
+  $ErrorActionPreference='Stop'
+  $native=New-SovereignSourceFixtureImageNativeV1
+  $pins=[Collections.Generic.List[IDisposable]]::new();$directories=[Collections.Generic.List[object]]::new();$sourceDirectories=[Collections.Generic.List[object]]::new()
+  $readInfo=${function:Read-SovereignSourceFixtureImageInformationV1}
+  $readDescriptor=${function:Read-SovereignSourceFixtureImageDescriptorV1}
+  $nodeAcl=$script:SourceFixtureImageNodeDescriptorV1
+  $context=[pscustomobject]@{Disposed=$false;Held=$false;Capture=$null;Expected=$null}
+  $open={
+    param([string]$Path,[bool]$Directory)
+    $flags=if($Directory){0x02200000}else{0x00200000};$sharing=if($Directory){3}else{1}
+    $raw=$native::CreateFileW($Path,2147614720,$sharing,[IntPtr]::Zero,3,$flags,[IntPtr]::Zero)
+    $safe=[Microsoft.Win32.SafeHandles.SafeFileHandle]::new($raw,$true)
+    if($safe.IsInvalid){$safe.Dispose();throw 'SOURCE_FIXTURE_IMAGE_READ_PIN_UNPROVEN'}
+    $pins.Add($safe);$info=&$readInfo $native $safe.DangerousGetHandle() $Path $Directory
+    return [pscustomobject]@{Pin=$safe;Information=$info;Path=$Path;Directory=$Directory}
+  }.GetNewClosure()
+  $pinParents={
+    param([string]$Path,[bool]$Track)
+    $parents=[Collections.Generic.Stack[string]]::new()
+    for($part=[IO.Path]::GetDirectoryName($Path);$part;$part=[IO.Path]::GetDirectoryName($part)){
+      if($parents.Count-ge32){throw 'SOURCE_FIXTURE_IMAGE_ANCESTOR_BOUND'};$parents.Push($part)
+    }
+    while($parents.Count){$directory=&$open $parents.Pop() $true;if($Track){$directories.Add($directory)}else{$sourceDirectories.Add($directory)}}
+  }.GetNewClosure()
+  try{
+    $sourceHome=if($script:SourceFixtureToolSourceHomeV1){[string]$script:SourceFixtureToolSourceHomeV1}else{$PSScriptRoot}
+    $primitive=Join-Path $sourceHome 'build-sovereign-owner-observer-native-v1.ps1'
+    &$pinParents $primitive $false
+    $source=&$open $primitive $false
+    if($source.Information.LinkCount-ne1-or$source.Information.Bytes-gt2097152){throw 'SOURCE_FIXTURE_IMAGE_SOURCE_OBJECT_UNPROVEN'}
+    $sourceStream=[IO.FileStream]::new($source.Pin,[IO.FileAccess]::Read);$pins.Add($sourceStream)
+    $raw=[byte[]]::new([int]$sourceStream.Length);$offset=0
+    while($offset-lt$raw.Length){$count=$sourceStream.Read($raw,$offset,$raw.Length-$offset);if($count-le0){throw 'SOURCE_FIXTURE_IMAGE_SOURCE_TRUNCATED'};$offset+=$count};$sourceStream.Position=0
+    $hash=[Security.Cryptography.SHA256]::Create()
+    try{$sourceHash=([BitConverter]::ToString($hash.ComputeHash($raw))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
+    if($sourceHash-cne'6d2b59836e71b989f8077eae69c9046e1c27787a8ee2d983b0853710debba4da'){throw 'SOURCE_FIXTURE_OWNED_PRIMITIVE_CHANGED'}
+    $text=[Text.UTF8Encoding]::new($false,$true).GetString($raw).Replace([string][char]13,'')
+    $start=$text.IndexOf('function script:Assert-SovereignOwnerObservationAclV1 {',[StringComparison]::Ordinal)
+    $end=$text.IndexOf('function Assert-InstalledToolAcl([string]$path){',$start,[StringComparison]::Ordinal)
+    if($start-lt0-or$end-le$start-or$text.IndexOf('function script:Assert-SovereignOwnerObservationAclV1 {',$start+1,[StringComparison]::Ordinal)-ge0){throw 'SOURCE_FIXTURE_IMAGE_ACL_BOUNDARY_UNPROVEN'}
+    # Evaluate only the authenticated pure predicate, never the Job prefix.
+    $policyModule=New-Module -ScriptBlock ([scriptblock]::Create($text.Substring($start,$end-$start)))
+    $osAcl={param($Descriptor,[string]$Role)&$policyModule {param($d,$r)Assert-SovereignOwnerObservationAclV1 $d $r} $Descriptor $Role}.GetNewClosure()
+    $sid=$null
+    if($Cache){
+      $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+      try{if($identity.ImpersonationLevel-ne[Security.Principal.TokenImpersonationLevel]::None){throw 'SOURCE_FIXTURE_IMAGE_RUNNER_IMPERSONATION'};$sid=$identity.User.Value}finally{$identity.Dispose()}
+      if($sid-cnotmatch'^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-[0-9]+$'){throw 'SOURCE_FIXTURE_NODE_RUNNER_UNPROVEN'}
+    }
+    $checkAcl={
+      param($Binding)
+      $descriptor=&$readDescriptor $native $Binding.Pin.DangerousGetHandle()
+      if($Cache-and$Binding.Path.StartsWith('C:\hostedtoolcache',[StringComparison]::OrdinalIgnoreCase)){&$nodeAcl $descriptor $sid}
+      else{$role=if($Binding.Path-cin@('C:\','C:\Program Files','C:\Program Files (x86)')){'os-ancestor'}else{'os-tool'};&$osAcl $descriptor $role}
+    }.GetNewClosure()
+    &$pinParents $Image $true
+    foreach($directory in $directories){&$checkAcl $directory}
+    $leaf=&$open $Image $false;&$checkAcl $leaf
+    $stream=[IO.FileStream]::new($leaf.Pin,[IO.FileAccess]::Read);$pins.Add($stream)
+    $hash=[Security.Cryptography.SHA256]::Create()
+    try{$digest=([BitConverter]::ToString($hash.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose();$stream.Position=0}
+    if($Node){
+      $signature=Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $Image
+      if($signature.Status-ne[Management.Automation.SignatureStatus]::Valid-or$null-eq$signature.SignerCertificate-or$signature.SignerCertificate.Subject-notmatch'(?:^|,\s*)O=(?:OpenJS Foundation|Node\.js Foundation)(?:,|$)'){throw 'SOURCE_FIXTURE_STAGE_NODE_SIGNATURE_UNPROVEN'}
+    }
+    $provenance=if(-not$Node){'FIXED_STAGE_GIT_STRICT_OS'}elseif($Cache){'TEST_INPUT_CAPTURED_NODE_NOT_PRODUCTION_TOOL:RUNNER_CACHE'}else{'TEST_INPUT_CAPTURED_NODE_NOT_PRODUCTION_TOOL:STRICT_OS'}
+    $expected=[ordered]@{Path=$Image;Bytes=$leaf.Information.Bytes;Sha256=$digest;LinkCount=$leaf.Information.LinkCount;Identity=$leaf.Information.Identity;FinalPath=$leaf.Information.FinalPath;Provenance=$provenance;sourceOnly=$true;runtimeQualificationGranted=$false}
+    $capture=[pscustomobject]$expected;$context.Capture=$capture;$context.Expected=$expected
+    $assert={
+      param($Receiver)
+      if(-not[object]::ReferenceEquals($Receiver,$context.Capture)-or$context.Disposed){throw 'SOURCE_FIXTURE_IMAGE_CAPTURE_UNPROVEN'}
+      if($context.Held){throw 'SOURCE_FIXTURE_IMAGE_CAPTURE_HELD'}
+      try{
+      foreach($name in $context.Expected.Keys){
+        $actual=$Receiver.PSObject.Properties[$name]
+        if($actual-isnot[Management.Automation.PSNoteProperty]-or$actual.MemberType-ne[Management.Automation.PSMemberTypes]::NoteProperty){throw 'SOURCE_FIXTURE_IMAGE_PUBLIC_MEMBER_CHANGED'}
+        $value=$actual.Value
+        $primitive=if($name-ceq'Bytes'){$value-is[long]}elseif($name-ceq'LinkCount'){$value-is[uint32]}elseif($name-cin@('sourceOnly','runtimeQualificationGranted')){$value-is[bool]}else{$value-is[string]}
+        if(-not$primitive-or$value-cne$context.Expected[$name]){throw 'SOURCE_FIXTURE_IMAGE_PUBLIC_METADATA_CHANGED'}
+      }
+      foreach($binding in @($sourceDirectories.ToArray())+@($source)){
+        $current=&$readInfo $native $binding.Pin.DangerousGetHandle() $binding.Path $binding.Directory
+        foreach($field in @('Identity','FinalPath','Bytes','LinkCount','Directory')){if($current.$field-cne$binding.Information.$field){throw 'SOURCE_FIXTURE_IMAGE_SOURCE_OBJECT_CHANGED'}}
+      }
+      $sourceStream.Position=0;$sourceDigest=[Security.Cryptography.SHA256]::Create()
+      try{if(([BitConverter]::ToString($sourceDigest.ComputeHash($sourceStream))).Replace('-','').ToLowerInvariant()-cne$sourceHash){throw 'SOURCE_FIXTURE_IMAGE_SOURCE_HASH_CHANGED'}}finally{$sourceDigest.Dispose();$sourceStream.Position=0}
+      foreach($binding in @($directories.ToArray())+@($leaf)){
+        $current=&$readInfo $native $binding.Pin.DangerousGetHandle() $binding.Path $binding.Directory
+        foreach($field in @('Identity','FinalPath','Bytes','LinkCount','Directory')){if($current.$field-cne$binding.Information.$field){throw 'SOURCE_FIXTURE_IMAGE_OBJECT_CHANGED'}}
+        &$checkAcl $binding
+      }
+      $stream.Position=0;$hash=[Security.Cryptography.SHA256]::Create()
+      try{if(([BitConverter]::ToString($hash.ComputeHash($stream))).Replace('-','').ToLowerInvariant()-cne$digest){throw 'SOURCE_FIXTURE_IMAGE_HASH_CHANGED'}}finally{$hash.Dispose();$stream.Position=0}
+      $after=&$readInfo $native $leaf.Pin.DangerousGetHandle() $Image $false
+      foreach($field in @('Identity','FinalPath','Bytes','LinkCount')){if($after.$field-cne$leaf.Information.$field){throw 'SOURCE_FIXTURE_IMAGE_OBJECT_CHANGED'}}
+      &$checkAcl $leaf
+      }catch{$context.Held=$true;throw}
+    }.GetNewClosure()
+    $dispose={
+      param($Receiver)
+      if(-not[object]::ReferenceEquals($Receiver,$context.Capture)){throw 'SOURCE_FIXTURE_IMAGE_CAPTURE_UNPROVEN'}
+      if($context.Disposed){return}
+      for($i=$pins.Count-1;$i-ge0;$i--){$pins[$i].Dispose()};$context.Disposed=$true
+    }.GetNewClosure()
+    $capture|Add-Member -MemberType ScriptMethod -Name AssertStable -Value {&$assert $this}.GetNewClosure()
+    $capture|Add-Member -MemberType ScriptMethod -Name Dispose -Value {&$dispose $this}.GetNewClosure()
+    $capture.AssertStable();return $capture
+  }catch{
+    for($i=$pins.Count-1;$i-ge0;$i--){$pins[$i].Dispose()};$context.Disposed=$true;throw
+  }
+}
+function Read-SovereignSourceFixtureStageGitImageV1 {
+  param()
+  if($args.Count-ne0){throw 'SOURCE_FIXTURE_STAGE_IMAGE_ARGUMENTS_FORBIDDEN'}
+  return New-SovereignSourceFixtureStageImageV1 'C:\Program Files\Git\cmd\git.exe' $false $false
+}
+function Read-SovereignSourceFixtureStageNodeImageV1 {
+  param()
+  if($args.Count-ne0){throw 'SOURCE_FIXTURE_STAGE_IMAGE_ARGUMENTS_FORBIDDEN'}
+  $application=@(Microsoft.PowerShell.Core\Get-Command node.exe -CommandType Application -ErrorAction Stop)[0]
+  if($null-eq$application){throw 'SOURCE_FIXTURE_STAGE_NODE_UNAVAILABLE'}
+  $node=[IO.Path]::GetFullPath([string]$application.Source)
+  if($node-ine'C:\Program Files\nodejs\node.exe'-and$node-inotmatch'^C:\\hostedtoolcache\\windows\\node\\[0-9]+\.[0-9]+\.[0-9]+\\x64\\node\.exe$'){throw 'SOURCE_FIXTURE_STAGE_NODE_LOCATION_UNPROVEN'}
+  return New-SovereignSourceFixtureStageImageV1 $node $true ($node.StartsWith('C:\hostedtoolcache\',[StringComparison]::OrdinalIgnoreCase))
+}
+
+  Export-ModuleMember -Function Read-SovereignSourceFixtureStageGitImageV1,Read-SovereignSourceFixtureStageNodeImageV1
+}
+function Read-SovereignSourceFixtureStageGitImageV1 {
+  param()
+  if($args.Count-ne0){throw 'SOURCE_FIXTURE_STAGE_IMAGE_ARGUMENTS_FORBIDDEN'}
+  $sourceHomeBinding=if($script:SourceFixtureToolSourceHomeV1){[string]$script:SourceFixtureToolSourceHomeV1}else{$PSScriptRoot}
+  try{return &$script:SourceFixtureFixedImagePrivateModuleV1 {param($SourceHome)$script:SourceFixtureToolSourceHomeV1=$SourceHome;Read-SovereignSourceFixtureStageGitImageV1} $sourceHomeBinding}
+  catch{$failure=$_;try{[Console]::Error.WriteLine('SOURCE_FIXTURE_STAGE_IMAGE_CAPTURE_HOLD GIT')}catch{};throw $failure}
+}
+function Read-SovereignSourceFixtureStageNodeImageV1 {
+  param()
+  if($args.Count-ne0){throw 'SOURCE_FIXTURE_STAGE_IMAGE_ARGUMENTS_FORBIDDEN'}
+  $sourceHomeBinding=if($script:SourceFixtureToolSourceHomeV1){[string]$script:SourceFixtureToolSourceHomeV1}else{$PSScriptRoot}
+  try{return &$script:SourceFixtureFixedImagePrivateModuleV1 {param($SourceHome)$script:SourceFixtureToolSourceHomeV1=$SourceHome;Read-SovereignSourceFixtureStageNodeImageV1} $sourceHomeBinding}
+  catch{$failure=$_;try{[Console]::Error.WriteLine('SOURCE_FIXTURE_STAGE_IMAGE_CAPTURE_HOLD NODE')}catch{};throw $failure}
+}
 function Get-SovereignSourceFixtureToolchainV1 {
   param([Parameter(Mandatory=$true)][string]$FixtureNodeImage)
   $ErrorActionPreference='Stop'
