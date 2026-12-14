@@ -1535,3 +1535,315 @@ test('publisher-qualified Ollama 0.40.21 pin admits exactly the three known dige
   `);
   assert.deepEqual(result,[true,true,true,false,false,false]);
 });
+
+// These cases import only the committed function definitions. The fake API
+// supplies read-only process metadata; lifecycle, recovery and mutation calls
+// are fatal fixture errors. The last case reads this PowerShell process under
+// the real normal token and never launches a production entry point.
+const opaqueCensusNoEffects = String.raw`
+  function Start-Process {throw 'CENSUS_FIXTURE_FORBIDS_START'}
+  function Stop-Process {throw 'CENSUS_FIXTURE_FORBIDS_STOP'}
+  function Invoke-GovernorNativeProbe {throw 'CENSUS_FIXTURE_FORBIDS_PROBE'}
+  function Invoke-GovernorHeldProbeRecoveryV1 {throw 'CENSUS_FIXTURE_FORBIDS_RECOVERY'}
+  function Write-GovernorState {throw 'CENSUS_FIXTURE_FORBIDS_STATE_WRITE'}
+  function Enter-GovernorMutationOwner {throw 'CENSUS_FIXTURE_FORBIDS_MUTATION_OWNER'}
+`;
+const opaqueCensusFixture = String.raw`
+  class OpaqueGovernorCensusFixture {
+    static [string]$Mode
+    static [string]$Image
+    static [string]$Command
+    static [long]$Birth
+    static [double]$Elapsed
+    static [int]$Opened
+    static [int]$Closed
+    static [int]$Reads
+    static [int]$Metadata
+    static [int]$PidReads
+    static [int]$Waits
+    static [void] Retained([IntPtr]$handle) {
+      if($handle -ne [IntPtr]77){throw 'CENSUS_FIXTURE_WRONG_HANDLE'}
+    }
+    static [IntPtr] OpenProcess([uint32]$access,[bool]$inherit,[uint32]$processId) {
+      if($access -ne 0x101000 -or $inherit -or $processId -ne 42){throw 'CENSUS_FIXTURE_WRONG_OPEN'}
+      [OpaqueGovernorCensusFixture]::Opened++
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'denied'){return [IntPtr]::Zero}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'invalid-handle'){return [IntPtr](-1)}
+      return [IntPtr]77
+    }
+    static [uint32] GetProcessId([IntPtr]$handle) {
+      [OpaqueGovernorCensusFixture]::Retained($handle)
+      [OpaqueGovernorCensusFixture]::PidReads++
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'wrong-pid' -or
+         ([OpaqueGovernorCensusFixture]::Mode -ceq 'pid-drift' -and [OpaqueGovernorCensusFixture]::Reads -gt 0)){return 43}
+      return 42
+    }
+    static [uint32] WaitForSingleObject([IntPtr]$handle,[uint32]$milliseconds) {
+      [OpaqueGovernorCensusFixture]::Retained($handle)
+      if($milliseconds -ne 0){throw 'CENSUS_FIXTURE_UNBOUNDED_WAIT'}
+      [OpaqueGovernorCensusFixture]::Waits++
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'wait-unknown'){return [uint32]::MaxValue}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'wait-abandoned'){return 128}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'exited' -or
+         ([OpaqueGovernorCensusFixture]::Mode -ceq 'exit-after-first-read' -and [OpaqueGovernorCensusFixture]::Reads -ge 1) -or
+         ([OpaqueGovernorCensusFixture]::Mode -ceq 'exit-after-second-read' -and [OpaqueGovernorCensusFixture]::Reads -ge 2)){return 0}
+      return 258
+    }
+    static [bool] GetProcessTimes([IntPtr]$handle,[ref]$birth,[ref]$exitTime,[ref]$kernel,[ref]$user) {
+      [OpaqueGovernorCensusFixture]::Retained($handle)
+      [OpaqueGovernorCensusFixture]::Metadata++
+      $birth.Value=[OpaqueGovernorCensusFixture]::Birth
+      $exitTime.Value=[long]0
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'live-undefined-exit-time'){$exitTime.Value=[long]123456789}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'wrong-birth'){$birth.Value=[long]([OpaqueGovernorCensusFixture]::Birth+10)}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'birth-drift-within-microsecond' -and [OpaqueGovernorCensusFixture]::Metadata -gt 1){$birth.Value=[long]([OpaqueGovernorCensusFixture]::Birth+1)}
+      return [OpaqueGovernorCensusFixture]::Mode -cne 'times-unreadable'
+    }
+    static [bool] QueryFullProcessImageNameW([IntPtr]$handle,[uint32]$flags,[Text.StringBuilder]$image,[ref]$size) {
+      [OpaqueGovernorCensusFixture]::Retained($handle)
+      if($flags -ne 0 -or $size.Value -ne 1024){throw 'CENSUS_FIXTURE_WRONG_IMAGE_QUERY'}
+      $value=[OpaqueGovernorCensusFixture]::Image
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'foreign-image' -or
+         ([OpaqueGovernorCensusFixture]::Mode -ceq 'image-drift' -and [OpaqueGovernorCensusFixture]::Reads -gt 0)){$value='C:\other\powershell.exe'}
+      [void]$image.Append($value);$size.Value=[uint32]$value.Length
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'image-size-mismatch'){$size.Value=[uint32]($value.Length-1)}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'image-size-limit'){$size.Value=[uint32]1024}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'late-image'){[OpaqueGovernorCensusFixture]::Elapsed=5000.01}
+      return [OpaqueGovernorCensusFixture]::Mode -cne 'image-unreadable'
+    }
+    static [bool] CloseHandle([IntPtr]$handle) {
+      [OpaqueGovernorCensusFixture]::Retained($handle)
+      [OpaqueGovernorCensusFixture]::Closed++
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'late-close'){[OpaqueGovernorCensusFixture]::Elapsed=5000.01}
+      return [OpaqueGovernorCensusFixture]::Mode -cne 'close-failed'
+    }
+  }
+  function Get-GovernorNativeMetadataApiV1 {return [OpaqueGovernorCensusFixture]}
+  function Read-GovernorNativeCommandV1 {
+    param([IntPtr]$Handle)
+    [OpaqueGovernorCensusFixture]::Retained($Handle)
+    [OpaqueGovernorCensusFixture]::Reads++
+    $mode=[OpaqueGovernorCensusFixture]::Mode
+    if($mode -ceq 'command-unreadable'){throw 'CENSUS_FIXTURE_COMMAND_UNREADABLE'}
+    if($mode -ceq 'command-not-string'){return [pscustomobject]@{command='unproven'}}
+    if($mode -ceq 'command-empty'){return ' '}
+    if($mode -ceq 'command-nul'){return ('command'+[char]0+'tail')}
+    if($mode -ceq 'command-oversized'){return ('x'*32761)}
+    if($mode -ceq 'command-drift' -and [OpaqueGovernorCensusFixture]::Reads -gt 1){return 'changed command'}
+    if($mode -ceq 'late-first-read' -or ($mode -ceq 'late-second-read' -and [OpaqueGovernorCensusFixture]::Reads -gt 1)){[OpaqueGovernorCensusFixture]::Elapsed=5000.01}
+    return [OpaqueGovernorCensusFixture]::Command
+  }
+  function Reset-OpaqueCensusFixture {
+    param([string]$Mode='valid')
+    [OpaqueGovernorCensusFixture]::Mode=$Mode
+    [OpaqueGovernorCensusFixture]::Image='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+    [OpaqueGovernorCensusFixture]::Command='powershell.exe -NoProfile -Command fixture'
+    [OpaqueGovernorCensusFixture]::Birth=$script:cimFixtureBirth.ToFileTimeUtc()+7
+    [OpaqueGovernorCensusFixture]::Elapsed=0.0
+    [OpaqueGovernorCensusFixture]::Opened=0;[OpaqueGovernorCensusFixture]::Closed=0
+    [OpaqueGovernorCensusFixture]::Reads=0;[OpaqueGovernorCensusFixture]::Metadata=0
+    [OpaqueGovernorCensusFixture]::PidReads=0;[OpaqueGovernorCensusFixture]::Waits=0
+  }
+  function New-OpaqueCensusObservation {
+    $elapsed=[pscustomobject]@{}
+    $elapsed|Add-Member ScriptProperty TotalMilliseconds {[OpaqueGovernorCensusFixture]::Elapsed}
+    return [pscustomobject]@{clock=[pscustomobject]@{Elapsed=$elapsed};lastElapsed=0.0}
+  }
+  function New-OpaqueCensusRow {
+    return [pscustomobject]@{ProcessId=[uint32]42;Name='powershell.exe';CreationDate=$script:cimFixtureBirth;ExecutablePath=$null;CommandLine=$null}
+  }
+  $script:cimFixtureBirth=([DateTime]::new(2025,1,1,0,0,0,[DateTimeKind]::Utc)).AddTicks(1234560)
+`;
+
+test('opaque PowerShell census uses finite invocation-local clocks and the exact five-second boundary', {skip:!windows},()=>{
+  const result=run(opaqueCensusNoEffects+String.raw`
+    $script:governorRecoveryLastElapsed=4999.0
+    $results=@()
+    foreach($mode in @('zero','boundary','late','backwards','negative','nan','infinity','string','invalid-last','negative-last')){
+      $observation=[pscustomobject]@{clock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalMilliseconds=0.0}};lastElapsed=0.0}
+      switch($mode){
+        'boundary'{$observation.clock.Elapsed.TotalMilliseconds=5000.0}
+        'late'{$observation.clock.Elapsed.TotalMilliseconds=5000.01}
+        'backwards'{$observation.clock.Elapsed.TotalMilliseconds=1.0;$observation.lastElapsed=2.0}
+        'negative'{$observation.clock.Elapsed.TotalMilliseconds=-0.01}
+        'nan'{$observation.clock.Elapsed.TotalMilliseconds=[double]::NaN}
+        'infinity'{$observation.clock.Elapsed.TotalMilliseconds=[double]::PositiveInfinity}
+        'string'{$observation.clock.Elapsed.TotalMilliseconds='1.0'}
+        'invalid-last'{$observation.lastElapsed=[double]::NaN}
+        'negative-last'{$observation.lastElapsed=-1.0}
+      }
+      $accepted=$true;$reason=''
+      try{Assert-GovernorCensusDeadlineV1 $observation}catch{$accepted=$false;$reason=$_.Exception.Message}
+      $results+=,[pscustomobject]@{mode=$mode;accepted=$accepted;reason=$reason}
+    }
+    $first=[pscustomobject]@{clock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalMilliseconds=4000.0}};lastElapsed=0.0}
+    $second=[pscustomobject]@{clock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalMilliseconds=1.0}};lastElapsed=0.0}
+    Assert-GovernorCensusDeadlineV1 $first;Assert-GovernorCensusDeadlineV1 $second
+    [pscustomobject]@{rows=$results;first=$first.lastElapsed;second=$second.lastElapsed;recovery=$script:governorRecoveryLastElapsed}|ConvertTo-Json -Depth 5 -Compress
+  `);
+  assert.equal(result.rows.length,10);
+  for(const row of result.rows){
+    assert.equal(row.accepted,['zero','boundary'].includes(row.mode),row.mode);
+    if(!row.accepted)assert.equal(row.reason,'GOVERNOR_CENSUS_DEADLINE_UNPROVEN',row.mode);
+  }
+  assert.deepEqual([result.first,result.second,result.recovery],[4000,1,4999]);
+});
+
+test('opaque PowerShell census retains one original identity through both reads and verified cleanup', {skip:!windows},()=>{
+  const result=run(opaqueCensusNoEffects+opaqueCensusFixture+String.raw`
+    $results=@()
+    foreach($mode in @('valid','live-undefined-exit-time','denied','invalid-handle','wrong-pid','pid-drift','exited','wait-unknown','wait-abandoned','exit-after-first-read','exit-after-second-read','times-unreadable','wrong-birth','birth-drift-within-microsecond','foreign-image','image-drift','image-unreadable','image-size-mismatch','image-size-limit','late-image','command-unreadable','command-not-string','command-empty','command-nul','command-oversized','command-drift','late-first-read','late-second-read','close-failed','late-close')){
+      Reset-OpaqueCensusFixture $mode
+      $original=New-OpaqueCensusRow;$observation=New-OpaqueCensusObservation
+      $accepted=$true;$reason='';$row=$null
+      try{$row=Get-GovernorOpaquePowerShellRowV1 -Process $original -Observation $observation -ExpectedImage ([OpaqueGovernorCensusFixture]::Image)}catch{$accepted=$false;$reason=$_.Exception.Message}
+      $results+=,[pscustomobject]@{mode=$mode;accepted=$accepted;reason=$reason;opened=[OpaqueGovernorCensusFixture]::Opened;closed=[OpaqueGovernorCensusFixture]::Closed;reads=[OpaqueGovernorCensusFixture]::Reads;metadata=[OpaqueGovernorCensusFixture]::Metadata;pidReads=[OpaqueGovernorCensusFixture]::PidReads;waits=[OpaqueGovernorCensusFixture]::Waits;originalPreserved=($null -ne $row -and $row.ProcessId -eq 42 -and $row.CreationDate.Ticks -eq $original.CreationDate.Ticks -and $row.ExecutablePath -ceq [OpaqueGovernorCensusFixture]::Image -and $row.CommandLine -ceq [OpaqueGovernorCensusFixture]::Command);nativeBirthRemainder=([OpaqueGovernorCensusFixture]::Birth % 10)}
+    }
+    ConvertTo-Json -InputObject $results -Depth 5 -Compress
+  `);
+  assert.equal(result.length,30);
+  for(const row of result){
+    const positive=['valid','live-undefined-exit-time'].includes(row.mode);
+    assert.equal(row.accepted,positive,JSON.stringify(row));
+    assert.equal(row.opened,1,row.mode);
+    assert.equal(row.closed,['denied','invalid-handle'].includes(row.mode)?0:1,row.mode);
+    if(positive){
+      assert.equal(row.originalPreserved,true,row.mode);
+      assert.deepEqual([row.reads,row.metadata,row.pidReads,row.waits],[2,3,6,6],row.mode);
+      assert.equal(row.nativeBirthRemainder,7,'CIM precision must not require native 100 ns equality');
+    }else assert.match(row.reason,/^(GOVERNOR_CENSUS_|CENSUS_FIXTURE_COMMAND_UNREADABLE)/,row.mode);
+  }
+});
+
+test('opaque PowerShell census rejects malformed original metadata before opening a process', {skip:!windows},()=>{
+  const result=run(opaqueCensusNoEffects+opaqueCensusFixture+String.raw`
+    $results=@()
+    foreach($mode in @('zero-pid','negative-pid','string-pid','long-pid','overflow-pid','missing-birth','string-birth','future-birth','old-birth','sub-microsecond-birth','foreign-original-image','invalid-image-type','empty-expected-image')){
+      Reset-OpaqueCensusFixture
+      $row=New-OpaqueCensusRow;$expected=[OpaqueGovernorCensusFixture]::Image
+      switch($mode){
+        'zero-pid'{$row.ProcessId=0}
+        'negative-pid'{$row.ProcessId=-1}
+        'string-pid'{$row.ProcessId='42'}
+        'long-pid'{$row.ProcessId=[long]42}
+        'overflow-pid'{$row.ProcessId=[uint32]::MaxValue}
+        'missing-birth'{$row.CreationDate=$null}
+        'string-birth'{$row.CreationDate='2025-01-01T00:00:00Z'}
+        'future-birth'{$row.CreationDate=[DateTime]::UtcNow.AddDays(1)}
+        'old-birth'{$row.CreationDate=[DateTime]::new(2019,1,1)}
+        'sub-microsecond-birth'{$row.CreationDate=$row.CreationDate.AddTicks(1)}
+        'foreign-original-image'{$row.ExecutablePath='C:\other\powershell.exe'}
+        'invalid-image-type'{$row.ExecutablePath=42}
+        'empty-expected-image'{$expected=''}
+      }
+      $accepted=$true;$reason=''
+      try{$null=Get-GovernorOpaquePowerShellRowV1 -Process $row -Observation (New-OpaqueCensusObservation) -ExpectedImage $expected}catch{$accepted=$false;$reason=$_.Exception.Message}
+      $results+=,[pscustomobject]@{mode=$mode;accepted=$accepted;reason=$reason;opened=[OpaqueGovernorCensusFixture]::Opened;closed=[OpaqueGovernorCensusFixture]::Closed}
+    }
+    ConvertTo-Json -InputObject $results -Compress
+  `);
+  assert.equal(result.length,13);
+  for(const row of result){assert.equal(row.accepted,false,row.mode);assert.equal(row.reason,'GOVERNOR_CENSUS_IDENTITY_UNPROVEN',row.mode);assert.equal(row.opened,0,row.mode);assert.equal(row.closed,0,row.mode);}
+});
+
+test('opaque PowerShell census accounts for the whole original CIM inventory before absence is complete', {skip:!windows},()=>{
+  const result=run(opaqueCensusNoEffects+opaqueCensusFixture+String.raw`
+    $powershellExecutable=[OpaqueGovernorCensusFixture]::Image
+    $vrGovernorScript='C:\fixture\run-vr-resource-governor.ps1'
+    $vrGovernorScriptPattern='run-vr-resource-governor\.ps1'
+    function Get-CimInstance {
+      param([string]$ClassName,[string]$Filter,[int]$OperationTimeoutSec,[string]$ErrorAction)
+      if($ClassName -cne 'Win32_Process' -or $Filter -cne "Name='powershell.exe'" -or $OperationTimeoutSec -ne 5 -or $ErrorAction -cne 'Stop'){throw 'CENSUS_FIXTURE_UNBOUNDED_QUERY'}
+      $script:queryCalls++
+      if($script:censusMode -ceq 'query-failed'){throw 'CENSUS_FIXTURE_QUERY_UNREADABLE'}
+      return $script:censusRows
+    }
+    $results=@()
+    foreach($mode in @('readable-owner','opaque-owner','opaque-unrelated','unrelated-only','empty','mixed','denied','ambiguous-readable','ambiguous-opaque','wrong-readable-image','wrong-name','string-pid','missing-birth','future-birth','bad-command-type','oversized-command','nul-command','bad-image-type','duplicate-pid','malformed-later-row','row-overflow','query-failed')){
+      Reset-OpaqueCensusFixture
+      $powershellExecutable=[OpaqueGovernorCensusFixture]::Image
+      $expected='"'+$powershellExecutable+'" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$vrGovernorScript+'" -Action Watch'
+      [OpaqueGovernorCensusFixture]::Command=$expected
+      $row=New-OpaqueCensusRow;$script:censusRows=@($row)
+      $script:censusMode=$mode;$script:queryCalls=0
+      switch($mode){
+        'readable-owner'{$row.CommandLine=$expected;$row.ExecutablePath=$powershellExecutable}
+        'opaque-unrelated'{[OpaqueGovernorCensusFixture]::Command='powershell.exe -NoProfile -Command unrelated'}
+        'unrelated-only'{$row.CommandLine='powershell.exe -NoProfile -Command unrelated'}
+        'empty'{$script:censusRows=@()}
+        'mixed'{$other=New-OpaqueCensusRow;$other.ProcessId=[uint32]43;$other.CommandLine='powershell.exe -NoProfile -Command unrelated';$script:censusRows=@($other,$row)}
+        'denied'{[OpaqueGovernorCensusFixture]::Mode='denied'}
+        'ambiguous-readable'{$row.CommandLine=$expected+' extra';$row.ExecutablePath=$powershellExecutable}
+        'ambiguous-opaque'{[OpaqueGovernorCensusFixture]::Command=$expected+' extra'}
+        'wrong-readable-image'{$row.CommandLine=$expected;$row.ExecutablePath='C:\other\powershell.exe'}
+        'wrong-name'{$row.Name='other.exe'}
+        'string-pid'{$row.ProcessId='42'}
+        'missing-birth'{$row.CreationDate=$null}
+        'future-birth'{$row.CreationDate=[DateTime]::UtcNow.AddDays(1)}
+        'bad-command-type'{$row.CommandLine=[pscustomobject]@{command='other'}}
+        'oversized-command'{$row.CommandLine='x'*32768}
+        'nul-command'{$row.CommandLine='other'+[char]0+'tail'}
+        'bad-image-type'{$row.ExecutablePath=42}
+        'duplicate-pid'{$other=New-OpaqueCensusRow;$other.ProcessId=[int]42;$script:censusRows=@($row,$other)}
+        'malformed-later-row'{$other=New-OpaqueCensusRow;$other.ProcessId=[uint32]43;$other.CreationDate=$null;$script:censusRows=@($row,$other)}
+        'row-overflow'{$script:censusRows=@($row)*4097}
+      }
+      $returned=@(Get-VrResourceGovernorProcesses)
+      $results+=,[pscustomobject]@{mode=$mode;complete=$script:vrGovernorInventoryComplete;count=$returned.Count;queryCalls=$script:queryCalls;opened=[OpaqueGovernorCensusFixture]::Opened;closed=[OpaqueGovernorCensusFixture]::Closed;birthPreserved=($returned.Count -eq 1 -and $returned[0].CreationDate.Ticks -eq $script:cimFixtureBirth.Ticks)}
+    }
+    ConvertTo-Json -InputObject $results -Depth 5 -Compress
+  `,[governor,caretaker]);
+  assert.equal(result.length,22);
+  const complete=['readable-owner','opaque-owner','opaque-unrelated','unrelated-only','empty','mixed'];
+  const owner=['readable-owner','opaque-owner','mixed'];
+  const opened=['opaque-owner','opaque-unrelated','mixed','denied','ambiguous-opaque'];
+  for(const row of result){
+    assert.equal(row.complete,complete.includes(row.mode),JSON.stringify(row));
+    assert.equal(row.count,owner.includes(row.mode)?1:0,row.mode);
+    assert.equal(row.queryCalls,1,row.mode);
+    assert.equal(row.opened,opened.includes(row.mode)?1:0,row.mode);
+    assert.equal(row.closed,opened.includes(row.mode)&&row.mode!=='denied'?1:0,row.mode);
+    if(owner.includes(row.mode))assert.equal(row.birthPreserved,true,row.mode);
+  }
+});
+
+test('opaque PowerShell census refuses a CIM query that returns after its original deadline', {skip:!windows},()=>{
+  const result=run(opaqueCensusNoEffects+opaqueCensusFixture+String.raw`
+    Reset-OpaqueCensusFixture
+    $powershellExecutable=[OpaqueGovernorCensusFixture]::Image
+    $vrGovernorScript='C:\fixture\run-vr-resource-governor.ps1';$vrGovernorScriptPattern='run-vr-resource-governor\.ps1'
+    $script:queryCalls=0
+    function Get-CimInstance {
+      param([string]$ClassName,[string]$Filter,[int]$OperationTimeoutSec,[string]$ErrorAction)
+      if($OperationTimeoutSec -ne 5 -or $ErrorAction -cne 'Stop'){throw 'CENSUS_FIXTURE_UNBOUNDED_QUERY'}
+      $script:queryCalls++
+      Start-Sleep -Milliseconds 5100
+      return (New-OpaqueCensusRow)
+    }
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $returned=@(Get-VrResourceGovernorProcesses)
+    [pscustomobject]@{complete=$script:vrGovernorInventoryComplete;count=$returned.Count;elapsed=$timer.Elapsed.TotalMilliseconds;queryCalls=$script:queryCalls;opened=[OpaqueGovernorCensusFixture]::Opened}|ConvertTo-Json -Compress
+  `,[governor,caretaker]);
+  assert.equal(result.complete,false);
+  assert.equal(result.count,0);
+  assert.equal(result.queryCalls,1);
+  assert.equal(result.opened,0,'late query must be rejected before any native fallback');
+  assert.ok(result.elapsed>=5000);
+});
+
+test('opaque PowerShell census reads the same live process under the genuine normal Windows token', {skip:normalNativeSkip},()=>{
+  const result=run(opaqueCensusNoEffects+String.raw`
+    $observation=[pscustomobject]@{clock=[Diagnostics.Stopwatch]::StartNew();lastElapsed=0.0}
+    $observed=Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID) -OperationTimeoutSec 5 -ErrorAction Stop
+    Assert-GovernorCensusDeadlineV1 $observation
+    $original=[pscustomobject]@{ProcessId=$observed.ProcessId;Name=$observed.Name;CreationDate=$observed.CreationDate;ExecutablePath=$observed.ExecutablePath;CommandLine=$null}
+    $row=Get-GovernorOpaquePowerShellRowV1 -Process $original -Observation $observation -ExpectedImage 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+    $api=Get-GovernorNativeMetadataApiV1
+    [long]$nativeBirth=0;[long]$nativeExit=0;[long]$kernel=0;[long]$user=0
+    if(-not $api::GetProcessTimes($api::GetCurrentProcess(),[ref]$nativeBirth,[ref]$nativeExit,[ref]$kernel,[ref]$user)){throw 'CENSUS_FIXTURE_SELF_TIMES_UNREADABLE'}
+    [pscustomobject]@{pidBound=($row.ProcessId -eq $PID);birthPreserved=($row.CreationDate.Ticks -eq $observed.CreationDate.ToUniversalTime().Ticks);microsecondBound=(($nativeBirth-($nativeBirth % 10)) -eq $observed.CreationDate.ToUniversalTime().ToFileTimeUtc());commandMatchesCim=($row.CommandLine -ceq $observed.CommandLine);commandLength=$row.CommandLine.Length;elapsed=$observation.lastElapsed;imageBound=($row.ExecutablePath -ceq 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe')}|ConvertTo-Json -Compress
+  `);
+  for(const field of ['pidBound','birthPreserved','microsecondBound','commandMatchesCim','imageBound'])assert.equal(result[field],true,field);
+  assert.ok(result.commandLength>0&&result.commandLength<=32760);
+  assert.ok(result.elapsed>=0&&result.elapsed<=5000);
+});

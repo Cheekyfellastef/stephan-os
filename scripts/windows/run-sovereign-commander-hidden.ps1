@@ -372,17 +372,49 @@ function Get-DesktopCommanderRemoteProcesses {
 function Get-VrResourceGovernorProcesses {
     $script:vrGovernorInventoryComplete = $false
     try {
-        $rows = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Stop)
+        $observation=[pscustomobject]@{clock=[Diagnostics.Stopwatch]::StartNew();lastElapsed=0.0}
+        Assert-GovernorCensusDeadlineV1 $observation
+        $rows = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -OperationTimeoutSec 5 -ErrorAction Stop)
+        Assert-GovernorCensusDeadlineV1 $observation
+        if($rows.Count -gt 4096){return @()}
+        $originalRows=@();$seen=@{}
+        # Capture and account for every original row before any native fallback.
+        # Duplicate, malformed or ambiguous rows never establish absence.
+        foreach($row in $rows){
+            Assert-GovernorCensusDeadlineV1 $observation
+            if($null -eq $row -or
+                ($row.ProcessId -isnot [int] -and $row.ProcessId -isnot [uint32]) -or
+                $row.ProcessId -le 0 -or $row.ProcessId -gt [int]::MaxValue -or
+                $row.Name -isnot [string] -or $row.Name -ine 'powershell.exe' -or
+                $row.CreationDate -isnot [DateTime] -or
+                ($null -ne $row.CommandLine -and $row.CommandLine -isnot [string]) -or
+                ($null -ne $row.ExecutablePath -and $row.ExecutablePath -isnot [string]) -or
+                ([string]$row.CommandLine).Length -gt 32767 -or
+                ([string]$row.CommandLine).IndexOf([char]0) -ge 0 -or
+                $seen.ContainsKey([string]$row.ProcessId)){return @()}
+            $birth=$row.CreationDate.ToUniversalTime()
+            if($birth.Year -lt 2020 -or $birth -gt [DateTime]::UtcNow){return @()}
+            $seen[[string]$row.ProcessId]=$true
+            $originalRows+=,[pscustomobject]@{
+                ProcessId=[uint32]$row.ProcessId;Name=$row.Name;CreationDate=$birth
+                ExecutablePath=$row.ExecutablePath;CommandLine=$row.CommandLine
+            }
+        }
         $governorMatches = @()
-        foreach ($row in $rows) {
-            # An opaque PowerShell may be the existing owner. Absence is not
-            # established by suppressing a failed census or unreadable command.
-            if (-not [string]$row.CommandLine) { return @() }
+        foreach ($row in $originalRows) {
+            Assert-GovernorCensusDeadlineV1 $observation
+            # Read only this original PID with the existing normal-token native
+            # metadata seam. Any denied, exited or changed process throws.
+            if ([string]::IsNullOrWhiteSpace($row.CommandLine)) {
+                $row=Get-GovernorOpaquePowerShellRowV1 -Process $row -Observation $observation -ExpectedImage $powershellExecutable
+            }
+            Assert-GovernorCensusDeadlineV1 $observation
             if ([string]$row.CommandLine -match $vrGovernorScriptPattern) {
                 if (-not (Test-VrResourceGovernorProcessIdentity -Process $row)) { return @() }
                 $governorMatches += $row
             }
         }
+        Assert-GovernorCensusDeadlineV1 $observation
         $script:vrGovernorInventoryComplete = $true
         return @($governorMatches)
     } catch { return @() }
