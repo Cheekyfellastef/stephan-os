@@ -395,6 +395,10 @@ const OPENCLAW_APPROVAL_EXEMPT_EXACT = new Set([
   // The specialist review model is imported by backend-side protected merge
   // adapters; it is not the running OpenClaw gateway or its plugin bundle.
   'shared/agents/openClawBuilderProviderSpecialistReviewSuccessorV1.mjs',
+  // These unbound product modules are outside the fixed Gateway bundle.
+  // Preserve their existing backend/worker adoption routes.
+  'shared/agents/openclawAutoReplyIntegrationV1.mjs',
+  'shared/agents/openclawChatTunnelOwnershipHandoffV1.mjs',
   'scripts/windows/repair-openclaw-full-stack.ps1',
 ]);
 
@@ -412,6 +416,9 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // Imported or forked only by the automatic-reply test/fixture chain.
+  'shared/agents/fixtures/openclawAutoReplyCrashWorkerV1.mjs',
+  'shared/agents/fixtures/openclawAutoReplyTestFixturesV1.mjs',
   // The GitHub Actions escrow steps import this exact helper; no resident target does.
   'scripts/codex-patch-escrow-publisher.mjs',
   // Reviewed #3616 recovery support is not imported by an admitted live host.
@@ -737,6 +744,8 @@ function isUiPath(path) {
     // This exact stylesheet is imported by stephanos-ui/src/main.jsx.
     // Classify it as a UI reload, not no-runtime or a generic styles allowance.
     || path === 'shared/styles/stephanos-card-layout.css'
+    // CapabilityRadarTile.jsx statically imports this exact shared module.
+    || path === 'shared/capability-radar/capabilitySources.mjs'
   // Skill Forge modules are directly imported by stephanos-ui components:
   // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs
   // - They must trigger UI refresh to update browser-bundled projections.
