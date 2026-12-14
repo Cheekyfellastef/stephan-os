@@ -70,6 +70,89 @@ test('a supplied but unobserved callback stays UNKNOWN and its scope ends at act
   assert.equal(hooks.getRegisterReconciliation().completionProven, false);
 });
 
+test('register scope expires at its monotonic deadline even when the timer has not run', async t => {
+  for (const elapsed of [0, 4999, 5000, 5001, 10000]) await t.test(`${elapsed}ms`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let now = 12000, release, observed, calls = 0, attempts = 0;
+    t.mock.method(performance, 'now', () => now);
+    const hooks = engineeringEventHooks({
+      attempts: () => { attempts++; return []; }, reconcile: assert.fail,
+      reconcileRegister: async ({ current }) => {
+        calls++;
+        await new Promise(resolve => { release = resolve; });
+        observed = current();
+      },
+    });
+    const pending = hooks.onForemanReconcile();
+    await flush();
+    // Advance the monotonic clock without delivering any setTimeout callback.
+    now += elapsed;
+    release();
+    assert.deepEqual(await pending, []);
+    assert.equal(observed, elapsed < 5000);
+    assert.deepEqual(hooks.getRegisterReconciliation(), {
+      state: elapsed < 5000 ? 'RETURNED' : 'UNKNOWN',
+      blocker: elapsed < 5000 ? '' : 'OWNER_REGISTER_RECONCILIATION_UNCERTAIN',
+      executionAuthority: false, completionProven: false,
+    });
+    assert.equal(calls, 1); assert.equal(attempts, 1);
+  });
+});
+
+test('register deadline starts at flight creation before deferred callback pickup', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 24000, calls = 0, recovered = 0;
+  t.mock.method(performance, 'now', () => now);
+  const hooks = engineeringEventHooks({ attempts: () => [original],
+    reconcile: () => { recovered++; return { status: 'PENDING' }; },
+    reconcileRegister: () => { calls++; },
+  });
+  const pending = hooks.onForemanReconcile();
+  now += 5000;
+  assert.equal((await pending)[0].value.status, 'PENDING');
+  assert.equal(calls, 0); assert.equal(recovered, 1);
+  assert.equal(hooks.getRegisterReconciliation().state, 'UNKNOWN');
+  assert.equal(hooks.getRegisterReconciliation().blocker, 'OWNER_REGISTER_RECONCILIATION_UNCERTAIN');
+});
+
+test('deadline expiry retains one unresolved register flight across reconnect until actual settlement', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 36000, calls = 0, recovered = 0, release, isCurrent;
+  t.mock.method(performance, 'now', () => now);
+  const hooks = engineeringEventHooks({ attempts: () => [original],
+    reconcile: () => { recovered++; return { status: 'PENDING' }; },
+    reconcileRegister: async ({ current }) => {
+      calls++;
+      assert.equal(current(), true);
+      if (calls === 1) {
+        isCurrent = current;
+        await new Promise(resolve => { release = resolve; });
+      }
+    },
+  });
+  const first = hooks.onHelloOk();
+  await flush();
+  now += 4999;
+  assert.equal(isCurrent(), true);
+  hooks.onClose();
+  const reconnect = hooks.onHelloOk();
+  assert.equal(isCurrent(), false);
+  now += 1;
+  const duplicate = hooks.onForemanReconcile();
+  await flush();
+  assert.equal(calls, 1);
+  release();
+  await Promise.all([first, reconnect, duplicate]);
+  assert.equal(hooks.getRegisterReconciliation().state, 'UNKNOWN');
+  assert.equal(recovered, 2);
+  await hooks.onForemanReconcile();
+  assert.equal(calls, 2); assert.equal(recovered, 3);
+  assert.equal(hooks.getRegisterReconciliation().state, 'RETURNED');
+  assert.equal(isCurrent(), false);
+  assert.equal(hooks.getRegisterReconciliation().executionAuthority, false);
+  assert.equal(hooks.getRegisterReconciliation().completionProven, false);
+});
+
 test('empty admitted attempts cannot hide a retained missing-owner obligation from its bound callback', async t => {
   const { root, journal, held, sends } = await retainedFollowUp(t);
   const before = await receipts(root), order = [];
