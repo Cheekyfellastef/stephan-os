@@ -14,6 +14,7 @@ import {
 } from './postSyncRuntimeRefreshCoordinator.mjs';
 import { collectPostSyncRefreshDebt, projectPostSyncSovereignRelayProof as projectSyncPolicyRelayProof }
   from '../../scripts/battle-bridge-github-sync-policy.mjs';
+import { getPostSyncOpenClawAdoptionScope } from './postSyncPluginSourceAdoptionV1.mjs';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -128,6 +129,156 @@ test('offline OpenClaw specialist review source refreshes backend and worker but
   assert.equal(gateway.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
   assert.equal(gateway.openClawPathCount, 1);
   assert.equal(gateway.automaticExecutionAllowed, true);
+});
+
+const CAPABILITY_DISCOVERY_SOURCE = 'shared/capability-radar/capabilitySources.mjs';
+const AUTO_REPLY_FIXTURE_PATHS = [
+  'shared/agents/fixtures/openclawAutoReplyCrashWorkerV1.mjs',
+  'shared/agents/fixtures/openclawAutoReplyTestFixturesV1.mjs',
+];
+const AUTO_REPLY_PRODUCT_PATHS = [
+  'shared/agents/openclawAutoReplyIntegrationV1.mjs',
+  'shared/agents/openclawChatTunnelOwnershipHandoffV1.mjs',
+];
+const CLASSIFIER_CORRECTION_PATHS = [
+  CAPABILITY_DISCOVERY_SOURCE, ...AUTO_REPLY_FIXTURE_PATHS, ...AUTO_REPLY_PRODUCT_PATHS,
+];
+const CURRENT_GATEWAY_ADOPTION_PATHS = [
+  'integrations/openclaw/stephanos-builder-provider/index.js',
+  'integrations/openclaw/stephanos-builder-provider/lib/oc2-deterministic-test-build.mjs',
+  'integrations/openclaw/stephanos-builder-provider/lib/oc2-gateway-provider.mjs',
+  'integrations/openclaw/stephanos-builder-provider/openclaw.plugin.json',
+  'scripts/battle-bridge-github-sync-policy.mjs',
+];
+
+function classifierCorrectionAdapters(calls) {
+  return {
+    refreshUi: async () => { calls.push('ui'); return pass(); },
+    restartBackend: async () => { calls.push('backend'); return pass(); },
+    restartMissionWorker: async () => { calls.push('worker'); return pass(); },
+    adoptOpenClawSource: async () => assert.fail('non-Gateway source must not invoke Gateway adoption'),
+  };
+}
+
+test('exact classifier correction routes Capability Discovery source only to the existing UI target', async () => {
+  const plan = classifyPostSyncRefresh([CAPABILITY_DISCOVERY_SOURCE]);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(plan.targetIds, [POST_SYNC_REFRESH_TARGETS.UI_4173]);
+  assert.equal(plan.noRuntimePathCount, 0);
+  assert.equal(plan.openClawPathCount, 0);
+  assert.equal(plan.unknownPathCount, 0);
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+    changedPaths: [CAPABILITY_DISCOVERY_SOURCE], adapters: classifierCorrectionAdapters(calls) });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, ['ui']);
+});
+
+test('exact classifier correction gives the two automatic-reply test fixtures no runtime effects', async () => {
+  for (const changedPaths of AUTO_REPLY_FIXTURE_PATHS.map(path => [path]).concat([AUTO_REPLY_FIXTURE_PATHS])) {
+    const plan = classifyPostSyncRefresh(changedPaths);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+    assert.deepEqual(plan.targetIds, []);
+    assert.deepEqual(plan.internal.noRuntimePaths, changedPaths);
+    assert.equal(plan.openClawPathCount, 0);
+    const calls = [];
+    const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+      changedPaths, adapters: classifierCorrectionAdapters(calls) });
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('exact classifier correction retains backend and worker adoption for both unbound product modules', async () => {
+  for (const changedPaths of AUTO_REPLY_PRODUCT_PATHS.map(path => [path]).concat([AUTO_REPLY_PRODUCT_PATHS])) {
+    const plan = classifyPostSyncRefresh(changedPaths);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+    assert.deepEqual(plan.targetIds, [POST_SYNC_REFRESH_TARGETS.BACKEND_8787, POST_SYNC_REFRESH_TARGETS.MISSION_WORKER]);
+    assert.equal(plan.noRuntimePathCount, 0);
+    assert.equal(plan.openClawPathCount, 0);
+    const calls = [];
+    const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+      changedPaths, adapters: classifierCorrectionAdapters(calls) });
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls, ['backend', 'worker']);
+    assert.equal(result.openClawAdoptionProof, null);
+  }
+});
+
+test('exact classifier correction composes all five paths without adding a Gateway lifecycle', async () => {
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+    changedPaths: CLASSIFIER_CORRECTION_PATHS, adapters: classifierCorrectionAdapters(calls) });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, ['ui', 'backend', 'worker']);
+  assert.deepEqual(result.plan.internal.noRuntimePaths, AUTO_REPLY_FIXTURE_PATHS);
+  assert.equal(result.plan.unknownPathCount, 0);
+  assert.equal(result.plan.openClawApprovalRequired, false);
+  assert.equal(result.openClawAdoptionProof, null);
+});
+
+test('exact classifier correction preserves the unchanged finite Gateway adoption scope', () => {
+  const nonGateway = [...AUTO_REPLY_FIXTURE_PATHS, ...AUTO_REPLY_PRODUCT_PATHS];
+  for (const paths of nonGateway.map(path => [path]).concat([nonGateway])) {
+    assert.equal(getPostSyncOpenClawAdoptionScope(paths), null);
+  }
+  assert.equal(getPostSyncOpenClawAdoptionScope(CURRENT_GATEWAY_ADOPTION_PATHS)?.pathCount, 5);
+  assert.equal(getPostSyncOpenClawAdoptionScope([...CURRENT_GATEWAY_ADOPTION_PATHS, ...nonGateway]), null);
+});
+
+test('exact classifier correction does not exempt OpenClaw siblings or unrelated Gateway plugins', () => {
+  for (const path of [
+    ...AUTO_REPLY_FIXTURE_PATHS.map(path => path.replace('V1.mjs', 'V2.mjs')),
+    ...AUTO_REPLY_PRODUCT_PATHS.map(path => path.replace('V1.mjs', 'V2.mjs')),
+    'integrations/openclaw/unregistered-plugin/index.mjs',
+  ]) {
+    const plan = classifyPostSyncRefresh([...CLASSIFIER_CORRECTION_PATHS, path]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW, path);
+    assert.deepEqual(plan.internal.openClawPaths, [path]);
+    assert.equal(getPostSyncOpenClawAdoptionScope(plan.internal.openClawPaths), null);
+    assert.equal(plan.openClawApprovalRequired, true);
+  }
+});
+
+test('exact classifier correction retains genuine Gateway, Spatial, governor and relay obligations together', () => {
+  const spatial = ['scripts/spatial-window-host.mjs', 'shared/vr/spatialDesktopSurfaceContractV1.mjs'];
+  const plan = classifyPostSyncRefresh([...CLASSIFIER_CORRECTION_PATHS, ...CURRENT_GATEWAY_ADOPTION_PATHS,
+    ...spatial, 'scripts/windows/run-vr-resource-governor.ps1', 'scripts/battle-bridge-sovereign-relay-daemon.mjs']);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+  assert.deepEqual(plan.internal.openClawPaths, CURRENT_GATEWAY_ADOPTION_PATHS);
+  assert.deepEqual(plan.internal.spatialAdoptionPaths, spatial);
+  assert.equal(plan.openClawApprovalRequired, true);
+  assert.equal(plan.spatialAdoptionRequired, true);
+  assert.equal(plan.governorRefreshRequired, true);
+  assert.equal(plan.sovereignRelayRefreshRequired, true);
+  assert.equal(plan.unknownPathCount, 0);
+});
+
+test('exact classifier correction does not clear carried Spatial, governor or relay debt', () => {
+  const plan = classifyPostSyncRefresh(CLASSIFIER_CORRECTION_PATHS, {
+    spatialAdoptionRequired: true, governorRefreshRequired: true, sovereignRelayRefreshRequired: true,
+  });
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  assert.equal(plan.spatialAdoptionPathCount, 0);
+  assert.equal(plan.spatialAdoptionRequired, true);
+  assert.equal(plan.governorRefreshRequired, true);
+  assert.equal(plan.sovereignRelayRefreshRequired, true);
+  assert.ok(plan.targetIds.includes(POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER));
+});
+
+test('exact classifier correction still refuses unknown capability siblings and unsafe paths before effects', async () => {
+  for (const [path, classification] of [
+    ['shared/capability-radar/capabilitySourcesV2.mjs', POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH],
+    ['../shared/capability-radar/capabilitySources.mjs', POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH],
+  ]) {
+    const calls = [];
+    const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+      changedPaths: [...CLASSIFIER_CORRECTION_PATHS, path], adapters: classifierCorrectionAdapters(calls) });
+    assert.equal(result.ok, false);
+    assert.equal(result.classification, classification);
+    assert.equal(result.plan.automaticExecutionAllowed, false);
+    assert.deepEqual(calls, []);
+  }
 });
 
 test('only the inspected offline installer package preparer is exempt from runtime refresh', async () => {
