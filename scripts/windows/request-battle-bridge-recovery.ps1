@@ -141,9 +141,9 @@ function Write-ExclusiveUtf8Json {
 
 function Get-CanonicalMailboxReceiptFilename {
     param([string]$RequestId)
-    if ($RequestId -match '^[a-z0-9][a-z0-9._-]{7,120}$' -and
-        $RequestId -notmatch '^(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)' -and
-        $RequestId -notmatch '^request-[0-9a-f]{32}$') { return "$RequestId.json" }
+    if ($RequestId -match '^[a-z0-9][a-z0-9._-]{7,120}$'
+        -and $RequestId -notmatch '^(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)'
+        -and $RequestId -notmatch '^request-[0-9a-f]{32}$') { return "$RequestId.json" }
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($RequestId)
     $hasher = [System.Security.Cryptography.SHA256]::Create()
     try { $digest = ([BitConverter]::ToString($hasher.ComputeHash($bytes))).Replace('-','').ToLowerInvariant().Substring(0,32) } finally { $hasher.Dispose() }
@@ -160,9 +160,9 @@ function Get-CanonicalMailboxIssue {
     $declarations = [regex]::Matches($authoritySource, '(?m)^\s*export\s+const\s+CANONICAL_MAILBOX_ISSUE\b')
     $assignments = [regex]::Matches($authoritySource, '(?m)^\s*export\s+const\s+CANONICAL_MAILBOX_ISSUE\s*=\s*([0-9]+)\s*;\s*$')
     $canonicalIssue = 0
-    if ($declarations.Count -ne 1 -or $assignments.Count -ne 1 -or
-        -not [int]::TryParse($assignments[0].Groups[1].Value, [ref]$canonicalIssue) -or
-        $canonicalIssue -le 0) { throw 'RECOVERY_CANONICAL_MAILBOX_AUTHORITY_INVALID' }
+    if ($declarations.Count -ne 1 -or $assignments.Count -ne 1
+        -or -not [int]::TryParse($assignments[0].Groups[1].Value, [ref]$canonicalIssue)
+        -or $canonicalIssue -le 0) { throw 'RECOVERY_CANONICAL_MAILBOX_AUTHORITY_INVALID' }
     return $canonicalIssue
 }
 
@@ -254,27 +254,27 @@ if ($Route -eq 'AUTHENTICATED_BREAK_GLASS') {
     $hostNow = [DateTimeOffset]::UtcNow
     $hostIssuedAt = [DateTimeOffset]::Parse([string]$hostProof.issuedAtUtc)
     $hostExpiresAt = [DateTimeOffset]::Parse([string]$hostProof.expiresAtUtc)
-    if ([string]$hostProof.schemaVersion -ne 'stephanos.openclaw-authenticated-recovery-command.v1' -or
-        [string]$hostProof.proofId -ne $OpenClawHostProofId -or [string]$hostProof.route -ne 'OPENCLAW_WHATSAPP' -or
-        [string]$hostProof.command -ne 'wake' -or [string]$hostProof.subject -ne 'openclaw:authenticated-operator' -or
-        [string]$hostProof.commandSurface -ne 'openclaw.plugin-sdk.authenticated-command' -or
-        [string]$hostProof.runtimeId -notmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{7,120}$' -or $hostProof.authenticatedByHost -ne $true -or
-        $hostIssuedAt -lt $hostNow.AddSeconds(-60) -or $hostIssuedAt -gt $hostNow.AddSeconds(30) -or
-        $hostExpiresAt -le $hostNow -or $hostExpiresAt -le $hostIssuedAt -or ($hostExpiresAt - $hostIssuedAt).TotalSeconds -gt 60) {
+    if ([string]$hostProof.schemaVersion -ne 'stephanos.openclaw-authenticated-recovery-command.v1'
+        -or [string]$hostProof.proofId -ne $OpenClawHostProofId -or [string]$hostProof.route -ne 'OPENCLAW_WHATSAPP'
+        -or [string]$hostProof.command -ne 'wake' -or [string]$hostProof.subject -ne 'openclaw:authenticated-operator'
+        -or [string]$hostProof.commandSurface -ne 'openclaw.plugin-sdk.authenticated-command'
+        -or [string]$hostProof.runtimeId -notmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{7,120}$' -or $hostProof.authenticatedByHost -ne $true
+        -or $hostIssuedAt -lt $hostNow.AddSeconds(-60) -or $hostIssuedAt -gt $hostNow.AddSeconds(30)
+        -or $hostExpiresAt -le $hostNow -or $hostExpiresAt -le $hostIssuedAt -or ($hostExpiresAt - $hostIssuedAt).TotalSeconds -gt 60) {
         throw 'OPENCLAW_HOST_PROOF_INVALID'
     }
     $currentProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $PID"
     $hostProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $($currentProcess.ParentProcessId)" -ErrorAction SilentlyContinue
-    if (-not $hostProcess -or [int]$hostProof.hostPid -ne [int]$hostProcess.ProcessId -or
-        [string]$hostProcess.Name -notin @('node.exe','node','openclaw.exe','openclaw') -or
-        [string]$hostProcess.CommandLine -notmatch '(?i)openclaw') { throw 'OPENCLAW_HOST_PROCESS_IDENTITY_INVALID' }
+    if (-not $hostProcess -or [int]$hostProof.hostPid -ne [int]$hostProcess.ProcessId
+        -or [string]$hostProcess.Name -notin @('node.exe','node','openclaw.exe','openclaw')
+        -or [string]$hostProcess.CommandLine -notmatch '(?i)openclaw') { throw 'OPENCLAW_HOST_PROCESS_IDENTITY_INVALID' }
     $gatewayListener = Get-NetTCPConnection -State Listen -LocalPort 18789 -ErrorAction Stop | Where-Object {
         $_.OwningProcess -eq [int]$hostProof.hostPid -and $_.LocalAddress -in @('127.0.0.1','::1','0.0.0.0','::')
     } | Select-Object -First 1
     if (-not $gatewayListener) { throw 'OPENCLAW_GATEWAY_PROCESS_OWNERSHIP_INVALID' }
     $gatewayIdentity = Invoke-RestMethod -Uri 'http://127.0.0.1:18789/identity' -Method Get -TimeoutSec 5
-    if ([string]$gatewayIdentity.product -ne 'OpenClaw' -or
-        -not [string]::Equals([string]$gatewayIdentity.runtimeId, [string]$hostProof.runtimeId, [System.StringComparison]::Ordinal)) {
+    if ([string]$gatewayIdentity.product -ne 'OpenClaw'
+        -or -not [string]::Equals([string]$gatewayIdentity.runtimeId, [string]$hostProof.runtimeId, [System.StringComparison]::Ordinal)) {
         throw 'OPENCLAW_GATEWAY_RUNTIME_IDENTITY_INVALID'
     }
     $hostClaimPath = "$hostProofPath.claim"
@@ -304,13 +304,13 @@ if ($Route -eq 'AUTHENTICATED_BREAK_GLASS') {
     $sourceControlExecutable = 'C:\Program Files\Git\cmd\git.exe'
     if (-not (Test-Path -LiteralPath $sourceControlExecutable -PathType Leaf)) { throw 'RECOVERY_CANONICAL_GIT_EXECUTABLE_MISSING' }
     $currentSourceHead = [string](& $sourceControlExecutable -C $repoRoot rev-parse HEAD)
-    if ([string]$mailboxReceipt.schemaVersion -ne 'stephanos.battle-bridge-github-command-receipt.v1' -or
-        [string]$mailboxReceipt.requestId -ne $EvidenceSubject -or [string]$mailboxReceipt.operation -ne 'WAKE_BATTLE_BRIDGE_RECOVERY_MESH' -or
-        [string]$mailboxReceipt.repository -ne 'Cheekyfellastef/stephan-os' -or [int]$mailboxReceipt.issueNumber -ne $canonicalMailboxIssue -or
-        [string]$mailboxReceipt.state -notin @('ACCEPTED','DONE') -or $authorityTime -lt [DateTimeOffset]::UtcNow.AddMinutes(-5) -or
-        $authorityTime -gt [DateTimeOffset]::UtcNow.AddSeconds(30) -or [string]$mailboxReceipt.expectedHead -notmatch '^[0-9a-f]{40}$' -or
-        -not [string]::Equals((Split-Path -Leaf $mailboxReceiptPath), $canonicalReceiptFilename, [System.StringComparison]::Ordinal) -or
-        -not [string]::Equals([string]$mailboxReceipt.expectedHead, $currentSourceHead.Trim(), [System.StringComparison]::OrdinalIgnoreCase)) {
+    if ([string]$mailboxReceipt.schemaVersion -ne 'stephanos.battle-bridge-github-command-receipt.v1'
+        -or [string]$mailboxReceipt.requestId -ne $EvidenceSubject -or [string]$mailboxReceipt.operation -ne 'WAKE_BATTLE_BRIDGE_RECOVERY_MESH'
+        -or [string]$mailboxReceipt.repository -ne 'Cheekyfellastef/stephan-os' -or [int]$mailboxReceipt.issueNumber -ne $canonicalMailboxIssue
+        -or [string]$mailboxReceipt.state -notin @('ACCEPTED','DONE') -or $authorityTime -lt [DateTimeOffset]::UtcNow.AddMinutes(-5)
+        -or $authorityTime -gt [DateTimeOffset]::UtcNow.AddSeconds(30) -or [string]$mailboxReceipt.expectedHead -notmatch '^[0-9a-f]{40}$'
+        -or -not [string]::Equals((Split-Path -Leaf $mailboxReceiptPath), $canonicalReceiptFilename, [System.StringComparison]::Ordinal)
+        -or -not [string]::Equals([string]$mailboxReceipt.expectedHead, $currentSourceHead.Trim(), [System.StringComparison]::OrdinalIgnoreCase)) {
         throw 'RECOVERY_GITHUB_RECEIPT_AUTHORITY_INVALID'
     }
     $authorityHead = ([string]$mailboxReceipt.expectedHead).ToLowerInvariant()
@@ -322,19 +322,19 @@ if ([string]$task.TaskPath -ne '\' -or $task.Actions.Count -ne 1) { throw 'RECOV
 $taskAction = $task.Actions[0]
 $taskExecute = [System.IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables([string]$taskAction.Execute))
 $expectedArguments = "//B //NoLogo `"$launcherPath`" recovery-mesh"
-if (-not [string]::Equals($taskExecute, $wscriptPath, [System.StringComparison]::OrdinalIgnoreCase) -or
-    -not [string]::Equals(([string]$taskAction.Arguments).Trim(), $expectedArguments, [System.StringComparison]::OrdinalIgnoreCase)) {
+if (-not [string]::Equals($taskExecute, $wscriptPath, [System.StringComparison]::OrdinalIgnoreCase)
+    -or -not [string]::Equals(([string]$taskAction.Arguments).Trim(), $expectedArguments, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw 'RECOVERY_MESH_TASK_ACTION_INVALID'
 }
-if (-not (Test-TaskPrincipalMatchesCurrentUser -PrincipalUserId ([string]$task.Principal.UserId)) -or
-    [string]$task.Principal.LogonType -ne 'S4U' -or
-    [string]$task.Principal.RunLevel -ne 'Limited') { throw 'RECOVERY_MESH_TASK_PRINCIPAL_INVALID' }
-if ([string]$task.Settings.MultipleInstances -ne 'IgnoreNew' -or
-    $task.Settings.Hidden -ne $true -or
-    $task.Settings.StartWhenAvailable -ne $true -or
-    $task.Settings.DisallowStartIfOnBatteries -ne $false -or
-    $task.Settings.StopIfGoingOnBatteries -ne $false -or
-    [string]$task.Settings.ExecutionTimeLimit -ne 'PT3M') { throw 'RECOVERY_MESH_TASK_SETTINGS_INVALID' }
+if (-not (Test-TaskPrincipalMatchesCurrentUser -PrincipalUserId ([string]$task.Principal.UserId))
+    -or [string]$task.Principal.LogonType -ne 'S4U'
+    -or [string]$task.Principal.RunLevel -ne 'Limited') { throw 'RECOVERY_MESH_TASK_PRINCIPAL_INVALID' }
+if ([string]$task.Settings.MultipleInstances -ne 'IgnoreNew'
+    -or $task.Settings.Hidden -ne $true
+    -or $task.Settings.StartWhenAvailable -ne $true
+    -or $task.Settings.DisallowStartIfOnBatteries -ne $false
+    -or $task.Settings.StopIfGoingOnBatteries -ne $false
+    -or [string]$task.Settings.ExecutionTimeLimit -ne 'PT3M') { throw 'RECOVERY_MESH_TASK_SETTINGS_INVALID' }
 $now = [DateTimeOffset]::UtcNow
 $slug = $Route.ToLowerInvariant()
 $requestId = if ($Route -eq 'GITHUB_MAILBOX') {

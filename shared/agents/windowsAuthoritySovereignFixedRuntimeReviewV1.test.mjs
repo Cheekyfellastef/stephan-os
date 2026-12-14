@@ -204,17 +204,13 @@ test('#3551 mobile path-set pin commits to the actual 302-member closure includi
   assert.ok(CURRENT_SOURCES.find(row => row.path === MOBILE).content.includes(`ExpectedPathSetSha256="${digest}"`));
 });
 
-test('current 305-member parser closure cannot inherit historical 3551 review or qualification', async () => {
+test('current 303-member dependency correction cannot inherit historical 3551 review or qualification', async () => {
   const closure=JSON.parse(await readFile(new URL('./sovereignFixedRuntimeSourceClosureV1.json',import.meta.url),'utf8'));
-  assert.equal(closure.paths.length,305);
+  assert.equal(closure.paths.length,303);
   assert.ok(closure.paths.includes('shared/agents/boundedParallelConstructionLanesV1.mjs'));
-  assert.deepEqual(closure.paths.filter(path=>path.startsWith('shared/vendor/')), [
-    'shared/vendor/babel-parser-7.29.2.LICENSE.txt',
-    'shared/vendor/babel-parser-7.29.2.cjs',
-  ]);
   const digest=createHash('sha256').update('stephanos.mobile-install-release-path-set.v1\0'
     + [...closure.paths].sort().join('\n')+'\n').digest('hex');
-  assert.equal(digest,'8da15e0a3bdff54602bac6cac0d4ea3e3f572b0aa4b4e12c738d5bdbeaac2fd7');
+  assert.equal(digest,'e05e6363f8fb9c38cd76f5c5bf9bd8e17c595f2199969723fbb54a1a814ef36b');
   const row=closureInput();
   row.sources=await Promise.all(NEW_PATHS.map(async path=>{
     const content=(await readFile(new URL('../../'+path,import.meta.url),'utf8')).replace(/\r\n/g,'\n');

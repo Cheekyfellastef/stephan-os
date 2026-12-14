@@ -68,17 +68,16 @@ add('case aliased manifest member refuses',original.raw,{members:[...original.me
 add('empty closure refuses',original.raw,{members:[]});
 // Exercise legacy and current bounded Spatial source composition in the same
 // Node and independently compiled Windows verifier, including the last member.
-// These verifier capacity vectors do not qualify an incomplete runtime roster.
-const capacityFiles=Array.from({length:306},(_,i)=>({
+const capacityFiles=Array.from({length:304},(_,i)=>({
   path:'scripts/capacity/member-'+String(i+1).padStart(3,'0')+'.mjs',
   content:'export const member = '+(i+1)+';\n',
 }));
-for(const count of [266,284,295,296,300,301,302,303,304,305,306]) {
+for(const count of [266,284,295,296,300,301,302,303,304]) {
   const proof=fixture({files:capacityFiles.slice(0,count)});
-  add(count+' exact members '+(count<=305?'preserve bounded proof':'exceed capacity'),
-    proof.raw,{members:proof.members,valid:count<=305});
+  add(count+' exact members '+(count<=303?'preserve bounded proof':'exceed capacity'),
+    proof.raw,{members:proof.members,valid:count<=303});
 }
-for(const count of [295,300,303,305]) {
+for(const count of [295,300,303]) {
  const expanded=fixture({files:capacityFiles.slice(0,count)});
  add('unrelated main update preserves all '+count+' members',
   fixture({files:capacityFiles.slice(0,count),extras:[{path:'README.md',content:'updated\n'}]}).raw,

@@ -76,7 +76,7 @@ function closure(root, omitted) {
 }
 
 test('directory package captures exactly three dependencies and rejects incomplete or extra records', () => {
-  assert.equal(FIXED_RUNTIME_SOURCE_PATHS_V1.length, 305);
+  assert.equal(FIXED_RUNTIME_SOURCE_PATHS_V1.length, 303);
   for (const path of directoryPaths) assert.ok(FIXED_RUNTIME_SOURCE_PATHS_V1.includes(path), path);
   const records = candidateRecords();
   assert.throws(() => candidate(records.filter(row => !directoryPaths.includes(row.path))), /EXACT_SOURCE_REQUIRED/);
@@ -98,7 +98,7 @@ test('isolated captured package proves imports and both source-owned runtime-rea
   const root = packagedCandidate();
   try {
     const complete = closure(root);
-    assert.equal(complete.memberCount, 305);
+    assert.equal(complete.memberCount, 303);
     assert.deepEqual(complete.missing, []);
     assert.deepEqual(complete.bare, []);
     assert.equal(complete.repositoryModulesEvaluated, false);
@@ -177,7 +177,7 @@ test('fresh pinned preparation retains the installer, builder and dot-sourced ha
     const omitted=closure(root,lock);
     for(const item of expected.filter(row=>row.target===lock))
       assert.ok(omitted.missing.some(row=>JSON.stringify(row)===JSON.stringify(item)),JSON.stringify(item));
-    assert.equal(complete.memberCount,305);
+    assert.equal(complete.memberCount,303);
   } finally {dispose(root);}
 });
 
@@ -207,9 +207,8 @@ test('complete packaged-module graph catches future dependency omissions without
   try {
     const before = closure(root);
     assert.deepEqual(before.missing, []);
-    const compiledMembers = FIXED_RUNTIME_SOURCE_PATHS_V1.filter(path => /\.(mjs|js)$/.test(path)
-      || path === 'shared/vendor/babel-parser-7.29.2.cjs');
-    assert.deepEqual(before.parsedPaths, compiledMembers.slice().sort());
+    const jsMembers = FIXED_RUNTIME_SOURCE_PATHS_V1.filter(path => /\.(mjs|js)$/.test(path));
+    assert.deepEqual(before.parsedPaths, jsMembers.slice().sort());
     for (const spec of additionalDependencies) {
       writeFileSync(modulePath, "import '" + spec + "';\n" + original);
       const omitted = posix.normalize(posix.join('shared/agents', spec));
@@ -295,7 +294,7 @@ test('caravan package captures exactly five members including its fixed read-onl
     'shared/agents/battleBridgeMobileInstallationV1.mjs',
   ];
   const records = candidateRecords();
-  assert.equal(records.length, 305);
+  assert.equal(records.length, 303);
   for (const file of members) {
     assert.ok(FIXED_RUNTIME_SOURCE_PATHS_V1.includes(file));
     assert.throws(() => candidate(records.filter(row => row.path !== file)), /EXACT_SOURCE_REQUIRED/);

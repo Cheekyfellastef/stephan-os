@@ -204,17 +204,15 @@ test('specialist rejects a Core writer mass-recycle even when relay recycle is a
   assert.ok(result.findings.some((x) => x.code === 'windows-authority-core-source-blob-unreviewed'));
 });
 
-test('actual native successor stays refused for unreviewed bytes and an unsupported identity shape', async () => {
+test('actual successor retains no-kill checks while its new bytes remain externally unqualified', async () => {
   const realRunner = await readFile(new URL('../../scripts/windows/run-sovereign-commander-hidden.ps1', import.meta.url), 'utf8');
   const realStatus = await readFile(new URL('../../scripts/windows/status-stephanos-core-daemon.ps1', import.meta.url), 'utf8');
   const result = review(realRunner, realStatus);
   assert.equal(result.clean, false);
-  // The new fallback exceeds the historical matcher's admitted two-statement
-  // helper. Neither its shape nor its unknown bytes acquire a new qualification.
+  // All existing textual custody checks still run. The sole finding is the
+  // intentionally unlisted successor blob, never an automatic new pin.
   assert.deepEqual(result.findings.map(item => ({ code: item.code, path: item.path })), [{
     code: 'windows-authority-core-source-blob-unreviewed', path: RUNNER_PATH,
-  }, {
-    code: 'core-daemon-runner-process-identity-not-bounded', path: RUNNER_PATH,
   }]);
 });
 

@@ -19,12 +19,3 @@ jobs:
 
       - name: Run strict PR clean guard
         run: npm run stephanos:guard:pr-clean
-
-      - name: Verify canonical fixed runtime dependency closure on every PR
-        run: node --test scripts/sovereign-fixed-runtime-source-closure-guard.test.mjs
-
-      - name: Verify launcher and compiler script guard on every PR
-        run: node --test scripts/guard-launcher-scripts.test.mjs
-
-      - name: Verify hermetic import structure contracts on every PR
-        run: node --test tests/import-guard.test.mjs

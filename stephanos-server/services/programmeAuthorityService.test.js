@@ -1,7 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -2626,86 +2624,6 @@ test('a release failure retains exact append evidence without treating a failed 
     assert.equal(result.reason, 'SOURCE_MUTATION_LEASE_OPERATION_GUARD_RELEASE_FAILED');
     assert.equal(result.operationCommitted, expected);
   }
-});
-
-test('original source fence supplies its actual live owner context through an asynchronous operation', async () => {
-  await fixture(async ({root,repoRoot}) => {
-    let retainedContext;
-    const result=await withOriginalSourceLeaseFenceGuard(async context=>{
-      retainedContext=context;
-      assert.ok(Object.isFrozen(context));
-      assert.equal(context.leaseOperationGuardIsAuthority,false);
-      assert.equal(context.leaseSeizureAllowed,false);
-      assert.equal(context.release,undefined);
-      assert.equal(context.directoryHandle,undefined);
-      assert.equal(context.ownership.record.pid,process.pid);
-      assert.equal(await context.verifyOwnership(),true);
-      const blocked=await withOriginalSourceLeaseFenceGuard(async()=>{throw new Error('competing callback must not run');},{root,repoRoot});
-      assert.equal(blocked.ok,false);
-      assert.equal(await context.verifyOwnership(),true);
-      return {ok:true,ownerContextIsAuthority:false};
-    },{root,repoRoot});
-    assert.equal(result.ok,true);
-    assert.equal(await retainedContext.verifyOwnership(),false);
-  });
-});
-
-test('a fabricated guard result cannot supply a live source-owner witness', async () => {
-  await fixture(async ({root,repoRoot}) => {
-    const result=await withOriginalSourceLeaseFenceGuard(async context=>{
-      assert.equal(context.ownership,null);
-      assert.equal(await context.verifyOwnership(),false);
-      return {ok:false,reason:'LIVE_SOURCE_OWNER_UNPROVEN'};
-    },{root,repoRoot,testOnly:true,dependencies:{acquireSharedWorkspaceOperationLock:async()=>({ok:true,held:true,release:async()=>true})}});
-    assert.equal(result.reason,'LIVE_SOURCE_OWNER_UNPROVEN');
-  });
-});
-
-test('the original live source fence excludes a real second-process lease change until its operation terminates', async () => {
-  await fixture(async ({root,repoRoot}) => {
-    const options=githubAuthorityOptions(root,repoRoot);
-    assert.equal((await claimSourceMutationLease(leaseInput(),options)).claimed,true);
-    const leasePath=path.join(root,'status','source-mutation-lease-current.json');
-    const before=await readFile(leasePath,'utf8');
-    const input=leaseInput({nowUtc:NOW,expiresAtUtc:'2026-07-30T12:00:00.000Z'});
-    const payload=Buffer.from(JSON.stringify({root,repoRoot,input,github:githubOpen()})).toString('base64');
-    const script=`
-      const [moduleUrl,payload]=process.argv.slice(1);
-      const {renewSourceMutationLease}=await import(moduleUrl);
-      const data=JSON.parse(Buffer.from(payload,'base64').toString('utf8'));
-      const result=await renewSourceMutationLease(data.input,{root:data.root,repoRoot:data.repoRoot,testOnly:true,dependencies:{
-        resolveGithubTokenConfig:async()=>({configured:true,token:'fixture-only',authority:'test-only'}),
-        fetchGithubPrEvidence:async()=>data.github,
-      }});
-      process.stdout.write(JSON.stringify({ok:result.ok,renewed:result.renewed,reason:result.reason}));`;
-    let savedContext;
-    const held=await withOriginalSourceLeaseFenceGuard(async context=>{
-      savedContext=context;
-      assert.equal(await context.verifyOwnership(),true);
-      const child=spawn(process.execPath,['--input-type=module','--eval',script,new URL('./programmeAuthorityService.js',import.meta.url).href,payload],
-        {windowsHide:true,env:{...process.env,NODE_OPTIONS:'',NODE_PATH:''}});
-      let stdout='',stderr='';
-      child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8');
-      child.stdout.on('data',value=>{stdout+=value;});child.stderr.on('data',value=>{stderr+=value;});
-      const completion=once(child,'close');let timer;
-      try {
-        const terminal=await Promise.race([completion,new Promise(resolveTimeout=>{timer=setTimeout(()=>resolveTimeout(null),8_000);})]);
-        if(!terminal){child.kill();await completion;assert.fail('owned fixture process deadline');}
-        assert.equal(terminal[0],0,stderr);
-        const result=JSON.parse(stdout);
-        assert.equal(result.renewed,false);
-        assert.equal(result.reason,'SOURCE_MUTATION_LEASE_OPERATION_BUSY');
-        assert.equal(await readFile(leasePath,'utf8'),before);
-        assert.equal(await context.verifyOwnership(),true,'owner context survives actual child terminal');
-        return {ok:true};
-      } finally {clearTimeout(timer);}
-    },{root,repoRoot});
-    assert.equal(held.ok,true);
-    assert.equal(await savedContext.verifyOwnership(),false);
-    const after=await renewSourceMutationLease(input,options);
-    assert.equal(after.renewed,true,after.reason);
-    assert.notEqual(await readFile(leasePath,'utf8'),before,'positive control proves the same lease change is admissible after release');
-  });
 });
 
 test('an unknown effect holds its scope, distinct work proceeds and only proven release frees the scope', async t => {

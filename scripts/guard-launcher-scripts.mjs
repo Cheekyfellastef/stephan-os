@@ -1,7 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { analyzePowerShellSources, inspectPowerShellParserHost } from './launcher-script-powershell-parser-v1.mjs';
 
 const SCRIPT_EXTENSIONS = new Set(['.ps1', '.cmd', '.bat']);
 const TARGET_DIRECTORIES = ['windows', 'scripts'];
@@ -30,6 +28,50 @@ function collectScriptFilesRecursively(directoryPath, collectedFiles = []) {
   }
 
   return collectedFiles;
+}
+
+function getDoubleQuotedSegments(line) {
+  const matches = [];
+  const regex = /"(?:[^"`]|`.)*"/g;
+  let match = regex.exec(line);
+  while (match) {
+    matches.push({ value: match[0], index: match.index });
+    match = regex.exec(line);
+  }
+  return matches;
+}
+
+function findPowerShellInterpolationHazards(line, lineNumber) {
+  const hazards = [];
+  const stringSegments = getDoubleQuotedSegments(line);
+
+  for (const segment of stringSegments) {
+    const content = segment.value.slice(1, -1);
+
+    const colonPattern = /\$([A-Za-z_][\w]*)\:(?=\s|$|["'])/g;
+    let colonMatch = colonPattern.exec(content);
+    while (colonMatch) {
+      hazards.push({
+        line: lineNumber,
+        rule: 'ps-interpolation-colon',
+        detail: `Unsafe PowerShell interpolation near "${colonMatch[0]}". Use \"\${${colonMatch[1]}}:\" when punctuation follows a variable.`,
+      });
+      colonMatch = colonPattern.exec(content);
+    }
+
+    const punctuationPattern = /\$([A-Za-z_][\w]*)([;,.!?])(?![\w])/g;
+    let punctuationMatch = punctuationPattern.exec(content);
+    while (punctuationMatch) {
+      hazards.push({
+        line: lineNumber,
+        rule: 'ps-interpolation-punctuation',
+        detail: `Risky PowerShell interpolation near "${punctuationMatch[0]}". Prefer \"\${${punctuationMatch[1]}}${punctuationMatch[2]}\" to avoid parser ambiguity.`,
+      });
+      punctuationMatch = punctuationPattern.exec(content);
+    }
+  }
+
+  return hazards;
 }
 
 function isEchoLine(trimmedLine) {
@@ -96,7 +138,7 @@ export function analyzeLauncherScriptSource(source, filePath = '<inline>') {
   const lines = source.split(/\r?\n/);
 
   if (ext === '.ps1') {
-    return analyzePowerShellSources([source])[0];
+    return lines.flatMap((line, index) => findPowerShellInterpolationHazards(line, index + 1));
   }
 
   if (ext === '.cmd' || ext === '.bat') {
@@ -123,22 +165,16 @@ export function scanLauncherScriptFiles(baseDirectory = process.cwd()) {
 export function runLauncherScriptGuard(baseDirectory = process.cwd()) {
   const files = scanLauncherScriptFiles(baseDirectory);
   const violations = [];
-  const powershell = [];
+
   for (const file of files) {
-    const text = readFileSync(file, 'utf8');
-    if (getFileExtension(file) === '.ps1') powershell.push({ file, source: text });
-    else violations.push(...analyzeLauncherScriptSource(text, file).map(item => ({ ...item, file: relative(baseDirectory, file) })));
+    const source = readFileSync(file, 'utf8');
+    const fileViolations = analyzeLauncherScriptSource(source, file).map((violation) => ({
+      ...violation,
+      file: relative(baseDirectory, file),
+    }));
+    violations.push(...fileViolations);
   }
-  if (powershell.length) {
-    try {
-      const results = analyzePowerShellSources(powershell.map(item => item.source));
-      powershell.forEach((item, index) => violations.push(...results[index].map(row => ({ ...row, file: relative(baseDirectory, item.file) }))));
-    } catch (error) {
-      const failed = Number.isSafeInteger(error.sourceIndex) ? powershell[error.sourceIndex] : null;
-      violations.push({ file: failed ? relative(baseDirectory, failed.file) : '<PowerShell analysis>', line: 1,
-        rule: 'ps-parser-unavailable', detail: (error.code || 'LAUNCHER_PARSER_HOST_FAILED') + (error.parserErrorIds?.length ? ': ' + error.parserErrorIds.join(', ') : '') });
-    }
-  }
+
   for (const violation of violations) {
     console.error('[LAUNCHER SCRIPT GUARD FAIL]');
     console.error(`file: ${violation.file}`);
@@ -146,20 +182,14 @@ export function runLauncherScriptGuard(baseDirectory = process.cwd()) {
     console.error(`rule: ${violation.rule}`);
     console.error(`detail: ${violation.detail}`);
   }
-  return { clean: violations.length === 0, violations };
+
+  return {
+    clean: violations.length === 0,
+    violations,
+  };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  try {
-    if (process.argv.length === 3 && process.argv[2] === '--parser-info') {
-      console.log(JSON.stringify(inspectPowerShellParserHost()));
-    } else if (process.argv.length === 2) {
-      process.exitCode = runLauncherScriptGuard(process.cwd()).clean ? 0 : 1;
-    } else {
-      throw new Error('LAUNCHER_PARSER_ARGUMENTS_REFUSED');
-    }
-  } catch (error) {
-    console.error(error.code || error.message || 'LAUNCHER_PARSER_HOST_FAILED');
-    process.exitCode = 1;
-  }
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const { clean } = runLauncherScriptGuard(process.cwd());
+  process.exit(clean ? 0 : 1);
 }

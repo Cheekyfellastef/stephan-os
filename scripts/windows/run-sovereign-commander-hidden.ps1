@@ -91,46 +91,9 @@ $coreHeartbeatFreshSeconds = 60
 $coreBusyGraceSeconds = 300
 . (Join-Path $scriptDir 'stephanos-core-process-observation.ps1')
 $script:coreProcessObservation = $null
-$script:ownerObservationSessionV1 = $null
-$script:ownerObservationFailedV1 = $false
-$script:vrResourceGovernorObservationAttempts = 0
-$script:vrResourceGovernorObservationExhausted = $false
-$script:vrResourceGovernorOpaqueProcessCount = $null
-
-function Get-SovereignLiveOwnerRowsV1 {
-    param([ValidateSet('GOVERNOR','CORE','COMMANDER')][string]$Domain)
-    if ($script:ownerObservationFailedV1) { throw 'SOVEREIGN_LIVE_OWNER_OBSERVATION_HELD' }
-    try {
-        if ($null -eq $script:ownerObservationSessionV1) {
-            # Normal loader authenticates protected bytes before load. Peers
-            # bind current source/boot and actual caretaker invocation; supplied
-            # rows/JSON never enter this private observation path.
-            . (Join-Path $scriptDir 'sovereign-owner-observation-client-v1.ps1')
-            $script:ownerObservationSessionV1 = Open-SovereignOwnerObservationSessionV1
-        }
-        $observation = $script:ownerObservationSessionV1.Observe($Domain)
-        if (-not $observation.Complete -or $observation.Domain -cne $Domain) { throw 'SOVEREIGN_LIVE_OWNER_OBSERVATION_UNPROVEN' }
-        return @($observation.MatchingProcesses | ForEach-Object {
-            $image = if ($Domain -ceq 'GOVERNOR') { $powershellExecutable } else { $canonicalNode }
-            $command = if ($Domain -ceq 'GOVERNOR') { '"' + $powershellExecutable + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $vrGovernorScript + '" -Action Watch' }
-                elseif ($Domain -ceq 'CORE') { '"' + $canonicalNode + '" "' + $coreDaemonScript + '"' }
-                else { '"' + $canonicalNode + '" "' + $serverScript + '"' }
-            [pscustomobject]@{ PSTypeName='Stephanos.LiveOwnerObservationRowV1'; ProcessId=[int]$_.ProcessId;
-                CreationDate=[DateTime]::FromFileTimeUtc([long]$_.CreationFileTime); ExecutablePath=$image;
-                Name=[IO.Path]::GetFileName($image); CommandLine=$command }
-        })
-    } catch { $script:ownerObservationFailedV1 = $true; throw }
-}
 
 function Get-StephanosCoreDaemonProcesses {
     $script:coreProcessObservation = Get-StephanosCoreProcessObservation -CoreScript $coreDaemonScript
-    if (-not $script:coreProcessObservation.complete -or $null -ne $script:ownerObservationSessionV1) {
-        try {
-            $nativeRows = @(Get-SovereignLiveOwnerRowsV1 -Domain CORE)
-            $script:coreProcessObservation = [pscustomobject]@{ processes=$nativeRows; complete=$true; processCount=$nativeRows.Count;
-                observedMatchingProcessCount=$nativeRows.Count; uninspectableNodeCount=0; blocker=''; diagnosticCode='LIVE_RETAINED_NATIVE_CENSUS'; nativeImageFallbackCount=0 }
-        } catch { $script:coreProcessObservation.complete = $false; $script:coreProcessObservation.blocker = 'CORE_PROCESS_INVENTORY_UNPROVEN' }
-    }
     return @($script:coreProcessObservation.processes)
 }
 
@@ -409,22 +372,12 @@ function Get-DesktopCommanderRemoteProcesses {
 function Get-VrResourceGovernorProcesses {
     $script:vrGovernorInventoryComplete = $false
     try {
-        if ($null -ne $script:ownerObservationSessionV1) {
-            $nativeRows = @(Get-SovereignLiveOwnerRowsV1 -Domain GOVERNOR)
-            $script:vrGovernorInventoryComplete = $true
-            return @($nativeRows)
-        }
         $rows = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Stop)
-        $script:vrResourceGovernorOpaqueProcessCount = @($rows | Where-Object { -not [string]$_.CommandLine }).Count
         $governorMatches = @()
         foreach ($row in $rows) {
             # An opaque PowerShell may be the existing owner. Absence is not
             # established by suppressing a failed census or unreadable command.
-            if (-not [string]$row.CommandLine) {
-                $nativeRows = @(Get-SovereignLiveOwnerRowsV1 -Domain GOVERNOR)
-                $script:vrGovernorInventoryComplete = $true
-                return @($nativeRows)
-            }
+            if (-not [string]$row.CommandLine) { return @() }
             if ([string]$row.CommandLine -match $vrGovernorScriptPattern) {
                 if (-not (Test-VrResourceGovernorProcessIdentity -Process $row)) { return @() }
                 $governorMatches += $row
@@ -729,8 +682,7 @@ function Invoke-VrResourceGovernorObservedLifecycle {
     $retryClock = [Diagnostics.Stopwatch]::StartNew()
     $result = [pscustomobject]@{ blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN'; restartRequested = $false; startRequested = $false; stopped = 0; startedPid = 0; baseline = '' }
     for ($attempt = 0; $attempt -lt 24; $attempt++) {
-        if ($retryClock.Elapsed.TotalMilliseconds -ge 12000) { $script:vrResourceGovernorObservationExhausted = $true; return $result }
-        $script:vrResourceGovernorObservationAttempts++
+        if ($retryClock.Elapsed.TotalMilliseconds -ge 12000) { return $result }
         $vrGovernorBefore = @(Get-VrResourceGovernorProcesses)
         $vrGovernorExpectedAbsent = $script:vrGovernorInventoryComplete -and $vrGovernorBefore.Count -eq 0
         $vrGovernorPriorProgress = Get-VrResourceGovernorProgress -Process $(if ($vrGovernorBefore.Count -eq 1) { $vrGovernorBefore[0] } else { $null })
@@ -741,7 +693,7 @@ function Invoke-VrResourceGovernorObservedLifecycle {
             (Test-VrResourceGovernorProcessCurrent -Process $vrGovernorBefore[0])) {
             $vrGovernorProgressProven = Wait-VrResourceGovernorProgress -Process $vrGovernorBefore[0] -After $vrGovernorPriorProgress.updatedAtUtc
         }
-        if ($retryClock.Elapsed.TotalMilliseconds -ge 12000) { $script:vrResourceGovernorObservationExhausted = $true; return $result }
+        if ($retryClock.Elapsed.TotalMilliseconds -ge 12000) { return $result }
         $result = Invoke-VrResourceGovernorLifecycle -ExpectedProcess $(if ($vrGovernorBefore.Count -eq 1) { $vrGovernorBefore[0] } else { $null }) `
             -ExpectedAbsent $vrGovernorExpectedAbsent -ProgressProven $vrGovernorProgressProven -ExpectedProgress $vrGovernorPriorProgress.updatedAtUtc
 
@@ -751,7 +703,7 @@ function Invoke-VrResourceGovernorObservedLifecycle {
             $result.stopped -ne 0 -or $result.startedPid -ne 0 -or
             $result.blocker -cnotin @('SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_BUSY',
                 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN')) { return $result }
-        if ($attempt -eq 23 -or $retryClock.Elapsed.TotalMilliseconds -ge 11500) { $script:vrResourceGovernorObservationExhausted = $true; return $result }
+        if ($attempt -eq 23 -or $retryClock.Elapsed.TotalMilliseconds -ge 11500) { return $result }
         Start-Sleep -Milliseconds 500
     }
     return $result
@@ -1233,11 +1185,6 @@ if ($ok) {
 if ($vrGovernorOk) {
     $vrGovernorAdoption = Get-VrResourceGovernorAdoptionObservation -Process $vrGovernorAfter[0] -SourceBefore $vrGovernorSourceBefore -ProgressVerified $vrGovernorOk
 }
-if ($null -ne $script:ownerObservationSessionV1) {
-    try { $script:ownerObservationSessionV1.Finish() }
-    catch { $vrGovernorOk = $false; $vrGovernorAdoption = $null; $vrGovernorBlocker = 'SOVEREIGN_LIVE_OWNER_OBSERVATION_FINISH_UNPROVEN' }
-    finally { $script:ownerObservationSessionV1.Dispose(); $script:ownerObservationSessionV1 = $null }
-}
 
 $overallOk = [bool]($ok -and $vrGovernorOk -and $coreDaemonOk -and $fleetGoalSupervisorOk)
 $overallBlocker = if (-not $ok) {
@@ -1283,9 +1230,6 @@ $overallBlocker = if (-not $ok) {
     vrResourceGovernorStartedPid = [int]$vrGovernorStartedPid
     vrResourceGovernorProcessCount = [int]$vrGovernorProcessCount
     vrResourceGovernorBlocker = [string]$vrGovernorBlocker
-    vrResourceGovernorObservationAttempts = [int]$script:vrResourceGovernorObservationAttempts
-    vrResourceGovernorObservationExhausted = [bool]$script:vrResourceGovernorObservationExhausted
-    vrResourceGovernorOpaqueProcessCount = $script:vrResourceGovernorOpaqueProcessCount
     coreDaemonHealthy = [bool]$coreDaemonOk
     coreDaemonLifecycleSkipped = [bool]$SkipCoreDaemonLifecycle
     coreDaemonStartRequested = [bool]$coreDaemonStartRequested

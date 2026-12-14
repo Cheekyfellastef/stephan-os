@@ -6674,3 +6674,210 @@ pre {
     grid-column: auto;
   }
 }
+
+/* ===== Capability Scout / External Scout Styles ===== */
+[data-panel-id="capabilityRadarPanel"] .panel-body {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+[data-panel-id="capabilityRadarPanel"] .panel-body > section {
+  min-width: 0;
+}
+
+[data-panel-id="capabilityRadarPanel"] .capability-radar-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+}
+
+[data-panel-id="capabilityRadarPanel"] .capability-radar-card,
+.capability-scout-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.capability-discovery-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.7rem;
+}
+
+.capability-discovery-controls label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  font-size: 0.9rem;
+}
+
+.capability-discovery-controls input,
+.capability-discovery-controls select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0.55rem;
+  border: 1px solid rgba(112, 219, 255, 0.5);
+  border-radius: 6px;
+  background: #0c1d2b;
+  color: #dff4ff;
+}
+
+.capability-discovery-controls :focus-visible,
+.scout-actions a:focus-visible {
+  outline: 2px solid #77ffd6;
+  outline-offset: 3px;
+}
+
+@media (max-width: 640px) {
+  .capability-discovery-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.capability-scout-section {
+  margin-bottom: 1rem;
+  padding: 0.75rem;
+  border: 1px solid rgba(112, 219, 255, 0.3);
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(4, 12, 28, 0.7), rgba(8, 20, 36, 0.9));
+}
+
+.capability-scout-section h4 {
+  margin: 0 0 0.5rem 0;
+  color: #7fcaff;
+  font-size: 1.05rem;
+}
+
+.capability-scout-section .muted {
+  margin: 0 0 0.75rem 0;
+  color: #8fa3b5;
+  font-size: 0.88rem;
+}
+
+.capability-scout-grid {
+  display: grid;
+  gap: 0.85rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+}
+
+.capability-scout-card {
+  border: 1px solid rgba(125, 191, 255, 0.35);
+  border-radius: 10px;
+  padding: 0.75rem;
+  background: radial-gradient(circle at top right, rgba(42, 103, 180, 0.18), rgba(6, 14, 24, 0.95));
+  display: grid;
+  gap: 0.5rem;
+}
+
+.capability-scout-card h5 {
+  margin: 0;
+  color: #a3d7ff;
+  font-size: 1.02rem;
+}
+
+.capability-scout-card p {
+  margin: 0;
+  color: #c8dbe6;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.scout-metadata {
+  margin: 0.4rem 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.28rem;
+}
+
+.scout-metadata li {
+  font-size: 0.85rem;
+  color: #9bb5c9;
+  display: block;
+}
+
+.scout-actions {
+  margin-top: 0.35rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  gap: 0.6rem;
+}
+
+.scout-actions .primary-action {
+  background: linear-gradient(115deg, #3f8cc7, #194e6c);
+  color: #ffffff;
+  text-decoration: none;
+  padding: 0.45rem 0.95rem;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  border: 1px solid rgba(119, 255, 214, 0.4);
+  transition: all 0.18s ease;
+}
+
+.scout-actions .primary-action:hover {
+  background: linear-gradient(115deg, #5aa3e0, #2a6b91);
+  box-shadow: 0 0 12px rgba(119, 255, 214, 0.28);
+}
+
+.scout-actions .secondary-action {
+  background: linear-gradient(135deg, #1e3a4c, #0f1d26);
+  color: #dff4ff;
+  border: 1px solid rgba(112, 219, 255, 0.5);
+  border-radius: 6px;
+  padding: 0.45rem 0.95rem;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.scout-actions .secondary-action:hover {
+  background: linear-gradient(135deg, #2a4a60, #172b38);
+  border-color: rgba(119, 255, 214, 0.65);
+  box-shadow: 0 0 10px rgba(119, 255, 214, 0.22);
+}
+
+.capability-scout-phase2 {
+  margin-top: 1rem;
+  padding: 0.75rem;
+  border-left: 3px solid rgba(119, 255, 214, 0.6);
+  background: linear-gradient(115deg, rgba(8, 30, 54, 0.6), rgba(12, 40, 52, 0.8));
+  border-radius: 0 10px 10px 0;
+}
+
+.capability-scout-phase2 h4 {
+  margin: 0 0 0.65rem 0;
+  color: #7fffb8;
+  font-size: 1.05rem;
+}
+
+.scout-features {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.scout-features li {
+  font-size: 0.92rem;
+  color: #c8dbe6;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.scout-features strong {
+  color: #a3d7ff;
+  min-width: 160px;
+}
+
+.capability-candidates-section {
+  margin-top: 1rem;
+}
+
+.capability-candidates-section h4 {
+  margin: 0 0 0.75rem 0;
+  color: #a3d7ff;
+  font-size: 1.05rem;
+}

@@ -10,15 +10,6 @@ const fixtureRoot = process.argv.find(value => value.startsWith('--fixture-root=
 const root = fixtureRoot ? pathToFileURL(path.resolve(fixtureRoot) + path.sep) : new URL('../../', import.meta.url);
 const omitted = process.argv.find(value => value.startsWith('--omit='))?.slice(7);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-// One unchanged, lock-verified, self-contained CommonJS parser. This finite
-// asset contract permits syntax compilation only; no repository code is run.
-const fixedCommonJs = Object.freeze({
-  'shared/vendor/babel-parser-7.29.2.cjs': Object.freeze({
-    sha256: 'ed7898f47b44af2eea53787c6e71182d9414594961f7aff60e333f4c5c6a3226',
-    license: './babel-parser-7.29.2.LICENSE.txt',
-    licenseSha256: '2e97627cb278aa7556fb9e8817368302301a595b6c7582512b8d74c57b773652',
-  }),
-});
 let paths;
 // The fixed profile must not read maintenance-only fixture declarations.
 if (maintenance) {
@@ -58,7 +49,7 @@ for (const target of requiredRoots) if (!members.has(target)) missing.push({ rol
 // Checking all admitted JS members also covers a newly reachable import in a
 // packaged library outside the previous selected-root traversal. This cannot
 // expand package membership: missing edges remain failures, never copied files.
-const queue = [...new Set([...requiredRoots, ...paths.filter(file => /\.(mjs|js|cjs)$/.test(file))])].sort();
+const queue = [...new Set([...requiredRoots, ...paths.filter(file => /\.(mjs|js)$/.test(file))])].sort();
 function edge(file, spec, role) {
   if (spec.startsWith('node:')) return;
   if (!spec.startsWith('.')) { bare.push({ file, spec, role }); return; }
@@ -71,7 +62,7 @@ function edge(file, spec, role) {
   edges.set(JSON.stringify(item), item);
   if (!members.has(target) || !fs.existsSync(new URL(target, root))) missing.push(item);
   if (role === 'import') {
-    if (!/\.(mjs|js)$/.test(target) && !Object.hasOwn(fixedCommonJs, target)) missing.push({ ...item, unsupportedModule: true });
+    if (!/\.(mjs|js)$/.test(target)) missing.push({ ...item, unsupportedModule: true });
     else queue.push(target);
   }
 }
@@ -84,28 +75,13 @@ while (queue.length) {
   }
   const bytes = fs.readFileSync(new URL(file, root));
   const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  if (file.endsWith('.cjs')) {
-    const contract = fixedCommonJs[file];
-    if (!contract || digest(bytes) !== contract.sha256) {
-      missing.push({ file, commonJsSourceUnproven: true });
-      continue;
-    }
-    new vm.Script(source, { filename: file }); // Compile only: no run/link/eval.
-    edge(file, contract.license, 'runtime-read');
-    const license = path.posix.join(path.posix.dirname(file), contract.license);
-    if (!fs.existsSync(new URL(license, root))
-        || digest(fs.readFileSync(new URL(license, root))) !== contract.licenseSha256) {
-      missing.push({ file, target: license, vendorLicenseUnproven: true });
-    }
-    // Exact upstream source was independently audited: no require/import/eval/
-    // Function calls. Any source change fails the digest, never broadens CJS.
-    continue;
-  }
   const module = new vm.SourceTextModule(source);
   for (const spec of module.dependencySpecifiers) edge(file, spec, 'import');
   // Conservative source scan: unsupported computed dynamic imports are held.
   // It may over-report text examples; it never executes them to infer a target.
-  const scan = source;
+  // The import-structure guard's own reviewed regex is not an import call.
+  const scan = file === 'scripts/guard-import-structure.mjs'
+    ? source.replace("const IMPORT_START_PATTERN = /^\\s*import(?:\\s+|\\{|'|\")/;", '') : source;
   const call = /\bimport(?:(?:\s+)|(?:\/\*[\s\S]*?\*\/)|(?:\/\/[^\r\n]*[\r\n]))*\(/g;
   for (const match of scan.matchAll(call)) {
     const tail = scan.slice(match.index + match[0].length);

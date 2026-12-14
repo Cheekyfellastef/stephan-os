@@ -287,9 +287,6 @@ const NATURAL_EXACT = new Set([
   'scripts/qwen35-canary.mjs',
   'scripts/windows/read-sovereign-maintenance-owner-v2.ps1',
   'scripts/windows/stephanos-core-process-observation.ps1',
-  // Fresh original-caretaker caller only. Checkout proof never starts the
-  // protected observer task or supplies its independent installed qualification.
-  'scripts/windows/sovereign-owner-observation-client-v1.ps1',
   'scripts/sovereign-fixed-runtime-empty-version-quarantine-v1.mjs',
   'scripts/windows/quarantine-sovereign-fixed-runtime-empty-version-v1.ps1',
   // These private operations capture and hash-check their exact helper pairs
@@ -415,18 +412,6 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
-  // Exact offline native build inputs. Source adoption never compiles,
-  // installs, starts or qualifies the separately approved observer profile.
-  'scripts/windows/SovereignOwnerObservationNativeV1.cs',
-  'scripts/windows/SovereignOwnerObservationIdentityV1.cs',
-  'scripts/windows/SovereignOwnerObservationPipeV1.cs',
-  'scripts/windows/SovereignOwnerObservationNativeSupportV1.h',
-  'scripts/windows/SovereignOwnerObservationLauncherV1.cpp',
-  'scripts/windows/SovereignOwnerObservationInstallerV1.cpp',
-  'scripts/windows/build-sovereign-owner-observer-native-v1.ps1',
-  'scripts/build-sovereign-owner-observer-artifacts-v1.mjs',
-  'scripts/windows/test-sovereign-owner-observation-v1.ps1',
-  'scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp',
   // The GitHub Actions escrow steps import this exact helper; no resident target does.
   'scripts/codex-patch-escrow-publisher.mjs',
   // Reviewed #3616 recovery support is not imported by an admitted live host.
@@ -1326,7 +1311,6 @@ export function buildPostSyncRefreshProjection(result = {}, { beforeHead = '', a
     safeRefreshesCompleted: result.safeRefreshesCompleted === true,
     resultTargets: Array.isArray(result.results) ? result.results.map((entry) => {
       const governorProof = projectPostSyncGovernorProof(entry.governorProof, afterHead);
-      const governorDiagnostic = projectPostSyncGovernorDiagnosticV1(ignitionOwnData(entry)?.governorDiagnostic, afterHead);
       const governorRequired = entry.targetId === POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER && plan.governorRefreshRequired === true;
       const relayProof = projectPostSyncSovereignRelayProof(entry.sovereignRelayProof, afterHead);
       const relayObservation = projectPostSyncSovereignRelayObservation(entry.sovereignRelayObservation, afterHead);
@@ -1343,8 +1327,6 @@ export function buildPostSyncRefreshProjection(result = {}, { beforeHead = '', a
           ? 'SOVEREIGN_RELAY_REFRESH_PROOF_UNPROVEN' : governorRequired && !governorProof
             ? 'SOVEREIGN_GOVERNOR_REFRESH_PROOF_UNPROVEN' : 'REFRESH_TARGET_PROOF_FAILED')),
         ...(governorProof ? { governorProof } : {}),
-        ...(entry.targetId === POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER && governorDiagnostic
-          ? { governorDiagnostic } : {}),
         ...(relayProof ? { sovereignRelayProof: relayProof } : {}),
         ...(relayObservation ? { sovereignRelayObservation: relayObservation } : {}),
       };
@@ -1362,69 +1344,6 @@ export function buildPostSyncRefreshProjection(result = {}, { beforeHead = '', a
 
 // Startup may waive one optional hold; a displayed blocker is not a complete
 // account of the canonical owner's remaining source-adoption obligations.
-// Advisory evidence from the original fixed caretaker. It cannot qualify an
-// adoption, create execution custody, or replace a missing native governor proof.
-export const POST_SYNC_GOVERNOR_DIAGNOSTIC_SCHEMA_V1 = 'stephanos.post-sync-governor-diagnostic.v1';
-const GOVERNOR_DIAGNOSTIC_BLOCKERS_V1 = new Set([
-  '', 'UNKNOWN', 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_SCRIPT_MISSING',
-  'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_POWERSHELL_MISSING',
-  'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_BUSY',
-  'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN',
-  'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN',
-  'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_STALE_RECYCLE_FAILED',
-  'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_START_FAILED',
-  'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_STARTING',
-  'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_NOT_RUNNING',
-]);
-const diagnosticCounterV1 = (value, maximum) => Number.isSafeInteger(value)
-  && value >= 0 && value <= maximum ? value : null;
-
-export function projectPostSyncGovernorDiagnosticV1(input, expectedHead) {
-  const row = ignitionOwnData(input);
-  if (!row || typeof expectedHead !== 'string' || !/^[a-f0-9]{40}$/.test(expectedHead)
-    || row.schemaVersion !== POST_SYNC_GOVERNOR_DIAGNOSTIC_SCHEMA_V1
-    || row.diagnosticOnly !== true || row.sourceHead !== expectedHead
-    || typeof row.watchdogReceiptObserved !== 'boolean'
-    || ['executionAuthority','custodyReleased','sourceMutationAllowed','pcRestartAllowed']
-      .some(key => row[key] !== false)) return null;
-  const observed = row.watchdogReceiptObserved;
-  const attempts = observed ? diagnosticCounterV1(row.observationAttempts, 24) : null;
-  return Object.freeze({
-    schemaVersion: POST_SYNC_GOVERNOR_DIAGNOSTIC_SCHEMA_V1,
-    diagnosticOnly: true, sourceHead: expectedHead,
-    watchdogReceiptObserved: observed,
-    watchdogExitStatus: diagnosticCounterV1(row.watchdogExitStatus, 255),
-    blocker: observed && typeof row.blocker === 'string'
-      && GOVERNOR_DIAGNOSTIC_BLOCKERS_V1.has(row.blocker) ? row.blocker : 'UNKNOWN',
-    observationAttempts: attempts,
-    observationExhausted: attempts !== null && typeof row.observationExhausted === 'boolean'
-      ? row.observationExhausted : null,
-    opaqueProcessCount: observed ? diagnosticCounterV1(row.opaqueProcessCount, 4096) : null,
-    executionAuthority: false, custodyReleased: false,
-    sourceMutationAllowed: false, pcRestartAllowed: false,
-  });
-}
-
-export function capturePostSyncGovernorDiagnosticV1(payload, {
-  sourceHead, expectedHead, watchdogExitStatus,
-} = {}) {
-  const row = ignitionOwnData(payload);
-  const observed = row?.schemaVersion === 'stephanos.sovereign-commander-watchdog.v1'
-    && row.taskName === 'Stephanos Sovereign Commander'
-    && row.arbitraryShellAllowed === false && row.pcRestartAllowed === false
-    && row.vendorMeterRequired === false && row.externalSaasRelayRequired === false;
-  return projectPostSyncGovernorDiagnosticV1({
-    schemaVersion: POST_SYNC_GOVERNOR_DIAGNOSTIC_SCHEMA_V1,
-    diagnosticOnly: true, sourceHead, watchdogReceiptObserved: observed,
-    watchdogExitStatus, blocker: observed ? row.vrResourceGovernorBlocker : 'UNKNOWN',
-    observationAttempts: observed ? row.vrResourceGovernorObservationAttempts : null,
-    observationExhausted: observed ? row.vrResourceGovernorObservationExhausted : null,
-    opaqueProcessCount: observed ? row.vrResourceGovernorOpaqueProcessCount : null,
-    executionAuthority: false, custodyReleased: false,
-    sourceMutationAllowed: false, pcRestartAllowed: false,
-  }, expectedHead);
-}
-
 export const IGNITION_REFRESH_OBLIGATION_SCHEMA_V1 = 'stephanos.ignition-refresh-obligations.v1';
 export const IGNITION_SETTLED_REFRESH_SCHEMA_V1 = 'stephanos.ignition-settled-refresh.v1';
 const IGNITION_REFRESH_COUNTS = Object.freeze(['changedPathCount', 'noRuntimePathCount', 'unknownPathCount',
