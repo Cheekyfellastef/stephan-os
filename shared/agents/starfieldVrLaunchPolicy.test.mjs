@@ -176,6 +176,13 @@ test('Starfield2VR identity matching does not grant unauthenticated launch autho
     files: profile.provider.files, gameExecutableSha256: profile.game.executableSha256,
     gameVersion: profile.game.version, distribution: profile.game.distribution,
     qualification: profile.provider.qualification,
+  }), ['starfield2vr-launch-guard-not-authorized']);
+  Object.assign(profile.provider.qualification, { diagnosticOnly: false, deploymentAllowed: true });
+  assert.deepEqual(starfield2VrQualificationBlockers({
+    version: profile.provider.version, candidateDigest: profile.provider.candidateDigest,
+    files: profile.provider.files, gameExecutableSha256: profile.game.executableSha256,
+    gameVersion: profile.game.version, distribution: profile.game.distribution,
+    qualification: profile.provider.qualification,
   }), []);
   assert.notEqual(STARFIELD_VR_LAUNCH_ACTIONS.STARFIELD2VR, STARFIELD_VR_LAUNCH_ACTIONS.MUTAR_OPENXR);
   // Even a completely self-consistent file with every claimed check set true
