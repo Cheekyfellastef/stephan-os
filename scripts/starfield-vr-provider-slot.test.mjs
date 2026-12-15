@@ -18,6 +18,8 @@ import {
   sha256File,
 } from './starfield-vr-provider-slot.mjs';
 
+import { starfield2VrQualificationBlockers } from '../shared/agents/starfieldVrLaunchPolicy.mjs';
+
 const providerSlotScript = fileURLToPath(new URL('./starfield-vr-provider-slot.mjs', import.meta.url));
 
 // Deterministic filesystem fixtures use an in-process lock adapter. The actual
@@ -895,4 +897,162 @@ test('real OS-lifetime exclusion rejects competing CLI writers and releases afte
   const rolledBack = spawnSync(process.execPath, [providerSlotScript, '--manifest', fx.manifestPath, '--provider', 'mutar-openxr', '--rollback', '--apply'], { encoding: 'utf8' });
   assert.equal(rolledBack.status, 0, rolledBack.stderr);
   await assertOriginalImages(fx);
+});
+
+// #1904 launch guard: one genuinely valid full test fixture and seven distinct invalid variants
+// All tests must supply matching candidate/game identity to outer checker; the valid case has zero blockers,
+// the seven denial cases each have exactly one launch-guard blocker plus their own mismatch blockers.
+const validFullQualification = {
+  schemaVersion: 'stephanos.starfield-vr-provider-qualification.v1',
+  verdict: 'STARFIELD_VR_PROVIDER_QUALIFIED',
+  provider: 'starfield2vr',
+  repository: 'Kingmemarley/Starfield2VR',
+  version: 'v1.3.0',
+  candidateDigest: 'a'.repeat(64),
+  gameExecutableSha256: 'b'.repeat(64),
+  gameVersion: '1.16.244',
+  distribution: 'steam',
+  openxrRuntime: 'meta',
+  transport: 'meta-air-link',
+  evidencePacketSha256: 'd'.repeat(64),
+  verifiedAtUtc: new Date().toISOString(),
+  checks: { compatibility: true, dependencies: true, localPatches: true, startup: true, saveLoad: true, rollback: true },
+  files: [
+    { role: 'injection-proxy', sha256: 'e'.repeat(64) },
+    { role: 'openxr-loader', sha256: 'f'.repeat(64) },
+  ],
+  diagnosticOnly: false,
+  deploymentAllowed: true,
+};
+
+const validFiles = [
+  { role: 'injection-proxy', sha256: 'e'.repeat(64) },
+  { role: 'openxr-loader', sha256: 'f'.repeat(64) },
+];
+
+// Test 1: genuinely valid full fixture with matching candidate/game identity - zero blockers expected
+test('#1904 launch guard: genuinely valid full fixture passes all checks including launch guard', () => {
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: validFullQualification,
+  });
+  assert.equal(blockers.length, 0, `Expected zero blockers for valid fixture, got: ${blockers.join(', ')}`);
+});
+
+// Test 2: launch guard denied - diagnosticOnly=true (seven pre-existing identity checks still pass)
+test('#1904 launch guard: denies diagnosticOnly=true with full valid identity', () => {
+  const proof = { ...validFullQualification, diagnosticOnly: true };
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: proof,
+  });
+  const guardBlockers = blockers.filter(b => b === 'starfield2vr-launch-guard-not-authorized');
+  assert.equal(guardBlockers.length, 1, 'Expected exactly one launch-guard blocker for diagnosticOnly=true');
+});
+
+// Test 3: launch guard denied - deploymentAllowed=false (seven pre-existing identity checks still pass)
+test('#1904 launch guard: denies deploymentAllowed=false with full valid identity', () => {
+  const proof = { ...validFullQualification, deploymentAllowed: false };
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: proof,
+  });
+  const guardBlockers = blockers.filter(b => b === 'starfield2vr-launch-guard-not-authorized');
+  assert.equal(guardBlockers.length, 1, 'Expected exactly one launch-guard blocker for deploymentAllowed=false');
+});
+
+// Test 4: launch guard denied - absent diagnosticOnly field (seven pre-existing identity checks still pass)
+test('#1904 launch guard: denies absent diagnosticOnly with full valid identity', () => {
+  const proof = { ...validFullQualification };
+  delete proof.diagnosticOnly;
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: proof,
+  });
+  const guardBlockers = blockers.filter(b => b === 'starfield2vr-launch-guard-not-authorized');
+  assert.equal(guardBlockers.length, 1, 'Expected exactly one launch-guard blocker for absent diagnosticOnly');
+});
+
+// Test 5: launch guard denied - absent deploymentAllowed field (seven pre-existing identity checks still pass)
+test('#1904 launch guard: denies absent deploymentAllowed with full valid identity', () => {
+  const proof = { ...validFullQualification };
+  delete proof.deploymentAllowed;
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: proof,
+  });
+  const guardBlockers = blockers.filter(b => b === 'starfield2vr-launch-guard-not-authorized');
+  assert.equal(guardBlockers.length, 1, 'Expected exactly one launch-guard blocker for absent deploymentAllowed');
+});
+
+// Test 6: launch guard denied - string "false" instead of boolean false (seven pre-existing identity checks still pass)
+test('#1904 launch guard: denies string diagnosticOnly="false" with full valid identity', () => {
+  const proof = { ...validFullQualification, diagnosticOnly: 'false' };
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: proof,
+  });
+  const guardBlockers = blockers.filter(b => b === 'starfield2vr-launch-guard-not-authorized');
+  assert.equal(guardBlockers.length, 1, 'Expected exactly one launch-guard blocker for string diagnosticOnly');
+});
+
+// Test 7: launch guard denied - string "true" instead of boolean true (seven pre-existing identity checks still pass)
+test('#1904 launch guard: denies string deploymentAllowed="true" with full valid identity', () => {
+  const proof = { ...validFullQualification, deploymentAllowed: 'true' };
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: proof,
+  });
+  const guardBlockers = blockers.filter(b => b === 'starfield2vr-launch-guard-not-authorized');
+  assert.equal(guardBlockers.length, 1, 'Expected exactly one launch-guard blocker for string deploymentAllowed');
+});
+
+// Test 8: pre-existing mismatch checks still work - candidateDigest mismatch blocks independently
+test('#1904 pre-existing checks: candidateDigest mismatch blocks even with valid launch guard', () => {
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'wrong'.repeat(16), // Different from proof.candidateDigest
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: validFullQualification,
+  });
+  assert.ok(blockers.includes('starfield2vr-qualification-candidate-mismatch'), 'Should block on candidate mismatch');
+  assert.ok(!blockers.includes('starfield2vr-launch-guard-not-authorized'), 'Launch guard should pass');
 });

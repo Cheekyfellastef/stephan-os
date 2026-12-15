@@ -60,12 +60,20 @@ export function inspectStarfield2VrNativeQualification() {
 // The native qualification owner supplies this evidence after proving a staged
 // candidate. Presence of upstream release metadata or another provider's proof
 // cannot qualify Starfield2VR. This function compares identity; it creates none.
+// Protected launch-policy blob 8f65c7157d086d122a3ba8a3b01053016de4d013
 export function starfield2VrQualificationBlockers({
   version, candidateDigest, files, gameExecutableSha256, gameVersion, distribution,
   qualification, now = new Date(),
 } = {}) {
   const blockers = [];
   const proof = qualification && typeof qualification === 'object' && !Array.isArray(qualification) ? qualification : {};
+
+  // #1904 launch guard: reject denied, contradictory, absent, string, or partial variants
+  addBlocker(blockers,
+    proof.diagnosticOnly !== false || proof.deploymentAllowed !== true,
+    'starfield2vr-launch-guard-not-authorized',
+  );
+
   addBlocker(blockers, proof.schemaVersion !== STARFIELD_VR_PROVIDER_QUALIFICATION_SCHEMA
     || proof.verdict !== 'STARFIELD_VR_PROVIDER_QUALIFIED', 'starfield2vr-qualification-missing');
   addBlocker(blockers, proof.provider !== 'starfield2vr' || proof.repository !== STARFIELD2VR_REPOSITORY,
