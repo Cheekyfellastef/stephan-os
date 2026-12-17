@@ -135,6 +135,7 @@ export async function enterHolodeckBaseline({
   xrWebGLLayerCtor = globalThis.XRWebGLLayer,
   rendererFactory = createHolodeckRoomRenderer,
   textureImage = null,
+  gateRoomPreview = false,
   onFrame = () => {},
   onLocomotionStatus = () => {},
   onCubeStatus = () => {},
@@ -236,11 +237,14 @@ export async function enterHolodeckBaseline({
       }), sessionClosed]);
     requireActive();
 
-    renderer = rendererFactory({ gl, screen, comfort, furniture, textureImage });
+    const gatePreviewEnabled = gateRoomPreview === true;
+    renderer = rendererFactory({ gl, screen, comfort, furniture, textureImage,
+      ...(gatePreviewEnabled ? {gateRoomPreview: true} : {}) });
     requireActive();
     const locomotion = createHolodeckLocomotion({ room: renderer.geometry.room,
       obstacles: furniture?[]:renderer.geometry.obstacles, comfort,
-      floorRelativeY: referenceSpaceType === 'local-floor' });
+      floorRelativeY: referenceSpaceType === 'local-floor',
+      ...(gatePreviewEnabled ? {multiRegion: true} : {}) });
     cubeInteraction = createHolodeckCubeInteraction({scene:cubeScene});
     screenInput = createHolodeckScreenInput({screen,comfort,furniture});
     furnitureInput = createHolodeckFurnitureInteraction({furniture,cubeScene});

@@ -1,3 +1,5 @@
+import { appendGateRoomToHolodeckGeometry } from './gate-room-geometry-v1.mjs';
+import { addCorridorEntrance, mergeCorridorObstacles } from './holodeck-corridor-integration-v1.mjs';
 import { applyHolodeckLocomotionToView } from './holodeck-locomotion-v1.mjs';
 import { HOLODECK_ROOM, HOLODECK_TABLE, HOLODECK_CUBE, HOLODECK_CUBES, HOLODECK_OBSTACLES, HOLODECK_DISPLAY, HOLODECK_CONSOLE, ONEILL_CYLINDER_VIEWPORTS } from './holodeck-layout-v1.mjs';
 import { HOLODECK_TABLE_SURFACE, HOLODECK_TABLE_BASE, HOLODECK_CONSOLE_SUPPORTS, HOLODECK_CONSOLE_TRAY } from './holodeck-layout-v1.mjs';
@@ -230,7 +232,7 @@ function renderViewportScene(g, viewport, time = 0) {
   }
 }
 
-export function createHolodeckRoomGeometry({keyboardTilt=0}={}) {
+export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false}={}) {
   const g = { positions: [], colors: [], solidPositions: [], solidColors: [], normals: [], emissions: [], texCoords: [] };
   const { halfWidth:w, frontZ:f, backZ:b, height:h } = HOLODECK_ROOM;
   const furnitureRanges={};
@@ -342,12 +344,13 @@ export function createHolodeckRoomGeometry({keyboardTilt=0}={}) {
     line(g,[side*1.3,0.08,-4.734],[side*1.3,0.82,-4.734],CYAN);
   }
   endFurniture('keyboard');
+  if (gateRoomPreview===true) addCorridorEntrance(g, HOLODECK_ROOM);
   const arrays=Object.fromEntries(Object.entries(g).map(([key,value])=>[key,new Float32Array(value)]));
   if(keyboardTilt!==0)tiltKeyboardArrays(arrays,arrays,keyboardRanges,keyboardTilt);
   return Object.freeze({
     ...arrays,keyboardRanges,furnitureRanges,
     vertexCount:g.positions.length/3, solidVertexCount:g.solidPositions.length/3,
-    primitive:'LINES', room:HOLODECK_ROOM, table:t, ideaCube:HOLODECK_CUBE, obstacles:HOLODECK_OBSTACLES,
+    primitive:'LINES', room:HOLODECK_ROOM, table:t, ideaCube:HOLODECK_CUBE, obstacles:gateRoomPreview===true?mergeCorridorObstacles(HOLODECK_OBSTACLES):HOLODECK_OBSTACLES,
   });
 }
 
@@ -485,9 +488,9 @@ function previewMatrices(width,height,eye,target) {
   return {view,projection};
 }
 
-export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null}={}) {
+export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null,gateRoomPreview=false}={}) {
   if (!gl) throw new Error('WebGL context required');
-  const geometry=createHolodeckRoomGeometry(),program=createProgram(gl),buffers=[];
+  const geometry=createHolodeckRoomGeometry({gateRoomPreview}),program=createProgram(gl),buffers=[];
   const display=screen?createHolodeckDisplayRenderer({gl,screen,comfort,furniture}):null;
   const attributes=Object.fromEntries(['Position','Color','Normal','Emission'].map(name=>[name,gl.getAttribLocation(program,`a${name}`)]));
   const texCoordLocation = gl.getAttribLocation(program, 'aTexCoord'); // UV coordinate attribute
@@ -546,6 +549,12 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
       gl.bindBuffer(gl.ARRAY_BUFFER,handle);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);
     }
   }
+  const gatePreview=gateRoomPreview===true ? (()=>{
+    const g=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle');
+    const make=data=>buffer(new Float32Array(data));
+    return {Position:make(g.solidPositions),Color:make(g.solidColors),Normal:make(g.normals),
+      Emission:make(g.emissions),TexCoord:make(g.texCoords),count:g.solidPositions.length/3};
+  })() : null;
   const cubeSolid={Position:buffer(new Float32Array()),Color:buffer(new Float32Array()),
     Normal:buffer(new Float32Array()),Emission:buffer(new Float32Array())};
   const cubeLines={Position:buffer(new Float32Array()),Color:buffer(new Float32Array())};
@@ -601,6 +610,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     gl.uniform1f(glassLocation,0);
     bind(solid); gl.drawArrays(gl.TRIANGLES,0,geometry.solidVertexCount);
     gl.uniform1i(useTextureLocation,0);
+    if (gatePreview) { bind(gatePreview); gl.drawArrays(gl.TRIANGLES,0,gatePreview.count); }
     bind(lines); gl.drawArrays(gl.LINES,0,geometry.vertexCount);
     display?.draw(projection,view);
     gl.useProgram(program);

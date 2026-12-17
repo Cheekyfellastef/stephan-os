@@ -1,7 +1,8 @@
 // Controller motion changes only the rendered room, never the headset's tracking.
 // XR thumbstick layout: https://immersive-web.github.io/webxr-gamepads-module/
 import { resolveHolodeckMovement } from './holodeck-collision-v1.mjs';
-import { HOLODECK_ROOM, HOLODECK_OBSTACLES } from './holodeck-layout-v1.mjs';
+import { resolveHolodeckMultiRegionMovement } from './holodeck-multi-region-collision-v1.mjs';
+import { HOLODECK_ROOM, HOLODECK_OBSTACLES, HOLODECK_BODY_RADIUS } from './holodeck-layout-v1.mjs';
 const DEAD_ZONE = 0.18;
 const TURN_RADIANS_PER_SECOND = Math.PI / 2;
 const SPEED = 1.2;
@@ -78,7 +79,7 @@ function rotate(x, z, yaw) {
 }
 
 export function createHolodeckLocomotion({
-  room = HOLODECK_ROOM, obstacles = HOLODECK_OBSTACLES, comfort, floorRelativeY = false,
+  room = HOLODECK_ROOM, obstacles = HOLODECK_OBSTACLES, comfort, floorRelativeY = false, multiRegion = false,
 } = {}) {
   const rig = { x: 0, y: 0, z: 0, yaw: 0 };
   let previousTime = null;
@@ -86,7 +87,7 @@ export function createHolodeckLocomotion({
   let headYaw = 0;
   let armed = false;
 
-  function update({ time, pose, input, visible = true, dynamicObstacles = [] }) {
+  function update({ time, pose, input, visible = true, dynamicObstacles = [], onWalk }) {
     rig.y = comfort?.getState().heightOffset ?? 0;
     const head = headPose(pose, headYaw);
     const elapsed = previousTime === null ? 0 : time - previousTime;
@@ -135,9 +136,16 @@ export function createHolodeckLocomotion({
       ? [...obstacles, ...dynamicObstacles] : obstacles;
     const bodyBottomY = floorRelativeY ? rig.y : undefined;
     const bodyTopY = floorRelativeY ? rig.y + head.y + BODY_HEAD_CLEARANCE : undefined;
-    const travel = resolveHolodeckMovement({ x: rig.x + tracked.x, z: rig.z + tracked.z },
-      { x: direction.x * SPEED * dt, z: direction.z * SPEED * dt },
-      { room, obstacles: collisionObstacles, bodyBottomY, bodyTopY });
+    const position = { x: rig.x + tracked.x, z: rig.z + tracked.z };
+    const delta = { x: direction.x * SPEED * dt, z: direction.z * SPEED * dt };
+    // The ordinary Holodeck keeps the existing room clamp. Only an explicit
+    // normal-entry owner opt-in uses the already bounded corridor resolver.
+    const travel = multiRegion === true
+      ? resolveHolodeckMultiRegionMovement(position, delta, {
+        radius: HOLODECK_BODY_RADIUS, dynamicObstacles: collisionObstacles, onWalk,
+      })
+      : resolveHolodeckMovement(position, delta,
+        { room, obstacles: collisionObstacles, bodyBottomY, bodyTopY });
     rig.x += travel.x;
     rig.z += travel.z;
     return { ...rig, controller: input.label, state: 'ready' };
