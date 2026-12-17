@@ -1,3 +1,8 @@
+import { appendGateRoomToHolodeckGeometry } from '../apps/spatial-bridge/gate-room-geometry-v1.mjs';
+import { createHolodeckRoomGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
+import { addCorridorEntrance, CORRIDOR_ENTRANCE, CORRIDOR_PASSAGE } from '../apps/spatial-bridge/holodeck-corridor-integration-v1.mjs';
+import { TRANSFORMED_GATE_ROOM } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
+import { HOLODECK_ROOM } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 import test from 'node:test';
 import { createHolodeckNavigationObstacles } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
 import { getCorridorGuidance, resolveHolodeckMultiRegionMovement } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
@@ -695,4 +700,61 @@ test('preview walk advances through the shared corridor, pauses while XR owns th
   assert.equal(keyboard.disabled,false);assert.equal(cubes.disabled,false);
   assert.equal(JSON.stringify(h.owner.renderer().camera.eye),original);
   assert.deepEqual(h.errors,[]);
+});
+
+const emptySolidGeometry = () => ({ positions:[], colors:[], solidPositions:[], solidColors:[], normals:[], emissions:[], texCoords:[] });
+const close = (a,b) => Math.abs(a-b)<1e-5;
+function solidTriangles(points) {
+  return Array.from({length:points.length/9},(_,i)=>Array.from(points.slice(9*i,9*i+9)));
+}
+function triangleCovers(x,y,points) {
+  const vertices=[0,3,6].map(i=>[points[i],points[i+1]]);
+  const sides=vertices.map(([ax,ay],i)=>{
+    const [bx,by]=vertices[(i+1)%3];return (bx-ax)*(y-ay)-(by-ay)*(x-ax);
+  });
+  return Math.abs(sides.reduce((sum,v)=>sum+v,0))>1e-8 &&
+    (sides.every(v=>v>=-1e-8)||sides.every(v=>v<=1e-8));
+}
+
+test('both real entrance meshes block side shoulders and roof while preserving the sightline through the passage',()=>{
+  const gate=appendGateRoomToHolodeckGeometry(emptySolidGeometry());
+  const holodeck=createHolodeckRoomGeometry({gateRoomPreview:true});
+  const apertureHalf=CORRIDOR_PASSAGE.width/2-.1;
+  const behind=[{geometry:holodeck,plane:HOLODECK_ROOM.backZ,headerPlane:HOLODECK_ROOM.backZ,
+    side:CORRIDOR_ENTRANCE.halfWidth},
+  {geometry:gate,plane:TRANSFORMED_GATE_ROOM.frontZ,headerPlane:TRANSFORMED_GATE_ROOM.frontZ+.01,side:apertureHalf}];
+  for(const {geometry,plane,headerPlane,side} of behind){
+    const at=z=>solidTriangles(geometry.solidPositions).filter(t=>[2,5,8].every(i=>close(t[i],z)));
+    const wall=at(plane),header=at(headerPlane);
+    for(const x of [-3.6,-side-.02,side+.02,3.6])for(const y of [.2,1.6,2.8]){
+      assert(wall.some(t=>triangleCovers(x,y,t)),'an entrance shoulder must occlude the next room');
+    }
+    for(const x of [-apertureHalf+.1,0,apertureHalf-.1]){
+      assert(!wall.some(t=>triangleCovers(x,1.6,t)),'eye-level doorway must stay open');
+      assert(header.some(t=>triangleCovers(x,CORRIDOR_PASSAGE.height+.08,t)),'no sightline above the corridor roof');
+    }
+  }
+});
+
+test('corridor side has two non-degenerate triangles and the roof stays out of the viewport texture band and cornice overlap',()=>{
+  const g=emptySolidGeometry();addCorridorEntrance(g);
+  const right=CORRIDOR_PASSAGE.width/2-.1,end=CORRIDOR_ENTRANCE.z+CORRIDOR_PASSAGE.length;
+  const walls=[],roofs=[],overlaps=[];
+  solidTriangles(g.solidPositions).forEach((t,i)=>{
+    if([0,3,6].every(j=>close(t[j],right))&&close(Math.min(t[2],t[5],t[8]),CORRIDOR_ENTRANCE.z)&&
+      close(Math.max(t[2],t[5],t[8]),end)){
+      const area=Math.abs((t[4]-t[1])*(t[8]-t[2])-(t[5]-t[2])*(t[7]-t[1]))/2;
+      if(area>1e-8)walls.push(area);
+    }
+    if(![1,4,7].every(j=>close(t[j],CORRIDOR_PASSAGE.height)))return;
+    const area=Math.abs((t[3]-t[0])*(t[8]-t[2])-(t[6]-t[0])*(t[5]-t[2]))/2;
+    if(area<=1e-8||Math.min(t[2],t[5],t[8])>=end-1e-5)return;
+    const shade=g.emissions[i*3];
+    if(shade>.55&&shade<.99)roofs.push(area);else overlaps.push(area);
+  });
+  assert.equal(walls.length,2);
+  assert(walls.every(a=>close(a,CORRIDOR_PASSAGE.height*CORRIDOR_PASSAGE.length/2)));
+  assert.equal(roofs.length,2);
+  assert(roofs.every(a=>close(a,right*CORRIDOR_PASSAGE.length)));
+  assert.deepEqual(overlaps,[],'no other triangles should share the roof depth before the exit');
 });
