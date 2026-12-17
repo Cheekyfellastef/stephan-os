@@ -1,5 +1,5 @@
 import { appendGateRoomToHolodeckGeometry } from './gate-room-geometry-v1.mjs';
-import { addCorridorEntrance, mergeCorridorObstacles } from './holodeck-corridor-integration-v1.mjs';
+import { addCorridorEntrance, CORRIDOR_ENTRANCE, CORRIDOR_PASSAGE, mergeCorridorObstacles } from './holodeck-corridor-integration-v1.mjs';
 import { applyHolodeckLocomotionToView } from './holodeck-locomotion-v1.mjs';
 import { HOLODECK_ROOM, HOLODECK_TABLE, HOLODECK_CUBE, HOLODECK_CUBES, HOLODECK_OBSTACLES, HOLODECK_DISPLAY, HOLODECK_CONSOLE, ONEILL_CYLINDER_VIEWPORTS } from './holodeck-layout-v1.mjs';
 import { HOLODECK_TABLE_SURFACE, HOLODECK_TABLE_BASE, HOLODECK_CONSOLE_SUPPORTS, HOLODECK_CONSOLE_TRAY } from './holodeck-layout-v1.mjs';
@@ -258,6 +258,19 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
   // Floor and ceiling (partial coverage)
   quad(g,[-w,0,f],[-w,0,b],[w,0,b],[w,0,f],[0.13,0.19,0.23]);
   quad(g,[-w,h,f],[w,h,f],[w,h,b],[-w,h,b],[0.19,0.26,0.31]);
+
+  // Solid depth-writing rear wall. The grid is decorative and cannot occlude
+  // the Gate Room. Only the shared corridor aperture may open this wall.
+  const rearColor=[0.16,0.23,0.29];
+  const rearWall=(left,right)=>quad(g,[left,0,b],[left,h,b],[right,h,b],[right,0,b],rearColor);
+  if(gateRoomPreview===true){
+    const {x:centre,halfWidth}=CORRIDOR_ENTRANCE;
+    rearWall(-w,centre-halfWidth);
+    rearWall(centre+halfWidth,w);
+    const top=Math.min(CORRIDOR_PASSAGE.height,h);
+    if(top<h)quad(g,[centre-halfWidth,top,b],[centre-halfWidth,h,b],
+      [centre+halfWidth,h,b],[centre+halfWidth,top,b],rearColor);
+  }else rearWall(-w,w);
 
   // Front wall remains solid (facing the operator)
   quad(g,[-w,0,f],[w,0,f],[w,h,f],[-w,h,f],[0.16,0.23,0.29]);

@@ -153,11 +153,12 @@ export function addCorridorEntrance(g, existingRoom = HOLODECK_ROOM) {
     [leftWallX, CORRIDOR_PASSAGE.height, passageEndZ], [leftWallX, CORRIDOR_PASSAGE.height, dz],
     GRID);
 
-  // Right corridor wall
+  // World-right is screen-left when walking toward the Gate Room. Use all
+  // four corners once so the second triangle does not collapse to a point.
   const rightWallX = wallHalfWidth;
   quad(g.solidPositions, g.solidColors, g.normals, g.emissions, g.texCoords,
-    [rightWallX, 0, dz], [rightWallX, CORRIDOR_PASSAGE.height, passageEndZ],
-    [rightWallX, CORRIDOR_PASSAGE.height, dz], [rightWallX, 0, dz],
+    [rightWallX, 0, dz], [rightWallX, 0, passageEndZ],
+    [rightWallX, CORRIDOR_PASSAGE.height, passageEndZ], [rightWallX, CORRIDOR_PASSAGE.height, dz],
     GRID);
 
   // Corridor floor (dark gray)
@@ -166,13 +167,13 @@ export function addCorridorEntrance(g, existingRoom = HOLODECK_ROOM) {
     [wallHalfWidth, 0, passageEndZ], [wallHalfWidth, 0, dz],
     DARK);
 
-  // Corridor ceiling with ambient lighting (emissive = 0.5 for soft glow)
+  // Keep corridor ceiling lighting outside the viewport texture-marker band.
   quad(g.solidPositions, g.solidColors, g.normals, g.emissions, g.texCoords,
     [-wallHalfWidth, CORRIDOR_PASSAGE.height, dz],
     [wallHalfWidth, CORRIDOR_PASSAGE.height, dz],
     [wallHalfWidth, CORRIDOR_PASSAGE.height, passageEndZ],
     [-wallHalfWidth, CORRIDOR_PASSAGE.height, passageEndZ],
-    ICE, 0.5);
+    ICE, 0.6);
 
   // Corridor end wall (partial, with gate room entrance opening)
   const entranceTop = GATE_ROOM_ENTRANCE.top;
@@ -192,7 +193,9 @@ export function addCorridorEntrance(g, existingRoom = HOLODECK_ROOM) {
   // Entrance aperture frame (top arch/cornice) - solid geometry
   const archHeight = 0.3;
   boxSolid(g.solidPositions, g.solidColors, g.normals, g.emissions, g.texCoords,
-    [0, entranceTop + archHeight/2, passageEndZ - 0.1],
+    // Start the cornice at the passage exit, so its underside never shares
+    // the corridor ceiling's depth plane over a nonzero area.
+    [0, entranceTop + archHeight/2, passageEndZ + 0.1],
     [CORRIDOR_ENTRANCE.halfWidth * 1.5, archHeight, 0.2],
     METAL);
 

@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { createHolodeckNavigationObstacles } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
+import { getCorridorGuidance, resolveHolodeckMultiRegionMovement } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -83,6 +85,9 @@ function previewFixture() {
   const start = html.indexOf('    const selectedCube = ');
   const end = html.indexOf("    document.getElementById('preview-cube').addEventListener", start);
   assert.ok(start > 0 && end > start);
+  const walkStart = html.indexOf('    let walkPosition = null;');
+  const walkEnd = html.indexOf('    function refreshComfortUI(', walkStart);
+  assert.ok(walkStart > 0 && walkEnd > walkStart);
   let lost = false, busy = false, nextFrame = 0, onDraw = () => {}, onCapabilityRefresh = () => {};
   const scheduled = new Map(), renderers = [], errors = [];
   const calls = { advances: 0, checkpoints: 0, draws: 0, creates: 0,
@@ -93,7 +98,7 @@ function previewFixture() {
   ];
   const makeRenderer = () => {
     const renderer = { disposed: 0, draws: 0,
-      drawPreview() { this.draws++; calls.draws++; onDraw(); },
+      drawPreview(camera) { this.draws++; this.camera=camera; calls.draws++; onDraw(); },
       dispose() { this.disposed++; } };
     renderers.push(renderer);
     return renderer;
@@ -109,9 +114,10 @@ function previewFixture() {
   const status = { textContent: 'Preview ready' };
   const elements = new Map([['preview-status', status]]);
   const document = new EventTarget();
-  Object.assign(document, { hidden: false,
+  const walkButtons = ['forward','back','left','right'].map(step=>Object.assign(new EventTarget(),{dataset:{step}}));
+  Object.assign(document, { hidden: false, querySelectorAll: selector => selector==='[data-step]'?walkButtons:[],
     getElementById: id => {
-      if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), { value: 'small', disabled: false }));
+      if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), { value: 'small', disabled: false, setAttribute(name,value){this[name]=value;} }));
       return elements.get(id);
     } });
   const window = new EventTarget(); window.devicePixelRatio = 1;
@@ -120,7 +126,7 @@ function previewFixture() {
   canvas.focus = () => { document.activeElement = canvas; };
   const comfort = { state: { heightOffset: 0.17, keyboardTilt: 37 }, flushes: 0,
     getState() { return this.state; }, flush() { this.flushes++; } };
-  const furniture = { state: { table: [0.1, 0, 0.2] }, flushes: 0,
+  const furniture = { state: { table: [0.1, 0, 0.2] }, flushes: 0, obstacles: () => [],
     flush() { this.flushes++; } };
   const cubeScene = { getStates: () => cubes,
     getBody: id => ({ getState: () => cubes.find(cube => cube.id === id) }),
@@ -130,7 +136,7 @@ function previewFixture() {
   const client = { pagehide() { calls.pagehides++; } };
   const context = vm.createContext({ canvas, document, window, comfort, furniture,
     cubeScene, workspaceEntry, client, previewReady: true, immersiveActive: false,
-    attachPreviewCameraControls, previewControls: null,
+    attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles,
     previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
     screen: { render() {} }, stopMicTest() { calls.micStops++; },
     refreshCapabilities() { calls.capabilities++; return onCapabilityRefresh(); },
@@ -139,7 +145,7 @@ function previewFixture() {
     cancelAnimationFrame(id) { scheduled.delete(id); },
     console: { warn() {}, error(...args) { errors.push(args); } },
   });
-  vm.runInContext(html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
+  vm.runInContext(html.slice(walkStart,walkEnd) + '\n' + html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
     ' draw: drawPreview, play: playPreview, renderer: () => previewRenderer\n};', context);
   const event = (target, type, fields = {}) => {
     const value = new Event(type, { cancelable: type === 'webglcontextlost' });
@@ -147,7 +153,7 @@ function previewFixture() {
   };
   return { canvas, document, window, gl, status, calls, renderers, errors, cubes,
     comfort, furniture, cubeScene, workspaceEntry, client, scheduled, initialRenderer,
-    owner: context.previewOwner,
+    owner: context.previewOwner, walkButtons,
     ownership(value, active = false) { busy = value; context.immersiveActive = active; },
     onDraw(callback) { onDraw = callback; }, setLost(value) { lost = value; },
     onCapabilityRefresh(callback) { onCapabilityRefresh = callback; },
@@ -666,4 +672,27 @@ test('optional texture preserves null compatibility and accepts decoded canvas-l
     assert.equal(h.renderers[0].textureImage, textureImage);
     await h.session.end();
   }
+});
+
+test('preview walk advances through the shared corridor, pauses while XR owns the canvas, and exits to the preserved camera',()=>{
+  const h=previewFixture(),toggle=h.document.getElementById('preview-walk-mode');
+  const location=h.document.getElementById('preview-walk-location');
+  const keyboard=h.document.getElementById('comfort-preview'),cubes=h.document.getElementById('cube-inspect');
+  assert.equal(h.owner.draw(),true);
+  const original=JSON.stringify(h.owner.renderer().camera.eye);
+  h.event(toggle,'click');
+  assert.equal(toggle.textContent,'Stop walking');
+  assert.equal(location.textContent,'Holodeck');
+  assert.equal(keyboard.disabled,true);assert.equal(cubes.disabled,true);
+  const forward=h.walkButtons[0], areas=[];
+  for(let i=0;i<20;i++){h.event(forward,'click');if(location.textContent!==areas.at(-1))areas.push(location.textContent);}
+  assert.deepEqual(areas,['Holodeck','Corridor','Gate Room']);
+  const reached=JSON.stringify(h.owner.renderer().camera.eye);
+  h.ownership(true,true);h.event(forward,'click');
+  assert.equal(JSON.stringify(h.owner.renderer().camera.eye),reached);
+  h.ownership(false);h.event(toggle,'click');
+  assert.equal(toggle.textContent,'Walk through rooms');assert.equal(location.hidden,true);
+  assert.equal(keyboard.disabled,false);assert.equal(cubes.disabled,false);
+  assert.equal(JSON.stringify(h.owner.renderer().camera.eye),original);
+  assert.deepEqual(h.errors,[]);
 });
