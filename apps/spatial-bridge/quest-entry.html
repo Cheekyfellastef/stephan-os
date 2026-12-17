@@ -147,6 +147,15 @@
         <button type="button" id="preview-zoom-out" disabled>Zoom out</button>
         <button type="button" id="preview-view-reset" disabled>Reset view</button>
       </div>
+      <div class="controls" aria-label="Walk navigation">
+        <button type="button" id="preview-walk-mode" aria-pressed="false" disabled>Walk through rooms</button>
+        <button type="button" data-step="forward" disabled>Step forward</button>
+        <button type="button" data-step="back" disabled>Step back</button>
+        <button type="button" data-step="left" disabled>Step left</button>
+        <button type="button" data-step="right" disabled>Step right</button>
+      </div>
+      <p class="muted">In walk mode, drag or use arrows to look, W A S D or buttons to walk, and Home to return to the starting point.</p>
+      <p id="preview-walk-location" role="status" hidden></p>
       <label for="preview-cube">Preview cube</label>
       <select id="preview-cube"><option value="small">Small glass cube · 5.7 cm</option><option value="large">Large glass cube · 11.4 cm</option></select>
       <div class="controls" aria-label="Cube preview controls">
@@ -179,7 +188,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
 </script>
 
 <script type="module">
-    import { createHolodeckEntryLifecycle, enterHolodeckBaseline, createHolodeckCapabilityObserver } from './holodeck-baseline-v0.mjs';
+    import { createHolodeckEntryLifecycle, enterHolodeckBaseline, createHolodeckCapabilityObserver, createHolodeckNavigationObstacles } from './holodeck-baseline-v0.mjs';
     import { createHolodeckRoomRenderer } from './holodeck-room-v1.mjs';
     import { createHolodeckCubeScene } from './holodeck-cube-scene-v1.mjs';
     import { createHolodeckCubeStore } from './holodeck-cube-store-v1.mjs';
@@ -190,6 +199,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     import { createHolodeckAudioControls } from './holodeck-audio-v1.mjs';
     import { createSpatialWorkspaceTelemetryRecorderV1 } from './spatial-telemetry-client.mjs';
     import { attachPreviewCameraControls } from './preview-camera-controls.mjs';
+    import { getCorridorGuidance, resolveHolodeckMultiRegionMovement } from './holodeck-multi-region-collision-v1.mjs';
     const webxrStatus = document.getElementById('webxr-status');
     const sessionStatus = document.getElementById('session-status');
     const backendStatus = document.getElementById('backend-status');
@@ -209,6 +219,37 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     let workspaceEntry = null;
     let inspectKeyboard = false;
     let previewControls = null;
+    let walkPosition = null;
+    const walkToggle = document.getElementById('preview-walk-mode');
+    const walkLocation = document.getElementById('preview-walk-location');
+    const stepButtons = [...document.querySelectorAll('[data-step]')];
+    const startWalk = () => ({x:0,z:1.4});
+    function walkCamera() {
+      const {x,z}=walkPosition;
+      const eye=[x,1.6+comfort.getState().heightOffset,z];
+      return {eye,target:[x,eye[1],z+1]};
+    }
+    function describeWalk(blocked=false) {
+      walkLocation.hidden=!walkPosition;
+      if(!walkPosition)return;
+      const location=getCorridorGuidance(walkPosition);
+      walkLocation.textContent=(location.inGateRoom?'Gate Room':location.inCorridor?'Corridor':'Holodeck')+
+        (blocked?' · Wall or obstacle ahead':'');
+    }
+    function stepWalk(direction) {
+      if(!canDrawPreview()||!walkPosition)return;
+      const {eye,target}=previewControls.getCamera(walkCamera());
+      const x=target[0]-eye[0],z=target[2]-eye[2],length=Math.hypot(x,z);
+      if(length<1e-6)return;
+      const [forward,side]={forward:[1,0],back:[-1,0],left:[0,-1],right:[0,1]}[direction];
+      const delta={x:(x*forward-z*side)*.36/length,z:(z*forward+x*side)*.36/length};
+      const moved=resolveHolodeckMultiRegionMovement(walkPosition,delta,{dynamicObstacles:createHolodeckNavigationObstacles({
+        cubeStates:cubeScene.getStates(),furnitureObstacles:furniture.obstacles(),
+      })});
+      walkPosition={x:walkPosition.x+moved.x,z:walkPosition.z+moved.z};
+      describeWalk(Math.hypot(moved.x,moved.z)<.02);
+      drawPreview();
+    }
     function refreshComfortUI(state) {
       for(const mode of ['seated','standing'])document.getElementById('comfort-'+mode).setAttribute('aria-pressed',String(state.mode===mode));
       const height=Math.round(state.heightOffset*100),tilt=state.keyboardTilt;
@@ -446,19 +487,36 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       const enabled = previewControls?.syncEnabled() ?? false;
       const view = previewControls?.getState();
       canvas.setAttribute('aria-disabled', String(!enabled));
-      document.getElementById('preview-zoom-in').disabled = !enabled || !view?.canZoomIn;
-      document.getElementById('preview-zoom-out').disabled = !enabled || !view?.canZoomOut;
-      document.getElementById('preview-view-reset').disabled = !enabled || view?.isDefault;
-      document.getElementById('comfort-preview').disabled = !enabled;
-      document.getElementById('cube-inspect').disabled = !enabled;
+      document.getElementById('preview-zoom-in').disabled = !enabled || !!walkPosition || !view?.canZoomIn;
+      document.getElementById('preview-zoom-out').disabled = !enabled || !!walkPosition || !view?.canZoomOut;
+      document.getElementById('preview-view-reset').disabled = !enabled || (!walkPosition && view?.isDefault);
+      walkToggle.disabled=!enabled;
+      walkToggle.setAttribute('aria-pressed',String(!!walkPosition));
+      walkToggle.textContent=walkPosition?'Stop walking':'Walk through rooms';
+      for (const button of stepButtons) button.disabled=!enabled||!walkPosition;
+      document.getElementById('comfort-preview').disabled = !enabled || !!walkPosition;
+      document.getElementById('cube-inspect').disabled = !enabled || !!walkPosition;
     }
     previewControls = attachPreviewCameraControls({ canvas, isEnabled: canDrawPreview,
       onChange: () => { refreshPreviewControls(); drawPreview(); } });
     for (const [id, action] of [
       ['preview-zoom-in', () => previewControls.zoom(1 / 1.2)],
       ['preview-zoom-out', () => previewControls.zoom(1.2)],
-      ['preview-view-reset', () => previewControls.reset()],
+      ['preview-view-reset', () => {if(walkPosition)walkPosition=startWalk();previewControls.reset();describeWalk();drawPreview();}],
     ]) document.getElementById(id).addEventListener('click', action);
+    walkToggle.addEventListener('click', () => {
+      if(!canDrawPreview())return;
+      walkPosition=walkPosition?null:startWalk();
+      previewControls.reset();describeWalk();refreshPreviewControls();drawPreview();
+    });
+    for(const button of stepButtons) button.addEventListener('click',()=>stepWalk(button.dataset.step));
+    canvas.addEventListener('keydown',event=>{
+      if(!walkPosition||!canDrawPreview()||event.altKey||event.ctrlKey||event.metaKey)return;
+      if(['+','=','-','_'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();return;}
+      const step={w:'forward',s:'back',a:'left',d:'right'}[event.key.toLowerCase()];
+      if(step){event.preventDefault();stepWalk(step);}
+      if(event.key==='Home'){walkPosition=startWalk();describeWalk();drawPreview();}
+    },true);
     function stopPreviewFrame() {
       previewGeneration += 1;
       if (previewFrame !== null) cancelAnimationFrame(previewFrame);
@@ -503,7 +561,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           console.warn('⚠️ Previous WebGL error:', lastError);
         }
 
-        previewRenderer ??= createHolodeckRoomRenderer({ gl, screen, comfort, furniture, textureImage: viewportTextureImage });
+        previewRenderer ??= createHolodeckRoomRenderer({ gl, screen, comfort, furniture, textureImage: viewportTextureImage, gateRoomPreview:true });
         const scale = Math.min(window.devicePixelRatio || 1, 2);
         const width = Math.max(1, Math.round(canvas.clientWidth * scale));
         const height = Math.max(1, Math.round(canvas.clientHeight * scale));
@@ -514,7 +572,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         const distance = Math.max(0.55, Math.hypot(...cubes[0].position.map((v,i)=>v-cubes[1].position[i])) * 1.4);
         const camera = inspectKeyboard ? {eye:[2.4,1.6+comfort.getState().heightOffset,-2.4],target:[0,1.3,-5.05]}
           : inspectCube ? { target, eye:target.map((v,i)=>v+distance*[0.5,0.4,1.1][i]) } : {eye:[3.7,2.2,1.7],target:[0,1.5,-4.0]};
-        previewRenderer.drawPreview({ cube:{cubes}, ...previewControls.getCamera(camera) });
+        previewRenderer.drawPreview({ cube:{cubes}, ...previewControls.getCamera(walkPosition?walkCamera():camera) });
         if (gl.isContextLost()) { suspendLostPreview(); return false; }
 
         // Check for rendering errors
