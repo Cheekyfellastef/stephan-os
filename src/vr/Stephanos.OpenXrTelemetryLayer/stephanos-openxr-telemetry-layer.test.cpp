@@ -11,12 +11,13 @@ XrSession session = reinterpret_cast<XrSession>(2);
 uint64_t nextSwapchain = 3;
 uint32_t image = 0;
 XrResult endResult = XR_SUCCESS;
+XrResult destroyResult = XR_SUCCESS;
 const XrFrameEndInfo* receivedFrame{};
 
 XrResult XRAPI_CALL create(const XrInstanceCreateInfo*, const XrApiLayerCreateInfo*, XrInstance* out) { *out = instance; return XR_SUCCESS; }
 XrResult XRAPI_CALL destroyInstance(XrInstance) { return XR_SUCCESS; }
 XrResult XRAPI_CALL createSession(XrInstance, const XrSessionCreateInfo*, XrSession* out) { *out = session; return XR_SUCCESS; }
-XrResult XRAPI_CALL destroySession(XrSession) { return XR_SUCCESS; }
+XrResult XRAPI_CALL destroySession(XrSession) { return destroyResult; }
 XrResult XRAPI_CALL beginSession(XrSession, const XrSessionBeginInfo*) { return XR_SUCCESS; }
 XrResult XRAPI_CALL createSwapchain(XrSession, const XrSwapchainCreateInfo*, XrSwapchain* out) { *out = reinterpret_cast<XrSwapchain>(nextSwapchain++); return XR_SUCCESS; }
 XrResult XRAPI_CALL destroySwapchain(XrSwapchain) { return XR_SUCCESS; }
@@ -68,15 +69,17 @@ XrResult XRAPI_CALL gipa(XrInstance, const char* name, PFN_xrVoidFunction* funct
 }
 }
 
-int main() {
+int wmain(int argc, wchar_t** argv) {
     wchar_t tempPath[MAX_PATH]{};
     GetTempPathW(MAX_PATH, tempPath);
-    std::filesystem::path trace = std::filesystem::path(tempPath) / L"stephanos-openxr-telemetry-test.jsonl";
+    std::filesystem::path trace = std::filesystem::path(tempPath) / (L"stephanos-openxr-telemetry-test-" + std::to_wstring(GetCurrentProcessId()) + L".jsonl");
+    const bool retain = argc == 2;
+    if (retain) { trace = argv[1]; Sleep(1500); }
     std::error_code ec;
-    std::filesystem::remove(trace, ec);
+    if (!retain) std::filesystem::remove(trace, ec);
     SetEnvironmentVariableW(L"STEPHANOS_VR_TELEMETRY_TRACE_PATH", trace.c_str());
-    SetEnvironmentVariableA("STEPHANOS_VR_TELEMETRY_LAUNCH_SESSION_ID", "test-launch");
-    SetEnvironmentVariableA("STEPHANOS_VR_TELEMETRY_GAME_ID", "test-game");
+    SetEnvironmentVariableA("STEPHANOS_VR_TELEMETRY_LAUNCH_SESSION_ID", "aaaaaaaa-2222-3333-4444-555555555555");
+    SetEnvironmentVariableA("STEPHANOS_VR_TELEMETRY_GAME_ID", "starfield");
 
     XrNegotiateLoaderInfo loader{
         XR_LOADER_INTERFACE_STRUCT_LOADER_INFO, 1, sizeof(XrNegotiateLoaderInfo),
@@ -169,7 +172,18 @@ int main() {
 
     telemetryDestroySwapchain(left);
     telemetryDestroySwapchain(right);
-    telemetryDestroySession(session);
+    mock::destroyResult = XR_ERROR_RUNTIME_FAILURE;
+    assert(telemetryDestroySession(session) == XR_ERROR_RUNTIME_FAILURE);
+    assert(stephanos_vr::sessions.count(session) == 1);
+    mock::destroyResult = XR_SUCCESS;
+    assert(telemetryDestroySession(reinterpret_cast<XrSession>(99)) == XR_SUCCESS);
+    assert(telemetryDestroySession(session) == XR_SUCCESS);
+    assert(telemetryDestroySession(session) == XR_SUCCESS);
+    {
+        std::ifstream preClose(trace);
+        const std::string flushed((std::istreambuf_iterator<char>(preClose)), std::istreambuf_iterator<char>());
+        assert(flushed.find("\"event\":\"session_destroyed\"") != std::string::npos);
+    }
     telemetryDestroyInstance(instance);
 
     {
@@ -183,6 +197,15 @@ int main() {
 
     std::ifstream input(trace);
     std::string all((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    const std::string release = "\"event\":\"session_destroyed\"";
+    const auto releaseAt = all.find(release);
+    assert(releaseAt != std::string::npos && all.find(release, releaseAt + release.size()) == std::string::npos);
+    const auto released = all.substr(releaseAt, all.find('\n', releaseAt) - releaseAt);
+    assert(released.find("\"sessionSerial\":1") != std::string::npos);
+    assert(released.find("\"pid\":" + std::to_string(GetCurrentProcessId()) + ",") != std::string::npos);
+    assert(released.find("\"processBornFiletime100ns\":\"") != std::string::npos);
+    assert(released.find("\"launchSessionId\":\"aaaaaaaa-2222-3333-4444-555555555555\"") != std::string::npos);
+    assert(all.find("\"sessionSerial\":1,\"frame\":") < releaseAt);
     assert(all.find("\"event\":\"observer_ready\"") != std::string::npos);
     assert(all.find("\"visualFrameState\":\"SUBMISSION_PRESENT_PIXELS_UNOBSERVED\"") != std::string::npos);
     assert(all.find("\"visualFrameState\":\"MISSING_STEREO_EYE\"") != std::string::npos);
@@ -192,6 +215,6 @@ int main() {
 
     std::cout << "{\"passed\":true,\"gameLaunched\":false,\"frameMutation\":false,"
                  "\"stereoSubmission\":true,\"missingEyeDetection\":true,\"endFrameFailureDetection\":true}\n";
-    std::filesystem::remove(trace, ec);
+    if (!retain) std::filesystem::remove(trace, ec);
     return 0;
 }

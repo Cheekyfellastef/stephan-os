@@ -4,7 +4,8 @@ param(
     [switch]$ReadinessOnly,
     [int]$AirLinkWaitSeconds = 60,
     [string]$NodeExecutablePath = '',
-    [switch]$SimulateAirLinkForReadiness
+    [switch]$SimulateAirLinkForReadiness,
+    [switch]$RequireTitleScreenOnly
 )
 
 Set-StrictMode -Version Latest
@@ -18,6 +19,11 @@ if (-not $ProfilePath) {
 $receiptRoot = Join-Path $workspaceRoot 'vr\starfield-vr-launch-receipts'
 $latestReceiptPath = Join-Path $workspaceRoot 'vr\starfield-vr-launch-current.json'
 $latestReadinessPath = Join-Path $workspaceRoot 'vr\starfield-vr-readiness-current.json'
+$providerCachePath = Join-Path $workspaceRoot 'vr\starfield-vr-provider-cache.json'
+$providerSlotReceiptPath = Join-Path $workspaceRoot 'vr\starfield-vr-provider-slot-current.json'
+$titleScreenAdmissionPath = Join-Path $workspaceRoot 'vr\starfield2vr-title-screen-admission.json'
+$titleScreenHostBindingPath = Join-Path $workspaceRoot 'vr\starfield2vr-title-screen-host-binding.json'
+$titleScreenConsumedPath = Join-Path $workspaceRoot 'vr\starfield2vr-title-screen-consumed.json'
 $decisionScript = Join-Path $repositoryRoot 'scripts\starfield-vr-launch-decision.mjs'
 $performanceModeScript = Join-Path $repositoryRoot 'scripts\windows\starfield-vr-performance-mode.ps1'
 $gamingResourceGovernorScript = Join-Path $repositoryRoot 'scripts\windows\run-vr-resource-governor.ps1'
@@ -58,6 +64,38 @@ function Write-LaunchReceipt {
     $latestPath = if ($ReadinessOnly) { $latestReadinessPath } else { $latestReceiptPath }
     [System.IO.File]::WriteAllText($latestPath, $json + [Environment]::NewLine, $utf8NoBom)
     return $receiptPath
+}
+
+function Write-TitleScreenConsumptionReceipt {
+    if ($selectedProvider -ne 'starfield2vr' -or [string]$decision.action -ne 'LAUNCH_STARFIELD2VR_TITLE_SCREEN') {
+        return
+    }
+    if (Test-Path -LiteralPath $titleScreenConsumedPath -PathType Leaf) {
+        throw 'title-screen-attempt-already-consumed'
+    }
+    $payload = [ordered]@{
+        schemaVersion = 'stephanos.starfield2vr.title-screen-consumption.v1'
+        scope = 'title-screen-only'
+        provider = 'starfield2vr'
+        attemptId = [string]$titleScreenAdmission.attemptId
+        admissionSha256 = [string]$titleAdmissionFileObservation.sha256
+        providerSlotReceiptSha256 = [string]$providerSlotReceiptObservation.sha256
+        launchToken = $launchSessionId
+        consumedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+        processLaunchFence = $true
+    }
+    $serialized = ($payload | ConvertTo-Json -Depth 8) + [Environment]::NewLine
+    $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($serialized)
+    $stream = $null
+    try {
+        $stream = [System.IO.File]::Open($titleScreenConsumedPath,
+            [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read)
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.Flush($true)
+    }
+    finally {
+        if ($stream) { $stream.Dispose() }
+    }
 }
 
 function Show-BlockedMessage {
@@ -389,6 +427,37 @@ if ($declaredProviderFiles) {
 }
 
 $profileObservation = Get-FileObservation -Path $ProfilePath
+$providerCacheObservation = Get-FileObservation -Path $providerCachePath
+$providerSlotReceiptObservation = Get-FileObservation -Path $providerSlotReceiptPath
+$titleAdmissionFileObservation = Get-FileObservation -Path $titleScreenAdmissionPath
+$titleScreenHostBindingFileObservation = Get-FileObservation -Path $titleScreenHostBindingPath
+$titleScreenConsumedFileObservation = Get-FileObservation -Path $titleScreenConsumedPath
+$providerCache = $null
+$providerSlotReceipt = $null
+$titleScreenTrustedProducer = $null
+$titleScreenHostBinding = $null
+if ($providerCacheObservation.exists) {
+    try {
+        $providerCache = Get-Content -LiteralPath $providerCachePath -Raw | ConvertFrom-Json
+        $titleScreenTrustedProducer = $providerCache.providers.starfield2vr.titleScreenAdmissionProducer
+    }
+    catch {
+        $providerCache = $null
+        $titleScreenTrustedProducer = $null
+    }
+}
+if ($providerSlotReceiptObservation.exists) {
+    try {
+        $providerSlotReceipt = Get-Content -LiteralPath $providerSlotReceiptPath -Raw | ConvertFrom-Json
+    }
+    catch { $providerSlotReceipt = $null }
+}
+if ($titleScreenHostBindingFileObservation.exists) {
+    try {
+        $titleScreenHostBinding = Get-Content -LiteralPath $titleScreenHostBindingPath -Raw | ConvertFrom-Json
+    }
+    catch { $titleScreenHostBinding = $null }
+}
 $gameLauncherObservation = Get-FileObservation -Path $gameLaunchPath
 $gameExecutableObservation = $null
 $gameDistributionObservation = 'unknown'
@@ -398,6 +467,16 @@ if ($selectedProvider -eq 'starfield2vr') {
 }
 $companionObservation = Get-FileObservation -Path $companionExecutablePath
 $activeOpenXrRuntimePath = Get-ActiveOpenXrRuntimePath
+$titleScreenOnly = [bool]($selectedProvider -eq 'starfield2vr' -and $titleAdmissionFileObservation.exists)
+$titleScreenAdmission = $null
+if ($titleScreenOnly) {
+    try {
+        $titleScreenAdmission = Get-Content -LiteralPath $titleScreenAdmissionPath -Raw | ConvertFrom-Json
+    }
+    catch {
+        $titleScreenAdmission = $null
+    }
+}
 $sourceHead = if ([string]$env:STEPHANOS_SOURCE_HEAD -match '^[a-fA-F0-9]{40}$') {
     ([string]$env:STEPHANOS_SOURCE_HEAD).ToLowerInvariant()
 } else {
@@ -419,6 +498,19 @@ $observations = [ordered]@{
     gameDistribution = $gameDistributionObservation
     providerFiles = @($providerFiles)
     companionExecutable = $companionObservation
+    profile = $profileObservation
+    providerCache = $providerCacheObservation
+    providerSlotReceipt = $providerSlotReceipt
+    titleScreenTrustedProducer = $titleScreenTrustedProducer
+    titleScreenHostBinding = $titleScreenHostBinding
+    titleScreenHostBindingFile = $titleScreenHostBindingFileObservation
+    titleScreenConsumed = [bool]$titleScreenConsumedFileObservation.exists
+    titleScreenConsumptionFile = $titleScreenConsumedFileObservation
+    titleScreenOnly = $titleScreenOnly
+    titleScreenPhase = 'prelaunch'
+    titleScreenAdmission = $titleScreenAdmission
+    titleScreenAdapter = if ($titleScreenAdmission) { $titleScreenAdmission.adapter } else { $null }
+    titleScreenAdmissionFile = $titleAdmissionFileObservation
     metaClient = [ordered]@{
         path = $metaClientPath
         exists = [bool]($metaClientPath)
@@ -457,10 +549,17 @@ $expectedAction = switch ($selectedProvider) {
     'vorpx' { 'LAUNCH_VORPX' }
     'starfield2vr' { 'LAUNCH_STARFIELD2VR' }
 }
+if ($selectedProvider -eq 'starfield2vr' -and [string]$decision.action -eq 'LAUNCH_STARFIELD2VR_TITLE_SCREEN') {
+    $expectedAction = [string]$decision.action
+}
 if ($decision.ok -and [string]$decision.action -ne $expectedAction) {
     Complete-BlockedLaunch -Blockers @('launch-decision-provider-action-mismatch')
 }
 
+if ($RequireTitleScreenOnly -and (-not $decision.ok -or $selectedProvider -ne 'starfield2vr' -or
+    [string]$decision.action -cne 'LAUNCH_STARFIELD2VR_TITLE_SCREEN')) {
+    Complete-BlockedLaunch -Blockers @('starfield2vr-fourth-card-title-admission-not-verified')
+}
 if ($ReadinessOnly) {
     $verdict = if ($decision.ok) { 'STARFIELD_VR_LAUNCH_READY' } else { 'STARFIELD_VR_LAUNCH_BLOCKED' }
     $readinessIdentity = [ordered]@{
@@ -559,6 +658,68 @@ if ($decision.action -eq 'LAUNCH_VORPX') {
     $companionReused = [bool]$companionSession.Reused
 }
 
+if ($decision.action -eq 'LAUNCH_STARFIELD2VR_TITLE_SCREEN') {
+    $launchSessionId = [guid]::NewGuid().ToString('D')
+    $nativeWitness = $null
+    try {
+        . (Join-Path $PSScriptRoot 'starfield2vr-title-observer.ps1')
+        $titleObserver = Get-Starfield2VrTitleObserver -WorkspaceRoot $workspaceRoot -RepositoryRoot $repositoryRoot -LaunchToken $launchSessionId -NodeExecutable $NodeExecutablePath
+        $titleTxId = [string]$providerSlotReceipt.transaction.id
+        if ($titleTxId -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' -or
+            (Test-Path -LiteralPath $titleObserver.tracePath)) { throw 'starfield2vr-title-exact-transaction-or-trace-missing' }
+        Add-Type -Path (Join-Path $PSScriptRoot 'starfield2vr-title-process-exit-witness.cs')
+        New-Starfield2VrTitleTraceArea -TracePath $titleObserver.tracePath
+        Write-TitleScreenConsumptionReceipt
+        $titleChildStart = New-Starfield2VrTitleChildStartInfo -WorkspaceRoot $workspaceRoot -RepositoryRoot $repositoryRoot -LaunchToken $launchSessionId -NodeExecutable $NodeExecutablePath -ExecutablePath $launchExecutable -WorkingDirectory $workingDirectory
+        $titleGame = [Diagnostics.Process]::Start($titleChildStart)
+        $nativeWitness = [Stephanos.StarfieldTitleOnly.ProcessExitWitness]::new($titleGame,$launchExecutable,
+            [string]$titleScreenAdmission.game.executableSha256,[guid]$launchSessionId)
+        $titleGame.Dispose()
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $exited = $nativeWitness.Read([guid]$launchSessionId,$nativeWitness.ProcessId,$nativeWitness.BornFiletime)
+            if (-not $exited) { Start-Sleep -Milliseconds 125 }
+        } while (-not $exited -and $watch.Elapsed.TotalSeconds -lt 600)
+        if (-not $exited) { throw 'starfield2vr-title-game-exit-unobserved' }
+        $authority = [ordered]@{
+            attemptId = [string]$titleScreenAdmission.attemptId
+            slotTransactionId = $titleTxId
+            admissionSha256 = [string]$titleAdmissionFileObservation.sha256
+            launchToken = $launchSessionId
+            exeSha256 = $nativeWitness.ExecutableFileSha256
+        }
+        $exitObservation = [ordered]@{
+            attemptId = $authority.attemptId
+            launchToken = $launchSessionId
+            exeSha256 = $nativeWitness.ExecutableFileSha256
+            pid = $nativeWitness.ProcessId
+            bornFiletime100ns = [string]$nativeWitness.BornFiletime
+            exitFiletime100ns = [string]$exited.ExitFiletime
+            exitCode = $exited.ExitCode
+        }
+        $projection = @{attempt=$authority;process=$exitObservation;tracePath=$titleObserver.tracePath} | ConvertTo-Json -Depth 8 -Compress
+        $priorEncoding = $OutputEncoding
+        try {
+            $OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $proof = $projection | & $NodeExecutablePath (Join-Path $PSScriptRoot 'starfield2vr-title-exit-read.mjs')
+        }
+        finally { $OutputEncoding = $priorEncoding }
+        if ($LASTEXITCODE -ne 0 -or -not ($proof -join '')) { throw 'starfield2vr-title-xr-release-unobserved' }
+        $proofText = ($proof -join [Environment]::NewLine)
+        $proofPath = Join-Path (Split-Path -Parent $titleObserver.tracePath) 'exit-observation.json'
+        $proofBytes = [Text.UTF8Encoding]::new($false).GetBytes($proofText)
+        $proofFile = [IO.File]::Open($proofPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+        try { $proofFile.Write($proofBytes,0,$proofBytes.Length); $proofFile.Flush($true) }
+        finally { $proofFile.Dispose() }
+        $proofText
+        exit 0
+    }
+    catch {
+        @{state='HOLD_SLOT'; reason=$_.Exception.Message} | ConvertTo-Json -Compress
+        exit 2
+    }
+    finally { if ($nativeWitness) { $nativeWitness.Dispose() } }
+}
 try {
     $gameProcess = Start-StarfieldWithMetaAirLinkIsolation -ExecutablePath $launchExecutable -WorkingDirectory $workingDirectory -VisualTelemetry $(if ($performanceMode) { $performanceMode.visualTelemetry } else { $null })
 }

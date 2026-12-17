@@ -80,7 +80,9 @@ test('Starfield VR splash exposes bounded provider cockpit without auto-launch',
   assert.match(source, /\[System\.IO\.File\]::WriteAllText/);
   assert.match(source, /return \$true/);
   assert.match(source, /catch \{\s*return \$false/s);
-  assert.match(source, /\$preferenceSaved = Write-ProviderPreference/);
+  const preference = source.slice(source.indexOf('$preferenceSaved = if'),source.indexOf("$statusLabel.Text = 'Checking '"));
+  assert.match(preference, /if [(][$]processState.Provider -eq 'starfield2vr'[)]/);
+  assert.match(preference, /[$]true\s*\}\s*else\s*\{\s*Write-ProviderPreference/);
   assert.match(source, /provider preference could not be saved; launch is continuing/);
 
   assert.doesNotMatch(source, /\$form\.Add_Shown\(\{\s*Start-ReadinessCheck/);
@@ -106,13 +108,15 @@ test('four distinct cards fit the existing viewport and the new provider retains
   }
   assert.match(source, /starfield-vr-launch-profile-starfield2vr\.json/);
   assert.match(source, /Test-ProviderProfileConfigured -Path \$Starfield2VrProfilePath -Provider 'starfield2vr'/);
-  assert.match(source, /Start-ProviderRoute -Provider 'starfield2vr' -SelectedProfilePath \$Starfield2VrProfilePath/);
+  assert.match(source, /function Start-Starfield2VrAttendedFourthCard/);
   const handler = source.match(/\$starfield2VrButton\.Add_Click\(\{([\s\S]*?)\n\}\)/)?.[1];
   assert.ok(handler);
-  assert.doesNotMatch(handler, /mutar-openxr|AER_OBSERVE|Start-AerObserve/);
-  assert.match(source, /COMPATIBILITY PROOF PENDING/);
-  assert.match(source, /ActionText = 'Awaiting qualification'/);
-  assert.match(source, /if \(\$Provider -eq 'starfield2vr'\) \{ return \$false \}/);
+  assert.match(handler, /Start-Starfield2VrAttendedFourthCard -Sender [$]sender -EventArgs [$]eventArgs/);
+  assert.doesNotMatch(handler, /mutar-openxr|AER_OBSERVE|Start-AerObserve|Start-ProviderRoute|Start-Process/);
+  assert.match(source, /ATTENDED TEST - HOST APPROVAL REQUIRED/);
+  assert.match(source, /ActionText = 'Try Starfield2VR once'/);
+  const nativeHost = source.match(/function Resolve-Starfield2VrAttendedNativeHost [{]([\s\S]*?)\n[}]/)?.[1];
+  assert.match(nativeHost, /return [$]null/);
   assert.match(source, /starfield2vr-native-qualification-unavailable/);
   assert.match(source, /\$starfield2VrButton\.Enabled = \$released -and -not \$processState\.ProviderBusy/);
 });

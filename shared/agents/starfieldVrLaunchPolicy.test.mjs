@@ -36,7 +36,7 @@ function mutarProfile() {
     },
     evidence: {
       verdict: STARFIELD_VR_LAUNCH_EVIDENCE_VERDICT,
-      packetPath: 'C:\\Users\\Stephan Callear\\Documents\\Stephanos-openclaw-workspace\\vr\\evidence\\packet.json',
+      packetPath: 'C:\\Users\\Starfield Fixture\\Documents\\Stephanos-openclaw-workspace\\vr\\evidence\\packet.json',
       verifiedAtUtc: '2026-07-30T07:00:00.000Z',
     },
   };
@@ -162,6 +162,7 @@ function starfield2VrFixture() {
     files: profile.provider.files.map(({ role, sha256 }) => ({ role, sha256 })),
     checks: { compatibility: true, dependencies: true, localPatches: true, startup: true, saveLoad: true, rollback: true },
     verifiedAtUtc: '2026-12-01T10:00:00Z', evidencePacketSha256: hash('c'),
+    diagnosticOnly: false, deploymentAllowed: true,
   };
   observations.providerFiles = profile.provider.files.map(({ path, sha256 }) => ({ path, sha256, exists: true }));
   observations.gameExecutable = { path: gamePath, sha256: hash('a'), exists: true, version: '1.16.244' };
@@ -171,13 +172,16 @@ function starfield2VrFixture() {
 
 test('Starfield2VR identity matching does not grant unauthenticated launch authority or inherit MutaR readiness', () => {
   const { profile, observations } = starfield2VrFixture();
+  const authorizationAbsent = { ...profile.provider.qualification };
+  delete authorizationAbsent.diagnosticOnly;
+  delete authorizationAbsent.deploymentAllowed;
   assert.deepEqual(starfield2VrQualificationBlockers({
     version: profile.provider.version, candidateDigest: profile.provider.candidateDigest,
     files: profile.provider.files, gameExecutableSha256: profile.game.executableSha256,
     gameVersion: profile.game.version, distribution: profile.game.distribution,
-    qualification: profile.provider.qualification,
+    qualification: authorizationAbsent,
   }), ['starfield2vr-launch-guard-not-authorized']);
-  Object.assign(profile.provider.qualification, { diagnosticOnly: false, deploymentAllowed: true });
+
   assert.deepEqual(starfield2VrQualificationBlockers({
     version: profile.provider.version, candidateDigest: profile.provider.candidateDigest,
     files: profile.provider.files, gameExecutableSha256: profile.game.executableSha256,
