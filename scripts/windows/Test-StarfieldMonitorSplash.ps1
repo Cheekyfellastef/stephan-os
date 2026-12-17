@@ -539,10 +539,21 @@ try {
         Assert-True ([Stephanos.Starfield.MonitorPipe]::FocusBoundGame(0, '') -ceq 'game-identity-missing') 'The native focus helper lost its fail-closed process identity check'
     }
     Invoke-Fixture 'fourth provider never escapes shared custody or profile holds' {
+        $sourceFourthControl = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Test-Starfield2VrFourthCardUiEnabled' }, $true)
+        Assert-True ($null -ne $sourceFourthControl) 'Expected the actual source fourth-card UI gate'
+        Set-Item -LiteralPath 'Function:script:Test-Starfield2VrFourthCardUiEnabled' -Value ($sourceFourthControl.Body.GetScriptBlock())
+        $script:EnableStarfield2VrAttendedFourthCard = $false
         Reset-MonitorFixture
         $monitorState.Process = $null
         Set-MonitorProviderControls
-        Assert-True ($vorpxButton.Enabled -and $mutarButton.Enabled -and $starfield2VrButton.Enabled) 'Ready fourth provider is unavailable'
+        Assert-True ($vorpxButton.Enabled -and $mutarButton.Enabled -and -not $starfield2VrButton.Enabled) 'Default disabled fourth card changed other provider controls'
+        $script:EnableStarfield2VrAttendedFourthCard = $true
+        Set-MonitorProviderControls
+        Assert-True ($vorpxButton.Enabled -and $mutarButton.Enabled -and $starfield2VrButton.Enabled) 'Explicitly enabled staged fourth provider is unavailable'
+        $starfield2VrPackageStaged = $false
+        Set-MonitorProviderControls
+        Assert-True ($vorpxButton.Enabled -and $mutarButton.Enabled -and -not $starfield2VrButton.Enabled) 'Unstaged fourth package enabled or blocked other routes'
+        $starfield2VrPackageStaged = $true
         $monitorState.DurableCustodyReleased = $false
         Set-MonitorProviderControls
         Assert-True (-not $vorpxButton.Enabled -and -not $mutarButton.Enabled -and -not $starfield2VrButton.Enabled) 'Fourth provider escaped durable custody'
@@ -554,6 +565,7 @@ try {
         $processState.ProviderBusy = $true
         Set-MonitorProviderControls
         Assert-True (-not $starfield2VrButton.Enabled) 'Fourth provider escaped an active launch'
+        $script:EnableStarfield2VrAttendedFourthCard = $false
     }
     Invoke-Fixture 'serialized qualification cannot enable Starfield2VR before the native owner is commissioned' {
         $providerCachePath = Join-Path $fixtureRoot 'provider-cache.json'

@@ -691,11 +691,21 @@ function Update-HybridButton {
     }
 }
 
+function Test-Starfield2VrFourthCardUiEnabled {
+    # A staged package or title-only admission is not the attended route.
+    # Keep the fourth card disabled unless explicitly opted into this release,
+    # and preserve the same profile, package and monitor custody holds.
+    return [bool]($script:EnableStarfield2VrAttendedFourthCard -and
+        $starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and
+        $monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased -and
+        -not $monitorState.Process -and -not $processState.ProviderBusy)
+}
+
 function Set-MonitorProviderControls {
     $released = $monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased -and -not $monitorState.Process
     $vorpxButton.Enabled = $released -and -not $processState.ProviderBusy -and $vorpxProfileConfigured
     $mutarButton.Enabled = $released -and -not $processState.ProviderBusy -and $mutarProfileConfigured -and $mutarPackageStaged
-    $starfield2VrButton.Enabled = $released -and -not $processState.ProviderBusy
+    $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
     $simulationPanel.Enabled = $released -and -not $processState.ProviderBusy
     $closeButton.Text = if ($monitorState.Process) {
         if ($monitorState.CloseRequested) { 'Stopping...' } else { 'Cancel test' }
@@ -1607,7 +1617,7 @@ $starfield2VrArgs = @{
     BorderColor = [System.Drawing.Color]::FromArgb(103, 205, 163)
     CardColor = [System.Drawing.Color]::FromArgb(10, 32, 30)
     StatusColor = [System.Drawing.Color]::FromArgb(153, 231, 195)
-    Enabled = ($monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased)
+    Enabled = (Test-Starfield2VrFourthCardUiEnabled)
 }
 $starfield2VrCard = New-ProviderCard @starfield2VrArgs
 $starfield2VrButton = $starfield2VrCard.Button
@@ -2103,7 +2113,7 @@ $slotPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-        $starfield2VrButton.Enabled = ($monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
         return
     }
 
@@ -2146,7 +2156,7 @@ $slotPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
             $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-            $starfield2VrButton.Enabled = ($monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased)
+            $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
             return
         }
         $aerObserveCheckbox.Checked = $true
@@ -2174,7 +2184,7 @@ $slotPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
             $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-            $starfield2VrButton.Enabled = ($monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased)
+            $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
             $aerObserveCheckbox.Enabled = $false
         }
         return
@@ -2211,7 +2221,7 @@ $readinessPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-        $starfield2VrButton.Enabled = ($monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
         return
     }
 
@@ -2300,7 +2310,7 @@ $launchPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-        $starfield2VrButton.Enabled = ($monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
     }
 })
 
@@ -2333,7 +2343,7 @@ $launchDelayTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-        $starfield2VrButton.Enabled = ($monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
         $aerObserveCheckbox.Enabled = $false
     }
 })
@@ -2392,7 +2402,7 @@ function Start-ReadinessCheck {
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-        $starfield2VrButton.Enabled = ($monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
     }
 }
 
@@ -2473,7 +2483,7 @@ function Start-ProviderRoute {
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-        $starfield2VrButton.Enabled = ($starfield2VrRouteReady -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
     }
 }
 
