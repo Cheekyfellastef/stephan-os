@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHolodeckRoomGeometry, createHolodeckRoomRenderer } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
-import { HOLODECK_ROOM, HOLODECK_TABLE, HOLODECK_CUBE, HOLODECK_OBSTACLES, HOLODECK_BODY_RADIUS } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
+import { HOLODECK_ROOM, HOLODECK_TABLE, HOLODECK_CUBE, HOLODECK_OBSTACLES, HOLODECK_BODY_RADIUS, ONEILL_CYLINDER_VIEWPORTS } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 import { resolveHolodeckMovement } from '../apps/spatial-bridge/holodeck-collision-v1.mjs';
 import { createHolodeckLocomotion, sampleHolodeckControls } from '../apps/spatial-bridge/holodeck-locomotion-v1.mjs';
 const close = (a,b) => assert.ok(Math.abs(a-b)<0.001, `${a} != ${b}`);
@@ -28,11 +28,18 @@ function createTrackedGl() {
   const record=(key,args)=>calls.push([key,...args.map(v=>v instanceof Float32Array?Array.from(v):v)]);
   for (const key of ['shaderSource','compileShader','deleteShader','attachShader','linkProgram','deleteProgram',
     'vertexAttrib1f','vertexAttrib2f','vertexAttrib3f','bindFramebuffer','enable','depthFunc','depthMask','disable',
-    'clearColor','clear','useProgram','uniformMatrix4fv','uniform1f','uniform3f','blendFunc','cullFace','viewport',
+    'clearColor','clear','useProgram','uniformMatrix4fv','uniform1f','blendFunc','cullFace','viewport',
     'deleteBuffer','bindTexture','texParameteri','texImage2D','activeTexture','deleteTexture'])
     gl[key]=(...args)=>record(key,args);
   let boundBuffer,useTexture=0;
-  const sizes=new Map(),enabled=new Set(),attributes=new Map();
+  const sizes=new Map(),enabled=new Set(),attributes=new Map(),uniforms=new Map();
+  for (const [key,size] of [['uniform2f',2],['uniform3f',3],['uniform4f',4]]) {
+    gl[key]=(location,...values)=>{
+      assert.equal(values.length,size);
+      assert.ok(values.every(Number.isFinite),`${location}: non-finite uniform`);
+      uniforms.set(location,values);record(key,[location,...values]);
+    };
+  }
   gl.bindBuffer=(target,handle)=>{boundBuffer=handle;record('bindBuffer',[target,handle]);};
   gl.bufferData=(target,data,usage)=>{sizes.set(boundBuffer,data.byteLength);record('bufferData',[target,data,usage]);};
   gl.enableVertexAttribArray=location=>{enabled.add(location);record('enableVertexAttribArray',[location]);};
@@ -52,7 +59,19 @@ function createTrackedGl() {
       assert.ok(sizes.get(buffer)>=required,
         `${primitive} ${location}: ${sizes.get(buffer)} bytes cannot cover ${first}+${count} vertices (${required} bytes)`);
     }
+    const aperture=uniforms.get('uSideAperture');
+    if(aperture?.[3]){
+      const v=Object.values(ONEILL_CYLINDER_VIEWPORTS).find(v=>v.position[0]===aperture[0]);
+      assert.ok(v,'side aperture must identify an existing, physical window');
+      assert.deepEqual(aperture,[...v.position,Math.sign(v.position[0])]);
+      assert.deepEqual(uniforms.get('uSideHalfSize'),[v.size[1]/2,v.size[2]/2]);
+      assert.equal(primitive,gl.TRIANGLES);
+      assert.ok(count>0,'a side aperture must draw real geometry');
+      assert.equal(useTexture,0,'side aperture draws must not sample the retained center texture');
+      record('apertureDraw',[...aperture]);
+    }
     if(primitive===gl.LINES) {
+      assert.equal(aperture?.[3]??0,0,'clear aperture before room and object lines');
       assert.equal(enabled.has('aTexCoord'),false,'line vertices must not consume the solid UV buffer');
       assert.equal(useTexture,0,'line colors must not be sampled from the viewport image');
     }
@@ -84,15 +103,23 @@ test('viewport UVs align with their own solid vertices while furniture and light
     const geometry=createHolodeckRoomGeometry({keyboardTilt});
     assert.equal(geometry.texCoords.length,geometry.solidVertexCount*2);
     assert.ok(geometry.texCoords.every(Number.isFinite));
-    const viewportUvs=[];
+    const viewportUvs=[], viewportPositions=[];
     for(let vertex=0;vertex<geometry.solidVertexCount;vertex++) {
       const uv=Array.from(geometry.texCoords.slice(vertex*2,vertex*2+2));
-      if(Math.abs(geometry.emissions[vertex]-0.4)<0.00001) viewportUvs.push(uv);
+      if(Math.abs(geometry.emissions[vertex]-0.4)<0.00001) {
+        viewportUvs.push(uv);
+        viewportPositions.push(Array.from(geometry.solidPositions.slice(vertex*3,vertex*3+3)));
+      }
       else assert.deepEqual(uv,[0,0],`non-viewport vertex ${vertex}`);
     }
-    assert.equal(viewportUvs.length,18,'three windows each contain two textured triangles');
-    const quadUvs=[[0,1],[1,0],[0,0],[0,1],[1,1],[1,0]];
-    for(let window=0;window<3;window++)assert.deepEqual(viewportUvs.slice(window*6,window*6+6),quadUvs);
+    assert.deepEqual(viewportUvs,[[0,1],[1,0],[0,0],[0,1],[1,1],[1,0]],
+      'precisely the retained center window contributes two textured triangles');
+    const {position:[x,y,z],size:[,height,width]}=ONEILL_CYLINDER_VIEWPORTS.center;
+    for (const [vx,vy,vz] of viewportPositions) {
+      close(Math.abs(vx-x),width/2);
+      close(Math.abs(vy-y),height/2);
+      close(vz,z+0.10);
+    }
   }
 });
 
@@ -112,10 +139,42 @@ test('floor, ceiling and every wall have grid lines in both directions', () => {
   const segments=[];
   for (let i=0;i<g.positions.length;i+=6) segments.push(Array.from(g.positions.slice(i,i+6)));
   for (const [axis,plane,axes] of [[1,0.008,[0,2]],[1,3.192,[0,2]],
-    [0,-4.992,[1,2]],[0,4.992,[1,2]],[2,-5.992,[0,1]],[2,2.992,[0,1]]]) {
+    [2,-5.992,[0,1]],[2,2.992,[0,1]]]) {
     for (const direction of axes) assert.ok(segments.filter(s=>Math.abs(s[axis]-plane)<0.0001
       && Math.abs(s[axis+3]-plane)<0.0001 && Math.abs(s[direction]-s[direction+3])>2).length>=6,
     `missing grid axis ${direction} on plane ${axis}:${plane}`);
+  }
+});
+
+test('side grid fully surrounds both apertures without crossing the opening', () => {
+  const {positions}=createHolodeckRoomGeometry(), {height,frontZ,backZ}=HOLODECK_ROOM;
+  const eps=.0001, near=(a,b)=>Math.abs(a-b)<eps;
+  const intervals=(segments,d,fixed)=>{
+    const other=d===1?2:1;
+    return segments.filter(s=>near(s[other],fixed)&&near(s[other+3],fixed))
+      .map(s=>[Math.min(s[d],s[d+3]),Math.max(s[d],s[d+3])])
+      .filter(([start,end])=>end-start>eps).sort((a,b)=>a[0]-b[0]);
+  };
+  const check=(actual,expected)=>{
+    assert.equal(actual.length,expected.length);
+    for(let i=0;i<expected.length;i++) {
+      close(actual[i][0],expected[i][0]);close(actual[i][1],expected[i][1]);
+    }
+  };
+  for(const v of [ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right]) {
+    const [x,y,z]=v.position,[,h,w]=v.size;
+    const plane=x-Math.sign(x)*.008, y0=y-h/2,y1=y+h/2,z0=z-w/2,z1=z+w/2;
+    const segments=[];
+    for(let i=0;i<positions.length;i+=6){
+      const s=Array.from(positions.slice(i,i+6));
+      if (near(s[0],plane)&&near(s[3],plane)) segments.push(s);
+    }
+    for(let z=frontZ;z<=backZ;z+=.5) {
+      check(intervals(segments,1,z),z>z0+eps&&z<z1-eps?[[0,y0],[y1,height]]:[[0,height]]);
+    }
+    for(let y=0;y<height;y+=.5) {
+      check(intervals(segments,2,y),y>y0+eps&&y<y1-eps?[[frontZ,z0],[z1,backZ]]:[[frontZ,backZ]]);
+    }
   }
 });
 
@@ -203,7 +262,14 @@ test('lit renderer draws both eyes with distinct tracked matrices and releases G
   assert.deepEqual(renderer.drawFrame(frame,{}, {pose:{views},navigation:{x:0.4,z:-1,yaw:0.2}}),{poseAvailable:true,viewCount:2});
   assert.deepEqual(calls.filter(c=>c[0]==='viewport').map(c=>c.slice(1)),[[0,0,400,400],[400,0,400,400]]);
   assert.deepEqual(calls.filter(c=>c[0]==='drawArrays').map(c=>c[1]),
-    Array(2).fill(['TRIANGLES','LINES','TRIANGLES','TRIANGLES','TRIANGLES','TRIANGLES','LINES']).flat());
+    Array(2).fill(['TRIANGLES','TRIANGLES','TRIANGLES','LINES','TRIANGLES','TRIANGLES','TRIANGLES','TRIANGLES','LINES']).flat());
+  const expectedApertures=[ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right]
+    .map(({position})=>[...position,Math.sign(position[0])]);
+  assert.deepEqual(calls.filter(c=>c[0]==='apertureDraw').map(c=>c.slice(1)),
+    [...expectedApertures,...expectedApertures]);
+  const eyes=calls.filter(c=>c[0]==='uniform3f'&&c[1]==='uEyePosition').map(c=>c.slice(2));
+  assert.equal(eyes.length,2);
+  close(Math.hypot(...eyes[0].map((v,i)=>v-eyes[1][i])),.064);
   const matrices=calls.filter(c=>c[0]==='uniformMatrix4fv'&&c[1]==='uView').map(c=>c[3]);
   close(matrices[0][13],-1.7); close(matrices[1][13],-1.7);
   close(matrices[0][12]-matrices[1][12],0.064);
@@ -216,4 +282,25 @@ test('lit renderer draws both eyes with distinct tracked matrices and releases G
   assert.deepEqual(new Set(calls.filter(call=>call[0]==='deleteBuffer').map(call=>call[1])),new Set(resources.buffers));
   assert.deepEqual(new Set(calls.filter(call=>call[0]==='deleteTexture').map(call=>call[1])),new Set(resources.textures));
   assert.equal(calls.filter(c=>c[0]==='deleteProgram').length,1);
+});
+
+test('corridor stereo poses submit both window apertures before entering the Holodeck', () => {
+  const {gl,calls}=createTrackedGl();
+  const renderer=createHolodeckRoomRenderer({gl});
+  const matrix=(x=0,z=0)=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,0,z,1]);
+  const cameras=[{x:-0.032,z:HOLODECK_ROOM.backZ+0.32},{x:0.032,z:HOLODECK_ROOM.backZ+0.36}];
+  const views=cameras.map(({x,z},eye)=>({eye,projectionMatrix:matrix(),transform:{inverse:{matrix:matrix(-x,-z)}}}));
+  const frame={session:{renderState:{baseLayer:{framebuffer:{},getViewport:view=>({x:view.eye*400,y:0,width:400,height:400})}}}};
+  const apertures=[ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right]
+    .map(({position})=>[...position,Math.sign(position[0])]);
+  calls.length=0;
+  try {
+    renderer.drawFrame(frame,{}, {pose:{views}});
+    assert.deepEqual(calls.filter(c=>c[0]==='apertureDraw').map(c=>c.slice(1)),[...apertures,...apertures]);
+    const eyeUniforms=calls.filter(c=>c[0]==='uniform3f'&&c[1]==='uEyePosition');
+    assert.equal(eyeUniforms.length,2);
+    for(const [i,u] of eyeUniforms.entries()){
+      close(u[2],cameras[i].x);close(u[4],cameras[i].z);
+    }
+  } finally {renderer.dispose();}
 });
