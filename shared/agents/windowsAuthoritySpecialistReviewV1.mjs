@@ -917,6 +917,139 @@ function analyzeIgnitionDesktopRepair(input) {
 }
 
 
+
+const REVIEWER_3673_PR = 3673;
+const REVIEWER_3673_REPOSITORY = 'Cheekyfellastef/stephan-os';
+const REVIEWER_3673_BRANCH = 'patch-escrow/issue-1574-cbf4f4fcc0c3';
+const REVIEWER_3673_RETAINED_PARENT = 'd7cdb7bdbc3f75c7877026ede865867b96c54edd';
+const REVIEWER_3673_PROFILE = 'scripts/windows/SovereignReviewerProfileV1.cs';
+const REVIEWER_3673_INSTALLER = 'scripts/windows/install-sovereign-reviewer-profile-v1.ps1';
+const REVIEWER_3673_CONSUMER = 'scripts/sovereign-installed-reviewer-v1.mjs';
+const REVIEWER_3673_HOST = 'scripts/windows/SovereignReviewerHostV1.cs';
+const REVIEWER_3673_CHANGED_BLOBS = Object.freeze({
+  'scripts/sovereign-installed-reviewer-native-v1.test.mjs': '2ead9f18adfd0454af44519818fb0d5dfc0292fe',
+  [REVIEWER_3673_CONSUMER]: '437e302170c78fda803148b95bb127a66ed6de57',
+  'scripts/sovereign-installed-reviewer-v1.test.mjs': 'b6eaeb862beed814f9eff535a99e7ff37737e112',
+  [REVIEWER_3673_PROFILE]: '938e08e2b5b0943f42f173055d098842b292511c',
+  [REVIEWER_3673_INSTALLER]: '0b66a46e773543b6d0c8cb4638b2cd39fb1ffbb3',
+});
+const REVIEWER_3673_SOURCES = Object.freeze({
+  ...REVIEWER_3673_CHANGED_BLOBS,
+  [REVIEWER_3673_HOST]: sovereignReviewerProfile.WINDOWS_AUTHORITY_SOVEREIGN_REVIEWER_PROFILE_BLOBS_V1[REVIEWER_3673_HOST],
+});
+const REVIEWER_3673_PATHS = Object.freeze(Object.keys(REVIEWER_3673_SOURCES));
+
+function reviewer3673Receipt(eligible, findings, proofRefs = []) {
+  const clean = eligible && findings.length === 0;
+  return Object.freeze({
+    schemaVersion: 'stephanos.windows-authority-specialist-review.v1',
+    eligible, clean,
+    reviewedPaths: eligible ? REVIEWER_3673_PATHS : Object.freeze([]),
+    findings: Object.freeze(findings),
+    proofRefs: Object.freeze(proofRefs),
+    ...REVIEW_AUTHORITY_BOUNDARY,
+    installerExecutionAuthority: false, accountCreationAuthority: false, signingAuthority: false,
+    finalVerdict: clean ? 'WINDOWS_AUTHORITY_REVIEWER_3673_EXACT_SOURCE_CHECKS_CLEAN'
+      : 'WINDOWS_AUTHORITY_REVIEWER_3673_REVIEW_HELD',
+  });
+}
+
+function reviewer3673Finding(path, code) {
+  return Object.freeze({ severity: 'P0', code, summary: code, path });
+}
+
+function reviewer3673OneReversal(text, added, old, baseline) {
+  const match = text.indexOf(added);
+  return match >= 0 && text.indexOf(added, match + added.length) < 0
+    && gitBlobSha(text.slice(0, match) + old + text.slice(match + added.length)) === baseline;
+}
+
+// Independently bound only by the existing trusted hosted caller: the plain
+// input objects do not confer provenance. Its planning call has no sources;
+// its second call reads all six exact GitHub files at the reconciled head.
+function analyzeReviewer3673ExactSuccessor(input) {
+  const { sourceHead, baseSha, lineageEvidence: l, analysis: a, sources } = input;
+  const sha = /^[a-f0-9]{40}$/;
+  const c = l?.comparison;
+  const findingPaths = [REVIEWER_3673_PROFILE, REVIEWER_3673_INSTALLER];
+  const refs = Object.keys(REVIEWER_3673_CHANGED_BLOBS).map(p => 'proofs/changed-file/' + p);
+  if (input.repository !== REVIEWER_3673_REPOSITORY || !sha.test(sourceHead || '')
+    || !sha.test(baseSha || '') || sourceHead === baseSha
+    || l?.schemaVersion !== 'stephanos.windows-authority-reconciliation-lineage.v1'
+    || l?.repository !== input.repository || l.sourceHead !== sourceHead
+    || l.sourceCommitSha !== sourceHead || l.baseSha !== baseSha
+    || l.liveMainBeforeSha !== baseSha || l.liveMainAfterSha !== baseSha
+    || !ignitionDesktopArray(l.parents, 2) || l.parents[0] !== REVIEWER_3673_RETAINED_PARENT
+    || l.parents[1] !== baseSha || sourceHead === REVIEWER_3673_RETAINED_PARENT
+    || c?.status !== 'ahead' || !Number.isSafeInteger(c.aheadBy) || c.aheadBy < 1
+    || c.behindBy !== 0 || c.baseCommitSha !== baseSha || c.mergeBaseCommitSha !== baseSha
+    || a?.schemaVersion !== 'stephanos.independent-security-analysis.v1'
+    || a.verdict !== 'findings' || a.finalVerdict !== 'INDEPENDENT_SECURITY_REVIEW_FINDINGS'
+    || a.counts?.P0 !== 2 || a.counts?.P1 !== 0 || a.counts?.P2 !== 0
+    || !ignitionDesktopArray(a.findings, 2) || !ignitionDesktopArray(a.proofRefs, refs.length)
+    || new Set(a.proofRefs).size !== refs.length || refs.some(ref => !a.proofRefs.includes(ref))
+    || findingPaths.some(path => a.findings.filter(row => row?.path === path
+      && row.code === 'unsupported-high-risk-surface' && row.severity === 'P0').length !== 1)) {
+    return reviewer3673Receipt(false, []);
+  }
+  if (!ignitionDesktopArray(sources, REVIEWER_3673_PATHS.length)) {
+    return reviewer3673Receipt(true, [reviewer3673Finding(REVIEWER_3673_INSTALLER, 'reviewer-3673-complete-exact-source-required')]);
+  }
+  const contents = new Map();
+  const failures = [];
+  for (const p of REVIEWER_3673_PATHS) {
+    const rows = sources.filter(row => row?.path === p);
+    const s = rows[0];
+    const manifest = ['schemaVersion', 'repository', 'path', 'ref', 'exists', 'size', 'blobSha', 'content'];
+    if (rows.length !== 1 || !ignitionDesktopRecord(s, manifest)
+      || s.schemaVersion !== 'stephanos.windows-authority-source.v1' || s.repository !== input.repository
+      || s.ref !== sourceHead || s.exists !== true || typeof s.content !== 'string'
+      || !Number.isSafeInteger(s.size) || s.size <= 0 || s.size > 262144 || Buffer.byteLength(s.content) !== s.size
+      || typeof s.blobSha !== 'string' || !sha.test(s.blobSha) || gitBlobSha(s.content) !== s.blobSha) {
+      failures.push(reviewer3673Finding(p, 'reviewer-3673-source-custody-not-proven'));
+      continue;
+    }
+    contents.set(p, s);
+  }
+  if (failures.length) return reviewer3673Receipt(true, failures);
+  const profile = contents.get(REVIEWER_3673_PROFILE).content;
+  const installer = contents.get(REVIEWER_3673_INSTALLER).content;
+  const consumer = contents.get(REVIEWER_3673_CONSUMER).content;
+  const originalPins = sovereignReviewerProfile.WINDOWS_AUTHORITY_SOVEREIGN_REVIEWER_PROFILE_BLOBS_V1;
+  const identityGuard = [
+    'if($reviewer.Value -cne $ReviewerSid -or $reviewer.Value -ceq $installerSid){',
+    " throw 'REVIEWER_INSTALL_DISTINCT_CANONICAL_PRINCIPAL_REQUIRED'",
+    '}',
+    '',
+  ].join('\n');
+  const activeInstaller = sovereignReviewerProfile.activePowerShell(installer);
+  const installerIdentity = activeInstaller.indexOf('$installerSid=$identity.User.Value');
+  const existingReviewer = activeInstaller.indexOf('[void]$reviewer.Translate([Security.Principal.NTAccount])');
+  const distinctReviewerDeny = activeInstaller.indexOf(identityGuard);
+  const firstInstallDirectory = activeInstaller.indexOf("New-ProtectedDirectory 'C:\\Program Files\\Stephanos';New-ProtectedDirectory $root");
+  if (!(installerIdentity >= 0 && existingReviewer > installerIdentity
+    && distinctReviewerDeny > existingReviewer && firstInstallDirectory > distinctReviewerDeny
+    && reviewer3673OneReversal(installer, identityGuard, '', originalPins[REVIEWER_3673_INSTALLER]))) {
+    failures.push(reviewer3673Finding(REVIEWER_3673_INSTALLER, 'reviewer-3673-canonical-distinct-identity-before-write-not-proven'));
+  }
+  const inference = 'return pins.ActualSid==pins.Installation.ReviewerSid&&!pins.Administrator';
+  if (!reviewer3673OneReversal(profile, inference + '\n        &&pins.ActualSid!=pins.Installation.InstallerSid;',
+    inference + ';', originalPins[REVIEWER_3673_PROFILE])) {
+    failures.push(reviewer3673Finding(REVIEWER_3673_PROFILE, 'reviewer-3673-native-nonadmin-installer-separation-not-proven'));
+  }
+  const readback = '&& r.principalMatchesProfile===true&&r.principalAdministrator===false';
+  if (!reviewer3673OneReversal(consumer, readback + '\n      &&r.principalDiffersFromInstaller===true;',
+    readback + ';', '461a941d9cb796006805f484a8426ac8df56a52b')) {
+    failures.push(reviewer3673Finding(REVIEWER_3673_CONSUMER, 'reviewer-3673-observed-installer-separation-not-proven'));
+  }
+  for (const [path, row] of contents) {
+    if (row.blobSha !== REVIEWER_3673_SOURCES[path]) failures.push(reviewer3673Finding(path, 'reviewer-3673-foreign-source-change'));
+  }
+  const proofRefs = failures.length ? [] : [...contents].map(([p, row]) =>
+    'proofs/windows-authority-reviewer-3673/' + p + '@' + sourceHead + '#' + row.blobSha + ':' + row.size);
+  return reviewer3673Receipt(true, failures, proofRefs);
+}
+
 export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
   // A caller-controlled root Proxy can execute traps inside any downstream
   // specialist before composite evidence classification begins. A revoked
@@ -988,6 +1121,9 @@ export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
   // Original #2315 source-only review, never an installed native-signer qualification.
   const mailboxNative = canonicalMailboxNative.analyzeWindowsAuthorityCanonicalMailboxNativeEvidenceReviewV1(input);
   if (mailboxNative.eligible) return mailboxNative;
+  if (input.prNumber === REVIEWER_3673_PR && input.branch === REVIEWER_3673_BRANCH) {
+    return analyzeReviewer3673ExactSuccessor(input);
+  }
   const sovereignReviewerProfileResult = sovereignReviewerProfile.analyzeWindowsAuthoritySovereignReviewerProfileReviewV1(input);
   if (sovereignReviewerProfileResult.eligible) return sovereignReviewerProfileResult;
   const sovereignFixedRuntimeResult = sovereignFixedRuntime.analyzeWindowsAuthoritySovereignFixedRuntimeReviewV1(input);

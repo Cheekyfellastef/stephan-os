@@ -140,7 +140,7 @@
     },
     {
       "path": "shared/agents/windowsAuthoritySpecialistReviewV1.mjs",
-      "sourceSha256": "faba681b3c6aea9fd091c1497f63fb4de4561d25c04d914ae48bcefaf18004d6",
+      "sourceSha256": "a75e2062a881da8d04ed5d047b667beddd3c36b48a6e674b6509686ee719aca5",
       "kind": "pinned-local-switchboard",
       "targets": [
         "shared/agents/windowsAuthorityCanonicalMailboxNativeEvidenceReviewV1.mjs",
