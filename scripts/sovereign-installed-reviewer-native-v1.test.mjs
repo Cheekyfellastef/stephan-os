@@ -73,9 +73,12 @@ Require (-not [bool]$governor.Invoke($null,@([string]$raw,[DateTime]$now.AddSeco
 Require (-not [bool]$governor.Invoke($null,@([string]$raw,[DateTime]$now.AddSeconds(-6)))) 'FUTURE_GOVERNOR_ACCEPTED'
 $pins=Pins;$installation=[Stephanos.Sovereign.ReviewerInstallationV1]::new()
 $installation.ReviewerSid='S-1-5-21-111-222-333-1001'
+$installation.InstallerSid=$installation.ReviewerSid
 $pinsType.GetField('Installation',$instance).SetValue($pins,$installation)
 $pinsType.GetField('ActualSid',$instance).SetValue($pins,$installation.ReviewerSid)
 $principal=$type.GetMethod('ReviewerInferencePrincipalV1',$flags)
+Require (-not [bool]$principal.Invoke($null,@($pins))) 'INSTALLER_AS_REVIEWER_ACCEPTED'
+$installation.InstallerSid='S-1-5-21-111-222-333-1003'
 Require ([bool]$principal.Invoke($null,@($pins))) 'MATCHING_NONADMIN_POLICY_REFUSED'
 $pinsType.GetField('Administrator',$instance).SetValue($pins,$true)
 Require (-not [bool]$principal.Invoke($null,@($pins))) 'ELEVATED_PRINCIPAL_ACCEPTED'
@@ -310,12 +313,21 @@ function FixedToolAclDiagnostics{
 }
 try{
  $created=$true
- & __PACKAGE__ -ReviewerSid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)|Out-Null
+ $package=__PACKAGE__
+ $sameSidRefused=$false
+ try { & $package -ReviewerSid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)|Out-Null }
+ catch { if($_.Exception.Message -cne 'REVIEWER_INSTALL_DISTINCT_CANONICAL_PRINCIPAL_REQUIRED'){throw};$sameSidRefused=$true }
+ Require ($sameSidRefused -and -not (Test-Path -LiteralPath $root)) 'INSTALLER_IDENTITY_MUST_FAIL_BEFORE_WRITE'
+ # Disposable hosted VM only. An existing disabled identity exercises translation
+ # without logging in, enabling an account or granting it any permissions.
+ $disabled=@(Get-LocalUser -ErrorAction Stop | Where-Object { $_.Enabled -eq $false -and $_.SID.Value -match '^S-1-5-21-' })
+ Require ($disabled.Count -gt 0) 'HOSTED_DISABLED_FIXTURE_IDENTITY_MISSING'
+ & $package -ReviewerSid $disabled[0].SID.Value|Out-Null
  $hostPath=[IO.Path]::Combine($root,'host.exe');$version=[IO.Path]::Combine($root,'__HEAD__')
  $first=Inspect $hostPath
  Require ($null -ne $first -and $first.codeCustodyObserved -eq $true) 'REAL_PROTECTED_READER_NOT_OPERATIONAL'
  Require ($first.sourceHead -ceq '__HEAD__' -and $first.sourceFileCount -eq 26) 'PHYSICAL_CLOSURE_IDENTITY_CHANGED'
- Require ($first.principalMatchesProfile -eq $true) 'ACTUAL_PRINCIPAL_NOT_OBSERVED'
+ Require ($first.principalMatchesProfile -eq $false) 'ACTUAL_PRINCIPAL_NOT_OBSERVED'
  Require ($first.principalAdministrator -eq $true) 'HOSTED_ELEVATED_TOKEN_NOT_OBSERVED'
  Require ($first.independentPrincipalObserved -eq $false -and $first.qualified -eq $false -and $first.physicalCommissioningProven -eq $false) 'FIXTURE_BECAME_AUTHORITY'
  $raw=@(& $hostPath --advisory);Require ($LASTEXITCODE -ne 0) 'ELEVATED_INFERENCE_ACCEPTED'
