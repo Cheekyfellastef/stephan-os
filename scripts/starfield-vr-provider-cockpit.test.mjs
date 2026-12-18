@@ -118,7 +118,15 @@ test('four distinct cards fit the existing viewport and the new provider retains
   const nativeHost = source.match(/function Resolve-Starfield2VrAttendedNativeHost [{]([\s\S]*?)\n[}]/)?.[1];
   assert.match(nativeHost, /return [$]null/);
   assert.match(source, /starfield2vr-native-qualification-unavailable/);
-  assert.match(source, /\$starfield2VrButton\.Enabled = \$released -and -not \$processState\.ProviderBusy/);
+  const cardGate = source.match(/function Test-Starfield2VrFourthCardUiEnabled \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(cardGate, 'missing the attended fourth-card eligibility gate');
+  const gateLines = cardGate.split(/\r?\n/).filter(line => !line.trimStart().startsWith('#')).join(' ').trim();
+  assert.match(gateLines, /^return \[bool\]\(\$script:EnableStarfield2VrAttendedFourthCard\s+-and\s+\$starfield2VrProfileConfigured\s+-and\s+\$starfield2VrPackageStaged\s+-and\s+\$monitorState\.ProviderSlotReleased\s+-and\s+\$monitorState\.DurableCustodyReleased\s+-and\s+-not\s+\$monitorState\.Process\s+-and\s+-not\s+\$processState\.ProviderBusy\)$/);
+  const reenableAssignments = source.match(/^\s*\$starfield2VrButton\.Enabled\s*=\s*.+$/gm) ?? [];
+  assert.ok(reenableAssignments.some(line => line.trim().endsWith('= Test-Starfield2VrFourthCardUiEnabled')));
+  for (const line of reenableAssignments) {
+    assert.match(line.trim(), /^\$starfield2VrButton\.Enabled\s*=\s*(?:Test-Starfield2VrFourthCardUiEnabled|\$false)$/);
+  }
 });
 
 test('updates use one bounded canonical child and do not gate current launch routes', async () => {

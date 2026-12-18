@@ -5,7 +5,9 @@ import { generateSpatialBridgeIcon } from '../../apps/spatial-bridge/tools/build
 
 const ENTRY = '/apps/spatial-bridge/quest-entry.html';
 const HELPER = '/apps/spatial-bridge/preview-camera-controls.mjs';
-const CACHE = 'stephanos-spatial-workspace-v1-preview-camera-v13';
+const worker = readFileSync(new URL('../../apps/spatial-bridge/service-worker.js', import.meta.url), 'utf8');
+const CACHE = /^const CACHE_NAME = '(stephanos-spatial-workspace-v1-preview-camera-v[1-9]\d*)';$/m.exec(worker)?.[1];
+if (!CACHE || Number(CACHE.split('-v').at(-1)) < 14) throw new Error('Missing fresh Gate cache epoch');
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const iconSpec = JSON.parse(readFileSync(new URL('../../apps/spatial-bridge/icons/icon-source.json', import.meta.url), 'utf8'));
 const observations = new WeakMap();

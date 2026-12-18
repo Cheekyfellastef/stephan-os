@@ -254,7 +254,7 @@ $uiSmokeTimer.Add_Tick({
                     Assert-UiSmoke ($form.ClientRectangle.Contains($card.Panel.Bounds) -and $card.Button.Visible) 'Provider card is outside the visible form'
                     if ($index -gt 0) { Assert-UiSmoke (-not $cards[$index - 1].Panel.Bounds.IntersectsWith($card.Panel.Bounds)) 'Provider cards overlap' }
                 }
-                Assert-UiSmoke ($starfield2VrCard.Status.Text -ceq 'COMPATIBILITY PROOF PENDING') 'Fourth card lost its qualification hold'
+                Assert-UiSmoke ($starfield2VrCard.Status.Text -ceq 'ATTENDED TEST - HOST APPROVAL REQUIRED') 'Fourth card did not show its required host approval'
                 $form.Add_FormClosing({ $uiSmokeState.MainClosing += 1 })
                 $updatesForm.Add_FormClosing({ $uiSmokeState.UpdatesClosing += 1 })
                 $uiSmokeState.Step = 1
