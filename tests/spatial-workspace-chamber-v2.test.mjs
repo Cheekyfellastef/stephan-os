@@ -283,3 +283,24 @@ test('lit renderer draws both eyes with distinct tracked matrices and releases G
   assert.deepEqual(new Set(calls.filter(call=>call[0]==='deleteTexture').map(call=>call[1])),new Set(resources.textures));
   assert.equal(calls.filter(c=>c[0]==='deleteProgram').length,1);
 });
+
+test('corridor stereo poses submit both window apertures before entering the Holodeck', () => {
+  const {gl,calls}=createTrackedGl();
+  const renderer=createHolodeckRoomRenderer({gl});
+  const matrix=(x=0,z=0)=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,0,z,1]);
+  const cameras=[{x:-0.032,z:HOLODECK_ROOM.backZ+0.32},{x:0.032,z:HOLODECK_ROOM.backZ+0.36}];
+  const views=cameras.map(({x,z},eye)=>({eye,projectionMatrix:matrix(),transform:{inverse:{matrix:matrix(-x,-z)}}}));
+  const frame={session:{renderState:{baseLayer:{framebuffer:{},getViewport:view=>({x:view.eye*400,y:0,width:400,height:400})}}}};
+  const apertures=[ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right]
+    .map(({position})=>[...position,Math.sign(position[0])]);
+  calls.length=0;
+  try {
+    renderer.drawFrame(frame,{}, {pose:{views}});
+    assert.deepEqual(calls.filter(c=>c[0]==='apertureDraw').map(c=>c.slice(1)),[...apertures,...apertures]);
+    const eyeUniforms=calls.filter(c=>c[0]==='uniform3f'&&c[1]==='uEyePosition');
+    assert.equal(eyeUniforms.length,2);
+    for(const [i,u] of eyeUniforms.entries()){
+      close(u[2],cameras[i].x);close(u[4],cameras[i].z);
+    }
+  } finally {renderer.dispose();}
+});
