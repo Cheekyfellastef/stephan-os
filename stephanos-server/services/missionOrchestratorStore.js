@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { KNOWN_MALFORMED_PATCH_REPAIR_V1, knownMalformedPatchEvidenceMatchesV1 } from '../../shared/agents/knownMalformedPatchRetryV1.mjs';
 import {
   appendFile,
+  lstat,
   mkdir,
   open,
   opendir,
@@ -327,7 +328,7 @@ export async function missionSnapshotMatches(state, snapshotRoot) {
   return isDeepStrictEqual(observed, buildMissionOperationsSnapshot(state));
 }
 
-async function publishSnapshot(state, snapshotRoot) {
+async function publishSnapshot(state, snapshotRoot, { durable = false } = {}) {
   if (!snapshotRoot) return { published: false, path: '' };
   const root = resolve(snapshotRoot);
   await mkdir(root, { recursive: true });
@@ -335,7 +336,7 @@ async function publishSnapshot(state, snapshotRoot) {
   // The projection omits store metadata. A parking receipt must never outlive
   // the snapshot it acknowledges, including on a retry of the same attempt.
   await atomicWriteJson(path, buildMissionOperationsSnapshot(state), {
-    durable: Boolean(state.storeMetadata?.manualWorktreeParkingV1),
+    durable: durable || Boolean(state.storeMetadata?.manualWorktreeParkingV1),
   });
   return { published: true, path };
 }
@@ -393,22 +394,214 @@ export async function createMissionRecord(input, options = {}) {
   } finally { await releaseLock(handle,lock); }
 }
 
+// This records uncertainty; it does not recover, retry, release or allocate.
+// The original custodian must reconcile persisted state, the exact creation
+// audit line and the derived snapshot under the existing mission lock.
+function missionCreationHold(state, stage, statePersistenceProven, cause) {
+  return Object.assign(new Error('MISSION_CREATION_RECONCILIATION_REQUIRED', { cause }), {
+    code: 'MISSION_CREATION_RECONCILIATION_REQUIRED',
+    missionId: state.missionId, stage, statePersistenceProven,
+    replayAllowed: false, releaseAllowed: false,
+  });
+}
+
+const CREATION_PENDING_KEY = 'pendingMissionCreationV1';
+function missionCreationIsPending(state) {
+  return Object.hasOwn(state?.storeMetadata ?? {}, CREATION_PENDING_KEY);
+}
+function requireMissionCreationSettled(state) {
+  if (missionCreationIsPending(state))
+    throw missionCreationHold(state, 'CREATION_COMMIT_PENDING', true);
+}
+function projectMissionCreationHold(state) {
+  if (!missionCreationIsPending(state)) return state;
+  return { ...state, currentPhase: 'BLOCKED', finalVerdict: 'MISSION_CREATION_RECONCILIATION_REQUIRED',
+    blockers: [...new Set([...(Array.isArray(state.blockers) ? state.blockers : []),
+      'MISSION_CREATION_RECONCILIATION_REQUIRED'])] };
+}
 async function persistMissionCreation(state, paths, options) {
+  const exactEvent = { eventId: `created-${state.missionId}`, eventType: 'MISSION_CREATED',
+    missionId: state.missionId, timestamp: state.createdAt,
+    summary: 'Mission created through bounded intent intake.' };
+  // Persist an incumbent intent before any audit/snapshot effect. A crash or
+  // partial caller failure may not turn this exact identity into runnable work.
+  const pending = withStoreMetadata(state, { [CREATION_PENDING_KEY]: {
+    schemaVersion: 'stephanos.pending-mission-creation.v1', exactEvent,
+    expectedSnapshot: Boolean(options.snapshotRoot || resolveMissionOperationsSnapshotRoot(options.env || process.env)),
+  } });
   try {
-    await writeFile(paths.statePath, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
+    await writeFile(paths.statePath, `${JSON.stringify(pending, null, 2)}\n`, { encoding: 'utf8', flag: 'wx', flush: true });
   } catch (error) {
     if (error?.code === 'EEXIST') throw new Error(`Mission already exists: ${state.missionId}`);
-    throw error;
+    // An exclusive write can leave a newly allocated partial file even on error.
+    throw missionCreationHold(state, 'STATE_WRITE_EFFECT_UNPROVEN', false, error);
   }
-  await appendFile(paths.eventPath, `${JSON.stringify({
-    eventId: `created-${state.missionId}`,
-    eventType: 'MISSION_CREATED',
-    missionId: state.missionId,
-    timestamp: state.createdAt,
-    summary: 'Mission created through bounded intent intake.',
-  })}\n`, 'utf8');
-  const snapshot = await publishSnapshot(state, options.snapshotRoot || resolveMissionOperationsSnapshotRoot(options.env || process.env));
+  try {
+    await appendFile(paths.eventPath, `${JSON.stringify(exactEvent)}\n`, { encoding: 'utf8', flush: true });
+  } catch (error) {
+    throw missionCreationHold(state, 'CREATION_AUDIT_EFFECT_UNPROVEN', true, error);
+  }
+  let snapshot;
+  try {
+    snapshot = await publishSnapshot(state, options.snapshotRoot || resolveMissionOperationsSnapshotRoot(options.env || process.env), { durable: true });
+  } catch (error) {
+    throw missionCreationHold(state, 'CREATION_SNAPSHOT_EFFECT_UNPROVEN', true, error);
+  }
+  try {
+    await atomicWriteJson(paths.statePath, state, { durable: true });
+  } catch (error) {
+    throw missionCreationHold(state, 'CREATION_FINALIZATION_EFFECT_UNPROVEN', true, error);
+  }
   return { state, statePath: paths.statePath, eventPath: paths.eventPath, snapshot };
+}
+
+
+const MAX_ORIGINAL_CREATION_STATE_BYTES = 256 * 1024;
+const MAX_ORIGINAL_CREATION_AUDIT_BYTES = 16 * 1024;
+const MAX_ORIGINAL_CREATION_SNAPSHOT_BYTES = 512 * 1024;
+
+function sourceFingerprint(s) {
+  return [s.dev, s.ino, s.mode, s.size, s.mtimeNs, s.ctimeNs].map(String).join(':');
+}
+
+async function readRetainedCreationFile(file, bound) {
+  let before;
+  try { before = await lstat(file, { bigint: true }); }
+  catch (error) { if (error?.code === 'ENOENT') return { kind: 'unobserved' }; throw error; }
+  if (!before.isFile() || before.size > BigInt(bound)) return { kind: 'ambiguous' };
+  const h = await open(file, 'r');
+  try {
+    const stamp = sourceFingerprint(before);
+    if (stamp !== sourceFingerprint(await h.stat({ bigint: true }))) return { kind: 'ambiguous' };
+    const bytes = Buffer.alloc(Number(before.size) + 1);
+    const { bytesRead } = await h.read(bytes, 0, bytes.length, 0);
+    if (bytesRead !== Number(before.size)
+        || stamp !== sourceFingerprint(await h.stat({ bigint: true }))
+        || stamp !== sourceFingerprint(await lstat(file, { bigint: true }))) return { kind: 'ambiguous' };
+    const value = bytes.subarray(0, bytesRead);
+    const raw = value.toString('utf8');
+    if (!Buffer.from(raw, 'utf8').equals(value)) return { kind: 'ambiguous' };
+    return { kind: 'observed', raw, stamp, digest: sha256(raw) };
+  } finally { await h.close(); }
+}
+
+async function readRetainedCreationFileConservatively(file, bound) {
+  try { return await readRetainedCreationFile(file, bound); }
+  catch { return { kind: 'ambiguous' }; } // A raced read or I/O error cannot prove absence.
+}
+function retainedCreationDecision(reason, detail = {}) {
+  return Object.freeze({ ok: false, reason, replayAllowed: false, releaseAllowed: false,
+    sourceMutationAllowed: false, ...detail });
+}
+
+async function inspectRetainedCreation(paths, snapshotRoot) {
+  const missionId = paths.safeId;
+  const hold = reason => ({ result: retainedCreationDecision(reason, { missionId }) });
+  const st = await readRetainedCreationFileConservatively(paths.statePath, MAX_ORIGINAL_CREATION_STATE_BYTES);
+  if (st.kind !== 'observed') return hold('ORIGINAL_CREATION_STATE_UNPROVEN');
+  let state;
+  try { state = JSON.parse(st.raw); } catch { return hold('ORIGINAL_CREATION_STATE_AMBIGUOUS'); }
+  if (!state || state.missionId !== missionId || state.revision !== 0
+      || state.updatedAt !== state.createdAt || !Number.isFinite(Date.parse(state.createdAt))
+      || state.storeMetadata?.lastEventId !== ''
+      || !Array.isArray(state.storeMetadata?.processedEventIds) || state.storeMetadata.processedEventIds.length !== 0)
+    return hold('ORIGINAL_CREATION_NOT_EXACT_INITIAL_STATE');
+  const marked = missionCreationIsPending(state);
+  const exactEvent = { eventId: 'created-' + missionId, eventType: 'MISSION_CREATED',
+    missionId, timestamp: state.createdAt, summary: 'Mission created through bounded intent intake.' };
+  if (marked) {
+    const marker = state.storeMetadata[CREATION_PENDING_KEY];
+    if (marker?.schemaVersion !== 'stephanos.pending-mission-creation.v1'
+        || marker.expectedSnapshot !== true || !isDeepStrictEqual(marker.exactEvent, exactEvent))
+      return hold('ORIGINAL_CREATION_MARKER_AMBIGUOUS');
+  }
+  const jl = await readRetainedCreationFileConservatively(paths.eventPath, MAX_ORIGINAL_CREATION_AUDIT_BYTES);
+  if (jl.kind === 'unobserved') return hold('ORIGINAL_CREATION_AUDIT_UNOBSERVED');
+  if (jl.kind !== 'observed' || jl.raw !== JSON.stringify(exactEvent) + '\n')
+    return hold('ORIGINAL_CREATION_AUDIT_AMBIGUOUS');
+  if (!snapshotRoot) return hold('ORIGINAL_CREATION_SNAPSHOT_UNPROVEN');
+  const sn = await readRetainedCreationFileConservatively(snapshotPathFor(missionId, snapshotRoot), MAX_ORIGINAL_CREATION_SNAPSHOT_BYTES);
+  if (sn.kind !== 'observed') return hold('ORIGINAL_CREATION_SNAPSHOT_UNPROVEN');
+  const clean = structuredClone(state);
+  delete clean.storeMetadata[CREATION_PENDING_KEY];
+  let reconstructed;
+  try {
+    reconstructed = withStoreMetadata(createMissionOrchestratorState({
+      ...clean, branch: clean.git?.branch, worktreePath: clean.git?.worktreePath,
+    }, { now: new Date(clean.createdAt) }), { lastEventId: '', createdBy: clean.storeMetadata?.createdBy });
+  } catch { return hold('ORIGINAL_CREATION_NOT_EXACT_INITIAL_STATE'); }
+  if (!isDeepStrictEqual(reconstructed, clean)) return hold('ORIGINAL_CREATION_NOT_EXACT_INITIAL_STATE');
+  let snap;
+  try { snap = JSON.parse(sn.raw); } catch { return hold('ORIGINAL_CREATION_SNAPSHOT_AMBIGUOUS'); }
+  if (!isDeepStrictEqual(snap, buildMissionOperationsSnapshot(clean)))
+    return hold('ORIGINAL_CREATION_SNAPSHOT_IDENTITY_MISMATCH');
+  const witness = Object.freeze({ missionId, stateSha256: st.digest, auditSha256: jl.digest,
+    snapshotSha256: sn.digest, createdAt: state.createdAt, marked });
+  return { result: retainedCreationDecision(marked ? 'ORIGINAL_CREATION_EXACT_COMMIT_CANDIDATE'
+    : 'ORIGINAL_CREATION_HISTORICALLY_COMPLETE_READ_ONLY', { missionId, witness }),
+    clean, identities: [st.stamp, jl.stamp, sn.stamp] };
+}
+
+export async function inspectRetainedOriginalMissionCreation(missionId, options = {}) {
+  const root = options.root || resolveMissionOrchestratorRoot(options.env || process.env);
+  if (!root || legacyMissionOwner(safeMissionId(missionId)) !== 'critical-2002-goal-building-self-hosting')
+    return retainedCreationDecision('ORIGINAL_CREATION_SCOPE_UNAVAILABLE');
+  return (await inspectRetainedCreation(missionPaths(root, missionId),
+    options.snapshotRoot || resolveMissionOperationsSnapshotRoot(options.env || process.env))).result;
+}
+
+// No HTTP/automation registration. The existing native custodian must bind its
+// authorized verifier. This operation cannot append or fabricate any old effect.
+export async function finalizeRetainedOriginalMissionCreation(input = {}, options = {}) {
+  const missionId = safeMissionId(input.missionId);
+  const originalAttemptId = text(input.originalAttemptId);
+  const authorize = options.authorizeOriginalMissionCreationFinalization;
+  const canonicalLeaseFence = options.withOriginalSourceLeaseFenceGuard;
+  if (legacyMissionOwner(missionId) !== 'critical-2002-goal-building-self-hosting'
+      || !/^[a-z0-9][a-z0-9._:-]{7,160}$/i.test(originalAttemptId)
+      || typeof authorize !== 'function' || typeof canonicalLeaseFence !== 'function') return retainedCreationDecision('ORIGINAL_CREATION_CUSTODY_REQUIRED', { missionId });
+  const root = options.root || resolveMissionOrchestratorRoot(options.env || process.env);
+  if (!root) return retainedCreationDecision('ORIGINAL_CREATION_SCOPE_UNAVAILABLE', { missionId });
+  const paths = missionPaths(root, missionId);
+  const snapshotRoot = options.snapshotRoot || resolveMissionOperationsSnapshotRoot(options.env || process.env);
+  const lock = await acquireLock(paths.lockPath);
+  try {
+    let entered = false;
+    // Mission lock first; canonical source-lease operation lock second.
+    return await canonicalLeaseFence(async () => {
+    if (entered) return retainedCreationDecision('ORIGINAL_CREATION_FENCE_REENTRY_REFUSED', { missionId });
+    entered = true;
+    await assertNoOtherIdentity(paths);
+    const before = await inspectRetainedCreation(paths, snapshotRoot);
+    if (before.result.reason !== 'ORIGINAL_CREATION_EXACT_COMMIT_CANDIDATE') return before.result;
+    const auth = await authorize(Object.freeze({ missionId, originalAttemptId, ...before.result.witness }));
+    const expected = before.result.witness;
+    if (auth?.schemaVersion !== 'stephanos.authorization.original-mission-creation-finalization.v1'
+        || auth.missionId !== missionId || auth.originalAttemptId !== originalAttemptId
+        || auth.exclusiveCustodyProven !== true || auth.finalizeMarkerOnly !== true
+        || !Number.isFinite(Date.parse(auth.expiresAtUtc)) || Date.parse(auth.expiresAtUtc) <= Date.now()
+        || auth.stateSha256 !== expected.stateSha256 || auth.auditSha256 !== expected.auditSha256
+        || auth.snapshotSha256 !== expected.snapshotSha256)
+      return retainedCreationDecision('ORIGINAL_CREATION_CUSTODY_UNPROVEN', { missionId });
+    const again = await inspectRetainedCreation(paths, snapshotRoot);
+    if (again.result.reason !== 'ORIGINAL_CREATION_EXACT_COMMIT_CANDIDATE'
+        || !isDeepStrictEqual(again.result.witness, expected)
+        || !isDeepStrictEqual(again.identities, before.identities))
+      return retainedCreationDecision('ORIGINAL_CREATION_EVIDENCE_CHANGED', { missionId });
+    if (Date.parse(auth.expiresAtUtc) <= Date.now())
+      return retainedCreationDecision('ORIGINAL_CREATION_CUSTODY_EXPIRED', { missionId });
+    try { await atomicWriteJson(paths.statePath, before.clean, { durable: true }); }
+    catch (error) { throw missionCreationHold(before.clean, 'CREATION_FINALIZATION_EFFECT_UNPROVEN', true, error); }
+    const done = await inspectRetainedCreation(paths, snapshotRoot);
+    if (done.result.reason !== 'ORIGINAL_CREATION_HISTORICALLY_COMPLETE_READ_ONLY'
+        || done.result.witness.stateSha256 !== sha256(JSON.stringify(before.clean, null, 2) + String.fromCharCode(10))
+        || done.result.witness.auditSha256 !== expected.auditSha256
+        || done.result.witness.snapshotSha256 !== expected.snapshotSha256)
+      throw missionCreationHold(before.clean, 'CREATION_FINALIZATION_EFFECT_UNPROVEN', true);
+    return Object.freeze({ ok: true, reason: 'ORIGINAL_CREATION_MARKER_FINALIZED', missionId,
+      originalAttemptId, replayAllowed: false, releaseAllowed: false, sourceMutationAllowed: false });
+    });
+  } finally { await releaseLock(lock, paths.lockPath); }
 }
 
 export async function readMissionRecord(missionId, options = {}) {
@@ -416,7 +609,7 @@ export async function readMissionRecord(missionId, options = {}) {
   if (!root) throw new Error('Mission orchestrator directory is not configured.');
   const paths = missionPaths(root, missionId);
   const state = JSON.parse(await readFile(paths.statePath, 'utf8'));
-  return { state, statePath: paths.statePath, eventPath: paths.eventPath };
+  return { state: projectMissionCreationHold(state), statePath: paths.statePath, eventPath: paths.eventPath };
 }
 
 export async function listMissionRecords(options = {}) {
@@ -433,7 +626,7 @@ export async function listMissionRecords(options = {}) {
   for (const entry of entries.filter((candidate) => candidate.isFile() && candidate.name.endsWith('.state.json'))) {
     try {
       const state = JSON.parse(await readFile(join(root, entry.name), 'utf8'));
-      states.push(state);
+      states.push(projectMissionCreationHold(state));
     } catch {
       states.push({
         missionId: basename(entry.name, '.state.json'),
@@ -464,6 +657,7 @@ export async function runWithMissionStatePrecondition(
   try {
     await assertNoOtherIdentity(paths);
     const stored = JSON.parse(await readFile(paths.statePath, 'utf8'));
+    requireMissionCreationSettled(stored);
     const current = await reconcilePendingQuarantineAudit(stored, paths, options);
     if (missionStatePreconditionFailed(current, precondition)) {
       return {
@@ -520,6 +714,7 @@ export async function appendMissionEvent(missionId, event, options = {}) {
   try {
     await assertNoOtherIdentity(paths);
     const stored = JSON.parse(await readFile(paths.statePath, 'utf8'));
+    requireMissionCreationSettled(stored);
     const current = await reconcilePendingQuarantineAudit(stored, paths, options);
     // Do not advance away from the only revision that can finish this attempt.
     const parking = current.storeMetadata?.manualWorktreeParkingV1;

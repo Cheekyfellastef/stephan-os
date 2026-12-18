@@ -35,6 +35,7 @@ import {
   resolveCriticalBacklogRuntimePaths,
 } from './criticalBacklogConveyorServiceCore.js';
 import { withOriginalSourceLeaseFenceGuard, readSourceMutationLease, readAuthoritativeProgrammeProjection } from './programmeAuthorityService.js';
+import { finalizeRetainedOriginalMissionCreation } from './missionOrchestratorStore.js';
 import {
   readElasticMissionControllerCapacityRoutingInput,
   resolveElasticExternalCapacityCandidates,
@@ -314,6 +315,32 @@ const MANUAL_RECOVERY = new Map([
     '38dcae45a3be2750c34532fea95ba3f2cde7c2bf77403943a775df1af9884d9e',
     'ec83de020fcddbe14279941db5e9df3d592ed7f0c3a267596261c016fc8253db']],
 ]);
+
+
+/** Existing #2002 native-owner integration only; never an intake/public route. */
+export async function finalizeExistingOriginalProgrammeCreation(input, {
+  paths, authenticateOriginalNativeCreationCustody,
+} = {}) {
+  if (!paths?.workspaceRoot || !paths?.repoRoot || !paths?.orchestratorRoot || !paths?.snapshotRoot
+      || typeof authenticateOriginalNativeCreationCustody !== 'function')
+    return Object.freeze({ ok: false, reason: 'ORIGINAL_CREATION_NATIVE_CUSTODY_ADAPTER_UNAVAILABLE',
+      replayAllowed: false, releaseAllowed: false });
+  const context = { root: paths.workspaceRoot, repoRoot: paths.repoRoot };
+  return finalizeRetainedOriginalMissionCreation(input, {
+    root: paths.orchestratorRoot, snapshotRoot: paths.snapshotRoot,
+    withOriginalSourceLeaseFenceGuard: operation => withOriginalSourceLeaseFenceGuard(operation, context),
+    authorizeOriginalMissionCreationFinalization: async witness => {
+      // The Store holds mission lock -> lease-operation lock at this point.
+      // Absent/invalid/inconclusive lease are distinct; absence is not a freeze.
+      const nowUtc = new Date().toISOString();
+      const lease = await readSourceMutationLease({ ...context, nowUtc });
+      if (!lease.ok || lease.present !== false) return null;
+      // Must authenticate the existing original native execution-domain freeze
+      // and historical reservation custody independently of this lease read.
+      return authenticateOriginalNativeCreationCustody(witness, { nowUtc, leaseObservation: 'ABSENCE_VERIFIED_UNDER_CANONICAL_FENCE' });
+    },
+  });
+}
 
 export async function recoverManualLegacyWorktree(missionId, { paths, env, expectedHead }) {
   if (!MANUAL_RECOVERY.has(missionId) || !SHA_40.test(expectedHead))
