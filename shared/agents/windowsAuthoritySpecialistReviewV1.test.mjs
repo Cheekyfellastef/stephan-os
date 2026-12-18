@@ -1027,3 +1027,61 @@ test('router admits the separately registered 0.40.21 governor source without gr
   assert.deepEqual(rejected.proofRefs, []);
   assert.ok(rejected.findings.some(item => item.code === 'vr-governor-source-contract-unregistered'));
 });
+
+const reviewer3673SourceFixture = {
+  repository: 'Cheekyfellastef/stephan-os', prNumber: 3673,
+  branch: 'patch-escrow/issue-1574-cbf4f4fcc0c3',
+  sourceHead: '1'.repeat(40), baseSha: '2'.repeat(40),
+};
+const reviewer3673Scope = [
+  'scripts/sovereign-installed-reviewer-native-v1.test.mjs',
+  'scripts/sovereign-installed-reviewer-v1.mjs',
+  'scripts/sovereign-installed-reviewer-v1.test.mjs',
+  'scripts/windows/SovereignReviewerProfileV1.cs',
+  'scripts/windows/install-sovereign-reviewer-profile-v1.ps1',
+];
+function plannedReviewer3673SourceFixture() {
+  const { repository, sourceHead, baseSha } = reviewer3673SourceFixture;
+  return { ...reviewer3673SourceFixture,
+    sources: [],
+    lineageEvidence: {
+      schemaVersion: 'stephanos.windows-authority-reconciliation-lineage.v1',
+      repository, sourceHead, sourceCommitSha: sourceHead, baseSha,
+      liveMainBeforeSha: baseSha, liveMainAfterSha: baseSha,
+      parents: ['d7cdb7bdbc3f75c7877026ede865867b96c54edd', baseSha],
+      comparison: { status: 'ahead', aheadBy: 2, behindBy: 0, baseCommitSha: baseSha, mergeBaseCommitSha: baseSha },
+    },
+    analysis: {
+      schemaVersion: 'stephanos.independent-security-analysis.v1', verdict: 'findings',
+      finalVerdict: 'INDEPENDENT_SECURITY_REVIEW_FINDINGS', counts: {P0: 2, P1: 0, P2: 0},
+      findings: reviewer3673Scope.slice(-2).map(path => ({severity: 'P0', code: 'unsupported-high-risk-surface', path})),
+      proofRefs: reviewer3673Scope.map(path => 'proofs/changed-file/' + path),
+    },
+  };
+}
+test('Reviewer #3673 planner requests the complete exact source estate, never a clean result at planning', () => {
+  const result = analyzeWindowsAuthoritySpecialistReview(plannedReviewer3673SourceFixture());
+  assert.equal(result.eligible, true);
+  assert.equal(result.clean, false);
+  assert.deepEqual(result.reviewedPaths, [...reviewer3673Scope, 'scripts/windows/SovereignReviewerHostV1.cs']);
+  for (const field of ['mergeAuthority','runtimeMutationAllowed','accountCreationAuthority','signingAuthority','installerExecutionAuthority']) {
+    assert.equal(result[field], false);
+  }
+});
+test('Reviewer #3673 planner rejects foreign inventory, extra findings, stale main, and replaced parent', () => {
+  for (const mutate of [
+    row => row.analysis.proofRefs.push('proofs/changed-file/scripts/foreign.mjs'),
+    row => row.analysis.proofRefs[1]=row.analysis.proofRefs[0],
+    row => row.analysis.counts.P1=1,
+    row => row.analysis.findings[1]=row.analysis.findings[0],
+    row => row.lineageEvidence.liveMainAfterSha='3'.repeat(40),
+    row => row.lineageEvidence.parents.reverse(),
+  ]) {
+    const row = plannedReviewer3673SourceFixture();
+    mutate(row);
+    const result = analyzeWindowsAuthoritySpecialistReview(row);
+    assert.equal(result.eligible, false);
+    assert.equal(result.clean, false);
+    assert.deepEqual(result.reviewedPaths, []);
+  }
+});
