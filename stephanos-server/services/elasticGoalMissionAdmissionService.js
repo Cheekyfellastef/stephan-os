@@ -595,6 +595,7 @@ export async function ensureElasticGoalMissions(input = {}, options = {}) {
   const created = [];
   const existing = [];
   const held = [...plan.held];
+  const uncertainCreates = new Set();
   for (const admission of plan.admitted) {
     if (admission.existing) {
       existing.push(admission.mission);
@@ -608,6 +609,11 @@ export async function ensureElasticGoalMissions(input = {}, options = {}) {
       if (result?.state) created.push(result.state);
       else held.push({ issueNumber: admission.issueNumber, reason: 'MISSION_CREATE_RESULT_INVALID' });
     } catch (error) {
+      if (error?.code === 'MISSION_CREATION_RECONCILIATION_REQUIRED') {
+        uncertainCreates.add(admission.issueNumber);
+        held.push({ issueNumber: admission.issueNumber, reason: 'MISSION_CREATION_RECONCILIATION_REQUIRED' });
+        continue; // Existing owner must reconcile; do not promote a partial state to an existing ready mission.
+      }
       const refreshed = await listRecords(missionStoreOptions);
       const raced = refreshed.find((state) => missionMatchesIssue(state, admission.issueNumber));
       if (raced) existing.push(raced);
@@ -624,12 +630,12 @@ export async function ensureElasticGoalMissions(input = {}, options = {}) {
   }
   const runnableMissions = elasticMissions.filter((state) => {
     const issueNumber = issueFromMissionId(state?.missionId);
-    return missionRunnable(state) && !sourceHolds.has(state.missionId)
+    return !uncertainCreates.has(issueNumber) && missionRunnable(state) && !sourceHolds.has(state.missionId)
       && !(issueNumber && goalOperatorContained(goalRecords, issueNumber));
   });
   const activeMissions = elasticMissions.filter((state) => {
     const issueNumber = issueFromMissionId(state?.missionId);
-    return missionCapacityOccupying(state) && !(issueNumber && goalOperatorContained(goalRecords, issueNumber));
+    return !uncertainCreates.has(issueNumber) && missionCapacityOccupying(state) && !(issueNumber && goalOperatorContained(goalRecords, issueNumber));
   });
   // A verified replacement-source repair must not monopolise selection for
   // another Forge build. Preserve the mission and its acceptance obligations.
