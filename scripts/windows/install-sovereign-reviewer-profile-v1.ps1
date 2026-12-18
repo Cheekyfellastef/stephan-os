@@ -20,6 +20,9 @@ try{
 $reviewer=[Security.Principal.SecurityIdentifier]::new($ReviewerSid)
 # A real pre-existing principal is required; never create/rename/enroll one.
 [void]$reviewer.Translate([Security.Principal.NTAccount])
+if($reviewer.Value -cne $ReviewerSid -or $reviewer.Value -ceq $installerSid){
+ throw 'REVIEWER_INSTALL_DISTINCT_CANONICAL_PRINCIPAL_REQUIRED'
+}
 $root='C:\Program Files\Stephanos\SovereignReviewerV1'
 $version=[IO.Path]::Combine($root,$ExpectedMain)
 $hostPath=[IO.Path]::Combine($root,'host.exe')
