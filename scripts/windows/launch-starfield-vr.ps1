@@ -11,9 +11,28 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Test-BasicSteamOrdinaryPath {
+    param([Parameter(Mandatory)][string]$Path)
+    $cursor = [IO.Path]::GetFullPath($Path)
+    while ($cursor) {
+        $item = Get-Item -LiteralPath $cursor -Force -ErrorAction Stop
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        $cursor = [IO.Path]::GetDirectoryName($cursor)
+    }
+    return $true
+}
+
 function Test-Starfield2VrBasicSteamReady {
+    param([Parameter(Mandatory)][string]$SteamExecutable)
     try {
         $gameRoot = 'C:\Program Files (x86)\Steam\steamapps\common\Starfield'
+        if (-not (Test-BasicSteamOrdinaryPath -Path $SteamExecutable) -or
+            -not (Test-BasicSteamOrdinaryPath -Path $gameRoot)) { return $false }
+        $steamFile = Get-Item -LiteralPath $SteamExecutable -ErrorAction Stop
+        if ($steamFile.PSIsContainer) { return $false }
+        $steamSignature = Get-AuthenticodeSignature -LiteralPath $SteamExecutable
+        if ($steamSignature.Status -ne 'Valid' -or -not $steamSignature.SignerCertificate -or
+            $steamSignature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne 'Valve Corp.') { return $false }
         $receiptPath = Join-Path $env:USERPROFILE '.stephanos\starfield2vr-temporary-steam-20261219\steam-temporary-switch-verified.json'
         $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
         if ($receipt.state -cne 'active-verified' -or $receipt.release -cne 'official-v1.3.0') { return $false }
@@ -39,10 +58,11 @@ function Test-Starfield2VrBasicSteamReady {
 }
 
 if ($BasicSteamMode) {
-    if (-not (Test-Starfield2VrBasicSteamReady)) { exit 2 }
+    $basicSteamExecutable = 'C:\Program Files (x86)\Steam\steam.exe'
+    if (-not (Test-Starfield2VrBasicSteamReady -SteamExecutable $basicSteamExecutable)) { exit 2 }
     if ($BasicSteamMode -eq 'Check') { exit 0 }
     try {
-        Start-Process -FilePath 'steam://rungameid/1716740' -ErrorAction Stop
+        Start-Process -FilePath $basicSteamExecutable -ArgumentList '-applaunch','1716740' -ErrorAction Stop
         exit 0
     }
     catch { exit 3 }
