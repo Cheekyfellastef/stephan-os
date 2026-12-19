@@ -5,6 +5,7 @@ export const PROVIDER_INDEPENDENCE_VERDICT = Object.freeze({
   PASS_OPTIONAL_CODEX_SPECIALIST: 'PASS_OPTIONAL_CODEX_SPECIALIST',
   PASS_EXISTING_QUALIFIED_PARITY: 'PASS_EXISTING_QUALIFIED_PARITY',
   BLOCK_NEW_CODEX_ONLY_CRITICAL_PATH: 'BLOCK_NEW_CODEX_ONLY_CRITICAL_PATH',
+  BLOCK_NEW_EXTERNAL_ONLY_CRITICAL_PATH: 'BLOCK_NEW_EXTERNAL_ONLY_CRITICAL_PATH',
   BLOCK_FALLBACK_REMOVED_WITHOUT_REPLACEMENT: 'BLOCK_FALLBACK_REMOVED_WITHOUT_REPLACEMENT',
   BLOCK_DECLARED_FALLBACK_UNQUALIFIED: 'BLOCK_DECLARED_FALLBACK_UNQUALIFIED',
   BLOCK_PORTABLE_CHECKPOINT_MISSING: 'BLOCK_PORTABLE_CHECKPOINT_MISSING',
@@ -40,6 +41,14 @@ const CONTRACT_ID = /^[a-z0-9][a-z0-9._:-]{2,180}$/i;
 const PROVIDERS = new Set(Object.values(PROVIDER_CLASS));
 const MODES = new Set(Object.values(PROVIDER_DEPENDENCY_MODE));
 const CODEX_LIKE = new Set([PROVIDER_CLASS.CODEX, PROVIDER_CLASS.WORK_AGENTIC]);
+const HOSTED_OR_UNKNOWN = new Set([
+  PROVIDER_CLASS.CHATGPT_GITHUB, PROVIDER_CLASS.GITHUB_HOSTED, PROVIDER_CLASS.OTHER_NON_CODEX,
+]);
+// A generic provider label or an OpenClaw/Forge execution receipt can prove
+// non-Codex routing, but does not prove a host-local execution dependency.
+// Until richer proof is available, only the explicit fixed local lane is
+// representable here as a qualified fallback for one of these dependencies.
+const PROVEN_LOCAL_ROUTE_CLASSES = new Set([PROVIDER_CLASS.BATTLE_BRIDGE_FIXED]);
 const CRITICALITY = new Set(['NONE', 'OPTIONAL', 'CRITICAL_PATH']);
 const QUALIFICATION = new Set(['PRODUCTION_ELIGIBLE', 'QUALIFIED_FOR_TASK_CLASS']);
 const FAILURE_BEHAVIOUR = new Set(['ROUTE_AROUND_PROVIDER', 'CAPABILITY_BLOCKED_ONLY', 'UNRELATED_WORK_CONTINUES']);
@@ -323,6 +332,19 @@ export function evaluateProviderIndependenceAdmissionV1(input = {}) {
     );
   }
 
+  if (critical && HOSTED_OR_UNKNOWN.has(dependency.provider)) {
+    const qualifiedLocalAlternatives = declaredQualifying.filter((route) => PROVEN_LOCAL_ROUTE_CLASSES.has(route.provider));
+    const localIds = Object.freeze(qualifiedLocalAlternatives.map((route) => route.routeId).sort());
+    const scoped = { ...base, selectedAlternativeRouteIds: localIds };
+    if (dependency.mode !== PROVIDER_DEPENDENCY_MODE.OPTIONAL_SPECIALIST_WITH_QUALIFIED_FALLBACK || localIds.length === 0) {
+      return result(
+        { ...scoped, concentrationRiskVisible: true },
+        PROVIDER_INDEPENDENCE_VERDICT.BLOCK_NEW_EXTERNAL_ONLY_CRITICAL_PATH,
+        ['critical-hosted-or-unclassified-provider-lacks-qualified-local-route'],
+      );
+    }
+    return result(scoped, PROVIDER_INDEPENDENCE_VERDICT.PASS_EXISTING_QUALIFIED_PARITY, []);
+  }
   if (codexLike && critical) {
     if (dependency.mode === PROVIDER_DEPENDENCY_MODE.CODEX_ONLY_CRITICAL_PATH) {
       return result(
