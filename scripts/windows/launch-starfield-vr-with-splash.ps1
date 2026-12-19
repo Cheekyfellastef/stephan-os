@@ -979,8 +979,9 @@ function Start-MonitorFromHybridCard {
 
 function Start-StarfieldVrLauncherProcess {
     param(
-        [Parameter(Mandatory)][string]$SelectedProfilePath,
-        [switch]$ReadinessOnly
+        [Parameter(Mandatory, ParameterSetName = 'Managed')][string]$SelectedProfilePath,
+        [Parameter(ParameterSetName = 'Managed')][switch]$ReadinessOnly,
+        [Parameter(Mandatory, ParameterSetName = 'BasicSteam')][ValidateSet('Check', 'Launch')][string]$BasicSteamMode
     )
 
     $arguments = @(
@@ -988,10 +989,14 @@ function Start-StarfieldVrLauncherProcess {
         '-NonInteractive',
         '-WindowStyle', 'Hidden',
         '-ExecutionPolicy', 'Bypass',
-        '-File', ('"{0}"' -f $launcherScript),
-        '-ProfilePath', ('"{0}"' -f $SelectedProfilePath)
+        '-File', ('"{0}"' -f $launcherScript)
     )
-    if ($ReadinessOnly) { $arguments += '-ReadinessOnly' }
+    if ($BasicSteamMode) {
+        $arguments += @('-BasicSteamMode', $BasicSteamMode)
+    } else {
+        $arguments += @('-ProfilePath', ('"{0}"' -f $SelectedProfilePath))
+        if ($ReadinessOnly) { $arguments += '-ReadinessOnly' }
+    }
 
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
     $startInfo.FileName = $powershellExecutable
@@ -2423,6 +2428,65 @@ $updatesButton.BackColor = [System.Drawing.Color]::FromArgb(13, 28, 44)
 $updatesButton.ForeColor = [System.Drawing.Color]::FromArgb(198, 218, 236)
 $updatesButton.Text = 'Updates'
 $form.Controls.Add($updatesButton)
+
+$basicSteamButton = New-Object System.Windows.Forms.Button
+$basicSteamButton.Location = New-Object System.Drawing.Point(332, 722)
+$basicSteamButton.Size = New-Object System.Drawing.Size(300, 34)
+$basicSteamButton.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$basicSteamButton.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(103, 205, 163)
+$basicSteamButton.BackColor = [System.Drawing.Color]::FromArgb(10, 32, 30)
+$basicSteamButton.ForeColor = [System.Drawing.Color]::FromArgb(185, 241, 215)
+$basicSteamButton.Text = '5. Starfield2VR - Basic Steam launch'
+$basicSteamButton.AccessibleDescription = 'Starts the already active official Starfield2VR release through Steam; no file switching or managed telemetry.'
+$basicSteamButton.Enabled = $false
+$form.Controls.Add($basicSteamButton)
+$basicSteamState = [pscustomobject]@{ Process = $null; Mode = '' }
+$basicSteamPoll = New-Object System.Windows.Forms.Timer
+$basicSteamPoll.Interval = 100
+
+function Start-BasicSteamRequest {
+    param([ValidateSet('Check', 'Launch')][string]$Mode)
+    if ($basicSteamState.Process -or $processState.ProviderBusy -or $processState.CloseRequested -or
+        $monitorState.Process -or -not $monitorState.ProviderSlotReleased -or -not $monitorState.DurableCustodyReleased) { return }
+    $basicSteamButton.Enabled = $false
+    if ($Mode -eq 'Launch') { $processState.ProviderBusy = $true }
+    try {
+        $basicSteamState.Process = Start-StarfieldVrLauncherProcess -BasicSteamMode $Mode
+        $basicSteamState.Mode = $Mode
+        $basicSteamPoll.Start()
+    } catch {
+        if ($Mode -eq 'Launch') {
+            $processState.ProviderBusy = $false
+            $statusLabel.Text = 'Could not start the verified Steam launcher'
+        }
+    }
+}
+
+$basicSteamPoll.Add_Tick({
+    $child = $basicSteamState.Process
+    if (-not $child -or -not $child.HasExited) { return }
+    $basicSteamPoll.Stop()
+    $exitCode = $child.ExitCode
+    [void]$splashOwnedChildren.Remove($child)
+    $child.Dispose()
+    $basicSteamState.Process = $null
+    if ($basicSteamState.Mode -eq 'Check') {
+        $basicSteamButton.Enabled = ($exitCode -eq 0 -and -not $processState.CloseRequested)
+        return
+    }
+    $processState.ProviderBusy = $false
+    if ($processState.CloseRequested) { return }
+    if ($exitCode -eq 0) {
+        $statusLabel.Text = 'Basic Starfield2VR launch requested'
+        $statusHint.Text = 'Use the game menu yourself. Button-four telemetry is not part of this launch.'
+    } else {
+        $statusLabel.Text = 'Basic Steam launch stopped safely'
+        $statusHint.Text = 'The verified temporary setup and an idle game are required.'
+    }
+})
+$form.Add_Shown({ Start-BasicSteamRequest -Mode Check })
+$basicSteamButton.Add_Click({ Start-BasicSteamRequest -Mode Launch })
+$form.Add_FormClosed({ $basicSteamPoll.Stop(); $basicSteamPoll.Dispose() })
 
 $updatesForm = New-Object System.Windows.Forms.Form
 $updatesForm.Text = 'Starfield VR updates'
