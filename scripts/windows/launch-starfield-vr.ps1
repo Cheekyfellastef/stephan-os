@@ -2,6 +2,7 @@
 param(
     [string]$ProfilePath = '',
     [switch]$ReadinessOnly,
+    [ValidateSet('Check', 'Launch')][string]$BasicSteamMode,
     [int]$AirLinkWaitSeconds = 60,
     [string]$NodeExecutablePath = '',
     [switch]$SimulateAirLinkForReadiness,
@@ -10,6 +11,67 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+function Test-BasicSteamOrdinaryPath {
+    param([Parameter(Mandatory)][string]$Path)
+    $cursor = [IO.Path]::GetFullPath($Path)
+    while ($cursor) {
+        $item = Get-Item -LiteralPath $cursor -Force -ErrorAction Stop
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        $cursor = [IO.Path]::GetDirectoryName($cursor)
+    }
+    return $true
+}
+
+function Test-Starfield2VrBasicSteamReady {
+    param([Parameter(Mandatory)][string]$SteamExecutable)
+    try {
+        $gameRoot = 'C:\Program Files (x86)\Steam\steamapps\common\Starfield'
+        if (-not (Test-BasicSteamOrdinaryPath -Path $SteamExecutable) -or
+            -not (Test-BasicSteamOrdinaryPath -Path $gameRoot)) { return $false }
+        $steamFile = Get-Item -LiteralPath $SteamExecutable -ErrorAction Stop
+        if ($steamFile.PSIsContainer) { return $false }
+        $steamSignature = Get-AuthenticodeSignature -LiteralPath $SteamExecutable
+        if ($steamSignature.Status -ne 'Valid' -or -not $steamSignature.SignerCertificate -or
+            $steamSignature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne 'Valve Corp.') { return $false }
+        $receiptPath = Join-Path $env:USERPROFILE '.stephanos\starfield2vr-temporary-steam-20261219\steam-temporary-switch-verified.json'
+        $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ($receipt.state -cne 'active-verified' -or $receipt.release -cne 'official-v1.3.0') { return $false }
+        $targets = [ordered]@{
+            'dxgi.dll' = '96E712F29F23FFA31EE1611C740D523AE75972C081E1183A2CF39BE53BD00FD5'
+            'openxr_loader.dll' = '663F021E6ACE3A5624CE1D273D4A2714BF8E42BD595DEE4481190AD2AEA31F60'
+            'Starfield.exe' = '7E9ADB1414A8E1B325E5E1F097B9B17B78DEB7EEBEDA37A333351A43A60F9D28'
+        }
+        $parent = Get-Item -LiteralPath $gameRoot -ErrorAction Stop
+        if (-not $parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        foreach ($name in $targets.Keys) {
+            $target = Join-Path $gameRoot $name
+            $file = Get-Item -LiteralPath $target -ErrorAction Stop
+            if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+            if ((Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash -ine $targets[$name]) { return $false }
+        }
+        $steamState = Get-Content -LiteralPath 'C:\Program Files (x86)\Steam\steamapps\appmanifest_1716740.acf' -Raw -ErrorAction Stop
+        if ($steamState -notmatch '"StateFlags"\s+"4"' -or $steamState -notmatch '"BytesToDownload"\s+"0"' -or $steamState -notmatch '"BytesToStage"\s+"0"') { return $false }
+        if (@(Get-Process Starfield,sfse_loader,ModOrganizer -ErrorAction SilentlyContinue).Count -gt 0) { return $false }
+        return $true
+    }
+    catch { return $false }
+}
+
+if ($BasicSteamMode) {
+    # Keep the title-screen-only managed contract out of the basic Steam path.
+    if ($RequireTitleScreenOnly) { exit 2 }
+    # ReadinessOnly must never dispatch a launch, even with conflicting arguments.
+    if ($ReadinessOnly -and $BasicSteamMode -ne 'Check') { exit 2 }
+    $basicSteamExecutable = 'C:\Program Files (x86)\Steam\steam.exe'
+    if (-not (Test-Starfield2VrBasicSteamReady -SteamExecutable $basicSteamExecutable)) { exit 2 }
+    if ($BasicSteamMode -eq 'Check') { exit 0 }
+    try {
+        Start-Process -FilePath $basicSteamExecutable -ArgumentList '-applaunch','1716740' -ErrorAction Stop
+        exit 0
+    }
+    catch { exit 3 }
+}
 
 $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $workspaceRoot = Join-Path $env:USERPROFILE 'Documents\Stephanos-openclaw-workspace'

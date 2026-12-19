@@ -1085,3 +1085,50 @@ test('Reviewer #3673 planner rejects foreign inventory, extra findings, stale ma
     assert.deepEqual(result.reviewedPaths, []);
   }
 });
+
+test('Button Five Steam successor plans only the three independently retained source files', () => {
+  const repository = 'Cheekyfellastef/stephan-os';
+  const branch = 'fix/starfield2vr-basic-steam-button-five';
+  const sourceHead = 'a'.repeat(40);
+  const baseSha = 'b'.repeat(40);
+  const retained = '070b92315321b37e35c408b37a98b975cb896152';
+  const launcher = 'scripts/windows/launch-starfield-vr.ps1';
+  const paths = [launcher, 'scripts/windows/launch-starfield-vr-with-splash.ps1', 'scripts/starfield-vr-launcher-source.test.mjs'];
+  const example = {
+    repository, branch, prNumber: 3681, sourceHead, baseSha, sources: [],
+    lineageEvidence: {
+      schemaVersion: 'stephanos.windows-authority-reconciliation-lineage.v1',
+      repository, sourceHead, sourceCommitSha: sourceHead, baseSha,
+      liveMainBeforeSha: baseSha, liveMainAfterSha: baseSha, parents: [retained, baseSha],
+      comparison: {status: 'ahead', aheadBy: 1, behindBy: 0, baseCommitSha: baseSha, mergeBaseCommitSha: baseSha},
+    },
+    analysis: {
+      schemaVersion: 'stephanos.independent-security-analysis.v1',
+      verdict: 'findings', finalVerdict: 'INDEPENDENT_SECURITY_REVIEW_FINDINGS', counts: {P0: 2, P1: 0, P2: 0},
+      findings: [paths[1], launcher].map(path => ({severity: 'P0', path, code: 'unsupported-high-risk-surface'})),
+      proofRefs: paths.map(p => 'proofs/changed-file/' + p),
+    },
+  };
+  const planned = analyzeWindowsAuthoritySpecialistReview(example);
+  assert.equal(planned.eligible, true);
+  assert.equal(planned.clean, false);
+  assert.deepEqual(new Set(planned.reviewedPaths), new Set(paths));
+  for (const k of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed',
+    'providerQualificationAuthority', 'installerExecutionAuthority', 'signingAuthority', 'gameLaunchAuthority']) {
+    assert.equal(planned[k], false);
+  }
+  for (const revise of [
+    x => { x.sourceHead = retained; },
+    x => { x.lineageEvidence.parents.reverse(); },
+    x => { x.lineageEvidence.liveMainAfterSha = 'c'.repeat(40); },
+    x => { x.analysis.proofRefs.pop(); },
+    x => { x.analysis.findings[0].code = 'starfield-launcher-process-estate-not-closed'; },
+    x => { x.lineageEvidence.parents[0] = '7b0a8aa37b1ed2510edb31e6535feb90d4cb3bd4'; },
+  ]) {
+    const bad = structuredClone(example);
+    revise(bad);
+    const rejected = analyzeWindowsAuthoritySpecialistReview(bad);
+    assert.notEqual(rejected.clean, true);
+    assert.notEqual(rejected.finalVerdict, 'WINDOWS_AUTHORITY_STARFIELD_STEAM_3681_REVIEW_HELD');
+  }
+});

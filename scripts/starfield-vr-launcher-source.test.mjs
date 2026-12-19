@@ -364,3 +364,26 @@ test('AER Observe persists prelaunch failure details for Commander diagnosis', a
   assert.match(source, /\$state\.error = \$failure\.Exception\.Message/);
   assert.match(source, /Write-JsonNoBom \$modeStatePath \$state/);
 });
+
+
+test('button five delegates temporary Steam readiness and an explicit click to the canonical launcher', async () => {
+  const splash = await readFile(splashUrl, 'utf8');
+  const launcher = await readFile(launcherUrl, 'utf8');
+  assert.match(splash, /\$form\.Add_Shown\(\{\s*Start-BasicSteamRequest -Mode Check/);
+  assert.match(splash, /\$basicSteamButton\.Add_Click\(\{\s*Start-BasicSteamRequest -Mode Launch/);
+  assert.match(splash, /Start-StarfieldVrLauncherProcess -BasicSteamMode \$Mode/);
+  assert.doesNotMatch(splash, /steam:\/\/rungameid|steam-temporary-switch-verified/);
+  assert.match(launcher, /if \(\$BasicSteamMode\) \{\s*[\s\S]+?if \(-not \(Test-Starfield2VrBasicSteamReady -SteamExecutable \$basicSteamExecutable\)\) \{ exit 2 \}\s*if \(\$BasicSteamMode -eq 'Check'\) \{ exit 0 \}\s*try \{\s*Start-Process -FilePath \$basicSteamExecutable -ArgumentList '-applaunch','1716740'/);
+});
+
+test('Basic Steam dispatch refuses a conflicting readiness-only launch before any work', async () => {
+  const source = await readFile(launcherUrl, 'utf8');
+  assert.match(source, /if \(\$BasicSteamMode\) \{\s*(?:#[^\r\n]*\s*)?if \(\$RequireTitleScreenOnly\) \{ exit 2 \}\s*(?:#[^\r\n]*\s*)?if \(\$ReadinessOnly -and \$BasicSteamMode -ne 'Check'\) \{ exit 2 \}\s*\$basicSteamExecutable =/);
+});
+
+test('Button Four title-only and Button Five basic Steam remain mutually exclusive', async () => {
+  const splash = await readFile(new URL('./windows/launch-starfield-vr-with-splash.ps1', import.meta.url), 'utf8');
+  const launcher = await readFile(new URL('./windows/launch-starfield-vr.ps1', import.meta.url), 'utf8');
+  assert.match(splash, /if \(\$BasicSteamMode\) \{\s*\$arguments \+= @\('-BasicSteamMode', \$BasicSteamMode\)\s*\} else \{\s*\$arguments \+= @\('-ProfilePath',[^\r\n]+\r?\n\s*if \(\$processState\.Provider -eq 'starfield2vr'\) \{ \$arguments \+= '-RequireTitleScreenOnly' \}/);
+  assert.match(launcher, /if \(\$BasicSteamMode\) \{\s*(?:#[^\r\n]*\s*)?if \(\$RequireTitleScreenOnly\) \{ exit 2 \}/);
+});
