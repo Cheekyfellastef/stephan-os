@@ -58,6 +58,8 @@ function Test-Starfield2VrBasicSteamReady {
 }
 
 if ($BasicSteamMode) {
+    # ReadinessOnly must never dispatch a launch, even with conflicting arguments.
+    if ($ReadinessOnly -and $BasicSteamMode -ne 'Check') { exit 2 }
     $basicSteamExecutable = 'C:\Program Files (x86)\Steam\steam.exe'
     if (-not (Test-Starfield2VrBasicSteamReady -SteamExecutable $basicSteamExecutable)) { exit 2 }
     if ($BasicSteamMode -eq 'Check') { exit 0 }

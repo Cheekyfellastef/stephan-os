@@ -369,3 +369,8 @@ test('button five delegates temporary Steam readiness and an explicit click to t
   assert.doesNotMatch(splash, /steam:\/\/rungameid|steam-temporary-switch-verified/);
   assert.match(launcher, /if \(\$BasicSteamMode\) \{\s*[\s\S]+?if \(-not \(Test-Starfield2VrBasicSteamReady -SteamExecutable \$basicSteamExecutable\)\) \{ exit 2 \}\s*if \(\$BasicSteamMode -eq 'Check'\) \{ exit 0 \}\s*try \{\s*Start-Process -FilePath \$basicSteamExecutable -ArgumentList '-applaunch','1716740'/);
 });
+
+test('Basic Steam dispatch refuses a conflicting readiness-only launch before any work', async () => {
+  const source = await readFile(launcherUrl, 'utf8');
+  assert.match(source, /if \(\$BasicSteamMode\) \{\s*(?:#[^\r\n]*\s*)?if \(\$ReadinessOnly -and \$BasicSteamMode -ne 'Check'\) \{ exit 2 \}\s*\$basicSteamExecutable =/);
+});
