@@ -31,6 +31,15 @@ const SOURCE_PATHS = [
   'shared/agents/starfieldVrLaunchPolicy.mjs',
   'scripts/starfield-vr-updates.mjs',
   'shared/agents/starfieldVrUpdatesV1.mjs',
+  'scripts/windows/starfield2vr-attended-first-run.mjs',
+  'scripts/windows/starfield2vr-attended-attempt-marker.mjs',
+  'scripts/windows/starfield2vr-title-exit-correlation.mjs',
+  'scripts/windows/starfield2vr-title-exit-read.mjs',
+  'scripts/windows/starfield2vr-title-observer-preflight.mjs',
+  'scripts/windows/starfield2vr-title-observer.ps1',
+  'scripts/windows/starfield2vr-title-process-exit-witness.cs',
+  'scripts/windows/starfield2vr-title-screen-adapter.ps1',
+  'shared/agents/starfield2VrTitleScreenAdmissionV1.mjs',
 ];
 const INSTALLER_SOURCE = readFileSync(new URL('../../scripts/windows/install-starfield-vr-desktop-shortcut.ps1', import.meta.url), 'utf8');
 const PRODUCER_SCHEMA = /schemaVersion = '(stephanos\.starfield-vr-shortcut-install\.v[0-9]+)'/.exec(INSTALLER_SOURCE)?.[1];
@@ -331,8 +340,10 @@ test('installer receipt alone cannot claim delivery when filesystem probe is not
   assert.equal(result.blocker, 'STARFIELD_VR_SHORTCUT_INSTALL_NOT_PROVEN');
 });
 
-test('install fixture uses the current PowerShell producer schema', () => {
+test('install fixture matches the PowerShell producer schema and default source estate', () => {
   assert.equal(PRODUCER_SCHEMA, 'stephanos.starfield-vr-shortcut-install.v2');
+  const defaultSourceBlock = /\$shortcutSourcePaths = @\(\r?\n([\s\S]*?)\r?\n\)/.exec(INSTALLER_SOURCE)?.[1] ?? '';
+  assert.deepEqual([...defaultSourceBlock.matchAll(/'([^']+)'/g)].map((match) => match[1]), SOURCE_PATHS);
 });
 
 const invalidReceipts = [
@@ -343,6 +354,8 @@ const invalidReceipts = [
   ['dirty source', { sourceClean: false }],
   ['truthy source claim', { sourceClean: 'true' }],
   ['missing source paths', { sourcePaths: undefined }],
+  ['legacy incomplete source estate', { sourcePaths: SOURCE_PATHS.slice(0, 7) }],
+  ['reordered source estate', { sourcePaths: [...SOURCE_PATHS].reverse() }],
   ['extra source path', { sourcePaths: [...SOURCE_PATHS, 'other.ps1'] }],
   ['different source path', { sourcePaths: [SOURCE_PATHS[0], 'other.ps1', SOURCE_PATHS[2]] }],
   ['wrong splash path', { splashLauncherScript: win32.resolve(REPOSITORY, 'other.ps1') }],

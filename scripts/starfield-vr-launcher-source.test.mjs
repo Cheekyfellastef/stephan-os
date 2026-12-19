@@ -314,7 +314,13 @@ test('installer creates exactly one current-user shortcut named Starfield VR thr
   assert.match(source, /splashLauncherScript = \$splashLauncherScript/);
   assert.match(source, /stephanos\.starfield-vr-shortcut-install\.v2/);
   assert.match(source, /sourceHead = \$sourceHead/);
-  assert.match(source, /status --porcelain --untracked-files=no -- \$shortcutSourcePaths/);
+  assert.match(source, /status --porcelain --untracked-files=all -- \$shortcutSourcePaths/);
+  assert.match(source, /ls-tree \$sourceHead -- \$sourcePath/);
+  assert.ok(source.includes("'^100(644|755) blob [a-f0-9]{40}\\s'"));
+  assert.match(source, /\$diskSource\.PSIsContainer -or \(\$diskSource\.Attributes -band \[IO\.FileAttributes\]::ReparsePoint\)/);
+  assert.match(source, /ls-files -v -- \$sourcePath/);
+  assert.ok(source.includes("$indexEntry -cnotmatch '^H '"));
+  assert.doesNotMatch(source, /status --porcelain --untracked-files=no -- \$shortcutSourcePaths/);
   assert.match(source, /shortcut installation blocked dirty reviewed source/);
   assert.match(source, /sourceClean = \$true/);
   assert.match(source, /splashLauncherSha256 = \$splashLauncherSha256/);
