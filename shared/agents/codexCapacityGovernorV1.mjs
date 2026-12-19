@@ -119,7 +119,10 @@ function routeForTask(task = {}) {
 }
 
 function explicitFiniteNumber(value) {
-  return value !== undefined && value !== null && value !== '' && Number.isFinite(Number(value));
+  if (typeof value !== 'number'
+    && (typeof value !== 'string' || !/^[0-9]+(?:\.[0-9]+)?$/.test(value))) return false;
+  const percent = Number(value);
+  return Number.isFinite(percent) && percent >= 0 && percent <= 100;
 }
 
 export function createMeterObservation(input = {}) {
@@ -273,7 +276,7 @@ function meterTrust(observation, nowUtc, maxAgeMinutes) {
     || (observation.availabilityObserved === undefined && Object.values(CODEX_AVAILABILITY).includes(observation.availability));
   const complete = remainingPercentObserved
     && availabilityObserved
-    && Number.isFinite(Number(observation.remainingPercent));
+    && explicitFiniteNumber(observation.remainingPercent);
   return Object.freeze({
     fresh,
     confidenceTrusted,
