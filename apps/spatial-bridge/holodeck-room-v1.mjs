@@ -464,8 +464,7 @@ function createProgram(gl) {
     void main() {
       // Clip from the actual per-eye camera to the exact fixed window opening.
       if (abs(uSideAperture.w)>0.5) {
-        if (abs(uEyePosition.x)>=4.92 || uEyePosition.z < -6.0 || uEyePosition.z > 3.0) discard;
-        float direction=vWorld.x-uEyePosition.x;
+            float direction=vWorld.x-uEyePosition.x;
         if(direction*uSideAperture.w<=0.0)discard;
         float toward=(uSideAperture.x-uEyePosition.x)/direction;
         if(toward<=0.0||toward>=1.0)discard;
@@ -686,15 +685,14 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
       bind(gatePreview);gl.drawArrays(gl.TRIANGLES,0,gatePreview.count);
       gl.uniform1i(gateLightingLocation,0);
     }
-    if(Math.abs(eye[0])<4.92 && eye[2]>=HOLODECK_ROOM.frontZ && eye[2]<=HOLODECK_ROOM.backZ){
-      for(const batch of sideCylinder){
-        const {position:[x,y,z],size:[,height,width]}=batch.viewport;
-        gl.uniform4f(sideApertureLocation,x,y,z,Math.sign(x));
-        gl.uniform2f(sideHalfSizeLocation,height/2,width/2);
-        bind(batch);gl.drawArrays(gl.TRIANGLES,0,batch.count);
-      }
-      gl.uniform4f(sideApertureLocation,0,0,0,0);
+    // Visibility follows the eye ray and opaque scene depth, not room membership.
+    for(const batch of sideCylinder){
+      const {position:[x,y,z],size:[,height,width]}=batch.viewport;
+      gl.uniform4f(sideApertureLocation,x,y,z,Math.sign(x));
+      gl.uniform2f(sideHalfSizeLocation,height/2,width/2);
+      bind(batch);gl.drawArrays(gl.TRIANGLES,0,batch.count);
     }
+    gl.uniform4f(sideApertureLocation,0,0,0,0);
     bind(lines); gl.drawArrays(gl.LINES,0,geometry.vertexCount);
     display?.draw(projection,view);
     gl.useProgram(program);
