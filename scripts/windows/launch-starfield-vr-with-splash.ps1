@@ -979,8 +979,9 @@ function Start-MonitorFromHybridCard {
 
 function Start-StarfieldVrLauncherProcess {
     param(
-        [Parameter(Mandatory)][string]$SelectedProfilePath,
-        [switch]$ReadinessOnly
+        [Parameter(Mandatory, ParameterSetName = 'Managed')][string]$SelectedProfilePath,
+        [Parameter(ParameterSetName = 'Managed')][switch]$ReadinessOnly,
+        [Parameter(Mandatory, ParameterSetName = 'BasicSteam')][ValidateSet('Check', 'Launch')][string]$BasicSteamMode
     )
 
     $arguments = @(
@@ -988,10 +989,14 @@ function Start-StarfieldVrLauncherProcess {
         '-NonInteractive',
         '-WindowStyle', 'Hidden',
         '-ExecutionPolicy', 'Bypass',
-        '-File', ('"{0}"' -f $launcherScript),
-        '-ProfilePath', ('"{0}"' -f $SelectedProfilePath)
+        '-File', ('"{0}"' -f $launcherScript)
     )
-    if ($ReadinessOnly) { $arguments += '-ReadinessOnly' }
+    if ($BasicSteamMode) {
+        $arguments += @('-BasicSteamMode', $BasicSteamMode)
+    } else {
+        $arguments += @('-ProfilePath', ('"{0}"' -f $SelectedProfilePath))
+        if ($ReadinessOnly) { $arguments += '-ReadinessOnly' }
+    }
 
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
     $startInfo.FileName = $powershellExecutable
@@ -2424,34 +2429,6 @@ $updatesButton.ForeColor = [System.Drawing.Color]::FromArgb(198, 218, 236)
 $updatesButton.Text = 'Updates'
 $form.Controls.Add($updatesButton)
 
-
-function Test-Starfield2VrBasicSteamReady {
-    try {
-        $gameRoot = 'C:\Program Files (x86)\Steam\steamapps\common\Starfield'
-        $receiptPath = Join-Path $env:USERPROFILE '.stephanos\starfield2vr-temporary-steam-20261219\steam-temporary-switch-verified.json'
-        $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-        if ($receipt.state -cne 'active-verified' -or $receipt.release -cne 'official-v1.3.0') { return $false }
-        $targets = [ordered]@{
-            'dxgi.dll' = '96E712F29F23FFA31EE1611C740D523AE75972C081E1183A2CF39BE53BD00FD5'
-            'openxr_loader.dll' = '663F021E6ACE3A5624CE1D273D4A2714BF8E42BD595DEE4481190AD2AEA31F60'
-            'Starfield.exe' = '7E9ADB1414A8E1B325E5E1F097B9B17B78DEB7EEBEDA37A333351A43A60F9D28'
-        }
-        $parent = Get-Item -LiteralPath $gameRoot -ErrorAction Stop
-        if (-not $parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
-        foreach ($name in $targets.Keys) {
-            $target = Join-Path $gameRoot $name
-            $file = Get-Item -LiteralPath $target -ErrorAction Stop
-            if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
-            if ((Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash -ine $targets[$name]) { return $false }
-        }
-        $steamState = Get-Content -LiteralPath 'C:\Program Files (x86)\Steam\steamapps\appmanifest_1716740.acf' -Raw -ErrorAction Stop
-        if ($steamState -notmatch '"StateFlags"\s+"4"' -or $steamState -notmatch '"BytesToDownload"\s+"0"' -or $steamState -notmatch '"BytesToStage"\s+"0"') { return $false }
-        if (@(Get-Process Starfield,sfse_loader,ModOrganizer -ErrorAction SilentlyContinue).Count -gt 0) { return $false }
-        return $true
-    }
-    catch { return $false }
-}
-
 $basicSteamButton = New-Object System.Windows.Forms.Button
 $basicSteamButton.Location = New-Object System.Drawing.Point(332, 722)
 $basicSteamButton.Size = New-Object System.Drawing.Size(300, 34)
@@ -2461,26 +2438,55 @@ $basicSteamButton.BackColor = [System.Drawing.Color]::FromArgb(10, 32, 30)
 $basicSteamButton.ForeColor = [System.Drawing.Color]::FromArgb(185, 241, 215)
 $basicSteamButton.Text = '5. Starfield2VR - Basic Steam launch'
 $basicSteamButton.AccessibleDescription = 'Starts the already active official Starfield2VR release through Steam; no file switching or managed telemetry.'
-$basicSteamButton.Enabled = Test-Starfield2VrBasicSteamReady
+$basicSteamButton.Enabled = $false
 $form.Controls.Add($basicSteamButton)
-$basicSteamButton.Add_Click({
-    if ($processState.ProviderBusy -or $processState.CloseRequested -or -not (Test-Starfield2VrBasicSteamReady)) {
-        $basicSteamButton.Enabled = $false
-        $statusLabel.Text = 'Basic Steam launch stopped safely'
-        $statusHint.Text = 'Confirmed official Starfield2VR temporary setup and an idle game are required.'
+$basicSteamState = [pscustomobject]@{ Process = $null; Mode = '' }
+$basicSteamPoll = New-Object System.Windows.Forms.Timer
+$basicSteamPoll.Interval = 100
+
+function Start-BasicSteamRequest {
+    param([ValidateSet('Check', 'Launch')][string]$Mode)
+    if ($basicSteamState.Process -or $processState.ProviderBusy -or $processState.CloseRequested -or
+        $monitorState.Process -or -not $monitorState.ProviderSlotReleased -or -not $monitorState.DurableCustodyReleased) { return }
+    $basicSteamButton.Enabled = $false
+    if ($Mode -eq 'Launch') { $processState.ProviderBusy = $true }
+    try {
+        $basicSteamState.Process = Start-StarfieldVrLauncherProcess -BasicSteamMode $Mode
+        $basicSteamState.Mode = $Mode
+        $basicSteamPoll.Start()
+    } catch {
+        if ($Mode -eq 'Launch') {
+            $processState.ProviderBusy = $false
+            $statusLabel.Text = 'Could not start the verified Steam launcher'
+        }
+    }
+}
+
+$basicSteamPoll.Add_Tick({
+    $child = $basicSteamState.Process
+    if (-not $child -or -not $child.HasExited) { return }
+    $basicSteamPoll.Stop()
+    $exitCode = $child.ExitCode
+    [void]$splashOwnedChildren.Remove($child)
+    $child.Dispose()
+    $basicSteamState.Process = $null
+    if ($basicSteamState.Mode -eq 'Check') {
+        $basicSteamButton.Enabled = ($exitCode -eq 0 -and -not $processState.CloseRequested)
         return
     }
-    try {
-        $basicSteamButton.Enabled = $false
-        Start-Process -FilePath 'steam://rungameid/1716740' -ErrorAction Stop
+    $processState.ProviderBusy = $false
+    if ($processState.CloseRequested) { return }
+    if ($exitCode -eq 0) {
         $statusLabel.Text = 'Basic Starfield2VR launch requested'
         $statusHint.Text = 'Use the game menu yourself. Button-four telemetry is not part of this launch.'
-    }
-    catch {
-        $statusLabel.Text = 'Steam could not start Starfield'
-        $statusHint.Text = 'No game files were switched. Try the normal Steam client.'
+    } else {
+        $statusLabel.Text = 'Basic Steam launch stopped safely'
+        $statusHint.Text = 'The verified temporary setup and an idle game are required.'
     }
 })
+$form.Add_Shown({ Start-BasicSteamRequest -Mode Check })
+$basicSteamButton.Add_Click({ Start-BasicSteamRequest -Mode Launch })
+$form.Add_FormClosed({ $basicSteamPoll.Stop(); $basicSteamPoll.Dispose() })
 
 $updatesForm = New-Object System.Windows.Forms.Form
 $updatesForm.Text = 'Starfield VR updates'

@@ -358,3 +358,14 @@ test('AER Observe persists prelaunch failure details for Commander diagnosis', a
   assert.match(source, /\$state\.error = \$failure\.Exception\.Message/);
   assert.match(source, /Write-JsonNoBom \$modeStatePath \$state/);
 });
+
+
+test('button five delegates temporary Steam readiness and an explicit click to the canonical launcher', async () => {
+  const splash = await readFile(splashUrl, 'utf8');
+  const launcher = await readFile(launcherUrl, 'utf8');
+  assert.match(splash, /\$form\.Add_Shown\(\{\s*Start-BasicSteamRequest -Mode Check/);
+  assert.match(splash, /\$basicSteamButton\.Add_Click\(\{\s*Start-BasicSteamRequest -Mode Launch/);
+  assert.match(splash, /Start-StarfieldVrLauncherProcess -BasicSteamMode \$Mode/);
+  assert.doesNotMatch(splash, /steam:\/\/rungameid|steam-temporary-switch-verified/);
+  assert.match(launcher, /if \(\$BasicSteamMode\) \{\s*if \(-not \(Test-Starfield2VrBasicSteamReady\)\) \{ exit 2 \}\s*if \(\$BasicSteamMode -eq 'Check'\) \{ exit 0 \}\s*try \{\s*Start-Process -FilePath 'steam:\/\/rungameid\/1716740'/);
+});
