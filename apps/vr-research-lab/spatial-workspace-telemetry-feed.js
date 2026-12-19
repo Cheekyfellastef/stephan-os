@@ -53,19 +53,35 @@ function shortHead(value) {
   return text.length >= 8 ? text.slice(0, 8) : (text || 'unknown');
 }
 
+function renderEmpty(panel, state, summary) {
+  panel.dataset.spatialTelemetry = state;
+  panel.querySelector('[data-role="state"]').textContent = state === 'unavailable' ? 'OFFLINE' : 'WAITING';
+  panel.querySelector('[data-role="summary"]').textContent = summary;
+  panel.querySelector('[data-role="metrics"]').replaceChildren(node('li', 'No immersive telemetry yet.'));
+  panel.querySelector('[data-role="provenance"]').textContent = '';
+}
+
 function render(feed) {
   const panel = ensurePanel();
-  panel.dataset.spatialTelemetry = feed?.state || 'unknown';
+  const state = feed?.state;
   const latest = feed?.latest?.evidence;
-  panel.querySelector('[data-role="state"]').textContent = latest
-    ? String(feed.state || 'ready').toUpperCase()
-    : 'WAITING';
-  if (!latest) return;
+
+  if (state === 'unavailable') {
+    renderEmpty(panel, 'unavailable', 'Live Spatial Workspace telemetry unavailable.');
+    return;
+  }
+  if (!latest || (state !== 'ready' && state !== 'stale')) {
+    renderEmpty(panel, 'waiting', 'Waiting for a Quest Spatial Workspace run.');
+    return;
+  }
+
+  panel.dataset.spatialTelemetry = state;
+  panel.querySelector('[data-role="state"]').textContent = state.toUpperCase();
 
   const fps = Number(latest.frame?.estimatedFps || 0);
   const maxFrame = Number(latest.frame?.maxFrameMs || 0);
   panel.querySelector('[data-role="summary"]').textContent =
-    `${latest.device} · ${latest.phase.toUpperCase()} · ${latest.frame.count} frames · ${fps ? fps.toFixed(1) + ' fps' : 'fps pending'}`;
+    `${state === 'stale' ? 'Historical sample · ' : ''}${latest.device} · ${latest.phase.toUpperCase()} · ${latest.frame.count} frames · ${fps ? fps.toFixed(1) + ' estimated app fps' : 'app fps pending'}`;
 
   const list = panel.querySelector('[data-role="metrics"]');
   list.replaceChildren();
@@ -94,11 +110,9 @@ async function refresh() {
     globalThis.__STEPHANOS_SPATIAL_WORKSPACE_TELEMETRY__ = feed;
     render(feed);
   } catch (error) {
-    const panel = ensurePanel();
-    panel.dataset.spatialTelemetry = 'unavailable';
-    panel.querySelector('[data-role="state"]').textContent = 'OFFLINE';
-    panel.querySelector('[data-role="summary"]').textContent =
-      'Live Spatial Workspace telemetry unavailable: ' + String(error?.message || 'unknown');
+    delete globalThis.__STEPHANOS_SPATIAL_WORKSPACE_TELEMETRY__;
+    renderEmpty(ensurePanel(), 'unavailable',
+      'Live Spatial Workspace telemetry unavailable: ' + String(error?.message || 'unknown'));
   }
 }
 
