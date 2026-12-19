@@ -1091,7 +1091,7 @@ test('Button Five Steam successor plans only the three independently retained so
   const branch = 'fix/starfield2vr-basic-steam-button-five';
   const sourceHead = 'a'.repeat(40);
   const baseSha = 'b'.repeat(40);
-  const retained = '7b0a8aa37b1ed2510edb31e6535feb90d4cb3bd4';
+  const retained = '070b92315321b37e35c408b37a98b975cb896152';
   const launcher = 'scripts/windows/launch-starfield-vr.ps1';
   const paths = [launcher, 'scripts/windows/launch-starfield-vr-with-splash.ps1', 'scripts/starfield-vr-launcher-source.test.mjs'];
   const example = {
@@ -1105,8 +1105,7 @@ test('Button Five Steam successor plans only the three independently retained so
     analysis: {
       schemaVersion: 'stephanos.independent-security-analysis.v1',
       verdict: 'findings', finalVerdict: 'INDEPENDENT_SECURITY_REVIEW_FINDINGS', counts: {P0: 2, P1: 0, P2: 0},
-      findings: ['starfield-launcher-process-estate-not-closed', 'starfield-launcher-provider-allowlist-missing']
-        .map(code => ({severity: 'P0', path: launcher, code})),
+      findings: [paths[1], launcher].map(path => ({severity: 'P0', path, code: 'unsupported-high-risk-surface'})),
       proofRefs: paths.map(p => 'proofs/changed-file/' + p),
     },
   };
@@ -1123,7 +1122,8 @@ test('Button Five Steam successor plans only the three independently retained so
     x => { x.lineageEvidence.parents.reverse(); },
     x => { x.lineageEvidence.liveMainAfterSha = 'c'.repeat(40); },
     x => { x.analysis.proofRefs.pop(); },
-    x => { x.analysis.findings[0].code = 'unsupported-high-risk-surface'; },
+    x => { x.analysis.findings[0].code = 'starfield-launcher-process-estate-not-closed'; },
+    x => { x.lineageEvidence.parents[0] = '7b0a8aa37b1ed2510edb31e6535feb90d4cb3bd4'; },
   ]) {
     const bad = structuredClone(example);
     revise(bad);

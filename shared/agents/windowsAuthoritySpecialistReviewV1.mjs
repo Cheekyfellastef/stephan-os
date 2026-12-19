@@ -1052,7 +1052,7 @@ function analyzeReviewer3673ExactSuccessor(input) {
 
 
 const STEAM3681_BRANCH = 'fix/starfield2vr-basic-steam-button-five';
-const STEAM3681_RETAINED_PARENT = '7b0a8aa37b1ed2510edb31e6535feb90d4cb3bd4';
+const STEAM3681_RETAINED_PARENT = '070b92315321b37e35c408b37a98b975cb896152';
 const STEAM3681_REPOSITORY = 'Cheekyfellastef/stephan-os';
 const STEAM3681_REF = /^[0-9a-f]{40}$/;
 const STEAM3681_LAUNCHER='scripts/windows/launch-starfield-vr.ps1';
@@ -1089,10 +1089,7 @@ function inspect3681SteamDispatch(source){
 }
 
 const STEAM3681_PATHS = Object.freeze([...STEAM3681_BLOBS.keys()]);
-const STEAM3681_FINDINGS = Object.freeze([
-  'starfield-launcher-process-estate-not-closed',
-  'starfield-launcher-provider-allowlist-missing',
-]);
+const STEAM3681_UPSTREAM_ESCALATION_PATHS = Object.freeze([STEAM3681_SPLASH, STEAM3681_LAUNCHER]);
 
 function reviewSteam3681ExactSuccessor(input) {
   const {sourceHead: head, baseSha: base, analysis: a, lineageEvidence: lineage, sources} = input;
@@ -1123,7 +1120,7 @@ function reviewSteam3681ExactSuccessor(input) {
     || a.verdict !== 'findings' || a.finalVerdict !== 'INDEPENDENT_SECURITY_REVIEW_FINDINGS'
     || a.counts?.P0 !== 2 || a.counts?.P1 !== 0 || a.counts?.P2 !== 0
     || !ignitionDesktopArray(a.findings, 2)
-    || STEAM3681_FINDINGS.some(code => a.findings.filter(f => f?.code === code && f.severity === 'P0' && f.path === STEAM3681_LAUNCHER).length !== 1)
+    || STEAM3681_UPSTREAM_ESCALATION_PATHS.some(path => a.findings.filter(f => f?.code === 'unsupported-high-risk-surface' && f.severity === 'P0' && f.path === path).length !== 1)
     || !ignitionDesktopArray(a.proofRefs, refs.length)
     || new Set(a.proofRefs).size !== refs.length || refs.some(ref => !a.proofRefs.includes(ref))) return output(false, []);
 
