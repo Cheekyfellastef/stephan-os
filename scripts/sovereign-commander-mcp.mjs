@@ -442,6 +442,7 @@ const TOOLS = Object.freeze([
             'publish-controller-activity',
             'repair-ui-4173',
             'prepare-spatial-workspace',
+            'reviewer-install-preflight',
             'restart-stephanos-runtime',
             'status-recovery-mesh',
             'status-worker-watchdog',
@@ -578,6 +579,12 @@ function payloadForTool(name, args = {}) {
     return { actionId: 'starfield-vr-telemetry-archive', offset: args.offset, limit: args.limit };
   }
   if (name === 'maintenance_action') {
+    if (args.actionId === 'reviewer-install-preflight') {
+      if (typeof args.expectedMain !== 'string' || !/^[a-f0-9]{40}$/.test(args.expectedMain)
+          || Object.keys(args).some(key => !['actionId', 'expectedMain'].includes(key)))
+        throw new Error('REVIEWER_PREFLIGHT_FIXED_SCOPE_REQUIRED');
+      return { actionId: args.actionId, expectedMain: args.expectedMain };
+    }
     if (args.actionId === 'prepare-spatial-workspace') {
       if (Object.keys(args).some(key => !['actionId', 'expectedMain'].includes(key)))
         throw new Error('SPATIAL_PREPARE_FIXED_SCOPE_REQUIRED');
