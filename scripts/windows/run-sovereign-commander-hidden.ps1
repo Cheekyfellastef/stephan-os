@@ -741,6 +741,42 @@ function Invoke-VrResourceGovernorObservedLifecycle {
     return $result
 }
 
+function Request-CommanderIdleHandoff {
+    param($Candidate, $Offer)
+    # The loopback listener never receives the bearer. Bind a short-lived
+    # one-use MAC to this process instance and the new canonical checkout.
+    try {
+        if ($null -eq $Offer -or $Offer.version -ne 1 -or
+            $Offer.pid -ne $Candidate.ProcessId -or $Candidate.ExecutablePath -ne $canonicalNode -or
+            $Candidate.CommandLine -notmatch $serverScriptPattern -or
+            $Offer.instance -cnotmatch '^[a-f0-9-]{36}$' -or $Offer.installed -cnotmatch '^[a-f0-9]{40}$') { return $false }
+        $target = [string](& $gitExe -C $repoRoot rev-parse --verify HEAD)
+        if ($LASTEXITCODE -ne 0 -or $target -cnotmatch '^[a-f0-9]{40}$' -or $target -ceq $Offer.installed) { return $false }
+        $owner = Get-Process -Id $Candidate.ProcessId -ErrorAction Stop
+        $null = $owner.Handle
+        $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop)
+        if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or
+            $listeners[0].OwningProcess -ne $owner.Id -or $owner.HasExited) { return $false }
+        $secret = [IO.File]::ReadAllText($tokenPath).Trim()
+        if ($secret.Length -lt 32) { return $false }
+        $expires = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 20000
+        $message = @('commander-retire-v1', $owner.Id, $Offer.instance, $Offer.installed, $target, $expires) -join '|'
+        $key = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($secret))
+        try {
+            $mac = [BitConverter]::ToString($key.ComputeHash([Text.Encoding]::UTF8.GetBytes($message))).Replace('-', '').ToLowerInvariant()
+        } finally { $key.Dispose() }
+        $body = @{ mac = $mac; target = $target; expires = $expires } | ConvertTo-Json -Compress
+        $reply = Invoke-RestMethod -Uri "http://127.0.0.1:$port/watchdog/retire-idle" -Method Post -ContentType 'application/json' -Body $body -MaximumRedirection 0 -TimeoutSec 22
+        if ($reply.frozen -ne $true -or $reply.instance -cne $Offer.instance -or $reply.target -cne $target -or
+            $reply.pid -ne $owner.Id -or -not $owner.WaitForExit(10000) -or $owner.ExitCode -ne 0) { return $false }
+        $remaining = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop |
+            Where-Object { -not $_.CommandLine -or $_.CommandLine -match $serverScriptPattern })
+        $bound = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq $port })
+        $current = [string](& $gitExe -C $repoRoot rev-parse --verify HEAD)
+        return ($LASTEXITCODE -eq 0 -and $current -ceq $target -and $remaining.Count -eq 0 -and $bound.Count -eq 0)
+    } catch { return $false }
+}
+
 function Get-SovereignCommanderHealth {
     try {
         $health = Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:$port/health" -TimeoutSec 3
@@ -775,6 +811,7 @@ function Get-SovereignCommanderHealth {
         )
         return [pscustomobject]@{
             healthy = [bool]($basicHealthy -and $capabilitySatisfied -and $continuousRepairSatisfied)
+            handoff = $health.PSObject.Properties['handoff']
             basicHealthy = [bool]$basicHealthy
             capabilitySatisfied = [bool]$capabilitySatisfied
             continuousRepairSatisfied = [bool]$continuousRepairSatisfied
@@ -904,6 +941,14 @@ $desktopCommanderCrossHealOk = $false
 $desktopCommanderCrossHealBlocker = ''
 $desktopCommanderRemoteProcessCount = 0
 
+$handoffCompleted = $false
+if (-not $authenticatedInBandParentProof -and $before.Count -eq 1 -and $healthBefore.basicHealthy -and
+    -not $healthBefore.timeoutCustodyHeld -and -not $healthBefore.maintenanceInFlight -and
+    $null -ne $healthBefore.handoff -and (Test-Path -LiteralPath $serverScript -PathType Leaf) -and
+    (Test-Path -LiteralPath $canonicalNode -PathType Leaf)) {
+    $handoffCompleted = Request-CommanderIdleHandoff -Candidate $before[0] -Offer $healthBefore.handoff.Value
+}
+
 if ($healthBefore.timeoutCustodyHeld -eq $true) {
     # A held process is the current custody owner, even when its capability
     # version is stale. Recycling it would erase the guardian's timeout fence.
@@ -911,7 +956,7 @@ if ($healthBefore.timeoutCustodyHeld -eq $true) {
     $blocker = 'SOVEREIGN_COMMANDER_CONTINUOUS_REPAIR_TIMEOUT_CUSTODY_UNPROVEN'
 } elseif ($healthBefore.maintenanceInFlight -eq $true) {
     $blocker = 'SOVEREIGN_MAINTENANCE_OWNER_BUSY'
-} elseif (($before.Count -gt 0 -or $healthBefore.basicHealthy) -and -not $healthyBefore -and -not $authenticatedInBandParentProof) {
+} elseif (($before.Count -gt 0 -or $healthBefore.basicHealthy) -and -not $healthyBefore -and -not $authenticatedInBandParentProof -and -not $handoffCompleted) {
     # A health snapshot is not an atomic maintenance drain/reservation. Legacy
     # daemons also omit custody fields. Never kill an existing owner to refresh
     # its contract until a separate admitted handoff proves terminal custody.
@@ -920,23 +965,10 @@ if ($healthBefore.timeoutCustodyHeld -eq $true) {
     $blocker = 'SOVEREIGN_COMMANDER_SERVER_SCRIPT_MISSING'
 } elseif (-not (Test-Path -LiteralPath $tokenPath -PathType Leaf)) {
     $blocker = 'SOVEREIGN_COMMANDER_TOKEN_MISSING'
-} elseif ($before.Count -eq 0 -or -not $healthyBefore) {
+} elseif ($before.Count -eq 0 -or $handoffCompleted) {
     if (-not (Test-Path -LiteralPath $canonicalNode -PathType Leaf)) {
         $blocker = 'SOVEREIGN_COMMANDER_CANONICAL_NODE_MISSING'
     } else {
-        if ($staleDaemonContract -and $before.Count -gt 0) {
-            $staleCapabilityRecycleRequested = [bool]$staleCapability
-            $staleContinuousRepairRecycleRequested = [bool]$staleContinuousRepair
-            try {
-                foreach ($process in $before) {
-                    Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop
-                    $stoppedPidCount += 1
-                }
-                Start-Sleep -Milliseconds 500
-            } catch {
-                $blocker = 'SOVEREIGN_COMMANDER_STALE_CONTRACT_RECYCLE_FAILED'
-            }
-        }
         if (-not $blocker) {
             $startRequested = $true
             try {
@@ -1234,6 +1266,7 @@ $overallBlocker = if (-not $ok) {
 [pscustomobject]@{
     schemaVersion = 'stephanos.sovereign-commander-watchdog.v1'
     taskName = 'Stephanos Sovereign Commander'
+    handoffCompleted = [bool]$handoffCompleted
     beforeProcessCount = $before.Count
     afterProcessCount = $after.Count
     healthyBefore = [bool]$healthyBefore

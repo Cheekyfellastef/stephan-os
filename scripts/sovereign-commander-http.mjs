@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { readFile, open, lstat, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -686,6 +686,18 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
     withMaintenanceOwner,
     readMaintenanceRequestStatus,
     prepareMaintenanceRequest,
+    freezeIdleOwner: () => {
+      // No await between checking custody and closing admission to both paths.
+      if (stopped || custodyClosed || child || killTimer || nativeCyclePromise
+        || activeMaintenanceController || nativeCycleController || state.running
+        || state.maintenanceInFlight || state.timeoutCustodyHeld
+        || custodyStore?.status()?.held !== false) return false;
+      stopped = true;
+      if (scheduledTimer) clearTimeoutImpl(scheduledTimer);
+      scheduledTimer = null;
+      state.scheduled = false;
+      return true;
+    },
     stop: () => {
       stopped = true;
       state.enabled = false;
@@ -1026,9 +1038,33 @@ export async function createSovereignCommanderHttpServer(options = {}) {
     nowMs,
   });
 
+  const installed = options.mobileInstallationExpectedMain;
+  const handoff = host === '127.0.0.1' && /^[a-f0-9]{40}$/.test(installed ?? '')
+    && options.readHandoffSource && options.custodyStore
+    ? { version: 1, pid: process.pid, installed, instance: randomUUID() } : null;
+  let retiring = false;
+  let handlers = 0;
   const server = createServer(async (req, res) => {
+    if (retiring) return sendJson(res, 503, { ok: false });
+    handlers++;
     try {
       const url = new URL(req.url || '/', 'http://localhost');
+      if (handoff && req.method === 'POST' && url.pathname === '/watchdog/retire-idle') {
+        const { target, mac, expires } = await readJsonBody(req, 1024);
+        const message = ['commander-retire-v1', process.pid, handoff.instance, installed, target, expires].join('|');
+        if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.origin
+          || typeof target !== 'string' || !/^[a-f0-9]{40}$/.test(target) || target === installed
+          || !Number.isSafeInteger(expires) || expires <= Date.now() || expires > Date.now() + 30000
+          || typeof mac !== 'string' || !safeTokenEqual(mac, createHmac('sha256', token).update(message).digest('hex')))
+          return sendJson(res, 403, { ok: false });
+        if (handlers === 1) await reapIdleSessions();
+        if (handlers !== 1 || retiring || !server.listening || sessions.size || initializingSessions
+          || options.readHandoffSource() !== target || Date.now() >= expires || res.destroyed
+          || !continuousRepairGuardian.freezeIdleOwner()) return sendJson(res, 409, { ok: false });
+        retiring = true;
+        server.close();
+        return sendJson(res, 200, { frozen: true, ...handoff, target }, { connection: 'close' });
+      }
       if (await caravanHandler(req, res, url)) return;
       if (req.method === 'GET' && url.pathname === '/health') {
         // Delegation needs protocol identity, not a native journal read. The
@@ -1048,6 +1084,7 @@ export async function createSovereignCommanderHttpServer(options = {}) {
           ok: true,
           service: 'stephanos-sovereign-commander',
           capabilityVersion: SOVEREIGN_COMMANDER_HTTP_CAPABILITY_VERSION,
+          ...(handoff ? { handoff } : {}),
           maintenanceOwnerAdmissionVersion: SOVEREIGN_MAINTENANCE_OWNER_VERSION,
           maintenanceCustodyRecoveryVersion: options.custodyStore ? '2026-10-25-durable-boot-recovery-v1' : '',
           transport: 'authenticated-http-jsonrpc',
@@ -1210,6 +1247,8 @@ export async function createSovereignCommanderHttpServer(options = {}) {
     } catch (error) {
       const statusCode = Number(error?.statusCode) || 500;
       return sendJson(res, statusCode, rpcError(null, -32603, String(error?.message || error)));
+    } finally {
+      handlers--;
     }
   });
 
@@ -1293,6 +1332,7 @@ export async function runSovereignCommanderHttpServer(options = {}) {
     token,
     custodyStore,
     mobileInstallationExpectedMain: installedSourceHead,
+    readHandoffSource: readRecoverySource,
     readContinuationSourceHead: () => {
       if (!installedSourceHead) return '';
       try { return readRecoverySource() === installedSourceHead ? installedSourceHead : ''; } catch { return ''; }
