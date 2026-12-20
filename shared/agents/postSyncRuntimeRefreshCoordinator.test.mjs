@@ -3079,3 +3079,13 @@ test('hosted patch escrow helper is not a resident runtime input; adjacent paths
   assert.deepEqual(stopped.results, []);
   assert.equal(stopped.ok, false);
 });
+
+test('reviewer preflight loads on demand and preserves resident Commander refresh', () => {
+  const path = 'scripts/sovereign-reviewer-preflight.mjs';
+  assert.equal(classifyPostSyncRefresh([path]).classification,
+    POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  const resident = ['scripts/sovereign-commander-http.mjs'];
+  const plan = classifyPostSyncRefresh([...resident, path]);
+  assert.deepEqual(plan.targetIds, classifyPostSyncRefresh(resident).targetIds);
+  assert.ok(plan.targetIds.includes('sovereign-commander'));
+});
