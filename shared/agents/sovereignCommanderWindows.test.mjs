@@ -148,7 +148,7 @@ test('installer reports skipped truth instead of claiming installation when Shou
   assert.doesNotMatch(installer, /installed = \$true/);
 });
 
-test('watchdog recycles only verified Sovereign Commander processes when capability or continuous repair contract is stale', () => {
+test('watchdog requires cooperative retirement for stale Commander owners', () => {
   const runnerDefault = runner.match(/\[string\]\$RequireCapabilityVersion = '([^']+)'/)?.[1];
   const httpDefault = commanderHttp.match(/export const SOVEREIGN_COMMANDER_HTTP_CAPABILITY_VERSION = '([^']+)'/)?.[1];
   assert.equal(runnerDefault, '2026-10-18-island-action-contract-v6');
@@ -163,9 +163,12 @@ test('watchdog recycles only verified Sovereign Commander processes when capabil
   assert.match(runner, /continuousRepairSatisfied/);
   assert.match(runner, /\$staleContinuousRepair/);
   assert.match(runner, /\$staleDaemonContract = \[bool\]\(\$staleCapability -or \$staleContinuousRepair\)/);
-  assert.match(runner, /\$staleContinuousRepairRecycleRequested = \[bool\]\$staleContinuousRepair/);
-  assert.match(runner, /Stop-Process -Id \(\[int\]\$process\.ProcessId\) -Force/);
-  assert.match(runner, /SOVEREIGN_COMMANDER_STALE_CONTRACT_RECYCLE_FAILED/);
+  const lifecycle = runner.slice(runner.indexOf('function Request-CommanderIdleHandoff'), runner.indexOf('$after = @(Get-SovereignCommanderProcesses)'));
+  assert.doesNotMatch(lifecycle, /Stop-Process|\.Kill\(/i);
+  assert.match(lifecycle, /HMACSHA256/);
+  assert.match(lifecycle, /-not \$owner\.WaitForExit\(10000\) -or \$owner\.ExitCode -ne 0/);
+  assert.match(lifecycle, /\$remaining\.Count -eq 0 -and \$bound\.Count -eq 0/);
+  assert.match(lifecycle, /\$before\.Count -eq 0 -or \$handoffCompleted/);
   assert.doesNotMatch(runner, /Stop-Process\s+-Name/);
 });
 
@@ -177,7 +180,7 @@ test('capability probing is StrictMode-safe when an old daemon omits capabilityV
 });
 
 test('legacy refresh cannot stop or replace an owner without a terminal custody handoff', { skip: process.platform !== 'win32' }, () => {
-  const start = runner.indexOf('if ($healthBefore.timeoutCustodyHeld -eq $true) {');
+  const start = runner.indexOf('$handoffCompleted = $false');
   const end = runner.indexOf('$after = @(Get-SovereignCommanderProcesses)', start);
   assert.ok(start > 0 && end > start);
   const selection = runner.slice(start, end);
@@ -185,10 +188,11 @@ test('legacy refresh cannot stop or replace an owner without a terminal custody 
 $ErrorActionPreference = 'Stop'
 function Test-Path { return $true }
 function Start-Sleep {}
+function Request-CommanderIdleHandoff { return ($case -eq 'clean-exit') }
 function Stop-Process { $script:stops += 1 }
 function Start-Process { $script:starts += 1; return [pscustomobject]@{Id=999} }
 $rows = @()
-foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-idle-mismatch','timeout-held','maintenance-busy','healthy-owner','cold-start')) {
+foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-idle-mismatch','timeout-held','maintenance-busy','healthy-owner','clean-exit','refused','cold-start')) {
   $script:stops=0; $script:starts=0; $blocker=''; $stoppedPidCount=0
   $serverScript='fixed-server'; $tokenPath='fixed-token'; $canonicalNode='fixed-node'; $repoRoot='fixed-repository'
   $before = @()
@@ -196,7 +200,9 @@ foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-
   $healthyBefore = $case -eq 'healthy-owner'
   $authenticatedInBandParentProof=$false
   $staleDaemonContract=$true; $staleCapability=$true; $staleContinuousRepair=$false
-  $healthBefore=[pscustomobject]@{basicHealthy=($case -ne 'unreachable-owner' -and $case -ne 'cold-start');timeoutCustodyHeld=($case -eq 'timeout-held');maintenanceInFlight=($case -eq 'maintenance-busy');continuousRepairRunning=($case -eq 'legacy-running')}
+  $offer = $null
+  if ($case -in @('clean-exit','refused')) { $offer = [pscustomobject]@{Value='offer'} }
+  $healthBefore=[pscustomobject]@{handoff=$offer;basicHealthy=($case -ne 'unreachable-owner' -and $case -ne 'cold-start');timeoutCustodyHeld=($case -eq 'timeout-held');maintenanceInFlight=($case -eq 'maintenance-busy');continuousRepairRunning=($case -eq 'legacy-running')}
   ${selection}
   $rows += [pscustomobject]@{name=$case;stops=$script:stops;starts=$script:starts;blocker=$blocker}
 }
@@ -209,8 +215,8 @@ $rows | ConvertTo-Json -Compress
   const rows = JSON.parse(result.stdout.trim());
   for (const row of rows) {
     assert.equal(row.stops, 0, row.name);
-    assert.equal(row.starts, row.name === 'cold-start' ? 1 : 0, row.name);
-    if (['legacy-running','legacy-idle','unreachable-owner','current-idle-mismatch'].includes(row.name)) {
+    assert.equal(row.starts, ['cold-start','clean-exit'].includes(row.name) ? 1 : 0, row.name);
+    if (['legacy-running','legacy-idle','unreachable-owner','current-idle-mismatch','refused'].includes(row.name)) {
       assert.equal(row.blocker, 'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN', row.name);
     }
   }
