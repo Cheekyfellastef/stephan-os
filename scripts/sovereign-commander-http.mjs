@@ -1044,8 +1044,14 @@ export async function createSovereignCommanderHttpServer(options = {}) {
     ? { version: 1, pid: process.pid, installed, instance: randomUUID() } : null;
   let retiring = false;
   let handlers = 0;
+  const sockets = new Set();
+  const pendingResponses = new Set();
   const server = createServer(async (req, res) => {
     if (retiring) return sendJson(res, 503, { ok: false });
+    pendingResponses.add(res);
+    const finished = () => pendingResponses.delete(res);
+    res.once('finish', finished);
+    res.once('close', finished);
     handlers++;
     try {
       const url = new URL(req.url || '/', 'http://localhost');
@@ -1058,11 +1064,18 @@ export async function createSovereignCommanderHttpServer(options = {}) {
           || typeof mac !== 'string' || !safeTokenEqual(mac, createHmac('sha256', token).update(message).digest('hex')))
           return sendJson(res, 403, { ok: false });
         if (handlers === 1) await reapIdleSessions();
-        if (handlers !== 1 || retiring || !server.listening || sessions.size || initializingSessions
+        if (handlers !== 1 || pendingResponses.size !== 1 || !pendingResponses.has(res)
+          || retiring || !server.listening || sessions.size || initializingSessions
           || options.readHandoffSource() !== target || Date.now() >= expires || res.destroyed
           || !continuousRepairGuardian.freezeIdleOwner()) return sendJson(res, 409, { ok: false });
         retiring = true;
         server.close();
+        // No other admitted handler or outstanding response remains. Partial
+        // headers never reached the request event and can outlive server.close.
+        for (const socket of sockets) if (socket !== req.socket) socket.destroy();
+        const deadline = setTimeout(() => req.socket.destroy(), 3000);
+        deadline.unref();
+        req.socket.once('close', () => clearTimeout(deadline));
         return sendJson(res, 200, { frozen: true, ...handoff, target }, { connection: 'close' });
       }
       if (await caravanHandler(req, res, url)) return;
@@ -1252,6 +1265,11 @@ export async function createSovereignCommanderHttpServer(options = {}) {
     }
   });
 
+  server.on('connection', socket => {
+    if (retiring) return socket.destroy();
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
   server.once('close', () => {
     continuousRepairGuardian?.stop();
     for (const handler of sessions.values()) void handler.close?.();

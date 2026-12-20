@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { once } from 'node:events';
+import { connect } from 'node:net';
 import { createSovereignCommanderHttpServer, startSovereignCommanderContinuousRepairGuardian } from './sovereign-commander-http.mjs';
 
 test('freeze fences queued work and requires custody', () => {
@@ -50,8 +51,18 @@ test('loopback retirement requires MAC, current target and clean custody', async
   held = true;
   assert.equal(await send(), 409);
   held = false;
+  const partial = connect(server.address().port, '127.0.0.1');
+  t.after(() => partial.destroy());
+  await once(partial, 'connect');
+  partial.write('GET /health HTTP/1.1\r\nHost: localhost\r\n');
+  const drained = Promise.all([once(server, 'close'), new Promise((resolve, reject) => {
+    partial.once('error', error => { if (error.code !== 'ECONNRESET') reject(error); });
+    partial.once('close', resolve);
+  })]);
   assert.equal(await send(), 200);
   assert.equal(server.listening, false);
+  const { setTimeout: delay } = await import('node:timers/promises');
+  await Promise.race([drained, delay(3000, null, { ref: false }).then(() => assert.fail('incomplete headers stranded retirement'))]);
 });
 
 test('active maintenance cannot be retired or killed', async () => {
