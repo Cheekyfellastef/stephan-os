@@ -518,6 +518,7 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/sovereign-installed-reviewer-v1.mjs',
   'scripts/sovereign-installed-reviewer-loader-v1.mjs',
   'scripts/build-sovereign-reviewer-installation-v1.mjs',
+  'scripts/sovereign-reviewer-preflight.mjs',
   'shared/agents/sovereignInstalledReviewerProfileV1.mjs',
   'scripts/windows/SovereignReviewerProfileV1.cs',
   'scripts/windows/SovereignReviewerHostV1.cs',
