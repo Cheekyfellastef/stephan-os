@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { KNOWN_MALFORMED_PATCH_REPAIR_V1, knownMalformedPatchEvidenceMatchesV1 } from '../../shared/agents/knownMalformedPatchRetryV1.mjs';
 import {
   appendFile,
+  link,
   lstat,
   mkdir,
   open,
@@ -10,6 +11,7 @@ import {
   readdir,
   rename,
   rm,
+  unlink,
   writeFile,
 } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
@@ -188,29 +190,89 @@ export async function recordSupervisedOriginalSourceMaintenance(authorize, optio
   return guarded.result;
 }
 
+function sameMissionLockIdentity(handleInfo, pathInfo) {
+  return handleInfo.isFile() && pathInfo.isFile() && !pathInfo.isSymbolicLink()
+    && handleInfo.ino > 0n && handleInfo.dev === pathInfo.dev && handleInfo.ino === pathInfo.ino;
+}
+
+function sameOwnedMissionLock(handleInfo, pathInfo) {
+  return sameMissionLockIdentity(handleInfo, pathInfo) && handleInfo.nlink === 1n && pathInfo.nlink === 1n;
+}
+
+async function removeOwnedMissionLockAlias(handle, stagedPath, expectedLinks) {
+  const handleInfo = await handle.stat({ bigint: true });
+  const pathInfo = await lstat(stagedPath, { bigint: true });
+  if (!sameMissionLockIdentity(handleInfo, pathInfo) || handleInfo.nlink !== expectedLinks
+      || pathInfo.nlink !== expectedLinks) throw new Error('Mission lock staging identity is unproven.');
+  await unlink(stagedPath);
+}
+
+function missionLockError(code, lockPath, cause) {
+  return Object.assign(new Error(code, { cause }), { code, missionId: basename(lockPath, '.lock') });
+}
+
 async function acquireLock(lockPath) {
-  for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt += 1) {
+  // Prepare metadata on the same filesystem before publishing the canonical
+  // name. An initialization error cannot leave a half-created mission lock.
+  const stagedPath = lockPath + '.prepare-' + randomUUID();
+  const handle = await open(stagedPath, 'wx', 0o600);
+  let published = false;
+  let ownershipExposed = false;
+  try {
+    await handle.writeFile(JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }) + '\n', 'utf8');
+    for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt += 1) {
+      try {
+        // Create only: never replace a peer's active name.
+        await link(stagedPath, lockPath);
+        published = true;
+        break;
+      } catch (error) {
+        if (['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EPERM'].includes(error?.code)) {
+          throw missionLockError('MISSION_STATE_LOCK_ATOMIC_CREATE_UNAVAILABLE', lockPath, error);
+        }
+        if (error?.code !== 'EEXIST') throw error;
+        if (attempt === LOCK_ATTEMPTS - 1) throw Object.assign(new Error('Mission state lock is busy.'), {
+          code: MISSION_STATE_LOCK_BUSY,
+          missionId: basename(lockPath, '.lock'),
+        });
+        await delay(LOCK_DELAY_MS);
+      }
+    }
+    if (!published) throw missionLockError('MISSION_STATE_LOCK_ATOMIC_CREATE_UNAVAILABLE', lockPath);
+    // Remove the staging alias first: all admitted users retain the same
+    // one-link lock shape and an open handle until normal release.
     try {
-      const handle = await open(lockPath, 'wx');
-      await handle.writeFile(`${JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() })}\n`, 'utf8');
-      return handle;
+      await removeOwnedMissionLockAlias(handle, stagedPath, 2n);
+      if (!sameOwnedMissionLock(await handle.stat({ bigint: true }), await lstat(lockPath, { bigint: true }))) {
+        throw missionLockError('MISSION_STATE_LOCK_OWNERSHIP_UNPROVEN', lockPath);
+      }
     } catch (error) {
-      if (error?.code !== 'EEXIST') throw error;
-      if (attempt === LOCK_ATTEMPTS - 1) throw Object.assign(new Error('Mission state lock is busy.'), {
-        code: MISSION_STATE_LOCK_BUSY,
-        missionId: basename(lockPath, '.lock'),
-      });
-      await delay(LOCK_DELAY_MS);
+      // The canonical file may already be committed. Never guess at cleanup.
+      throw missionLockError('MISSION_STATE_LOCK_PUBLISHED_NOT_ADMITTED', lockPath, error);
+    }
+    ownershipExposed = true;
+    return handle;
+  } finally {
+    if (!ownershipExposed) {
+      try {
+        // Delete only our private staging name, never the canonical name.
+        // An ambiguous link count or identity leaves the names as evidence.
+        if (!published) await removeOwnedMissionLockAlias(handle, stagedPath, 1n).catch(() => {});
+      } finally { await handle.close(); }
     }
   }
-  throw new Error('Mission state lock could not be acquired.');
 }
 
 async function releaseLock(handle, lockPath) {
+  // This is a cooperative exclusive lock. Do not remove a different file,
+  // ambiguous path or replacement observed between acquisition and release.
   try {
-    await handle?.close();
+    if (!sameOwnedMissionLock(await handle.stat({ bigint: true }), await lstat(lockPath, { bigint: true }))) {
+      throw missionLockError('MISSION_STATE_LOCK_OWNERSHIP_UNPROVEN', lockPath);
+    }
+    await unlink(lockPath);
   } finally {
-    await rm(lockPath, { force: true });
+    await handle.close();
   }
 }
 
@@ -659,6 +721,8 @@ export async function runWithMissionStatePrecondition(
     const stored = JSON.parse(await readFile(paths.statePath, 'utf8'));
     requireMissionCreationSettled(stored);
     const current = await reconcilePendingQuarantineAudit(stored, paths, options);
+    if (current.storeMetadata?.pendingWorkerPickupAuditV1)
+      throw new Error('MISSION_WORKER_PICKUP_AUDIT_RECOVERY_REQUIRED');
     if (missionStatePreconditionFailed(current, precondition)) {
       return {
         state: current,
@@ -705,6 +769,41 @@ function deriveStoredTransition(current, preparedEvent, options, originalSourceA
   });
 }
 
+async function readPickupAuditV1(path, maximum) {
+  const stat = await lstat(path);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 1 || stat.size > maximum)
+    throw new Error('MISSION_WORKER_PICKUP_AUDIT_UNPROVEN');
+  const bytes = await readFile(path);
+  if (bytes.length !== stat.size || bytes.at(-1) !== 10)
+    throw new Error('MISSION_WORKER_PICKUP_AUDIT_UNPROVEN');
+  return bytes;
+}
+
+async function finishPickupAuditV1(path, prefix, line, options) {
+  const expected = Buffer.concat([prefix,line]);
+  const append = options.appendMissionAuditFile || appendFile;
+  for(let attempt=0;attempt<=2;attempt++) {
+    await options.recheckPickupClaim();
+    const observed = await readPickupAuditV1(path, MAX_MISSION_AUDIT_BYTES);
+    options.assertClaimCustody?.();
+    if (observed.equals(expected)) {
+      // Lost append acknowledgement: verify bytes and ensure the exact audit
+      // is durable before returning a single pickup to this invocation.
+      const handle = await open(path,'r+');
+      try { await handle.sync(); } finally { await handle.close(); }
+      return;
+    }
+    if (!observed.equals(prefix)) throw new Error('MISSION_WORKER_PICKUP_AUDIT_MOVED');
+    if (attempt === 2) throw new Error('MISSION_WORKER_PICKUP_AUDIT_RETRY_EXHAUSTED');
+    try { await append(path,line,{flush:true}); }
+    catch { /* Observe exact durable bytes before retrying or holding. */ continue; }
+    await options.recheckPickupClaim();
+    if (!(await readPickupAuditV1(path, MAX_MISSION_AUDIT_BYTES)).equals(expected))
+      throw new Error('MISSION_WORKER_PICKUP_AUDIT_NOT_DURABLE');
+    return;
+  }
+}
+
 export async function appendMissionEvent(missionId, event, options = {}) {
   const root = options.root || resolveMissionOrchestratorRoot(options.env || process.env);
   if (!root) throw new Error('Mission orchestrator directory is not configured.');
@@ -716,6 +815,10 @@ export async function appendMissionEvent(missionId, event, options = {}) {
     const stored = JSON.parse(await readFile(paths.statePath, 'utf8'));
     requireMissionCreationSettled(stored);
     const current = await reconcilePendingQuarantineAudit(stored, paths, options);
+    // Generic duplicate/event requests cannot replay an unresolved pickup.
+    // Only its original held processing owner may finish the retained audit.
+    if (current.storeMetadata?.pendingWorkerPickupAuditV1)
+      throw new Error('MISSION_WORKER_PICKUP_AUDIT_RECOVERY_REQUIRED');
     // Do not advance away from the only revision that can finish this attempt.
     const parking = current.storeMetadata?.manualWorktreeParkingV1;
     if (parking && parking.projectionPending !== false)
@@ -796,16 +899,52 @@ export async function appendMissionEvent(missionId, event, options = {}) {
         throw new Error('ORIGINAL_QUARANTINE_AUDIT_EVENT_UNBOUNDED');
       }
       const next = deriveStoredTransition(current, preparedEvent, options, originalSourceAttemptFence);
+      const pickup = preparedEvent.eventType === 'AGENT_DISPATCHED'
+        && preparedEvent.eventId.startsWith('pickup-')
+        && current.dispatch?.status === 'pending' && next.dispatch?.status === 'running'
+        && typeof options.recheckPickupClaim === 'function';
+      if (pickup && (!/^[a-f0-9]{64}$/.test(options.pickupClaimIdentity?.sha256 ?? '')
+        || !/^\d+$/.test(options.pickupClaimIdentity?.device ?? '')
+        || !/^[1-9]\d*$/.test(options.pickupClaimIdentity?.fileId ?? ''))) {
+        throw new Error('MISSION_WORKER_PICKUP_FILE_CUSTODY_UNPROVEN');
+      }
+      const pickupLine = pickup ? Buffer.from(serial + '\n','utf8') : null;
+      const pickupPrefix = pickup
+        ? await readPickupAuditV1(paths.eventPath, MAX_MISSION_AUDIT_BYTES - pickupLine.length) : null;
+      if (pickup) await options.recheckPickupClaim();
       // A result collector may have waited for the mission lock/audit I/O.
       if (options.assertResultCustody) options.assertResultCustody(current, preparedEvent);
       if (text(preparedEvent.eventType).toUpperCase() === 'AGENT_DISPATCHED' && options.assertClaimCustody)
         options.assertClaimCustody();
-      await atomicWriteJson(paths.statePath, next);
+      const initial = pickup ? withStoreMetadata(next, { pendingWorkerPickupAuditV1: {
+        schemaVersion: 'stephanos.worker-pickup-audit-pending.v1',
+        missionId: paths.safeId, eventId, revision: next.revision,
+        originalRevision: current.revision, originalPhase: current.currentPhase,
+        pickupIdentity: options.pickupClaimIdentity,
+        prefixSha256: createHash('sha256').update(pickupPrefix).digest('hex'),
+        eventSha256: createHash('sha256').update(pickupLine).digest('hex'), event: logEvent,
+      } }) : next;
+      await atomicWriteJson(paths.statePath, initial, pickup ? {durable:true} : undefined);
       const completed = quarantine
         ? await reconcilePendingQuarantineAudit(next, paths, options)
         : next;
-      if (!quarantine) await appendFile(paths.eventPath, serial + '\n', 'utf8');
-      const snapshot = await publishSnapshot(completed, options.snapshotRoot || resolveMissionOperationsSnapshotRoot(options.env || process.env));
+      if (pickup) await finishPickupAuditV1(paths.eventPath,pickupPrefix,pickupLine,options);
+      else if (!quarantine) await appendFile(paths.eventPath, serial + '\n', 'utf8');
+      const snapshotRoot = options.snapshotRoot || resolveMissionOperationsSnapshotRoot(options.env || process.env);
+      let snapshot;
+      try {snapshot = await publishSnapshot(completed, snapshotRoot, {durable:pickup});}
+      catch(error) {
+        if (!pickup) throw error;
+        // Retry the projection only; never reapply the transition or event.
+        await options.recheckPickupClaim();
+        options.assertClaimCustody?.();
+        snapshot = await publishSnapshot(completed, snapshotRoot, {durable:true});
+      }
+      if (pickup) {
+        await options.recheckPickupClaim();
+        options.assertClaimCustody?.();
+        await atomicWriteJson(paths.statePath, completed, {durable:true});
+      }
       return { state: completed, duplicate: false, eventId, snapshot };
     };
     if (preparedEvent.originalSourceQuarantineRequested === true) {
