@@ -317,3 +317,48 @@ test('native inventory overflow survives as an explicit degraded source warning'
     `${SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATUS_ID}.json`), 'utf8'));
   assert.equal(persisted.nativeGapIntake.retentionTruncated, true);
 });
+
+test('mixed backlogs rotate after persisted rounds and retry the same choices after a failed write', async () => {
+  const workspaceRoot = await mkdtemp(join(tmpdir(), 'sovereign-gap-rotation-'));
+  const { createSharedWorkspaceEventRecord } = await import('../shared/agents/sharedAgentWorkspaceStore.mjs');
+  const now = new Date('2026-10-12T11:20:00.000Z');
+  const records = Array.from({ length: 5 }, (_, i) => createSharedWorkspaceEventRecord({
+    eventId: `rotation-gap-${i}`, participantId: 'sovereign-commander',
+    timestampUtc: now.toISOString(), eventKind: 'capability-gap',
+    capabilityFailure: { failureClass: 'CAPABILITY_GAP', genuineCapabilityFailure: true,
+      capabilityId: `native-gap-${i}`, targetRefs: ['goal:#2573'] },
+  }));
+  const options = {
+    paths: { workspaceRoot, repoRoot: 'C:/repo' }, now,
+    readQueue: async () => Array.from({ length: 4 }, (_, i) => ({
+      adapter: 'desktop-commander', item: { operation: `remote-gap-${i}` },
+    })),
+    readNativeEvents: async () => ({ records: [], errors: [] }),
+  };
+  const ids = compiler => compiler.skillForgeCandidates.map(skill => skill.capabilityId);
+  const seen = new Set();
+  let failed;
+  for (let round = 0; round < 5; round++) {
+    if (round === 1) {
+      const failure = await reconcileSovereignCommanderCapabilityParity({
+        ...options, writeStatus: async (_root, _path, record) => {
+          failed = ids(record.capabilityCompiler);
+          return { ok: false, reason: 'simulated-write-failure' };
+        },
+      });
+      assert.equal(failure.ok, false);
+    }
+    const result = await reconcileSovereignCommanderCapabilityParity({
+      ...options, readNativeEvents: async () => ({ records: round ? [] : records, errors: [] }),
+    });
+    assert.equal(result.ok, true, result.blocker);
+    assert.equal(result.nativeGapIntake.retainedCount, 5);
+    assert.equal(result.nativeGapIntake.candidateCount, 2);
+    assert.equal(result.capabilityCompiler.automaticCapabilityConstructionAllowed, false);
+    const selected = ids(result.capabilityCompiler);
+    assert.equal(selected.length, 3);
+    if (round === 1) assert.deepEqual(selected, failed);
+    selected.forEach(id => seen.add(id));
+  }
+  assert.equal(seen.size, 9);
+});

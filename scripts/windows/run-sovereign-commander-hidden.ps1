@@ -741,8 +741,14 @@ function Invoke-VrResourceGovernorObservedLifecycle {
     return $result
 }
 
+function Get-CommanderCheckoutHead {
+    $head = [string](& $gitExe -C $repoRoot rev-parse --verify HEAD)
+    if ($LASTEXITCODE -ne 0 -or $head -cnotmatch '^[a-f0-9]{40}$') { throw 'COMMANDER_CHECKOUT_UNPROVEN' }
+    return $head
+}
+
 function Request-CommanderIdleHandoff {
-    param($Candidate, $Offer)
+    param($Candidate, $Offer, [string]$Target)
     # The loopback listener never receives the bearer. Bind a short-lived
     # one-use MAC to this process instance and the new canonical checkout.
     try {
@@ -750,8 +756,7 @@ function Request-CommanderIdleHandoff {
             $Offer.pid -ne $Candidate.ProcessId -or $Candidate.ExecutablePath -ne $canonicalNode -or
             $Candidate.CommandLine -notmatch $serverScriptPattern -or
             $Offer.instance -cnotmatch '^[a-f0-9-]{36}$' -or $Offer.installed -cnotmatch '^[a-f0-9]{40}$') { return $false }
-        $target = [string](& $gitExe -C $repoRoot rev-parse --verify HEAD)
-        if ($LASTEXITCODE -ne 0 -or $target -cnotmatch '^[a-f0-9]{40}$' -or $target -ceq $Offer.installed) { return $false }
+        if ($target -ceq $Offer.installed -or $target -cne (Get-CommanderCheckoutHead)) { return $false }
         $owner = Get-Process -Id $Candidate.ProcessId -ErrorAction Stop
         $null = $owner.Handle
         $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop)
@@ -772,8 +777,35 @@ function Request-CommanderIdleHandoff {
         $remaining = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop |
             Where-Object { -not $_.CommandLine -or $_.CommandLine -match $serverScriptPattern })
         $bound = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq $port })
-        $current = [string](& $gitExe -C $repoRoot rev-parse --verify HEAD)
-        return ($LASTEXITCODE -eq 0 -and $current -ceq $target -and $remaining.Count -eq 0 -and $bound.Count -eq 0)
+        if (-not ($remaining.Count -eq 0 -and $bound.Count -eq 0)) { return $false }
+        return [pscustomobject]@{
+            PSTypeName = 'Stephanos.CommanderRetirement.V1'
+            target = [string]$target
+            retiredInstance = [string]$Offer.instance
+            retiredPid = [int]$owner.Id
+        }
+    } catch { return $false }
+}
+
+function Test-CommanderSuccessor {
+    param($Retirement, $StartedProcess, $Health)
+    try {
+        if ($Retirement.PSObject.TypeNames[0] -cne 'Stephanos.CommanderRetirement.V1' -or
+            -not $Health.healthy -or $Health.timeoutCustodyHeld -or $StartedProcess.HasExited) { return $false }
+        $offer = $Health.handoff.Value
+        $expectedId = [int]$StartedProcess.Id
+        if ($expectedId -le 0 -or $expectedId -eq $Retirement.retiredPid -or
+            $offer.version -ne 1 -or $offer.pid -ne $expectedId -or
+            $offer.instance -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' -or
+            $offer.instance -eq $Retirement.retiredInstance -or $offer.installed -cne $Retirement.target) { return $false }
+        $nodes = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop |
+            Where-Object { -not $_.CommandLine -or $_.CommandLine -match $serverScriptPattern })
+        $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop)
+        if ($nodes.Count -ne 1 -or $nodes[0].ProcessId -ne $expectedId -or
+            $nodes[0].ExecutablePath -ne $canonicalNode -or $nodes[0].CommandLine -notmatch $serverScriptPattern -or
+            $listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or
+            $listeners[0].OwningProcess -ne $expectedId) { return $false }
+        return ((Get-CommanderCheckoutHead) -ceq $Retirement.target -and -not $StartedProcess.HasExited)
     } catch { return $false }
 }
 
@@ -873,6 +905,13 @@ $authenticatedInBandParentProof = [bool](
 $blocker = ''
 $startRequested = $false
 $startedPid = 0
+# Direct and scheduled invocations must not race through the no-listener
+# interval. Never wait on a blocked in-band parent or infer abandoned custody.
+$transition = [Threading.Mutex]::new($false, 'Global\Stephanos.SovereignCommander.18791.Transition.V1')
+$transitionOwned = $false
+try {
+$transitionOwned = $transition.WaitOne(0)
+if (-not $transitionOwned) { throw 'SOVEREIGN_COMMANDER_TRANSITION_BUSY' }
 $before = @(Get-SovereignCommanderProcesses)
 $healthBefore = if ($authenticatedInBandParentProof -and $before.Count -ge 1) {
     [pscustomobject]@{
@@ -942,11 +981,19 @@ $desktopCommanderCrossHealBlocker = ''
 $desktopCommanderRemoteProcessCount = 0
 
 $handoffCompleted = $false
+$retirement = $null
+$retired = $false
 if (-not $authenticatedInBandParentProof -and $before.Count -eq 1 -and $healthBefore.basicHealthy -and
     -not $healthBefore.timeoutCustodyHeld -and -not $healthBefore.maintenanceInFlight -and
     $null -ne $healthBefore.handoff -and (Test-Path -LiteralPath $serverScript -PathType Leaf) -and
     (Test-Path -LiteralPath $canonicalNode -PathType Leaf)) {
-    $handoffCompleted = Request-CommanderIdleHandoff -Candidate $before[0] -Offer $healthBefore.handoff.Value
+    $expectedTarget = Get-CommanderCheckoutHead
+    if ($healthBefore.handoff.Value.installed -cne $expectedTarget) {
+        $retirement = Request-CommanderIdleHandoff -Candidate $before[0] -Offer $healthBefore.handoff.Value -Target $expectedTarget
+        $retired = $retirement -and $retirement.PSObject.TypeNames[0] -ceq 'Stephanos.CommanderRetirement.V1' -and
+            $retirement.target -ceq $expectedTarget
+        if (-not $retired) { $blocker = 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN' }
+    }
 }
 
 if ($healthBefore.timeoutCustodyHeld -eq $true) {
@@ -956,7 +1003,7 @@ if ($healthBefore.timeoutCustodyHeld -eq $true) {
     $blocker = 'SOVEREIGN_COMMANDER_CONTINUOUS_REPAIR_TIMEOUT_CUSTODY_UNPROVEN'
 } elseif ($healthBefore.maintenanceInFlight -eq $true) {
     $blocker = 'SOVEREIGN_MAINTENANCE_OWNER_BUSY'
-} elseif (($before.Count -gt 0 -or $healthBefore.basicHealthy) -and -not $healthyBefore -and -not $authenticatedInBandParentProof -and -not $handoffCompleted) {
+} elseif (($before.Count -gt 0 -or $healthBefore.basicHealthy) -and -not $healthyBefore -and -not $authenticatedInBandParentProof -and -not $retired) {
     # A health snapshot is not an atomic maintenance drain/reservation. Legacy
     # daemons also omit custody fields. Never kill an existing owner to refresh
     # its contract until a separate admitted handoff proves terminal custody.
@@ -965,9 +1012,11 @@ if ($healthBefore.timeoutCustodyHeld -eq $true) {
     $blocker = 'SOVEREIGN_COMMANDER_SERVER_SCRIPT_MISSING'
 } elseif (-not (Test-Path -LiteralPath $tokenPath -PathType Leaf)) {
     $blocker = 'SOVEREIGN_COMMANDER_TOKEN_MISSING'
-} elseif ($before.Count -eq 0 -or $handoffCompleted) {
+} elseif ($before.Count -eq 0 -or $retired) {
     if (-not (Test-Path -LiteralPath $canonicalNode -PathType Leaf)) {
         $blocker = 'SOVEREIGN_COMMANDER_CANONICAL_NODE_MISSING'
+    } elseif ($retired -and (Get-CommanderCheckoutHead) -cne $retirement.target) {
+        $blocker = 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED'
     } else {
         if (-not $blocker) {
             $startRequested = $true
@@ -998,8 +1047,18 @@ $healthAfter = if ($authenticatedInBandParentProof -and $after.Count -ge 1) {
     Wait-SovereignCommanderHealth
 }
 $healthyAfter = [bool]$healthAfter.healthy
-$ok = ($after.Count -ge 1 -and $healthyAfter)
+$ok = ($after.Count -ge 1 -and $healthyAfter -and -not $blocker)
+if ($retired) {
+    $handoffCompleted = $ok -and $after.Count -eq 1 -and $after[0].ProcessId -eq $startedPid -and
+        $startedPid -gt 0 -and (Test-CommanderSuccessor -Retirement $retirement -StartedProcess $started -Health $healthAfter)
+    $ok = $handoffCompleted
+    if (-not $ok -and -not $blocker) { $blocker = 'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN' }
+}
 if (-not $ok -and -not $blocker) { $blocker = 'SOVEREIGN_COMMANDER_NOT_HEALTHY' }
+} finally {
+    if ($transitionOwned) { $transition.ReleaseMutex() }
+    $transition.Dispose()
+}
 
 # Remote Desktop Commander is an optional peer, not a Sovereign health dependency.
 # Repair it only when absent. Route recovery through the canonical scheduled task
@@ -1266,6 +1325,8 @@ $overallBlocker = if (-not $ok) {
 [pscustomobject]@{
     schemaVersion = 'stephanos.sovereign-commander-watchdog.v1'
     taskName = 'Stephanos Sovereign Commander'
+    previousOwnerRetired = [bool]$retired
+    handoffTarget = $(if ($retired) { $retirement.target } else { '' })
     handoffCompleted = [bool]$handoffCompleted
     beforeProcessCount = $before.Count
     afterProcessCount = $after.Count

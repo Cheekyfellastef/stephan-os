@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { projectKnownMalformedPatchTerminalV1 } from '../../shared/agents/knownMalformedPatchRetryV1.mjs';
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { assertOriginalSourceAttemptNotFenced } from './originalSourceAttemptFenceService.js';
 import { basename, resolve } from 'node:path';
 import { projectModelTransportFailureProofV1 } from '../../shared/agents/modelTransportFailureRetryV1.mjs';
@@ -413,13 +413,61 @@ function assertOriginalSelectedGrantUnchanged(selected, options) {
     throw new Error('MISSION_WORKER_ORIGINAL_ACTION_GRANT_CHANGED');
 }
 
-async function proveProcessingClaim(claim, options = {}, selected) {
+// In-process file observation, not a durable grant or provider lifetime pin.
+const actualWorkerPickupClaimsV1 = new WeakMap();
+const pickupRunningIdentity = state => ({
+  runningRevision:state.revision, runningPhase:state.currentPhase,
+  pickupEventId:state.storeMetadata?.lastEventId,
+});
+
+const pickupIdentityAttrs = ['dev','ino','size','mtimeNs','ctimeNs'];
+const samePickupFile = (left,right) => pickupIdentityAttrs.every(key => left[key]===right[key]);
+
+async function pinMissionWorkerPickupFile(path, expected, originalBytes) {
+  if (!expected?.isFile() || expected.isSymbolicLink() || expected.nlink!==1n
+      || expected.ino<1n || expected.size!==BigInt(originalBytes.length)
+      || expected.size>1_048_576n) throw new Error('MISSION_WORKER_PROCESSING_CLAIM_IDENTITY_UNPROVEN');
+  const before = await lstat(path,{bigint:true});
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink!==1n || !samePickupFile(expected,before))
+    throw new Error('MISSION_WORKER_PROCESSING_CLAIM_IDENTITY_CHANGED');
+  const handle=await open(path,'r');
+  const verify=async()=>{
+    const pinned = await handle.stat({bigint:true});
+    const current = await lstat(path,{bigint:true});
+    if (!pinned.isFile() || pinned.nlink!==1n || !current.isFile() || current.isSymbolicLink()
+        || current.nlink!==1n || !samePickupFile(expected,pinned) || !samePickupFile(expected,current))
+      throw new Error('MISSION_WORKER_PROCESSING_CLAIM_IDENTITY_CHANGED');
+    const observed = Buffer.alloc(originalBytes.length+1);
+    let offset=0;
+    while(offset<observed.length) {
+      const read=await handle.read(observed,offset,observed.length-offset,offset);
+      if(!read.bytesRead) break;
+      offset+=read.bytesRead;
+    }
+    const after=await lstat(path,{bigint:true});
+    if(offset!==originalBytes.length || !observed.subarray(0,offset).equals(originalBytes)
+        || !after.isFile() || after.isSymbolicLink() || after.nlink!==1n
+        || !samePickupFile(expected,after) || !samePickupFile(expected,await handle.stat({bigint:true})))
+      throw new Error('MISSION_WORKER_PROCESSING_CLAIM_BYTES_CHANGED');
+  };
+  try { await verify(); }
+  catch(error) { await handle.close(); throw error; }
+  return { verify, close:()=>handle.close(), identity:Object.freeze({
+    device:String(expected.dev), fileId:String(expected.ino),
+    sha256:createHash('sha256').update(originalBytes).digest('hex'),
+  }) };
+}
+
+async function proveProcessingClaim(claim, options = {}, selected, physical, originalBytes) {
   const action = claim?.item?.payload;
   const missionId = normalizedText(claim?.item?.missionId).toLowerCase();
   const originalDomain = Boolean(legacyMissionOwner(missionId));
   const assertCurrentCustody = () => {
     if (originalDomain) assertOriginalSelectedGrantUnchanged(selected, options);
-    if (options.assertPendingClaimContract) options.assertPendingClaimContract(claim.item);
+    // For ordinary handoffs this is a pending-only hook. Once renamed,
+    // re-observe custody and exact grant/file identity, not pending callbacks.
+    if ((originalDomain || action?.actionKind !== 'agent-handoff') && options.assertPendingClaimContract)
+      options.assertPendingClaimContract(claim.item);
     if (options.assertClaimCustody) options.assertClaimCustody();
     if (originalDomain) assertOriginalSelectedGrantUnchanged(selected, options);
   };
@@ -443,6 +491,7 @@ async function proveProcessingClaim(claim, options = {}, selected) {
     return Object.freeze({ proven: true, state: 'NOT_AGENT_HANDOFF' });
   }
 
+  if (!physical) throw new Error('MISSION_WORKER_PROCESSING_CLAIM_IDENTITY_UNPROVEN');
   const adapter = normalizedText(claim?.adapter).toLowerCase();
   const record = await readMissionRecord(missionId, options);
   if (record.state.cancelled === true || record.state.currentPhase === 'CANCELLED'
@@ -460,7 +509,7 @@ async function proveProcessingClaim(claim, options = {}, selected) {
     if (currentAdapter !== adapter) {
       throw new Error('MISSION_WORKER_PROCESSING_CLAIM_ADAPTER_MISMATCH');
     }
-    return Object.freeze({ proven: true, state: 'LEGACY_RUNNING_ALREADY_RECORDED' });
+    return Object.freeze({ proven: true, state: 'LEGACY_RUNNING_ALREADY_RECORDED', ...pickupRunningIdentity(record.state) });
   }
   if (status !== 'pending') {
     throw new Error(`MISSION_WORKER_PROCESSING_CLAIM_STATE_INVALID:${status || 'unknown'}`);
@@ -468,7 +517,9 @@ async function proveProcessingClaim(claim, options = {}, selected) {
 
   if (originalDomain) assertCurrentCustody();
   else if (options.assertClaimCustody) options.assertClaimCustody();
-  const claimed = await appendMissionEvent(missionId, {
+  const pin = await pinMissionWorkerPickupFile(claim.processingPath,physical,originalBytes);
+  let claimed;
+  try { claimed = await appendMissionEvent(missionId, {
     eventId: `pickup-${normalizedText(claim?.item?.actionId)}`.slice(0, 128),
     eventType: 'AGENT_DISPATCHED',
     agentId: adapter,
@@ -476,7 +527,13 @@ async function proveProcessingClaim(claim, options = {}, selected) {
     expectedRevision: record.state.revision,
     expectedCurrentPhase: record.state.currentPhase,
     summary: `${adapter} atomically claimed the durable worker queue item; pending-to-processing pickup is proven.`,
-  }, originalDomain ? { ...options, assertClaimCustody: assertCurrentCustody } : options);
+  }, { ...options, assertClaimCustody: assertCurrentCustody, pickupClaimIdentity: pin.identity,
+    async recheckPickupClaim() {
+      await pin.verify();
+      assertOriginalSelectedGrantUnchanged(selected,options);
+      assertCurrentCustody();
+    },
+  }); } finally { await pin.close(); }
 
   if (claimed?.preconditionFailed === true) {
     throw new Error('MISSION_WORKER_PROCESSING_CLAIM_STATE_PRECONDITION_FAILED');
@@ -487,7 +544,7 @@ async function proveProcessingClaim(claim, options = {}, selected) {
   ) {
     throw new Error('MISSION_WORKER_PROCESSING_CLAIM_NOT_RECORDED');
   }
-  return Object.freeze({ proven: true, state: 'PROCESSING_CLAIM_PROVEN' });
+  return Object.freeze({ proven: true, state: 'PROCESSING_CLAIM_PROVEN', ...pickupRunningIdentity(claimed.state) });
 }
 
 export async function claimNextMissionWorkerItem(adapter, options = {}) {
@@ -564,6 +621,7 @@ export async function claimNextMissionWorkerItem(adapter, options = {}) {
       const originalDomain = Boolean(legacyMissionOwner(normalizedText(item.missionId).toLowerCase()));
       const unscopedPoll = !actionGrant && !options.assertPendingClaimContract && !options.assertClaimCustody;
       const deferPending = (reason) => Object.freeze({ deferredReason: reason });
+      let originalState, processingIdentity;
       const acquirePending = async (state) => {
         if (state?.cancelled === true || state?.currentPhase === 'CANCELLED'
             || state?.storeMetadata?.originalSourceAttemptFence
@@ -620,12 +678,30 @@ export async function claimNextMissionWorkerItem(adapter, options = {}) {
         }
         // Custody and the complete grant must survive all awaited reads.
         if (options.assertPendingClaimContract) options.assertPendingClaimContract(item);
-        if (options.assertClaimCustody) options.assertClaimCustody();
+        if (!actionIsHandoff && options.assertClaimCustody) options.assertClaimCustody();
         if (originalDomain) {
           assertOriginalSelectedGrantUnchanged(selected, options);
           assertMissionWorkerOriginalActionCurrent(item, state, options);
         }
-        await rename(pendingPath, processingPath);
+        if (actionIsHandoff) {
+          originalState=JSON.stringify(state);
+          const before=await lstat(pendingPath,{bigint:true});
+          if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||before.ino<1n||
+              before.size!==BigInt(bytes.length)) throw new Error('MISSION_WORKER_PENDING_FILE_IDENTITY_UNPROVEN');
+          assertOriginalSelectedGrantUnchanged(selected,options);
+          if (options.assertClaimCustody) options.assertClaimCustody();
+          await rename(pendingPath, processingPath);
+          // Rename may legally change ctime; the pathname must still point to
+          // the same regular file before its read handle is pinned.
+          // After rename even ENOENT/EIO is ambiguous. Keep it visible
+          // as a typed processing hold, not an ordinary pending poll race.
+          try {
+            const after=await lstat(processingPath,{bigint:true});
+            if(after.isFile() && !after.isSymbolicLink() && after.nlink===1n
+                && before.dev===after.dev && before.ino===after.ino && before.size===after.size)
+              processingIdentity=after;
+          } catch { processingIdentity=undefined; }
+        } else await rename(pendingPath, processingPath);
       };
       const actionIsHandoff = item.payload.actionKind === 'agent-handoff';
       if (actionIsHandoff || originalDomain) {
@@ -648,24 +724,45 @@ export async function claimNextMissionWorkerItem(adapter, options = {}) {
       } else await acquirePending();
       const claim = { adapter, item, processingPath, paths };
       try {
-        claim.pickupProof = await proveProcessingClaim(claim, options, selected);
+        claim.pickupProof = await proveProcessingClaim(claim, options, selected, processingIdentity, bytes);
+        if(actionIsHandoff) actualWorkerPickupClaimsV1.set(claim,{
+          physical:processingIdentity, bytes, selected, observation:claim.pickupProof,
+        });
       } catch (claimError) {
-        if (claimError?.message === 'ORIGINAL_SOURCE_ATTEMPT_FENCED') {
-          await rename(processingPath, pendingPath);
+        // A failed audit or snapshot can follow a committed running state.
+        // Keep that original processing claim for reconciliation; only an
+        // observable pre-commit pending state permits returning the item.
+        const requeued = !actionIsHandoff
+          ? await rename(processingPath, pendingPath).then(() => true, () => false)
+          : await runWithMissionStatePrecondition(item.missionId, {}, async state => {
+          if (state.dispatch?.status !== 'pending' || JSON.stringify(state)!==originalState
+              || state.storeMetadata?.processedEventIds?.includes(`pickup-${item.actionId}`.slice(0,128))
+              || !processingIdentity) return false;
+          assertOriginalSelectedGrantUnchanged(selected,options);
+          const pin=await pinMissionWorkerPickupFile(processingPath,processingIdentity,bytes);
+          try {
+            if (await readFile(pendingPath).catch(error => {
+              if (error?.code === 'ENOENT') return null;
+              throw error;
+            })) return false;
+            await pin.verify();
+            assertOriginalSelectedGrantUnchanged(selected,options);
+            await rename(processingPath,pendingPath);
+            return true;
+          } finally { await pin.close(); }
+        },options).then(outcome => outcome.result === true, () => false);
+        if (requeued && claimError?.message === 'ORIGINAL_SOURCE_ATTEMPT_FENCED') {
           await quarantinePendingQueueItem(paths, adapter, entry, pendingPath, bytes,
             'ORIGINAL_SOURCE_ATTEMPT_FENCED', options);
           continue;
         }
-        // Do not strand an item in processing when mission-state pickup proof
-        // cannot be recorded. Return ownership to pending so the canonical
-        // conveyor can safely retry or route it on the next bounded sweep.
-        await rename(processingPath, pendingPath).catch(() => {});
         await publishPendingQueueDiagnostic(options, Object.freeze({
           schemaVersion: 'stephanos.mission-worker-processing-claim.v1',
           adapter,
           missionId: normalizedText(item?.missionId).toLowerCase(),
           actionId: normalizedText(item?.actionId).toLowerCase(),
           reason: normalizedText(claimError?.message, 'MISSION_WORKER_PROCESSING_CLAIM_FAILED'),
+          recoveryDisposition: requeued ? 'PRECOMMIT_REQUEUED' : 'ORIGINAL_PROCESSING_RETAINED',
         }));
         continue;
       }
@@ -913,11 +1010,47 @@ async function failClaim(claim, action, error) {
   return { processed: true, claim, error, result, resultPath };
 }
 
+async function recheckWorkerPickupBeforeReceiptV1(claim, options) {
+  const pickup=actualWorkerPickupClaimsV1.get(claim);
+  actualWorkerPickupClaimsV1.delete(claim);
+  if (!pickup?.observation?.proven) throw new Error('MISSION_WORKER_PICKUP_OBSERVATION_UNPROVEN');
+  const {runningRevision,runningPhase,pickupEventId}=pickup.observation;
+  const outcome=await runWithMissionStatePrecondition(claim.item.missionId,{
+    expectedRevision:runningRevision,expectedCurrentPhase:runningPhase,
+  },async state=>{
+    if (state.cancelled===true || state.storeMetadata?.originalSourceAttemptFence
+        || state.storeMetadata?.supervisedRecoveryMaintenance
+        || state.dispatch?.status!=='running' || state.dispatch?.adapter!==claim.adapter
+        || state.storeMetadata?.lastEventId!==pickupEventId) {
+      throw new Error('MISSION_WORKER_PICKUP_STATE_CHANGED_BEFORE_RECEIPT');
+    }
+    const pin=await pinMissionWorkerPickupFile(claim.processingPath,pickup.physical,pickup.bytes);
+    try {
+      assertOriginalSelectedGrantUnchanged(pickup.selected,options);
+      options.assertClaimCustody?.();
+      return true;
+    } finally {await pin.close();}
+  },options);
+  if (outcome.result!==true) throw new Error('MISSION_WORKER_PICKUP_STATE_CHANGED_BEFORE_RECEIPT');
+}
+
 async function processAgentClaim(adapter, options, execute) {
   const claim = await claimNextMissionWorkerItem(adapter, options);
   if (!claim) return { processed: false, reason: 'queue-empty' };
   claim.options = options;
   const action = claim.item.payload;
+  if(action.actionKind==='agent-handoff') {
+    try { await recheckWorkerPickupBeforeReceiptV1(claim,options); }
+    catch(error) {
+      const blocker=normalizedText(error?.message,'MISSION_WORKER_PICKUP_CUSTODY_UNPROVEN');
+      await publishPendingQueueDiagnostic(options,Object.freeze({
+        schemaVersion:'stephanos.mission-worker-processing-claim.v1',
+        adapter,missionId:claim.item.missionId,actionId:claim.item.actionId,
+        reason:blocker,recoveryDisposition:'ORIGINAL_PROCESSING_RETAINED',
+      }));
+      return {processed:false,reason:'MISSION_WORKER_PICKUP_CUSTODY_HELD',blocker,claim};
+    }
+  }
   let executionReceipt = null;
   try {
     executionReceipt = await beginMissionWorkerExecutionReceiptChain(claim, options);
