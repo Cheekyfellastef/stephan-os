@@ -6,8 +6,12 @@ import test from 'node:test';
 
 import {
   SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATUS_ID,
+  parityCommandReceipt,
+  SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RESULT_MARKER,
   reconcileSovereignCommanderCapabilityParity,
 } from './sovereign-commander-capability-parity-reconcile.mjs';
+
+import { projectSovereignCapabilityCatalogTruth } from '../shared/agents/sovereignCommanderCapabilityParityV1.mjs';
 
 test('reconcile records source construction mapping without claiming installed parity', async () => {
   const workspaceRoot = await mkdtemp(join(tmpdir(), 'sovereign-parity-'));
@@ -229,6 +233,7 @@ test('retains native gap across aged event and degraded feed using the same stat
     readNativeEvents: async () => ({ records: [], errors: ['EVENT_STORE_UNAVAILABLE'] }),
   });
   assert.equal(degraded.ok, true);
+  assert.equal(parityCommandReceipt(degraded).selectionProgress.sourceHealth, 'DEGRADED');
   assert.equal(degraded.nativeGapSourceHealth, 'DEGRADED');
   assert.equal(degraded.capabilityCompiler.nativeGapCandidateCount, 1);
   assert.equal(degraded.finalVerdict, 'SOVEREIGN_COMMANDER_NATIVE_GAP_INTAKE_DEGRADED');
@@ -347,6 +352,7 @@ test('mixed backlogs rotate after persisted rounds and retry the same choices af
         },
       });
       assert.equal(failure.ok, false);
+      assert.equal(parityCommandReceipt(failure).ok, false);
     }
     const result = await reconcileSovereignCommanderCapabilityParity({
       ...options, readNativeEvents: async () => ({ records: round ? [] : records, errors: [] }),
@@ -355,6 +361,23 @@ test('mixed backlogs rotate after persisted rounds and retry the same choices af
     assert.equal(result.nativeGapIntake.retainedCount, 5);
     assert.equal(result.nativeGapIntake.candidateCount, 2);
     assert.equal(result.capabilityCompiler.automaticCapabilityConstructionAllowed, false);
+    const marker = SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RESULT_MARKER;
+    const full = JSON.stringify({ ...result, diagnostic: 'x'.repeat(16384) });
+    assert.ok(full.length > 16 * 1024);
+    assert.equal(projectSovereignCapabilityCatalogTruth(result), null);
+    const line = marker + JSON.stringify(parityCommandReceipt(result));
+    assert.ok(Buffer.byteLength(line) < 1024);
+    const parsed = JSON.parse(line.slice(0, 16 * 1024).slice(marker.length));
+    assert.equal(parsed.ok, true);
+    const remote = projectSovereignCapabilityCatalogTruth(parsed);
+    const receipt = projectSovereignCapabilityCatalogTruth(remote);
+    assert.equal(receipt.runtimeParityProven, false);
+    assert.equal(receipt.daemonMayReportGreen, false);
+    assert.deepEqual(receipt.selectionProgress, { nextRound: round + 1,
+      sourceHealth: 'VALIDATED', nativeCandidates: 2, draftCount: 3 });
+    assert.equal(projectSovereignCapabilityCatalogTruth({ ...parsed,
+      selectionProgress: { ...parsed.selectionProgress, draftCount: 4 } }), null);
+    assert.ok(!line.includes('native-gap-'));
     const selected = ids(result.capabilityCompiler);
     assert.equal(selected.length, 3);
     if (round === 1) assert.deepEqual(selected, failed);
