@@ -791,13 +791,22 @@ function Test-CommanderSuccessor {
     param($Retirement, $StartedProcess, $Health)
     try {
         if ($Retirement.PSObject.TypeNames[0] -cne 'Stephanos.CommanderRetirement.V1' -or
-            -not $Health.healthy -or $Health.timeoutCustodyHeld -or $StartedProcess.HasExited) { return $false }
+            $StartedProcess.Id -eq $Retirement.retiredPid -or
+            $Health.handoff.Value.instance -eq $Retirement.retiredInstance) { return $false }
+        return (Test-CommanderResident -ExpectedHead $Retirement.target -StartedProcess $StartedProcess -Health $Health)
+    } catch { return $false }
+}
+
+function Test-CommanderResident {
+    param([string]$ExpectedHead, $StartedProcess, $Health)
+    try {
+        if (-not $Health.healthy -or $Health.timeoutCustodyHeld -or $StartedProcess.HasExited) { return $false }
         $offer = $Health.handoff.Value
         $expectedId = [int]$StartedProcess.Id
-        if ($expectedId -le 0 -or $expectedId -eq $Retirement.retiredPid -or
+        if ($expectedId -le 0 -or
             $offer.version -ne 1 -or $offer.pid -ne $expectedId -or
             $offer.instance -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' -or
-            $offer.instance -eq $Retirement.retiredInstance -or $offer.installed -cne $Retirement.target) { return $false }
+            $offer.installed -cne $ExpectedHead) { return $false }
         $nodes = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop |
             Where-Object { -not $_.CommandLine -or $_.CommandLine -match $serverScriptPattern })
         $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop)
@@ -805,7 +814,7 @@ function Test-CommanderSuccessor {
             $nodes[0].ExecutablePath -ne $canonicalNode -or $nodes[0].CommandLine -notmatch $serverScriptPattern -or
             $listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or
             $listeners[0].OwningProcess -ne $expectedId) { return $false }
-        return ((Get-CommanderCheckoutHead) -ceq $Retirement.target -and -not $StartedProcess.HasExited)
+        return ((Get-CommanderCheckoutHead) -ceq $ExpectedHead -and -not $StartedProcess.HasExited)
     } catch { return $false }
 }
 
@@ -981,6 +990,7 @@ $desktopCommanderCrossHealBlocker = ''
 $desktopCommanderRemoteProcessCount = 0
 
 $handoffCompleted = $false
+$residentProven = $false
 $retirement = $null
 $retired = $false
 if (-not $authenticatedInBandParentProof -and $before.Count -eq 1 -and $healthBefore.basicHealthy -and
@@ -1052,7 +1062,16 @@ if ($retired) {
     $handoffCompleted = $ok -and $after.Count -eq 1 -and $after[0].ProcessId -eq $startedPid -and
         $startedPid -gt 0 -and (Test-CommanderSuccessor -Retirement $retirement -StartedProcess $started -Health $healthAfter)
     $ok = $handoffCompleted
+    $residentProven = $handoffCompleted
     if (-not $ok -and -not $blocker) { $blocker = 'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN' }
+} elseif ($ok -and -not $authenticatedInBandParentProof -and $after.Count -eq 1 -and $null -ne $healthAfter.handoff) {
+    # Observe a current owner independently. Never reuse an earlier target or
+    # turn ordinary service health into a successful retirement receipt.
+    try {
+        $observed = if ($startRequested) { $started } else { Get-Process -Id $after[0].ProcessId -ErrorAction Stop }
+        $residentProven = $observed.Id -eq $after[0].ProcessId -and
+            (Test-CommanderResident -ExpectedHead (Get-CommanderCheckoutHead) -StartedProcess $observed -Health $healthAfter)
+    } catch { $residentProven = $false }
 }
 if (-not $ok -and -not $blocker) { $blocker = 'SOVEREIGN_COMMANDER_NOT_HEALTHY' }
 # A later cold start or healthy observation cannot complete a previous
@@ -1333,6 +1352,9 @@ $overallBlocker = if (-not $ok) {
     taskName = 'Stephanos Sovereign Commander'
     previousOwnerRetired = [bool]$retired
     handoffDisposition = $handoffDisposition
+    residentIdentityProven = [bool]$residentProven
+    residentHead = $(if ($residentProven) { [string]$healthAfter.handoff.Value.installed } else { '' })
+    residentPid = $(if ($residentProven) { [int]$healthAfter.handoff.Value.pid } else { 0 })
     handoffTarget = $(if ($retired) { $retirement.target } else { '' })
     handoffCompleted = [bool]$handoffCompleted
     beforeProcessCount = $before.Count

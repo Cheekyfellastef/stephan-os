@@ -309,6 +309,9 @@ test('Governor evidence is closed, inert, strict and source-bound in fresh and r
 function adapterFixture(receipt = {}, status = 0) {
   const { watchdogSucceeded, ...observation } = proof();
   const payload = { schemaVersion: 'stephanos.sovereign-commander-watchdog.v1', taskName: 'Stephanos Sovereign Commander',
+    residentIdentityProven: true, residentPid: 222, residentHead: B, afterProcessCount: 1,
+    beforeProcessCount: 1, startedPid: 0, startRequested: false, previousOwnerRetired: false,
+    handoffTarget: '', handoffCompleted: false, handoffDisposition: 'NO_HANDOFF_PROOF',
     daemonHealthy: true, healthyAfter: true, requiredCapabilityVersion: '2026-10-18-island-action-contract-v6',
     capabilityVersionAfter: '2026-10-18-island-action-contract-v6', vendorMeterRequired: false,
     externalSaasRelayRequired: false, arbitraryShellAllowed: false, pcRestartAllowed: false,

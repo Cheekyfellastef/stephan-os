@@ -455,6 +455,9 @@ foreach ($case in @('correct','drift','multiple','foreign','stale','replay','exi
   $health = [pscustomobject]@{healthy=$true;timeoutCustodyHeld=($case -eq 'held');handoff=[pscustomobject]@{Value=$offer}}
   $result = Test-CommanderSuccessor -Retirement $proof -StartedProcess $started -Health $health
   if ($result -ne ($case -eq 'correct')) { throw "unexpected adoption for $case" }
+  $current = Test-CommanderResident -ExpectedHead 'target' -StartedProcess $started -Health $health
+  # An unchanged instance can prove its current identity but cannot prove replacement.
+  if ($current -ne ($case -in @('correct','replay'))) { throw "unexpected resident identity for $case" }
 }
 'verified'
 `;
