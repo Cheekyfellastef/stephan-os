@@ -224,6 +224,22 @@ test('nonzero caretaker denial survives normal and emergency reconciliation with
   }
 });
 
+test('Commander handoff failure evidence is exact, diagnostic only and never a successful repair', () => {
+  for (const blocker of ['SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED',
+    'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN_PRIVATE']) {
+    const denied = sovereignReceipt({ healthy: false, daemonHealthy: false, blocker,
+      finalVerdict: 'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED' });
+    for (const emergency of [false, true]) {
+      const result = caretakerResult({ status: 2, stdout: JSON.stringify(denied) }, { emergency });
+      const evidence = projectSovereignCaretakerExecutionEvidence(result.sovereignCaretakerExecution, HEAD);
+      assert.equal(result.ok, false);
+      assert.equal(evidence.diagnosticOnly, true);
+      assert.equal(evidence.failureReceiptRecognized, !blocker.endsWith('_PRIVATE'));
+      assert.equal(evidence.reportedBlocker, blocker.endsWith('_PRIVATE') ? '' : blocker);
+    }
+  }
+});
+
 test('the fixed early normal-token denial is diagnostic even without a late task receipt', () => {
   const denied = { schemaVersion: 'stephanos.sovereign-commander-watchdog.v1', healthy: false,
     normalOperatorObserved: false, runtimeActivationGranted: false, sourceMutationAllowed: false,

@@ -362,6 +362,25 @@ test('target history rejects contradictory identities and never promotes a wrong
   assert.equal(mismatch.failures[0].failureKind, 'RESULT_UNPROVEN');
 });
 
+test('Commander handoff refusals survive the refresh checkpoint and retained history without accepting other strings', async () => {
+  for (const blocker of ['SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED',
+    'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN_PRIVATE']) {
+    let history;
+    const outcome = await executePostSyncRefreshPlan({
+      beforeHead: A, afterHead: B, changedPaths: ['scripts/sovereign-commander-http.mjs'],
+      adapters: { refreshSovereignCommander: () => ({ ok: false, sourceHead: B, exactHeadProofOk: true, blocker }) },
+      onTargetComplete: (_, observation) => {
+        history = reducePostSyncTargetFailureHistory(null, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME, ...observation });
+      },
+    });
+    assert.equal(outcome.ok, false);
+    const retained = projectPostSyncTargetFailureHistory(history, { expectedSourceHead: B, nowMs: Date.parse(NEXT_OUTCOME_TIME) });
+    assert.equal(retained.failures.length, 1);
+    assert.equal(retained.failures[0].targetId, POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER);
+    assert.equal(retained.failures[0].blocker, blocker.endsWith('_PRIVATE') ? 'REFRESH_TARGET_PROOF_FAILED' : blocker);
+  }
+});
+
 test('target history is bounded closed-schema diagnostic data with no favorable-prefix selection', () => {
   const history = targetRefusal(null, POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER, {
     result: { ok: false, sourceHead: B, blocker: 'PRIVATE_ARBITRARY_UPPERCASE_SECRET', stdout: 'PRIVATE_STDOUT', stderr: 'PRIVATE_STDERR' },

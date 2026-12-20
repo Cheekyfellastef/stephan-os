@@ -183,22 +183,32 @@ test('capability probing is StrictMode-safe when an old daemon omits capabilityV
 
 test('legacy refresh cannot stop or replace an owner without a terminal custody handoff', { skip: process.platform !== 'win32' }, () => {
   const start = runner.indexOf('$handoffCompleted = $false');
-  const end = runner.indexOf('$after = @(Get-SovereignCommanderProcesses)', start);
+  const end = runner.indexOf('} finally {', start);
   assert.ok(start > 0 && end > start);
   const selection = runner.slice(start, end);
   const harness = `
 $ErrorActionPreference = 'Stop'
 function Test-Path { return $true }
 function Start-Sleep {}
-function Get-CommanderCheckoutHead { return 'fixture-head' }
+function Get-CommanderCheckoutHead {
+  if ($case -eq 'drift' -and $script:requests -gt 0) { return 'changed' }
+  return 'fixture-head'
+}
 function Request-CommanderIdleHandoff {
-  if ($case -eq 'clean-exit') { return [pscustomobject]@{PSTypeName='Stephanos.CommanderRetirement.V1';target='fixture-head'} }
+  $script:requests += 1
+  if ($case -in @('clean-exit','drift','lost-successor')) {
+    return [pscustomobject]@{PSTypeName='Stephanos.CommanderRetirement.V1';target='fixture-head'}
+  }
   return $false
 }
+function Get-SovereignCommanderProcesses { [pscustomobject]@{ProcessId=999} }
+function Wait-SovereignCommanderHealth { [pscustomobject]@{healthy=$true} }
+function Test-CommanderSuccessor { return ($case -eq 'clean-exit') }
 function Stop-Process { $script:stops += 1 }
 function Start-Process { $script:starts += 1; return [pscustomobject]@{Id=999} }
 $rows = @()
-foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-idle-mismatch','timeout-held','maintenance-busy','healthy-owner','clean-exit','refused','cold-start')) {
+foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-idle-mismatch','timeout-held','maintenance-busy','clean-exit','refused','cold-start','drift','lost-successor','healthy-owner')) {
+  $script:requests=0; $startedPid=0
   $script:stops=0; $script:starts=0; $blocker=''; $stoppedPidCount=0
   $serverScript='fixed-server'; $tokenPath='fixed-token'; $canonicalNode='fixed-node'; $repoRoot='fixed-repository'
   $before = @()
@@ -207,10 +217,13 @@ foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-
   $authenticatedInBandParentProof=$false
   $staleDaemonContract=$true; $staleCapability=$true; $staleContinuousRepair=$false
   $offer = $null
-  if ($case -in @('clean-exit','refused')) { $offer = [pscustomobject]@{Value=[pscustomobject]@{installed='old'}} }
+  if ($case -in @('clean-exit','refused','drift','lost-successor','timeout-held','maintenance-busy')) {
+    $offer = [pscustomobject]@{Value=[pscustomobject]@{installed='old'}}
+  }
+  if ($case -eq 'healthy-owner') { $offer = [pscustomobject]@{Value=[pscustomobject]@{installed='fixture-head'}} }
   $healthBefore=[pscustomobject]@{handoff=$offer;basicHealthy=($case -ne 'unreachable-owner' -and $case -ne 'cold-start');timeoutCustodyHeld=($case -eq 'timeout-held');maintenanceInFlight=($case -eq 'maintenance-busy');continuousRepairRunning=($case -eq 'legacy-running')}
   ${selection}
-  $rows += [pscustomobject]@{name=$case;stops=$script:stops;starts=$script:starts;blocker=$blocker}
+  $rows += [pscustomobject]@{name=$case;stops=$script:stops;starts=$script:starts;blocker=$blocker;requests=$script:requests;completed=$handoffCompleted;disposition=$handoffDisposition;ok=$ok}
 }
 $rows | ConvertTo-Json -Compress
 `;
@@ -221,10 +234,20 @@ $rows | ConvertTo-Json -Compress
   const rows = JSON.parse(result.stdout.trim());
   for (const row of rows) {
     assert.equal(row.stops, 0, row.name);
-    assert.equal(row.starts, ['cold-start','clean-exit'].includes(row.name) ? 1 : 0, row.name);
-    if (['legacy-running','legacy-idle','unreachable-owner','current-idle-mismatch','refused'].includes(row.name)) {
-      assert.equal(row.blocker, 'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN', row.name);
-    }
+    assert.equal(row.starts, ['cold-start','clean-exit','lost-successor'].includes(row.name) ? 1 : 0, row.name);
+    assert.equal(row.requests, ['clean-exit','refused','drift','lost-successor'].includes(row.name) ? 1 : 0, row.name);
+    assert.equal(row.completed, row.name === 'clean-exit', row.name);
+    assert.equal(row.ok, ['clean-exit','cold-start','healthy-owner'].includes(row.name), row.name);
+    assert.equal(row.disposition, row.completed ? 'VERIFIED_THIS_INVOCATION'
+      : row.name === 'refused' ? 'RETIREMENT_UNPROVEN'
+        : ['drift','lost-successor'].includes(row.name) ? 'RETIRED_WITHOUT_SUCCESSOR_PROOF' : 'NO_HANDOFF_PROOF', row.name);
+    assert.equal(row.blocker, {
+      refused: 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN',
+      drift: 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED',
+      'lost-successor': 'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN',
+      'timeout-held': 'SOVEREIGN_COMMANDER_CONTINUOUS_REPAIR_TIMEOUT_CUSTODY_UNPROVEN',
+      'maintenance-busy': 'SOVEREIGN_MAINTENANCE_OWNER_BUSY',
+    }[row.name] ?? (row.ok ? '' : 'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN'), row.name);
   }
 });
 

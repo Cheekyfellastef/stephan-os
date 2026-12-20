@@ -1007,7 +1007,7 @@ if ($healthBefore.timeoutCustodyHeld -eq $true) {
     # A health snapshot is not an atomic maintenance drain/reservation. Legacy
     # daemons also omit custody fields. Never kill an existing owner to refresh
     # its contract until a separate admitted handoff proves terminal custody.
-    $blocker = 'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN'
+    if (-not $blocker) { $blocker = 'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN' }
 } elseif (-not (Test-Path -LiteralPath $serverScript -PathType Leaf)) {
     $blocker = 'SOVEREIGN_COMMANDER_SERVER_SCRIPT_MISSING'
 } elseif (-not (Test-Path -LiteralPath $tokenPath -PathType Leaf)) {
@@ -1055,6 +1055,12 @@ if ($retired) {
     if (-not $ok -and -not $blocker) { $blocker = 'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN' }
 }
 if (-not $ok -and -not $blocker) { $blocker = 'SOVEREIGN_COMMANDER_NOT_HEALTHY' }
+# A later cold start or healthy observation cannot complete a previous
+# retirement. Only the launch and successor proof in this invocation count.
+$handoffDisposition = if ($handoffCompleted) { 'VERIFIED_THIS_INVOCATION' }
+    elseif ($retired) { 'RETIRED_WITHOUT_SUCCESSOR_PROOF' }
+    elseif ($null -ne $retirement) { 'RETIREMENT_UNPROVEN' }
+    else { 'NO_HANDOFF_PROOF' }
 } finally {
     if ($transitionOwned) { $transition.ReleaseMutex() }
     $transition.Dispose()
@@ -1326,6 +1332,7 @@ $overallBlocker = if (-not $ok) {
     schemaVersion = 'stephanos.sovereign-commander-watchdog.v1'
     taskName = 'Stephanos Sovereign Commander'
     previousOwnerRetired = [bool]$retired
+    handoffDisposition = $handoffDisposition
     handoffTarget = $(if ($retired) { $retirement.target } else { '' })
     handoffCompleted = [bool]$handoffCompleted
     beforeProcessCount = $before.Count
