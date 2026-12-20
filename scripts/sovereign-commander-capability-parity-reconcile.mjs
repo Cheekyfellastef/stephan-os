@@ -215,6 +215,7 @@ export async function reconcileSovereignCommanderCapabilityParity({
       ok: true,
       ledger,
       publication,
+      nextSelectionRound: statusRecord.nativeGapIntake.nextSelectionRound,
       canonicalOwnerGoal: ledger.canonicalOwnerGoal,
       retainedCapabilityCount: ledger.retainedCapabilityCount,
       parityPresentCount: ledger.parityPresentCount,
@@ -241,8 +242,27 @@ export async function reconcileSovereignCommanderCapabilityParity({
   }
 }
 
+// The fixed Commander transport clips stdout at 16 KiB. Keep the full
+// inventory in the status file and return only validated, bounded facts.
+export function parityCommandReceipt(result) {
+  if (result?.ok !== true || result.publication?.ok !== true) {
+    return { ok: false, finalVerdict: 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RECONCILE_BLOCKED' };
+  }
+  const catalog = projectSovereignCapabilityCatalogTruth(result.ledger);
+  const receipt = catalog && projectSovereignCapabilityCatalogTruth({
+    ...catalog,
+    selectionProgress: {
+      nextRound: result.nextSelectionRound,
+      sourceHealth: result.nativeGapSourceHealth,
+      nativeCandidates: result.nativeGapIntake?.candidateCount,
+      draftCount: result.capabilityCompiler?.skillForgeCandidates?.length,
+    },
+  });
+  return receipt ? { ok: true, ...receipt } : { ok: false };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const result = await reconcileSovereignCommanderCapabilityParity();
+  const result = parityCommandReceipt(await reconcileSovereignCommanderCapabilityParity());
   process.stdout.write(
     `${SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RESULT_MARKER}${JSON.stringify(result)}\n`,
   );
