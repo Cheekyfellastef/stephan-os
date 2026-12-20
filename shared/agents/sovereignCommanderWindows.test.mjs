@@ -467,3 +467,58 @@ foreach ($case in @('correct','drift','multiple','foreign','stale','replay','exi
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), 'verified');
 });
+
+test('Commander transition contention, abandonment and acquisition error all refuse before lifecycle', { skip: process.platform !== 'win32' }, () => {
+  const start = runner.indexOf('$transition = $null');
+  const before = runner.indexOf('$before = @(Get-SovereignCommanderProcesses)', start);
+  const cleanup = runner.indexOf('} finally {', runner.indexOf('$handoffDisposition = if', before));
+  const end = runner.indexOf('# Remote Desktop Commander is an optional peer', cleanup);
+  assert.ok(start > 0 && before > start && cleanup > before && end > cleanup);
+  const gate = runner.slice(start, before) + "throw 'LIFECYCLE_REACHED'\n" + runner.slice(cleanup, end);
+  const name = 'Stephanos.Commander.Test.' + process.pid + '.' + Date.now();
+  const fixed = 'Global\\Stephanos.SovereignCommander.18791.Transition.V1';
+  assert.equal(gate.split(fixed).length, 2);
+  const encode = script => Buffer.from(script, 'utf16le').toString('base64');
+  const probe = encode("$ErrorActionPreference='Stop'\nSet-StrictMode -Version Latest\n" + gate.replace(fixed, name));
+  const abandon = encode(`$m=[Threading.Mutex]::OpenExisting('${name}')
+if (-not $m.WaitOne(0)) { exit 7 }
+[GC]::KeepAlive($m)
+exit 0`);
+  const harness = `
+$ErrorActionPreference='Stop'
+$exe = Join-Path $PSHOME 'powershell.exe'
+foreach ($mode in @('busy','abandoned','failed')) {
+    $handle = if ($mode -eq 'failed') {
+        [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, '${name}')
+    } else { [Threading.Mutex]::new(($mode -eq 'busy'), '${name}') }
+    try {
+        if ($mode -eq 'abandoned') {
+            & $exe -NoProfile -NonInteractive -EncodedCommand ${abandon}
+            if ($LASTEXITCODE -ne 0) { throw 'fixture could not acquire mutex' }
+        }
+        $line = & $exe -NoProfile -NonInteractive -EncodedCommand ${probe}
+        if ($LASTEXITCODE -ne 2) { throw "unexpected exit in $mode" }
+        $line
+        if ($mode -eq 'abandoned') {
+            if (-not $handle.WaitOne(0)) { throw 'mutex not released' }
+            $handle.ReleaseMutex()
+        }
+    } finally {
+        if ($mode -eq 'busy') { $handle.ReleaseMutex() }
+        $handle.Dispose()
+    }
+}`;
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encode(harness)],
+    { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  assert.equal(result.status, 0, result.stderr);
+  const receipts = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.equal(receipts.length, 3);
+  for (const receipt of receipts) {
+    assert.equal(receipt.schemaVersion, 'stephanos.sovereign-commander-watchdog.v1');
+    assert.equal(receipt.taskName, 'Stephanos Sovereign Commander');
+    assert.equal(receipt.blocker, 'SOVEREIGN_COMMANDER_TRANSITION_BUSY');
+    assert.equal(receipt.finalVerdict, 'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED');
+    for (const key of ['healthy', 'daemonHealthy', 'handoffCompleted', 'runtimeActivationGranted',
+      'sourceMutationAllowed', 'arbitraryShellAllowed', 'pcRestartAllowed']) assert.equal(receipt[key], false);
+  }
+});

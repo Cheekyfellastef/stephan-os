@@ -41,6 +41,20 @@ function fixedRelayRefreshFixture(afterHead, { receipt = {}, exitStatus = 0 } = 
   return { adapter, calls };
 }
 
+test('early Commander transition denial is retained without granting source or runtime proof', () => {
+  const afterHead = 'b'.repeat(40);
+  const receipt = { schemaVersion: 'stephanos.sovereign-commander-watchdog.v1', taskName: 'Stephanos Sovereign Commander',
+    healthy: false, daemonHealthy: false, handoffCompleted: false, handoffDisposition: 'NO_HANDOFF_PROOF',
+    blocker: 'SOVEREIGN_COMMANDER_TRANSITION_BUSY', runtimeActivationGranted: false, sourceMutationAllowed: false,
+    arbitraryShellAllowed: false, pcRestartAllowed: false, finalVerdict: 'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED' };
+  const adapter = createFixedPostSyncRuntimeAdapter({ spawnSyncFn: command => String(command).toLowerCase().includes('powershell')
+    ? { status: 2, stdout: JSON.stringify(receipt), stderr: '' } : { status: 0, stdout: afterHead, stderr: '' } });
+  const observed = adapter.refreshSovereignCommander({ afterHead, paths: { repoRoot: 'C:/fixture/repo' } });
+  assert.equal(observed.blocker, receipt.blocker);
+  assert.equal(observed.watchdogExitStatus, 2);
+  for (const key of ['ok', 'exactHeadProofOk', 'freshProcessLoaded', 'handoffCompleted']) assert.equal(observed[key], false);
+});
+
 test('fixed Commander adapter requires resident identity and never infers a prior retirement from ordinary health', () => {
   const afterHead = 'b'.repeat(40), paths = { repoRoot: 'C:/fixture/repo' };
   const observe = receipt => fixedRelayRefreshFixture(afterHead, { receipt }).adapter.refreshSovereignCommander({ afterHead, paths });

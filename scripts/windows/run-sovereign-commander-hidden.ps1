@@ -916,11 +916,37 @@ $startRequested = $false
 $startedPid = 0
 # Direct and scheduled invocations must not race through the no-listener
 # interval. Never wait on a blocked in-band parent or infer abandoned custody.
-$transition = [Threading.Mutex]::new($false, 'Global\Stephanos.SovereignCommander.18791.Transition.V1')
+$transition = $null
 $transitionOwned = $false
+$transitionAbandoned = $false
 try {
-$transitionOwned = $transition.WaitOne(0)
-if (-not $transitionOwned) { throw 'SOVEREIGN_COMMANDER_TRANSITION_BUSY' }
+    try {
+        $transition = [Threading.Mutex]::new($false, 'Global\Stephanos.SovereignCommander.18791.Transition.V1')
+        $transitionOwned = $transition.WaitOne(0)
+    } catch [System.Threading.AbandonedMutexException] {
+        # Windows transferred the mutex, not custody. Release it in finally
+        # without entering the process or listener lifecycle.
+        $transitionAbandoned = $true
+    } catch {
+        $transitionOwned = $false
+    }
+    if (-not $transitionOwned) {
+        [pscustomobject]@{
+            schemaVersion = 'stephanos.sovereign-commander-watchdog.v1'
+            taskName = 'Stephanos Sovereign Commander'
+            healthy = $false
+            daemonHealthy = $false
+            handoffCompleted = $false
+            handoffDisposition = 'NO_HANDOFF_PROOF'
+            blocker = 'SOVEREIGN_COMMANDER_TRANSITION_BUSY'
+            runtimeActivationGranted = $false
+            sourceMutationAllowed = $false
+            arbitraryShellAllowed = $false
+            pcRestartAllowed = $false
+            finalVerdict = 'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED'
+        } | ConvertTo-Json -Compress
+        exit 2
+    }
 $before = @(Get-SovereignCommanderProcesses)
 $healthBefore = if ($authenticatedInBandParentProof -and $before.Count -ge 1) {
     [pscustomobject]@{
@@ -1081,8 +1107,11 @@ $handoffDisposition = if ($handoffCompleted) { 'VERIFIED_THIS_INVOCATION' }
     elseif ($null -ne $retirement) { 'RETIREMENT_UNPROVEN' }
     else { 'NO_HANDOFF_PROOF' }
 } finally {
-    if ($transitionOwned) { $transition.ReleaseMutex() }
-    $transition.Dispose()
+    if ($null -ne $transition) {
+        try {
+            if ($transitionOwned -or $transitionAbandoned) { $transition.ReleaseMutex() }
+        } finally { $transition.Dispose() }
+    }
 }
 
 # Remote Desktop Commander is an optional peer, not a Sovereign health dependency.

@@ -364,7 +364,8 @@ test('target history rejects contradictory identities and never promotes a wrong
 
 test('Commander handoff refusals survive the refresh checkpoint and retained history without accepting other strings', async () => {
   for (const blocker of ['SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED',
-    'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN_PRIVATE']) {
+    'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN_PRIVATE',
+    'SOVEREIGN_COMMANDER_TRANSITION_BUSY', 'SOVEREIGN_COMMANDER_TRANSITION_BUSY_PRIVATE']) {
     let history;
     const outcome = await executePostSyncRefreshPlan({
       beforeHead: A, afterHead: B, changedPaths: ['scripts/sovereign-commander-http.mjs'],

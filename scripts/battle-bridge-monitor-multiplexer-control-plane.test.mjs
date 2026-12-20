@@ -226,7 +226,8 @@ test('nonzero caretaker denial survives normal and emergency reconciliation with
 
 test('Commander handoff failure evidence is exact, diagnostic only and never a successful repair', () => {
   for (const blocker of ['SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED',
-    'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN_PRIVATE']) {
+    'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN_PRIVATE',
+    'SOVEREIGN_COMMANDER_TRANSITION_BUSY', 'SOVEREIGN_COMMANDER_TRANSITION_BUSY_PRIVATE']) {
     const denied = sovereignReceipt({ healthy: false, daemonHealthy: false, blocker,
       finalVerdict: 'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED' });
     for (const emergency of [false, true]) {
