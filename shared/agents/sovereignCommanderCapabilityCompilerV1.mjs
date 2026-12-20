@@ -250,7 +250,7 @@ function learningCandidate(capability, timestampUtc) {
   });
 }
 
-export function compileSovereignCommanderCapabilityPlanV1(ledger = {}, { nativeGaps = [] } = {}) {
+export function compileSovereignCommanderCapabilityPlanV1(ledger = {}, { nativeGaps = [], selectionRound = 0 } = {}) {
   const capabilities = (Array.isArray(ledger?.capabilities) ? ledger.capabilities : []).map((capability) => {
     const id = capabilityId(capability?.capabilityId);
     const mapping = SOVEREIGN_COMMANDER_PRIVATE_SESSION_PARITY[id];
@@ -310,8 +310,12 @@ export function compileSovereignCommanderCapabilityPlanV1(ledger = {}, { nativeG
   // Shared Workspace status records are capped at 16 KiB. Never let a surge
   // of parity gaps turn the canonical reconcile operation into a failed write.
   // Retain all gap identities in the existing plans; publish only bounded drafts.
+  const round = Number.isSafeInteger(selectionRound) && selectionRound >= 0 ? selectionRound : 0;
+  const start = round % (remoteBuildable.length || 1);
+  const draftOrder = plans.length <= SOVEREIGN_COMMANDER_SKILL_STATUS_CANDIDATE_LIMIT ? plans
+    : plans.slice(remoteBuildable.length).concat(plans.slice(start, remoteBuildable.length), plans.slice(0, start));
   const skillForgeCandidates = Object.freeze(
-    plans.slice(0, SOVEREIGN_COMMANDER_SKILL_STATUS_CANDIDATE_LIMIT).map((plan) =>
+    draftOrder.slice(0, SOVEREIGN_COMMANDER_SKILL_STATUS_CANDIDATE_LIMIT).map((plan) =>
       skillPacketFromPlan(plan, capabilityById.get(plan.capabilityId), timestampUtc),
     ),
   );
