@@ -593,6 +593,27 @@ test('full inference holds for inadequate model capability, wrong running contex
   }
 });
 
+test('complete cold admission rejects existing or ambiguous model inventory before generation',async()=>{
+  const packet=completePacket(completeSnapshot());
+  const otherDigest='e'.repeat(64),selector='sha256:'+modelPin+':local';
+  const existing=context_length=>({digest:modelPin,context_length});
+  for(const [models,reason] of [
+    ...[8192,32768,262144].map(n=>[[existing(n)],'EXISTING_RESIDENCY_CUSTODY_UNPROVEN']),
+    [[null],'RUNNING_CONTEXT_UNPROVEN'],
+    [[{name:'qwen:14b'}],'RUNNING_CONTEXT_UNPROVEN'],
+    [[{digest:'bad'}],'RUNNING_CONTEXT_UNPROVEN'],
+    [[{name:'qwen:14b',digest:otherDigest}],'RUNNING_CONTEXT_AMBIGUOUS'],
+    [[{model:selector,digest:otherDigest}],'RUNNING_CONTEXT_AMBIGUOUS'],
+    [[existing(8192),{name:'qwen:14b',digest:otherDigest}],'RUNNING_CONTEXT_AMBIGUOUS'],
+  ]){
+    const api=completeApi(packet,{models:()=>models}),settings=completeSettings(api);
+    await assert.rejects(localCompleteHighRiskModelV1(packet.prompt,packet,ENV,settings.options),
+      {message:'COMPLETE_REVIEW_'+reason});
+    assert.equal(api.calls.some(row=>row.url.endsWith('/api/generate')),false);
+    assert.equal(settings.stopped(),1);
+  }
+});
+
 test('full inference rejects truncated, remote, aliased or unmeasured model completion',async()=>{
   const packet=completePacket(completeSnapshot());
   for(const reply of [{done_reason:'length'},{done:false},{model:'qwen:14b'},{remote_host:''},
