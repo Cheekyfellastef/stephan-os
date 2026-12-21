@@ -72,7 +72,8 @@ test('performance diagnosis keeps scalar and empty metrics safe under strict mod
 
 test('Mutar performance mode parks local AI, applies VR-safe settings, switches Quest audio, records telemetry, and restores state', async () => {
   const source = await readFile(performanceModeUrl, 'utf8');
-  assert.equal((source.match(/\[CmdletBinding\(\)\]/g) ?? []).length, 1);
+  assert.equal((source.match(/\[CmdletBinding\b/g) ?? []).length, 1);
+  assert.match(source, /^\[CmdletBinding\(PositionalBinding = \$false\)\]\r?\nparam\(/);
   assert.equal((source.match(/Set-StrictMode -Version Latest/g) ?? []).length, 1);
   assert.equal((source.match(/function Get-NvidiaSample/g) ?? []).length, 1);
   assert.equal((source.match(/if \(\$Action -eq 'Enter'\)/g) ?? []).length, 1);
