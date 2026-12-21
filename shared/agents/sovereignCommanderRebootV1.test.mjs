@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { services, preflightReboot, requestRebootOnce, verifyReturn, commissionPrelogin, matchesNativeBoot } from './sovereignCommanderRebootV1.mjs';
+import { windowsBootInstaller, services, preflightReboot, requestRebootOnce, verifyReturn, commissionPrelogin, matchesNativeBoot } from './sovereignCommanderRebootV1.mjs';
 
 const now = Date.now();
 const identity = { requestId:'test-reboot-0001', machineHash:'a'.repeat(64),
@@ -119,3 +119,50 @@ for (const change of [{machineHash:'f'.repeat(64)}, {requestId:'wrong-request-01
     assert.equal(verifyReturn(sample(), after, now).state, 'BLOCKED');
   });
 }
+
+function journalFixture(failure) {
+  const original='1'.repeat(64), candidate='2'.repeat(64);
+  const state=new Map(services.map(id=>[id,original]));
+  const writes=[];
+  let saved=false;
+  const journal={
+    verifyApprovedSourceAndOwner:()=>true,verifyLimitedBatchToken:()=>true,
+    verifyExistingOwnersIdle:()=>true,verifyIndependentConnection:()=>true,
+    stageCanonicalTask:slot=>({slot,original,candidate,migrationHold:failure==='hold'?'held':'',
+      limitedPrincipal:true,preservedActionAndTriggers:true}),
+    persistAndVerifyBackups:()=>saved=true,readTaskDigest:id=>state.get(id),
+    replaceIfCurrent(id,from,to){
+      assert.equal(saved,true);
+      if(state.get(id)!==from)return false;
+      writes.push(id);state.set(id,to);
+      if(writes.length===3 && failure){
+        if(failure==='foreign')state.set(id,'f'.repeat(64));
+        throw Error('lost acknowledgement');
+      }
+      return true;
+    },commitOnce:()=>true,
+  };
+  return {writes,state,installer:windowsBootInstaller({withExclusiveBootJournal:(_,run)=>run(journal)})};
+}
+test('journal applies all six tasks only after backup',async()=>{
+  const f=journalFixture();
+  assert.equal((await commissionPrelogin(identity.sourceHead,f.installer)).state,'TASKS_CONFIGURED');
+  assert.deepEqual(f.writes,services);
+});
+test('a migration hold stops the batch before writes',async()=>{
+  const f=journalFixture('hold');
+  assert.equal((await commissionPrelogin(identity.sourceHead,f.installer)).state,'BLOCKED');
+  assert.deepEqual(f.writes,[]);
+});
+test('lost acknowledgement restores in reverse order',async()=>{
+  const f=journalFixture('lost');
+  assert.equal((await commissionPrelogin(identity.sourceHead,f.installer)).blocker,'BOOT_MIGRATION_ROLLED_BACK');
+  const first=services.slice(0,3);
+  assert.deepEqual(f.writes,[...first,...first.reverse()]);
+});
+test('foreign changes survive rollback and block replay',async()=>{
+  const f=journalFixture('foreign');
+  assert.equal((await commissionPrelogin(identity.sourceHead,f.installer)).state,'UNKNOWN');
+  assert.equal(f.state.get(services[2]),'f'.repeat(64));
+  assert.equal(f.state.get(services[0]),'1'.repeat(64));
+});

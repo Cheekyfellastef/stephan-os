@@ -137,3 +137,64 @@ export async function commissionPrelogin(sourceHead, installer) {
     });
   } catch { return ambiguous(); }
 }
+
+// Internal installer adapter only. The trusted Windows owner keeps XML private,
+// journals original and candidate digests before writes and performs conditional
+// replacements under exclusive custody. Never accept this object over transport.
+export function windowsBootInstaller(owner) {
+  return {
+    async withBootTransaction(head, run) {
+      if (!sha(head,40) || typeof owner?.withExclusiveBootJournal !== 'function')
+        return denied('BOOT_JOURNAL_REQUIRED');
+      return owner.withExclusiveBootJournal(head, async journal => {
+        const rows = new Map();
+        const touched = [];
+        const authorized = async () => await journal.verifyApprovedSourceAndOwner(head) === true;
+        const matches = async (id, key) => await journal.readTaskDigest(id) === rows.get(id)[key];
+        return run({
+          verifyApprovedSourceAndOwner: authorized,
+          verifyLimitedBatchToken: () => journal.verifyLimitedBatchToken(),
+          verifyExistingOwnersIdle: () => journal.verifyExistingOwnersIdle(),
+          async backupCanonicalTasks() {
+            if (await journal.verifyIndependentConnection() !== true) return false;
+            for (const id of services) {
+              const row = await journal.stageCanonicalTask(id);
+              if (row?.slot !== id || row.migrationHold !== '' ||
+                  row.preservedActionAndTriggers !== true || row.limitedPrincipal !== true ||
+                  !sha(row.original,64) || !sha(row.candidate,64)) return false;
+              rows.set(id, Object.freeze({original:row.original,candidate:row.candidate}));
+            }
+            return await journal.persistAndVerifyBackups(head, Object.fromEntries(rows)) === true;
+          },
+          async applyCanonicalBootTrigger(id) {
+            if (!await authorized() || await journal.verifyExistingOwnersIdle() !== true ||
+                !await matches(id,'original')) return false;
+            const row = rows.get(id);
+            if (row.original === row.candidate) return true;
+            touched.push(id);
+            return journal.replaceIfCurrent(id,row.original,row.candidate);
+          },
+          verifyPreservedActionAndTriggers: id => matches(id,'candidate'),
+          async verifyIndependentConnection() {
+            for (const id of services) if (!await matches(id,'candidate')) return false;
+            return journal.verifyIndependentConnection();
+          },
+          async restoreAndVerifyOriginals() {
+            let ok = true;
+            for (const id of touched.reverse()) {
+              try {
+                if (await matches(id,'original')) continue;
+                const row = rows.get(id);
+                if (!await matches(id,'candidate') ||
+                    await journal.replaceIfCurrent(id,row.candidate,row.original) !== true) ok = false;
+              } catch { ok = false; }
+            }
+            for (const id of services) if (!await matches(id,'original')) ok = false;
+            return ok;
+          },
+          commitOnce: () => journal.commitOnce(head),
+        });
+      });
+    },
+  };
+}
