@@ -14,6 +14,7 @@ import {
 } from '../../shared/agents/missionOrchestratorWorker.mjs';
 import {
   claimSourceMutationLease,
+  createProgrammeConstructionAuthority,
   readSourceMutationLease,
   releaseSourceMutationLease,
   renewSourceMutationLease,
@@ -26,6 +27,28 @@ import {
 import { readMissionRecord, runWithMissionStatePrecondition } from './missionOrchestratorStore.js';
 import { verifyOriginalSourceAttemptFence } from './originalSourceAttemptFenceService.js';
 import { projectElasticRetainedSourceHoldsV1 } from './elasticGoalMissionAdmissionService.js';
+
+// In-process startup capability only. It is not hydrated from an environment
+// flag, mission payload, or status receipt. The factory independently checks
+// assignment/attempt identity. Gateway cannot confer host authority by shape.
+export function bindNativeProgrammePrHeadClaim(host, scope) {
+  let authority;
+  try {
+    authority = createProgrammeConstructionAuthority({
+      root: scope.root, repoRoot: scope.repoRoot,
+      readAuthenticatedAssignment: host.readAuthenticatedAssignment,
+      reserveConstructionLane: host.reserveConstructionLane,
+      resolveConstructionLaneReservation: host.resolveConstructionLaneReservation,
+      resolveVerifierEvidence: host.resolveVerifierEvidence,
+      resolveReadinessAuthoritySnapshot: host.resolveReadinessAuthoritySnapshot,
+      nowMs: host.nowMs,
+    });
+  } catch {
+    return async () => Object.freeze({ ok: false, claimed: false, record: null,
+      reason: 'NATIVE_PROGRAMME_CONSTRUCTION_HOST_UNAVAILABLE' });
+  }
+  return authority.claimSourceMutationLease;
+}
 
 export const ELASTIC_PR_HEAD_LEASE_DISPATCH_SCHEMA = 'stephanos.elastic-pr-head-lease-dispatch.v1';
 
@@ -991,7 +1014,9 @@ export async function dispatchElasticPrHeadBuildsFromCanonicalLease(admission = 
   const serviceOptions = { root: paths.workspaceRoot, repoRoot: paths.repoRoot, env };
   const receiptOptions = { repoRoot: paths.repoRoot };
   const readLease = normalized.readSourceMutationLease ?? readSourceMutationLease;
-  const claimLease = normalized.claimSourceMutationLease ?? claimSourceMutationLease;
+  const claimLease = normalized.nativeProgrammeConstructionHost === undefined
+    ? normalized.claimSourceMutationLease ?? claimSourceMutationLease
+    : bindNativeProgrammePrHeadClaim(normalized.nativeProgrammeConstructionHost, serviceOptions);
   const renewLease = normalized.renewSourceMutationLease ?? renewSourceMutationLease;
   const releaseLease = normalized.releaseSourceMutationLease ?? releaseSourceMutationLease;
   const readCapacityRouting = normalized.readCapacityRouting ?? readElasticMissionControllerCapacityRoutingInput;

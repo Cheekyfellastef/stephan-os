@@ -21,10 +21,9 @@ import {
 } from '../../shared/agents/openClawProviderPoolQualificationV1.mjs';
 import {
   resolveSharedWorkspacePath,
-  validateSharedWorkspaceRecord,
 } from '../../shared/agents/sharedAgentWorkspaceStore.mjs';
 import { readVerifiedStephanosNativeRoutingCandidate } from '../../shared/agents/stephanosNativeCapacityRoutingAdmissionV1.mjs';
-import { readMissionControllerCapacityRoutingInput } from './programmeAuthorityService.js';
+import { currentReadyBuildLaneCapacityReceipt, readMissionControllerCapacityRoutingInput } from './programmeAuthorityService.js';
 
 export const OPENCLAW_ELASTIC_PROVIDER_POOL_SCHEMA = 'stephanos.openclaw-elastic-provider-pool.v1';
 export const OPENCLAW_ELASTIC_PROVIDER_POOL_STATUS_FILE = 'openclaw-provider-pool-current.json';
@@ -169,15 +168,12 @@ async function readForgeWorkerCapacityReceipts({
     if (receipts.length >= MAXIMUM_BUILD_LANES) break;
     try {
       const record = JSON.parse(await readFileImpl(`${resolved.path}/${name}`, 'utf8'));
-      const validation = validateSharedWorkspaceRecord(record, { nowMs });
-      const receipt = record?.capacityReceipt;
-      const expectedStatusId = foundryForgeWorkerCapacityStatusId(receipt?.workerId);
-      if (!validation.valid || validation.stale) continue;
-      if (record.workerScopedCapacity !== true) continue;
-      if (record.statusId !== name.slice(0, -5) || record.statusId !== expectedStatusId) continue;
-      if (record.participantId !== receipt?.workerId) continue;
-      if (text(receipt?.route).toUpperCase() !== MISSION_CONTROLLER_ROUTE.FOUNDRY_FORGE) continue;
-      receipts.push(receipt);
+      const statusId = foundryForgeWorkerCapacityStatusId(record?.capacityReceipt?.workerId);
+      if (record?.workerScopedCapacity !== true || statusId !== name.slice(0, -5)) continue;
+      const receipt = currentReadyBuildLaneCapacityReceipt(record, {
+        statusId, route: MISSION_CONTROLLER_ROUTE.FOUNDRY_FORGE, nowUtc,
+      });
+      if (receipt) receipts.push(receipt);
     } catch {}
   }
   return receipts;
