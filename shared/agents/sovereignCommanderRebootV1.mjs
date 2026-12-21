@@ -35,7 +35,7 @@ function snapshot(s, now) {
   const rows = s.services;
   return Array.isArray(rows) && rows.length === services.length && services.every(id =>
     rows.some(r => r?.id === id && r.healthy === true && r.bootMs === s.bootMs
-      && r.taskSetHash === s.taskSetHash && r.sourceHead === s.sourceHead
+      && same(r,s)
       && r.sessionId === 0 && r.ownerVerified === true && fresh(r.observedMs, now)
       && r.observedMs >= s.bootMs && r.observedMs <= s.observedMs));
 }

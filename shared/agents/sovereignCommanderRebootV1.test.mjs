@@ -107,3 +107,15 @@ test('existing native witness binds the host, boot, checkout and freshness',()=>
     {observedAtUtc:new Date(now-16000).toISOString()},{observedAtUtc:new Date(now+1).toISOString()}])
     assert.equal(matchesNativeBoot(grant,{...w,...change},identity.sourceHead,now),false);
 });
+
+for (const change of [{machineHash:'f'.repeat(64)}, {requestId:'wrong-request-01'}]) {
+  test('rejects mismatched service ' + Object.keys(change)[0], () => {
+    const s = sample();
+    Object.assign(s.services[0], change);
+    assert.equal(preflightReboot(grant, s, now).state, 'BLOCKED');
+    const after = {...sample(now-8000, now-2000), noLogonSinceBootVerified:true,
+      correlatedReturnVerified:true};
+    Object.assign(after.services[0], change);
+    assert.equal(verifyReturn(sample(), after, now).state, 'BLOCKED');
+  });
+}
