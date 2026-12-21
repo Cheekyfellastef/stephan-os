@@ -1132,3 +1132,39 @@ test('Button Five Steam successor plans only the three independently retained so
     assert.notEqual(rejected.finalVerdict, 'WINDOWS_AUTHORITY_STARFIELD_STEAM_3681_REVIEW_HELD');
   }
 });
+
+
+test('Xbox Button Five specialist plans exact successor and refuses old/foreign or incomplete input', () => {
+  const repository='Cheekyfellastef/stephan-os';
+  const sourceHead='a'.repeat(40), baseSha='b'.repeat(40);
+  const retained='5db92e9d22b943293839d72083889af04861ab5f';
+  const paths=['scripts/windows/launch-starfield-vr.ps1','scripts/windows/launch-starfield-vr-with-splash.ps1','scripts/windows/test-starfield-vr-xbox-steam-profile.ps1'];
+  const example={
+    repository,branch:'patch-escrow/issue-1769-b6e217ebb74d',prNumber:3693,sourceHead,baseSha,sources:[],
+    lineageEvidence:{schemaVersion:'stephanos.windows-authority-reconciliation-lineage.v1',repository,sourceHead,sourceCommitSha:sourceHead,baseSha,
+      liveMainBeforeSha:baseSha,liveMainAfterSha:baseSha,parents:[retained,baseSha],
+      comparison:{status:'ahead',aheadBy:1,behindBy:0,baseCommitSha:baseSha,mergeBaseCommitSha:baseSha}},
+    analysis:{schemaVersion:'stephanos.independent-security-analysis.v1',verdict:'findings',finalVerdict:'INDEPENDENT_SECURITY_REVIEW_FINDINGS',
+      counts:{P0:3,P1:0,P2:0},findings:paths.map(path=>({severity:'P0',path,code:'unsupported-high-risk-surface'})),
+      proofRefs:paths.map(p=>'proofs/changed-file/'+p)}
+  };
+  const planned=analyzeWindowsAuthoritySpecialistReview(example);
+  assert.equal(planned.eligible,true);
+  assert.equal(planned.clean,false);
+  assert.deepEqual(new Set(planned.reviewedPaths),new Set(paths));
+  assert.deepEqual(planned.findings.map(f=>f.code),['starfield-steam-3693-complete-exact-source-required']);
+  for (const k of ['sourceMutationAllowed','mergeAuthority','runtimeMutationAllowed','providerQualificationAuthority','installerExecutionAuthority','signingAuthority','gameLaunchAuthority']) assert.equal(planned[k],false);
+  for (const mutate of [
+    x=>{x.prNumber=3694;},x=>{x.branch='foreign';},
+    x=>{x.sourceHead=retained; x.lineageEvidence.sourceHead=retained; x.lineageEvidence.sourceCommitSha=retained;},
+    x=>{x.lineageEvidence.parents=[x.baseSha];},x=>{x.lineageEvidence.parents.reverse();},
+    x=>{x.lineageEvidence.liveMainAfterSha='c'.repeat(40);},x=>{x.analysis.proofRefs.pop();},
+    x=>{x.analysis.findings[2].path=paths[0];},x=>{x.analysis.findings[0].code='real-semantic-finding';},
+    x=>{x.analysis.counts.P1=1;},
+  ]) {
+    const bad=structuredClone(example);mutate(bad);
+    const rejected=analyzeWindowsAuthoritySpecialistReview(bad);
+    assert.notEqual(rejected.eligible,true);
+    assert.notEqual(rejected.clean,true);
+  }
+});
