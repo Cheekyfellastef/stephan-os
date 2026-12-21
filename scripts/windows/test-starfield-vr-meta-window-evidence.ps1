@@ -74,4 +74,24 @@ for ($index=0; $index -lt 20; $index+=1) {
 $aggregate = Get-StarfieldVrMetaWindowTimingSummary -Rows $rows
 Assert-Truth ($aggregate.metaRenderWindowCount -eq 20 -and $aggregate.metaRenderWindowTimingBasis -ceq 'META_XRS_WINDOW_MEDIANS_NOT_POOLED_FRAMES' -and $aggregate.p95MetaRenderWindowMedianMs -eq 10 -and (Get-StarfieldVrPercentile -Values $pooled -Percentile 95) -eq 50 -and -not $aggregate.Contains('p95ApplicationFrameTimeMs')) 'window median incorrectly labelled as pooled frame result'
 Assert-Truth ($null -eq (Get-StarfieldVrNewMetaWindowUtc -WindowObservedAtUtc ($sourceTime.ToString('o')) -LastCountedUtc $lastSeen)) 'backdated replay counted'
-'PASS 9 production fixture assertions'
+# Evaluate the actual finalization expression, not a look-alike fixture call.
+$modePath = Join-Path $PSScriptRoot 'starfield-vr-performance-mode.ps1'
+$parseTokens = $null
+$parseErrors = $null
+$modeAst = [System.Management.Automation.Language.Parser]::ParseFile($modePath, [ref]$parseTokens, [ref]$parseErrors)
+Assert-Truth (-not $parseErrors.Count) 'production recorder has parser errors'
+$summaryAssignments = @($modeAst.FindAll({
+    param($Node)
+    $Node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+        $Node.Left.Extent.Text -ceq '$metaWindowTiming'
+}, $true))
+Assert-Truth ($summaryAssignments.Count -eq 1) 'expected one production meta-window summary assignment'
+$productionAssignment = [scriptblock]::Create($summaryAssignments[0].Extent.Text)
+$samples = New-Object System.Collections.Generic.List[object]
+. $productionAssignment
+Assert-Truth ($metaWindowTiming.metaRenderWindowCount -eq 0) 'empty production sample list cannot finalize'
+$samples.Add([pscustomobject]@{metaWindowRenderP50Ms=10})
+$samples.Add([pscustomobject]@{metaWindowRenderP50Ms=20})
+. $productionAssignment
+Assert-Truth ($metaWindowTiming.metaRenderWindowCount -eq 2 -and $metaWindowTiming.avgMetaRenderWindowMedianMs -eq 15) 'populated production sample list cannot finalize'
+'PASS 11 production fixture assertions'

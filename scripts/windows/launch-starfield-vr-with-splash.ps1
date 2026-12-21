@@ -981,7 +981,6 @@ function Start-StarfieldVrLauncherProcess {
     param(
         [Parameter(Mandatory, ParameterSetName = 'Managed')][string]$SelectedProfilePath,
         [Parameter(ParameterSetName = 'Managed')][switch]$ReadinessOnly,
-        [Parameter(ParameterSetName = 'Managed')][ValidateSet('MUTAR_AER_OBSERVE_BUTTON_2')][string]$SplashPlaytestRoute,
         [Parameter(Mandatory, ParameterSetName = 'BasicSteam')][ValidateSet('Check', 'Launch')][string]$BasicSteamMode
     )
 
@@ -997,7 +996,6 @@ function Start-StarfieldVrLauncherProcess {
     } else {
         $arguments += @('-ProfilePath', ('"{0}"' -f $SelectedProfilePath))
         if ($ReadinessOnly) { $arguments += '-ReadinessOnly' }
-        elseif ($SplashPlaytestRoute) { $arguments += @('-SplashPlaytestRoute', $SplashPlaytestRoute) }
     }
 
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
@@ -1017,6 +1015,7 @@ function Start-StarfieldVrLauncherProcess {
 }
 
 function Start-AerObserveProcess {
+    param([switch]$ButtonTwoPlaytest)
     $arguments = @(
         '-NoProfile',
         '-NonInteractive',
@@ -1024,6 +1023,7 @@ function Start-AerObserveProcess {
         '-ExecutionPolicy', 'Bypass',
         '-File', ('"{0}"' -f $aerObserveScript)
     )
+    if ($ButtonTwoPlaytest) { $arguments += @('-SplashPlaytestRoute', 'MUTAR_AER_OBSERVE_BUTTON_2') }
 
     # AER startup can emit a multi-kilobyte PowerShell error record. Redirecting
     # to unread anonymous pipes can deadlock the child before HasExited becomes
@@ -1800,7 +1800,7 @@ $checkTimer.Add_Tick({
 })
 
 $processState = [pscustomobject]@{
-    SplashPlaytestRoute = ''
+    ButtonTwoPlaytest = $false
     Slot = $null
     Readiness = $null
     Launch = $null
@@ -2013,7 +2013,7 @@ $slotPollTimer.Add_Tick({
         $observeModeCell.Label.ForeColor = [System.Drawing.Color]::FromArgb(235, 250, 255)
         $baselineModeCell.Label.ForeColor = [System.Drawing.Color]::FromArgb(174, 198, 220)
         try {
-            $processState.Launch = Start-AerObserveProcess
+            $processState.Launch = Start-AerObserveProcess -ButtonTwoPlaytest:$processState.ButtonTwoPlaytest
             $launchPollTimer.Start()
         }
         catch {
@@ -2144,9 +2144,7 @@ $launchDelayTimer.Add_Tick({
     $statusLabel.Text = 'Launching Starfield VR'
     $statusHint.Text = 'Handing off to the existing verified launcher. No flat-game fallback is permitted.'
     try {
-        $playtestRouteArgs = @{}
-        if ($processState.SplashPlaytestRoute) { $playtestRouteArgs.SplashPlaytestRoute = $processState.SplashPlaytestRoute }
-        $processState.Launch = Start-StarfieldVrLauncherProcess -SelectedProfilePath $processState.ProfilePath @playtestRouteArgs
+        $processState.Launch = Start-StarfieldVrLauncherProcess -SelectedProfilePath $processState.ProfilePath
         $launchPollTimer.Start()
     }
     catch {
@@ -2215,7 +2213,7 @@ function Start-ProviderRoute {
         [Parameter(Mandatory)][string]$Provider,
         [Parameter(Mandatory)][string]$SelectedProfilePath,
         [ValidateSet('BASELINE','AER_OBSERVE')][string]$Mode = 'BASELINE',
-        [ValidateSet('MUTAR_AER_OBSERVE_BUTTON_2')][string]$SplashPlaytestRoute
+        [switch]$ButtonTwoPlaytest
     )
 
     if ($processState.CloseRequested -or $processState.ProviderBusy -or $monitorState.Process -or -not $monitorState.ProviderSlotReleased -or -not $monitorState.DurableCustodyReleased) { return }
@@ -2228,7 +2226,7 @@ function Start-ProviderRoute {
     $processState.Provider = $Provider
     $processState.ProfilePath = $SelectedProfilePath
     $processState.Mode = $Mode
-    $processState.SplashPlaytestRoute = $SplashPlaytestRoute
+    $processState.ButtonTwoPlaytest = $ButtonTwoPlaytest.IsPresent -and $Provider -ceq 'mutar-openxr' -and $Mode -ceq 'AER_OBSERVE'
     $processState.ProviderBusy = $true
     $hybridButton.Enabled = $false
     $simulationPanel.Enabled = $false
@@ -2273,7 +2271,7 @@ $vorpxButton.Add_Click({
 })
 $mutarButton.Add_Click({
     if ($mutarProfileConfigured -and $mutarPackageStaged) {
-        Start-ProviderRoute -Provider 'mutar-openxr' -SelectedProfilePath $MutarProfilePath -Mode 'AER_OBSERVE' -SplashPlaytestRoute 'MUTAR_AER_OBSERVE_BUTTON_2'
+        Start-ProviderRoute -Provider 'mutar-openxr' -SelectedProfilePath $MutarProfilePath -Mode 'AER_OBSERVE' -ButtonTwoPlaytest
         return
     }
     $statusLabel.Text = 'Stabilized MutaR is not ready yet'

@@ -179,10 +179,13 @@ test('actual reporter publishes a bound button-two current and history packet fr
   assert.equal(Object.hasOwn(foreign.headline,'playtestMeasurements'),false);
 });
 
-test('only managed Button Two stages the token; legacy and Basic Stay observation-only', async () => {
+test('only the attended AER Observe route can carry Button Two attribution to the collector', async () => {
   const splash = await readFile(new URL('./windows/launch-starfield-vr-with-splash.ps1', import.meta.url),'utf8');
-  assert.match(splash, /\$mutarButton\.Add_Click\([\s\S]*?Start-ProviderRoute -Provider 'mutar-openxr'[^\n]+-SplashPlaytestRoute 'MUTAR_AER_OBSERVE_BUTTON_2'/);
-  assert.doesNotMatch(splash.match(/\$basicSteamButton\.Add_Click\([^\n]+/)?.[0] || '', /SplashPlaytestRoute/);
-  assert.match(launcher, /@\('-SplashPlaytestRoute', \$SplashPlaytestRoute\)/);
+  const observe = await readFile(new URL('./windows/run-starfield-aer-stabilizer-observe.ps1', import.meta.url),'utf8');
+  assert.match(splash, /\$mutarButton\.Add_Click\([\s\S]*?Start-ProviderRoute -Provider 'mutar-openxr'[^\n]+-Mode 'AER_OBSERVE' -ButtonTwoPlaytest/);
+  assert.match(splash, /Start-AerObserveProcess -ButtonTwoPlaytest:\$processState\.ButtonTwoPlaytest/);
+  assert.doesNotMatch(launcher, /SplashPlaytestRoute/);
+  assert.match(observe, /-ProviderTelemetryPath \$liveLog @playtestRouteArgs/);
+  assert.match(observe, /matchedSplashPlaytestRoute/);
   assert.match(performance,/routeIdentity\.splashPlaytestRoute = \$SplashPlaytestRoute/);
 });

@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [switch]$ValidateOnly
+    [switch]$ValidateOnly,
+    [ValidateSet('MUTAR_AER_OBSERVE_BUTTON_2')][string]$SplashPlaytestRoute
 )
 
 Set-StrictMode -Version Latest
@@ -315,7 +316,11 @@ try {
     $swapped = $true
     if ((Get-Sha256 $liveDll) -ne $expectedCustomHash) { throw 'Experimental DLL swap verification failed.' }
 
-    $perfText = & $powershellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $performanceScript -Action Enter -WorkspaceRoot $workspaceRoot -GameRoot $gameRoot -Provider 'mutar-openxr' -ProfilePath $profilePath -ProfileSha256 $profileSha256 -LaunchSessionId $launchSessionId -SourceHead $sourceHead -ProviderSensors @('mutar.aer-presenter-sequence','mutar.aer-parity') -ProviderTelemetryPath $liveLog 2>&1 | Out-String
+    $playtestRouteArgs = @()
+    if ($SplashPlaytestRoute -ceq 'MUTAR_AER_OBSERVE_BUTTON_2') {
+        $playtestRouteArgs = @('-SplashPlaytestRoute', $SplashPlaytestRoute)
+    }
+    $perfText = & $powershellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $performanceScript -Action Enter -WorkspaceRoot $workspaceRoot -GameRoot $gameRoot -Provider 'mutar-openxr' -ProfilePath $profilePath -ProfileSha256 $profileSha256 -LaunchSessionId $launchSessionId -SourceHead $sourceHead -ProviderSensors @('mutar.aer-presenter-sequence','mutar.aer-parity') -ProviderTelemetryPath $liveLog @playtestRouteArgs 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "Performance mode enter failed: $($perfText.Trim())" }
     $performanceMode = $perfText.Trim() | ConvertFrom-Json
     if (-not $performanceMode.mutarComfortProfile -or
@@ -345,6 +350,17 @@ try {
         ([string]$performanceSession.routeIdentity.profileSha256).ToLowerInvariant() -ne $profileSha256 -or
         [string]$performanceSession.routeIdentity.telemetrySessionId -ne $telemetrySessionId) {
         throw 'Fresh canonical telemetry session identity does not match this exact launch.'
+    }
+
+    $matchedSplashPlaytestRoute = ''
+    if ($SplashPlaytestRoute) {
+        $enteredRoute = $performanceMode.routeIdentity.PSObject.Properties['splashPlaytestRoute']
+        $storedRoute = $performanceSession.routeIdentity.PSObject.Properties['splashPlaytestRoute']
+        if ($enteredRoute -and $storedRoute -and
+            [string]$enteredRoute.Value -ceq $SplashPlaytestRoute -and
+            [string]$storedRoute.Value -ceq $SplashPlaytestRoute) {
+            $matchedSplashPlaytestRoute = $SplashPlaytestRoute
+        }
     }
 
     $game = Start-StarfieldWithMetaAirLinkIsolation -VisualTelemetry $performanceMode.visualTelemetry
@@ -379,6 +395,7 @@ try {
         virtualDesktopOculusCompatibilityLayerDisabled = $true
         virtualDesktopOculusCompatibilityDisableEnvironment = $virtualDesktopOculusCompatibilityDisableEnvironment
     }
+    if ($matchedSplashPlaytestRoute) { $session.routeIdentity.splashPlaytestRoute = $matchedSplashPlaytestRoute }
     Write-JsonNoBom $sessionPath $session
 
     $rollbackArgs = @(
