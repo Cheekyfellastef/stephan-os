@@ -329,7 +329,7 @@ function adapterFixture(receipt = {}, status = 0) {
 test('actual fixed adapter derives Governor proof only from the successful observed watchdog, independently of relay work', () => {
   const paths = { repoRoot: 'C:/fixture/repo' };
   for (const [receipt, status] of [[{ vrResourceGovernorAdoption: null }, 0], [{ vrResourceGovernorHealthy: false }, 0],
-    [{ vrResourceGovernorHealthy: 'true' }, 0], [{}, 4], [{}, 2],
+    [{ vrResourceGovernorHealthy: 'true' }, 0], [{}, 4],
     [{ vrResourceGovernorAdoption: { ...proof(), sourceHead: A } }, 0]]) {
     const fx = adapterFixture(receipt, status);
     const denied = fx.adapter.refreshSovereignCommander({ afterHead: B, paths, requireGovernorProof: true });
@@ -338,6 +338,16 @@ test('actual fixed adapter derives Governor proof only from the successful obser
     assert.equal(denied.governorProof, null);
     assert.equal(fx.calls.length, 2, 'No new executor: existing watchdog plus exact-head check');
     assert.equal(fx.adapter.refreshSovereignCommander({ afterHead: B, paths }).ok, true);
+  }
+  for (const status of [2, 99, null, '0']) {
+    for (const requireGovernorProof of [false, true]) {
+      const denied = adapterFixture({}, status).adapter.refreshSovereignCommander({ afterHead: B, paths, requireGovernorProof });
+      assert.equal(denied.blocker, 'SOVEREIGN_COMMANDER_REFRESH_PROOF_INVALID');
+      assert.equal(denied.ok, false);
+      assert.equal(denied.exactHeadProofOk, false);
+      assert.equal(denied.freshProcessLoaded, false);
+      assert.equal(denied.governorProof, null);
+    }
   }
   for (const status of [0, 3, 5]) {
     const accepted = adapterFixture({}, status).adapter.refreshSovereignCommander({ afterHead: B, paths, requireGovernorProof: true });

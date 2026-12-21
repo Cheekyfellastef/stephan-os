@@ -101,6 +101,7 @@ function fixedRun(command, args, { cwd, timeout = 180_000, maxBuffer = 1024 * 10
   });
   return Object.freeze({
     ok: !result?.error && result?.status === 0,
+    exitedNormally: !result?.error && result?.signal == null && Number.isInteger(result?.status),
     status: result?.status ?? null,
     stdout: String(result?.stdout ?? ''),
     stderr: String(result?.stderr ?? '').slice(0, 1000),
@@ -243,12 +244,13 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
     },
     refreshSovereignCommander({ afterHead, paths, requireSovereignRelayProof = false, requireGovernorProof = false }) {
       const runnerPath = path.resolve(paths.repoRoot, 'scripts', 'windows', 'run-sovereign-commander-hidden.ps1');
+      const requiredCapabilityVersion = '2026-10-18-island-action-contract-v6';
       const result = fixedRun('powershell.exe', [
         '-NoProfile',
         '-NonInteractive',
         '-ExecutionPolicy', 'Bypass',
         '-File', runnerPath,
-        '-RequireCapabilityVersion', '2026-10-18-island-action-contract-v6',
+        '-RequireCapabilityVersion', requiredCapabilityVersion,
       ], { cwd: paths.repoRoot, spawnSyncFn, timeout: 120_000 });
       const payload = parseJsonOutput(result.stdout);
       const current = fixedRun(gitCommand, ['rev-parse', 'HEAD'], { cwd: paths.repoRoot, spawnSyncFn });
@@ -267,17 +269,19 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
         && payload.previousOwnerRetired === false && payload.handoffCompleted === false && payload.handoffTarget === ''
         && ((launched && payload.beforeProcessCount === 0)
           || (payload.startRequested === false && payload.startedPid === 0 && payload.beforeProcessCount === 1));
-      const checkoutMatches = current.ok && sourceHead === text(afterHead).toLowerCase();
-      const requiredCapabilityVersion = text(payload?.requiredCapabilityVersion);
-      const capabilityVersionAfter = text(payload?.capabilityVersionAfter);
+      const checkoutMatches = current.ok && current.exitedNormally && sourceHead === text(afterHead).toLowerCase();
+      const capabilityVersionAfter = typeof payload?.capabilityVersionAfter === 'string' ? payload.capabilityVersionAfter : '';
+      // Exit 2 is Commander failure. Only the unrelated fleet, governor and
+      // Core exits (3/4/5) can accompany an otherwise valid Commander receipt.
       const receiptValid = Boolean(
-        residentBound && (verifiedHandoff || ordinary)
+        result.exitedNormally && [0, 3, 4, 5].includes(result.status)
+        && residentBound && (verifiedHandoff || ordinary)
         && payload
         && payload.schemaVersion === 'stephanos.sovereign-commander-watchdog.v1'
         && payload.taskName === 'Stephanos Sovereign Commander'
         && payload.daemonHealthy === true
         && payload.healthyAfter === true
-        && requiredCapabilityVersion
+        && payload.requiredCapabilityVersion === requiredCapabilityVersion
         && capabilityVersionAfter === requiredCapabilityVersion
         && payload.vendorMeterRequired === false
         && payload.externalSaasRelayRequired === false
@@ -286,15 +290,7 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
         && payload.visiblePowerShellRequired === false
       );
       const exactHeadProofOk = receiptValid && checkoutMatches;
-      // The watchdog also checks VR governor, Core and fleet-supervisor health.
-      // Their closed exit codes 3/4/5 must not invalidate an independently
-      // healthy exact-head Relay. Exit 2 is Commander-health failure and remains
-      // ineligible because receiptValid requires daemonHealthy/healthyAfter.
-      const relayWatchdogReceiptSucceeded = Boolean(
-        receiptValid
-        && Number.isInteger(result.status)
-        && [0, 3, 4, 5].includes(result.status)
-      );
+      const relayWatchdogReceiptSucceeded = receiptValid;
       const relayObservationInput = {
         schemaVersion: POST_SYNC_SOVEREIGN_RELAY_OBSERVATION_SCHEMA,
         watchdogSucceeded: relayWatchdogReceiptSucceeded,
