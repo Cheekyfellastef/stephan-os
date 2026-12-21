@@ -60,11 +60,13 @@ test('installation and launch bind a hash-proven layer to one child game process
   assert.match(install, /gameLaunched -ne \$false/);
   assert.match(install, /frameMutation -ne \$false/);
   assert.match(session, /Read-VrObserverPackage \$deployRoot \$installProofPath/);
-  assert.match(packageContract, /Get-VrObserverSha \$Manifest/);
+  assert.match(packageContract, /Get-PinnedVrObserverSha \$manifestStream/);
   assert.match(packageContract, /GetFullPath\(\(Join-Path \(Split-Path -Parent \$Manifest\) \$relative\)\) -ine \$Dll/);
-  assert.match(packageContract, /Get-VrObserverSha \$Dll\) -cne \$ExpectedSha/);
+  assert.match(packageContract, /Get-PinnedVrObserverSha \$dllStream\) -cne \$ExpectedSha/);
   assert.match(install, /VR_OPENXR_TELEMETRY_LAYER_STAGED/);
   assert.match(install, /\[IO\.File\]::Replace\(\$temp,\$active,\$previous\)/);
+  assert.match(install, /\$lease=Read-VrObserverPackage \$deployRoot \$temp \$false \$false \$true[\s\S]*\[IO\.File\]::Replace[\s\S]*Close-VrObserverLayerPins \$lease\.Pins/);
+  assert.match(packageContract, /\[IO\.FileShare\]::Read\)/);
   assert.match(session, /pixelContentSampling = \$false/);
   assert.match(launcher, /STEPHANOS_VR_TELEMETRY_TARGET_EXE/);
   assert.match(launcher, /STEPHANOS_VR_TELEMETRY_LAUNCH_SESSION_ID/);

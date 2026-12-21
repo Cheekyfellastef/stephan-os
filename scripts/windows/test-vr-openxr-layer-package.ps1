@@ -98,3 +98,50 @@ WinPs $install $rollback 'differs from the accepted previous release'
 WinPs $install $rollback
 Ready after-rollback
 Assert (((Sha $active) -ceq $oldHash) -and ((Sha $legacy.dll) -ceq $oldFileHash) -and ((Sha $prior) -ceq $liveNew)) 'atomic rollback abandons a damaged active set and restores the old exact pointer and bytes'
+
+# A coordinated separate Windows process tries to write and replace both
+# payload files after the selector's verified read handles have been opened.
+. (Join-Path $PSScriptRoot 'vr-openxr-telemetry-package.ps1')
+$pinReady=Join-Path $deploy 'pins-fixture-ready'
+$startWriter=Join-Path $deploy 'pins-fixture-writer.ps1'
+$pinResult=Join-Path $deploy 'pins-fixture-result.json'
+@'
+param([string]$M,[string]$D,[string]$Ready,[string]$Result)
+$deadline=[DateTime]::UtcNow.AddSeconds(8)
+while(-not(Test-Path -LiteralPath $Ready)){
+    if ([DateTime]::UtcNow -gt $deadline) {exit 2}
+    Start-Sleep -Milliseconds 25
+}
+$wins=@{}
+foreach($file in @($M,$D)){
+    try { $w=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite); $w.Dispose(); $wins[$file]=$true }
+    catch [IO.IOException] {$wins[$file]=$false}
+}
+try { [IO.File]::Move($D,$D+'.wouldreplace'); [IO.File]::Move($D+'.wouldreplace',$D); $wins['replace']=$true }
+catch [IO.IOException] {$wins['replace']=$false}
+$parent=[IO.Path]::GetDirectoryName($M)
+try { [IO.Directory]::Move($parent,$parent+'.wouldreplace'); [IO.Directory]::Move($parent+'.wouldreplace',$parent); $wins['manifest-parent-replace']=$true }
+catch [IO.IOException] {$wins['manifest-parent-replace']=$false}
+[IO.File]::WriteAllText($Result,($wins|ConvertTo-Json -Compress))
+'@ | Set-Content -LiteralPath $startWriter
+$writerInfo=[Diagnostics.ProcessStartInfo]::new("$PSHOME\powershell.exe")
+$writerInfo.UseShellExecute=$false
+$writerInfo.CreateNoWindow=$true
+$writerInfo.Arguments='-NoProfile -NonInteractive -File "{0}" "{1}" "{2}" "{3}" "{4}"' -f $startWriter,$legacy.manifest,$legacy.dll,$pinReady,$pinResult
+$writer=[Diagnostics.Process]::Start($writerInfo)
+$lease=$null
+try{
+    $lease=Read-VrObserverPackage $deploy $active $false $false $true
+    [IO.File]::WriteAllText($pinReady,'exact payload lease held')
+    if (-not $writer.WaitForExit(10000) -or $writer.ExitCode -ne 0){throw 'Coordinated competing writer did not finish.'}
+    $result=Get-Content -LiteralPath $pinResult -Raw|ConvertFrom-Json
+    Assert (@($result.PSObject.Properties|Where-Object Value -eq $true).Count -eq 0) 'second process cannot write or replace leased manifest/DLL or rename manifest parent after check'
+    Assert (((Sha $legacy.manifest) -ceq $script:VrObserverManifestSha) -and ((Sha $legacy.dll) -ceq $oldFileHash)) 'retained lease preserves bytes during competing writer'
+} finally {
+    try {if($lease){Close-VrObserverLayerPins $lease.Pins}} finally {$writer.Dispose()}
+}
+foreach($file in @($legacy.manifest,$legacy.dll)){
+    $probe=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite)
+    $probe.Dispose()
+}
+Assert $true 'selector-payload validation handles release after use'

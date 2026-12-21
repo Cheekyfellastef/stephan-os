@@ -16,26 +16,57 @@ function Assert-VrObserverOrdinaryPath([string]$Path,[bool]$Directory) {
         }
     }
 }
-function Assert-VrObserverLayerFiles([string]$Manifest,[string]$Dll,[string]$ExpectedSha) {
-    Assert-VrObserverOrdinaryPath $Manifest $false
-    Assert-VrObserverOrdinaryPath $Dll $false
-    if ((Get-Item -LiteralPath $Manifest).Length -gt 65536 -or
-        (Get-Item -LiteralPath $Dll).Length -gt 32MB -or (Get-Item -LiteralPath $Dll).Length -le 0 -or
-        (Get-VrObserverSha $Manifest) -cne $script:VrObserverManifestSha) {
-        throw 'OpenXR package manifest is not the exact reviewed manifest.'
-    }
-    $json=Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
-    $relative=[string]$json.api_layer.library_path
-    if ($json.api_layer.name -cne 'XR_APILAYER_STEPHANOS_telemetry_v1' -or
-        $relative -cne '..\bin\stephanos-openxr-telemetry-layer.dll' -or
-        [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $Manifest) $relative)) -ine $Dll) {
-        throw 'OpenXR package manifest does not resolve to the exact reviewed DLL.'
-    }
-    if ($ExpectedSha -cnotmatch '^[0-9a-f]{64}$' -or (Get-VrObserverSha $Dll) -cne $ExpectedSha) {
-        throw 'VR OpenXR telemetry layer hash no longer matches its install proof.'
+function Get-PinnedVrObserverSha([IO.FileStream]$Stream) {
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {
+        $Stream.Position=0
+        [BitConverter]::ToString($sha.ComputeHash($Stream)).Replace('-','').ToLowerInvariant()
+    } finally { $sha.Dispose(); $Stream.Position=0 }
+}
+function Close-VrObserverLayerPins($Pins) {
+    if ($null -ne $Pins) {
+        try { $Pins.DllStream.Dispose() } finally { $Pins.ManifestStream.Dispose() }
     }
 }
-function Read-VrObserverPackage([string]$DeployRoot,[string]$ProofPath,[bool]$Candidate=$false,[bool]$UnsafeCurrentIdentityOnlyForRollback=$false) {
+function Open-VrObserverLayerPins([string]$Manifest,[string]$Dll,[string]$ExpectedSha) {
+    Assert-VrObserverOrdinaryPath $Manifest $false
+    Assert-VrObserverOrdinaryPath $Dll $false
+    $manifestStream=$null; $dllStream=$null
+    try {
+        # Hash and parse these same handles. Share only reads, not writes or
+        # delete/rename, until the exact consuming scope releases the lease.
+        $manifestStream=[IO.File]::Open($Manifest,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        $dllStream=[IO.File]::Open($Dll,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        Assert-VrObserverOrdinaryPath $Manifest $false
+        Assert-VrObserverOrdinaryPath $Dll $false
+        if ($manifestStream.Length -gt 65536 -or $dllStream.Length -gt 32MB -or $dllStream.Length -le 0 -or
+            (Get-PinnedVrObserverSha $manifestStream) -cne $script:VrObserverManifestSha) {
+            throw 'OpenXR package manifest is not the exact reviewed manifest.'
+        }
+        $read=[IO.StreamReader]::new($manifestStream,[Text.UTF8Encoding]::new($false,$true),$true,1024,$true)
+        try { $json=$read.ReadToEnd() | ConvertFrom-Json } finally { $read.Dispose() }
+        $relative=[string]$json.api_layer.library_path
+        if ($json.api_layer.name -cne 'XR_APILAYER_STEPHANOS_telemetry_v1' -or
+            $relative -cne '..\bin\stephanos-openxr-telemetry-layer.dll' -or
+            [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $Manifest) $relative)) -ine $Dll) {
+            throw 'OpenXR package manifest does not resolve to the exact reviewed DLL.'
+        }
+        if ($ExpectedSha -cnotmatch '^[0-9a-f]{64}$' -or (Get-PinnedVrObserverSha $dllStream) -cne $ExpectedSha) {
+            throw 'VR OpenXR telemetry layer hash no longer matches its install proof.'
+        }
+        $pins=[pscustomobject]@{ManifestStream=$manifestStream; DllStream=$dllStream}
+        $manifestStream=$null; $dllStream=$null
+        $pins
+    } finally {
+        try { if ($dllStream) {$dllStream.Dispose()} } finally {if ($manifestStream) {$manifestStream.Dispose()}}
+    }
+}
+function Assert-VrObserverLayerFiles([string]$Manifest,[string]$Dll,[string]$ExpectedSha) {
+    $pins=Open-VrObserverLayerPins $Manifest $Dll $ExpectedSha
+    Close-VrObserverLayerPins $pins
+}
+
+function Read-VrObserverPackage([string]$DeployRoot,[string]$ProofPath,[bool]$Candidate=$false,[bool]$UnsafeCurrentIdentityOnlyForRollback=$false,[bool]$RetainLayerPins=$false) {
     Assert-VrObserverOrdinaryPath $ProofPath $false
     if ((Get-Item -LiteralPath $ProofPath).Length -gt 65536) {throw 'OpenXR package proof exceeds byte limit.'}
     $proof=Get-Content -LiteralPath $ProofPath -Raw | ConvertFrom-Json
@@ -65,6 +96,10 @@ function Read-VrObserverPackage([string]$DeployRoot,[string]$ProofPath,[bool]$Ca
     # Rollback may abandon damaged active bytes, but only when the caller's
     # expected exact active pointer matches. Never use this for readiness or
     # candidate/previous validation.
+    if ($RetainLayerPins) {
+        if ($UnsafeCurrentIdentityOnlyForRollback) {throw 'An unverified current identity may not produce a package lease.'}
+        return [pscustomobject]@{Proof=$proof; Pins=(Open-VrObserverLayerPins $manifest $dll ([string]$proof.dllSha256))}
+    }
     if (-not $UnsafeCurrentIdentityOnlyForRollback) {Assert-VrObserverLayerFiles $manifest $dll ([string]$proof.dllSha256)}
     $proof
 }

@@ -40,6 +40,7 @@ if ($ActivatePreparedSet -or $Rollback) {
     $lockPath=Join-Path $deployRoot 'selection.lock'
     if (Test-Path -LiteralPath $lockPath){Assert-VrObserverOrdinaryPath $lockPath $false}
     $lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $lease=$null
     try {
         $seen=if(Test-Path -LiteralPath $active){(Read-VrObserverPackage $deployRoot $active $false ([bool]$Rollback)).dllSha256}else{'ABSENT'}
         $seenProof=if($seen -cne 'ABSENT'){Get-VrObserverSha $active}else{'ABSENT'}
@@ -67,7 +68,8 @@ if ($ActivatePreparedSet -or $Rollback) {
             $selected | Add-Member -NotePropertyName candidateProofSha256 -NotePropertyValue $ExpectedCandidateProofSha256
             [IO.File]::WriteAllText($temp,($selected|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
         }
-        $verified=Read-VrObserverPackage $deployRoot $temp
+        $lease=Read-VrObserverPackage $deployRoot $temp $false $false $true
+        $verified=$lease.Proof
         if (($seen -ceq 'ABSENT' -and (Test-Path -LiteralPath $active)) -or
              ($seen -cne 'ABSENT' -and (Get-VrObserverSha $active) -cne $ExpectedActiveProofSha256)) {
             throw 'OpenXR active proof changed during selection.'
@@ -78,7 +80,7 @@ if ($ActivatePreparedSet -or $Rollback) {
         if ($readback.dllSha256 -cne $verified.dllSha256) {throw 'OpenXR package activation readback differs; outcome unknown.'}
         $readback|ConvertTo-Json -Depth 8
     } finally {
-        $lock.Dispose()
+        try { if($lease){Close-VrObserverLayerPins $lease.Pins} } finally { $lock.Dispose() }
     }
     return
 }
