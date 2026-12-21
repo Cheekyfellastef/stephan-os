@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { services, preflightReboot, requestRebootOnce, verifyReturn } from './sovereignCommanderRebootV1.mjs';
+import { services, preflightReboot, requestRebootOnce, verifyReturn, commissionPrelogin, matchesNativeBoot } from './sovereignCommanderRebootV1.mjs';
 
 const now = Date.now();
 const identity = { requestId:'test-reboot-0001', machineHash:'a'.repeat(64),
@@ -62,7 +62,6 @@ test('only a newer boot with verified unattended return qualifies, never worker 
     assert.equal(verifyReturn(sample(),{...after,...delta},now).state,'BLOCKED');
 });
 
-import { commissionPrelogin } from './sovereignCommanderRebootV1.mjs';
 function fixture(overrides={}) {
   const writes=[];
   const tx={ verifyApprovedSourceAndOwner:()=>true,verifyLimitedBatchToken:()=>true,
@@ -99,7 +98,6 @@ test('six fixed services, task registration cannot prove prelogin start',async()
     {state:'TASKS_CONFIGURED',preloginExecutionProven:false,rebootAllowed:false});
   assert.deepEqual(owner.writes,[...services,'commit']);
 });
-import { matchesNativeBoot } from './sovereignCommanderRebootV1.mjs';
 test('existing native witness binds the host, boot, checkout and freshness',()=>{
   const w={schemaVersion:'stephanos.windows-boot-witness.v1',machineHash:identity.machineHash,
     bootStartedAtUtc:new Date(grant.bootMs).toISOString(),observedAtUtc:new Date(now-1).toISOString()};
