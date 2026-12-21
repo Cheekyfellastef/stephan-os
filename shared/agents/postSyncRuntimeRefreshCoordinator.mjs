@@ -266,6 +266,8 @@ const NATURAL_EXACT = new Set([
   'scripts/windows/starfield-native-monitor/paired_session_adapter.py',
   'scripts/windows/launch-starfield-vr.ps1',
   'scripts/windows/new-vr-telemetry-session.ps1',
+  // The session and explicit installer load this shared package validator on demand.
+  'scripts/windows/vr-openxr-telemetry-package.ps1',
   'scripts/windows/read-starfield-vr-performance-diagnosis.ps1',
   'scripts/windows/run-starfield-aer-stabilizer-observe.ps1',
   // Starfield VR AER native build readiness is a read-only qualification script.
@@ -599,6 +601,7 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/fixtures/sovereign-directory-package-fixture-v1.mjs',
   'scripts/windows/stephanos-core-absent-bootstrap.test.ps1',
   'scripts/windows/test-starfield-vr-telemetry-invocation.ps1',
+  'scripts/windows/test-vr-openxr-layer-package.ps1',
   // Hosted protected-review and bounded reviewer entrypoints load afresh;
   // adoption neither runs inference nor grants review or merge authority.
   'scripts/protected-ready-review-lifecycle-v1.mjs',

@@ -3136,3 +3136,33 @@ test('reviewer preflight loads on demand and preserves resident Commander refres
   assert.deepEqual(plan.targetIds, classifyPostSyncRefresh(resident).targetIds);
   assert.ok(plan.targetIds.includes('sovereign-commander'));
 });
+
+test('the complete OpenXR package source-adoption fix has only its existing owners', () => {
+  const changedPaths = [
+    'scripts/vr-openxr-telemetry-sensor-source.test.mjs',
+    'scripts/windows/install-vr-openxr-telemetry-layer.ps1',
+    'scripts/windows/new-vr-telemetry-session.ps1',
+    'scripts/windows/test-vr-openxr-layer-package.ps1',
+    'scripts/windows/vr-openxr-telemetry-package.ps1',
+    'shared/agents/postSyncRuntimeRefreshCoordinator.mjs',
+    'shared/agents/postSyncRuntimeRefreshCoordinator.test.mjs',
+  ];
+  const plan = classifyPostSyncRefresh(changedPaths);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(plan.targetIds, [
+    POST_SYNC_REFRESH_TARGETS.GITHUB_MAILBOX, // The classifier itself is the existing mailbox owner.
+    POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD,
+  ]);
+  assert.deepEqual(plan.internal.noRuntimePaths, [
+    changedPaths[0], changedPaths[1], changedPaths[3], changedPaths[6],
+  ]);
+  assert.deepEqual(plan.internal.unknownPaths, []);
+  assert.equal(plan.automaticExecutionAllowed, true);
+  for (const unclassified of ['test-vr-openxr-layer-package-v2.ps1', 'vr-openxr-telemetry-other.ps1']) {
+    const path = 'scripts/windows/' + unclassified;
+    const refused = classifyPostSyncRefresh([...changedPaths, path]);
+    assert.deepEqual(refused.internal.unknownPaths, [path]);
+    assert.equal(refused.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.equal(refused.automaticExecutionAllowed, false);
+  }
+});

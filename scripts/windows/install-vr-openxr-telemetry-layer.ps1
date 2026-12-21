@@ -174,7 +174,7 @@ if ($test.passed -ne $true -or $test.gameLaunched -ne $false -or $test.frameMuta
     throw 'VR OpenXR telemetry native test did not prove pass-through safety.'
 }
 $manifestPath=Join-Path $layerRoot $script:VrObserverManifestName
-Copy-Item -LiteralPath $manifestSource -Destination $manifestPath
+Write-VrObserverStagedManifest $manifestSource $manifestPath
 $dllHash=Get-VrObserverSha $dllPath
 Assert-VrObserverLayerFiles $manifestPath $dllPath $dllHash
 $setRoot=Join-Path $deployRoot ('sets\'+$dllHash)

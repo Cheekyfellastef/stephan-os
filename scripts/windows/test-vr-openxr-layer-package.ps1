@@ -6,7 +6,8 @@ $root=[IO.Path]::GetFullPath($root)
 $deploy=Join-Path $root 'vr\telemetry\openxr-layer'
 $install=Join-Path $PSScriptRoot 'install-vr-openxr-telemetry-layer.ps1'
 $session=Join-Path $PSScriptRoot 'new-vr-telemetry-session.ps1'
-$manifestSource=Join-Path $PSScriptRoot '..\..\src\vr\Stephanos.OpenXrTelemetryLayer\layer.json'
+$manifestSource=(Resolve-Path (Join-Path $PSScriptRoot '..\..\src\vr\Stephanos.OpenXrTelemetryLayer\layer.json')).Path
+. (Join-Path $PSScriptRoot 'vr-openxr-telemetry-package.ps1')
 $active=Join-Path $deploy 'install-current.json'
 $prior=Join-Path $deploy 'install-previous.json'
 $utf8=[Text.UTF8Encoding]::new($false)
@@ -24,15 +25,15 @@ function WinPs([string]$Script,[string[]]$Argv,[string]$ExpectedFailure=''){
 function Ready([string]$id,[string]$reject=''){
     WinPs $session @('-WorkspaceRoot',$root,'-GameId','fixture','-Provider','fixture','-LaunchSessionId',$id,'-TargetExecutable','INERT.exe') $reject
 }
-function Bytes([string]$base,[string]$marker){
+function Bytes([string]$base,[string]$marker,[bool]$Legacy=$false){
     foreach($sub in @('bin','layer')){New-Item -ItemType Directory -Path (Join-Path $base $sub) -Force|Out-Null}
     $dll=Join-Path $base 'bin\stephanos-openxr-telemetry-layer.dll'
     $manifest=Join-Path $base 'layer\stephanos-openxr-telemetry-layer.json'
     [IO.File]::WriteAllText($dll,"INERT TEST DATA: $marker",$utf8)
-    Copy-Item -LiteralPath $manifestSource -Destination $manifest
+    if($Legacy){Copy-Item -LiteralPath $manifestSource -Destination $manifest}else{Write-VrObserverStagedManifest $manifestSource $manifest}
     @{dll=$dll;manifest=$manifest;sha=(Sha $dll)}
 }
-$legacy=Bytes $deploy 'old'
+$legacy=Bytes $deploy 'old' $true
 $old=@{schemaVersion='stephanos.vr-openxr-telemetry-layer-install.v1';finalVerdict='VR_OPENXR_TELEMETRY_LAYER_INSTALLED';
  modifiesFrameData=$false;launchesGame=$false;manifestPath=$legacy.manifest;layerDirectory=(Split-Path $legacy.manifest -Parent);dllPath=$legacy.dll;dllSha256=$legacy.sha}
 Json $active $old
@@ -40,7 +41,7 @@ $oldHash=Sha $active
 $oldFileHash=Sha $legacy.dll
 $originalManifest=[IO.File]::ReadAllBytes($legacy.manifest)
 Ready legacy
-Assert $true 'exact legacy proof still accepted'
+Assert $true ('exact legacy proof still accepted: checkout manifest '+(Sha $manifestSource))
 $m=Get-Content -LiteralPath $legacy.manifest -Raw | ConvertFrom-Json
 $m.api_layer.library_path='..\bin\another.dll'
 Copy-Item -LiteralPath $legacy.dll -Destination (Join-Path (Split-Path $legacy.dll) 'another.dll')
@@ -65,6 +66,26 @@ $new=@{schemaVersion='stephanos.vr-openxr-telemetry-layer-install.v2';finalVerdi
  modifiesFrameData=$false;launchesGame=$false;manifestPath=$manifest;layerDirectory=(Split-Path $manifest -Parent);dllPath=$dll;dllSha256=$pre.sha;setId=$pre.sha;manifestSha256=(Sha $manifest)}
 Json $proof $new
 $candidateHash=Sha $proof
+Assert ((Sha $manifest) -ceq $script:VrObserverManifestSha) 'clean checkout stages the exact same reviewed CRLF manifest'
+$manifestBytes=[IO.File]::ReadAllBytes($manifest)
+[IO.File]::WriteAllText($manifest,($utf8.GetString($manifestBytes)-replace "\r\n","`n"),$utf8)
+try {
+    $null=Read-VrObserverPackage $deploy $proof $true
+    throw 'unexpected LF staged acceptance'
+} catch {
+    if (-not $_.Exception.Message.Contains('manifest is not the exact reviewed manifest')) {throw}
+} finally { [IO.File]::WriteAllBytes($manifest,$manifestBytes) }
+Assert $true 'LF bytes are not admitted for a new staged versioned set'
+$foreignManifest=Join-Path $root 'foreign-reviewed-shape.json'
+[IO.File]::WriteAllText($foreignManifest,($utf8.GetString($manifestBytes)+' '),$utf8)
+$neverStaged=Join-Path $root 'foreign-must-not-stage.json'
+try {
+    Write-VrObserverStagedManifest $foreignManifest $neverStaged
+    throw 'unexpected altered source manifest acceptance'
+} catch {
+    if (-not $_.Exception.Message.Contains('not the exact reviewed source')) {throw}
+}
+Assert (-not (Test-Path -LiteralPath $neverStaged)) 'arbitrary same-shape manifest is refused before staging'
 $activation=@('-WorkspaceRoot',$root,'-ActivatePreparedSet',$pre.sha,'-ExpectedCandidateProofSha256',$candidateHash,
  '-ExpectedActiveDllSha256',$legacy.sha,'-ExpectedActiveProofSha256',$oldHash)
 $oldBytes=[IO.File]::ReadAllBytes($active)
@@ -136,7 +157,7 @@ try{
     if (-not $writer.WaitForExit(10000) -or $writer.ExitCode -ne 0){throw 'Coordinated competing writer did not finish.'}
     $result=Get-Content -LiteralPath $pinResult -Raw|ConvertFrom-Json
     Assert (@($result.PSObject.Properties|Where-Object Value -eq $true).Count -eq 0) 'second process cannot write or replace leased manifest/DLL or rename manifest parent after check'
-    Assert (((Sha $legacy.manifest) -ceq $script:VrObserverManifestSha) -and ((Sha $legacy.dll) -ceq $oldFileHash)) 'retained lease preserves bytes during competing writer'
+    Assert (((Sha $legacy.manifest) -ceq (Sha $manifestSource)) -and ((Sha $legacy.dll) -ceq $oldFileHash)) 'retained lease preserves bytes during competing writer'
 } finally {
     try {if($lease){Close-VrObserverLayerPins $lease.Pins}} finally {$writer.Dispose()}
 }
