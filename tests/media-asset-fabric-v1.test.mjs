@@ -22,12 +22,13 @@ import {
 const root = fileURLToPath(new URL('..', import.meta.url));
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-test('Media Asset Fabric publishes ten VR Atlas assets with 640/1920/3840 variants', () => {
+test('Media Asset Fabric lists fifteen Atlas views with standard fabric target sizes', () => {
   const manifest = getVrAtlasMediaManifest();
   assert.equal(manifest.schemaVersion, 'stephanos.media-asset-fabric.v1');
   assert.equal(manifest.collection, MEDIA_COLLECTION_VR_ATLAS);
-  assert.equal(manifest.assetCount, 10);
-  assert.equal(manifest.assets.length, 10);
+  assert.equal(manifest.assetCount, 15);
+  assert.equal(manifest.assets.length, 15);
+  assert.equal(manifest.assets.filter((asset) => asset.assetId.startsWith('oneill-')).length, 5);
   for (const asset of manifest.assets) {
     assert.deepEqual(
       Object.fromEntries(Object.entries(asset.variants).map(([name, value]) => [name, [value.width, value.height]])),

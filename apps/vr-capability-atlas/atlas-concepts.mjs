@@ -1,3 +1,9 @@
+export const BUNDLED_CONCEPT_VARIANTS = Object.freeze({
+  thumb: Object.freeze({ width: 640, height: 360, minimumRasterBytes: 24_000 }),
+  panel: Object.freeze({ width: 1280, height: 720, minimumRasterBytes: 100_000 }),
+  hero: Object.freeze({ width: 1664, height: 936, minimumRasterBytes: 160_000 }),
+});
+
 export const CONCEPT_LIMIT = Number.POSITIVE_INFINITY;
 
 export const CONCEPT_CATALOG = [
@@ -71,6 +77,51 @@ export const CONCEPT_CATALOG = [
     alt: 'A large spatial laboratory where evidence and proof modules feed several distinct immersive world portals.',
     tags: ['capability', 'method', 'evidence', 'proof', 'factory', 'openxr', 'source', 'test', 'reusable', 'graph'],
   },
+  {
+    id: "oneill-holodeck-observatory",
+    title: "O’Neill Cylinder: Holodeck observatory",
+    description: "Three Holodeck windows share one habitat vista, with near architecture, a distant river and the opposite landscape curving overhead.",
+    alt: "Seated view through three dark Holodeck windows onto green terrain, river and bright bands on a cylindrical habitat’s inner wall.",
+    tags: ["holodeck", "workspace", "window", "parallax", "stereo", "cylinder", "seated", "quest"],
+    bundledMedia: true,
+    conceptOnly: true,
+  },
+  {
+    id: "oneill-river-city",
+    title: "O’Neill Cylinder: River city",
+    description: "A riverfront settlement anchors the sense of human scale against the opposite land curling across the sky.",
+    alt: "River promenade and glass towers below the curving green ceiling of an O’Neill habitat.",
+    tags: ["cylinder", "world", "exploration", "river", "architecture", "scale", "stereo", "openxr"],
+    bundledMedia: true,
+    conceptOnly: true,
+  },
+  {
+    id: "oneill-agricultural-arc",
+    title: "O’Neill Cylinder: Agricultural arc",
+    description: "Terraced fields and aqueducts show how habitation wraps around the inside of a long rotating cylinder.",
+    alt: "High overlook of terraced farms, an aqueduct and illuminated curved terrain inside a space habitat.",
+    tags: ["cylinder", "terrain", "habitat", "world", "simulation", "exploration", "depth", "openxr"],
+    bundledMedia: true,
+    conceptOnly: true,
+  },
+  {
+    id: "oneill-axis-transit",
+    title: "O’Neill Cylinder: Axial transit",
+    description: "An elevated transit station looks down the habitat’s axis toward a distant circular endcap.",
+    alt: "Elevated train platform overlooking a long cylindrical landscape with a circular endcap in the distance.",
+    tags: ["cylinder", "transit", "depth", "scale", "camera", "exploration", "stereo", "spatial"],
+    bundledMedia: true,
+    conceptOnly: true,
+  },
+  {
+    id: "oneill-exterior-dusk",
+    title: "O’Neill Cylinder: Exterior at dusk",
+    description: "An orbital establishing view shows the closed hull, mirror systems and docking scale of the same class of rotating habitat.",
+    alt: "Closed industrial cylinder with long mirror structures and a small spacecraft beside a planet’s limb.",
+    tags: ["cylinder", "orbital", "habitat", "engineering", "world", "scale", "starfield", "exploration"],
+    bundledMedia: true,
+    conceptOnly: true,
+  },
 ].map((concept, catalogIndex) => ({
   ...concept,
   catalogIndex,
@@ -79,7 +130,31 @@ export const CONCEPT_CATALOG = [
     panel: `./concepts/panel/${concept.id}.avif.b64.txt`,
     hero: `./concepts/hero/${concept.id}.avif.b64.txt`,
   },
+  mediaDimensions: concept.bundledMedia ? BUNDLED_CONCEPT_VARIANTS : null,
 }));
+
+// Bind the backend's fixed asset manifest to the shipped catalog; transient
+// research cards merged later don't automatically become served media assets.
+const shippedAtlasMedia = new Map(CONCEPT_CATALOG.map(({ id, mediaDimensions }) => [id, mediaDimensions]));
+
+export function atlasMediaManifestMatchesCatalog(manifest) {
+  if (manifest?.schemaVersion !== 'stephanos.media-asset-fabric.v1'
+    || manifest.collection !== 'vr-atlas' || manifest.assetCount !== shippedAtlasMedia.size
+    || !Array.isArray(manifest.assets) || manifest.assets.length !== shippedAtlasMedia.size) return false;
+  const seen = new Set();
+  for (const asset of manifest.assets) {
+    const id = asset?.assetId;
+    if (!shippedAtlasMedia.has(id) || seen.has(id)) return false;
+    seen.add(id);
+    const dimensions = shippedAtlasMedia.get(id);
+    for (const [variant, [width, height]] of Object.entries({ thumb: [640, 360], panel: [1920, 1080], hero: [3840, 2160] })) {
+      const expected = dimensions?.[variant] || { width, height };
+      const observed = asset?.variants?.[variant];
+      if (observed?.width !== expected.width || observed?.height !== expected.height) return false;
+    }
+  }
+  return seen.size === shippedAtlasMedia.size;
+}
 
 export function mergeLiveConcepts(candidates = []) {
   let changed = false;
@@ -101,6 +176,9 @@ export function mergeLiveConcepts(candidates = []) {
       catalogIndex: previous?.catalogIndex ?? CONCEPT_CATALOG.length,
       dynamic: candidate.dynamic === true || previous?.dynamic === true,
       assets: previous?.assets || candidate.assets || null,
+      bundledMedia: previous?.bundledMedia === true,
+      conceptOnly: previous?.conceptOnly === true || candidate.conceptOnly === true,
+      mediaDimensions: previous?.mediaDimensions || null,
       visual: { ...(previous?.visual || {}), ...(candidate.visual || {}) },
     };
     if (index >= 0) CONCEPT_CATALOG[index] = next;
