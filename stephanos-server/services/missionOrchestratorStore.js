@@ -742,6 +742,23 @@ export async function runWithMissionStatePrecondition(
   }
 }
 
+// The signed executor can run outside queue pickup. Serialize its write
+// sequence with retirement using the same original-owner mission lock.
+export async function runWithOriginalMissionWriteFence(missionId, operation, options = {}) {
+  const id = safeMissionId(missionId);
+  if (!legacyMissionOwner(id)) return operation();
+  const admitted = await runWithMissionStatePrecondition(id, {}, current => {
+    if (current.missionId !== id || current.cancelled === true
+        || ['CANCELLED', 'COMPLETE'].includes(current.currentPhase)
+        || current.continuity?.parkingStatus !== 'ACTIVE') {
+      throw new Error('ORIGINAL_MISSION_WRITE_NOT_ACTIVE');
+    }
+    return operation();
+  }, options);
+  if (admitted.preconditionFailed) throw new Error('ORIGINAL_MISSION_WRITE_NOT_ACTIVE');
+  return admitted.result;
+}
+
 // One pure reducer for normal commits and read-only verification of an
 // already committed tail. Reconstructing state never runs a producer.
 function deriveStoredTransition(current, preparedEvent, options, originalSourceAttemptFence) {
