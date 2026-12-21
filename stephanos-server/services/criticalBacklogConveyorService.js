@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { projectExternalMergeExecutionObligationV1 } from '../../shared/agents/externalMergeObservationV1.mjs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { readFileSync, readdirSync, lstatSync } from 'node:fs';
+import { readExecutionReceiptHistory } from '../../shared/agents/executionReceiptV1.mjs';
 import { readFile } from 'node:fs/promises';
 
 import {
@@ -32,7 +34,8 @@ import {
   publishCriticalBacklogProjection as publishCriticalBacklogProjectionCore,
   resolveCriticalBacklogRuntimePaths,
 } from './criticalBacklogConveyorServiceCore.js';
-import { readAuthoritativeProgrammeProjection } from './programmeAuthorityService.js';
+import { withOriginalSourceLeaseFenceGuard, readSourceMutationLease, readAuthoritativeProgrammeProjection } from './programmeAuthorityService.js';
+import { finalizeRetainedOriginalMissionCreation } from './missionOrchestratorStore.js';
 import {
   readElasticMissionControllerCapacityRoutingInput,
   resolveElasticExternalCapacityCandidates,
@@ -40,7 +43,7 @@ import {
 import { dispatchElasticPrHeadBuildsFromCanonicalLease } from './elasticPrHeadLeaseService.js';
 import { proveMissionWorkerRetryOwnershipReleased } from './missionOrchestratorWorkerConsumer.js';
 import { publishMissionWorkerAction, resolveMissionWorkerQueueRoot } from './missionOrchestratorWorkerService.js';
-import { appendMissionEvent, listMissionRecords, MISSION_STATE_LOCK_BUSY } from './missionOrchestratorStore.js';
+import { missionSnapshotMatches, reconcileManualWorktreeParking, legacyMissionOwner, appendMissionEvent, listMissionRecords, MISSION_STATE_LOCK_BUSY } from './missionOrchestratorStore.js';
 
 const SHA_40 = /^[0-9a-f]{40}$/i;
 const ACTIVE_SOURCE_PHASES = new Set(['AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED']);
@@ -264,6 +267,132 @@ async function readJsonIfPresent(filePath) {
 function missionAgeMs(record = {}, now = new Date()) {
   const timestamp = Date.parse(text(record.updatedAt || record.createdAt));
   return Number.isFinite(timestamp) ? Math.max(0, now.getTime() - timestamp) : null;
+}
+
+function manualQueueClear(candidate, queue) {
+  try {
+    if (!queue || !lstatSync(queue).isDirectory()) return false;
+    let inspected = 0;
+    let bytes = 0;
+    const adapters = readdirSync(queue, { withFileTypes: true });
+    if (adapters.length > 64) return false;
+    for (const adapter of adapters) {
+      if (adapter.isSymbolicLink()) return false;
+      if (!adapter.isDirectory()) continue;
+      for (const bucket of ['pending', 'processing']) {
+        let entries;
+        try {
+          const bucketPath = path.join(queue, adapter.name, bucket);
+          if (!(lstatSync(bucketPath)).isDirectory()) return false;
+          entries = readdirSync(bucketPath, { withFileTypes: true });
+        }
+        catch (error) { if (error?.code === 'ENOENT') continue; throw error; }
+        if (entries.length > 128) return false;
+        for (const entry of entries) {
+          if (entry.isSymbolicLink()) return false;
+          if (!entry.isFile() || !entry.name.endsWith('.json')) return false;
+          const file = path.join(queue, adapter.name, bucket, entry.name);
+          const info = lstatSync(file);
+          bytes += info.size;
+          if (bytes > 4194304 || ++inspected > 128 || !info.isFile() || info.size > 1048576) return false;
+          const task = JSON.parse(readFileSync(file, 'utf8'));
+          if (!text(task.missionId) || legacyMissionOwner(text(task.missionId).toLowerCase()) === candidate.missionId) return false;
+        }
+      }
+    }
+    return true;
+  } catch { return false; }
+}
+
+
+// Exact migration inputs, not a general-purpose unpark operation. The later
+// manual edit has no canonical event ID. Never synthesize a historical event.
+const MANUAL_RECOVERY = new Map([
+  ['critical-1418-universal-chat-bootstrap', [
+    '0a50fbc790a356ee2e67caf036e098c731979490f51c478b5cdf65de105307f9',
+    'f3971ef502e70caa004206050d157fcd5a39f24636c32b69bc43780783b6f477']],
+  ['critical-2002-goal-building-self-hosting', [
+    '38dcae45a3be2750c34532fea95ba3f2cde7c2bf77403943a775df1af9884d9e',
+    'ec83de020fcddbe14279941db5e9df3d592ed7f0c3a267596261c016fc8253db']],
+]);
+
+
+/** Existing #2002 native-owner integration only; never an intake/public route. */
+export async function finalizeExistingOriginalProgrammeCreation(input, {
+  paths, authenticateOriginalNativeCreationCustody,
+} = {}) {
+  if (!paths?.workspaceRoot || !paths?.repoRoot || !paths?.orchestratorRoot || !paths?.snapshotRoot
+      || typeof authenticateOriginalNativeCreationCustody !== 'function')
+    return Object.freeze({ ok: false, reason: 'ORIGINAL_CREATION_NATIVE_CUSTODY_ADAPTER_UNAVAILABLE',
+      replayAllowed: false, releaseAllowed: false });
+  const context = { root: paths.workspaceRoot, repoRoot: paths.repoRoot };
+  return finalizeRetainedOriginalMissionCreation(input, {
+    root: paths.orchestratorRoot, snapshotRoot: paths.snapshotRoot,
+    withOriginalSourceLeaseFenceGuard: operation => withOriginalSourceLeaseFenceGuard(operation, context),
+    authorizeOriginalMissionCreationFinalization: async witness => {
+      // The Store holds mission lock -> lease-operation lock at this point.
+      // Absent/invalid/inconclusive lease are distinct; absence is not a freeze.
+      const nowUtc = new Date().toISOString();
+      const lease = await readSourceMutationLease({ ...context, nowUtc });
+      if (!lease.ok || lease.present !== false) return null;
+      // Must authenticate the existing original native execution-domain freeze
+      // and historical reservation custody independently of this lease read.
+      return authenticateOriginalNativeCreationCustody(witness, { nowUtc, leaseObservation: 'ABSENCE_VERIFIED_UNDER_CANONICAL_FENCE' });
+    },
+  });
+}
+
+export async function recoverManualLegacyWorktree(missionId, { paths, env, expectedHead }) {
+  if (!MANUAL_RECOVERY.has(missionId) || !SHA_40.test(expectedHead))
+    throw new Error('MANUAL_WORKTREE_BINDING_REQUIRED');
+  const [stateSha256, journalSha256] = MANUAL_RECOVERY.get(missionId);
+  const context = {root:paths.workspaceRoot,repoRoot:paths.repoRoot};
+  const queue = resolveMissionWorkerQueueRoot({...env,STEPHANOS_MISSION_ORCHESTRATOR_DIR:paths.orchestratorRoot});
+  return reconcileManualWorktreeParking(missionId, {
+    root:paths.orchestratorRoot, snapshotRoot:paths.snapshotRoot, stateSha256, journalSha256,
+    withLeaseGuard: operation => withOriginalSourceLeaseFenceGuard(operation,context),
+    async withMigrationObservation() {
+      // No authenticated producer currently proves this original signed
+      // execution domain quiescent. Heartbeat omissions are UNREPORTED, not
+      // custody. Keep fresh lifecycle migration held; committed projection
+      // recovery neither invokes this observation nor replays lifecycle work.
+      throw new Error('MANUAL_WORKTREE_EXECUTION_DOMAIN_UNPROVEN');
+    },
+    async assertIdle(state) {
+      const nowUtc = new Date().toISOString();
+      const lease = await readSourceMutationLease({...context,nowUtc});
+      if (!lease.ok || lease.present !== false) return false;
+      const history = await readExecutionReceiptHistory(context.root,{},context);
+      if (!history.ok) throw new Error('MANUAL_WORKTREE_RESERVATION_HISTORY_UNPROVEN');
+      // No authenticated historical reservation reader is installed in this sweep.
+      // Neither age nor a terminal-looking log row establishes owner release.
+      if (history.receipts.some(r => r.phase.startsWith('PRE_PR_RESERVATION_INTENT')))
+        throw new Error('MANUAL_WORKTREE_RESERVATION_TERMINAL_AUTHORITY_REQUIRED');
+      return lstatSync(state.git.worktreePath).isDirectory()
+        && lstatSync(path.join(state.git.worktreePath,'.git')).isFile()
+        && manualQueueClear(state,queue);
+    },
+  });
+}
+
+// Selection is advisory. The locked recovery authenticates the entire attempt.
+export function requiresManualLegacyWorktreeRecoveryV1(state) {
+  return MANUAL_RECOVERY.has(state?.missionId)
+    && ((state.currentPhase === 'WORKTREE_READY' && !state.storeMetadata?.manualWorktreeParkingV1)
+      || state.storeMetadata?.manualWorktreeParkingV1?.projectionPending === true);
+}
+
+
+export async function findManualLegacyWorktreeRecoveryV1(states, snapshotRoot) {
+  const unfinished = states.find(requiresManualLegacyWorktreeRecoveryV1);
+  if (unfinished) return unfinished;
+  for (const state of states) {
+    if (!MANUAL_RECOVERY.has(state?.missionId)
+        || !state.storeMetadata?.manualWorktreeParkingV1) continue;
+    if (state.storeMetadata.manualWorktreeParkingV1.projectionPending !== false
+        || !await missionSnapshotMatches(state, snapshotRoot)) return state;
+  }
+  return undefined;
 }
 
 export async function recoverOrphanedLegacyCriticalMission({
@@ -1489,6 +1618,27 @@ export async function ensureCriticalBacklogMission(options = {}) {
     decorateProjection(projection),
     publishOptions,
   );
+
+  // Only the existing local discovery sweep performs this bounded migration.
+  // Disallow caller-selected roots, alternate backlogs or injected stores.
+  if (normalized.admissionOwner === 'battle-bridge-goal-discovery'
+      && normalized.allowLegacyMissionCreation === false && selfHostingPolicyActive
+      && !normalized.paths && !normalized.env && !normalized.listMissions && !normalized.appendMissionEvent) {
+    const existing = await listMissions({root:paths.orchestratorRoot});
+    const conflict = await findManualLegacyWorktreeRecoveryV1(existing, paths.snapshotRoot);
+    if (conflict) {
+      const git = (...args) => {
+        const result = defaultGitCommand('git',args,{cwd:paths.repoRoot});
+        return result.status === 0 ? text(result.stdout) : '';
+      };
+      const expectedHead = git('rev-parse','HEAD');
+      if (!SHA_40.test(expectedHead) || git('branch','--show-current') !== 'main'
+          || expectedHead !== git('rev-parse','refs/remotes/origin/main'))
+        throw new Error('MANUAL_WORKTREE_MAIN_UNPROVEN');
+      const repaired = await recoverManualLegacyWorktree(conflict.missionId,{paths, env, expectedHead});
+      if (!repaired?.ok) throw new Error(repaired?.reason || 'MANUAL_WORKTREE_REPAIR_UNKNOWN');
+    }
+  }
 
   const orphanRecovery = await recoverOrphanedLegacyCriticalMission({
     backlog,

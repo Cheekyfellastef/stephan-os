@@ -1,7 +1,15 @@
+import { appendGateRoomToHolodeckGeometry } from '../apps/spatial-bridge/gate-room-geometry-v1.mjs';
+import { createHolodeckRoomGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
+import { addCorridorEntrance, CORRIDOR_ENTRANCE, CORRIDOR_PASSAGE } from '../apps/spatial-bridge/holodeck-corridor-integration-v1.mjs';
+import { TRANSFORMED_GATE_ROOM } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
+import { HOLODECK_ROOM } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 import test from 'node:test';
+import { createHolodeckNavigationObstacles } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
+import { getCorridorGuidance, resolveHolodeckMultiRegionMovement } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { attachPreviewCameraControls } from '../apps/spatial-bridge/preview-camera-controls.mjs';
 import {
   createHolodeckEntryLifecycle,
   createHolodeckCapabilityObserver,
@@ -82,6 +90,9 @@ function previewFixture() {
   const start = html.indexOf('    const selectedCube = ');
   const end = html.indexOf("    document.getElementById('preview-cube').addEventListener", start);
   assert.ok(start > 0 && end > start);
+  const walkStart = html.indexOf('    let walkPosition = null;');
+  const walkEnd = html.indexOf('    function refreshComfortUI(', walkStart);
+  assert.ok(walkStart > 0 && walkEnd > walkStart);
   let lost = false, busy = false, nextFrame = 0, onDraw = () => {}, onCapabilityRefresh = () => {};
   const scheduled = new Map(), renderers = [], errors = [];
   const calls = { advances: 0, checkpoints: 0, draws: 0, creates: 0,
@@ -92,7 +103,7 @@ function previewFixture() {
   ];
   const makeRenderer = () => {
     const renderer = { disposed: 0, draws: 0,
-      drawPreview() { this.draws++; calls.draws++; onDraw(); },
+      drawPreview(camera) { this.draws++; this.camera=camera; calls.draws++; onDraw(); },
       dispose() { this.disposed++; } };
     renderers.push(renderer);
     return renderer;
@@ -100,16 +111,27 @@ function previewFixture() {
   const initialRenderer = makeRenderer();
   const gl = { NO_ERROR: 0, getError: () => 0, isContextLost: () => lost };
   const canvas = new EventTarget();
+  const canvasAttributes = new Map();
   Object.assign(canvas, { id: 'holodeck-canvas', width: 800, height: 400,
-    clientWidth: 800, clientHeight: 400, style: {}, getContext: () => gl });
+    clientWidth: 800, clientHeight: 400, style: {}, getContext: () => gl,
+    setAttribute: (name, value) => canvasAttributes.set(name, value),
+    getAttribute: name => canvasAttributes.get(name) });
   const status = { textContent: 'Preview ready' };
+  const elements = new Map([['preview-status', status]]);
   const document = new EventTarget();
-  Object.assign(document, { hidden: false,
-    getElementById: id => id === 'preview-status' ? status : { value: 'small' } });
+  const walkButtons = ['forward','back','left','right'].map(step=>Object.assign(new EventTarget(),{dataset:{step}}));
+  Object.assign(document, { hidden: false, querySelectorAll: selector => selector==='[data-step]'?walkButtons:[],
+    getElementById: id => {
+      if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), { value: 'small', disabled: false, setAttribute(name,value){this[name]=value;} }));
+      return elements.get(id);
+    } });
   const window = new EventTarget(); window.devicePixelRatio = 1;
+  document.defaultView = window;
+  canvas.ownerDocument = document;
+  canvas.focus = () => { document.activeElement = canvas; };
   const comfort = { state: { heightOffset: 0.17, keyboardTilt: 37 }, flushes: 0,
     getState() { return this.state; }, flush() { this.flushes++; } };
-  const furniture = { state: { table: [0.1, 0, 0.2] }, flushes: 0,
+  const furniture = { state: { table: [0.1, 0, 0.2] }, flushes: 0, obstacles: () => [],
     flush() { this.flushes++; } };
   const cubeScene = { getStates: () => cubes,
     getBody: id => ({ getState: () => cubes.find(cube => cube.id === id) }),
@@ -119,6 +141,7 @@ function previewFixture() {
   const client = { pagehide() { calls.pagehides++; } };
   const context = vm.createContext({ canvas, document, window, comfort, furniture,
     cubeScene, workspaceEntry, client, previewReady: true, immersiveActive: false,
+    attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles,
     previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
     screen: { render() {} }, stopMicTest() { calls.micStops++; },
     refreshCapabilities() { calls.capabilities++; return onCapabilityRefresh(); },
@@ -127,7 +150,7 @@ function previewFixture() {
     cancelAnimationFrame(id) { scheduled.delete(id); },
     console: { warn() {}, error(...args) { errors.push(args); } },
   });
-  vm.runInContext(html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
+  vm.runInContext(html.slice(walkStart,walkEnd) + '\n' + html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
     ' draw: drawPreview, play: playPreview, renderer: () => previewRenderer\n};', context);
   const event = (target, type, fields = {}) => {
     const value = new Event(type, { cancelable: type === 'webglcontextlost' });
@@ -135,7 +158,7 @@ function previewFixture() {
   };
   return { canvas, document, window, gl, status, calls, renderers, errors, cubes,
     comfort, furniture, cubeScene, workspaceEntry, client, scheduled, initialRenderer,
-    owner: context.previewOwner,
+    owner: context.previewOwner, walkButtons,
     ownership(value, active = false) { busy = value; context.immersiveActive = active; },
     onDraw(callback) { onDraw = callback; }, setLost(value) { lost = value; },
     onCapabilityRefresh(callback) { onCapabilityRefresh = callback; },
@@ -654,4 +677,84 @@ test('optional texture preserves null compatibility and accepts decoded canvas-l
     assert.equal(h.renderers[0].textureImage, textureImage);
     await h.session.end();
   }
+});
+
+test('preview walk advances through the shared corridor, pauses while XR owns the canvas, and exits to the preserved camera',()=>{
+  const h=previewFixture(),toggle=h.document.getElementById('preview-walk-mode');
+  const location=h.document.getElementById('preview-walk-location');
+  const keyboard=h.document.getElementById('comfort-preview'),cubes=h.document.getElementById('cube-inspect');
+  assert.equal(h.owner.draw(),true);
+  const original=JSON.stringify(h.owner.renderer().camera.eye);
+  h.event(toggle,'click');
+  assert.equal(toggle.textContent,'Stop walking');
+  assert.equal(location.textContent,'Holodeck');
+  assert.equal(keyboard.disabled,true);assert.equal(cubes.disabled,true);
+  const forward=h.walkButtons[0], areas=[];
+  for(let i=0;i<20;i++){h.event(forward,'click');if(location.textContent!==areas.at(-1))areas.push(location.textContent);}
+  assert.deepEqual(areas,['Holodeck','Corridor','Gate Room']);
+  const reached=JSON.stringify(h.owner.renderer().camera.eye);
+  h.ownership(true,true);h.event(forward,'click');
+  assert.equal(JSON.stringify(h.owner.renderer().camera.eye),reached);
+  h.ownership(false);h.event(toggle,'click');
+  assert.equal(toggle.textContent,'Walk through rooms');assert.equal(location.hidden,true);
+  assert.equal(keyboard.disabled,false);assert.equal(cubes.disabled,false);
+  assert.equal(JSON.stringify(h.owner.renderer().camera.eye),original);
+  assert.deepEqual(h.errors,[]);
+});
+
+const emptySolidGeometry = () => ({ positions:[], colors:[], solidPositions:[], solidColors:[], normals:[], emissions:[], texCoords:[] });
+const close = (a,b) => Math.abs(a-b)<1e-5;
+function solidTriangles(points) {
+  return Array.from({length:points.length/9},(_,i)=>Array.from(points.slice(9*i,9*i+9)));
+}
+function triangleCovers(x,y,points) {
+  const vertices=[0,3,6].map(i=>[points[i],points[i+1]]);
+  const sides=vertices.map(([ax,ay],i)=>{
+    const [bx,by]=vertices[(i+1)%3];return (bx-ax)*(y-ay)-(by-ay)*(x-ax);
+  });
+  return Math.abs(sides.reduce((sum,v)=>sum+v,0))>1e-8 &&
+    (sides.every(v=>v>=-1e-8)||sides.every(v=>v<=1e-8));
+}
+
+test('both real entrance meshes block side shoulders and roof while preserving the sightline through the passage',()=>{
+  const gate=appendGateRoomToHolodeckGeometry(emptySolidGeometry());
+  const holodeck=createHolodeckRoomGeometry({gateRoomPreview:true});
+  const apertureHalf=CORRIDOR_PASSAGE.width/2-.1;
+  const behind=[{geometry:holodeck,plane:HOLODECK_ROOM.backZ,headerPlane:HOLODECK_ROOM.backZ,
+    side:CORRIDOR_ENTRANCE.halfWidth},
+  {geometry:gate,plane:TRANSFORMED_GATE_ROOM.frontZ,headerPlane:TRANSFORMED_GATE_ROOM.frontZ+.01,side:apertureHalf}];
+  for(const {geometry,plane,headerPlane,side} of behind){
+    const at=z=>solidTriangles(geometry.solidPositions).filter(t=>[2,5,8].every(i=>close(t[i],z)));
+    const wall=at(plane),header=at(headerPlane);
+    for(const x of [-3.6,-side-.02,side+.02,3.6])for(const y of [.2,1.6,2.8]){
+      assert(wall.some(t=>triangleCovers(x,y,t)),'an entrance shoulder must occlude the next room');
+    }
+    for(const x of [-apertureHalf+.1,0,apertureHalf-.1]){
+      assert(!wall.some(t=>triangleCovers(x,1.6,t)),'eye-level doorway must stay open');
+      assert(header.some(t=>triangleCovers(x,CORRIDOR_PASSAGE.height+.08,t)),'no sightline above the corridor roof');
+    }
+  }
+});
+
+test('corridor side has two non-degenerate triangles and the roof stays out of the viewport texture band and cornice overlap',()=>{
+  const g=emptySolidGeometry();addCorridorEntrance(g);
+  const right=CORRIDOR_PASSAGE.width/2-.1,end=CORRIDOR_ENTRANCE.z+CORRIDOR_PASSAGE.length;
+  const walls=[],roofs=[],overlaps=[];
+  solidTriangles(g.solidPositions).forEach((t,i)=>{
+    if([0,3,6].every(j=>close(t[j],right))&&close(Math.min(t[2],t[5],t[8]),CORRIDOR_ENTRANCE.z)&&
+      close(Math.max(t[2],t[5],t[8]),end)){
+      const area=Math.abs((t[4]-t[1])*(t[8]-t[2])-(t[5]-t[2])*(t[7]-t[1]))/2;
+      if(area>1e-8)walls.push(area);
+    }
+    if(![1,4,7].every(j=>close(t[j],CORRIDOR_PASSAGE.height)))return;
+    const area=Math.abs((t[3]-t[0])*(t[8]-t[2])-(t[6]-t[0])*(t[5]-t[2]))/2;
+    if(area<=1e-8||Math.min(t[2],t[5],t[8])>=end-1e-5)return;
+    const shade=g.emissions[i*3];
+    if(shade>.55&&shade<.99)roofs.push(area);else overlaps.push(area);
+  });
+  assert.equal(walls.length,2);
+  assert(walls.every(a=>close(a,CORRIDOR_PASSAGE.height*CORRIDOR_PASSAGE.length/2)));
+  assert.equal(roofs.length,2);
+  assert(roofs.every(a=>close(a,right*CORRIDOR_PASSAGE.length)));
+  assert.deepEqual(overlaps,[],'no other triangles should share the roof depth before the exit');
 });

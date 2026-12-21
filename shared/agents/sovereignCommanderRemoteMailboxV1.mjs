@@ -1,6 +1,7 @@
 import { projectSovereignCapabilityCatalogTruth } from './sovereignCommanderCapabilityParityV1.mjs';
 import { SPATIAL_PREPARE_ACTION, parseSpatialPreparationOutputV1 } from './sovereignSpatialWorkspaceV1.mjs';
 import { createHash } from 'node:crypto';
+import { types as uiHealthTypes } from 'node:util';
 import { projectMaintenanceCustodyVisibilityV1, maintenanceCustodyVisibilityLightV1 } from './maintenanceCustodyVisibilityV1.mjs';
 import { parseWindowsCalibrationRemoteV1 } from './sovereignWindowsCalibrationRemoteV1.mjs';
 import { validateSovereignWindowsReviewIdentityV1 } from './sovereignCommanderV1.mjs';
@@ -21,7 +22,9 @@ import {
   captureCoreRepairStatusRequestV1, captureCoreRepairPrepareRequestV1, sameCoreRepairContinuationV1,
 } from './sovereignMaintenanceAdmissionV1.mjs';
 import { FLEET_SUPERVISOR_ACTION, projectFleetSupervisorReceiptV1 } from './sovereignCommanderFleetGoalSupervisorReceiptV1.mjs';
-import { battleBridgeCanonicalRepositoryArgs, inspectBattleBridgeGitTopology, resolveBattleBridgeGitExecution, validateBattleBridgeLocalGitConfiguration } from './battleBridgeExecutionBoundaryV1.mjs';
+import { battleBridgeCanonicalRepositoryArgs, createBattleBridgeMinimalChildEnvironment, inspectBattleBridgeGitTopology, resolveBattleBridgeGitExecution, validateBattleBridgeLocalGitConfiguration } from './battleBridgeExecutionBoundaryV1.mjs';
+
+const UI_HEALTH_SNAPSHOT_ACTION = 'ui-health-snapshot';
 
 export const SOVEREIGN_COMMANDER_REMOTE_OPERATION = 'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION';
 export const SOVEREIGN_COMMANDER_REMOTE_PLAN_MAX_STEPS = 6;
@@ -41,8 +44,10 @@ export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS = Object.freeze([
   'repair-canonical-git-worktree-config',
   'rescue-island-readonly-boundary',
   'cpu-pressure-snapshot',
+  UI_HEALTH_SNAPSHOT_ACTION,
   'publish-controller-activity',
   'repair-ui-4173',
+  'reviewer-install-preflight',
   SPATIAL_PREPARE_ACTION,
   'restart-stephanos-runtime',
   'status-recovery-mesh',
@@ -120,6 +125,7 @@ const ALLOWED_FIELDS = new Set([
 const GIT = 'C:\\Program Files\\Git\\cmd\\git.exe';
 const CPU_SNAPSHOT_POWERSHELL = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 const CPU_SNAPSHOT_SCRIPT = 'scripts/windows/read-battle-bridge-cpu-pressure.ps1';
+const UI_HEALTH_SNAPSHOT_SOURCE = 'shared/agents/sovereignCommanderUiHealthSnapshotV1.mjs';
 const ORIGINAL_CUSTODY_CENSUS_SCRIPT = 'scripts/windows/inspect-original-source-custody-readonly.ps1';
 const ORIGINAL_R7_READINESS_SCRIPT = 'scripts/windows/inspect-original-r7-witness-readiness-readonly.ps1';
 const HEALTH_URL = 'http://127.0.0.1:18791/health';
@@ -374,7 +380,7 @@ function sovereignCommanderRepairEnvelopeRequired(command = {}) {
 }
 
 export function sovereignCommanderRemoteNetworkTimeoutMs(command = {}, requestedTimeoutMs) {
-  const fallbackMs = command.remoteAction === SPATIAL_PREPARE_ACTION
+  const fallbackMs = [SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight'].includes(command.remoteAction)
     ? SOVEREIGN_SPATIAL_PREPARE_NETWORK_TIMEOUT_MS
     : sovereignCommanderRepairEnvelopeRequired(command)
       ? SOVEREIGN_COMMANDER_REMOTE_REPAIR_NETWORK_TIMEOUT_MS
@@ -1374,6 +1380,77 @@ const CPU_SNAPSHOT_SCRIPT_NAMES = new Set([
   'serve-stephanos-dist.mjs',
   'battle-bridge-sovereign-relay-daemon.mjs',
 ].map((name) => name.toLowerCase()));
+
+const UI_HEALTH_SNAPSHOT_SCHEMA = 'stephanos.ui-health-snapshot.v1';
+const UI_HEALTH_OUTCOMES = new Set(['OBSERVED', 'NONCANONICAL', 'MALFORMED', 'BODY_LIMIT_EXCEEDED', 'TIMEOUT', 'NETWORK_ERROR', 'REDIRECT_REFUSED', 'UNEXPECTED_PROTOCOL']);
+const UI_HEALTH_FRESHNESS = new Set(['CURRENT', 'STALE', 'UNKNOWN']);
+const UI_HEALTH_BLOCKERS = new Set(['NONE', 'SERVED_SOURCE_HEAD_UNPROVEN', 'SERVED_BUILD_IDENTITY_UNPROVEN', 'SERVED_BUILD_SOURCE_MISMATCH', 'UNRECOGNIZED']);
+const UI_HEALTH_BODY_BOOLEAN_FIELDS = Object.freeze([
+  'canonicalService', 'canonicalRoot', 'canonicalMount', 'canonicalIdentity',
+  'reportedOk', 'reportedRuntimeBuildCurrent', 'distEntryExists', 'distMetadataExists',
+  'gitCommitPresent', 'runtimeMarkerPresent', 'buildTimestampPresent', 'sourceFingerprintPresent',
+]);
+const UI_HEALTH_DENIED_FLAGS = Object.freeze([
+  'runtimeMutationAllowed', 'arbitraryTargetAllowed', 'privateBodyReturned',
+  'rawPathsReturned', 'secretMaterialIncluded', 'runtimeCustodyProven', 'readinessProven',
+  'unknownMeansGreen',
+]);
+const uiHealthOwnData = (value) => {
+  try {
+    if (!value || typeof value !== 'object' || uiHealthTypes.isProxy(value) || Array.isArray(value)) return null;
+    const properties = Object.getOwnPropertyDescriptors(value);
+    if (Object.values(properties).some((entry) => !Object.hasOwn(entry, 'value'))) return null;
+    return Object.fromEntries(Object.entries(properties).map(([key, entry]) => [key, entry.value]));
+  } catch { return null; }
+};
+const uiHealthHttpStatus = (value) => Number.isInteger(value) && value >= 100 && value <= 599;
+const uiHealthBoolOrNull = (value) => value === null || typeof value === 'boolean';
+const uiHealthIdentity = (values) => values.every((value) => value === true)
+  ? true : values.some((value) => value === false) ? false : null;
+export function projectUiHealthSnapshotV1(value) {
+  const input = uiHealthOwnData(value);
+  if (!input || input.schemaVersion !== UI_HEALTH_SNAPSHOT_SCHEMA
+    || input.readOnly !== true || input.finalVerdict !== 'UI_HEALTH_OBSERVATION_COMPLETE'
+    || UI_HEALTH_DENIED_FLAGS.some((name) => input[name] !== false)
+    || typeof input.capturedAtUtc !== 'string' || input.capturedAtUtc.length !== 24
+    || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(input.capturedAtUtc)
+    || !Number.isFinite(Date.parse(input.capturedAtUtc))
+    || new Date(input.capturedAtUtc).toISOString() !== input.capturedAtUtc
+    || !UI_HEALTH_OUTCOMES.has(input.healthOutcome) || !UI_HEALTH_OUTCOMES.has(input.distOutcome)
+    || (input.healthHttpStatus !== null && !uiHealthHttpStatus(input.healthHttpStatus))
+    || (input.distHttpStatus !== null && !uiHealthHttpStatus(input.distHttpStatus))
+    || UI_HEALTH_BODY_BOOLEAN_FIELDS.some((name) => !uiHealthBoolOrNull(input[name]))
+    || (input.buildFreshness !== null && !UI_HEALTH_FRESHNESS.has(input.buildFreshness))
+    || (input.blocker !== null && !UI_HEALTH_BLOCKERS.has(input.blocker))) return null;
+  if ((input.healthOutcome === 'REDIRECT_REFUSED' && !(input.healthHttpStatus >= 300 && input.healthHttpStatus <= 399))
+    || (input.distOutcome === 'REDIRECT_REFUSED' && !(input.distHttpStatus >= 300 && input.distHttpStatus <= 399))
+    || (['OBSERVED', 'NONCANONICAL', 'MALFORMED', 'BODY_LIMIT_EXCEEDED'].includes(input.healthOutcome)
+      && (input.healthHttpStatus === null || (input.healthHttpStatus >= 300 && input.healthHttpStatus <= 399)))
+    || (input.distOutcome === 'OBSERVED' && input.distHttpStatus >= 300 && input.distHttpStatus <= 399)
+    || input.canonicalIdentity !== uiHealthIdentity([input.canonicalService, input.canonicalRoot, input.canonicalMount])
+    || (input.healthOutcome === 'OBSERVED' && (input.canonicalIdentity !== true || input.healthHttpStatus === null))
+    || (input.healthOutcome === 'NONCANONICAL' && (input.canonicalIdentity === true || input.healthHttpStatus === null))
+    || (!['OBSERVED', 'NONCANONICAL'].includes(input.healthOutcome)
+      && (UI_HEALTH_BODY_BOOLEAN_FIELDS.some((name) => input[name] !== null) || input.buildFreshness !== null || input.blocker !== null))
+    || (input.distOutcome === 'OBSERVED' && input.distHttpStatus === null)
+    || ['NONCANONICAL', 'MALFORMED', 'BODY_LIMIT_EXCEEDED'].includes(input.distOutcome)) return null;
+  return Object.freeze({
+    schemaVersion: UI_HEALTH_SNAPSHOT_SCHEMA, capturedAtUtc: input.capturedAtUtc,
+    healthHttpStatus: input.healthHttpStatus, healthOutcome: input.healthOutcome,
+    ...Object.fromEntries(UI_HEALTH_BODY_BOOLEAN_FIELDS.map((name) => [name, input[name]])),
+    buildFreshness: input.buildFreshness, blocker: input.blocker,
+    distHttpStatus: input.distHttpStatus, distOutcome: input.distOutcome,
+    readOnly: true, ...Object.fromEntries(UI_HEALTH_DENIED_FLAGS.map((name) => [name, false])),
+    finalVerdict: 'UI_HEALTH_OBSERVATION_COMPLETE',
+  });
+}
+
+export function safeUiHealthSnapshotProjection(value = {}, processId = '') {
+  if (processId !== UI_HEALTH_SNAPSHOT_ACTION) return null;
+  const stdout = value?.structuredContent?.stdout;
+  if (typeof stdout !== 'string' || Buffer.byteLength(stdout, 'utf8') > 8 * 1024) return null;
+  try { return projectUiHealthSnapshotV1(JSON.parse(stdout)); } catch { return null; }
+}
 
 export function safeCpuPressureSnapshotProjection(value = {}, processId = '') {
   if (processId !== 'cpu-pressure-snapshot') return null;
@@ -2611,6 +2688,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
     }
     const invalidAction = remotePlan.find((actionId) => (
       actionId === 'status'
+      || actionId === 'reviewer-install-preflight'
       || actionId === SPATIAL_PREPARE_ACTION
       || actionId === 'sovereign-windows-reviewer-calibration'
       || actionId === 'search-project'
@@ -2620,6 +2698,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
       || actionId === 'meter-status'
       || actionId === 'controller-lane-status'
       || actionId === 'cpu-pressure-snapshot'
+      || actionId === UI_HEALTH_SNAPSHOT_ACTION
       || actionId === 'publish-controller-activity'
       || actionId === CANONICAL_GIT_WORKTREE_CONFIG_INSPECT_ACTION
       || actionId === CANONICAL_GIT_WORKTREE_CONFIG_ACTION
@@ -3659,6 +3738,85 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     });
   }
 
+  if (shape.command.remoteAction === UI_HEALTH_SNAPSHOT_ACTION) {
+    const held = (blocker) => fail(blocker, {
+      remoteAction: UI_HEALTH_SNAPSHOT_ACTION, readOnly: true,
+      publicReceiptSafe: true, secretMaterialReturned: false,
+    });
+    // Execute only the authenticated head's complete immutable collector blob.
+    // The existing fixed environment suppresses hooks, replacements, lazy fetch
+    // and Node preload options. No checkout module, MCP or repair is invoked.
+    let git;
+    try { git = resolveBattleBridgeGitExecution({ environment: env }); }
+    catch { return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_SOURCE_UNAVAILABLE'); }
+    const prefix = [...git.fixedConfigArgs, ...battleBridgeCanonicalRepositoryArgs(repositoryRoot)];
+    const capture = (args) => {
+      const timeout = remainingPlanTimeoutMs(5_000);
+      if (timeout <= 0) throw new Error('UI_HEALTH_DEADLINE');
+      return run(spawnSyncFn, git.executable, [...prefix, ...args], {
+        cwd: repositoryRoot, env: git.environment, timeout, maxBuffer: 16 * 1024,
+      });
+    };
+    let committed, collectorBlob, source, sample, sourceSha256;
+    try {
+      const beforeHead = capture(['rev-parse', '--verify', 'HEAD']);
+      const beforeBranch = capture(['branch', '--show-current']);
+      if (!beforeHead.ok || text(beforeHead.stdout) !== shape.expectedHead
+        || !beforeBranch.ok || text(beforeBranch.stdout) !== 'main') {
+        return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_SOURCE_CHANGED');
+      }
+      committed = capture(['rev-parse', '--verify', observedHead + ':' + UI_HEALTH_SNAPSHOT_SOURCE]);
+      collectorBlob = text(committed.stdout);
+      if (!committed.ok || !SHA_PATTERN.test(collectorBlob)) {
+        return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_SOURCE_UNAVAILABLE');
+      }
+      const content = capture(['cat-file', 'blob', collectorBlob]);
+      const bytes = Buffer.from(content.stdout, 'utf8');
+      if (!content.ok || bytes.length < 1 || bytes.length > 16 * 1024
+        || createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex') !== collectorBlob) {
+        return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_SOURCE_UNAVAILABLE');
+      }
+      source = content.stdout;
+      sourceSha256 = createHash('sha256').update(bytes).digest('hex');
+      const timeout = remainingPlanTimeoutMs(8_000);
+      if (timeout <= 0) return planDeadlineFailure();
+      sample = run(spawnSyncFn, process.execPath, ['--input-type=module', '-'], {
+        cwd: repositoryRoot, env: createBattleBridgeMinimalChildEnvironment(env),
+        input: source + '\nconst uiHealthSnapshot = await collectUiHealthSnapshotV1();\n'
+          + 'if (!uiHealthSnapshot) throw new Error("UI_HEALTH_OBSERVATION_INVALID");\n'
+          + 'process.stdout.write(JSON.stringify(uiHealthSnapshot) + "\\n");\n',
+        timeout, maxBuffer: 8 * 1024,
+      });
+      const afterHead = capture(['rev-parse', '--verify', 'HEAD']);
+      const afterBranch = capture(['branch', '--show-current']);
+      if (!afterHead.ok || text(afterHead.stdout) !== shape.expectedHead
+        || !afterBranch.ok || text(afterBranch.stdout) !== 'main') {
+        return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_SOURCE_CHANGED');
+      }
+    } catch { return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_SOURCE_UNAVAILABLE'); }
+    const uiHealthSnapshot = sample.ok
+      ? safeUiHealthSnapshotProjection({ structuredContent: { stdout: sample.stdout } }, UI_HEALTH_SNAPSHOT_ACTION)
+      : null;
+    if (!uiHealthSnapshot) return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_RECEIPT_INVALID');
+    const result = Object.freeze({
+      ok: true, finalVerdict: 'SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_OBSERVED',
+      remoteAction: UI_HEALTH_SNAPSHOT_ACTION, sourceHead: observedHead,
+      proofHash: createHash('sha256').update(JSON.stringify({
+        sourceHead: observedHead, collectorBlob, sourceSha256, uiHealthSnapshot,
+      })).digest('hex'),
+      uiHealthSnapshot, executionSurface: 'canonical-sovereign-mailbox-fixed-sampler',
+      readOnly: true, vendorMeterRequired: false, externalSaasRelayRequired: false,
+      arbitraryShellAllowed: false, sourceMutationAllowed: false,
+      mergeAuthority: false, pcRestartAuthority: false,
+      publicReceiptSafe: true, secretMaterialReturned: false,
+    });
+    return Object.freeze({
+      ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION,
+      requestId: text(shape.command.requestId), result,
+    });
+  }
+
   if (shape.command.remoteAction === 'cpu-pressure-snapshot') {
     // Read exactly the blob from the SHA-approved immutable Git tree.
     // Never execute a checkout pathname: diff --quiet can be bypassed by
@@ -4284,6 +4442,8 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
           }
           : shape.command.remoteAction === 'sovereign-windows-reviewer-calibration'
             ? { actionId: shape.command.remoteAction, reviewIdentity: shape.command.reviewIdentity }
+            : shape.command.remoteAction === 'reviewer-install-preflight'
+              ? { actionId: 'reviewer-install-preflight', expectedMain: shape.expectedHead }
             : shape.command.remoteAction === SPATIAL_PREPARE_ACTION
               ? { actionId: SPATIAL_PREPARE_ACTION, expectedMain: shape.expectedHead }
             : { actionId: shape.command.remoteAction },
@@ -4291,6 +4451,26 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
   }, sessionId);
   if (!actionCall.ok) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_MAINTENANCE_FAILED', { status: actionCall.status });
+  }
+  if (shape.command.remoteAction === 'reviewer-install-preflight') {
+    const envelope = findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);
+    const execution = envelope?.structuredContent;
+    const receipt = parseReviewerPreflightV1(execution?.stdout, shape.expectedHead);
+    if (!receipt || envelope?.command?.plan?.processId !== 'reviewer-install-preflight'
+        || envelope.command.plan.expectedMain !== shape.expectedHead || envelope.ok !== true
+        || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+        || typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash)
+        || execution.status !== 0 || execution.signal || execution.errorCode) {
+      return fail('REVIEWER_PREFLIGHT_UNPROVEN', { remoteAction: shape.command.remoteAction,
+        publicReceiptSafe: true, secretMaterialReturned: false });
+    }
+    const result = Object.freeze({ ok: true, finalVerdict: 'REVIEWER_SOURCE_RECONSTRUCTED',
+      remoteAction: shape.command.remoteAction, sourceHead: shape.expectedHead,
+      processId: shape.command.remoteAction, status: 0, proofHash: envelope.proofHash,
+      reviewerPreflight: receipt, vendorMeterRequired: false, arbitraryShellAllowed: false,
+      mergeAuthority: false, pcRestartAuthority: false, publicReceiptSafe: true, secretMaterialReturned: false });
+    return Object.freeze({ ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION, requestId: text(shape.command.requestId), result });
   }
   if (shape.command.remoteAction === SPATIAL_PREPARE_ACTION) {
     const raw = actionCall.body?.result?.structuredContent;
@@ -5320,4 +5500,20 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     maintenance: projection,
     result: maintenanceResult,
   });
+}
+
+export function parseReviewerPreflightV1(stdout, expectedHead) {
+  if (typeof stdout !== 'string' || stdout.length > 1024 ||
+      typeof expectedHead !== 'string' || !/^[a-f0-9]{40}$/.test(expectedHead)) return null;
+  const line = stdout.replace(/\r?\n$/, '');
+  try {
+    const r = JSON.parse(line);
+    if (typeof r.sourceTree !== 'string' || !/^[a-f0-9]{40}$/.test(r.sourceTree) ||
+        typeof r.artifactSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.artifactSha256) ||
+        !Number.isSafeInteger(r.bytes) || r.bytes < 1 || r.bytes > 16777216) return null;
+    const safe = { state: 'SOURCE_RECONSTRUCTED', sourceHead: expectedHead,
+      sourceTree: r.sourceTree, artifactSha256: r.artifactSha256, bytes: r.bytes,
+      installedByAction: false, approvalGranted: false, enrolledByAction: false };
+    return JSON.stringify(safe) === line ? Object.freeze(safe) : null;
+  } catch { return null; }
 }

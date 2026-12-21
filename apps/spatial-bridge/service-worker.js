@@ -1,10 +1,11 @@
-const CACHE_NAME = 'stephanos-spatial-workspace-v1-shared-checkpoint-v10';
+const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v23';
 const CACHE_PREFIX = 'stephanos-spatial-workspace-v1-';
 const CORE_ASSETS = [
   './',
   './quest-entry.html',
   './holodeck-baseline-v0.mjs',
   './holodeck-room-v1.mjs',
+  './preview-camera-controls.mjs',
   './holodeck-screen-v1.mjs',
   './holodeck-panels-v1.mjs',
   './holodeck-keycaps-v1.mjs',
@@ -15,6 +16,10 @@ const CORE_ASSETS = [
   './holodeck-audio-v1.mjs',
   './holodeck-display-renderer-v1.mjs',
   './holodeck-locomotion-v1.mjs',
+  './gate-room-geometry-v1.mjs',
+  './holodeck-gate-room-v1.mjs',
+  './holodeck-corridor-integration-v1.mjs',
+  './holodeck-multi-region-collision-v1.mjs',
   './holodeck-layout-v1.mjs',
   './holodeck-comfort-v1.mjs',
   './holodeck-collision-v1.mjs',

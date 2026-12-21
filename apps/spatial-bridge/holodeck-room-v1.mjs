@@ -1,3 +1,6 @@
+import { appendGateRoomToHolodeckGeometry, sharedCylinderViewportGeometry } from './gate-room-geometry-v1.mjs';
+import { gateRoomPointToWorld } from './holodeck-multi-region-collision-v1.mjs';
+import { addCorridorEntrance, CORRIDOR_ENTRANCE, CORRIDOR_PASSAGE, mergeCorridorObstacles } from './holodeck-corridor-integration-v1.mjs';
 import { applyHolodeckLocomotionToView } from './holodeck-locomotion-v1.mjs';
 import { HOLODECK_ROOM, HOLODECK_TABLE, HOLODECK_CUBE, HOLODECK_CUBES, HOLODECK_OBSTACLES, HOLODECK_DISPLAY, HOLODECK_CONSOLE, ONEILL_CYLINDER_VIEWPORTS } from './holodeck-layout-v1.mjs';
 import { HOLODECK_TABLE_SURFACE, HOLODECK_TABLE_BASE, HOLODECK_CONSOLE_SUPPORTS, HOLODECK_CONSOLE_TRAY } from './holodeck-layout-v1.mjs';
@@ -230,7 +233,7 @@ function renderViewportScene(g, viewport, time = 0) {
   }
 }
 
-export function createHolodeckRoomGeometry({keyboardTilt=0}={}) {
+export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false}={}) {
   const g = { positions: [], colors: [], solidPositions: [], solidColors: [], normals: [], emissions: [], texCoords: [] };
   const { halfWidth:w, frontZ:f, backZ:b, height:h } = HOLODECK_ROOM;
   const furnitureRanges={};
@@ -241,7 +244,7 @@ export function createHolodeckRoomGeometry({keyboardTilt=0}={}) {
   // Left viewport: curved cylinder interior landscape
   const leftViewport = ONEILL_CYLINDER_VIEWPORTS.left;
   viewportWindow(g, leftViewport);
-  renderViewportScene(g, leftViewport);
+
 
   // Center/front viewport: twin counter-rotating cylinders
   const centerViewport = ONEILL_CYLINDER_VIEWPORTS.center;
@@ -251,11 +254,24 @@ export function createHolodeckRoomGeometry({keyboardTilt=0}={}) {
   // Right viewport: curved cylinder interior landscape
   const rightViewport = ONEILL_CYLINDER_VIEWPORTS.right;
   viewportWindow(g, rightViewport);
-  renderViewportScene(g, rightViewport);
+
 
   // Floor and ceiling (partial coverage)
   quad(g,[-w,0,f],[-w,0,b],[w,0,b],[w,0,f],[0.13,0.19,0.23]);
   quad(g,[-w,h,f],[w,h,f],[w,h,b],[-w,h,b],[0.19,0.26,0.31]);
+
+  // Solid depth-writing rear wall. The grid is decorative and cannot occlude
+  // the Gate Room. Only the shared corridor aperture may open this wall.
+  const rearColor=[0.16,0.23,0.29];
+  const rearWall=(left,right)=>quad(g,[left,0,b],[left,h,b],[right,h,b],[right,0,b],rearColor);
+  if(gateRoomPreview===true){
+    const {x:centre,halfWidth}=CORRIDOR_ENTRANCE;
+    rearWall(-w,centre-halfWidth);
+    rearWall(centre+halfWidth,w);
+    const top=Math.min(CORRIDOR_PASSAGE.height,h);
+    if(top<h)quad(g,[centre-halfWidth,top,b],[centre-halfWidth,h,b],
+      [centre+halfWidth,h,b],[centre+halfWidth,top,b],rearColor);
+  }else rearWall(-w,w);
 
   // Front wall remains solid (facing the operator)
   quad(g,[-w,0,f],[w,0,f],[w,h,f],[-w,h,f],[0.16,0.23,0.29]);
@@ -267,9 +283,23 @@ export function createHolodeckRoomGeometry({keyboardTilt=0}={}) {
     for (let x=-w;x<=w;x+=0.5) line(g,[x,0,z],[x,h,z],x%1===0?GRID:GRID_SOFT);
     for (let y=0;y<h;y+=0.5) line(g,[-w,y,z],[w,y,z],y%1===0?GRID:GRID_SOFT);
   }
-  for (const x of [-w+0.008,w-0.008]) {
-    for (let z=f;z<=b;z+=0.5) line(g,[x,0,z],[x,h,z],z%1===0?GRID:GRID_SOFT);
-    for (let y=0;y<h;y+=0.5) line(g,[x,y,f],[x,y,b],y%1===0?GRID:GRID_SOFT);
+  for(const {position:[x,y,z],size:[,windowHeight,windowWidth]} of [leftViewport,rightViewport]){
+    const loY=y-windowHeight/2,hiY=y+windowHeight/2;
+    const loZ=z-windowWidth/2,hiZ=z+windowWidth/2;
+    const gridX=x-Math.sign(x)*.008;
+    const wallPart=(bottom,top,from,to)=>quad(g,[x,bottom,from],[x,bottom,to],[x,top,to],[x,top,from],[.16,.23,.29]);
+    wallPart(0,h,f,loZ);wallPart(0,h,hiZ,b);
+    wallPart(0,loY,loZ,hiZ);wallPart(hiY,h,loZ,hiZ);
+    for(let lineZ=f;lineZ<=b;lineZ+=.5){
+      const color=lineZ%1===0?GRID:GRID_SOFT;
+      if(lineZ<=loZ||lineZ>=hiZ)line(g,[gridX,0,lineZ],[gridX,h,lineZ],color);
+      else{line(g,[gridX,0,lineZ],[gridX,loY,lineZ],color);line(g,[gridX,hiY,lineZ],[gridX,h,lineZ],color);}
+    }
+    for(let lineY=0;lineY<h;lineY+=.5){
+      const color=lineY%1===0?GRID:GRID_SOFT;
+      if(lineY<=loY||lineY>=hiY)line(g,[gridX,lineY,f],[gridX,lineY,b],color);
+      else{line(g,[gridX,lineY,f],[gridX,lineY,loZ],color);line(g,[gridX,lineY,hiZ],[gridX,lineY,b],color);}
+    }
   }
   // Continuous architectural cove lights, plus broad ceiling luminaires.
   for (const y of [0.07,h-0.14]) {
@@ -342,12 +372,13 @@ export function createHolodeckRoomGeometry({keyboardTilt=0}={}) {
     line(g,[side*1.3,0.08,-4.734],[side*1.3,0.82,-4.734],CYAN);
   }
   endFurniture('keyboard');
+  if (gateRoomPreview===true) addCorridorEntrance(g, HOLODECK_ROOM);
   const arrays=Object.fromEntries(Object.entries(g).map(([key,value])=>[key,new Float32Array(value)]));
   if(keyboardTilt!==0)tiltKeyboardArrays(arrays,arrays,keyboardRanges,keyboardTilt);
   return Object.freeze({
     ...arrays,keyboardRanges,furnitureRanges,
     vertexCount:g.positions.length/3, solidVertexCount:g.solidPositions.length/3,
-    primitive:'LINES', room:HOLODECK_ROOM, table:t, ideaCube:HOLODECK_CUBE, obstacles:HOLODECK_OBSTACLES,
+    primitive:'LINES', room:HOLODECK_ROOM, table:t, ideaCube:HOLODECK_CUBE, obstacles:gateRoomPreview===true?mergeCorridorObstacles(HOLODECK_OBSTACLES):HOLODECK_OBSTACLES,
   });
 }
 
@@ -413,6 +444,10 @@ function createProgram(gl) {
     uniform vec3 uEyePosition;
     uniform sampler2D uViewportTexture; // DALL-E generated texture
     uniform bool uUseTexture;
+    uniform bool uGateLighting;
+    uniform vec4 uSideAperture;
+    uniform vec2 uSideHalfSize;
+    uniform vec3 uGateLights[2];
     varying vec3 vColor;
     varying vec3 vNormal;
     varying vec3 vWorld;
@@ -427,6 +462,16 @@ function createProgram(gl) {
     }
 
     void main() {
+      // Clip from the actual per-eye camera to the exact fixed window opening.
+      if (abs(uSideAperture.w)>0.5) {
+            float direction=vWorld.x-uEyePosition.x;
+        if(direction*uSideAperture.w<=0.0)discard;
+        float toward=(uSideAperture.x-uEyePosition.x)/direction;
+        if(toward<=0.0||toward>=1.0)discard;
+        vec3 apertureHit=mix(uEyePosition,vWorld,toward);
+        if(abs(apertureHit.y-uSideAperture.y)>uSideHalfSize.x ||
+           abs(apertureHit.z-uSideAperture.z)>uSideHalfSize.y)discard;
+      }
       // Only viewport surfaces carry emission 0.4. Lights use 1.0 and keep
       // their original emissive colors instead of sampling the viewport image.
       if (uUseTexture && vEmission > 0.3 && vEmission < 0.5) {
@@ -457,6 +502,11 @@ function createProgram(gl) {
       illumination+=light(vec3(-2.6,3.05,-2.0),vec3(0.72,0.88,1.0),normal);
       illumination+=light(vec3(2.6,3.05,-1.0),vec3(1.0,0.88,0.70),normal);
       illumination+=light(vec3(0.0,1.8,-2.2),vec3(0.12,0.43,0.52),normal);
+      if (uGateLighting) {
+        illumination+=vec3(0.17,0.23,0.30);
+        illumination+=light(uGateLights[0],vec3(.62,.85,1.05),normal);
+        illumination+=light(uGateLights[1],vec3(.36,.59,.80),normal);
+      }
       if (vWorld.y<0.02) {
         float contact=1.0-smoothstep(0.28,1.5,length((vWorld.xz-vec2(0.0,-2.2))*vec2(0.8,1.2)));
         illumination*=1.0-0.32*contact;
@@ -485,15 +535,21 @@ function previewMatrices(width,height,eye,target) {
   return {view,projection};
 }
 
-export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null}={}) {
+export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null,gateRoomPreview=false}={}) {
   if (!gl) throw new Error('WebGL context required');
-  const geometry=createHolodeckRoomGeometry(),program=createProgram(gl),buffers=[];
+  const geometry=createHolodeckRoomGeometry({gateRoomPreview}),program=createProgram(gl),buffers=[];
   const display=screen?createHolodeckDisplayRenderer({gl,screen,comfort,furniture}):null;
   const attributes=Object.fromEntries(['Position','Color','Normal','Emission'].map(name=>[name,gl.getAttribLocation(program,`a${name}`)]));
   const texCoordLocation = gl.getAttribLocation(program, 'aTexCoord'); // UV coordinate attribute
   const projectionLocation=gl.getUniformLocation(program,'uProjection'),viewLocation=gl.getUniformLocation(program,'uView');
   const glassLocation=gl.getUniformLocation(program,'uGlass'),eyeLocation=gl.getUniformLocation(program,'uEyePosition');
   const useTextureLocation = gl.getUniformLocation(program, 'uUseTexture');
+  const gateLightingLocation = gl.getUniformLocation(program,'uGateLighting');
+  const sideApertureLocation=gl.getUniformLocation(program,'uSideAperture');
+  const sideHalfSizeLocation=gl.getUniformLocation(program,'uSideHalfSize');
+  const gateLightsLocation = gl.getUniformLocation(program,'uGateLights[0]');
+  const gateLights = new Float32Array([...gateRoomPointToWorld(-2.0,3.1,-1.4),
+    ...gateRoomPointToWorld(2.0,3.05,-4.7)]);
   const viewportTextureLocation = gl.getUniformLocation(program, 'uViewportTexture');
 
   // Create WebGL texture from DALL-E generated viewport image
@@ -546,6 +602,26 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
       gl.bindBuffer(gl.ARRAY_BUFFER,handle);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);
     }
   }
+  const gatePreview=gateRoomPreview===true ? (()=>{
+    const g=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle');
+    const make=data=>buffer(new Float32Array(data));
+    return {Position:make(g.solidPositions),Color:make(g.solidColors),Normal:make(g.normals),
+      Emission:make(g.emissions),TexCoord:make(g.texCoords),count:g.solidPositions.length/3};
+  })() : null;
+  const sideCylinder=(()=>{
+    const {positions,colors}=sharedCylinderViewportGeometry();
+    const make=data=>buffer(new Float32Array(data));
+    // Only upload triangles which can cross the corresponding wall plane.
+    // The shader still clips the intersection to the actual window.
+    return [ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right].map(viewport=>{
+      const x=viewport.position[0],sign=Math.sign(x),p=[],c=[];
+      for(let i=0;i<positions.length;i+=9){
+        if(![positions[i],positions[i+3],positions[i+6]].some(v=>(v-x)*sign>0))continue;
+        p.push(...positions.slice(i,i+9));c.push(...colors.slice(i,i+9));
+      }
+      return {viewport,Position:make(p),Color:make(c),count:p.length/3};
+    });
+  })();
   const cubeSolid={Position:buffer(new Float32Array()),Color:buffer(new Float32Array()),
     Normal:buffer(new Float32Array()),Emission:buffer(new Float32Array())};
   const cubeLines={Position:buffer(new Float32Array()),Color:buffer(new Float32Array())};
@@ -590,6 +666,9 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   }
   function draw(projection,view,cube) {
     gl.uniformMatrix4fv(projectionLocation,false,projection); gl.uniformMatrix4fv(viewLocation,false,view);
+    const eye=[-view[0]*view[12]-view[1]*view[13]-view[2]*view[14],
+      -view[4]*view[12]-view[5]*view[13]-view[6]*view[14],-view[8]*view[12]-view[9]*view[13]-view[10]*view[14]];
+    gl.uniform3f(eyeLocation,...eye);
     // Enable viewport textures if we have a texture loaded
     const useTexture = viewportTexture !== null;
     gl.uniform1i(useTextureLocation, useTexture ? 1 : 0);
@@ -601,12 +680,23 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     gl.uniform1f(glassLocation,0);
     bind(solid); gl.drawArrays(gl.TRIANGLES,0,geometry.solidVertexCount);
     gl.uniform1i(useTextureLocation,0);
+    if (gatePreview) {
+      gl.uniform1i(gateLightingLocation,1);gl.uniform3fv(gateLightsLocation,gateLights);
+      bind(gatePreview);gl.drawArrays(gl.TRIANGLES,0,gatePreview.count);
+      gl.uniform1i(gateLightingLocation,0);
+    }
+    // Visibility follows the eye ray and opaque scene depth, not room membership.
+    for(const batch of sideCylinder){
+      const {position:[x,y,z],size:[,height,width]}=batch.viewport;
+      gl.uniform4f(sideApertureLocation,x,y,z,Math.sign(x));
+      gl.uniform2f(sideHalfSizeLocation,height/2,width/2);
+      bind(batch);gl.drawArrays(gl.TRIANGLES,0,batch.count);
+    }
+    gl.uniform4f(sideApertureLocation,0,0,0,0);
     bind(lines); gl.drawArrays(gl.LINES,0,geometry.vertexCount);
     display?.draw(projection,view);
     gl.useProgram(program);
-    const eye=[-view[0]*view[12]-view[1]*view[13]-view[2]*view[14],
-      -view[4]*view[12]-view[5]*view[13]-view[6]*view[14],-view[8]*view[12]-view[9]*view[13]-view[10]*view[14]];
-    gl.uniform3f(eyeLocation,...eye);
+
     gl.uniform1f(glassLocation,1);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);gl.enable(gl.CULL_FACE);bind(cubeSolid);
     // Sort transparent bodies for each eye, drawing each one's back faces first.

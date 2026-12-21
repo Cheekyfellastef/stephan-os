@@ -54,6 +54,8 @@ Every Stephanos agent, chat and controller must load `shared/runtime/stephanosLa
 - Carry authorized work through verification, complete authorized preparation and continue eligible independent work when one lane is blocked. Ask only for genuinely missing information, scope, authority or an operator action required by an actual gate; identify the gate and its source.
 - Treat repeated manual setup as automation debt under the existing owner. The law and its prompt/bootstrap projections supply operating doctrine, not credentials, execution authority, review, approval evidence or proof of completion. Preserve every existing safety, custody and protected execution boundary.
 
+- **Action first, reporting after.** Take the next authorized step with the existing owner, verify the result, then report. If a blocker remains, record who owns it and what will let the original work resume, fix or escalate it, and keep independent work moving. A report or handoff is not progress by itself. Ask first when a real decision or approval is required.
+
 ## Protected Command Deck rules
 - Treat composer/input/execute flow as protected surface.
 - Preserve answer pane visibility, scrollability, and autoscroll to latest final answer.

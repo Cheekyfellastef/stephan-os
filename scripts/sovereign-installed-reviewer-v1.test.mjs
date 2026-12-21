@@ -96,7 +96,7 @@ for(const changed of [false,true]){
   assert.deepEqual(Array.from(args),['--inspect']);inspected++;
   return{status:0,stdout:'SOVEREIGN_REVIEWER_PROFILE_V1='+JSON.stringify({
    schemaVersion:'stephanos.reviewer-profile-observation.v1',sourceHead:changed&&inspected>1?'d'.repeat(40):'c'.repeat(40),
-   codeCustodyObserved:true,principalMatchesProfile:true,principalAdministrator:false,qualified:false,independentPrincipalObserved:false})};
+   codeCustodyObserved:true,principalMatchesProfile:true,principalAdministrator:false,principalDiffersFromInstaller:true,qualified:false,independentPrincipalObserved:false})};
  };
  const denied=()=>{throw Error('wrong production route');};
  const modules={
@@ -173,7 +173,7 @@ test('legacy WSL route holds before any conversion, Git, producer or model child
 });
 test('native observations are bounded diagnostics and never accept qualification or caller profile fields',()=>{
   const observation={schemaVersion:'stephanos.reviewer-profile-observation.v1',sourceHead:'c'.repeat(40),
-    codeCustodyObserved:true,principalMatchesProfile:true,principalAdministrator:false,
+    codeCustodyObserved:true,principalMatchesProfile:true,principalAdministrator:false,principalDiffersFromInstaller:true,
     independentPrincipalObserved:false,qualified:false};
   let called;
   const run=(exe,args,options)=>{called={exe,args,options};return{status:0,
@@ -181,7 +181,7 @@ test('native observations are bounded diagnostics and never accept qualification
   assert.equal(inspectInstalledReviewerSourceV1('c'.repeat(40),{run,platform:'win32'}),true);
   assert.equal(called.exe,SOVEREIGN_INSTALLED_REVIEWER_HOST_V1);assert.deepEqual(called.args,['--inspect']);
   for(const patch of [{qualified:true},{independentPrincipalObserved:true},{principalAdministrator:true},
-    {principalMatchesProfile:false},{codeCustodyObserved:false},{sourceHead:'d'.repeat(40)}]) {
+    {principalMatchesProfile:false},{principalDiffersFromInstaller:false},{principalDiffersFromInstaller:undefined},{principalDiffersFromInstaller:'true'},{codeCustodyObserved:false},{sourceHead:'d'.repeat(40)}]) {
     const fake=()=>({status:0,stdout:'SOVEREIGN_REVIEWER_PROFILE_V1='+JSON.stringify({...observation,...patch})+'\n'});
     assert.equal(inspectInstalledReviewerSourceV1('c'.repeat(40),{run:fake,platform:'win32'}),false);
   }

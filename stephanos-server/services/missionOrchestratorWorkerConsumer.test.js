@@ -1,3 +1,6 @@
+import {buildMissionWorkerAction} from '../../shared/agents/missionOrchestratorWorker.mjs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { runMissionWorkerTick } from '../../scripts/mission-orchestrator-worker.mjs';
 import { missionWorkerTickMadeProgress } from '../../scripts/mission-orchestrator-worker-supervised.mjs';
 import { appendExecutionReceipt, createExecutionReceipt, readExecutionReceiptHistory } from '../../shared/agents/executionReceiptV1.mjs';
@@ -5,7 +8,7 @@ import { writeFileSync, unlinkSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { access, mkdir, mkdtemp, readFile, readdir, writeFile, unlink } from 'node:fs/promises';
+import { access, appendFile, mkdir, mkdtemp, readFile, readdir, writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { SOURCE_ARTIFACT_ESCROW_V1_SCHEMA, SOURCE_ARTIFACT_KIND } from '../../shared/agents/sourceArtifactEscrowContinuityV1.mjs';
@@ -398,6 +401,244 @@ test('agent handoff stays pending until atomic processing claim proves pickup', 
   assert.equal(running.dispatch.status, 'running');
   assert.equal(running.dispatch.adapter, 'codex');
 });
+
+for(const fault of ['before-write','after-write','torn-write']) {
+  test('exact pickup audit '+fault+' keeps one canonical claim and never replays dispatch',async()=>{
+    const options=await runtime();
+    options.capacityRouting=freshCodexCapacityRouting();
+    const missionId='pickup-audit-'+fault;
+    await createMissionRecord(intent(missionId),options);
+    const ready=await appendMissionEvent(missionId,{eventId:'pickup-audit-worktree',eventType:'WORKTREE_READY',
+      worktreePath:'C:/worktree',clean:true,receipt:proof('isolated worktree','pickup-audit-proof')},options);
+    const item=await publishMissionWorkerAction(ready.state,options);
+    assert.equal(item.published,true);
+    let writes=0;
+    const claim=await claimNextMissionWorkerItem('codex',{...options,appendMissionAuditFile:async(file,bytes,encoding)=>{
+      writes++;
+      if(writes===1){
+        if(fault==='after-write') await appendFile(file,bytes,encoding);
+        if(fault==='torn-write') await appendFile(file,bytes.slice(0,15),encoding);
+        throw new Error('fixture audit write acknowledgement lost');
+      }
+      await appendFile(file,bytes,encoding);
+    }});
+    const state=await readMissionRecord(missionId,options);
+    assert.equal(state.state.dispatch.status,'running');
+    assert.equal(state.state.revision,ready.state.revision+1);
+    assert.equal((await readdir(join(options.queueRoot,'codex','processing'))).length,1);
+    assert.deepEqual(await readdir(join(options.queueRoot,'codex','pending')),[]);
+    assert.equal(await claimNextMissionWorkerItem('codex',options),null);
+    assert.equal(writes,fault==='before-write'?2:1);
+    if(fault==='torn-write') {
+      assert.equal(claim,null);
+      const retained=state.state.storeMetadata.pendingWorkerPickupAuditV1;
+      assert.equal(retained.schemaVersion,'stephanos.worker-pickup-audit-pending.v1');
+      assert.equal(retained.originalRevision,ready.state.revision);
+      assert.equal(retained.eventId,`pickup-${item.action.actionId}`);
+      assert.match(retained.pickupIdentity.fileId,/^[1-9]\d*$/);
+      assert.match(retained.pickupIdentity.sha256,/^[a-f0-9]{64}$/);
+      await assert.rejects(appendMissionEvent(missionId,{eventId:retained.eventId,eventType:'AGENT_DISPATCHED'},options),
+        /MISSION_WORKER_PICKUP_AUDIT_RECOVERY_REQUIRED/);
+    } else {
+      assert.equal(state.state.storeMetadata.pendingWorkerPickupAuditV1,undefined);
+      assert.equal(claim.pickupProof.state,'PROCESSING_CLAIM_PROVEN');
+      const events=(await readFile(state.eventPath,'utf8')).trim().split('\n').map(JSON.parse);
+      assert.equal(events.filter(e=>e.eventType==='AGENT_DISPATCHED').length,1);
+    }
+  });
+}
+
+test('snapshot failure after pickup commit preserves original ownership and audit',async()=>{
+  const options=await runtime();
+  options.capacityRouting=freshCodexCapacityRouting();
+  const id='pickup-committed-snapshot-fault';
+  await createMissionRecord(intent(id),options);
+  const ready=await appendMissionEvent(id,{eventId:'pickup-snapshot-worktree',eventType:'WORKTREE_READY',
+    worktreePath:'C:/worktree',clean:true,receipt:proof('isolated worktree','pickup-snapshot-worktree-proof')},options);
+  const item=await publishMissionWorkerAction(ready.state,options);
+  assert.equal(item.published,true);
+  const blockedSnapshotRoot=join(options.root,'snapshot-file-not-directory');
+  await writeFile(blockedSnapshotRoot,'fixture force projection failure');
+  const claimed=await claimNextMissionWorkerItem('codex',{...options,snapshotRoot:blockedSnapshotRoot});
+  assert.equal(claimed,null);
+  const state=await readMissionRecord(id,options);
+  assert.equal(state.state.dispatch.status,'running');
+  assert.equal(state.state.revision,ready.state.revision+1);
+  assert.equal((await readdir(join(options.queueRoot,'codex','processing'))).length,1);
+  assert.deepEqual(await readdir(join(options.queueRoot,'codex','pending')),[]);
+  assert.equal(await claimNextMissionWorkerItem('codex',options),null);
+  const pending=state.state.storeMetadata.pendingWorkerPickupAuditV1;
+  assert.equal(pending.eventId,`pickup-${item.action.actionId}`);
+  await assert.rejects(appendMissionEvent(id,{eventId:pending.eventId,eventType:'AGENT_DISPATCHED'},options),
+    /MISSION_WORKER_PICKUP_AUDIT_RECOVERY_REQUIRED/);
+  const events=(await readFile(state.eventPath,'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(events.filter(e=>e.eventType==='AGENT_DISPATCHED').length,1);
+});
+
+test('real process exit after durable pickup prepare retains the exact recovery packet',async()=>{
+  const options=await runtime();
+  options.capacityRouting=freshCodexCapacityRouting();
+  const id='pickup-process-lost';
+  await createMissionRecord(intent(id),options);
+  const ready=await appendMissionEvent(id,{eventId:'pickup-process-worktree',eventType:'WORKTREE_READY',
+    worktreePath:'C:/worktree',clean:true,receipt:proof('isolated worktree','pickup-process-worktree-proof')},options);
+  const item=await publishMissionWorkerAction(ready.state,options);
+  assert.equal(item.published,true);
+  const scopes={root:options.root,queueRoot:options.queueRoot,snapshotRoot:options.snapshotRoot};
+  const child=`import {claimNextMissionWorkerItem} from ${JSON.stringify(new URL('./missionOrchestratorWorkerConsumer.js',import.meta.url).href)};
+    await claimNextMissionWorkerItem('codex',{...${JSON.stringify(scopes)},appendMissionAuditFile:async()=>process.exit(77)});
+    process.exit(78);`;
+  await assert.rejects(promisify(execFile)(process.execPath,['--input-type=module','-e',child],
+    {timeout:5000,windowsHide:true}),error=>error.code===77);
+  const state=await readMissionRecord(id,options);
+  const pending=state.state.storeMetadata.pendingWorkerPickupAuditV1;
+  assert.equal(state.state.dispatch.status,'running');
+  assert.equal(pending.eventId,`pickup-${item.action.actionId}`);
+  assert.equal(pending.originalRevision,ready.state.revision);
+  assert.equal((await readdir(join(options.queueRoot,'codex','processing'))).length,1);
+  assert.deepEqual(await readdir(join(options.queueRoot,'codex','pending')),[]);
+  assert.equal(await claimNextMissionWorkerItem('codex',options),null);
+  assert.ok(await readFile(join(options.root,id+'.lock')),'crashed lock remains for native owner reconciliation');
+  assert.doesNotMatch(await readFile(state.eventPath,'utf8'),/AGENT_DISPATCHED/);
+});
+
+test('same bytes at a replacement processing identity never return a pickup',async()=>{
+  const options=await runtime();
+  options.capacityRouting=freshCodexCapacityRouting();
+  const id='pickup-substitute-file';
+  await createMissionRecord(intent(id),options);
+  const ready=await appendMissionEvent(id,{eventId:'pickup-substitute-worktree',eventType:'WORKTREE_READY',
+    worktreePath:'C:/worktree',clean:true,receipt:proof('isolated worktree','pickup-substitute-worktree-proof')},options);
+  const item=await publishMissionWorkerAction(ready.state,options);
+  assert.equal(item.published,true);
+  const proc=join(options.queueRoot,'codex','processing',item.action.actionId+'.json');
+  let substitutions=0;
+  const claim=await claimNextMissionWorkerItem('codex',{...options,appendMissionAuditFile:async(path,bytes,encoding)=>{
+    const original=await readFile(proc);
+    await unlink(proc);
+    await writeFile(proc,original,{flag:'wx'});
+    substitutions++;
+    await appendFile(path,bytes,encoding);
+  }});
+  assert.equal(substitutions,1);
+  assert.equal(claim,null);
+  const state=await readMissionRecord(id,options);
+  assert.equal(state.state.storeMetadata.pendingWorkerPickupAuditV1.eventId,`pickup-${item.action.actionId}`);
+  assert.deepEqual(await readdir(join(options.queueRoot,'codex','pending')),[]);
+});
+
+// Fixture-only injection at exact I/O boundaries; no production caller can
+// supply these injections. All filesystem operations are in the fixture.
+async function pickupBoundaryFixtureModule(returnUrl=false) {
+  const sourceUrl=new URL('./missionOrchestratorWorkerConsumer.js',import.meta.url);
+  let source=await readFile(sourceUrl,'utf8');
+  const afterRename='const after=await lstat(processingPath,{bigint:true});';
+  assert.equal(source.split(afterRename).length,2);
+  source=source.replace(afterRename,
+    "if (options.fixtureFailAfterRename) throw Object.assign(new Error('synthetic stat failure'),{code:'EIO'}); "+afterRename);
+  const start=source.indexOf('async function processAgentClaim(');
+  assert.notEqual(start,-1);
+  const beforeReceipt="if(action.actionKind==='agent-handoff') {";
+  assert.equal(source.slice(start).split(beforeReceipt).length,2);
+  source=source.slice(0,start)+source.slice(start).replace(beforeReceipt,
+    "if (options.fixtureReplaceAfterPickup) await options.fixtureReplaceAfterPickup(claim); "+beforeReceipt);
+  source=source.replace(/from (['"])(\.[^'"]+)\1/g,
+    (_match,_quote,specifier)=>'from '+JSON.stringify(new URL(specifier,sourceUrl).href));
+  const url='data:text/javascript;base64,'+Buffer.from(source).toString('base64');
+  return returnUrl?url:import(url);
+}
+
+for(const fault of ['post-rename-lstat','post-marker-file-change']) {
+  test('pickup boundary '+fault+' keeps processing held without receipt or execute',async()=>{
+    const options=await runtime();
+    options.capacityRouting=freshCodexCapacityRouting();
+    const id='pickup-boundary-'+fault;
+    const item=await readyCodexMission(id,options);
+    assert.equal(item.published,true);
+    const module=await pickupBoundaryFixtureModule();
+    const diagnostics=[];
+    const guarded={...options,onPendingQueueDiagnostic:value=>{diagnostics.push(value);},
+      executeCodexAction:async()=>assert.fail('EXECUTOR_MUST_NOT_RUN_AFTER_CUSTODY_LOSS')};
+    if(fault==='post-rename-lstat') {
+      const claim=await module.claimNextMissionWorkerItem('codex',{...guarded,fixtureFailAfterRename:true});
+      assert.equal(claim,null);
+      assert.equal((await readMissionRecord(id,options)).state.dispatch.status,'pending');
+      assert.equal(diagnostics[0]?.reason,'MISSION_WORKER_PROCESSING_CLAIM_IDENTITY_UNPROVEN');
+    } else {
+      const result=await module.processNextCodexItem({...guarded,
+        fixtureReplaceAfterPickup:async claim=>{
+          const original=await readFile(claim.processingPath);
+          await unlink(claim.processingPath);
+          await writeFile(claim.processingPath,original,{flag:'wx'});
+        }});
+      assert.equal(result.processed,false);
+      assert.equal(result.reason,'MISSION_WORKER_PICKUP_CUSTODY_HELD');
+      assert.equal(result.executionReceipt,undefined);
+      assert.equal((await readMissionRecord(id,options)).state.dispatch.status,'running');
+    }
+    assert.equal(diagnostics[0]?.recoveryDisposition,'ORIGINAL_PROCESSING_RETAINED');
+    assert.equal((await readdir(join(options.queueRoot,'codex','processing'))).length,1);
+    assert.deepEqual(await readdir(join(options.queueRoot,'codex','pending')),[]);
+  });
+}
+
+async function genericTickWithPostRenameIOFixture() {
+  const sourceUrl=new URL('../../scripts/mission-orchestrator-worker.mjs',import.meta.url);
+  const consumer=await pickupBoundaryFixtureModule(true);
+  let source=await readFile(sourceUrl,'utf8');
+  // Component entry must not start its CLI loop in the import-only fixture.
+  source=source.replace('if (invokedPath === fileURLToPath(import.meta.url)) main();','');
+  source=source.replace(/from (['"])(\.[^'"]+)\1/g,(_match,_quote,specifier)=>
+    'from '+JSON.stringify(specifier.endsWith('/missionOrchestratorWorkerConsumer.js')
+      ?consumer:new URL(specifier,sourceUrl).href));
+  return (await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))).runMissionWorkerTick;
+}
+for(const sink of ['available','unavailable']) {
+  test('actual generic tick reports original post-rename hold with '+sink+' canonical proof sink',async()=>{
+    const runtimeOptions=await runtime();
+    const options={...runtimeOptions,capacityRouting:freshCodexCapacityRouting(),sourceRevision:'b'.repeat(40),
+      env:{},repoRoot:join(runtimeOptions.root,'..','repo'),
+      sharedWorkspaceRoot:join(runtimeOptions.root,'..','workspace')};
+    await mkdir(options.sharedWorkspaceRoot,{recursive:true});
+    if(sink==='unavailable') await writeFile(join(options.sharedWorkspaceRoot,'proof'),'fixture blocks directory');
+    const id='critical-7199-elastic-goal';
+    await createMissionRecord(intent(id),options);
+    const ready=await appendMissionEvent(id,{eventId:'generic-hold-worktree',eventType:'WORKTREE_READY',
+      worktreePath:'C:/worktree',clean:true,receipt:proof('isolated worktree','hold-worktree-proof')},options);
+    const action=buildMissionWorkerAction(ready.state,options);
+    const actionGrant={schemaVersion:'stephanos.mission-worker-action-grant.v1',
+      controllerId:'durable-flywheel-controller',grantId:'grant-'+action.actionId,
+      sourceRevision:options.sourceRevision,boundedActionCount:1,
+      missionId:id,missionRevision:ready.state.revision,currentPhase:ready.state.currentPhase,
+      actionId:action.actionId,actionKind:action.actionKind,adapter:action.adapter,operation:'',
+      repository:ready.state.repository,branch:action.branch,issueNumber:7199,prNumber:null,headSha:null,
+      providerRouteIntent:'AUTO',capacityRoute:action.capacityRoute,capacityReceiptId:action.capacityReceiptId||null,
+      capacityProofRefs:action.capacityProofRefs||[],workerId:null,laneId:id,mergeAuthority:false,leaseSeizureAllowed:false,
+    };
+    const actualTick=await genericTickWithPostRenameIOFixture();
+    const tick=await actualTick({...options,actionGrant,fixtureFailAfterRename:true,
+      runCommand:()=>assert.fail('executor must not run after ambiguous rename')});
+    assert.equal(tick.processed.reason,'MISSION_WORKER_PICKUP_CUSTODY_HELD',JSON.stringify(tick.publish.blockers||tick.processed));
+    assert.equal(tick.processed.blocker,'MISSION_WORKER_PROCESSING_CLAIM_IDENTITY_UNPROVEN');
+    assert.equal(tick.processed.processed,false);
+    assert.equal(missionWorkerTickMadeProgress(tick,actionGrant),false);
+    assert.equal(tick.processed.holdDiagnosticPublished,sink==='available',JSON.stringify(tick.processed));
+    if(sink==='available') {
+      const record=JSON.parse(await readFile(join(options.sharedWorkspaceRoot,tick.processed.holdDiagnosticRef),'utf8'));
+      const summary=JSON.parse(record.summary);
+      assert.equal(record.status,'HELD');
+      assert.equal(summary.replayAllowed,false);
+      assert.equal(summary.claimReleaseAuthority,false);
+      assert.doesNotMatch(JSON.stringify(record),/synthetic stat failure|worktreePath|grantId/);
+    } else {
+      assert.equal(tick.processed.holdDiagnosticRef,null);
+      assert.equal(tick.processed.holdDiagnosticBlocker,'HOLD_DIAGNOSTIC_PUBLICATION_UNPROVEN');
+    }
+    assert.equal((await readMissionRecord(id,options)).state.dispatch.status,'pending');
+    assert.equal((await readdir(join(options.queueRoot,'codex','processing'))).length,1);
+    assert.deepEqual(await readdir(join(options.queueRoot,'codex','pending')),[]);
+  });
+}
 
 test('pending contract refusal preserves the original queue and mission before pickup',async()=>{
   const options=await runtime();options.capacityRouting=freshCodexCapacityRouting();

@@ -96,6 +96,7 @@
     "shared/agents/battleBridgePublisher.mjs",
     "shared/agents/battleBridgeSupervisor.mjs",
     "shared/agents/battleBridgeWindowsHosts.mjs",
+    "shared/agents/boundedParallelConstructionLanesV1.mjs",
     "shared/agents/canonicalMailboxAuthorityV1.mjs",
     "shared/agents/canonicalMissionWorkerEvidenceV1.mjs",
     "shared/agents/captainsBridgeBuildOrchestrator.mjs",

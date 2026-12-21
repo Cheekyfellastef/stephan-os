@@ -195,6 +195,91 @@ function Read-GovernorNativeCommandV1 {
     }
 }
 
+function Assert-GovernorCensusDeadlineV1 {
+    param($Observation)
+    # Census clocks are invocation-local; held-probe recovery owns its own clock.
+    $elapsed=$Observation.clock.Elapsed.TotalMilliseconds
+    if($elapsed -isnot [double] -or [double]::IsNaN($elapsed) -or [double]::IsInfinity($elapsed) -or
+        $Observation.lastElapsed -isnot [double] -or [double]::IsNaN($Observation.lastElapsed) -or
+        [double]::IsInfinity($Observation.lastElapsed) -or $Observation.lastElapsed -lt 0 -or $elapsed -lt 0 -or
+        $elapsed -lt $Observation.lastElapsed -or $elapsed -gt 5000){throw 'GOVERNOR_CENSUS_DEADLINE_UNPROVEN'}
+    $Observation.lastElapsed=$elapsed
+}
+
+function Get-GovernorOpaquePowerShellRowV1 {
+    param($Process,$Observation,[string]$ExpectedImage)
+    Assert-GovernorCensusDeadlineV1 $Observation
+    # Keep the original CIM birth and any readable image. A PID alone cannot
+    # identify the process after it exits and Windows reuses its number.
+    if($null -eq $Process -or
+        ($Process.ProcessId -isnot [int] -and $Process.ProcessId -isnot [uint32]) -or
+        $Process.ProcessId -le 0 -or $Process.ProcessId -gt [int]::MaxValue -or
+        $Process.CreationDate -isnot [DateTime] -or
+        [string]::IsNullOrWhiteSpace($ExpectedImage) -or
+        ($null -ne $Process.ExecutablePath -and $Process.ExecutablePath -isnot [string])){throw 'GOVERNOR_CENSUS_IDENTITY_UNPROVEN'}
+    $processIdValue=[uint32]$Process.ProcessId
+    $originalBirth=$Process.CreationDate.ToUniversalTime()
+    if($originalBirth.Year -lt 2020 -or $originalBirth -gt [DateTime]::UtcNow -or
+        (-not [string]::IsNullOrEmpty($Process.ExecutablePath) -and
+        -not [string]::Equals($Process.ExecutablePath,$ExpectedImage,[StringComparison]::OrdinalIgnoreCase))){throw 'GOVERNOR_CENSUS_IDENTITY_UNPROVEN'}
+    [long]$cimBirth=$originalBirth.ToFileTimeUtc()
+    # CIM_DATETIME serializes microseconds; FILETIME retains 100-ns ticks.
+    # Bind the exact serialized CIM value and retain the full native value below.
+    if(($cimBirth % 10) -ne 0){throw 'GOVERNOR_CENSUS_IDENTITY_UNPROVEN'}
+    $api=Get-GovernorNativeMetadataApiV1
+    $handle=[IntPtr]::Zero
+    $result=$null
+    try {
+        Assert-GovernorCensusDeadlineV1 $Observation
+        # PROCESS_QUERY_LIMITED_INFORMATION (0x1000) | SYNCHRONIZE (0x100000).
+        $handle=$api::OpenProcess(0x101000,$false,$processIdValue)
+        if($handle -eq [IntPtr]::Zero -or $handle -eq [IntPtr](-1)){
+            $handle=[IntPtr]::Zero
+            throw 'GOVERNOR_CENSUS_IDENTITY_UNPROVEN'
+        }
+        [long]$pinnedBirth=0
+        $pinnedCommand=''
+        # Metadata surrounds both command reads on this retained handle. No
+        # successful row is returned after exit, reuse, drift or a late read.
+        # A live process has no defined exit timestamp; wait results prove liveness.
+        for($pass=0;$pass -lt 3;$pass++){
+            Assert-GovernorCensusDeadlineV1 $Observation
+            [long]$birth=0;[long]$exitTime=0;[long]$kernel=0;[long]$user=0
+            $image=[Text.StringBuilder]::new(1024);[uint32]$size=1024
+            if($api::GetProcessId($handle) -ne $processIdValue -or
+                $api::WaitForSingleObject($handle,0) -ne 258 -or
+                -not $api::GetProcessTimes($handle,[ref]$birth,[ref]$exitTime,[ref]$kernel,[ref]$user) -or
+                $birth -le 0 -or
+                ($birth-($birth % 10)) -ne $cimBirth -or
+                ($pass -gt 0 -and $birth -ne $pinnedBirth) -or
+                -not $api::QueryFullProcessImageNameW($handle,0,$image,[ref]$size) -or
+                $size -lt 1 -or $size -ge 1024 -or $image.Length -ne $size -or
+                -not [string]::Equals($image.ToString(),$ExpectedImage,[StringComparison]::OrdinalIgnoreCase) -or
+                $api::GetProcessId($handle) -ne $processIdValue -or $api::WaitForSingleObject($handle,0) -ne 258){
+                throw 'GOVERNOR_CENSUS_IDENTITY_UNPROVEN'
+            }
+            if($pass -eq 0){$pinnedBirth=$birth}
+            Assert-GovernorCensusDeadlineV1 $Observation
+            if($pass -lt 2){
+                $command=Read-GovernorNativeCommandV1 $handle
+                if($command -isnot [string] -or [string]::IsNullOrWhiteSpace($command) -or
+                    $command.Length -gt 32760 -or $command.IndexOf([char]0) -ge 0 -or
+                    ($pass -gt 0 -and $command -cne $pinnedCommand)){throw 'GOVERNOR_CENSUS_COMMAND_UNPROVEN'}
+                if($pass -eq 0){$pinnedCommand=$command}
+                Assert-GovernorCensusDeadlineV1 $Observation
+            }
+        }
+        $result=[pscustomobject]@{
+            ProcessId=$processIdValue;Name='powershell.exe';CommandLine=$pinnedCommand
+            ExecutablePath=$ExpectedImage;CreationDate=$originalBirth
+        }
+    } finally {
+        if($handle -ne [IntPtr]::Zero -and -not $api::CloseHandle($handle)){throw 'GOVERNOR_CENSUS_CLEANUP_UNPROVEN'}
+    }
+    Assert-GovernorCensusDeadlineV1 $Observation
+    return $result
+}
+
 function Assert-GovernorServePinV1 {
     param($Pin)
     $api=Get-GovernorNativeMetadataApiV1

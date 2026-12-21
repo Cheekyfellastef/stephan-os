@@ -32,7 +32,7 @@ const IGNITION_CONVERGENCE_BLOB_SHA = '8115a382c5c7b9a0bfe5611d4931fcbd969d1162'
 const MISSION_WORKER_CLEANUP_BLOB_SHA = 'aba7123d16a26aa736ccd52be8e04ef2ecc4534e';
 const STEPHANOS_CORE_DAEMON_BLOB_SHA = '074eab1b76e480f10c78d052188ba88764f4ad37';
 const VR_RESOURCE_GOVERNOR_BLOB_SHA = '0fb4f680ddebc6fe8b034ea101911076dc6ab7a6';
-const SOVEREIGN_FIXED_RUNTIME_BLOB_SHA = '1871550d64184ae2287e494dba4695e7fa62d5b8';
+const SOVEREIGN_FIXED_RUNTIME_BLOB_SHA = 'c935439e0d45e6cdf9a90792c4f051b481de04f7';
 const SOVEREIGN_REVIEWER_PROFILE_BLOB_SHA = '2882eaf285c6125a394670ed014028fbde8cebdb';
 const CANONICAL_MAILBOX_NATIVE_BLOB_SHA = '1b103fda85c371a218f38f20fe5163ca3f5042bf';
 
@@ -917,6 +917,234 @@ function analyzeIgnitionDesktopRepair(input) {
 }
 
 
+
+const REVIEWER_3673_PR = 3673;
+const REVIEWER_3673_REPOSITORY = 'Cheekyfellastef/stephan-os';
+const REVIEWER_3673_BRANCH = 'patch-escrow/issue-1574-cbf4f4fcc0c3';
+const REVIEWER_3673_RETAINED_PARENT = 'd7cdb7bdbc3f75c7877026ede865867b96c54edd';
+const REVIEWER_3673_PROFILE = 'scripts/windows/SovereignReviewerProfileV1.cs';
+const REVIEWER_3673_INSTALLER = 'scripts/windows/install-sovereign-reviewer-profile-v1.ps1';
+const REVIEWER_3673_CONSUMER = 'scripts/sovereign-installed-reviewer-v1.mjs';
+const REVIEWER_3673_HOST = 'scripts/windows/SovereignReviewerHostV1.cs';
+const REVIEWER_3673_CHANGED_BLOBS = Object.freeze({
+  'scripts/sovereign-installed-reviewer-native-v1.test.mjs': '2ead9f18adfd0454af44519818fb0d5dfc0292fe',
+  [REVIEWER_3673_CONSUMER]: '437e302170c78fda803148b95bb127a66ed6de57',
+  'scripts/sovereign-installed-reviewer-v1.test.mjs': 'b6eaeb862beed814f9eff535a99e7ff37737e112',
+  [REVIEWER_3673_PROFILE]: '938e08e2b5b0943f42f173055d098842b292511c',
+  [REVIEWER_3673_INSTALLER]: '0b66a46e773543b6d0c8cb4638b2cd39fb1ffbb3',
+});
+const REVIEWER_3673_SOURCES = Object.freeze({
+  ...REVIEWER_3673_CHANGED_BLOBS,
+  [REVIEWER_3673_HOST]: sovereignReviewerProfile.WINDOWS_AUTHORITY_SOVEREIGN_REVIEWER_PROFILE_BLOBS_V1[REVIEWER_3673_HOST],
+});
+const REVIEWER_3673_PATHS = Object.freeze(Object.keys(REVIEWER_3673_SOURCES));
+
+function reviewer3673Receipt(eligible, findings, proofRefs = []) {
+  const clean = eligible && findings.length === 0;
+  return Object.freeze({
+    schemaVersion: 'stephanos.windows-authority-specialist-review.v1',
+    eligible, clean,
+    reviewedPaths: eligible ? REVIEWER_3673_PATHS : Object.freeze([]),
+    findings: Object.freeze(findings),
+    proofRefs: Object.freeze(proofRefs),
+    ...REVIEW_AUTHORITY_BOUNDARY,
+    installerExecutionAuthority: false, accountCreationAuthority: false, signingAuthority: false,
+    finalVerdict: clean ? 'WINDOWS_AUTHORITY_REVIEWER_3673_EXACT_SOURCE_CHECKS_CLEAN'
+      : 'WINDOWS_AUTHORITY_REVIEWER_3673_REVIEW_HELD',
+  });
+}
+
+function reviewer3673Finding(path, code) {
+  return Object.freeze({ severity: 'P0', code, summary: code, path });
+}
+
+function reviewer3673OneReversal(text, added, old, baseline) {
+  const match = text.indexOf(added);
+  return match >= 0 && text.indexOf(added, match + added.length) < 0
+    && gitBlobSha(text.slice(0, match) + old + text.slice(match + added.length)) === baseline;
+}
+
+// Independently bound only by the existing trusted hosted caller: the plain
+// input objects do not confer provenance. Its planning call has no sources;
+// its second call reads all six exact GitHub files at the reconciled head.
+function analyzeReviewer3673ExactSuccessor(input) {
+  const { sourceHead, baseSha, lineageEvidence: l, analysis: a, sources } = input;
+  const sha = /^[a-f0-9]{40}$/;
+  const c = l?.comparison;
+  const findingPaths = [REVIEWER_3673_PROFILE, REVIEWER_3673_INSTALLER];
+  const refs = Object.keys(REVIEWER_3673_CHANGED_BLOBS).map(p => 'proofs/changed-file/' + p);
+  if (input.repository !== REVIEWER_3673_REPOSITORY || !sha.test(sourceHead || '')
+    || !sha.test(baseSha || '') || sourceHead === baseSha
+    || l?.schemaVersion !== 'stephanos.windows-authority-reconciliation-lineage.v1'
+    || l?.repository !== input.repository || l.sourceHead !== sourceHead
+    || l.sourceCommitSha !== sourceHead || l.baseSha !== baseSha
+    || l.liveMainBeforeSha !== baseSha || l.liveMainAfterSha !== baseSha
+    || !ignitionDesktopArray(l.parents, 2) || l.parents[0] !== REVIEWER_3673_RETAINED_PARENT
+    || l.parents[1] !== baseSha || sourceHead === REVIEWER_3673_RETAINED_PARENT
+    || c?.status !== 'ahead' || !Number.isSafeInteger(c.aheadBy) || c.aheadBy < 1
+    || c.behindBy !== 0 || c.baseCommitSha !== baseSha || c.mergeBaseCommitSha !== baseSha
+    || a?.schemaVersion !== 'stephanos.independent-security-analysis.v1'
+    || a.verdict !== 'findings' || a.finalVerdict !== 'INDEPENDENT_SECURITY_REVIEW_FINDINGS'
+    || a.counts?.P0 !== 2 || a.counts?.P1 !== 0 || a.counts?.P2 !== 0
+    || !ignitionDesktopArray(a.findings, 2) || !ignitionDesktopArray(a.proofRefs, refs.length)
+    || new Set(a.proofRefs).size !== refs.length || refs.some(ref => !a.proofRefs.includes(ref))
+    || findingPaths.some(path => a.findings.filter(row => row?.path === path
+      && row.code === 'unsupported-high-risk-surface' && row.severity === 'P0').length !== 1)) {
+    return reviewer3673Receipt(false, []);
+  }
+  if (!ignitionDesktopArray(sources, REVIEWER_3673_PATHS.length)) {
+    return reviewer3673Receipt(true, [reviewer3673Finding(REVIEWER_3673_INSTALLER, 'reviewer-3673-complete-exact-source-required')]);
+  }
+  const contents = new Map();
+  const failures = [];
+  for (const p of REVIEWER_3673_PATHS) {
+    const rows = sources.filter(row => row?.path === p);
+    const s = rows[0];
+    const manifest = ['schemaVersion', 'repository', 'path', 'ref', 'exists', 'size', 'blobSha', 'content'];
+    if (rows.length !== 1 || !ignitionDesktopRecord(s, manifest)
+      || s.schemaVersion !== 'stephanos.windows-authority-source.v1' || s.repository !== input.repository
+      || s.ref !== sourceHead || s.exists !== true || typeof s.content !== 'string'
+      || !Number.isSafeInteger(s.size) || s.size <= 0 || s.size > 262144 || Buffer.byteLength(s.content) !== s.size
+      || typeof s.blobSha !== 'string' || !sha.test(s.blobSha) || gitBlobSha(s.content) !== s.blobSha) {
+      failures.push(reviewer3673Finding(p, 'reviewer-3673-source-custody-not-proven'));
+      continue;
+    }
+    contents.set(p, s);
+  }
+  if (failures.length) return reviewer3673Receipt(true, failures);
+  const profile = contents.get(REVIEWER_3673_PROFILE).content;
+  const installer = contents.get(REVIEWER_3673_INSTALLER).content;
+  const consumer = contents.get(REVIEWER_3673_CONSUMER).content;
+  const originalPins = sovereignReviewerProfile.WINDOWS_AUTHORITY_SOVEREIGN_REVIEWER_PROFILE_BLOBS_V1;
+  const identityGuard = [
+    'if($reviewer.Value -cne $ReviewerSid -or $reviewer.Value -ceq $installerSid){',
+    " throw 'REVIEWER_INSTALL_DISTINCT_CANONICAL_PRINCIPAL_REQUIRED'",
+    '}',
+    '',
+  ].join('\n');
+  const activeInstaller = sovereignReviewerProfile.activePowerShell(installer);
+  const installerIdentity = activeInstaller.indexOf('$installerSid=$identity.User.Value');
+  const existingReviewer = activeInstaller.indexOf('[void]$reviewer.Translate([Security.Principal.NTAccount])');
+  const distinctReviewerDeny = activeInstaller.indexOf(identityGuard);
+  const firstInstallDirectory = activeInstaller.indexOf("New-ProtectedDirectory 'C:\\Program Files\\Stephanos';New-ProtectedDirectory $root");
+  if (!(installerIdentity >= 0 && existingReviewer > installerIdentity
+    && distinctReviewerDeny > existingReviewer && firstInstallDirectory > distinctReviewerDeny
+    && reviewer3673OneReversal(installer, identityGuard, '', originalPins[REVIEWER_3673_INSTALLER]))) {
+    failures.push(reviewer3673Finding(REVIEWER_3673_INSTALLER, 'reviewer-3673-canonical-distinct-identity-before-write-not-proven'));
+  }
+  const inference = 'return pins.ActualSid==pins.Installation.ReviewerSid&&!pins.Administrator';
+  if (!reviewer3673OneReversal(profile, inference + '\n        &&pins.ActualSid!=pins.Installation.InstallerSid;',
+    inference + ';', originalPins[REVIEWER_3673_PROFILE])) {
+    failures.push(reviewer3673Finding(REVIEWER_3673_PROFILE, 'reviewer-3673-native-nonadmin-installer-separation-not-proven'));
+  }
+  const readback = '&& r.principalMatchesProfile===true&&r.principalAdministrator===false';
+  if (!reviewer3673OneReversal(consumer, readback + '\n      &&r.principalDiffersFromInstaller===true;',
+    readback + ';', '461a941d9cb796006805f484a8426ac8df56a52b')) {
+    failures.push(reviewer3673Finding(REVIEWER_3673_CONSUMER, 'reviewer-3673-observed-installer-separation-not-proven'));
+  }
+  for (const [path, row] of contents) {
+    if (row.blobSha !== REVIEWER_3673_SOURCES[path]) failures.push(reviewer3673Finding(path, 'reviewer-3673-foreign-source-change'));
+  }
+  const proofRefs = failures.length ? [] : [...contents].map(([p, row]) =>
+    'proofs/windows-authority-reviewer-3673/' + p + '@' + sourceHead + '#' + row.blobSha + ':' + row.size);
+  return reviewer3673Receipt(true, failures, proofRefs);
+}
+
+
+const STEAM3681_BRANCH = 'fix/starfield2vr-basic-steam-button-five';
+const STEAM3681_RETAINED_PARENT = '070b92315321b37e35c408b37a98b975cb896152';
+const STEAM3681_REPOSITORY = 'Cheekyfellastef/stephan-os';
+const STEAM3681_REF = /^[0-9a-f]{40}$/;
+const STEAM3681_LAUNCHER='scripts/windows/launch-starfield-vr.ps1';
+const STEAM3681_SPLASH='scripts/windows/launch-starfield-vr-with-splash.ps1';
+const STEAM3681_TESTS='scripts/starfield-vr-launcher-source.test.mjs';
+const STEAM3681_BLOBS=new Map([[STEAM3681_LAUNCHER,'2e3c9a9647b9be0ea5c2c1deb68dcbbcf5a83254'],[STEAM3681_SPLASH,'61613c34a57f349e46ea2704264ee05cde53a18e'],[STEAM3681_TESTS,'d945837c1bdfaa6d06bcea90071bb6746c3aac97']]);
+function inspect3681SteamDispatch(source){
+ const normalized=source.replace(/\r\n/g,'\n');
+ const split=normalized.split('\nif ($BasicSteamMode) {\n');
+ if(split.length!==2)return false;
+ const prefix=split[0], after=split[1];
+ const close=after.indexOf('\n}\n');
+ if(close<0)return false;
+ const lines=after.slice(0,close).split('\n').map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'));
+ const pinnedGuard=[
+   "if ($ReadinessOnly -and $BasicSteamMode -ne 'Check') { exit 2 }",
+   "$basicSteamExecutable = 'C:\\Program Files (x86)\\Steam\\steam.exe'",
+   'if (-not (Test-Starfield2VrBasicSteamReady -SteamExecutable $basicSteamExecutable)) { exit 2 }',
+   "if ($BasicSteamMode -eq 'Check') { exit 0 }",
+   'try {',
+   "Start-Process -FilePath $basicSteamExecutable -ArgumentList '-applaunch','1716740' -ErrorAction Stop",
+   'exit 0','}','catch { exit 3 }'
+ ];
+ const starts=normalized.split('\n').map(x=>x.trim()).filter(x=>!x.startsWith('#') && /(?:^|[=\s])Start-Process(?:\s|$)/i.test(x));
+ const readiness=['[ValidateSet(\'Check\', \'Launch\')][string]$BasicSteamMode','Test-BasicSteamOrdinaryPath','Get-AuthenticodeSignature -LiteralPath $SteamExecutable',"'Valve Corp.'","'active-verified'","'official-v1.3.0'","'Starfield.exe'","'dxgi.dll'","'openxr_loader.dll'","Get-FileHash -LiteralPath $target -Algorithm SHA256",'"StateFlags"','"BytesToDownload"','"BytesToStage"','Get-Process Starfield,sfse_loader,ModOrganizer'];
+ return JSON.stringify(lines)===JSON.stringify(pinnedGuard)
+  && readiness.every(x=>prefix.includes(x))
+  && starts.length===4
+  && starts.includes("Start-Process -FilePath $basicSteamExecutable -ArgumentList '-applaunch','1716740' -ErrorAction Stop")
+  && starts.includes('return Start-Process -FilePath $ExecutablePath -WorkingDirectory $WorkingDirectory -PassThru')
+  && starts.includes('$companionProcess = Start-Process -FilePath $companionExecutable -PassThru')
+  && starts.includes('Start-Process -FilePath $metaClientPath | Out-Null')
+  && normalized.includes("if ($selectedProvider -notin @('mutar-openxr', 'vorpx', 'starfield2vr')) {");
+}
+
+const STEAM3681_PATHS = Object.freeze([...STEAM3681_BLOBS.keys()]);
+const STEAM3681_UPSTREAM_ESCALATION_PATHS = Object.freeze([STEAM3681_SPLASH, STEAM3681_LAUNCHER]);
+
+function reviewSteam3681ExactSuccessor(input) {
+  const {sourceHead: head, baseSha: base, analysis: a, lineageEvidence: lineage, sources} = input;
+  const match = lineage?.comparison;
+  const finding = (code, path = STEAM3681_LAUNCHER) => Object.freeze({severity:'P0', code, summary:code, path});
+  const output = (eligible, findings, proofRefs = []) => Object.freeze({
+    schemaVersion: 'stephanos.windows-authority-specialist-review.v1',
+    eligible, clean: eligible && findings.length === 0,
+    reviewedPaths: eligible ? STEAM3681_PATHS : Object.freeze([]),
+    findings: Object.freeze(findings), proofRefs: Object.freeze(proofRefs),
+    ...REVIEW_AUTHORITY_BOUNDARY,
+    installerExecutionAuthority: false, signingAuthority: false, gameLaunchAuthority: false,
+    finalVerdict: eligible && findings.length === 0
+      ? 'WINDOWS_AUTHORITY_STARFIELD_STEAM_3681_EXACT_SOURCE_CHECKS_CLEAN'
+      : 'WINDOWS_AUTHORITY_STARFIELD_STEAM_3681_REVIEW_HELD',
+  });
+  const refs = STEAM3681_PATHS.map(path => 'proofs/changed-file/' + path);
+  if (input.repository !== STEAM3681_REPOSITORY || typeof head !== 'string' || !STEAM3681_REF.test(head)
+    || typeof base !== 'string' || !STEAM3681_REF.test(base) || head === base || head === STEAM3681_RETAINED_PARENT
+    || lineage?.schemaVersion !== 'stephanos.windows-authority-reconciliation-lineage.v1'
+    || lineage.repository !== input.repository || lineage.sourceHead !== head || lineage.sourceCommitSha !== head
+    || lineage.baseSha !== base || lineage.liveMainBeforeSha !== base || lineage.liveMainAfterSha !== base
+    || !ignitionDesktopArray(lineage.parents, 2)
+    || lineage.parents[0] !== STEAM3681_RETAINED_PARENT || lineage.parents[1] !== base
+    || match?.status !== 'ahead' || match.behindBy !== 0 || !Number.isSafeInteger(match.aheadBy) || match.aheadBy < 1
+    || match.baseCommitSha !== base || match.mergeBaseCommitSha !== base
+    || a?.schemaVersion !== 'stephanos.independent-security-analysis.v1'
+    || a.verdict !== 'findings' || a.finalVerdict !== 'INDEPENDENT_SECURITY_REVIEW_FINDINGS'
+    || a.counts?.P0 !== 2 || a.counts?.P1 !== 0 || a.counts?.P2 !== 0
+    || !ignitionDesktopArray(a.findings, 2)
+    || STEAM3681_UPSTREAM_ESCALATION_PATHS.some(path => a.findings.filter(f => f?.code === 'unsupported-high-risk-surface' && f.severity === 'P0' && f.path === path).length !== 1)
+    || !ignitionDesktopArray(a.proofRefs, refs.length)
+    || new Set(a.proofRefs).size !== refs.length || refs.some(ref => !a.proofRefs.includes(ref))) return output(false, []);
+
+  if (!ignitionDesktopArray(sources, STEAM3681_PATHS.length)) {
+    return output(true, [finding('starfield-steam-3681-complete-exact-source-required')]);
+  }
+  const byPath = new Map();
+  for (const source of sources) {
+    const fields = ['schemaVersion','repository','path','ref','exists','size','blobSha','content'];
+    if (!ignitionDesktopRecord(source, fields) || !STEAM3681_BLOBS.has(source.path) || byPath.has(source.path)
+      || source.schemaVersion !== 'stephanos.windows-authority-source.v1' || source.repository !== input.repository
+      || source.ref !== head || source.exists !== true || typeof source.content !== 'string'
+      || !Number.isSafeInteger(source.size) || source.size < 1 || source.size > 262144
+      || Buffer.byteLength(source.content) !== source.size || source.blobSha !== STEAM3681_BLOBS.get(source.path)
+      || gitBlobSha(source.content) !== source.blobSha) return output(true,[finding('starfield-steam-3681-source-estate-mismatch')]);
+    byPath.set(source.path,source);
+  }
+  if (!inspect3681SteamDispatch(byPath.get(STEAM3681_LAUNCHER).content)
+    || !/\$basicSteamButton\.Add_Click\(\{\s*Start-BasicSteamRequest -Mode Launch/.test(byPath.get(STEAM3681_SPLASH).content)
+    || !/\$form\.Add_Shown\(\{\s*Start-BasicSteamRequest -Mode Check/.test(byPath.get(STEAM3681_SPLASH).content))
+    return output(true,[finding('starfield-steam-3681-scope-or-click-boundary-mismatch')]);
+  return output(true,[],STEAM3681_PATHS.map(p=>'proofs/windows-authority-starfield-steam-3681/'+p+'@'+head+'#'+byPath.get(p).blobSha+':'+byPath.get(p).size));
+}
+
 export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
   // A caller-controlled root Proxy can execute traps inside any downstream
   // specialist before composite evidence classification begins. A revoked
@@ -988,6 +1216,9 @@ export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
   // Original #2315 source-only review, never an installed native-signer qualification.
   const mailboxNative = canonicalMailboxNative.analyzeWindowsAuthorityCanonicalMailboxNativeEvidenceReviewV1(input);
   if (mailboxNative.eligible) return mailboxNative;
+  if (input.prNumber === REVIEWER_3673_PR && input.branch === REVIEWER_3673_BRANCH) {
+    return analyzeReviewer3673ExactSuccessor(input);
+  }
   const sovereignReviewerProfileResult = sovereignReviewerProfile.analyzeWindowsAuthoritySovereignReviewerProfileReviewV1(input);
   if (sovereignReviewerProfileResult.eligible) return sovereignReviewerProfileResult;
   const sovereignFixedRuntimeResult = sovereignFixedRuntime.analyzeWindowsAuthoritySovereignFixedRuntimeReviewV1(input);
@@ -1010,6 +1241,10 @@ export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
   const starfieldPairedResult = starfieldVrLauncher.analyzeWindowsAuthorityStarfieldPairedReviewV1(input);
   if (starfieldPairedResult.eligible) return starfieldPairedResult;
 
+  if (input.prNumber === 3681 && input.branch === STEAM3681_BRANCH) {
+    const steam3681 = reviewSteam3681ExactSuccessor(input);
+    if (steam3681.eligible) return steam3681;
+  }
   const starfieldVrFourCardResult = starfieldVrLauncher.analyzeWindowsAuthorityStarfieldVrFourCardReviewV1(input);
   if (starfieldVrFourCardResult.eligible) return starfieldVrFourCardResult;
 

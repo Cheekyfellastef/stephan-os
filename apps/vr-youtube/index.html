@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>VR YouTube · Stephanos</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #070d18; color: #f1f6ff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at 65% 0%, #193751 0%, #070d18 76%); }
+    main { max-width: 73rem; margin: auto; padding: clamp(1.1rem, 4vw, 3.25rem); }
+    a { color: #a6edff; text-underline-offset: .24em; }
+    a:hover { color: #fff; }
+    a:focus-visible { outline: 3px solid #ffdb8b; outline-offset: 4px; }
+    .home { display: inline-flex; min-height: 2.75rem; align-items: center; }
+    .intro { padding-block: clamp(1.5rem, 5vw, 4rem) 1.6rem; }
+    .eyebrow { color: #b3d5ff; letter-spacing: .16em; text-transform: uppercase; font-size: .76rem; font-weight: 700; }
+    h1 { margin: .2rem 0 .65rem; font-size: clamp(2.4rem, 7vw, 4.8rem); line-height: 1; }
+    .intro p { max-width: 44rem; }
+    .screens { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; }
+    section { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; padding: 1.3rem; background: #111d30; border: 1px solid #354b67; border-top: 3px solid #76d9ef; border-radius: .85rem; }
+    section:nth-child(2) { border-top-color: #b6a5f8; }
+    section:nth-child(3) { border-top-color: #e6bb6d; }
+    section h2 { margin: .4rem 0 .3rem; font-size: 1.25rem; }
+    section h3 { margin: .3rem 0 0; font-size: 1rem; }
+    p { color: #c4d3ea; line-height: 1.6; margin: 0 0 1rem; }
+    .tag { display: inline-block; padding: .35rem .55rem; border: 1px solid #4d617e; border-radius: .32rem; color: #e0ebff; font-size: .78rem; font-weight: 700; }
+    .action { margin-top: auto; display: inline-flex; align-items: center; padding: .65rem .8rem; min-height: 2.75rem; font-weight: 700; border: 1px solid #53738d; border-radius: .45rem; }
+    .quest { margin: 1.35rem 0 0; padding: 1rem 1.2rem; border-left: .2rem solid #76d9ef; background: #0c1728; }
+    .quest p { margin: .4rem 0 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="home" href="../../index.html">← Return to Command Deck</a>
+    <header class="intro">
+      <div class="eyebrow">Stephanos · VR viewing room</div>
+      <h1>VR YouTube</h1>
+      <p>Choose a flat screening or an immersive video. Videos play through YouTube, not inside Stephanos.</p>
+    </header>
+    <div class="screens">
+      <section aria-labelledby="flat-title">
+        <span class="tag">Flat · 2D</span>
+        <h2 id="flat-title">Flat screenings</h2>
+        <h3>Spring</h3>
+        <p>Blender Studio’s open movie. Watch on a flat screen, including in Quest panel mode. This film is not stereoscopic VR.</p>
+        <a class="action" href="https://www.youtube.com/watch?v=WhWc3b3KhnY" target="_blank" rel="noopener noreferrer">Watch Spring on YouTube</a>
+      </section>
+      <section aria-labelledby="immersive-title">
+        <span class="tag">VR180 · Uploader-reported stereo</span>
+        <h2 id="immersive-title">Immersive YouTube</h2>
+        <h3>Balu – Beautiful Forest Wildlife in VR180</h3>
+        <p>The creator describes two-eye 3D VR180. Quest playback has not been checked.</p>
+        <a class="action" href="https://www.youtube.com/watch?v=74F6lAOLtyA" target="_blank" rel="noopener noreferrer">Open Balu on YouTube</a>
+      </section>
+      <section aria-labelledby="lab-title">
+        <span class="tag">Prototype · Not ready to watch</span>
+        <h2 id="lab-title">Lab screenings</h2>
+        <p>No Stephanos-produced 3D screenings are ready for Quest yet. The flat reference is not a conversion.</p>
+        <a class="action" href="../vr-research-lab/index.html">Open VR Research Lab</a>
+      </section>
+    </div>
+    <aside class="quest" aria-label="How to watch on Quest">
+      <strong>On Quest 3</strong>
+      <p>If the browser shows a flat video, open the <a href="https://www.meta.com/en-gb/experiences/youtube/2002317119880945/" target="_blank" rel="noopener noreferrer">official YouTube app</a> on your headset, search the video title and select the VR180 filter. The app also offers a 360° filter. <a href="https://support.google.com/youtube/answer/7205134?hl=en-GB" target="_blank" rel="noopener noreferrer">Official YouTube VR instructions</a>.</p>
+    </aside>
+  </main>
+</body>
+</html>

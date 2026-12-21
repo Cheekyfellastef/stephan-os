@@ -1520,6 +1520,53 @@ async function processFixedSourceTaskInWorker(options) {
 }
 
 
+const GENERIC_PICKUP_HOLD_ADAPTERS_V1 = new Set([
+  'codex','stephanos-native','openclaw-standalone','openclaw-local','openclaw-readonly',
+]);
+const GENERIC_PICKUP_HOLD_CODES_V1 = new Set([
+  'MISSION_WORKER_PROCESSING_CLAIM_IDENTITY_UNPROVEN',
+  'MISSION_WORKER_PROCESSING_CLAIM_IDENTITY_CHANGED',
+  'MISSION_WORKER_PROCESSING_CLAIM_BYTES_CHANGED',
+  'MISSION_WORKER_PICKUP_STATE_CHANGED_BEFORE_RECEIPT',
+  'MISSION_WORKER_PICKUP_AUDIT_UNPROVEN',
+  'MISSION_WORKER_PICKUP_AUDIT_MOVED',
+  'MISSION_WORKER_PICKUP_AUDIT_NOT_DURABLE',
+  'MISSION_WORKER_PICKUP_AUDIT_RETRY_EXHAUSTED',
+  'MISSION_WORKER_PICKUP_AUDIT_RECOVERY_REQUIRED',
+]);
+
+async function observeGenericWorkerPickupHoldV1(diagnostic, grant, options) {
+  if(diagnostic?.schemaVersion!=='stephanos.mission-worker-processing-claim.v1'
+    || diagnostic.recoveryDisposition!=='ORIGINAL_PROCESSING_RETAINED'
+    || diagnostic.missionId!==grant.missionId || diagnostic.actionId!==grant.actionId
+    || diagnostic.adapter!==grant.adapter || !GENERIC_PICKUP_HOLD_ADAPTERS_V1.has(grant.adapter)) return null;
+  // Never preserve raw I/O messages, pathnames, process output or grant bytes.
+  const blocker=GENERIC_PICKUP_HOLD_CODES_V1.has(diagnostic.reason)
+    ?diagnostic.reason:'MISSION_WORKER_PICKUP_CUSTODY_UNPROVEN';
+  const {missionId,actionId,adapter,sourceRevision}=grant;
+  const result={processed:false,reason:'MISSION_WORKER_PICKUP_CUSTODY_HELD',
+    finalVerdict:'MISSION_WORKER_PICKUP_CUSTODY_HELD',missionId,actionId,adapter,blocker,
+    holdDiagnosticPublished:false,holdDiagnosticRef:null,
+    holdDiagnosticBlocker:'HOLD_DIAGNOSTIC_PUBLICATION_UNPROVEN'};
+  try {
+    const proofId='worker-pickup-held-'+fixedSourceHash(Buffer.from(JSON.stringify([
+      grant.repository,missionId,actionId,adapter,sourceRevision,blocker,
+    ]))).slice(0,24);
+    const ref='proof/'+proofId+'.json';
+    const record=createSharedWorkspaceProofRecord({proofId,participantId:'mission-worker',
+      timestampUtc:new Date().toISOString(),correlationId:actionId,status:'HELD',
+      relatedIssue:Number.isSafeInteger(grant.issueNumber)&&grant.issueNumber>0?'#'+grant.issueNumber:'',
+      proofRefs:[ref],summary:JSON.stringify({reason:blocker,missionId,actionId,adapter,sourceHead:sourceRevision,
+        processingDisposition:'NO_REQUEUE_CUSTODY_UNPROVEN',claimReleaseAuthority:false,replayAllowed:false})});
+    const written=await writeAtomicJson(options.sharedWorkspaceRoot,['proof',proofId+'.json'],record,{repoRoot:options.repoRoot});
+    if(written.ok===true && JSON.stringify(JSON.parse(fixedSourceFile(written.path,65536).bytes.toString('utf8')))
+        ===JSON.stringify(record)) {
+      result.holdDiagnosticPublished=true; result.holdDiagnosticRef=ref; result.holdDiagnosticBlocker='';
+    }
+  } catch { /* The typed tick hold is still real; no durable proof is claimed. */ }
+  return Object.freeze(result);
+}
+
 export async function runMissionWorkerTick(options = {}) {
   let actionGrant = options.actionGrant;
   const grantCheck = selectGrantedMissionWorkerQueueItem([], actionGrant);
@@ -1581,7 +1628,17 @@ export async function runMissionWorkerTick(options = {}) {
   if (!selection.ok) {
     return { publish, processed: { processed: false, reason: selection.reason } };
   }
-  let processed;
+  let processed, pickupHold=null;
+  if (GENERIC_PICKUP_HOLD_ADAPTERS_V1.has(selection.entry.adapter)) {
+    workerOptions.onPendingQueueDiagnostic = async diagnostic => {
+      const observed=await observeGenericWorkerPickupHoldV1(diagnostic,actionGrant,workerOptions);
+      if(observed) pickupHold=observed;
+      if(typeof options.onPendingQueueDiagnostic==='function') {
+        try { await options.onPendingQueueDiagnostic(diagnostic); }
+        catch { /* An optional observer cannot change the original hold. */ }
+      }
+    };
+  }
   if (selection.entry.adapter === 'forge-publication') {
     processed = await processNextForgePublicationItem({
       ...workerOptions,
@@ -1632,7 +1689,7 @@ export async function runMissionWorkerTick(options = {}) {
   } else {
     processed = { processed: false, reason: 'granted-action-adapter-not-supported-by-worker' };
   }
-  return { publish, actionGrant, processed };
+  return { publish, actionGrant, processed:pickupHold && processed?.processed!==true?pickupHold:processed };
 }
 
 async function main() {

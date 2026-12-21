@@ -115,5 +115,18 @@ test('selecting a key or Shift animates the real cap, then releases without addi
 test('offline shell carries the keycap renderer and changes its asset epoch', () => {
   const source = readFileSync(new URL('../apps/spatial-bridge/service-worker.js', import.meta.url), 'utf8');
   assert.match(source, /\.\/holodeck-keycaps-v1\.mjs/);
-  assert.match(source, /stephanos-spatial-workspace-v1-shared-checkpoint-v10/);
+  const checkEpoch = worker => {
+    const cache=/^const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v([1-9]\d*)';$/m.exec(worker);
+    assert.ok(cache&&Number(cache[1])>=14,'fresh Gate cache epoch required');
+    const core=/^const CORE_ASSETS = \[([\s\S]*?)^\];$/m.exec(worker)?.[1] || '';
+    for(const name of ['holodeck-keycaps-v1.mjs','gate-room-geometry-v1.mjs','holodeck-gate-room-v1.mjs',
+      'holodeck-corridor-integration-v1.mjs','holodeck-multi-region-collision-v1.mjs']) {
+      assert.equal(core.split("'./"+name+"'").length,2,'mandatory cache asset: '+name);
+    }
+    return cache[1];
+  };
+  const epoch=checkEpoch(source);
+  checkEpoch(source.replace('-v'+epoch+"';",'-v'+(Number(epoch)+1)+"';"));
+  assert.throws(()=>checkEpoch(source.replace("'./holodeck-keycaps-v1.mjs',",'')),/mandatory cache asset/);
+  assert.throws(()=>checkEpoch(source.replace('-v'+epoch+"';","-v13';")),/fresh Gate cache epoch/);
 });

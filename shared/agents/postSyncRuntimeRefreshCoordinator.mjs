@@ -395,6 +395,10 @@ const OPENCLAW_APPROVAL_EXEMPT_EXACT = new Set([
   // The specialist review model is imported by backend-side protected merge
   // adapters; it is not the running OpenClaw gateway or its plugin bundle.
   'shared/agents/openClawBuilderProviderSpecialistReviewSuccessorV1.mjs',
+  // These unbound product modules are outside the fixed Gateway bundle.
+  // Preserve their existing backend/worker adoption routes.
+  'shared/agents/openclawAutoReplyIntegrationV1.mjs',
+  'shared/agents/openclawChatTunnelOwnershipHandoffV1.mjs',
   'scripts/windows/repair-openclaw-full-stack.ps1',
 ]);
 
@@ -412,6 +416,11 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // Imported or forked only by the automatic-reply test/fixture chain.
+  'shared/agents/fixtures/openclawAutoReplyCrashWorkerV1.mjs',
+  'shared/agents/fixtures/openclawAutoReplyTestFixturesV1.mjs',
+  // The GitHub Actions escrow steps import this exact helper; no resident target does.
+  'scripts/codex-patch-escrow-publisher.mjs',
   // Reviewed #3616 recovery support is not imported by an admitted live host.
   // These exact offline inputs and model tests confer no native recovery,
   // installation, process, lock, provider, capture or game-launch authority.
@@ -509,6 +518,7 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/sovereign-installed-reviewer-v1.mjs',
   'scripts/sovereign-installed-reviewer-loader-v1.mjs',
   'scripts/build-sovereign-reviewer-installation-v1.mjs',
+  'scripts/sovereign-reviewer-preflight.mjs',
   'shared/agents/sovereignInstalledReviewerProfileV1.mjs',
   'scripts/windows/SovereignReviewerProfileV1.cs',
   'scripts/windows/SovereignReviewerHostV1.cs',
@@ -735,6 +745,8 @@ function isUiPath(path) {
     // This exact stylesheet is imported by stephanos-ui/src/main.jsx.
     // Classify it as a UI reload, not no-runtime or a generic styles allowance.
     || path === 'shared/styles/stephanos-card-layout.css'
+    // CapabilityRadarTile.jsx statically imports this exact shared module.
+    || path === 'shared/capability-radar/capabilitySources.mjs'
   // Skill Forge modules are directly imported by stephanos-ui components:
   // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs
   // - They must trigger UI refresh to update browser-bundled projections.
@@ -977,6 +989,35 @@ const strictHead = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(v
 const strictTimestamp = value => typeof value === 'string' && value.length === 24
   && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 
+const UI_REFRESH_FAILURE_PHASES = new Set(['HEAD_CHECK', 'BUILD', 'VERIFY', 'HEALTH_PROBE',
+  'RESTART_REQUEST', 'STOP_WAIT', 'DETACHED_START', 'EXACT_HEAD_PROOF']);
+const UI_REFRESH_ERROR_CLASSES = new Set(['ERROR', 'TYPE_ERROR', 'RANGE_ERROR', 'SYNTAX_ERROR',
+  'REFERENCE_ERROR', 'URI_ERROR', 'EVAL_ERROR', 'AGGREGATE_ERROR']);
+const UI_PROOF_SAMPLE_FIELDS = Object.freeze(['healthOk', 'distOk', 'gitCommitMatches', 'runtimeMarkerMatches']);
+const UI_PROOF_SAMPLE_OUTCOMES = new Set(['NEGATIVE', 'THREW', 'NO_SAMPLE']);
+function ownDiagnosticField(value, key) {
+  if (!value || typeof value !== 'object' || nodeTypes.isProxy(value)) return undefined;
+  const field = Object.getOwnPropertyDescriptor(value, key);
+  return field && Object.hasOwn(field, 'value') ? field.value : undefined;
+}
+function projectUiProofSample(value) {
+  const outcome = nodeTypes.isProxy(value) || Array.isArray(value) ? undefined : ownDiagnosticField(value, 'outcome');
+  const sample = { outcome: UI_PROOF_SAMPLE_OUTCOMES.has(outcome) ? outcome : 'NO_SAMPLE' };
+  for (const key of UI_PROOF_SAMPLE_FIELDS) {
+    const field = sample.outcome === 'NEGATIVE' ? ownDiagnosticField(value, key) : undefined;
+    sample[key] = typeof field === 'boolean' ? field : null;
+  }
+  return Object.freeze(sample);
+}
+function projectUiRefreshFailure(value) {
+  const phase = ownDiagnosticField(value, 'phase');
+  const errorClass = ownDiagnosticField(value, 'errorClass');
+  const proofSample = phase === 'EXACT_HEAD_PROOF' ? ownDiagnosticField(value, 'proofSample') : undefined;
+  return Object.freeze({ phase: UI_REFRESH_FAILURE_PHASES.has(phase) ? phase : 'UNKNOWN',
+    errorClass: UI_REFRESH_ERROR_CLASSES.has(errorClass) ? errorClass : 'UNKNOWN',
+    ...(proofSample !== undefined ? { proofSample: projectUiProofSample(proofSample) } : {}) });
+}
+
 export function projectPostSyncTargetFailureHistory(value, { expectedSourceHead = '', nowMs } = {}) {
   if (!value || Array.isArray(value) || value.schemaVersion !== POST_SYNC_TARGET_FAILURE_HISTORY_SCHEMA
     || !strictHead(value.expectedSourceHead) || (expectedSourceHead && value.expectedSourceHead !== expectedSourceHead)
@@ -992,8 +1033,11 @@ export function projectPostSyncTargetFailureHistory(value, { expectedSourceHead 
       || (row.failureKind === 'INVOCATION_FAILED' && (row.blocker !== 'REFRESH_TARGET_INVOCATION_FAILED' || row.reportedSourceHead !== ''))
       || (row.failureKind === 'HANDLER_MISSING' && (row.blocker !== 'REFRESH_TARGET_HANDLER_MISSING' || row.reportedSourceHead !== ''))) return null;
     seen.add(row.targetId);
+    const uiFailure = row.targetId === POST_SYNC_REFRESH_TARGETS.UI_4173 && row.failureKind === 'INVOCATION_FAILED'
+      && Object.hasOwn(row, 'uiRefreshFailure')
+      ? { uiRefreshFailure: projectUiRefreshFailure(ownDiagnosticField(row, 'uiRefreshFailure')) } : {};
     failures.push(Object.freeze({ targetId: row.targetId, failureKind: row.failureKind,
-      observedAtUtc: row.observedAtUtc, reportedSourceHead: row.reportedSourceHead, blocker: row.blocker }));
+      observedAtUtc: row.observedAtUtc, reportedSourceHead: row.reportedSourceHead, blocker: row.blocker, ...uiFailure }));
   }
   return Object.freeze({ schemaVersion: POST_SYNC_TARGET_FAILURE_HISTORY_SCHEMA,
     expectedSourceHead: value.expectedSourceHead,
@@ -1006,7 +1050,7 @@ export function projectPostSyncTargetFailureHistory(value, { expectedSourceHead 
 // retires its own refusal; replayed/resumed rows never become new observations.
 // This memory is never an input to resultPass, resumable results or debt proof.
 export function reducePostSyncTargetFailureHistory(previous, {
-  expectedSourceHead, observedAtUtc, nowMs, targetId, result, failureKind = '',
+  expectedSourceHead, observedAtUtc, nowMs, targetId, result, failureKind = '', uiRefreshFailure,
 } = {}) {
   const retained = projectPostSyncTargetFailureHistory(previous, { expectedSourceHead, nowMs });
   if (!strictHead(expectedSourceHead) || !Number.isFinite(nowMs) || !strictTimestamp(observedAtUtc)
@@ -1029,7 +1073,8 @@ export function reducePostSyncTargetFailureHistory(previous, {
       : TARGET_FAILURE_CODES.has(result?.blocker) ? result.blocker : 'REFRESH_TARGET_PROOF_FAILED';
   failures.push({ targetId, failureKind, observedAtUtc,
     reportedSourceHead: failureKind === 'RESULT_UNPROVEN' && strictHead(result?.sourceHead) ? result.sourceHead : '',
-    blocker });
+    blocker, ...(targetId === POST_SYNC_REFRESH_TARGETS.UI_4173 && failureKind === 'INVOCATION_FAILED'
+      ? { uiRefreshFailure: projectUiRefreshFailure(uiRefreshFailure) } : {}) });
   return projectPostSyncTargetFailureHistory({ schemaVersion: POST_SYNC_TARGET_FAILURE_HISTORY_SCHEMA,
     expectedSourceHead, failures }, { expectedSourceHead, nowMs });
 }
@@ -1135,13 +1180,16 @@ export async function executePostSyncRefreshPlan({
     try {
       result = await handler({ beforeHead, afterHead, targetId, plan });
     } catch (error) {
-      const publicationFailure = await checkpoint({ targetId, failureKind: 'INVOCATION_FAILED' });
+      const uiFailure = targetId === POST_SYNC_REFRESH_TARGETS.UI_4173
+        ? { uiRefreshFailure: projectUiRefreshFailure(ownDiagnosticField(error, 'uiRefreshFailure')) } : {};
+      const publicationFailure = await checkpoint({ targetId, failureKind: 'INVOCATION_FAILED', ...uiFailure });
       if (publicationFailure) return publicationFailure;
       return Object.freeze({
         ok: false,
         classification: POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_REFRESH_FAILED,
         blocker: `REFRESH_EXECUTION_FAILED:${targetId}`,
         error: error?.message || String(error),
+        ...uiFailure,
         plan,
         exactHeadProofOk: false,
         results: Object.freeze(results),

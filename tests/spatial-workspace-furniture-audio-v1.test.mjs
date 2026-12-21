@@ -162,5 +162,37 @@ test('launcher exposes persistent furniture and real device testing without inve
   assert.match(worker,/holodeck-furniture-v1\.mjs/);
   assert.match(worker,/holodeck-furniture-bounds-v1\.mjs/);
   assert.match(worker,/holodeck-audio-v1\.mjs/);
-  assert.match(worker,/stephanos-spatial-workspace-v1-shared-checkpoint-v10/);
+  assertGateCacheContract(worker);
+  const cacheVersion=/^(const CACHE_NAME = '.*-v)([1-9]\d*)(';)$/m.exec(worker);
+  assert.ok(cacheVersion,'the version bump control must find the active cache key');
+  const [,prefix,epoch,suffix]=cacheVersion;
+  assertGateCacheContract(worker.replace(cacheVersion[0],prefix+String(Number(epoch)+1)+suffix));
+  for(const asset of GATE_CACHE_MODULES) {
+    assert.throws(()=>assertGateCacheContract(worker.replace("'"+asset+"',",'')),/mandatory Gate cache member/);
+  }
 });
+
+const GATE_CACHE_MODULES = [
+  './gate-room-geometry-v1.mjs',
+  './holodeck-gate-room-v1.mjs',
+  './holodeck-corridor-integration-v1.mjs',
+  './holodeck-multi-region-collision-v1.mjs',
+];
+
+function assertGateCacheContract(worker) {
+  const prefix=/^const CACHE_PREFIX = '([^']+)';$/m.exec(worker)?.[1];
+  const name=/^const CACHE_NAME = '([^']+)';$/m.exec(worker)?.[1];
+  assert.equal(prefix,'stephanos-spatial-workspace-v1-');
+  assert.ok(name?.startsWith(prefix),'cache key must belong to the scoped cleanup namespace');
+  assert.match(name.slice(prefix.length),/^preview-camera-v[1-9]\d*$/);
+  assert.ok(Number(name.split('-v').at(-1))>=14,'Gate offline cache must not reuse the v13 key');
+  const array=/^const CORE_ASSETS = \[([\s\S]*?)^\];$/m.exec(worker)?.[1];
+  assert.ok(array,'missing authoritative precache array');
+  const assets=array.trim().split('\n').filter(line=>line.trim()).map(line=>/^\s*'([^']+)'[,]?\s*$/.exec(line)?.[1]);
+  assert.ok(assets.every(asset=>asset==='./'||/^(?:\.\/|\.{2}\/\.{2}\/shared\/(?:runtime|vr)\/)[a-z0-9._-]+$/i.test(asset)),
+    'precache must contain only bounded public shell asset paths');
+  assert.equal(new Set(assets).size,assets.length,'duplicate mandatory cache asset');
+  for(const asset of GATE_CACHE_MODULES) assert.ok(assets.includes(asset),'mandatory Gate cache member: '+asset);
+  assert.match(worker,/event\.request\.headers\?\.has\?\.\('authorization'\)/);
+  assert.match(worker,/url\.origin!==self\.location\.origin \|\| url\.search \|\| !STATIC_PATHS\.has\(url\.pathname\)/);
+}
