@@ -1847,3 +1847,42 @@ test('opaque PowerShell census reads the same live process under the genuine nor
   assert.ok(result.commandLength>0&&result.commandLength<=32760);
   assert.ok(result.elapsed>=0&&result.elapsed<=5000);
 });
+
+test('RDR2 with no headset process protects against repeated same-session Ollama runners only', {skip:!windows}, () => {
+  const rows = run(String.raw`
+    $game=[pscustomobject]@{Id=833;SessionId=1;HasExited=$false;ProcessName='RDR2';Path='E:\SteamLibrary\steamapps\common\Red Dead Redemption 2\RDR2.exe'}
+    $script:kills=0
+    function Get-Process {param($Name,$ErrorAction)
+      if($Name -eq 'RDR2'){return $game}
+      if($Name -ne 'llama-server'){throw 'unexpected inventory'}
+      foreach($session in 1,2){
+        foreach($root in 'Programs\Ollama\lib\ollama','Programs\Other'){
+          $p=[pscustomobject]@{Handle=1;HasExited=$false;SessionId=$session;Path=(Join-Path $env:LOCALAPPDATA "$root\llama-server.exe")}
+          $p|Add-Member ScriptMethod Kill {$script:kills++}
+          $p|Add-Member ScriptMethod WaitForExit {return $true}
+          $p|Add-Member ScriptMethod Dispose {}
+          $p
+        }
+      }
+    }
+    function Get-ProfileOverride {return $null}
+    $CooldownSeconds=90;$ReleaseGraceSeconds=45
+    $signal=Get-FlatGameSignal
+    $signal|Add-Member NoteProperty gameProcessName $signal.processName
+    $signal|Add-Member NoteProperty gameProcessId $signal.processId
+    $signal|Add-Member NoteProperty airLinkActive $false
+    $profile=Resolve-GamingProfile -Signal $signal
+    $effective=[pscustomobject]@{active=$true;profile=$profile;overrideMode='AUTO'}
+    $counts=@()
+    foreach($mode in 'AUTO','AUTO','FORCE_OFF','inactive','reused','foreign'){
+      $effective.overrideMode=$mode
+      $effective.active=($mode -ne 'inactive')
+      $game.Id=if($mode -eq 'reused'){999}else{833}
+      if($mode -eq 'foreign'){$game.Path='C:\Other\RDR2.exe'}
+      Protect-Rdr2Inference -Signal $signal -Effective $effective
+      $counts+=$script:kills
+    }
+    ConvertTo-Json -InputObject $counts -Compress
+  `);
+  assert.deepEqual(rows,[1,2,2,2,2,2]);
+});

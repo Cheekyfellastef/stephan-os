@@ -1,3 +1,4 @@
+import { inspectStephanosNativeCapacityGamingAdmissionV1 } from './stephanosNativeCapacityGamingAdmissionV1.mjs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { throwIfWorkspaceReadAborted, waitForWorkspaceRead } from '../runtime/workspaceReadCancellation.mjs';
@@ -377,8 +378,19 @@ export async function readSharedWorkspaceDashboardFeed(input = {}) {
   const resolved = resolveSharedWorkspacePath({ root: input.root, env: input.env, repoRoot: input.repoRoot, segments: [] });
   const records = emptyRecords();
   const errors = [];
+  // Defer only advisory history. No cached proofs may masquerade as current.
+  const admission = resolved.ok && inspectStephanosNativeCapacityGamingAdmissionV1({
+    workspaceRoot: resolved.root, repoRoot: input.repoRoot, env: input.env,
+  });
+  const gamingHistoryDeferred = Boolean(admission && (
+    admission.reason === 'native-capacity-gaming-prepare-pending'
+    || admission.governorPermission?.failed.some(key =>
+      ['ACTIVE', 'FLAT_GAME', 'AIR_LINK', 'COOLDOWN', 'PREPARE_LEASE'].includes(key))
+  ));
   if (resolved.ok) {
     const directories = Object.entries(DIRECTORY_BY_KIND).filter(([directory]) => !(
+      gamingHistoryDeferred && (directory === 'proof' || HISTORICAL_DIRECTORIES.has(directory))
+    ) && !(
       recordScope === SHARED_WORKSPACE_FEED_RECORD_SCOPES.CURRENT_STATE
       && HISTORICAL_DIRECTORIES.has(directory)
     ));
@@ -427,6 +439,11 @@ export async function readSharedWorkspaceDashboardFeed(input = {}) {
     ? await readSharedWorkspaceBrainStateStatus(resolved.root, { repoRoot: input.repoRoot, env: input.env, nowMs })
     : projectSharedWorkspaceBrainStateV1({ statusRecords: [], nowMs });
   const classification = classifyFeed({ resolved, records, projection, errors });
+  if (gamingHistoryDeferred && !errors.length) {
+    classification.state = DASHBOARD_FEED_STATES.STALE;
+    classification.reason = 'GAMING_HISTORY_DEFERRED';
+    classification.exactNextAction = 'Refresh after gaming cooldown to read historical evidence.';
+  }
   throwIfWorkspaceReadAborted(input.signal);
   return Object.freeze({
     schemaVersion: SHARED_WORKSPACE_DASHBOARD_FEED_SCHEMA_VERSION,
@@ -439,8 +456,9 @@ export async function readSharedWorkspaceDashboardFeed(input = {}) {
     polling,
     workspaceRoot: resolved.ok ? resolved.root : 'UNKNOWN',
     records,
+    gamingHistoryDeferred,
     proofIndex: projectSharedWorkspaceProofIndexV1({
-      sourceAvailable: resolved.ok,
+      sourceAvailable: resolved.ok && !gamingHistoryDeferred,
       proofRecords: records.proofRecords,
       receiptRecords: records.receiptRecords,
       goalRecords: records.goalRecords,

@@ -1057,7 +1057,32 @@ function Get-ParentProcessInfo {
     }
 }
 
+function Get-Rdr2GamingProcess {
+    # The launcher can have a window before the renderer does. Only the actual
+    # Steam game under steamapps qualifies for the extra runner guard.
+    foreach ($game in @(Get-Process -Name 'RDR2' -ErrorAction SilentlyContinue)) {
+        try {
+            if ($game.ProcessName -ine 'RDR2') { continue }
+            if ($game.Path -match '^[A-Za-z]:\\(?:[^\\]+\\)*steamapps\\common\\Red Dead Redemption 2\\RDR2\.exe$') { return $game }
+        } catch {}
+    }
+    return $null
+}
+
 function Get-FlatGameSignal {
+    $game = Get-Rdr2GamingProcess
+    if ($game) {
+        return [pscustomobject]@{
+            active = $true
+            processId = [int]$game.Id
+            processName = 'RDR2'
+            executablePath = [string]$game.Path
+            parentProcessId = 0
+            parentProcessName = ''
+            parentExecutablePath = ''
+            reason = 'known-game-process-active'
+        }
+    }
     $knownProcessNames = @(
         'Starfield',
         'Cyberpunk2077',
@@ -1420,7 +1445,7 @@ function Resolve-GamingProfile {
     $parkAllModels = $false
     $cooldown = [Math]::Max([Math]::Max(30, $CooldownSeconds), [Math]::Max(5, $ReleaseGraceSeconds))
 
-    if ($Signal.airLinkActive) {
+    if ($Signal.airLinkActive -or $process -ieq 'RDR2') {
         $name = 'vr-maximum'
         $minFree = 12288
         $parkAllModels = $true
@@ -1895,6 +1920,31 @@ function Resolve-EffectiveState {
     }
 }
 
+function Protect-Rdr2Inference {
+    param($Signal, $Effective)
+    if (-not $Effective.active -or -not $Effective.profile.parkAllModels -or
+        $Signal.gameProcessName -ine 'RDR2' -or $Effective.overrideMode -eq 'FORCE_OFF') { return }
+    Assert-GovernorMutationOwner
+    $game = Get-Rdr2GamingProcess
+    if (-not $game -or $game.Id -ne $Signal.gameProcessId) { return }
+    # Keep the server alive for recovery. Only evict this user's installed
+    # inference runner. Never act on a recycled PID or a name-only match.
+    $base = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\lib\ollama\'
+    foreach ($runner in @(Get-Process -Name 'llama-server' -ErrorAction SilentlyContinue)) {
+        try {
+            # Retain a handle before checking identity and signalling exit.
+            if (-not $runner.Handle -or $runner.HasExited) { continue }
+            $path = [string]$runner.Path
+            if (-not $path.StartsWith($base, [StringComparison]::OrdinalIgnoreCase) -or
+                [IO.Path]::GetFileName($path) -ine 'llama-server.exe' -or
+                $runner.SessionId -ne $game.SessionId -or $game.HasExited) { continue }
+            $runner.Kill()
+            if (-not $runner.WaitForExit(500)) { Set-GovernorDependencyUnknown }
+        } catch { Set-GovernorDependencyUnknown }
+        finally { $runner.Dispose() }
+    }
+}
+
 function Invoke-Reconcile {
     param($Signal, $Effective, $PriorState)
 
@@ -1903,6 +1953,7 @@ function Invoke-Reconcile {
     $script:governorDependencyHealthy = $true
     $script:governorNativeClock = [Diagnostics.Stopwatch]::StartNew()
     try {
+    Protect-Rdr2Inference -Signal $Signal -Effective $Effective
     Start-GovernorCpuProbeContinuity -Signal $Signal -Effective $Effective
     $gpuBefore = Get-GpuSnapshot
     $parkAllModels = [bool]($Effective.active -and $Effective.profile.parkAllModels)
