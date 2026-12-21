@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { windowsBootInstaller, services, preflightReboot, requestRebootOnce, verifyReturn, commissionPrelogin, matchesNativeBoot } from './sovereignCommanderRebootV1.mjs';
+import { checkNativeInventory, windowsBootInstaller, services, preflightReboot, requestRebootOnce, verifyReturn, commissionPrelogin, matchesNativeBoot } from './sovereignCommanderRebootV1.mjs';
 
 const now = Date.now();
 const identity = { requestId:'test-reboot-0001', machineHash:'a'.repeat(64),
@@ -165,4 +165,16 @@ test('foreign changes survive rollback and block replay',async()=>{
   assert.equal((await commissionPrelogin(identity.sourceHead,f.installer)).state,'UNKNOWN');
   assert.equal(f.state.get(services[2]),'f'.repeat(64));
   assert.equal(f.state.get(services[0]),'1'.repeat(64));
+});
+
+test('native inventory matches six distinct services and never grants reboot',()=>{
+  const head=identity.sourceHead;
+  const r={schema:'stephanos.prelogin.inspection.v1', head, rebootAllowed:false,preloginProven:false,
+    tasks:services.map(slot=>({slot,migrationHold:'',changeRequired:true}))};
+  assert.deepEqual(checkNativeInventory(head,r),{state:'INSPECTED',holds:[],changes:services,rebootAllowed:false});
+  for(const delta of [{head:'0'.repeat(40)},{tasks:r.tasks.slice(1)},{rebootAllowed:true},
+      {tasks:r.tasks.map(()=>r.tasks[0])},{preloginProven:true}])
+    assert.equal(checkNativeInventory(head,{...r,...delta}).state,'BLOCKED');
+  r.tasks[0].migrationHold='OPENCLAW_WORKING_DIRECTORY_MIGRATION_REQUIRED';
+  assert.deepEqual(checkNativeInventory(head,r).holds,['openclaw-gateway']);
 });

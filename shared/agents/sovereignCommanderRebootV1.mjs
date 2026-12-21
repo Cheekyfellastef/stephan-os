@@ -1,5 +1,6 @@
 // Internal adapter for the maintenance owner. Never accept proof, ports or callbacks
 // from a mailbox body. Missing native adapters leave reboot unavailable.
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 export const services = Object.freeze([
@@ -197,4 +198,36 @@ export function windowsBootInstaller(owner) {
       });
     },
   };
+}
+
+export function checkNativeInventory(head, report) {
+  const blocked = denied('NATIVE_INVENTORY_INVALID');
+  if (!sha(head,40) || report?.head !== head || report.schema !== 'stephanos.prelogin.inspection.v1'
+      || report.rebootAllowed !== false || report.preloginProven !== false
+      || !Array.isArray(report.tasks) || report.tasks.length !== services.length) return blocked;
+  const changes = [], holds = [];
+  for (const slot of services) {
+    const row = report.tasks.find(item => item?.slot === slot);
+    if (typeof row?.changeRequired !== 'boolean' || typeof row.migrationHold !== 'string') return blocked;
+    if (row.migrationHold !== '') holds.push(slot);
+    if (row.changeRequired) changes.push(slot);
+  }
+  return {state:holds.length?'BLOCKED':'INSPECTED', holds, changes, rebootAllowed:false};
+}
+
+export function inspectWindowsBoot(head) {
+  if (!sha(head,40) || process.platform !== 'win32') return denied('WINDOWS_SOURCE_REQUIRED');
+  const installer = fileURLToPath(new URL('../../scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1',import.meta.url));
+  const result = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoProfile','-NonInteractive','-File',installer,'-ExpectedHead',head,'-InspectPrelogin'],
+    {shell:false,windowsHide:true,timeout:30000,maxBuffer:32768,encoding:'utf8'});
+  if (result.status !== 0 || result.error || result.signal) return denied('WINDOWS_INSPECTION_FAILED');
+  try { return checkNativeInventory(head,JSON.parse(result.stdout)); }
+  catch { return denied('NATIVE_INVENTORY_INVALID'); }
+}
+
+export async function commissionWindowsBoot(head, owner) {
+  const inspection = inspectWindowsBoot(head);
+  if (inspection.state !== 'INSPECTED') return inspection;
+  return commissionPrelogin(head, windowsBootInstaller(owner));
 }
