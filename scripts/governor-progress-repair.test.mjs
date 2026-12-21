@@ -1855,12 +1855,20 @@ test('RDR2 with no headset process protects against repeated same-session Ollama
     $ownerSession=[Diagnostics.Process]::GetCurrentProcess().SessionId
     $game=[pscustomobject]@{Id=833;SessionId=$ownerSession;HasExited=$false;ProcessName='RDR2';Path='E:\SteamLibrary\steamapps\common\Red Dead Redemption 2\RDR2.exe'}
     $script:kills=0
-    function Get-Process {param($Name,$ErrorAction)
+    $fixtureBirth=[datetime]::UtcNow.AddMinutes(-2)
+    function Get-Process {param($Name,$ErrorAction,$Id)
+      if($Id -eq 741){
+        $fresh=[pscustomobject]@{SessionId=$ownerSession;StartTime=$fixtureBirth;HasExited=$false}
+        if($mode -eq 'runner-session'){$fresh.SessionId++}
+        if($mode -eq 'runner-reused'){$fresh.StartTime=$fixtureBirth.AddTicks(1)}
+        $fresh|Add-Member ScriptMethod Dispose {}
+        return $fresh
+      }
       if($Name -eq 'RDR2'){return $game}
       if($Name -ne 'llama-server'){throw 'unexpected inventory'}
       foreach($session in @($ownerSession,($ownerSession+1))){
         foreach($root in 'Programs\Ollama\lib\ollama','Programs\Other'){
-          $p=[pscustomobject]@{Handle=1;HasExited=$false;SessionId=$session;Path=(Join-Path $env:LOCALAPPDATA "$root\llama-server.exe")}
+          $p=[pscustomobject]@{Id=741;StartTime=$fixtureBirth;Handle=1;HasExited=$false;SessionId=$session;Path=(Join-Path $env:LOCALAPPDATA "$root\llama-server.exe")}
           $p|Add-Member ScriptMethod Kill {$script:kills++}
           $p|Add-Member ScriptMethod WaitForExit {return $true}
           $p|Add-Member ScriptMethod Dispose {}
@@ -1877,17 +1885,18 @@ test('RDR2 with no headset process protects against repeated same-session Ollama
     $profile=Resolve-GamingProfile -Signal $signal
     $effective=[pscustomobject]@{active=$true;profile=$profile;overrideMode='AUTO'}
     $counts=@()
-    foreach($mode in 'AUTO','AUTO','FORCE_OFF','inactive','reused','other-session','exited','foreign'){
+    foreach($mode in 'AUTO','AUTO','FORCE_OFF','inactive','reused','other-session','exited','runner-session','runner-reused','foreign'){
       $effective.overrideMode=$mode
       $effective.active=($mode -ne 'inactive')
       $game.Id=if($mode -eq 'reused'){999}else{833}
       if($mode -eq 'foreign'){$game.Path='C:\Other\RDR2.exe'}
       $game.SessionId=if($mode -eq 'other-session'){$ownerSession+1}else{$ownerSession}
       $game.HasExited=$mode -eq 'exited'
+      $script:unknown=$false
       $result=Protect-Rdr2Inference -Signal $signal -Effective $effective
       $after=Protect-Rdr2Inference -Signal $signal -Effective $effective -ObserveOnly
       if($mode -eq 'AUTO' -and ($result.stopped -ne 1 -or $after.observed -ne 1 -or $after.stopped -ne 0)){throw 'unreported reload'}
-      if($mode -eq 'reused' -and -not $script:unknown){throw 'lost game identity was accepted'}
+      if($mode -in @('reused','runner-session','runner-reused') -and -not $script:unknown){throw 'lost game identity was accepted'}
       $counts+=$script:kills
     }
     $game.SessionId=$ownerSession+1
@@ -1899,7 +1908,7 @@ test('RDR2 with no headset process protects against repeated same-session Ollama
     if((Get-FlatGameSignal).active){throw 'foreign session selected via generic detector'}
     ConvertTo-Json -InputObject $counts -Compress
   `);
-  assert.deepEqual(rows,[1,2,2,2,2,2,2,2]);
+  assert.deepEqual(rows,[1,2,2,2,2,2,2,2,2,2]);
 });
 
 test('RDR2 keeps verified unload independent of GPU failure and reports a returning runner', { skip: !windows }, async t => {

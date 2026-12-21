@@ -1950,7 +1950,20 @@ function Protect-Rdr2Inference {
         try {
             if ($clock.ElapsedMilliseconds -ge 500) { Set-GovernorDependencyUnknown; break }
             if ($runner.SessionId -ne $game.SessionId -or $runner.HasExited) { continue }
-            if (-not $runner.Handle) { Set-GovernorDependencyUnknown; continue }
+            # Enumeration can predate PID reuse. Pin the process first, then
+            # compare a fresh observation to that retained handle's birth time.
+            $pin = $runner.Handle
+            if (-not $pin -or $runner.HasExited) { Set-GovernorDependencyUnknown; continue }
+            $born = $runner.StartTime.ToUniversalTime().ToFileTimeUtc()
+            $fresh = Get-Process -Id $runner.Id -ErrorAction Stop
+            try {
+                if ($born -le 0 -or $fresh.SessionId -ne $game.SessionId -or
+                    $fresh.StartTime.ToUniversalTime().ToFileTimeUtc() -ne $born -or
+                    $fresh.HasExited -or $runner.HasExited -or $runner.Handle -ne $pin) {
+                    Set-GovernorDependencyUnknown
+                    continue
+                }
+            } finally { $fresh.Dispose() }
             $path = [string]$runner.Path
             if (-not $path) { Set-GovernorDependencyUnknown; continue }
             if (-not $path.StartsWith($base, [StringComparison]::OrdinalIgnoreCase) -or
@@ -1958,6 +1971,7 @@ function Protect-Rdr2Inference {
             $result.observed++
             if ($ObserveOnly -or $game.HasExited) { continue }
             if ($clock.ElapsedMilliseconds -ge 500) { Set-GovernorDependencyUnknown; break }
+            if ($runner.HasExited -or $runner.Handle -ne $pin) { Set-GovernorDependencyUnknown; continue }
             $runner.Kill()
             $remaining = [int][Math]::Max(0L, 500L - $clock.ElapsedMilliseconds)
             if (-not $runner.WaitForExit($remaining)) { Set-GovernorDependencyUnknown; break }
