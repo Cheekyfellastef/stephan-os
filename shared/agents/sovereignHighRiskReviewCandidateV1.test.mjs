@@ -343,6 +343,7 @@ test('complete inference refuses insufficient context, truncation and forged com
   for(const patch of [
     {contextTokens:4096,observedContextTokens:4096},{contextAdmission:'CALLER_FLAG'},
     {contextAdmission:'EXISTING_RESIDENT_EXACT_DIGEST'},{residencyCustodyObserved:true},
+    {preexistingContextTokens:8192},{preexistingContextTokens:32768},{preexistingContextTokens:262144},
     {preexistingContextTokens:1048577},
     {observedContextTokens:4096},{protocolVersion:'0.39.9'},
     {promptSha256:'0'.repeat(64)},{inputTokenUpperBound:1},{outputTokenReserve:1},
