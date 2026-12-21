@@ -2006,7 +2006,8 @@ function Invoke-Reconcile {
         ($Effective.profile.lightweightOnly -or $vramPressure)
     )
     $rdrIdentityLost = $Signal.gameProcessName -eq 'RDR2' -and -not $script:governorDependencyHealthy
-    $modelsToPark = if ($rdrIdentityLost) { @() } elseif ($parkAllModels) { @($loadedBefore) } else { @($heavyBefore) }
+    $modelsToPark = if ($parkAllModels) { @($loadedBefore) } else { @($heavyBefore) }
+    if ($rdrIdentityLost) { $modelsToPark = @() }
 
     # Plain PowerShell array avoids the Windows PowerShell 5.1 generic-list
     # binder failure seen during post-crash reconcile.
