@@ -2005,9 +2005,16 @@ function Invoke-Reconcile {
         $Effective.active -and
         ($Effective.profile.lightweightOnly -or $vramPressure)
     )
-    $rdrIdentityLost = $Signal.gameProcessName -eq 'RDR2' -and -not $script:governorDependencyHealthy
     $modelsToPark = if ($parkAllModels) { @($loadedBefore) } else { @($heavyBefore) }
-    if ($rdrIdentityLost) { $modelsToPark = @() }
+    if ($Signal.gameProcessName -eq 'RDR2' -and $parkAllModels -and -not $hardBlockRealVr) {
+        # GPU observations are independent of game identity. Recheck the game
+        # after the probes, immediately before any model unload.
+        $liveGame = Get-Rdr2GamingProcess
+        if (-not $liveGame -or $liveGame.Id -ne $Signal.gameProcessId -or $liveGame.HasExited) {
+            $modelsToPark = @()
+            Set-GovernorDependencyUnknown
+        }
+    }
 
     # Plain PowerShell array avoids the Windows PowerShell 5.1 generic-list
     # binder failure seen during post-crash reconcile.

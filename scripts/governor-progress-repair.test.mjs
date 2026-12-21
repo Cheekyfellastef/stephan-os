@@ -1901,3 +1901,31 @@ test('RDR2 with no headset process protects against repeated same-session Ollama
   `);
   assert.deepEqual(rows,[1,2,2,2,2,2,2,2]);
 });
+
+test('RDR2 keeps verified unload independent of GPU failure and reports a returning runner', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-rdr2-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = run(String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'state.json';$telemetryPath=Join-Path $stateRoot 'events.jsonl'
+    $lightweightModel='llama3.2:3b'
+    function Read-OverrideMode {return 'AUTO'}
+    function Read-PrepareLease {return [pscustomobject]@{active=$false;processName='';profileName='';expiresAtUtc=''}}
+    function Resolve-GamingProfile {param($Signal,$RequestedProcessName,$RequestedProfileName) return [pscustomobject]@{name='flat-game';processName='RDR2';parkAllModels=$true;lightweightOnly=$true;minFreeVramMiB=4096;cooldownSeconds=90}}
+    function Get-GpuSnapshot {Set-GovernorDependencyUnknown;return [pscustomobject]@{available=$false;memoryFreeMiB=16384;memoryUsedMiB=0;memoryTotalMiB=16384;utilizationGpu=0}}
+    function Resolve-OllamaExecutable {return 'C:\fixture\ollama.exe'}
+    $script:loaded=$true
+    function Get-LoadedOllamaModels {param($OllamaExecutable) if($script:loaded){return 'qwen3.5:27b'}}
+    function Get-Rdr2GamingProcess {return [pscustomobject]@{Id=4242;HasExited=$false}}
+    function Stop-OllamaModel {param($OllamaExecutable,$Model) $script:loaded=$false;return $true}
+    function Protect-Rdr2Inference {param($Signal,$Effective,[switch]$ObserveOnly) return [pscustomobject]@{observed=[int]$ObserveOnly.IsPresent;stopped=0}}
+    function Append-TelemetryEvent {param($Payload)}
+    $signal=[pscustomobject]@{active=$true;flatGameActive=$true;airLinkActive=$false;realAirLinkActive=$false;virtualAirLinkTestActive=$false;gameProcessId=4242;gameProcessName='RDR2';gameExecutablePath='C:\fixture\RDR2.exe';parentProcessId=0;parentProcessName='';parentExecutablePath='';reason='flat-game-process-active'}
+    $effective=Resolve-EffectiveState -Signal $signal -PriorState $null
+    Invoke-Reconcile -Signal $signal -Effective $effective -PriorState ([pscustomobject]@{phase='GAMING';active=$true;localModelAllowed=$false;reappearanceCount=2})|ConvertTo-Json -Compress -Depth 8
+  `);
+  assert.deepEqual(state.parkedModels, ['qwen3.5:27b']);
+  assert.equal(state.ollamaRuntimeProcessCountAfter, 1);
+  assert.equal(state.zeroLocalModelInvariant, false);
+  assert.equal(state.evictionHealthy, false);
+  assert.equal(state.reappearanceCount, 3);
+});
