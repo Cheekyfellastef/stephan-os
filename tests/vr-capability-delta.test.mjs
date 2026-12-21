@@ -17,14 +17,20 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ledger = JSON.parse(await readFile(resolve(root, 'VR-Research-Lab/capability-readiness.json'), 'utf8'));
 const nowMs = Date.parse('2026-09-19T21:15:00+01:00');
 
-test('capability readiness is absolute and every Atlas concept has canonical evidence state', () => {
+test('capability readiness is absolute and concept art does not manufacture a canonical capability', () => {
   assert.equal(ledger.schemaVersion, CAPABILITY_READINESS_SCHEMA);
   assert.equal(ledger.scoring.absolute, true);
   assert.equal(ledger.scoring.normalized, false);
   assert.equal(ledger.scoring.unknownContributes, 0);
   const registered = new Set(ledger.capabilities.map((entry) => entry.id));
-  assert.equal(CONCEPT_CATALOG.length, 10);
-  for (const concept of CONCEPT_CATALOG) assert.ok(registered.has(concept.id), `missing readiness entry for ${concept.id}`);
+  assert.equal(CONCEPT_CATALOG.length, 15);
+  for (const concept of CONCEPT_CATALOG) {
+    if (!concept.conceptOnly) assert.ok(registered.has(concept.id), `missing readiness entry for ${concept.id}`);
+    else {
+      assert.ok(!registered.has(concept.id));
+      assert.equal(capabilityReadinessForConcept(ledger, concept.id, { nowMs }).percent, null);
+    }
+  }
 });
 
 test('current capability maturity is conservative rather than normalized to the strongest concept', () => {

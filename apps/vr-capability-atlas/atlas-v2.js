@@ -96,6 +96,11 @@ async function resolveAsset(path){
   const promise=(async()=>{
     const response=await fetch(path,{cache:'force-cache'});
     if(!response.ok)throw new Error(`HTTP ${response.status} for ${path}`);
+    if(path.endsWith('.avif')){
+      const url=URL.createObjectURL(new Blob([await response.arrayBuffer()],{type:'image/avif'}));
+      assetUrls.set(path,url);
+      return url;
+    }
     const encoded=(await response.text()).replace(/\s+/g,'');
     const binary=atob(encoded),bytes=new Uint8Array(binary.length);
     for(let index=0;index<binary.length;index+=1)bytes[index]=binary.charCodeAt(index);
