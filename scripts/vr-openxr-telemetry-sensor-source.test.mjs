@@ -66,6 +66,9 @@ test('installation and launch bind a hash-proven layer to one child game process
   assert.match(install, /VR_OPENXR_TELEMETRY_LAYER_STAGED/);
   assert.match(install, /\[IO\.File\]::Replace\(\$temp,\$active,\$previous\)/);
   assert.match(install, /\$lease=Read-VrObserverPackage \$deployRoot \$temp \$false \$false \$true[\s\S]*\[IO\.File\]::Replace[\s\S]*Close-VrObserverLayerPins \$lease\.Pins/);
+  assert.match(install, /Read-VrObserverPackage \$deployRoot \$active \$false \$false \$false \$lease\.Snapshot\.Sha256 \$true/);
+  assert.match(install, /Read-VrObserverProofSnapshot \$previous \$ExpectedActiveProofSha256/);
+  assert.match(packageContract, /ComputeHash\(\$bytes\)[\s\S]*Assert-VrObserverProofJsonShape \$bytes[\s\S]*GetString\(\$bytes\)/);
   assert.match(packageContract, /\[IO\.FileShare\]::Read\)/);
   assert.match(session, /pixelContentSampling = \$false/);
   assert.match(launcher, /STEPHANOS_VR_TELEMETRY_TARGET_EXE/);

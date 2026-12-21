@@ -95,10 +95,68 @@ function Assert-VrObserverLayerFiles([string]$Manifest,[string]$Dll,[string]$Exp
     Close-VrObserverLayerPins $pins
 }
 
-function Read-VrObserverPackage([string]$DeployRoot,[string]$ProofPath,[bool]$Candidate=$false,[bool]$UnsafeCurrentIdentityOnlyForRollback=$false,[bool]$RetainLayerPins=$false) {
-    Assert-VrObserverOrdinaryPath $ProofPath $false
-    if ((Get-Item -LiteralPath $ProofPath).Length -gt 65536) {throw 'OpenXR package proof exceeds byte limit.'}
-    $proof=Get-Content -LiteralPath $ProofPath -Raw | ConvertFrom-Json
+function Assert-VrObserverProofJsonShape([byte[]]$Bytes) {
+    # The JSON reader supplies the object/array grammar; reject duplicate
+    # names (also case aliases, since PowerShell's consumption is insensitive).
+    Add-Type -AssemblyName System.Runtime.Serialization
+    $limits=[Xml.XmlDictionaryReaderQuotas]::new()
+    $limits.MaxDepth=16; $limits.MaxStringContentLength=16384
+    $limits.MaxArrayLength=65536; $limits.MaxBytesPerRead=4096; $limits.MaxNameTableCharCount=16384
+    $utf8=[Text.UTF8Encoding]::new($false,$true)
+    $reader=[Runtime.Serialization.Json.JsonReaderWriterFactory]::CreateJsonReader(
+        $Bytes,0,$Bytes.Length,$utf8,$limits,$null)
+    $scopes=[Collections.Generic.Stack[object]]::new()
+    $rootSeen=$false
+    try {
+        while($reader.Read()){
+            if($reader.NodeType -eq [Xml.XmlNodeType]::Element){
+                $kind=$reader.GetAttribute('type')
+                if($reader.Depth -eq 0){
+                    if($rootSeen -or $kind -cne 'object'){throw 'OpenXR proof JSON must contain one root object.'}
+                    $rootSeen=$true
+                } elseif($scopes.Count -gt 0 -and $scopes.Peek().Kind -ceq 'object'){
+                    $name=if($reader.LocalName -ceq 'item' -and $reader.NamespaceURI -ceq 'item'){$reader.GetAttribute('item')}else{$reader.LocalName}
+                    if([string]::IsNullOrEmpty($name) -or -not $scopes.Peek().Names.Add($name)){
+                        throw 'OpenXR package proof contains a duplicate or invalid JSON property.'
+                    }
+                }
+                if(!$reader.IsEmptyElement){
+                    $scopes.Push(@{Kind=$kind;Names=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)})
+                }
+            } elseif($reader.NodeType -eq [Xml.XmlNodeType]::EndElement) {
+                if($scopes.Count -eq 0){throw 'OpenXR proof JSON structure is unbalanced.'}
+                $null=$scopes.Pop()
+            }
+        }
+        if(!$rootSeen -or $scopes.Count -ne 0){throw 'OpenXR proof JSON is incomplete.'}
+    } finally {$reader.Dispose()}
+}
+
+function Read-VrObserverProofSnapshot([string]$Path,[string]$ExpectedSha256='') {
+    Assert-VrObserverOrdinaryPath $Path $false
+    $stream=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        Assert-VrObserverOrdinaryPath $Path $false
+        if ($stream.Length -lt 2 -or $stream.Length -gt 65536) {throw 'OpenXR package proof exceeds byte bounds.'}
+        $bytes=[byte[]]::new([int]$stream.Length)
+        for($offset=0;$offset -lt $bytes.Length;$offset+=$count){
+            $count=$stream.Read($bytes,$offset,$bytes.Length-$offset)
+            if($count -le 0){throw 'OpenXR package proof was truncated.'}
+        }
+        if($stream.ReadByte() -ne -1){throw 'OpenXR package proof changed size.'}
+        $hash=[Security.Cryptography.SHA256]::Create()
+        try {$sha=[BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','').ToLowerInvariant()}
+        finally {$hash.Dispose()}
+        if ($ExpectedSha256 -and $sha -cne $ExpectedSha256) {throw 'OpenXR package proof snapshot differs from the expected exact bytes.'}
+        Assert-VrObserverProofJsonShape $bytes
+        $json=[Text.UTF8Encoding]::new($false,$true).GetString($bytes)
+        [pscustomobject]@{Bytes=$bytes;Sha256=$sha;Proof=($json|ConvertFrom-Json -ErrorAction Stop)}
+    } finally {$stream.Dispose()}
+}
+
+function Read-VrObserverPackage([string]$DeployRoot,[string]$ProofPath,[bool]$Candidate=$false,[bool]$UnsafeCurrentIdentityOnlyForRollback=$false,[bool]$RetainLayerPins=$false,[string]$ExpectedProofSha256='',[bool]$ReturnSnapshot=$false) {
+    $snapshot=Read-VrObserverProofSnapshot $ProofPath $ExpectedProofSha256
+    $proof=$snapshot.Proof
     if ($proof.modifiesFrameData -isnot [bool] -or $proof.modifiesFrameData -ne $false -or
         $proof.launchesGame -isnot [bool] -or $proof.launchesGame -ne $false -or
         $proof.finalVerdict -cne $(if($Candidate){'VR_OPENXR_TELEMETRY_LAYER_STAGED'}else{'VR_OPENXR_TELEMETRY_LAYER_INSTALLED'})) {
@@ -128,8 +186,9 @@ function Read-VrObserverPackage([string]$DeployRoot,[string]$ProofPath,[bool]$Ca
     # candidate/previous validation.
     if ($RetainLayerPins) {
         if ($UnsafeCurrentIdentityOnlyForRollback) {throw 'An unverified current identity may not produce a package lease.'}
-        return [pscustomobject]@{Proof=$proof; Pins=(Open-VrObserverLayerPins $manifest $dll ([string]$proof.dllSha256) $legacy)}
+        return [pscustomobject]@{Proof=$proof; Snapshot=$snapshot; Pins=(Open-VrObserverLayerPins $manifest $dll ([string]$proof.dllSha256) $legacy)}
     }
     if (-not $UnsafeCurrentIdentityOnlyForRollback) {Assert-VrObserverLayerFiles $manifest $dll ([string]$proof.dllSha256) $legacy}
+    if($ReturnSnapshot){return $snapshot}
     $proof
 }

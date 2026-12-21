@@ -166,3 +166,22 @@ foreach($file in @($legacy.manifest,$legacy.dll)){
     $probe.Dispose()
 }
 Assert $true 'selector-payload validation handles release after use'
+
+$observed=Read-VrObserverProofSnapshot $active $oldHash
+Assert ($observed.Sha256 -ceq $oldHash -and $observed.Proof.dllSha256 -ceq $legacy.sha) 'expected digest and parsed fields are returned by one proof snapshot'
+$altered=Join-Path $deploy 'inert-altered-metadata.json'
+$metadata=$observed.Proof
+$metadata | Add-Member -NotePropertyName fixtureProvenance -NotePropertyValue 'different exact selector metadata'
+Json $altered $metadata
+$unreviewed=Read-VrObserverPackage $deploy $altered $false $false $false '' $true
+Assert ($unreviewed.Proof.dllSha256 -ceq $legacy.sha -and $unreviewed.Sha256 -cne $oldHash) 'inert altered metadata still binds same DLL but has different selector bytes'
+try { $null=Read-VrObserverPackage $deploy $altered $false $false $false $oldHash $true; throw 'unexpected same-DLL proof admission' }
+catch {if(-not $_.Exception.Message.Contains('snapshot differs from the expected exact bytes')) {throw}}
+Assert $true 'same-DLL altered metadata cannot satisfy exact selector or rollback readback'
+foreach($json in @('{"proof":1,"proof":2}','{"nested":{"Build":1,"build":2}}','{"x":1} {"second":2}')){
+ $path=Join-Path $deploy ('inert-proof-shape-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.json')
+ [IO.File]::WriteAllText($path,$json,$utf8)
+ $denied=$false
+ try {$null=Read-VrObserverProofSnapshot $path (Sha $path)} catch {$denied=$true}
+ Assert $denied 'exact hash does not admit an ambiguous or malformed JSON proof'
+}

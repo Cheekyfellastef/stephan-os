@@ -42,43 +42,57 @@ if ($ActivatePreparedSet -or $Rollback) {
     $lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     $lease=$null
     try {
-        $seen=if(Test-Path -LiteralPath $active){(Read-VrObserverPackage $deployRoot $active $false ([bool]$Rollback)).dllSha256}else{'ABSENT'}
-        $seenProof=if($seen -cne 'ABSENT'){Get-VrObserverSha $active}else{'ABSENT'}
-        if ($seen -cne $ExpectedActiveDllSha256 -or $seenProof -cne $ExpectedActiveProofSha256) {
+        $seen='ABSENT'
+        if(Test-Path -LiteralPath $active){
+            try {
+                $current=Read-VrObserverPackage $deployRoot $active $false ([bool]$Rollback) $false $ExpectedActiveProofSha256 $true
+                $seen=$current.Proof.dllSha256
+            } catch {throw "OpenXR package active bytes changed or unproven; selection is held. $($_.Exception.Message)"}
+        }
+        if ($seen -cne $ExpectedActiveDllSha256 -or ($seen -ceq 'ABSENT' -and $ExpectedActiveProofSha256 -cne 'ABSENT')) {
             throw 'OpenXR package active bytes changed; selection is held.'
         }
         if (Test-Path -LiteralPath $previous){Assert-VrObserverOrdinaryPath $previous $false}
         $temp=Join-Path $deployRoot ('pointer-'+[guid]::NewGuid().ToString('N')+'.tmp')
-        # The active record is the only selector; it is not published until
-        # all files in the unchanged prepared directory have been checked.
+        # A proof has one pinned bounded read: both its reviewed digest and
+        # parsed values come from that byte snapshot. Rollback copies that
+        # exact retained byte array, not a second read of the previous path.
         if($Rollback) {
-            $old=Read-VrObserverPackage $deployRoot $previous
-            if($old.dllSha256 -cne $ExpectedRollbackDllSha256 -or (Get-VrObserverSha $previous) -cne $ExpectedRollbackProofSha256){throw 'OpenXR rollback package differs from the accepted previous release.'}
-            [IO.File]::Copy($previous,$temp,$false)
-            if ((Get-VrObserverSha $temp) -cne $ExpectedRollbackProofSha256) {throw 'OpenXR rollback package bytes changed.'}
+            try { $old=Read-VrObserverPackage $deployRoot $previous $false $false $false $ExpectedRollbackProofSha256 $true }
+            catch {throw "OpenXR rollback package differs from the accepted previous release. $($_.Exception.Message)"}
+            if($old.Proof.dllSha256 -cne $ExpectedRollbackDllSha256){
+                throw 'OpenXR rollback package differs from the accepted previous release.'
+            }
+            [IO.File]::WriteAllBytes($temp,$old.Bytes)
+            $expectedNewProof=$old.Sha256
         } else {
             $candidate=Join-Path $deployRoot ('sets\'+$ActivatePreparedSet+'\candidate.json')
-            Assert-VrObserverOrdinaryPath $candidate $false
-            if ((Get-VrObserverSha $candidate) -cne $ExpectedCandidateProofSha256) {
-                throw 'OpenXR package candidate proof differs from the reviewed bytes.'
-            }
-            $selected=Read-VrObserverPackage $deployRoot $candidate $true
-            if ((Get-VrObserverSha $candidate) -cne $ExpectedCandidateProofSha256) {throw 'OpenXR package candidate changed during acceptance.'}
+            try { $snapshot=Read-VrObserverPackage $deployRoot $candidate $true $false $false $ExpectedCandidateProofSha256 $true }
+            catch {throw "OpenXR package candidate proof differs from reviewed bytes or schema. $($_.Exception.Message)"}
+            $selected=$snapshot.Proof
             $selected.finalVerdict='VR_OPENXR_TELEMETRY_LAYER_INSTALLED'
-            $selected | Add-Member -NotePropertyName candidateProofSha256 -NotePropertyValue $ExpectedCandidateProofSha256
-            [IO.File]::WriteAllText($temp,($selected|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
+            $selected | Add-Member -NotePropertyName candidateProofSha256 -NotePropertyValue $snapshot.Sha256
+            $selectedBytes=[Text.UTF8Encoding]::new($false).GetBytes(($selected|ConvertTo-Json -Depth 8))
+            $sha=[Security.Cryptography.SHA256]::Create()
+            try {$expectedNewProof=[BitConverter]::ToString($sha.ComputeHash($selectedBytes)).Replace('-','').ToLowerInvariant()}
+            finally {$sha.Dispose()}
+            [IO.File]::WriteAllBytes($temp,$selectedBytes)
         }
-        $lease=Read-VrObserverPackage $deployRoot $temp $false $false $true
-        $verified=$lease.Proof
-        if (($seen -ceq 'ABSENT' -and (Test-Path -LiteralPath $active)) -or
-             ($seen -cne 'ABSENT' -and (Get-VrObserverSha $active) -cne $ExpectedActiveProofSha256)) {
-            throw 'OpenXR active proof changed during selection.'
+        $lease=Read-VrObserverPackage $deployRoot $temp $false $false $true $expectedNewProof
+        if ($seen -ceq 'ABSENT') {
+            if(Test-Path -LiteralPath $active){throw 'OpenXR active proof changed during selection.'}
+            [IO.File]::Move($temp,$active)
+        } else {
+            try {$null=Read-VrObserverProofSnapshot $active $ExpectedActiveProofSha256}
+            catch {throw 'OpenXR active proof changed during selection.'}
+            [IO.File]::Replace($temp,$active,$previous)
+            # Never certify atomic rollback custody from a DLL digest alone.
+            $null=Read-VrObserverProofSnapshot $previous $ExpectedActiveProofSha256
         }
-        if ($seen -ceq 'ABSENT') {[IO.File]::Move($temp,$active)}
-        else {[IO.File]::Replace($temp,$active,$previous)}
-        $readback=Read-VrObserverPackage $deployRoot $active
-        if ($readback.dllSha256 -cne $verified.dllSha256) {throw 'OpenXR package activation readback differs; outcome unknown.'}
-        $readback|ConvertTo-Json -Depth 8
+        # Full byte-identical selector readback, including provenance and
+        # candidate bind; equal DLL bytes alone can never satisfy this proof.
+        $readback=Read-VrObserverPackage $deployRoot $active $false $false $false $lease.Snapshot.Sha256 $true
+        $readback.Proof|ConvertTo-Json -Depth 8
     } finally {
         try { if($lease){Close-VrObserverLayerPins $lease.Pins} } finally { $lock.Dispose() }
     }
@@ -203,6 +217,7 @@ $proof=[ordered]@{
 [IO.File]::WriteAllText((Join-Path $stageRoot 'candidate.json'),($proof|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
 [IO.Directory]::Move($stageRoot,$setRoot)
 $candidate=Join-Path $setRoot 'candidate.json'
-$built=Read-VrObserverPackage $deployRoot $candidate $true
-$built | Add-Member -NotePropertyName candidateProofSha256 -NotePropertyValue (Get-VrObserverSha $candidate)
+$builtSnapshot=Read-VrObserverPackage $deployRoot $candidate $true $false $false '' $true
+$built=$builtSnapshot.Proof
+$built | Add-Member -NotePropertyName candidateProofSha256 -NotePropertyValue $builtSnapshot.Sha256
 $built | ConvertTo-Json -Depth 8
