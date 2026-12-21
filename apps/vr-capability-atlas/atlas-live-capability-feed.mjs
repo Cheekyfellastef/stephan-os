@@ -196,7 +196,7 @@ function decorateMeta() {
 }
 
 function decorateCanonicalVrEvidence() {
-  const host = document.getElementById('conceptMeta')?.parentElement;
+  const host = document.getElementById('atlasCanonicalEvidenceHost');
   if (!host) return;
   let panel = host.querySelector('.atlas-canonical-vr-evidence');
   if (!panel) {

@@ -53,6 +53,7 @@ test('Atlas and backend are wired to the live proof feed and Spatial Workspace v
   assert.match(service, /projectVrCapabilityLiveTruth/);
   assert.match(service, /readVrPlaytestFeed/);
   assert.match(service, /canonicalVrEvidence/);
+  assert.match(html, /id="atlasCanonicalEvidenceHost"[^>]*><\/div>\s*<div id="view-atlas"/);
   assert.match(client, /canonicalVrEvidence/);
   assert.match(client, /atlas-canonical-vr-evidence/);
   assert.match(publisher, /spatialWorkspaceVisual|visualEvidence/);
@@ -65,14 +66,14 @@ for (const valid of [true, false]) {
     const children = [];
     const host = { querySelector: selector => children.find(item => '.' + item.className === selector),
       append: child => children.push(child) };
-    const meta = { parentElement: host, dataset: {}, textContent: "" };
+    const meta = { dataset: {}, textContent: "" };
     const backup = new Map();
     for (const name of ['document','window','MutationObserver','__STEPHANOS_VR_CAPABILITY_LIVE_FEED__'])
       backup.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.assign(globalThis,{
       document: { documentElement: {}, head: { append() {} }, addEventListener() {},
         querySelectorAll: () => [], querySelector: () => null,
-        createElement: () => ({ dataset: {} }), getElementById: id => id === 'conceptMeta' ? meta : null },
+        createElement: () => ({ dataset: {} }), getElementById: id => id === 'atlasCanonicalEvidenceHost' ? host : id === 'conceptMeta' ? meta : null },
       window: { location: { origin: 'http://127.0.0.1:4173' } },
       MutationObserver: class { observe() {} },
     });
