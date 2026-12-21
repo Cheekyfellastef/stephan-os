@@ -1,3 +1,5 @@
+import { MEDIA_ASSET_FABRIC_SCHEMA, MEDIA_COLLECTION_VR_ATLAS, MEDIA_VARIANTS } from '../../shared/media/mediaAssetFabricV1.mjs';
+
 export const BUNDLED_CONCEPT_VARIANTS = Object.freeze({
   thumb: Object.freeze({ width: 640, height: 360, minimumRasterBytes: 24_000 }),
   panel: Object.freeze({ width: 1280, height: 720, minimumRasterBytes: 100_000 }),
@@ -135,22 +137,21 @@ export const CONCEPT_CATALOG = [
 
 // Bind the backend's fixed asset manifest to the shipped catalog; transient
 // research cards merged later don't automatically become served media assets.
-const shippedAtlasMedia = new Map(CONCEPT_CATALOG.map(({ id, mediaDimensions }) => [id, mediaDimensions]));
+const shippedAtlasMedia = new Set(CONCEPT_CATALOG.map(({ id }) => id));
 
 export function atlasMediaManifestMatchesCatalog(manifest) {
-  if (manifest?.schemaVersion !== 'stephanos.media-asset-fabric.v1'
-    || manifest.collection !== 'vr-atlas' || manifest.assetCount !== shippedAtlasMedia.size
+  if (manifest?.schemaVersion !== MEDIA_ASSET_FABRIC_SCHEMA
+    || manifest.collection !== MEDIA_COLLECTION_VR_ATLAS || manifest.assetCount !== shippedAtlasMedia.size
     || !Array.isArray(manifest.assets) || manifest.assets.length !== shippedAtlasMedia.size) return false;
   const seen = new Set();
   for (const asset of manifest.assets) {
     const id = asset?.assetId;
     if (!shippedAtlasMedia.has(id) || seen.has(id)) return false;
     seen.add(id);
-    const dimensions = shippedAtlasMedia.get(id);
-    for (const [variant, [width, height]] of Object.entries({ thumb: [640, 360], panel: [1920, 1080], hero: [3840, 2160] })) {
-      const expected = dimensions?.[variant] || { width, height };
+    // Validate the API contract independently of the original bundled AVIF sizes.
+    for (const [variant, { width, height }] of Object.entries(MEDIA_VARIANTS)) {
       const observed = asset?.variants?.[variant];
-      if (observed?.width !== expected.width || observed?.height !== expected.height) return false;
+      if (observed?.width !== width || observed?.height !== height) return false;
     }
   }
   return seen.size === shippedAtlasMedia.size;

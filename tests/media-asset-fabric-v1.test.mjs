@@ -1,3 +1,4 @@
+import { atlasMediaManifestMatchesCatalog } from '../apps/vr-capability-atlas/atlas-concepts.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -36,6 +37,21 @@ test('Media Asset Fabric lists fifteen Atlas views with standard fabric target s
     );
     assert.match(asset.variants.hero.url, new RegExp(`/api/media/vr-atlas/${asset.assetId}/hero$`));
   }
+});
+
+test('Atlas accepts the actual API producer contract but rejects bundled sizes and duplicate IDs', () => {
+  const manifest = getVrAtlasMediaManifest();
+  assert.equal(atlasMediaManifestMatchesCatalog(manifest), true);
+
+  const wrongSize = structuredClone(manifest);
+  const oneill = wrongSize.assets.find(({ assetId }) => assetId.startsWith('oneill-'));
+  oneill.variants.panel.width = 1280;
+  oneill.variants.panel.height = 720;
+  assert.equal(atlasMediaManifestMatchesCatalog(wrongSize), false);
+
+  const duplicateId = structuredClone(manifest);
+  duplicateId.assets[1].assetId = duplicateId.assets[0].assetId;
+  assert.equal(atlasMediaManifestMatchesCatalog(duplicateId), false);
 });
 
 test('vector-native fallback is resolution-independent, byte-verifiable and truth-labelled', () => {
