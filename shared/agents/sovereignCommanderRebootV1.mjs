@@ -14,6 +14,16 @@ const fresh = (t, now) => Number.isSafeInteger(t) && t > 0 && t <= now && now - 
 const same = (x,y) => x.machineHash === y.machineHash && x.sourceHead === y.sourceHead
   && x.taskSetHash === y.taskSetHash && x.requestId === y.requestId;
 
+export function matchesNativeBoot(grant, witness, sourceHead, now) {
+  if (witness?.schemaVersion !== 'stephanos.windows-boot-witness.v1' ||
+      !sha(sourceHead,40) || sourceHead !== grant?.sourceHead ||
+      !sha(witness.machineHash,64) || witness.machineHash !== grant.machineHash ||
+      typeof witness.bootStartedAtUtc !== 'string' || typeof witness.observedAtUtc !== 'string') return false;
+  const observed = Date.parse(witness.observedAtUtc);
+  return Date.parse(witness.bootStartedAtUtc) === grant.bootMs && observed > grant.bootMs
+    && observed >= grant.issuedMs && fresh(observed, now) && now-observed <= 15000;
+}
+
 function snapshot(s, now) {
   if (!s || !Number.isSafeInteger(now) || !fresh(s.observedMs, now)
     || !sha(s.machineHash,64) || !sha(s.taskSetHash,64) || !sha(s.sourceHead,40)
@@ -61,9 +71,19 @@ export async function requestRebootOnce(requestId, owner) {
       const first = preflightReboot(grant, before, Date.now());
       if (first.state !== 'ELIGIBLE') return first;
       if (await custody.consumeAndPersistOnce(grant, before) !== true) return denied('CLAIM_UNPROVEN');
-      const final = preflightReboot(grant, await custody.readLiveSnapshot(), Date.now());
-      if (final.state !== 'ELIGIBLE') return final;
+      const recheck = preflightReboot(grant, await custody.readLiveSnapshot(), Date.now());
+      if (recheck.state !== 'ELIGIBLE') return recheck;
+      // Re-read canonical Git and the local Windows boot identity. Neither a
+      // caller projection nor a previous-session grant is sufficient.
       if (process.platform !== 'win32') return denied('WINDOWS_REQUIRED');
+      const native = await import('../../scripts/sovereign-maintenance-custody-store-v1.mjs');
+      const current = native.readMaintenanceRecoverySourceV1();
+      const witness = native.readMaintenanceBootWitnessV1();
+      const last = await custody.readLiveSnapshot();
+      const now = Date.now();
+      if (!matchesNativeBoot(grant,witness,current,now)) return denied('NATIVE_IDENTITY_CHANGED');
+      const final = preflightReboot(grant,last,now);
+      if (final.state !== 'ELIGIBLE') return final;
       // An explicit zero timeout avoids the implied force of a positive timeout.
       const result = spawnSync('C:\\Windows\\System32\\shutdown.exe', ['/r','/t','0'], {
         windowsHide:true, shell:false, stdio:'ignore', timeout:10000,

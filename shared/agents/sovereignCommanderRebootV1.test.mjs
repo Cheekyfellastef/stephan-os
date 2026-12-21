@@ -99,3 +99,13 @@ test('six fixed services, task registration cannot prove prelogin start',async()
     {state:'TASKS_CONFIGURED',preloginExecutionProven:false,rebootAllowed:false});
   assert.deepEqual(owner.writes,[...services,'commit']);
 });
+import { matchesNativeBoot } from './sovereignCommanderRebootV1.mjs';
+test('existing native witness binds the host, boot, checkout and freshness',()=>{
+  const w={schemaVersion:'stephanos.windows-boot-witness.v1',machineHash:identity.machineHash,
+    bootStartedAtUtc:new Date(grant.bootMs).toISOString(),observedAtUtc:new Date(now-1).toISOString()};
+  assert.equal(matchesNativeBoot(grant,w,identity.sourceHead,now),true);
+  assert.equal(matchesNativeBoot(grant,w,'e'.repeat(40),now),false);
+  for(const change of [{machineHash:'0'.repeat(64)},{bootStartedAtUtc:w.observedAtUtc},
+    {observedAtUtc:new Date(now-16000).toISOString()},{observedAtUtc:new Date(now+1).toISOString()}])
+    assert.equal(matchesNativeBoot(grant,{...w,...change},identity.sourceHead,now),false);
+});
