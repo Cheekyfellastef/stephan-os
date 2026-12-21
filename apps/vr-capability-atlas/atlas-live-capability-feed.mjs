@@ -5,9 +5,14 @@ import { capabilityReadinessForConcept, capabilityReadinessSummary } from './cap
 
 const FEED_PATH = '/api/shared-workspace/vr-capability-feed';
 const FEED_SCHEMA = 'stephanos.vr-capability-live-feed.v1';
+const PLAYTEST_FEED_PATH = '/api/shared-workspace/vr-playtest-feed';
+const PLAYTEST_FEED_SCHEMA = 'stephanos.vr-playtest-live-feed.v1';
+const PROMOTION_FEED_TIMEOUT_MS = 12_000;
 const POLL_MS = 60_000;
 
 let feed = null;
+let playtestEvidence = null;
+let playtestEvidencePromise = null;
 let lastConceptSignature = '';
 let refreshPromise = null;
 let decorateQueued = false;
@@ -192,27 +197,35 @@ function decorateMeta() {
 
 function decorateCanonicalVrEvidence() {
   const host = document.getElementById('conceptMeta')?.parentElement;
-  if (!host || !feed) return;
+  if (!host) return;
   let panel = host.querySelector('.atlas-canonical-vr-evidence');
   if (!panel) {
     panel = document.createElement('div');
     panel.className = 'atlas-canonical-vr-evidence';
     host.append(panel);
   }
-  const intelligence = feed.canonicalVrEvidence;
+  const intelligence = playtestEvidence
+    ? playtestEvidence.intelligence : feed?.canonicalVrEvidence;
+  const playtestState = playtestEvidence?.state || feed?.playtest?.state || 'unavailable';
+  panel.dataset.playtestState = playtestState;
   if (!intelligence) {
     panel.dataset.evidenceState = 'unavailable';
     panel.dataset.corpusCount = '0';
     panel.dataset.agentAction = '';
     panel.dataset.sessionId = '';
+    panel.dataset.correlationCount = '0';
     panel.textContent = 'Canonical VR evidence fan-out unavailable; capability readiness remains proof-gated.';
     return;
   }
   const correlations = Array.isArray(intelligence.correlationCandidates)
     ? intelligence.correlationCandidates.slice(0, 4)
     : [];
-  const session = intelligence.latestEvidence?.sessionId || 'no completed playtest yet';
-  const action = feed.vrResearchAgent?.action || intelligence.vrResearchAgent?.action || 'NO_ACTION';
+  const evidenceSessionId = intelligence.latestEvidence?.sessionId || '';
+  const session = evidenceSessionId
+    ? evidenceSessionId + (playtestState === 'stale' ? ' (stale)' : '')
+    : 'no completed playtest yet';
+  const action = intelligence.vrResearchAgent?.action
+    || (!playtestEvidence ? feed?.vrResearchAgent?.action : '') || 'NO_ACTION';
   const corpusCount = Number(intelligence.referenceCorpus?.sourceCount || 0);
   panel.dataset.evidenceState = corpusCount > 0 ? 'ready' : 'empty';
   panel.dataset.corpusCount = String(corpusCount);
@@ -223,14 +236,14 @@ function decorateCanonicalVrEvidence() {
 }
 
 function decorateAll() {
-  if (!feed?.ledger) return;
   ensureStyles();
+  decorateCanonicalVrEvidence();
+  if (!feed?.ledger) return;
   const map = conceptMap();
   decorateTopRow(map);
   decorateCurrentRow(map);
   decorateHero(map);
   decorateMeta();
-  decorateCanonicalVrEvidence();
 }
 
 function queueDecorate() {
@@ -244,7 +257,7 @@ function queueDecorate() {
 
 async function refreshLiveFeed() {
   if (refreshPromise) return refreshPromise;
-  refreshPromise = requestStephanosBackend({ path: FEED_PATH, timeoutMs: 3500 })
+  refreshPromise = requestStephanosBackend({ path: FEED_PATH, timeoutMs: PROMOTION_FEED_TIMEOUT_MS })
     .then((response) => {
       if (response.json?.schemaVersion !== FEED_SCHEMA || !response.json?.ledger) throw new Error('vr-capability-feed-invalid');
       feed = response.json;
@@ -259,6 +272,30 @@ async function refreshLiveFeed() {
   return refreshPromise;
 }
 
+// The dedicated route serves the same canonical evidence, without scanning
+// workspace-wide promotion records. It cannot promote a capability card.
+function refreshPlaytestEvidence() {
+  if (playtestEvidencePromise) return playtestEvidencePromise;
+  playtestEvidencePromise = requestStephanosBackend({ path: PLAYTEST_FEED_PATH, timeoutMs: 3500 })
+    .then(({ json }) => {
+      playtestEvidence = json?.schemaVersion === PLAYTEST_FEED_SCHEMA && json?.readOnly === true
+        && ['ready', 'stale', 'unknown'].includes(json?.state)
+        && json.intelligence && typeof json.intelligence === 'object' && !Array.isArray(json.intelligence)
+        ? json : null;
+    })
+    .catch(() => { playtestEvidence = null; })
+    .finally(() => {
+      playtestEvidencePromise = null;
+      queueDecorate();
+    });
+  return playtestEvidencePromise;
+}
+
+function refreshFeeds() {
+  refreshPlaytestEvidence();
+  refreshLiveFeed();
+}
+
 if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
   const observer = new MutationObserver((records) => {
     if (records.some((record) => record.target?.id === 'conceptStage' || record.target?.id === 'conceptThumbnails' || [...record.addedNodes].some((node) => node?.querySelector?.('#conceptStage,#conceptThumbnails,#currentCapabilityThumbnails,[data-capability-mode]')))) queueDecorate();
@@ -267,6 +304,6 @@ if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') 
   document.addEventListener('click', (event) => {
     if (event.target.closest?.('[data-concept-id],[data-current-concept-id],[data-capability-mode]')) queueMicrotask(queueDecorate);
   }, true);
-  refreshLiveFeed();
-  globalThis.setInterval?.(refreshLiveFeed, POLL_MS);
+  refreshFeeds();
+  globalThis.setInterval?.(refreshFeeds, POLL_MS);
 }
