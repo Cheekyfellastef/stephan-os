@@ -60,7 +60,7 @@ async function fixture(t,{realFlatSignal=false,sourceTask=false,sourceBaseline=f
   assert.doesNotMatch(admissionAction,/Enter-GovernorMutationOwner|Invoke-GovernorOneShot/);
   let detector='';
   if(realFlatSignal) {
-    const start=canonical.indexOf('function Get-FlatGameSignal {'),end=canonical.indexOf('function Get-GamingSignal {',start);
+    const start=canonical.indexOf('function Get-Rdr2GamingProcess {'),end=canonical.indexOf('function Get-GamingSignal {',start);
     assert.ok(start>0&&end>start);
     // Real canonical signal-resolution code, isolated from reconciliation and
     // all live platform/model operations. Only the process inventory is doubled.
