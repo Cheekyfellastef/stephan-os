@@ -1,0 +1,100 @@
+# Inert WinPS 5.1 migration/activation fixture. Only a new TEMP root is used.
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+$root=Join-Path $env:TEMP ('dot-vrpkg-test-'+[guid]::NewGuid().ToString('N').Substring(0,10))
+$root=[IO.Path]::GetFullPath($root)
+$deploy=Join-Path $root 'vr\telemetry\openxr-layer'
+$install=Join-Path $PSScriptRoot 'install-vr-openxr-telemetry-layer.ps1'
+$session=Join-Path $PSScriptRoot 'new-vr-telemetry-session.ps1'
+$manifestSource=Join-Path $PSScriptRoot '..\..\src\vr\Stephanos.OpenXrTelemetryLayer\layer.json'
+$active=Join-Path $deploy 'install-current.json'
+$prior=Join-Path $deploy 'install-previous.json'
+$utf8=[Text.UTF8Encoding]::new($false)
+function Sha([string]$file){(Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()}
+function Json([string]$path,$obj) {[IO.File]::WriteAllText($path,($obj|ConvertTo-Json -Depth 8),$utf8)}
+function Assert([bool]$ok,[string]$name){if(!$ok){throw "FAIL: $name"};"PASS $name"}
+function WinPs([string]$Script,[string[]]$Argv,[string]$ExpectedFailure=''){
+    $ErrorActionPreference='Continue'
+    $text=(& powershell.exe -NoProfile -NonInteractive -File $Script @Argv 2>&1|Out-String)
+    $exit=$LASTEXITCODE
+    $ErrorActionPreference='Stop'
+    if($ExpectedFailure){if(!$exit -or !$text.Contains($ExpectedFailure)){throw "Expected $ExpectedFailure. Got code=$exit $text"}}
+    elseif($exit){throw "Unexpected WinPS code=$exit $text"}
+}
+function Ready([string]$id,[string]$reject=''){
+    WinPs $session @('-WorkspaceRoot',$root,'-GameId','fixture','-Provider','fixture','-LaunchSessionId',$id,'-TargetExecutable','INERT.exe') $reject
+}
+function Bytes([string]$base,[string]$marker){
+    foreach($sub in @('bin','layer')){New-Item -ItemType Directory -Path (Join-Path $base $sub) -Force|Out-Null}
+    $dll=Join-Path $base 'bin\stephanos-openxr-telemetry-layer.dll'
+    $manifest=Join-Path $base 'layer\stephanos-openxr-telemetry-layer.json'
+    [IO.File]::WriteAllText($dll,"INERT TEST DATA: $marker",$utf8)
+    Copy-Item -LiteralPath $manifestSource -Destination $manifest
+    @{dll=$dll;manifest=$manifest;sha=(Sha $dll)}
+}
+$legacy=Bytes $deploy 'old'
+$old=@{schemaVersion='stephanos.vr-openxr-telemetry-layer-install.v1';finalVerdict='VR_OPENXR_TELEMETRY_LAYER_INSTALLED';
+ modifiesFrameData=$false;launchesGame=$false;manifestPath=$legacy.manifest;layerDirectory=(Split-Path $legacy.manifest -Parent);dllPath=$legacy.dll;dllSha256=$legacy.sha}
+Json $active $old
+$oldHash=Sha $active
+$oldFileHash=Sha $legacy.dll
+$originalManifest=[IO.File]::ReadAllBytes($legacy.manifest)
+Ready legacy
+Assert $true 'exact legacy proof still accepted'
+$m=Get-Content -LiteralPath $legacy.manifest -Raw | ConvertFrom-Json
+$m.api_layer.library_path='..\bin\another.dll'
+Copy-Item -LiteralPath $legacy.dll -Destination (Join-Path (Split-Path $legacy.dll) 'another.dll')
+Json $legacy.manifest $m
+Ready legacy-wrong-manifest 'manifest is not the exact reviewed manifest'
+Assert $true 'manifest redirect refused even when redirected DLL bytes are identical'
+[IO.File]::WriteAllBytes($legacy.manifest,$originalManifest)
+$old.dllPath=Join-Path (Split-Path $legacy.dll) 'another.dll'
+Json $active $old
+Ready legacy-wrong-target 'proof paths do not match its fixed layout'
+Assert $true 'legacy proof cannot choose a sibling DLL'
+$old.dllPath=$legacy.dll
+Json $active $old
+Assert ((Sha $active) -ceq $oldHash) 'original legacy fixture pointer restored'
+$pre=Bytes (Join-Path $deploy 'sets\fixture-pending') 'new'
+$set=Join-Path $deploy ('sets\'+$pre.sha)
+[IO.Directory]::Move((Join-Path $deploy 'sets\fixture-pending'),$set)
+$dll=Join-Path $set 'bin\stephanos-openxr-telemetry-layer.dll'
+$manifest=Join-Path $set 'layer\stephanos-openxr-telemetry-layer.json'
+$proof=Join-Path $set 'candidate.json'
+$new=@{schemaVersion='stephanos.vr-openxr-telemetry-layer-install.v2';finalVerdict='VR_OPENXR_TELEMETRY_LAYER_STAGED';
+ modifiesFrameData=$false;launchesGame=$false;manifestPath=$manifest;layerDirectory=(Split-Path $manifest -Parent);dllPath=$dll;dllSha256=$pre.sha;setId=$pre.sha;manifestSha256=(Sha $manifest)}
+Json $proof $new
+$candidateHash=Sha $proof
+$activation=@('-WorkspaceRoot',$root,'-ActivatePreparedSet',$pre.sha,'-ExpectedCandidateProofSha256',$candidateHash,
+ '-ExpectedActiveDllSha256',$legacy.sha,'-ExpectedActiveProofSha256',$oldHash)
+$oldBytes=[IO.File]::ReadAllBytes($active)
+[IO.File]::AppendAllText($active," ",$utf8)
+WinPs $install $activation 'active bytes changed'
+[IO.File]::WriteAllBytes($active,$oldBytes)
+$proofBytes=[IO.File]::ReadAllBytes($proof)
+[IO.File]::AppendAllText($proof," ",$utf8)
+WinPs $install $activation 'candidate proof differs'
+[IO.File]::WriteAllBytes($proof,$proofBytes)
+$dllBytes=[IO.File]::ReadAllBytes($dll)
+[IO.File]::WriteAllText($dll,'mixed or changed fixture bytes',$utf8)
+WinPs $install $activation 'layer hash no longer matches'
+[IO.File]::WriteAllBytes($dll,$dllBytes)
+Assert ((Sha $active) -ceq $oldHash) 'stale expected packet, modified candidate and mixed bytes do not switch active'
+WinPs $install ($activation+@('-WhatIf'))
+Assert ((Sha $active) -ceq $oldHash) 'WhatIf changes no active selection'
+WinPs $install $activation
+$liveNew=Sha $active
+Ready after-activation
+Assert (((Sha $prior) -ceq $oldHash) -and ((Sha $legacy.dll) -ceq $oldFileHash) -and ((Sha $proof) -ceq $candidateHash)) 'atomic activation preserves exact prior and prepared bytes'
+[IO.File]::WriteAllText($dll,'after activation drift',$utf8)
+Ready active-drift 'layer hash no longer matches'
+Assert $true 'changed selected bytes refuse readiness'
+$rollback=@('-WorkspaceRoot',$root,'-Rollback','-ExpectedActiveDllSha256',$pre.sha,'-ExpectedActiveProofSha256',$liveNew,
+  '-ExpectedRollbackDllSha256',$legacy.sha,'-ExpectedRollbackProofSha256',$oldHash)
+$back=[IO.File]::ReadAllBytes($prior)
+[IO.File]::AppendAllText($prior," ",$utf8)
+WinPs $install $rollback 'differs from the accepted previous release'
+[IO.File]::WriteAllBytes($prior,$back)
+WinPs $install $rollback
+Ready after-rollback
+Assert (((Sha $active) -ceq $oldHash) -and ((Sha $legacy.dll) -ceq $oldFileHash) -and ((Sha $prior) -ceq $liveNew)) 'atomic rollback abandons a damaged active set and restores the old exact pointer and bytes'
