@@ -1850,12 +1850,15 @@ test('opaque PowerShell census reads the same live process under the genuine nor
 
 test('RDR2 with no headset process protects against repeated same-session Ollama runners only', {skip:!windows}, () => {
   const rows = run(String.raw`
-    $game=[pscustomobject]@{Id=833;SessionId=1;HasExited=$false;ProcessName='RDR2';Path='E:\SteamLibrary\steamapps\common\Red Dead Redemption 2\RDR2.exe'}
+    function Set-GovernorDependencyUnknown {$script:unknown=$true}
+    $script:unknown=$false
+    $ownerSession=[Diagnostics.Process]::GetCurrentProcess().SessionId
+    $game=[pscustomobject]@{Id=833;SessionId=$ownerSession;HasExited=$false;ProcessName='RDR2';Path='E:\SteamLibrary\steamapps\common\Red Dead Redemption 2\RDR2.exe'}
     $script:kills=0
     function Get-Process {param($Name,$ErrorAction)
       if($Name -eq 'RDR2'){return $game}
       if($Name -ne 'llama-server'){throw 'unexpected inventory'}
-      foreach($session in 1,2){
+      foreach($session in @($ownerSession,($ownerSession+1))){
         foreach($root in 'Programs\Ollama\lib\ollama','Programs\Other'){
           $p=[pscustomobject]@{Handle=1;HasExited=$false;SessionId=$session;Path=(Join-Path $env:LOCALAPPDATA "$root\llama-server.exe")}
           $p|Add-Member ScriptMethod Kill {$script:kills++}
@@ -1874,15 +1877,27 @@ test('RDR2 with no headset process protects against repeated same-session Ollama
     $profile=Resolve-GamingProfile -Signal $signal
     $effective=[pscustomobject]@{active=$true;profile=$profile;overrideMode='AUTO'}
     $counts=@()
-    foreach($mode in 'AUTO','AUTO','FORCE_OFF','inactive','reused','foreign'){
+    foreach($mode in 'AUTO','AUTO','FORCE_OFF','inactive','reused','other-session','exited','foreign'){
       $effective.overrideMode=$mode
       $effective.active=($mode -ne 'inactive')
       $game.Id=if($mode -eq 'reused'){999}else{833}
       if($mode -eq 'foreign'){$game.Path='C:\Other\RDR2.exe'}
-      Protect-Rdr2Inference -Signal $signal -Effective $effective
+      $game.SessionId=if($mode -eq 'other-session'){$ownerSession+1}else{$ownerSession}
+      $game.HasExited=$mode -eq 'exited'
+      $result=Protect-Rdr2Inference -Signal $signal -Effective $effective
+      $after=Protect-Rdr2Inference -Signal $signal -Effective $effective -ObserveOnly
+      if($mode -eq 'AUTO' -and ($result.stopped -ne 1 -or $after.observed -ne 1 -or $after.stopped -ne 0)){throw 'unreported reload'}
+      if($mode -eq 'reused' -and -not $script:unknown){throw 'lost game identity was accepted'}
       $counts+=$script:kills
     }
+    $game.SessionId=$ownerSession+1
+    $game.Path='E:\SteamLibrary\steamapps\common\Red Dead Redemption 2\RDR2.exe'
+    $game|Add-Member NoteProperty MainWindowHandle 1
+    $script:foreignWindow=$game
+    function Get-Process {param($Name,$ErrorAction) return $script:foreignWindow}
+    function Test-WindowsGamePresenceActive {return $false}
+    if((Get-FlatGameSignal).active){throw 'foreign session selected via generic detector'}
     ConvertTo-Json -InputObject $counts -Compress
   `);
-  assert.deepEqual(rows,[1,2,2,2,2,2]);
+  assert.deepEqual(rows,[1,2,2,2,2,2,2,2]);
 });

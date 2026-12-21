@@ -383,7 +383,8 @@ export async function readSharedWorkspaceDashboardFeed(input = {}) {
     workspaceRoot: resolved.root, repoRoot: input.repoRoot, env: input.env,
   });
   const gamingHistoryDeferred = Boolean(admission && (
-    admission.reason === 'native-capacity-gaming-prepare-pending'
+    ['native-capacity-gaming-prepare-pending', 'native-capacity-gaming-observation-stale',
+      'native-capacity-gaming-override-unproved'].includes(admission.reason)
     || admission.governorPermission?.failed.some(key =>
       ['ACTIVE', 'FLAT_GAME', 'AIR_LINK', 'COOLDOWN', 'PREPARE_LEASE'].includes(key))
   ));
@@ -442,7 +443,7 @@ export async function readSharedWorkspaceDashboardFeed(input = {}) {
   if (gamingHistoryDeferred && !errors.length) {
     classification.state = DASHBOARD_FEED_STATES.STALE;
     classification.reason = 'GAMING_HISTORY_DEFERRED';
-    classification.exactNextAction = 'Refresh after gaming cooldown to read historical evidence.';
+    classification.exactNextAction = 'Refresh after the Governor reports fresh automatic idle status to read historical evidence.';
   }
   throwIfWorkspaceReadAborted(input.signal);
   return Object.freeze({

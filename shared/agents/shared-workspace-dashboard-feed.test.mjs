@@ -764,6 +764,17 @@ test('gaming drops advisory history reads and returns fresh proof only after rel
     assert.deepEqual(feed.records.proofRecords, []);
     assert.ok(!opened.includes(join(root, 'proof', 'current.json')));
   }
+  state.updatedAtUtc = new Date(Date.now() - 60000).toISOString();
+  await save();
+  assert.equal((await run()).gamingHistoryDeferred, true);
+  state.updatedAtUtc = new Date().toISOString();
+  await save();
+  const override = mode => writeJson(root, 'vr', 'gaming-resource-override.json',
+    { schemaVersion: 'stephanos.gaming-resource-override.v1', mode });
+  await override('FORCE_ON');
+  assert.equal((await run()).gamingHistoryDeferred, true);
+  assert.ok(!opened.includes(join(root, 'proof', 'current.json')));
+  await override('AUTO');
   await writeJson(root, 'proof', 'current.json', { ...proof, summary: 'changed' });
   Object.assign(state, { phase: 'NORMAL', active: false, flatGameActive: false,
     ollamaLoadMode: 'balanced', localModelAllowed: true, heavyModelAllowed: true });
