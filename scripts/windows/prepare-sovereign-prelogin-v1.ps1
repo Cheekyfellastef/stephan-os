@@ -1,6 +1,34 @@
 # Local task-definition transformer for the existing boot installer. Dot-source
 # from the approved installer only. No task is written, run or stopped here.
 Set-StrictMode -Version Latest
+function Get-SovereignBootActionHoldV1 {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Slot,
+        [Parameter(Mandatory)][object[]]$Actions,
+        [Parameter(Mandatory)][string]$CanonicalRoot,
+        [Parameter(Mandatory)][string]$CanonicalLauncher,
+        [Parameter(Mandatory)][string]$OpenClawRoot
+    )
+    if ($Actions.Count -ne 1) { return 'TASK_IDENTITY_UNPROVEN' }
+    $action = $Actions[0]
+    $expected = '//B //NoLogo "' + $CanonicalLauncher + '" ' + $Slot
+    $fixedAction = $action.Execute -ieq 'C:\Windows\System32\wscript.exe' -and
+        $action.Arguments -ceq $expected
+    if ($fixedAction -and [string]::IsNullOrEmpty($action.WorkingDirectory)) { return '' }
+
+    # Known registrations are diagnostic only, never admitted. Preserve the owner,
+    # original task and working directory until its protected installer migrates it.
+    if ($Slot -ceq 'openclaw-gateway' -and $fixedAction -and $action.WorkingDirectory -ieq $OpenClawRoot) {
+        return 'OPENCLAW_WORKING_DIRECTORY_MIGRATION_REQUIRED'
+    }
+    $exactFrontendRepair = '"' + (Join-Path $CanonicalRoot 'scripts\sovereign-commander-ui-4173-repair.mjs') + '"'
+    if ($Slot -ceq 'frontend' -and $action.Execute -ieq 'C:\Program Files\nodejs\node.exe' -and
+        $action.Arguments -ceq $exactFrontendRepair -and $action.WorkingDirectory -ieq $CanonicalRoot) {
+        return 'FRONTEND_PROTECTED_INSTALLER_MIGRATION_REQUIRED'
+    }
+    return 'TASK_IDENTITY_UNPROVEN'
+}
 function Get-SovereignBootProposalV1 {
     [CmdletBinding()]
     param()
@@ -22,16 +50,11 @@ function Get-SovereignBootProposalV1 {
     $result = @()
     foreach ($name in $slots.Keys) {
         $task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction Stop
-        $expected = '//B //NoLogo "' + $launcher + '" ' + $slots[$name]
         if (@($task).Count -ne 1 -or $task.TaskName -cne $name -or
             $task.TaskPath -ne '\' -or $task.Settings.Enabled -ne $true -or
             [string]$task.Settings.MultipleInstances -ne 'IgnoreNew' -or
             [string]$task.Principal.RunLevel -ne 'Limited' -or
-            [string]$task.Principal.LogonType -notin @('Interactive','S4U') -or
-            @($task.Actions).Count -ne 1 -or
-            $task.Actions[0].Execute -ine 'C:\Windows\System32\wscript.exe' -or
-            $task.Actions[0].Arguments -cne $expected -or
-            -not [string]::IsNullOrEmpty($task.Actions[0].WorkingDirectory)) {
+            [string]$task.Principal.LogonType -notin @('Interactive','S4U')) {
             throw ('TASK_IDENTITY_UNPROVEN:' + $name)
         }
         $owner = [string]$task.Principal.UserId
@@ -39,6 +62,9 @@ function Get-SovereignBootProposalV1 {
             $owner = ([Security.Principal.NTAccount]::new($owner)).Translate([Security.Principal.SecurityIdentifier]).Value
         }
         if ($owner -ne $sid.Value) { throw 'FOREIGN_TASK_OWNER' }
+        $actionHold = Get-SovereignBootActionHoldV1 -Slot $slots[$name] -Actions @($task.Actions) `
+            -CanonicalRoot $root -CanonicalLauncher $launcher -OpenClawRoot (Join-Path $env:USERPROFILE '.openclaw')
+        if ($actionHold) { throw ($actionHold + ':' + $name) }
         $triggers = @($task.Triggers)
         $boot = @($triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' })
         if ($boot.Count -gt 1 -or ($boot.Count -eq 1 -and $boot[0].Enabled -ne $true)) {
