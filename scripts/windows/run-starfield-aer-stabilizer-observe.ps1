@@ -316,11 +316,16 @@ try {
     $swapped = $true
     if ((Get-Sha256 $liveDll) -ne $expectedCustomHash) { throw 'Experimental DLL swap verification failed.' }
 
-    $playtestRouteArgs = @()
-    if ($SplashPlaytestRoute -ceq 'MUTAR_AER_OBSERVE_BUTTON_2') {
-        $playtestRouteArgs = @('-SplashPlaytestRoute', $SplashPlaytestRoute)
+    # Observational only: bind the existing fixed Enter child's provenance to its
+    # fresh exact launch ID. Untagged AER clears inherited state for that child.
+    $previousButtonTwoLaunchId = $env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID
+    try {
+        $env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID = if ($SplashPlaytestRoute -ceq 'MUTAR_AER_OBSERVE_BUTTON_2') { $launchSessionId } else { $null }
+        $perfText = & $powershellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $performanceScript -Action Enter -WorkspaceRoot $workspaceRoot -GameRoot $gameRoot -Provider 'mutar-openxr' -ProfilePath $profilePath -ProfileSha256 $profileSha256 -LaunchSessionId $launchSessionId -SourceHead $sourceHead -ProviderSensors @('mutar.aer-presenter-sequence','mutar.aer-parity') -ProviderTelemetryPath $liveLog 2>&1 | Out-String
     }
-    $perfText = & $powershellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $performanceScript -Action Enter -WorkspaceRoot $workspaceRoot -GameRoot $gameRoot -Provider 'mutar-openxr' -ProfilePath $profilePath -ProfileSha256 $profileSha256 -LaunchSessionId $launchSessionId -SourceHead $sourceHead -ProviderSensors @('mutar.aer-presenter-sequence','mutar.aer-parity') -ProviderTelemetryPath $liveLog @playtestRouteArgs 2>&1 | Out-String
+    finally {
+        $env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID = $previousButtonTwoLaunchId
+    }
     if ($LASTEXITCODE -ne 0) { throw "Performance mode enter failed: $($perfText.Trim())" }
     $performanceMode = $perfText.Trim() | ConvertFrom-Json
     if (-not $performanceMode.mutarComfortProfile -or

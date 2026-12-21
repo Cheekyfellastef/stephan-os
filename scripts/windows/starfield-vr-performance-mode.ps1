@@ -1,4 +1,4 @@
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory)][ValidateSet('Enter','StartGuard','Guard','Restore','Recover')][string]$Action,
     [string]$WorkspaceRoot = '',
@@ -11,13 +11,25 @@ param(
     [string]$ProfileSha256 = '',
     [string]$LaunchSessionId = '',
     [string]$SourceHead = '',
-    [ValidateSet('MUTAR_AER_OBSERVE_BUTTON_2')][string]$SplashPlaytestRoute,
     [string[]]$ProviderSensors = @(),
-    [string]$ProviderTelemetryPath = ''
+    [string]$ProviderTelemetryPath = '',
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$NativeProviderSensorRemainder = @()
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# Windows PowerShell -File flattens the existing fixed two-sensor AER array.
+# Accept exactly that remaining sensor, with no new process or file authority.
+if ($PSBoundParameters.ContainsKey('NativeProviderSensorRemainder')) {
+    if ($Action -cne 'Enter' -or $Provider -cne 'mutar-openxr' -or
+        [string]::IsNullOrWhiteSpace($ProviderTelemetryPath) -or
+        $ProviderSensors.Count -ne 1 -or $ProviderSensors[0] -cne 'mutar.aer-presenter-sequence' -or
+        $NativeProviderSensorRemainder.Count -ne 1 -or $NativeProviderSensorRemainder[0] -cne 'mutar.aer-parity') {
+        throw 'Invalid native AER provider sensor argument.'
+    }
+    $ProviderSensors = @('mutar.aer-presenter-sequence', 'mutar.aer-parity')
+}
 $audioEndpointScript = Join-Path $PSScriptRoot 'starfield-vr-audio-endpoint.ps1'
 $gamingResourceGovernorScript = Join-Path $PSScriptRoot 'run-vr-resource-governor.ps1'
 $telemetryReportScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'report-starfield-vr-telemetry.mjs'
@@ -576,8 +588,10 @@ if ($Action -eq 'Enter') {
         telemetrySessionId = $telemetrySessionId
     }
 
-    if ($routeIdentity.provider -ceq 'mutar-openxr' -and $SplashPlaytestRoute -ceq 'MUTAR_AER_OBSERVE_BUTTON_2') {
-        $routeIdentity.splashPlaytestRoute = $SplashPlaytestRoute
+    if ($routeIdentity.provider -ceq 'mutar-openxr' -and
+        $routeIdentity.launchSessionId -cmatch '^[a-f0-9]{32}$' -and
+        $env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID -ceq $routeIdentity.launchSessionId) {
+        $routeIdentity.splashPlaytestRoute = 'MUTAR_AER_OBSERVE_BUTTON_2'
     }
 
     $visualTelemetry = $null

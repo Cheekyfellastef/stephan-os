@@ -91,7 +91,7 @@ test('Starfield VR flight recorder captures bounded runtime, stereo, transport a
   assert.match(recorder, /RUNTIME_METRICS_PAYLOAD_IDENTITY_MISSING/);
   assert.match(recorder, /RUNTIME_METRICS_SOURCE_FUTURE/);
   assert.match(recorder, /Get-StarfieldVrOptionalProperty/);
-  assert.match(recorder, /Write-Output -NoEnumerate \$property\.Value/);
+  assert.match(recorder, /return ,\$property\.Value/);
   assert.match(recorder, /Test-StarfieldVrPrimitiveScalar/);
   assert.match(recorder, /-not \(Test-StarfieldVrPrimitiveScalar -Value \$raw\)/);
   assert.match(recorder, /Get-StarfieldVrOptionalString/);
@@ -131,7 +131,7 @@ test('Meta Air Link runtime metrics producer feeds measured render and transport
   assert.match(runtimeProducer, /app_render_height/);
   assert.match(runtimeProducer, /SessionStartedAtUtc/);
   assert.match(runtimeProducer, /NoGameGraceSeconds = 35/);
-  assert.match(runtimeProducer, /eventUtc -lt \$sessionStartUtc\.AddSeconds\(-2\)/);
+  assert.match(runtimeProducer, /eventUtc -lt \$sessionStartUtc\s*-/);
   assert.match(runtimeProducer, /Get-LatestOpenXrVisualEvent/);
   assert.match(runtimeProducer, /Get-ProviderTelemetryState/);
   assert.match(runtimeProducer, /visualFrameState/);

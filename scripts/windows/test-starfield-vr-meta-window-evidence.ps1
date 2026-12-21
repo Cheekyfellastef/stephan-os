@@ -3,6 +3,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'starfield-vr-flight-recorder.ps1')
 function Assert-Truth([bool]$Condition, [string]$Description) { if (-not $Condition) { throw $Description } }
+$propertyFixture = [pscustomobject]@{ scalar = 'fixture'; list = @('a', 'b') }
+$scalar = Get-StarfieldVrOptionalProperty -Object $propertyFixture -Name 'scalar'
+$list = Get-StarfieldVrOptionalProperty -Object $propertyFixture -Name 'list'
+Assert-Truth ($scalar -is [string] -and $scalar -ceq 'fixture') 'optional scalar was emitted as a wrapped object'
+Assert-Truth ($list -is [array] -and $list.Count -eq 2 -and $list[1] -ceq 'b') 'optional array was formatted or fell apart'
 $fixtureNow = [datetime]'2026-12-20T21:00:00Z'
 function Get-Date { return $fixtureNow }
 $run = 'fixture-launch'
@@ -94,4 +99,4 @@ $samples.Add([pscustomobject]@{metaWindowRenderP50Ms=10})
 $samples.Add([pscustomobject]@{metaWindowRenderP50Ms=20})
 . $productionAssignment
 Assert-Truth ($metaWindowTiming.metaRenderWindowCount -eq 2 -and $metaWindowTiming.avgMetaRenderWindowMedianMs -eq 15) 'populated production sample list cannot finalize'
-'PASS 11 production fixture assertions'
+'PASS 13 production fixture assertions'

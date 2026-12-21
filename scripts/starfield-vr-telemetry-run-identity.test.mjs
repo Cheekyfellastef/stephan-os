@@ -185,7 +185,10 @@ test('only the attended AER Observe route can carry Button Two attribution to th
   assert.match(splash, /\$mutarButton\.Add_Click\([\s\S]*?Start-ProviderRoute -Provider 'mutar-openxr'[^\n]+-Mode 'AER_OBSERVE' -ButtonTwoPlaytest/);
   assert.match(splash, /Start-AerObserveProcess -ButtonTwoPlaytest:\$processState\.ButtonTwoPlaytest/);
   assert.doesNotMatch(launcher, /SplashPlaytestRoute/);
-  assert.match(observe, /-ProviderTelemetryPath \$liveLog @playtestRouteArgs/);
+  assert.match(observe, /-ProviderTelemetryPath \$liveLog 2>&1 \| Out-String/);
+  assert.match(observe, /\$env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID = if \(\$SplashPlaytestRoute -ceq 'MUTAR_AER_OBSERVE_BUTTON_2'\) \{ \$launchSessionId \} else \{ \$null \}/);
+  assert.match(observe, /finally \{\s*\$env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID = \$previousButtonTwoLaunchId/);
   assert.match(observe, /matchedSplashPlaytestRoute/);
-  assert.match(performance,/routeIdentity\.splashPlaytestRoute = \$SplashPlaytestRoute/);
+  assert.match(performance, /\$env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID -ceq \$routeIdentity\.launchSessionId/);
+  assert.match(performance,/routeIdentity\.splashPlaytestRoute = 'MUTAR_AER_OBSERVE_BUTTON_2'/);
 });

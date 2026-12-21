@@ -102,30 +102,57 @@ $handoff = $observe.Find({
     $Node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $Node.Left.Extent.Text -ceq '$perfText'
 }, $true)
 Assert-Truth ($null -ne $handoff) 'missing real AER collector handoff'
-$handoffSiblings = @($handoff.Parent.Statements)
-$handoffIndex = [array]::IndexOf($handoffSiblings, $handoff)
-Assert-Truth ($handoffIndex -ge 2 -and $handoffSiblings[$handoffIndex-2].Extent.Text.StartsWith('$playtestRouteArgs =')) 'AER handoff lacks bounded route binding'
-$handoffSnippet = (@($handoffSiblings[($handoffIndex-2)..$handoffIndex]) | ForEach-Object { $_.Extent.Text }) -join [Environment]::NewLine
-function Invoke-InertCollector { $script:collectorArgs = @($args); return 'fixture' }
+$handoffTry = $handoff.Parent.Parent
+Assert-Truth ($handoffTry -is [System.Management.Automation.Language.TryStatementAst]) 'AER collector provenance is not process-scoped'
+$outer = @($handoffTry.Parent.Statements)
+$outerIndex = [array]::IndexOf($outer, $handoffTry)
+Assert-Truth ($outerIndex -ge 1 -and $outer[$outerIndex-1].Extent.Text.StartsWith('$previousButtonTwoLaunchId =')) 'AER handoff did not capture inherited metadata'
+$handoffSnippet = ($outer[$outerIndex-1].Extent.Text, $handoffTry.Extent.Text) -join [Environment]::NewLine
+$script:throwCollector = $false
+function Invoke-InertCollector {
+    $script:collectorArgs = @($args)
+    $script:observedButtonTwoLaunchId = $env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID
+    if ($script:throwCollector) { throw 'fixture collector failed' }
+    return 'fixture'
+}
 $powershellExe = 'Invoke-InertCollector'
 $performanceScript = 'fixture-collector'
-$workspaceRoot = $gameRoot = $profilePath = $profileSha256 = $launchSessionId = $sourceHead = $liveLog = 'fixture'
+$workspaceRoot = $gameRoot = $profilePath = $profileSha256 = $sourceHead = $liveLog = 'fixture'
+$launchSessionId = 'a' * 32
+$env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID = 'inherited-marker'
 . ([scriptblock]::Create($handoffSnippet))
-$collectorIndex = [array]::IndexOf($script:collectorArgs, '-SplashPlaytestRoute')
-Assert-Truth ($collectorIndex -gt 0 -and $script:collectorArgs[$collectorIndex+1] -ceq $marker) 'real AER command did not forward the marker to the existing collector'
+Assert-Truth ($script:observedButtonTwoLaunchId -ceq $launchSessionId -and $script:collectorArgs -cnotcontains '-SplashPlaytestRoute') 'AER command did not observe the exact marker through the unchanged fixed call'
+Assert-Truth ($env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID -ceq 'inherited-marker') 'AER handoff did not restore inherited metadata on success'
+$script:throwCollector = $true
+$fixtureThrew = $false
+try { . ([scriptblock]::Create($handoffSnippet)) }
+catch { $fixtureThrew = $_.Exception.Message -ceq 'fixture collector failed' }
+Assert-Truth ($fixtureThrew -and $env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID -ceq 'inherited-marker') 'AER handoff did not restore metadata when Enter threw'
+$script:throwCollector = $false
 
 $collector = Read-SourceAst 'starfield-vr-performance-mode.ps1'
 $routeBinding = $collector.Find({
     param($Node)
-    $Node -is [System.Management.Automation.Language.IfStatementAst] -and $Node.Extent.Text.Contains('$routeIdentity.splashPlaytestRoute = $SplashPlaytestRoute') -and $Node.Extent.Text.StartsWith('if ($routeIdentity.provider')
+    $Node -is [System.Management.Automation.Language.IfStatementAst] -and $Node.Extent.Text.Contains("$" + "routeIdentity.splashPlaytestRoute = 'MUTAR_AER_OBSERVE_BUTTON_2'") -and $Node.Extent.Text.StartsWith('if ($routeIdentity.provider')
 }, $true)
-Assert-Truth ($null -ne $routeBinding) 'collector is missing the existing provider-bound route metadata write'
-$routeIdentity = [ordered]@{ provider = 'mutar-openxr' }
+Assert-Truth ($null -ne $routeBinding) 'collector is missing provider- and launch-bound route metadata'
+foreach ($shadow in @($null, '', 'inherited-marker', ('b' * 32), ('A' * 32))) {
+    $env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID = $shadow
+    $routeIdentity = [ordered]@{ provider = 'mutar-openxr'; launchSessionId = $launchSessionId }
+    . ([scriptblock]::Create($routeBinding.Extent.Text))
+    Assert-Truth (-not $routeIdentity.Contains('splashPlaytestRoute')) 'stale, malformed, absent, or foreign launch marker was accepted'
+}
+$env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID = 'malformed'
+$routeIdentity = [ordered]@{ provider = 'mutar-openxr'; launchSessionId = 'malformed' }
 . ([scriptblock]::Create($routeBinding.Extent.Text))
-Assert-Truth ($routeIdentity.splashPlaytestRoute -ceq $marker) 'collector metadata lost the actual button origin'
-$routeIdentity = [ordered]@{ provider = 'foreign' }
+Assert-Truth (-not $routeIdentity.Contains('splashPlaytestRoute')) 'matching malformed marker was accepted'
+$env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID = $launchSessionId
+$routeIdentity = [ordered]@{ provider = 'foreign'; launchSessionId = $launchSessionId }
 . ([scriptblock]::Create($routeBinding.Extent.Text))
 Assert-Truth (-not $routeIdentity.Contains('splashPlaytestRoute')) 'foreign provider inherited the Button Two marker'
+$routeIdentity = [ordered]@{ provider = 'mutar-openxr'; launchSessionId = $launchSessionId }
+. ([scriptblock]::Create($routeBinding.Extent.Text))
+Assert-Truth ($routeIdentity.splashPlaytestRoute -ceq $marker) 'collector metadata lost the actual button origin'
 
 $routeInitializer = $observe.Find({
     param($Node)
@@ -154,5 +181,54 @@ $null = Start-AerObserveProcess
 Assert-Truth ($script:nativeArgs -cnotcontains '-SplashPlaytestRoute') 'unattributed AER child received Button Two provenance'
 $SplashPlaytestRoute = ''
 . ([scriptblock]::Create($handoffSnippet))
-Assert-Truth ($script:collectorArgs -cnotcontains '-SplashPlaytestRoute') 'unattributed AER invocation marked its collector'
-'PASS: actual inert Button Two splash, AER handoff, and recorder route binding'
+Assert-Truth (-not $script:observedButtonTwoLaunchId -and $env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID -ceq $launchSessionId) 'untagged AER did not clear inherited matching marker while its child ran'
+# Exercise the real native -File parameter binder, with only the production
+# parameters, preflight, and observational route link. No production effects.
+$normalizer = $collector.Find({
+    param($Node)
+    $Node -is [System.Management.Automation.Language.IfStatementAst] -and
+        $Node.Extent.Text.StartsWith("if (" + '$PSBoundParameters.ContainsKey(' + "'NativeProviderSensorRemainder')")
+}, $true)
+Assert-Truth ($null -ne $normalizer) 'missing exact native sensor binding preflight'
+$exitJson = '$routeIdentity = [ordered]@{ provider = $Provider; launchSessionId = $LaunchSessionId }'
+$packet = '[pscustomobject]@{ action = $Action; provider = $Provider; sensors = @($ProviderSensors); route = $routeIdentity[''splashPlaytestRoute''] } | ConvertTo-Json -Compress'
+$fixtureChild = Join-Path ([System.IO.Path]::GetTempPath()) ('starfield-b2-inert-child-' + [guid]::NewGuid().ToString('N') + '.ps1')
+$nativeChild = ($collector.Extent.Text.Substring(0, $collector.ParamBlock.Extent.EndOffset), 'Set-StrictMode -Version Latest', ('$ErrorActionPreference = ' + "'Stop'"), $normalizer.Extent.Text, $exitJson, $routeBinding.Extent.Text, $packet) -join [Environment]::NewLine
+[System.IO.File]::WriteAllText($fixtureChild, $nativeChild)
+try {
+    $powershellExe = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    $performanceScript = $fixtureChild
+    $SplashPlaytestRoute = $marker
+    . ([scriptblock]::Create($handoffSnippet))
+    $nativeResult = $perfText.Trim() | ConvertFrom-Json
+    Assert-Truth ($LASTEXITCODE -eq 0 -and $nativeResult.route -ceq $marker -and ($nativeResult.sensors -join ',') -ceq 'mutar.aer-presenter-sequence,mutar.aer-parity') 'real fixed AER native child did not bind both sensors and the exact marker'
+    $env:STEPHANOS_STARFIELD_BUTTON_TWO_LAUNCH_ID = $null
+    $legacy = & $powershellExe -NoProfile -NonInteractive -File $fixtureChild -Action Enter -Provider mutar-openxr -ProviderSensors mutar.aer-presenter-sequence | ConvertFrom-Json
+    Assert-Truth ($LASTEXITCODE -eq 0 -and ($legacy.sensors -join ',') -ceq 'mutar.aer-presenter-sequence' -and -not $legacy.route) 'legacy one-sensor invocation changed'
+    $ordinary = & $powershellExe -NoProfile -NonInteractive -File $fixtureChild -Action Restore -Provider ordinary | ConvertFrom-Json
+    Assert-Truth ($LASTEXITCODE -eq 0 -and $ordinary.action -ceq 'Restore' -and -not $ordinary.sensors.Count -and -not $ordinary.route) 'ordinary non-Enter invocation changed'
+    foreach ($case in @(
+        @{ Action='Enter'; Provider='mutar-openxr'; Sensor='mutar.aer-presenter-sequence'; Leftover=@('unknown'); PayloadType='path' }
+        @{ Action='Enter'; Provider='mutar-openxr'; Sensor='mutar.aer-presenter-sequence'; Leftover=@('mutar.aer-presenter-sequence'); PayloadType='path' }
+        @{ Action='Enter'; Provider='mutar-openxr'; Sensor='mutar.aer-presenter-sequence'; Leftover=@('mutar.aer-parity','mutar.aer-parity'); PayloadType='path' }
+        @{ Action='Enter'; Provider='mutar-openxr'; Sensor='mutar.aer-presenter-sequence'; Leftover=@('MUTAR.AER-PARITY'); PayloadType='path' }
+        @{ Action='Enter'; Provider='mutar-openxr'; Sensor='wrong-first'; Leftover=@('mutar.aer-parity'); PayloadType='path' }
+        @{ Action='Enter'; Provider='foreign'; Sensor='mutar.aer-presenter-sequence'; Leftover=@('mutar.aer-parity'); PayloadType='path' }
+        @{ Action='Restore'; Provider='mutar-openxr'; Sensor='mutar.aer-presenter-sequence'; Leftover=@('mutar.aer-parity'); PayloadType='path' }
+        @{ Action='Enter'; Provider='mutar-openxr'; Sensor='mutar.aer-presenter-sequence'; Leftover=@('mutar.aer-parity'); PayloadType='' }
+    )) {
+        $remainder = $case.Leftover
+        $nativeArgs = @('-NoProfile','-NonInteractive','-File',$fixtureChild,'-Action',$case.Action,'-Provider',$case.Provider,'-ProviderSensors',$case.Sensor)
+        if ($case.PayloadType) { $nativeArgs += @('-ProviderTelemetryPath',$case.PayloadType) }
+        $nativeArgs += $remainder
+        $previousPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $attempt = & $powershellExe @nativeArgs 2>$null
+            Assert-Truth ($LASTEXITCODE -ne 0 -and -not $attempt) 'unexpected remainder reached the inert post-preflight body'
+        }
+        finally { $ErrorActionPreference = $previousPreference }
+    }
+}
+finally { Remove-Item -LiteralPath $fixtureChild -Force }
+'PASS: actual inert Button Two splash, AER handoff, and recorder route, including real Windows native binder'
