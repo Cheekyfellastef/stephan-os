@@ -81,6 +81,10 @@ function Get-SovereignBootInventoryV1 {
         $principalNodes = $document.SelectNodes('/t:Task/t:Principals/t:Principal',$ns)
         if ($principalNodes.Count -ne 1) { throw 'TASK_PRINCIPAL_COUNT_INVALID' }
         $principalNode = $principalNodes[0]
+        $levels = $principalNode.SelectNodes('t:RunLevel',$ns)
+        if ($levels.Count -gt 1 -or ($levels.Count -eq 1 -and $levels[0].InnerText -cne 'LeastPrivilege')) {
+            throw 'TASK_RUN_LEVEL_CHANGED'
+        }
         $logon = $principalNode.SelectSingleNode('t:LogonType',$ns)
         $expectedLogon = if ([string]$task.Principal.LogonType -eq 'Interactive') { 'InteractiveToken' } else { 'S4U' }
         if (!$logon -or $logon.InnerText -cne $expectedLogon -or

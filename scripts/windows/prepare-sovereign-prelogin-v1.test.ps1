@@ -5,7 +5,7 @@ $launcher = Join-Path $root 'launcher.vbs'
 $claw = 'C:\fixture\.openclaw'
 function Assert-ActionHold([object[]]$Items, [string]$Slot, [string]$Expected) {
     $actual = Get-SovereignBootActionHoldV1 -Slot $Slot -Actions $Items -CanonicalRoot $root -CanonicalLauncher $launcher -OpenClawRoot $claw
-    if ($actual -cne $Expected) { throw "Expected $Expected, saw $actual" }
+    if ($actual -cne $Expected) { throw "Expected ${Expected}, saw $actual" }
 }
 $gateway = [pscustomobject]@{ Execute='C:\Windows\System32\wscript.exe'; Arguments='//B //NoLogo "C:\fixture\launcher.vbs" openclaw-gateway'; WorkingDirectory=$claw }
 $frontend = [pscustomobject]@{ Execute='C:\Program Files\nodejs\node.exe'; Arguments='"C:\fixture\scripts\sovereign-commander-ui-4173-repair.mjs"'; WorkingDirectory=$root }
