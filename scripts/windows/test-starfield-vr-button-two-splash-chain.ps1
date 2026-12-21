@@ -17,7 +17,7 @@ function Get-CallbackAst($Root, [string]$Variable, [string]$Member) {
             $Node.Expression -is [System.Management.Automation.Language.VariableExpressionAst] -and
             $Node.Expression.VariablePath.UserPath -ceq $Variable -and $Node.Member.Value -ceq $Member
     }, $true))
-    Assert-Truth ($found.Count -eq 1) "expected one $Variable.$Member callback"
+    Assert-Truth ($found.Count -eq 1) "expected one ${Variable}.$Member callback"
     $callbackText = $found[0].Arguments[0].ScriptBlock.Extent.Text.Trim()
     return [scriptblock]::Create($callbackText.Substring(1, $callbackText.Length - 2))
 }
