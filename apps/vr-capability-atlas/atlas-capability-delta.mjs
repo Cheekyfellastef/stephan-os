@@ -169,7 +169,7 @@ function ensureCurrentSection() {
   if (!section) {
     section = document.createElement('div');
     section.className = 'capability-current-section';
-    section.innerHTML = `<div class="thumbnail-heading"><div><div class="kicker">Grounded reality</div><h3>Current Capability Views</h3></div><span>same 10 concepts · evidence-gated visual maturity</span></div><div id="currentCapabilityThumbnails" class="concept-thumbnails" role="list" aria-label="Current capability views"></div>`;
+    section.innerHTML = `<div class="thumbnail-heading"><div><div class="kicker">Grounded reality</div><h3>Current Capability Views</h3></div><span>capabilities with evidence · concept art shown above</span></div><div id="currentCapabilityThumbnails" class="concept-thumbnails" role="list" aria-label="Current capability views"></div>`;
     top.insertAdjacentElement('afterend', section);
   }
   return section;
@@ -178,7 +178,8 @@ function ensureCurrentSection() {
 function renderCurrentStrip() {
   const section = ensureCurrentSection();
   if (!section) return;
-  const topButtons = [...document.querySelectorAll('#conceptThumbnails .concept-thumbnail[data-concept-id]')];
+  const topButtons = [...document.querySelectorAll('#conceptThumbnails .concept-thumbnail[data-concept-id]')]
+    .filter((button) => !conceptsById.get(button.dataset.conceptId)?.conceptOnly);
   if (!topButtons.length) return;
   const signature = `${ledger?.updatedAt || 'none'}|${topButtons.map((button) => button.dataset.conceptId).join('|')}`;
   if (signature === lastStripSignature) return;
@@ -234,11 +235,16 @@ function applyHeroMode() {
   const result = readiness(id);
   ensureHeroModeControls();
   const copy = document.querySelector('#conceptStage .concept-feature-copy');
-  copy?.querySelectorAll('[data-capability-mode]').forEach((button) => button.classList.toggle('active', button.dataset.capabilityMode === heroMode));
+  if (concept.conceptOnly) heroMode = 'concept';
+  copy?.querySelectorAll('[data-capability-mode]').forEach((button) => {
+    button.disabled = Boolean(concept.conceptOnly && button.dataset.capabilityMode !== 'concept');
+    button.classList.toggle('active', button.dataset.capabilityMode === heroMode);
+  });
   const detail = copy?.querySelector('.capability-mode-detail');
   const missing = result.gates.filter((gate) => !gate.proven).map((gate) => gate.label);
   if (detail) {
-    if (heroMode === 'concept') setText(detail, `Concept projection. Research fit shows support strength; capability readiness is ${result.available ? `${result.percent}%` : 'unavailable'}.`);
+    if (concept.conceptOnly) setText(detail, 'Concept artwork only. No runtime capability or headset acceptance is implied.');
+    else if (heroMode === 'concept') setText(detail, `Concept projection. Research fit shows support strength; capability readiness is ${result.available ? `${result.percent}%` : 'unavailable'}.`);
     if (heroMode === 'current') setText(detail, result.available ? `${result.visual?.truthLabel || maturityBandForPercent(result.percent)} · ${result.visual?.deltaSummary || capabilityReadinessSummary(result)}` : capabilityReadinessSummary(result));
     if (heroMode === 'delta') setText(detail, `${result.available ? `${result.percent}% capability` : 'Capability unavailable'} · missing gates: ${missing.length ? missing.join(', ') : 'none'}.`);
   }
