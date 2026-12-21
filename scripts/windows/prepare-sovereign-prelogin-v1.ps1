@@ -5,19 +5,19 @@ function Get-SovereignBootActionHoldV1 {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Slot,
-        [Parameter(Mandatory)][object[]]$Actions,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Actions,
         [Parameter(Mandatory)][string]$CanonicalRoot,
         [Parameter(Mandatory)][string]$CanonicalLauncher,
         [Parameter(Mandatory)][string]$OpenClawRoot
     )
-    if ($Actions.Count -ne 1) { return 'TASK_IDENTITY_UNPROVEN' }
+    if ($Actions.Count -ne 1 -or $null -eq $Actions[0]) { return 'TASK_IDENTITY_UNPROVEN' }
     $action = $Actions[0]
     $expected = '//B //NoLogo "' + $CanonicalLauncher + '" ' + $Slot
     $fixedAction = $action.Execute -ieq 'C:\Windows\System32\wscript.exe' -and
         $action.Arguments -ceq $expected
     if ($fixedAction -and [string]::IsNullOrEmpty($action.WorkingDirectory)) { return '' }
 
-    # Known registrations are diagnostic only, never admitted. Preserve the owner,
+    # Keep known registrations separate from generic launchers. Preserve the owner,
     # original task and working directory until its protected installer migrates it.
     if ($Slot -ceq 'openclaw-gateway' -and $fixedAction -and $action.WorkingDirectory -ieq $OpenClawRoot) {
         return 'OPENCLAW_WORKING_DIRECTORY_MIGRATION_REQUIRED'
@@ -29,7 +29,7 @@ function Get-SovereignBootActionHoldV1 {
     }
     return 'TASK_IDENTITY_UNPROVEN'
 }
-function Get-SovereignBootProposalV1 {
+function Get-SovereignBootInventoryV1 {
     [CmdletBinding()]
     param()
     $ErrorActionPreference = 'Stop'
@@ -64,13 +64,44 @@ function Get-SovereignBootProposalV1 {
         if ($owner -ne $sid.Value) { throw 'FOREIGN_TASK_OWNER' }
         $actionHold = Get-SovereignBootActionHoldV1 -Slot $slots[$name] -Actions @($task.Actions) `
             -CanonicalRoot $root -CanonicalLauncher $launcher -OpenClawRoot (Join-Path $env:USERPROFILE '.openclaw')
-        if ($actionHold) { throw ($actionHold + ':' + $name) }
+        if ($actionHold -eq 'TASK_IDENTITY_UNPROVEN') { throw ($actionHold + ':' + $name) }
+        # Capture the original registration only in memory for the protected installer.
+        # A known alternate action is never silently replaced with the generic launcher.
+        $original = Export-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+        [xml]$document = $original
+        $ns = [Xml.XmlNamespaceManager]::new($document.NameTable)
+        $ns.AddNamespace('t','http://schemas.microsoft.com/windows/2004/02/mit/task')
+        $actions = $document.SelectNodes('/t:Task/t:Actions/*',$ns)
+        if ($actions.Count -ne 1 -or $actions[0].LocalName -cne 'Exec' -or
+            [string]$actions[0].Command -cne [string]$task.Actions[0].Execute -or
+            [string]$actions[0].Arguments -cne [string]$task.Actions[0].Arguments -or
+            $actions[0].CreateNavigator().Evaluate('string(t:WorkingDirectory)', $ns) -cne [string]$task.Actions[0].WorkingDirectory) {
+            throw ('TASK_EXPORT_CHANGED:' + $name)
+        }
+        $principalNodes = $document.SelectNodes('/t:Task/t:Principals/t:Principal',$ns)
+        if ($principalNodes.Count -ne 1) { throw 'TASK_PRINCIPAL_COUNT_INVALID' }
+        $principalNode = $principalNodes[0]
+        $logon = $principalNode.SelectSingleNode('t:LogonType',$ns)
+        $expectedLogon = if ([string]$task.Principal.LogonType -eq 'Interactive') { 'InteractiveToken' } else { 'S4U' }
+        if (!$logon -or $logon.InnerText -cne $expectedLogon -or
+            $principalNode.CreateNavigator().Evaluate('string(t:UserId)', $ns) -cne $sid.Value) {
+            throw ('TASK_PRINCIPAL_CHANGED:' + $name)
+        }
+        $logon.InnerText = 'S4U'
+        $triggerList = $document.SelectSingleNode('/t:Task/t:Triggers',$ns)
+        if (!$triggerList) { throw 'TASK_TRIGGERS_MISSING' }
         $triggers = @($task.Triggers)
         $boot = @($triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' })
         if ($boot.Count -gt 1 -or ($boot.Count -eq 1 -and $boot[0].Enabled -ne $true)) {
             throw 'BOOT_TRIGGER_CONFLICT'
         }
+        if ($triggerList.SelectNodes('t:BootTrigger',$ns).Count -ne $boot.Count) { throw 'TASK_TRIGGERS_CHANGED' }
         if ($boot.Count -eq 0) {
+            $bootNode = $document.CreateElement('BootTrigger',$document.DocumentElement.NamespaceURI)
+            $delayNode = $document.CreateElement('Delay',$document.DocumentElement.NamespaceURI)
+            $delayNode.InnerText = 'PT30S'
+            [void]$bootNode.AppendChild($delayNode)
+            [void]$triggerList.AppendChild($bootNode)
             $trigger = New-ScheduledTaskTrigger -AtStartup
             $trigger.Delay = 'PT30S'
             $triggers += $trigger
@@ -80,10 +111,24 @@ function Get-SovereignBootProposalV1 {
         $result += [pscustomobject]@{
             TaskName = $name
             Slot = $slots[$name]
+            MigrationHold = $actionHold
+            OriginalXml = $original
+            CandidateXml = $document.OuterXml
+            PreloginExecutionProven = $false
             Principal = New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType S4U -RunLevel Limited
             Triggers = $triggers
             ChangeRequired = ($boot.Count -eq 0 -or [string]$task.Principal.LogonType -ne 'S4U')
         }
     }
     return $result
+}
+
+function Get-SovereignBootProposalV1 {
+    [CmdletBinding()]
+    param()
+    $rows = @(Get-SovereignBootInventoryV1)
+    foreach ($row in $rows) {
+        if ($row.MigrationHold) { throw ($row.MigrationHold + ':' + $row.TaskName) }
+    }
+    $rows | Select-Object TaskName, Slot, Principal, Triggers, ChangeRequired
 }
