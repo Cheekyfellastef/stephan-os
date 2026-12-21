@@ -11,6 +11,7 @@ param(
     [string]$ProfileSha256 = '',
     [string]$LaunchSessionId = '',
     [string]$SourceHead = '',
+    [ValidateSet('MUTAR_AER_OBSERVE_BUTTON_2')][string]$SplashPlaytestRoute,
     [string[]]$ProviderSensors = @(),
     [string]$ProviderTelemetryPath = ''
 )
@@ -575,6 +576,10 @@ if ($Action -eq 'Enter') {
         telemetrySessionId = $telemetrySessionId
     }
 
+    if ($routeIdentity.provider -ceq 'mutar-openxr' -and $SplashPlaytestRoute -ceq 'MUTAR_AER_OBSERVE_BUTTON_2') {
+        $routeIdentity.splashPlaytestRoute = $SplashPlaytestRoute
+    }
+
     $visualTelemetry = $null
     $visualTelemetryError = ''
     if ($routeIdentity.provider -eq 'mutar-openxr') {
@@ -900,6 +905,7 @@ $visualFaultMarkerProcess = $null
 $visualFaultMarkerError = ''
 $lastOperatorMarkerCount = 0
 $lastAerSequenceFaultCount = 0
+$lastCountedMetaWindowUtc = $null
 $runtimeMetricsFreshnessSeconds = 75
 try {
     if ($session.runtimeMetricsContract -and $session.runtimeMetricsContract.PSObject.Properties['freshnessSeconds']) {
@@ -1033,6 +1039,11 @@ while ($true) {
     } else { $null }
 
     $runtimeMetrics = Get-StarfieldVrRuntimeMetricSample -WorkspaceRoot $WorkspaceRoot -LaunchSessionId ([string]$session.routeIdentity.launchSessionId) -Provider ([string]$session.routeIdentity.provider) -MaxAgeSeconds $runtimeMetricsFreshnessSeconds
+    $metaWindowObservedAtUtc = if ($runtimeMetrics.available) { [string]$runtimeMetrics.metaWindowObservedAtUtc } else { '' }
+    $newMetaWindowUtc = Get-StarfieldVrNewMetaWindowUtc -WindowObservedAtUtc $metaWindowObservedAtUtc -LastCountedUtc $lastCountedMetaWindowUtc
+    $newMetaWindow = [bool]$newMetaWindowUtc
+    if ($newMetaWindow) { $lastCountedMetaWindowUtc = $newMetaWindowUtc }
+    $recordRuntimeWindowMetrics = $runtimeMetrics.available -and (-not $metaWindowObservedAtUtc -or $newMetaWindow)
     $controller = Get-StarfieldVrControllerSample -GameProcessId $currentGameProcessId
     $llamaServerCount = @((Get-Process -Name 'llama-server' -ErrorAction SilentlyContinue)).Count
     $adaptiveCaptureReason = ''
@@ -1094,21 +1105,23 @@ while ($true) {
         llamaServerCount = $llamaServerCount
         runtimeMetricsAvailable = [bool]$runtimeMetrics.available
         runtimeMetricsReason = [string]$runtimeMetrics.reason
+        metaWindowObservedAtUtc = if ($newMetaWindow) { $runtimeMetrics.metaWindowObservedAtUtc } else { '' }
+        metaWindowRenderP50Ms = if ($newMetaWindow) { $runtimeMetrics.metaWindowRenderP50Ms } else { $null }
         applicationFrameTimeMs = if ($runtimeMetrics.available) { $runtimeMetrics.applicationFrameTimeMs } else { $null }
-        deliveredCadenceHz = if ($runtimeMetrics.available) { $runtimeMetrics.deliveredCadenceHz } else { $null }
-        headsetRefreshRateHz = if ($runtimeMetrics.available) { $runtimeMetrics.headsetRefreshRateHz } else { $null }
-        droppedFrames = if ($runtimeMetrics.available) { $runtimeMetrics.droppedFrames } else { $null }
-        reprojectionState = if ($runtimeMetrics.available) { [string]$runtimeMetrics.reprojectionState } else { '' }
-        aswState = if ($runtimeMetrics.available) { [string]$runtimeMetrics.aswState } else { '' }
-        encodeLatencyMs = if ($runtimeMetrics.available) { $runtimeMetrics.encodeLatencyMs } else { $null }
-        networkLatencyMs = if ($runtimeMetrics.available) { $runtimeMetrics.networkLatencyMs } else { $null }
-        decodeLatencyMs = if ($runtimeMetrics.available) { $runtimeMetrics.decodeLatencyMs } else { $null }
-        airLinkBitrateMbps = if ($runtimeMetrics.available) { $runtimeMetrics.airLinkBitrateMbps } else { $null }
-        packetLossPct = if ($runtimeMetrics.available) { $runtimeMetrics.packetLossPct } else { $null }
-        jitterMs = if ($runtimeMetrics.available) { $runtimeMetrics.jitterMs } else { $null }
-        openXrRenderWidth = if ($runtimeMetrics.available) { $runtimeMetrics.openXrRenderWidth } else { $null }
-        openXrRenderHeight = if ($runtimeMetrics.available) { $runtimeMetrics.openXrRenderHeight } else { $null }
-        renderScalePct = if ($runtimeMetrics.available) { $runtimeMetrics.renderScalePct } else { $null }
+        deliveredCadenceHz = if ($recordRuntimeWindowMetrics) { $runtimeMetrics.deliveredCadenceHz } else { $null }
+        headsetRefreshRateHz = if ($recordRuntimeWindowMetrics) { $runtimeMetrics.headsetRefreshRateHz } else { $null }
+        droppedFrames = if ($recordRuntimeWindowMetrics) { $runtimeMetrics.droppedFrames } else { $null }
+        reprojectionState = if ($recordRuntimeWindowMetrics) { [string]$runtimeMetrics.reprojectionState } else { '' }
+        aswState = if ($recordRuntimeWindowMetrics) { [string]$runtimeMetrics.aswState } else { '' }
+        encodeLatencyMs = if ($recordRuntimeWindowMetrics) { $runtimeMetrics.encodeLatencyMs } else { $null }
+        networkLatencyMs = if ($recordRuntimeWindowMetrics) { $runtimeMetrics.networkLatencyMs } else { $null }
+        decodeLatencyMs = if ($recordRuntimeWindowMetrics) { $runtimeMetrics.decodeLatencyMs } else { $null }
+        airLinkBitrateMbps = if ($recordRuntimeWindowMetrics) { $runtimeMetrics.airLinkBitrateMbps } else { $null }
+        packetLossPct = if ($recordRuntimeWindowMetrics) { $runtimeMetrics.packetLossPct } else { $null }
+        jitterMs = if ($recordRuntimeWindowMetrics) { $runtimeMetrics.jitterMs } else { $null }
+        openXrRenderWidth = if ($recordRuntimeWindowMetrics) { $runtimeMetrics.openXrRenderWidth } else { $null }
+        openXrRenderHeight = if ($recordRuntimeWindowMetrics) { $runtimeMetrics.openXrRenderHeight } else { $null }
+        renderScalePct = if ($recordRuntimeWindowMetrics) { $runtimeMetrics.renderScalePct } else { $null }
         leftEyePresentMs = if ($runtimeMetrics.available) { $runtimeMetrics.leftEyePresentMs } else { $null }
         rightEyePresentMs = if ($runtimeMetrics.available) { $runtimeMetrics.rightEyePresentMs } else { $null }
         eyePresentationSkewMs = if ($runtimeMetrics.available) { $runtimeMetrics.eyePresentationSkewMs } else { $null }
@@ -1247,6 +1260,7 @@ $driveWriteSamples = @($samples | Where-Object { $null -ne $_.gameDriveWriteMiBp
 $driveLatencySamples = @($samples | Where-Object { $null -ne $_.gameDriveAvgLatencyMs })
 $driveQueueSamples = @($samples | Where-Object { $null -ne $_.gameDriveQueueLength })
 $pagesPerSecSamples = @($samples | Where-Object { $null -ne $_.pagesPerSec })
+$metaWindowTiming = Get-StarfieldVrMetaWindowTimingSummary -Rows @($samples)
 $applicationFrameTimeSamples = @($samples | Where-Object { $null -ne $_.applicationFrameTimeMs } | ForEach-Object { [double]$_.applicationFrameTimeMs })
 $deliveredCadenceSamples = @($samples | Where-Object { $null -ne $_.deliveredCadenceHz } | ForEach-Object { [double]$_.deliveredCadenceHz })
 $headsetRefreshSamples = @($samples | Where-Object { $null -ne $_.headsetRefreshRateHz } | ForEach-Object { [double]$_.headsetRefreshRateHz })
@@ -1323,6 +1337,10 @@ $summary = [ordered]@{
     maxGameDriveLatencyMs = if ($driveLatencySamples.Count) { ($driveLatencySamples | Measure-Object gameDriveAvgLatencyMs -Maximum).Maximum } else { $null }
     maxGameDriveQueueLength = if ($driveQueueSamples.Count) { ($driveQueueSamples | Measure-Object gameDriveQueueLength -Maximum).Maximum } else { $null }
     maxPagesPerSec = if ($pagesPerSecSamples.Count) { ($pagesPerSecSamples | Measure-Object pagesPerSec -Maximum).Maximum } else { $null }
+    metaRenderWindowTimingBasis = $metaWindowTiming.metaRenderWindowTimingBasis
+    metaRenderWindowCount = $metaWindowTiming.metaRenderWindowCount
+    avgMetaRenderWindowMedianMs = $metaWindowTiming.avgMetaRenderWindowMedianMs
+    p95MetaRenderWindowMedianMs = $metaWindowTiming.p95MetaRenderWindowMedianMs
     frameTimeTelemetryAvailable = [bool]($applicationFrameTimeSamples.Count -gt 0)
     avgApplicationFrameTimeMs = if ($applicationFrameTimeSamples.Count) { [math]::Round(($applicationFrameTimeSamples | Measure-Object -Average).Average, 2) } else { $null }
     p95ApplicationFrameTimeMs = Get-StarfieldVrPercentile -Values $applicationFrameTimeSamples -Percentile 95

@@ -981,6 +981,7 @@ function Start-StarfieldVrLauncherProcess {
     param(
         [Parameter(Mandatory, ParameterSetName = 'Managed')][string]$SelectedProfilePath,
         [Parameter(ParameterSetName = 'Managed')][switch]$ReadinessOnly,
+        [Parameter(ParameterSetName = 'Managed')][ValidateSet('MUTAR_AER_OBSERVE_BUTTON_2')][string]$SplashPlaytestRoute,
         [Parameter(Mandatory, ParameterSetName = 'BasicSteam')][ValidateSet('Check', 'Launch')][string]$BasicSteamMode
     )
 
@@ -996,6 +997,7 @@ function Start-StarfieldVrLauncherProcess {
     } else {
         $arguments += @('-ProfilePath', ('"{0}"' -f $SelectedProfilePath))
         if ($ReadinessOnly) { $arguments += '-ReadinessOnly' }
+        elseif ($SplashPlaytestRoute) { $arguments += @('-SplashPlaytestRoute', $SplashPlaytestRoute) }
     }
 
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
@@ -1798,6 +1800,7 @@ $checkTimer.Add_Tick({
 })
 
 $processState = [pscustomobject]@{
+    SplashPlaytestRoute = ''
     Slot = $null
     Readiness = $null
     Launch = $null
@@ -2141,7 +2144,9 @@ $launchDelayTimer.Add_Tick({
     $statusLabel.Text = 'Launching Starfield VR'
     $statusHint.Text = 'Handing off to the existing verified launcher. No flat-game fallback is permitted.'
     try {
-        $processState.Launch = Start-StarfieldVrLauncherProcess -SelectedProfilePath $processState.ProfilePath
+        $playtestRouteArgs = @{}
+        if ($processState.SplashPlaytestRoute) { $playtestRouteArgs.SplashPlaytestRoute = $processState.SplashPlaytestRoute }
+        $processState.Launch = Start-StarfieldVrLauncherProcess -SelectedProfilePath $processState.ProfilePath @playtestRouteArgs
         $launchPollTimer.Start()
     }
     catch {
@@ -2209,7 +2214,8 @@ function Start-ProviderRoute {
     param(
         [Parameter(Mandatory)][string]$Provider,
         [Parameter(Mandatory)][string]$SelectedProfilePath,
-        [ValidateSet('BASELINE','AER_OBSERVE')][string]$Mode = 'BASELINE'
+        [ValidateSet('BASELINE','AER_OBSERVE')][string]$Mode = 'BASELINE',
+        [ValidateSet('MUTAR_AER_OBSERVE_BUTTON_2')][string]$SplashPlaytestRoute
     )
 
     if ($processState.CloseRequested -or $processState.ProviderBusy -or $monitorState.Process -or -not $monitorState.ProviderSlotReleased -or -not $monitorState.DurableCustodyReleased) { return }
@@ -2222,6 +2228,7 @@ function Start-ProviderRoute {
     $processState.Provider = $Provider
     $processState.ProfilePath = $SelectedProfilePath
     $processState.Mode = $Mode
+    $processState.SplashPlaytestRoute = $SplashPlaytestRoute
     $processState.ProviderBusy = $true
     $hybridButton.Enabled = $false
     $simulationPanel.Enabled = $false
@@ -2266,7 +2273,7 @@ $vorpxButton.Add_Click({
 })
 $mutarButton.Add_Click({
     if ($mutarProfileConfigured -and $mutarPackageStaged) {
-        Start-ProviderRoute -Provider 'mutar-openxr' -SelectedProfilePath $MutarProfilePath -Mode 'AER_OBSERVE'
+        Start-ProviderRoute -Provider 'mutar-openxr' -SelectedProfilePath $MutarProfilePath -Mode 'AER_OBSERVE' -SplashPlaytestRoute 'MUTAR_AER_OBSERVE_BUTTON_2'
         return
     }
     $statusLabel.Text = 'Stabilized MutaR is not ready yet'

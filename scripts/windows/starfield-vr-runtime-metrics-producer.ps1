@@ -379,9 +379,11 @@ function Convert-XrsStatsToRuntimeMetrics {
         schemaVersion = 'stephanos.starfield-vr-runtime-metrics.v1'
         source = 'META_OCULUS_PERFLOG_XRS_STATS'
         observedAtUtc = $EventUtc.ToString('o')
+        metaSourceObservedAtUtc = $EventUtc.ToString('o')
         launchSessionId = $LaunchSessionId
         provider = $Provider
-        applicationFrameTimeMs = Get-Rounded -Value $applicationFrameTimeMs
+        applicationFrameTimeMs = $null
+        metaWindowRenderP50Ms = Get-Rounded -Value $applicationFrameTimeMs
         deliveredCadenceHz = Get-Rounded -Value $deliveredCadenceHz
         headsetRefreshRateHz = Get-Rounded -Value $headsetHz
         droppedFrames = if ($null -ne $lostPresented) { [int][Math]::Round($lostPresented) } else { $null }
@@ -424,7 +426,7 @@ function Convert-XrsStatsToRuntimeMetrics {
 
 $sessionStartUtc = [DateTime]::Parse($SessionStartedAtUtc).ToUniversalTime()
 $outputPath = Join-Path $WorkspaceRoot 'vr\starfield-vr-runtime-metrics-current.json'
-$lastMetaEventStamp = ''
+$lastMetaEventUtc = $null
 $lastVisualFrameSerial = -1
 $gameMissingSince = $null
 
@@ -433,7 +435,8 @@ do {
         $path = Get-LatestPerfLogPath
         $stats = if ($path) { Get-LatestXrsStatsEvent -Path $path } else { $null }
         $eventUtc = if ($stats) { Get-EventUtc -Stats $stats } else { $null }
-        if ($eventUtc -and $eventUtc -lt $sessionStartUtc.AddSeconds(-2)) {
+        $observedNow = (Get-Date).ToUniversalTime()
+        if ($eventUtc -and ($eventUtc -lt $sessionStartUtc -or $eventUtc -gt $observedNow.AddSeconds(5) -or ($lastMetaEventUtc -and $eventUtc -lt $lastMetaEventUtc))) {
             $stats = $null
             $eventUtc = $null
         }
@@ -442,24 +445,22 @@ do {
         $marker = Get-OperatorMarkerState
         $providerState = Get-ProviderTelemetryState
         $visualFrameSerial = if ($visual) { [long]$visual.frame } else { -1 }
-        $metaEventStamp = if ($eventUtc) { $eventUtc.ToString('o') } else { '' }
-        $metaChanged = [bool]($metaEventStamp -and $metaEventStamp -ne $lastMetaEventStamp)
+        $metaChanged = [bool]($eventUtc -and (-not $lastMetaEventUtc -or $eventUtc -gt $lastMetaEventUtc))
         $visualChanged = [bool]($visualFrameSerial -ge 0 -and $visualFrameSerial -ne $lastVisualFrameSerial)
 
         if ($metaChanged -or $visualChanged -or -not (Test-Path -LiteralPath $outputPath -PathType Leaf)) {
-            $observedNow = (Get-Date).ToUniversalTime()
             $payload = if ($stats -and $eventUtc) {
-                Convert-XrsStatsToRuntimeMetrics -Stats $stats -EventUtc $observedNow
+                Convert-XrsStatsToRuntimeMetrics -Stats $stats -EventUtc $eventUtc
             } else {
                 New-VisualOnlyRuntimeMetrics -ObservedAtUtc $observedNow
             }
-            $payload['metaSourceObservedAtUtc'] = $metaEventStamp
+            $payload['envelopeObservedAtUtc'] = $observedNow.ToString('o')
             $payload['sourcePath'] = if ($path) { $path } else { '' }
             Add-VisualTelemetryToRuntimeMetrics -Payload $payload -Visual $visual -Marker $marker
             Add-ProviderTelemetryToRuntimeMetrics -Payload $payload -ProviderState $providerState
             $payload['writtenAtUtc'] = $observedNow.ToString('o')
             Write-JsonNoBom -Path $outputPath -Value $payload
-            if ($metaChanged) { $lastMetaEventStamp = $metaEventStamp }
+            if ($metaChanged) { $lastMetaEventUtc = $eventUtc }
             if ($visualChanged) { $lastVisualFrameSerial = $visualFrameSerial }
         }
     }

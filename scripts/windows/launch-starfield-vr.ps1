@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$ProfilePath = '',
+    [ValidateSet('MUTAR_AER_OBSERVE_BUTTON_2')][string]$SplashPlaytestRoute,
     [switch]$ReadinessOnly,
     [ValidateSet('Check', 'Launch')][string]$BasicSteamMode,
     [int]$AirLinkWaitSeconds = 60,
@@ -597,7 +598,12 @@ if ($decision.action -eq 'LAUNCH_MUTAR_OPENXR') {
         Complete-BlockedLaunch -Blockers @('starfield-vr-performance-mode-missing')
     }
     try {
-        $performanceJson = & $powershellExecutable -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $performanceModeScript -Action Enter -WorkspaceRoot $workspaceRoot -GameRoot $workingDirectory -Provider $selectedProvider -ProfilePath ([string]$profileObservation.path) -ProfileSha256 ([string]$profileObservation.sha256) -LaunchSessionId $launchSessionId -SourceHead $sourceHead 2>&1 | Out-String
+        $playtestRouteArgs = @()
+        if ($SplashPlaytestRoute -ceq 'MUTAR_AER_OBSERVE_BUTTON_2' -and $selectedProvider -ceq 'mutar-openxr') {
+            $routeIdentity.splashPlaytestRoute = $SplashPlaytestRoute
+            $playtestRouteArgs = @('-SplashPlaytestRoute', $SplashPlaytestRoute)
+        }
+        $performanceJson = & $powershellExecutable -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $performanceModeScript -Action Enter -WorkspaceRoot $workspaceRoot -GameRoot $workingDirectory -Provider $selectedProvider -ProfilePath ([string]$profileObservation.path) -ProfileSha256 ([string]$profileObservation.sha256) -LaunchSessionId $launchSessionId -SourceHead $sourceHead @playtestRouteArgs 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0) { throw $performanceJson.Trim() }
         $performanceMode = $performanceJson.Trim() | ConvertFrom-Json
         if ($performanceMode.routeIdentity) {
