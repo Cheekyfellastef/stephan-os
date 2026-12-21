@@ -18,7 +18,7 @@ function WinPs([string]$Script,[string[]]$Argv,[string]$ExpectedFailure=''){
     $text=(& powershell.exe -NoProfile -NonInteractive -File $Script @Argv 2>&1|Out-String)
     $exit=$LASTEXITCODE
     $ErrorActionPreference='Stop'
-    if($ExpectedFailure){if(!$exit -or !$text.Contains($ExpectedFailure)){throw "Expected $ExpectedFailure. Got code=$exit $text"}}
+    if($ExpectedFailure){if(!$exit -or !$text.Contains($ExpectedFailure)){throw "Expected ${ExpectedFailure}. Got code=$exit $text"}}
     elseif($exit){throw "Unexpected WinPS code=$exit $text"}
 }
 function Ready([string]$id,[string]$reject=''){
