@@ -449,6 +449,12 @@ export async function localCompleteHighRiskModelV1(prompt,packet,env=process.env
       const reply=await completeReadJson('/api/ps',{fetchImpl,signal:combined});
       if(!Array.isArray(reply?.models)||reply.models.length>256)
         throw completeFailure('COMPLETE_REVIEW_RUNNING_CONTEXT_UNPROVEN');
+      if(reply.models.some(row=>!row || typeof row!=='object' || Array.isArray(row)
+        || typeof row.digest!=='string' || !/^[a-f0-9]{64}$/.test(row.digest)))
+        throw completeFailure('COMPLETE_REVIEW_RUNNING_CONTEXT_UNPROVEN');
+      if(reply.models.some(row=>(row.name===model || row.model===model ||
+        row.name===binding.model || row.model===binding.model) && row.digest!==packet.modelDigestSha256))
+        throw completeFailure('COMPLETE_REVIEW_RUNNING_CONTEXT_AMBIGUOUS');
       const matches=reply.models.filter(row=>row && row.digest===packet.modelDigestSha256);
       if(matches.length>1)throw completeFailure('COMPLETE_REVIEW_RUNNING_CONTEXT_AMBIGUOUS');
       if(!matches.length)return null;
@@ -459,6 +465,7 @@ export async function localCompleteHighRiskModelV1(prompt,packet,env=process.env
       return value.context_length;
     };
     const preexistingContextTokens=await resident();
+    if(preexistingContextTokens!==null)throw completeFailure('COMPLETE_REVIEW_EXISTING_RESIDENCY_CUSTODY_UNPROVEN');
     await pin();requireGaming();
     const requestStarted=clock();
     const generation=completeReadJson('/api/generate',{fetchImpl,signal:combined,maximum:65536,
