@@ -139,7 +139,7 @@ test('floor, ceiling and every wall have grid lines in both directions', () => {
   const segments=[];
   for (let i=0;i<g.positions.length;i+=6) segments.push(Array.from(g.positions.slice(i,i+6)));
   for (const [axis,plane,axes] of [[1,0.008,[0,2]],[1,3.192,[0,2]],
-    [2,-5.992,[0,1]],[2,2.992,[0,1]]]) {
+    [2,HOLODECK_ROOM.frontZ+0.008,[0,1]],[2,HOLODECK_ROOM.backZ-0.008,[0,1]]]) {
     for (const direction of axes) assert.ok(segments.filter(s=>Math.abs(s[axis]-plane)<0.0001
       && Math.abs(s[axis+3]-plane)<0.0001 && Math.abs(s[direction]-s[direction+3])>2).length>=6,
     `missing grid axis ${direction} on plane ${axis}:${plane}`);
@@ -297,6 +297,7 @@ test('corridor stereo poses submit both window apertures before entering the Hol
   try {
     renderer.drawFrame(frame,{}, {pose:{views}});
     assert.deepEqual(calls.filter(c=>c[0]==='apertureDraw').map(c=>c.slice(1)),[...apertures,...apertures]);
+    assert.deepEqual(calls.filter(c=>c[0]==='uniform2f'&&c[1]==='uSideHalfSize').map(c=>c.slice(2)), [[1.4,6],[1.4,6],[1.4,6],[1.4,6]]);
     const eyeUniforms=calls.filter(c=>c[0]==='uniform3f'&&c[1]==='uEyePosition');
     assert.equal(eyeUniforms.length,2);
     for(const [i,u] of eyeUniforms.entries()){

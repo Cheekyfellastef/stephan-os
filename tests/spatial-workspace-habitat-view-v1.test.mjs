@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {HABITAT_ENDCAP_VIEW,gateRoomGeometry,sharedCylinderViewportGeometry} from '../apps/spatial-bridge/gate-room-geometry-v1.mjs';
 import {gateRoomPointToWorld} from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
-import {ONEILL_CYLINDER_VIEWPORTS} from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
+import {ONEILL_CYLINDER_VIEWPORTS,HOLODECK_ROOM} from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 const {positions,colors}=sharedCylinderViewportGeometry();
 assert.equal(positions.length,colors.length);
 assert.equal(positions.length%9,0);
@@ -12,7 +12,7 @@ for(let i=0;i<positions.length;i+=3) vertices.add(material(positions.slice(i,i+3
 const g=gateRoomGeometry('idle'); let common=0;
 for(let i=0;i<g.length;i+=6){
   const [x,y,z,r,b,c]=g.slice(i,i+6);
-  if(z< -7 && vertices.has(material(gateRoomPointToWorld(x,y,z),[r,b,c])))common++;
+  if(z< HABITAT_ENDCAP_VIEW.nearZ+.10 && vertices.has(material(gateRoomPointToWorld(x,y,z),[r,b,c])))common++;
 }
 assert(common>10000,'Gate vista is a strict subset of the one world drawn by the side apertures');
 for(const key of ['left','right']){
@@ -24,7 +24,7 @@ for(const key of ['left','right']){
   };
   const eye=[0,1.6,-2];
   assert(clip(eye,[x*2,1.6,-2]));
-  assert(!clip(eye,[x*2,1.6,-10]));
+  assert(!clip(eye,[x*2,1.6,2*(z-w/2-.15)-eye[2]]));
   assert(!clip(eye,[x*2,5,-2]));
   assert(!clip(eye,[-x*2,1.6,-2]));
   let n=0,canal=0; for(let i=0;i<positions.length;i+=9){

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createHolodeckCubePhysics,cubeSupport,rotate3,quaternionFromAngular } from '../apps/spatial-bridge/holodeck-cube-physics-v1.mjs';
 import { createHolodeckCubeInteraction,cubeTargeted } from '../apps/spatial-bridge/holodeck-cube-interaction-v1.mjs';
 import { createHolodeckCubeGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
-import { HOLODECK_TABLE,HOLODECK_CUBE,HOLODECK_OBSTACLES } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
+import { HOLODECK_ROOM,HOLODECK_TABLE,HOLODECK_CUBE,HOLODECK_OBSTACLES } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 const close=(a,b,t=0.001)=>assert.ok(Math.abs(a-b)<t,`${a} != ${b}`);
 function drop(position,linear=[0,0,0],angular=[0,0,0]) {
   const p=createHolodeckCubePhysics();p.grab('setup');p.moveHeld(position);p.release(linear,angular);return p;
@@ -24,11 +24,11 @@ test('gravity drops the cube onto the table and it settles without sinking',()=>
   assert.deepEqual(s.velocity,[0,0,0]);const still=run(p,10);assert.deepEqual(still.position,s.position);
 });
 test('a thrown spinning cube bounces off the wall, falls to the floor and rests flat',()=>{
-  const p=drop([2,1.5,0],[0,4,-8],[3,4,2]);let bounced=false;
+  const p=drop([2,1.5,HOLODECK_ROOM.frontZ+6],[0,4,-8],[3,4,2]);let bounced=false;
   for(let i=0;i<1800;i++) {
     const s=p.advance(1/120),radius=cubeSupport([0,0,1],s.orientation);
-    assert.ok(s.position[2]>=-6+radius-0.001);assert.ok(s.position[1]>=cubeSupport([0,1,0],s.orientation)-0.001);
-    if(s.position[2]<-5&&s.velocity[2]>0)bounced=true;
+    assert.ok(s.position[2]>=HOLODECK_ROOM.frontZ+radius-0.001);assert.ok(s.position[1]>=cubeSupport([0,1,0],s.orientation)-0.001);
+    if(s.position[2]<HOLODECK_ROOM.frontZ+1&&s.velocity[2]>0)bounced=true;
   }
   assert.equal(bounced,true);const s=p.getState();assert.equal(s.sleeping,true);
   close(s.position[1],s.size/2);
@@ -39,14 +39,14 @@ test('fast motion and low frame rates cannot tunnel through the tabletop, walls 
     const p=drop([0,2.6,-2.2],[0,-8,0]);const s=run(p,5,dt);close(s.position[1],HOLODECK_TABLE.top+0.008+s.size/2);
     const ceiling=drop([2,2.8,0],[8,8,8]);
     for(let i=0;i<100;i++){const c=ceiling.advance(dt);for(let axis=0;axis<3;axis++)assert.ok(Number.isFinite(c.position[axis]));
-      assert.ok(c.position[0]<5&&c.position[1]<3.2&&c.position[2]<3);}
+      assert.ok(c.position[0]<HOLODECK_ROOM.halfWidth&&c.position[1]<HOLODECK_ROOM.height&&c.position[2]<HOLODECK_ROOM.backZ);}
   }
 });
 test('held cube is constrained by the same room and furniture surfaces',()=>{
   const p=createHolodeckCubePhysics();p.grab('hand');p.moveHeld([0,-2,-2.2]);
   assert.ok(p.getState().position[1]>=HOLODECK_TABLE.top+0.008+0.0285-0.001);
-  p.moveHeld([2,1.5,0]);p.moveHeld([20,1.5,0]);close(p.getState().position[0],5-0.0285);
-  p.moveHeld([20,1.5,0],quaternionFromAngular([0,1,0],0.8));assert.ok(p.getState().position[0]+cubeSupport([1,0,0],p.getState().orientation)<=5.001);
+  p.moveHeld([2,1.5,0]);p.moveHeld([20,1.5,0]);close(p.getState().position[0],HOLODECK_ROOM.halfWidth-0.0285);
+  p.moveHeld([20,1.5,0],quaternionFromAngular([0,1,0],0.8));assert.ok(p.getState().position[0]+cubeSupport([1,0,0],p.getState().orientation)<=HOLODECK_ROOM.halfWidth+.001);
 });
 test('frame-rate variations produce the same free-fall result and invalid time is bounded',()=>{
   const a=drop([2,2,0]),b=drop([2,2,0]);for(let i=0;i<12;i++)a.advance(1/120);for(let i=0;i<3;i++)b.advance(1/30);
