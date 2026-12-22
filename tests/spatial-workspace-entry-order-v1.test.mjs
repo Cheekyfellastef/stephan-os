@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { attachPreviewCameraControls } from '../apps/spatial-bridge/preview-camera-controls.mjs';
+import { attachGateSoundPreview, createGateLocalSoundPilot, GATE_SOUND_ANCHOR } from '../apps/spatial-bridge/gate-local-sound-pilot.mjs';
 import {
   createHolodeckEntryLifecycle,
   createHolodeckCapabilityObserver,
@@ -84,6 +85,22 @@ function frame(session) {
   } }) };
 }
 
+
+function gateSoundFixture(document) {
+  const button = document?.getElementById('gate-preview-sound-once') ?? new EventTarget();
+  const status = document?.getElementById('gate-preview-sound-status') ?? { textContent: '' };
+  let contextRequests = 0;
+  const pilot = createGateLocalSoundPilot({
+    AudioContextCtor: class { constructor() { contextRequests++; throw Error('Fixture denies hardware audio'); } },
+    hasUserGesture: () => false,
+  });
+  const control = attachGateSoundPreview({ button, status, pilot });
+  return { button, status, control, contextRequests: () => contextRequests };
+}
+function inGateCamera() {
+  return { eye: [...GATE_SOUND_ANCHOR], target: GATE_SOUND_ANCHOR.map((point, axis) => point + Number(axis === 2)) };
+}
+
 // Execute the page's actual preview owner; only the browser/GL boundary is a
 // fixture. This proves scheduling and ownership, not real GPU restoration.
 function previewFixture() {
@@ -139,8 +156,9 @@ function previewFixture() {
     checkpoint() { calls.checkpoints++; }, stop() { calls.stops++; } };
   const workspaceEntry = { isBusy: () => busy, stop() { calls.stops++; } };
   const client = { pagehide() { calls.pagehides++; } };
+  const sound = gateSoundFixture(document);
   const context = vm.createContext({ canvas, document, window, comfort, furniture,
-    cubeScene, workspaceEntry, client, previewReady: true, immersiveActive: false,
+    cubeScene, workspaceEntry, client, gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
     attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles,
     previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
     screen: { render() {} }, stopMicTest() { calls.micStops++; },
@@ -158,7 +176,7 @@ function previewFixture() {
   };
   return { canvas, document, window, gl, status, calls, renderers, errors, cubes,
     comfort, furniture, cubeScene, workspaceEntry, client, scheduled, initialRenderer,
-    owner: context.previewOwner, walkButtons,
+    owner: context.previewOwner, walkButtons, sound,
     ownership(value, active = false) { busy = value; context.immersiveActive = active; },
     onDraw(callback) { onDraw = callback; }, setLost(value) { lost = value; },
     onCapabilityRefresh(callback) { onCapabilityRefresh = callback; },
@@ -391,13 +409,18 @@ test('actual pagehide invalidates a pending request and closes a late grant with
   let pagehide;
   const source = html.split('\n').find(line => line.includes("window.addEventListener('pagehide'"));
   assert.ok(source);
+  const sound = gateSoundFixture();
+  assert.equal(sound.control.updateFrame(inGateCamera(), true), true);
+  assert.equal(sound.button.disabled, false);
   vm.runInNewContext(source, {
-    previewPageHidden: false, stopPreviewFrame() {},
+    previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control,
     workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
     stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
     window: { addEventListener: (_name, callback) => { pagehide = callback; } },
   });
   pagehide({ persisted: true });
+  assert.equal(sound.button.disabled, true);
+  assert.equal(sound.contextRequests(), 0);
   assert.equal(h.entry.isBusy(), true);
   assert.equal((await h.entry.enter()).busy, true);
   grant.resolve(h.session);
@@ -650,13 +673,17 @@ test('stop, actual pagehide and external end cancel delayed texture decode witho
       let pagehide;
       const source = html.split('\n').find(line => line.includes("window.addEventListener('pagehide'"));
       assert.ok(source);
+      const sound = gateSoundFixture();
+      assert.equal(sound.control.updateFrame(inGateCamera(), true), true);
       vm.runInNewContext(source, {
-        previewPageHidden: false, stopPreviewFrame() {},
+        previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control,
         workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
         stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
         window: { addEventListener: (_name, callback) => { pagehide = callback; } },
       });
       pagehide({ persisted: true });
+      assert.equal(sound.button.disabled, true);
+      assert.equal(sound.contextRequests(), 0);
     }
     assert.equal((await pending).ok, false);
     assert.equal(h.session.endCalls, 1);
@@ -692,11 +719,14 @@ test('preview walk advances through the shared corridor, pauses while XR owns th
   const forward=h.walkButtons[0], areas=[];
   for(let i=0;i<20;i++){h.event(forward,'click');if(location.textContent!==areas.at(-1))areas.push(location.textContent);}
   assert.deepEqual(areas,['Holodeck','Corridor','Gate Room']);
+  assert.equal(h.sound.button.disabled,false,'a healthy rendered Gate pose permits an explicit sound click');
+  assert.equal(h.sound.contextRequests(),0,'walking into the Gate never opens an audio graph');
   const reached=JSON.stringify(h.owner.renderer().camera.eye);
   h.ownership(true,true);h.event(forward,'click');
   assert.equal(JSON.stringify(h.owner.renderer().camera.eye),reached);
   h.ownership(false);h.event(toggle,'click');
   assert.equal(toggle.textContent,'Walk through rooms');assert.equal(location.hidden,true);
+  assert.equal(h.sound.button.disabled,true,'leaving the Gate invalidates the sound control');
   assert.equal(keyboard.disabled,false);assert.equal(cubes.disabled,false);
   assert.equal(JSON.stringify(h.owner.renderer().camera.eye),original);
   assert.deepEqual(h.errors,[]);
