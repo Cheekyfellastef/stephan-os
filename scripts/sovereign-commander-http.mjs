@@ -46,7 +46,7 @@ function text(value) {
 
 export { projectGoalBuilderChildBlockerV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
 
-export const CHAT_RECOVERY_ID = 'repair-openclaw-chat-tunnel';
+const CHAT_RECOVERY_ID = 'repair-openclaw-chat-tunnel';
 const CHAT_RECOVERY_PIN = '41e835f2ea9583375739e22aa22092a94f84e2ccc30022e7efd8f79cece3a876';
 
 // The installed alias owner controls the persistent client. Only the
@@ -67,7 +67,7 @@ export function chatRecoveryPlanMatchesV1(plan, repoRoot, current) {
   } catch { return false; }
 }
 
-function reviewerProbePlanMatchesV1(plan, repoRoot, current) {
+export function reviewerProbePlanMatchesV1(plan, repoRoot, current) {
   return typeof current === 'string' && /^[a-f0-9]{40}$/.test(current)
     && plan?.processId === 'reviewer-install-preflight' && plan.expectedMain === current
     && plan.kind === 'fixed-process' && plan.executable === process.execPath
