@@ -7,13 +7,13 @@ import { createBattleBridgeMinimalChildEnvironment } from './battleBridgeExecuti
 export const SOVEREIGN_FILE_MOVE_SCHEMA_V1 = 'stephanos.sovereign-file-move.v1';
 export const SOVEREIGN_FILE_MOVE_HASH_SEMANTICS_V1 = 'BOUNDED_PRE_POST_OBSERVATION_NOT_ATOMIC_CONTENT_CAS';
 export const SOVEREIGN_FILE_MOVE_LIMITS_V1 = Object.freeze({
-  fileBytes: 8_388_608, totalReadBytes: 16_777_216, nativeMs: 5000,
+  fileBytes: 8_388_608, totalReadBytes: 16_777_216, transferReadBytes: 25_165_824, nativeMs: 5000,
   processMs: 20_000, terminationGraceMs: 2000, outputBytes: 32_768, nativeConcurrency: 1,
 });
 const SCRIPT = fileURLToPath(new URL('../../scripts/windows/sovereign-move-file.ps1', import.meta.url));
 const NATIVE = fileURLToPath(new URL('../../scripts/windows/SovereignFileMoveV1.cs', import.meta.url));
-const SCRIPT_SHA256 = '07c7c68a37c7861d896a32426603e2fa6c89defa01148b754c6d75e40d753a63';
-const NATIVE_SHA256 = 'c0980126d050631d9788ceeee2631ecb78f0c4780c52baee6f9bb90f6c287bbf';
+const SCRIPT_SHA256 = '3ab70cd9aef575650851f69f72284bf933ec5e7a35a9e60c817ed967cb5879ca';
+const NATIVE_SHA256 = '589e7593a274811102d788f137a3953c497ce266e7ac30de8e07663a22ee15b9';
 const POWERSHELL = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 const IDENTITY = /^[a-f0-9]{8}:[a-f0-9]{16}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -64,17 +64,23 @@ function validatePath(path) {
 }
 
 export function validateSovereignFileMoveArgumentsV1(raw) {
-  if (!plain(raw, ['source', 'destination', 'expectedSha256'])
+  if (!plain(raw, ['source', 'destination', 'expectedSha256', 'verifiedContentTransfer'])
     || !['source', 'destination', 'expectedSha256'].every(key => Object.hasOwn(raw, key)))
     return blocked('SOVEREIGN_MOVE_ARGUMENTS_INVALID');
   const invalid = validatePath(raw.source) || validatePath(raw.destination);
   if (invalid) return blocked(invalid);
   if (typeof raw.expectedSha256 !== 'string' || !SHA256.test(raw.expectedSha256)) return blocked('SOVEREIGN_MOVE_HASH_REQUIRED');
   if (raw.source.toLowerCase() === raw.destination.toLowerCase()) return blocked('SOVEREIGN_MOVE_SAME_PATH_OR_CASE_ALIAS');
-  if (raw.source.slice(0, raw.source.lastIndexOf('\\')).toLowerCase()
-    !== raw.destination.slice(0, raw.destination.lastIndexOf('\\')).toLowerCase())
+  const transfer = Object.hasOwn(raw, 'verifiedContentTransfer');
+  if (transfer && raw.verifiedContentTransfer !== true) return blocked('SOVEREIGN_MOVE_ARGUMENTS_INVALID');
+  const parent = path => path.slice(0, path.lastIndexOf('\\')).toLowerCase();
+  const leaf = path => path.slice(path.lastIndexOf('\\') + 1);
+  const same = parent(raw.source) === parent(raw.destination);
+  if (transfer ? (same || raw.source[0].toUpperCase() !== raw.destination[0].toUpperCase()
+    || leaf(raw.source) !== leaf(raw.destination)) : !same)
     return blocked('SOVEREIGN_MOVE_CROSS_DIRECTORY_UNQUALIFIED');
   return Object.freeze({ ok: true, args: Object.freeze({
+    ...(transfer ? { verifiedContentTransfer: true } : {}),
     source: raw.source, destination: raw.destination, expectedSha256: raw.expectedSha256,
   }) });
 }
@@ -84,6 +90,8 @@ function normalizeReceipt(receipt, status, request) {
     'mutationAttempted', 'hashSemantics', 'mappedWriterExclusionProven', 'retryAllowed'];
   const success = ['moved', 'atomicRename', 'overwritten', 'sameParent', 'filesystem', 'sha256',
     'sourceParentIdentity', 'destinationParentIdentity', 'bytes', 'bytesRead', 'durationMs'];
+  const transfer = Object.hasOwn(request, 'verifiedContentTransfer');
+  if (transfer) success.push('destinationIdentity', 'sourceAbsent', 'destinationFlushed', 'metadataPreserved');
   const failure = ['blocker'];
   if (!plain(receipt, [...common, ...success, ...failure]) || common.some(key => !Object.hasOwn(receipt, key))
     || receipt.schemaVersion !== SOVEREIGN_FILE_MOVE_SCHEMA_V1
@@ -95,7 +103,7 @@ function normalizeReceipt(receipt, status, request) {
       || (receipt.identity !== null && !IDENTITY.test(receipt.identity || ''))) return null;
     const notStarted = receipt.mutationState === 'NOT_STARTED' && receipt.mutationAttempted === false && receipt.stage === 'PRECONDITION';
     const unknown = receipt.mutationState === 'UNKNOWN' && receipt.mutationAttempted === true
-      && ['NATIVE_RENAME', 'POSTCONDITION'].includes(receipt.stage);
+      && (transfer ? ['CREATE_COPY', 'RETIRE_SOURCE', 'POSTCONDITION'] : ['NATIVE_RENAME', 'POSTCONDITION']).includes(receipt.stage);
     if (!notStarted && !unknown) return null;
     return blocked(receipt.blocker, receipt.mutationState, {
       source: request.source, destination: request.destination, identity: receipt.identity,
@@ -105,14 +113,21 @@ function normalizeReceipt(receipt, status, request) {
   if (receipt.ok !== true || status !== 0 || !plain(receipt, [...common, ...success])
     || success.some(key => !Object.hasOwn(receipt, key)) || receipt.moved !== true
     || receipt.mutationState !== 'MOVED' || receipt.mutationAttempted !== true || receipt.stage !== 'POSTCONDITION'
-    || receipt.atomicRename !== true || receipt.overwritten !== false || receipt.sameParent !== true
+    || receipt.atomicRename !== !transfer || receipt.overwritten !== false || receipt.sameParent !== !transfer
     || receipt.filesystem !== 'NTFS' || receipt.sha256 !== request.expectedSha256
     || !IDENTITY.test(receipt.identity || '') || !IDENTITY.test(receipt.sourceParentIdentity || '')
-    || receipt.destinationParentIdentity !== receipt.sourceParentIdentity
+    || typeof receipt.identity !== 'string' || typeof receipt.sourceParentIdentity !== 'string'
+    || typeof receipt.destinationParentIdentity !== 'string' || !IDENTITY.test(receipt.destinationParentIdentity)
+    || (receipt.destinationParentIdentity === receipt.sourceParentIdentity) === transfer
+    || (transfer && (receipt.sourceAbsent !== true || receipt.destinationFlushed !== true || receipt.metadataPreserved !== false
+      || typeof receipt.destinationIdentity !== 'string' || !IDENTITY.test(receipt.destinationIdentity)
+      || receipt.destinationIdentity.slice(0, 8) !== receipt.identity.slice(0, 8)
+      || receipt.destinationParentIdentity.slice(0, 8) !== receipt.identity.slice(0, 8)
+      || new Set([receipt.identity, receipt.destinationIdentity, receipt.sourceParentIdentity, receipt.destinationParentIdentity]).size !== 4))
     || receipt.identity.slice(0, 8) !== receipt.sourceParentIdentity.slice(0, 8)
     || !integer(receipt.bytes, SOVEREIGN_FILE_MOVE_LIMITS_V1.fileBytes)
-    || !integer(receipt.bytesRead, SOVEREIGN_FILE_MOVE_LIMITS_V1.totalReadBytes)
-    || receipt.bytesRead !== receipt.bytes * 2
+    || !integer(receipt.bytesRead, transfer ? SOVEREIGN_FILE_MOVE_LIMITS_V1.transferReadBytes : SOVEREIGN_FILE_MOVE_LIMITS_V1.totalReadBytes)
+    || receipt.bytesRead !== receipt.bytes * (transfer ? 3 : 2)
     || !integer(receipt.durationMs, SOVEREIGN_FILE_MOVE_LIMITS_V1.nativeMs)) return null;
   return Object.freeze({ ...receipt });
 }

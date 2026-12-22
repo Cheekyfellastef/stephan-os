@@ -8,14 +8,14 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
-// A no-replace rename of one regular NTFS file in its existing directory.
-// Cross-directory moves are deliberately unqualified: FileRenameInformation
+// Default: no-replace sibling rename. The explicit content-transfer mode
+// never uses a cross-directory rename because FileRenameInformation
 // reopens a non-null RootDirectory by pathname with FILE_ADD_FILE access.
 // A simple basename with RootDirectory == NULL uses the source link's retained
 // parent instead. Do not relax the parent pins to make a path reopen succeed.
 // https://learn.microsoft.com/openspecs/windows_protocols/ms-fsa/87f86c9b-6c2a-4803-84b7-131a74a434fa
 public sealed class SovereignFileMoveV1 : IDisposable {
-    public const int MaxFileBytes = 8388608, MaxTotalReadBytes = 16777216, MaxRunMs = 5000;
+    public const int MaxFileBytes = 8388608, MaxTotalReadBytes = 16777216, MaxTransferReadBytes = 25165824, MaxRunMs = 5000;
     public const string HashSemantics = "BOUNDED_PRE_POST_OBSERVATION_NOT_ATOMIC_CONTENT_CAS";
     const uint Read = 0x00120089, Delete = 0x00010000, ShareRead = 1;
     const int NameMissing = unchecked((int)0xc0000034);
@@ -72,9 +72,20 @@ public sealed class SovereignFileMoveV1 : IDisposable {
         @"^(?:\.env(?:\..+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|authorized_keys|known_hosts|credentials(?:\..+)?|secrets?(?:\..+)?|auth\.json|tokens?(?:\..+)?|Cookies|Login Data|Web Data)$|\.(?:key|pem|pfx|p12|kdbx|dpapi)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     sealed class DirectoryPin {
-        public SafeFileHandle Handle; public string Identity, Path; public uint Volume;
+        public SafeFileHandle Handle; public string Identity, Path, VolumeRoot; public uint Volume;
     }
-    public sealed class Receipt {
+    // A transfer is a new, unnamed data stream and a separate disposition.
+    // No cross-parent FileRenameInformation or re-open by absolute pathname.
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool WriteFile(SafeFileHandle handle, byte[] buffer, uint size, out uint written, IntPtr overlapped);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool FlushFileBuffers(SafeFileHandle handle);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, [Out] byte[] data, uint size);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref int data, uint size);
+    readonly bool transfer;
+    public class Receipt {
         public string schemaVersion = "stephanos.sovereign-file-move.v1";
         public bool ok = true, moved = true, atomicRename = true, overwritten = false, sameParent = true;
         public bool mutationAttempted = true, mappedWriterExclusionProven = false, retryAllowed = false;
@@ -84,6 +95,10 @@ public sealed class SovereignFileMoveV1 : IDisposable {
         public int bytes, bytesRead, durationMs;
     }
 
+    public sealed class TransferReceipt : Receipt {
+        public string destinationIdentity;
+        public bool sourceAbsent = true, destinationFlushed = true, metadataPreserved = false;
+    }
     readonly List<DirectoryPin> pins = new List<DirectoryPin>();
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly string sourcePath, destinationPath, expectedHash;
@@ -129,12 +144,17 @@ public sealed class SovereignFileMoveV1 : IDisposable {
         return parts;
     }
     public static void ValidateRequest(string from, string to, string sha256) {
+        ValidateRequest(from, to, sha256, false);
+    }
+    static void ValidateRequest(string from, string to, string sha256, bool transfer) {
         ValidatePath(from); ValidatePath(to);
         if (sha256 == null || !Regex.IsMatch(sha256, @"\A[a-f0-9]{64}\z"))
             throw new InvalidOperationException("SOVEREIGN_MOVE_HASH_REQUIRED");
         if (String.Equals(from, to, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("SOVEREIGN_MOVE_SAME_PATH_OR_CASE_ALIAS");
-        if (!String.Equals(from.Substring(0, from.LastIndexOf('\\')), to.Substring(0, to.LastIndexOf('\\')), StringComparison.OrdinalIgnoreCase))
+        bool same = String.Equals(from.Substring(0, from.LastIndexOf('\\')), to.Substring(0, to.LastIndexOf('\\')), StringComparison.OrdinalIgnoreCase);
+        if (transfer ? (same || !String.Equals(from.Substring(0, 2), to.Substring(0, 2), StringComparison.OrdinalIgnoreCase)
+            || from.Substring(from.LastIndexOf('\\')) != to.Substring(to.LastIndexOf('\\'))) : !same)
             throw new InvalidOperationException("SOVEREIGN_MOVE_CROSS_DIRECTORY_UNQUALIFIED");
     }
     void Budget() {
@@ -160,7 +180,7 @@ public sealed class SovereignFileMoveV1 : IDisposable {
         if (count == 0 || count >= buffer.Capacity) throw new InvalidOperationException("SOVEREIGN_MOVE_PATH_IDENTITY_UNPROVEN");
         return buffer.ToString();
     }
-    static SafeFileHandle RelativeOpen(SafeFileHandle parent, string name, uint access, uint sharing, uint type, bool allowMissing) {
+    static SafeFileHandle RelativeOpen(SafeFileHandle parent, string name, uint access, uint sharing, uint type, bool allowMissing, bool create = false) {
         if (!ValidPart(name)) throw new InvalidOperationException("SOVEREIGN_MOVE_PATH_INVALID");
         IntPtr chars = Marshal.StringToHGlobalUni(name), unicode = IntPtr.Zero;
         bool retained = false;
@@ -171,14 +191,14 @@ public sealed class SovereignFileMoveV1 : IDisposable {
             Marshal.StructureToPtr(value, unicode, false);
             parent.DangerousAddRef(ref retained);
             var attributes = new ObjectAttributes { Length = Marshal.SizeOf(typeof(ObjectAttributes)),
-                RootDirectory = parent.DangerousGetHandle(), ObjectName = unicode, Attributes = 0x40 };
+                RootDirectory = parent.DangerousGetHandle(), ObjectName = unicode, Attributes = 0x1040 };
             IntPtr raw; IoStatusBlock ios;
-            int status = NtCreateFile(out raw, access, ref attributes, out ios, IntPtr.Zero, 0,
-                sharing, 1, type | 0x20u | 0x00200000u, IntPtr.Zero, 0);
+            int status = NtCreateFile(out raw, access, ref attributes, out ios, IntPtr.Zero, create ? 0x80u : 0u,
+                sharing, create ? 2u : 1u, type | 0x20u | 0x00200000u, IntPtr.Zero, 0);
             if (allowMissing && status == NameMissing) return null;
             if (status != 0) throw new Win32Exception((int)RtlNtStatusToDosError(status));
             var result = new SafeFileHandle(raw, true);
-            if (result.IsInvalid) { result.Dispose(); throw new InvalidOperationException("SOVEREIGN_MOVE_OPEN_UNPROVEN"); }
+            if (result.IsInvalid || (create && ios.Information.ToUInt64() != 2)) { result.Dispose(); throw new InvalidOperationException("SOVEREIGN_MOVE_OPEN_UNPROVEN"); }
             return result;
         } finally {
             if (retained) parent.DangerousRelease();
@@ -186,13 +206,13 @@ public sealed class SovereignFileMoveV1 : IDisposable {
             Marshal.FreeHGlobal(chars);
         }
     }
-    DirectoryPin RecordDirectory(SafeFileHandle handle, string expected, uint volume) {
+    DirectoryPin RecordDirectory(SafeFileHandle handle, string expected, uint volume, string volumeRoot) {
         try {
             FileInformation info = Information(handle, true);
             string canonical = FinalPath(handle);
             if (info.Volume != volume || !String.Equals(canonical, expected, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("SOVEREIGN_MOVE_PATH_IDENTITY_UNPROVEN");
-            var pin = new DirectoryPin { Handle = handle, Identity = FileIdentity(info), Path = canonical, Volume = volume };
+            var pin = new DirectoryPin { Handle = handle, Identity = FileIdentity(info), Path = canonical, Volume = volume, VolumeRoot = volumeRoot };
             pins.Add(pin); return pin;
         } catch { handle.Dispose(); throw; }
     }
@@ -211,13 +231,13 @@ public sealed class SovereignFileMoveV1 : IDisposable {
             if (!GetVolumeInformationByHandleW(root, null, 0, out serial, out maximumName, out flags, filesystem, 64)
                 || serial != info.Volume || filesystem.ToString() != "NTFS")
                 throw new InvalidOperationException("SOVEREIGN_MOVE_NTFS_REQUIRED");
-            current = RecordDirectory(root, volumeRoot, info.Volume);
+            current = RecordDirectory(root, volumeRoot, info.Volume, volumeRoot);
         } catch { root.Dispose(); throw; }
         string[] parts = path.Substring(3).Split('\\');
         for (int i = 0; i < parts.Length - 1; i++) {
             Budget();
             var next = RelativeOpen(current.Handle, parts[i], Read, ShareRead, 1, false);
-            current = RecordDirectory(next, current.Path.TrimEnd('\\') + "\\" + parts[i], current.Volume);
+            current = RecordDirectory(next, current.Path.TrimEnd('\\') + "\\" + parts[i], current.Volume, current.VolumeRoot);
         }
         return current;
     }
@@ -243,7 +263,7 @@ public sealed class SovereignFileMoveV1 : IDisposable {
     string ObserveHash(FileInformation before, string expectedPath) {
         ulong length = Length(before);
         if (length > MaxFileBytes) throw new InvalidOperationException("SOVEREIGN_MOVE_FILE_SIZE_LIMIT");
-        if (length > (ulong)(MaxTotalReadBytes - bytesRead)) throw new InvalidOperationException("SOVEREIGN_MOVE_READ_LIMIT");
+        if (length > (ulong)((transfer ? MaxTransferReadBytes : MaxTotalReadBytes) - bytesRead)) throw new InvalidOperationException("SOVEREIGN_MOVE_READ_LIMIT");
         long position;
         if (!SetFilePointerEx(source, 0, out position, 0) || position != 0)
             throw new InvalidOperationException("SOVEREIGN_MOVE_READ_UNPROVEN");
@@ -264,19 +284,24 @@ public sealed class SovereignFileMoveV1 : IDisposable {
         }
     }
 
-    public SovereignFileMoveV1(string from, string to, string expectedSha256) {
+    public SovereignFileMoveV1(string from, string to, string expectedSha256)
+        : this(from, to, expectedSha256, false) {}
+    public SovereignFileMoveV1(string from, string to, string expectedSha256, bool verifiedContentTransfer) {
+        transfer = verifiedContentTransfer;
         Stage = "PRECONDITION";
-        ValidateRequest(from, to, expectedSha256);
+        ValidateRequest(from, to, expectedSha256, transfer);
         sourcePath = from; destinationPath = to; expectedHash = expectedSha256;
         try {
             sourceParent = PinParent(from); destinationParent = PinParent(to);
-            if (sourceParent.Volume != destinationParent.Volume || sourceParent.Identity != destinationParent.Identity
-                || !String.Equals(sourceParent.Path, destinationParent.Path, StringComparison.OrdinalIgnoreCase))
+            if (sourceParent.Volume != destinationParent.Volume
+                || (sourceParent.Identity == destinationParent.Identity) == transfer
+                || String.Equals(sourceParent.Path, destinationParent.Path, StringComparison.OrdinalIgnoreCase) == transfer
+                || !String.Equals(sourceParent.VolumeRoot, destinationParent.VolumeRoot, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("SOVEREIGN_MOVE_CROSS_DIRECTORY_UNQUALIFIED");
             string fromName = from.Substring(from.LastIndexOf('\\') + 1), toName = to.Substring(to.LastIndexOf('\\') + 1);
             sourceCanonical = sourceParent.Path.TrimEnd('\\') + "\\" + fromName;
             destinationCanonical = destinationParent.Path.TrimEnd('\\') + "\\" + toName;
-            source = RelativeOpen(sourceParent.Handle, fromName, Read | Delete, ShareRead, 0x40, false);
+            source = RelativeOpen(sourceParent.Handle, fromName, Read | Delete, transfer ? 0u : ShareRead, 0x40, false);
             original = Information(source, false); Identity = FileIdentity(original);
             VerifySource(sourceCanonical);
             // A pre-existing target is an ordinary precondition refusal. This
@@ -293,6 +318,7 @@ public sealed class SovereignFileMoveV1 : IDisposable {
         used = true;
         VerifyParents();
         original = VerifySource(sourceCanonical);
+        if (transfer) return Transfer();
         string beforeHash = ObserveHash(original, sourceCanonical);
         if (beforeHash != expectedHash) throw new InvalidOperationException("SOVEREIGN_MOVE_HASH_MISMATCH");
         VerifyParents();
@@ -329,6 +355,89 @@ public sealed class SovereignFileMoveV1 : IDisposable {
         return new Receipt { source = sourcePath, destination = destinationPath, sha256 = afterHash,
             identity = Identity, sourceParentIdentity = SourceParentIdentity, destinationParentIdentity = DestinationParentIdentity,
             bytes = (int)Length(after), bytesRead = bytesRead, durationMs = (int)clock.ElapsedMilliseconds };
+    }
+    static void OrdinaryStream(SafeFileHandle handle, FileInformation info) {
+        // FileStreamInfo must be exactly one ::$DATA record. Refuse named
+        // streams (including origin labels), special attributes and overflow.
+        var data = new byte[1024];
+        if ((info.Attributes & ~0xa0u) != 0
+            || !GetFileInformationByHandleEx(handle, 7, data, (uint)data.Length)
+            || BitConverter.ToUInt32(data, 0) != 0 || BitConverter.ToUInt32(data, 4) != 14
+            || Encoding.Unicode.GetString(data, 24, 14) != "::$DATA"
+            || BitConverter.ToUInt64(data, 8) != Length(info))
+            throw new InvalidOperationException("SOVEREIGN_MOVE_STREAM_UNQUALIFIED");
+    }
+    void VerifyTransferTarget(SafeFileHandle target, string id) {
+        Budget();
+        FileInformation info = Information(target, false);
+        if (FileIdentity(info) != id || id == Identity || info.Volume != original.Volume
+            || Length(info) != Length(original)
+            || !String.Equals(FinalPath(target), destinationCanonical, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("SOVEREIGN_MOVE_TARGET_UNPROVEN");
+        OrdinaryStream(target, info);
+    }
+    Receipt Transfer() {
+        OrdinaryStream(source, original);
+        if (Length(original) > MaxFileBytes) throw new InvalidOperationException("SOVEREIGN_MOVE_FILE_SIZE_LIMIT");
+        // Two bounded reads of the source, one read of the flushed destination.
+        var data = new byte[(int)Length(original)];
+        uint count;
+        if (data.Length > 0 && (!ReadFile(source, data, (uint)data.Length, out count, IntPtr.Zero) || count != data.Length))
+            throw new InvalidOperationException("SOVEREIGN_MOVE_READ_UNPROVEN");
+        using (var sha = SHA256.Create()) {
+            if (BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "").ToLowerInvariant() != expectedHash)
+                throw new InvalidOperationException("SOVEREIGN_MOVE_HASH_MISMATCH");
+        }
+        bytesRead += data.Length;
+        VerifyParents();
+        if (!SameObservation(original, VerifySource(sourceCanonical)))
+            throw new InvalidOperationException("SOVEREIGN_MOVE_SOURCE_CHANGED");
+        string name = sourcePath.Substring(sourcePath.LastIndexOf('\\') + 1);
+        Stage = "CREATE_COPY"; MutationAttempted = true;
+        // FILE_CREATE, no sharing. Never delete a partial target on failure.
+        using (var target = RelativeOpen(destinationParent.Handle, name, 0xc0100000u, 0, 0x40, false, true)) {
+            var created = Information(target, false);
+            string id = FileIdentity(created);
+            if (created.Volume != original.Volume || id == Identity || Length(created) != 0
+                || !String.Equals(FinalPath(target), destinationCanonical, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("SOVEREIGN_MOVE_TARGET_UNPROVEN");
+            Budget();
+            if (data.Length > 0 && (!WriteFile(target, data, (uint)data.Length, out count, IntPtr.Zero) || count != data.Length))
+                throw new InvalidOperationException("SOVEREIGN_MOVE_WRITE_UNPROVEN");
+            long pos;
+            if (!FlushFileBuffers(target) || !SetFilePointerEx(target, 0, out pos, 0) || pos != 0)
+                throw new InvalidOperationException("SOVEREIGN_MOVE_FLUSH_UNPROVEN");
+            VerifyTransferTarget(target, id);
+            if (data.Length > 0 && (!ReadFile(target, data, (uint)data.Length, out count, IntPtr.Zero) || count != data.Length))
+                throw new InvalidOperationException("SOVEREIGN_MOVE_READ_UNPROVEN");
+            using (var sha = SHA256.Create()) {
+                if (BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "").ToLowerInvariant() != expectedHash)
+                    throw new InvalidOperationException("SOVEREIGN_MOVE_TARGET_UNPROVEN");
+            }
+            bytesRead += data.Length;
+            if (ObserveHash(original, sourceCanonical) != expectedHash)
+                throw new InvalidOperationException("SOVEREIGN_MOVE_SOURCE_CHANGED");
+            VerifyParents(); VerifyTransferTarget(target, id);
+            FileInformation finalSource = VerifySource(sourceCanonical);
+            if (!SameObservation(original, finalSource))
+                throw new InvalidOperationException("SOVEREIGN_MOVE_SOURCE_CHANGED");
+            OrdinaryStream(source, finalSource);
+            Budget();
+            Stage = "RETIRE_SOURCE";
+            int disposition = 1;
+            if (!SetFileInformationByHandle(source, 4, ref disposition, 4))
+                throw new InvalidOperationException("SOVEREIGN_MOVE_RETIRE_UNPROVEN");
+            source.Dispose();
+            Stage = "POSTCONDITION";
+            using (var old = RelativeOpen(sourceParent.Handle, name, 0x00100080, 7, 0, true)) {
+                if (old != null) throw new InvalidOperationException("SOVEREIGN_MOVE_SOURCE_ABSENCE_UNPROVEN");
+            }
+            VerifyParents(); VerifyTransferTarget(target, id);
+            return new TransferReceipt { source = sourcePath, destination = destinationPath, sha256 = expectedHash,
+                identity = Identity, destinationIdentity = id, sourceParentIdentity = SourceParentIdentity,
+                destinationParentIdentity = DestinationParentIdentity, atomicRename = false, sameParent = false,
+                bytes = data.Length, bytesRead = bytesRead, durationMs = (int)clock.ElapsedMilliseconds };
+        }
     }
     public void Dispose() {
         if (disposed) return;
