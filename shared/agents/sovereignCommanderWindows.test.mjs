@@ -148,7 +148,7 @@ test('installer reports skipped truth instead of claiming installation when Shou
   assert.doesNotMatch(installer, /installed = \$true/);
 });
 
-test('watchdog recycles only verified Sovereign Commander processes when capability or continuous repair contract is stale', () => {
+test('watchdog requires cooperative retirement for stale Commander owners', () => {
   const runnerDefault = runner.match(/\[string\]\$RequireCapabilityVersion = '([^']+)'/)?.[1];
   const httpDefault = commanderHttp.match(/export const SOVEREIGN_COMMANDER_HTTP_CAPABILITY_VERSION = '([^']+)'/)?.[1];
   assert.equal(runnerDefault, '2026-10-18-island-action-contract-v6');
@@ -163,9 +163,14 @@ test('watchdog recycles only verified Sovereign Commander processes when capabil
   assert.match(runner, /continuousRepairSatisfied/);
   assert.match(runner, /\$staleContinuousRepair/);
   assert.match(runner, /\$staleDaemonContract = \[bool\]\(\$staleCapability -or \$staleContinuousRepair\)/);
-  assert.match(runner, /\$staleContinuousRepairRecycleRequested = \[bool\]\$staleContinuousRepair/);
-  assert.match(runner, /Stop-Process -Id \(\[int\]\$process\.ProcessId\) -Force/);
-  assert.match(runner, /SOVEREIGN_COMMANDER_STALE_CONTRACT_RECYCLE_FAILED/);
+  const lifecycle = runner.slice(runner.indexOf('function Request-CommanderIdleHandoff'), runner.indexOf('$after = @(Get-SovereignCommanderProcesses)'));
+  assert.doesNotMatch(lifecycle, /Stop-Process|\.Kill\(/i);
+  assert.match(lifecycle, /HMACSHA256/);
+  assert.match(lifecycle, /-not \$owner\.WaitForExit\(10000\) -or \$owner\.ExitCode -ne 0/);
+  assert.match(lifecycle, /\$remaining\.Count -eq 0 -and \$bound\.Count -eq 0/);
+  assert.match(lifecycle, /\$before\.Count -eq 0 -or \$retired/);
+  assert.match(lifecycle, /\$transition\.WaitOne\(0\)[\s\S]*\$before = @\(Get-SovereignCommanderProcesses\)/);
+  assert.match(runner, /\$handoffCompleted = \$ok -and \$after\.Count -eq 1[\s\S]*Test-CommanderSuccessor -Retirement[\s\S]*\$transition\.ReleaseMutex\(\)/);
   assert.doesNotMatch(runner, /Stop-Process\s+-Name/);
 });
 
@@ -177,18 +182,33 @@ test('capability probing is StrictMode-safe when an old daemon omits capabilityV
 });
 
 test('legacy refresh cannot stop or replace an owner without a terminal custody handoff', { skip: process.platform !== 'win32' }, () => {
-  const start = runner.indexOf('if ($healthBefore.timeoutCustodyHeld -eq $true) {');
-  const end = runner.indexOf('$after = @(Get-SovereignCommanderProcesses)', start);
+  const start = runner.indexOf('$handoffCompleted = $false');
+  const end = runner.indexOf('} finally {', start);
   assert.ok(start > 0 && end > start);
   const selection = runner.slice(start, end);
   const harness = `
 $ErrorActionPreference = 'Stop'
 function Test-Path { return $true }
 function Start-Sleep {}
+function Get-CommanderCheckoutHead {
+  if ($case -eq 'drift' -and $script:requests -gt 0) { return 'changed' }
+  return 'fixture-head'
+}
+function Request-CommanderIdleHandoff {
+  $script:requests += 1
+  if ($case -in @('clean-exit','drift','lost-successor')) {
+    return [pscustomobject]@{PSTypeName='Stephanos.CommanderRetirement.V1';target='fixture-head'}
+  }
+  return $false
+}
+function Get-SovereignCommanderProcesses { [pscustomobject]@{ProcessId=999} }
+function Wait-SovereignCommanderHealth { [pscustomobject]@{healthy=$true} }
+function Test-CommanderSuccessor { return ($case -eq 'clean-exit') }
 function Stop-Process { $script:stops += 1 }
 function Start-Process { $script:starts += 1; return [pscustomobject]@{Id=999} }
 $rows = @()
-foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-idle-mismatch','timeout-held','maintenance-busy','healthy-owner','cold-start')) {
+foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-idle-mismatch','timeout-held','maintenance-busy','clean-exit','refused','cold-start','drift','lost-successor','healthy-owner')) {
+  $script:requests=0; $startedPid=0
   $script:stops=0; $script:starts=0; $blocker=''; $stoppedPidCount=0
   $serverScript='fixed-server'; $tokenPath='fixed-token'; $canonicalNode='fixed-node'; $repoRoot='fixed-repository'
   $before = @()
@@ -196,9 +216,14 @@ foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-
   $healthyBefore = $case -eq 'healthy-owner'
   $authenticatedInBandParentProof=$false
   $staleDaemonContract=$true; $staleCapability=$true; $staleContinuousRepair=$false
-  $healthBefore=[pscustomobject]@{basicHealthy=($case -ne 'unreachable-owner' -and $case -ne 'cold-start');timeoutCustodyHeld=($case -eq 'timeout-held');maintenanceInFlight=($case -eq 'maintenance-busy');continuousRepairRunning=($case -eq 'legacy-running')}
+  $offer = $null
+  if ($case -in @('clean-exit','refused','drift','lost-successor','timeout-held','maintenance-busy')) {
+    $offer = [pscustomobject]@{Value=[pscustomobject]@{installed='old'}}
+  }
+  if ($case -eq 'healthy-owner') { $offer = [pscustomobject]@{Value=[pscustomobject]@{installed='fixture-head'}} }
+  $healthBefore=[pscustomobject]@{handoff=$offer;basicHealthy=($case -ne 'unreachable-owner' -and $case -ne 'cold-start');timeoutCustodyHeld=($case -eq 'timeout-held');maintenanceInFlight=($case -eq 'maintenance-busy');continuousRepairRunning=($case -eq 'legacy-running')}
   ${selection}
-  $rows += [pscustomobject]@{name=$case;stops=$script:stops;starts=$script:starts;blocker=$blocker}
+  $rows += [pscustomobject]@{name=$case;stops=$script:stops;starts=$script:starts;blocker=$blocker;requests=$script:requests;completed=$handoffCompleted;disposition=$handoffDisposition;ok=$ok}
 }
 $rows | ConvertTo-Json -Compress
 `;
@@ -209,10 +234,20 @@ $rows | ConvertTo-Json -Compress
   const rows = JSON.parse(result.stdout.trim());
   for (const row of rows) {
     assert.equal(row.stops, 0, row.name);
-    assert.equal(row.starts, row.name === 'cold-start' ? 1 : 0, row.name);
-    if (['legacy-running','legacy-idle','unreachable-owner','current-idle-mismatch'].includes(row.name)) {
-      assert.equal(row.blocker, 'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN', row.name);
-    }
+    assert.equal(row.starts, ['cold-start','clean-exit','lost-successor'].includes(row.name) ? 1 : 0, row.name);
+    assert.equal(row.requests, ['clean-exit','refused','drift','lost-successor'].includes(row.name) ? 1 : 0, row.name);
+    assert.equal(row.completed, row.name === 'clean-exit', row.name);
+    assert.equal(row.ok, ['clean-exit','cold-start','healthy-owner'].includes(row.name), row.name);
+    assert.equal(row.disposition, row.completed ? 'VERIFIED_THIS_INVOCATION'
+      : row.name === 'refused' ? 'RETIREMENT_UNPROVEN'
+        : ['drift','lost-successor'].includes(row.name) ? 'RETIRED_WITHOUT_SUCCESSOR_PROOF' : 'NO_HANDOFF_PROOF', row.name);
+    assert.equal(row.blocker, {
+      refused: 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN',
+      drift: 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED',
+      'lost-successor': 'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN',
+      'timeout-held': 'SOVEREIGN_COMMANDER_CONTINUOUS_REPAIR_TIMEOUT_CUSTODY_UNPROVEN',
+      'maintenance-busy': 'SOVEREIGN_MAINTENANCE_OWNER_BUSY',
+    }[row.name] ?? (row.ok ? '' : 'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN'), row.name);
   }
 });
 
@@ -396,4 +431,102 @@ test('Windows Chat recovery fixture never loads a real host or starts a tunnel',
     { encoding: 'utf8', windowsHide: true, timeout: 30000 });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /CHAT_RECOVERY_FIXTURES_PASS/);
+});
+
+test('retired Commander requires one live new instance on the target checkout and listener', { skip: process.platform !== 'win32' }, () => {
+  const start = runner.indexOf('function Test-CommanderSuccessor {');
+  const end = runner.indexOf('function Get-SovereignCommanderHealth {', start);
+  assert.ok(start > 0 && end > start);
+  const harness = `
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$canonicalNode = 'node.exe'
+$serverScriptPattern = 'commander'
+$port = 18791
+function Get-CommanderCheckoutHead { if ($case -eq 'drift') { return 'other' }; return 'target' }
+function Get-CimInstance {
+  [pscustomobject]@{ProcessId=222;ExecutablePath=$canonicalNode;CommandLine='commander'}
+  if ($case -eq 'multiple') { [pscustomobject]@{ProcessId=333;ExecutablePath=$canonicalNode;CommandLine='commander'} }
+}
+function Get-NetTCPConnection {
+  $listenerId = if ($case -eq 'foreign') { 444 } else { 222 }
+  [pscustomobject]@{LocalAddress='127.0.0.1';OwningProcess=$listenerId}
+}
+${runner.slice(start, end)}
+$proof = [pscustomobject]@{PSTypeName='Stephanos.CommanderRetirement.V1';retiredPid=111;retiredInstance='11111111-1111-4111-8111-111111111111';target='target'}
+foreach ($case in @('correct','drift','multiple','foreign','stale','replay','exited','wrong-pid','held')) {
+  $started = [pscustomobject]@{Id=222;HasExited=($case -eq 'exited')}
+  $offer = [pscustomobject]@{version=1;pid=222;instance='22222222-2222-4222-8222-222222222222';installed='target'}
+  if ($case -eq 'stale') { $offer.installed = 'other' }
+  if ($case -eq 'replay') { $offer.instance = $proof.retiredInstance }
+  if ($case -eq 'wrong-pid') { $offer.pid = 444 }
+  $health = [pscustomobject]@{healthy=$true;timeoutCustodyHeld=($case -eq 'held');handoff=[pscustomobject]@{Value=$offer}}
+  $result = Test-CommanderSuccessor -Retirement $proof -StartedProcess $started -Health $health
+  if ($result -ne ($case -eq 'correct')) { throw "unexpected adoption for $case" }
+  $current = Test-CommanderResident -ExpectedHead 'target' -StartedProcess $started -Health $health
+  # An unchanged instance can prove its current identity but cannot prove replacement.
+  if ($current -ne ($case -in @('correct','replay'))) { throw "unexpected resident identity for $case" }
+}
+'verified'
+`;
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(harness, 'utf16le').toString('base64')], {
+    encoding: 'utf8', windowsHide: true, timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'verified');
+});
+
+test('Commander transition contention, abandonment and acquisition error all refuse before lifecycle', { skip: process.platform !== 'win32' }, () => {
+  const start = runner.indexOf('$transition = $null');
+  const before = runner.indexOf('$before = @(Get-SovereignCommanderProcesses)', start);
+  const cleanup = runner.indexOf('} finally {', runner.indexOf('$handoffDisposition = if', before));
+  const end = runner.indexOf('# Remote Desktop Commander is an optional peer', cleanup);
+  assert.ok(start > 0 && before > start && cleanup > before && end > cleanup);
+  const gate = runner.slice(start, before) + "throw 'LIFECYCLE_REACHED'\n" + runner.slice(cleanup, end);
+  const name = 'Stephanos.Commander.Test.' + process.pid + '.' + Date.now();
+  const fixed = 'Global\\Stephanos.SovereignCommander.18791.Transition.V1';
+  assert.equal(gate.split(fixed).length, 2);
+  const encode = script => Buffer.from(script, 'utf16le').toString('base64');
+  const probe = encode("$ErrorActionPreference='Stop'\nSet-StrictMode -Version Latest\n" + gate.replace(fixed, name));
+  const abandon = encode(`$m=[Threading.Mutex]::OpenExisting('${name}')
+if (-not $m.WaitOne(0)) { exit 7 }
+[GC]::KeepAlive($m)
+exit 0`);
+  const harness = `
+$ErrorActionPreference='Stop'
+$exe = Join-Path $PSHOME 'powershell.exe'
+foreach ($mode in @('busy','abandoned','failed')) {
+    $handle = if ($mode -eq 'failed') {
+        [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, '${name}')
+    } else { [Threading.Mutex]::new(($mode -eq 'busy'), '${name}') }
+    try {
+        if ($mode -eq 'abandoned') {
+            & $exe -NoProfile -NonInteractive -EncodedCommand ${abandon}
+            if ($LASTEXITCODE -ne 0) { throw 'fixture could not acquire mutex' }
+        }
+        $line = & $exe -NoProfile -NonInteractive -EncodedCommand ${probe}
+        if ($LASTEXITCODE -ne 2) { throw "unexpected exit in $mode" }
+        $line
+        if ($mode -eq 'abandoned') {
+            if (-not $handle.WaitOne(0)) { throw 'mutex not released' }
+            $handle.ReleaseMutex()
+        }
+    } finally {
+        if ($mode -eq 'busy') { $handle.ReleaseMutex() }
+        $handle.Dispose()
+    }
+}`;
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encode(harness)],
+    { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  assert.equal(result.status, 0, result.stderr);
+  const receipts = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.equal(receipts.length, 3);
+  for (const receipt of receipts) {
+    assert.equal(receipt.schemaVersion, 'stephanos.sovereign-commander-watchdog.v1');
+    assert.equal(receipt.taskName, 'Stephanos Sovereign Commander');
+    assert.equal(receipt.blocker, 'SOVEREIGN_COMMANDER_TRANSITION_BUSY');
+    assert.equal(receipt.finalVerdict, 'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED');
+    for (const key of ['healthy', 'daemonHealthy', 'handoffCompleted', 'runtimeActivationGranted',
+      'sourceMutationAllowed', 'arbitraryShellAllowed', 'pcRestartAllowed']) assert.equal(receipt[key], false);
+  }
 });

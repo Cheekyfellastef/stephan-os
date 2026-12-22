@@ -14,7 +14,13 @@ import { buildBattleBridgeOutboundBeacon } from './battle-bridge-outbound-health
 
 const source = await readFile(new URL('./battle-bridge-post-sync-refresh.mjs', import.meta.url), 'utf8');
 
-function fixedRelayRefreshFixture(afterHead, { receipt = {}, exitStatus = 0 } = {}) {
+function currentResident(afterHead) {
+  return { residentIdentityProven: true, residentPid: 222, residentHead: afterHead, afterProcessCount: 1,
+    beforeProcessCount: 1, startedPid: 0, startRequested: false, previousOwnerRetired: false,
+    handoffTarget: '', handoffCompleted: false, handoffDisposition: 'NO_HANDOFF_PROOF' };
+}
+
+function fixedRelayRefreshFixture(afterHead, { receipt = {}, exitStatus = 0, error, signal } = {}) {
   const calls = [];
   const owner = { schemaVersion: 'stephanos.sovereign-commander-watchdog.v1', taskName: 'Stephanos Sovereign Commander',
     daemonHealthy: true, healthyAfter: true, requiredCapabilityVersion: '2026-10-18-island-action-contract-v6',
@@ -22,18 +28,95 @@ function fixedRelayRefreshFixture(afterHead, { receipt = {}, exitStatus = 0 } = 
     externalSaasRelayRequired: false, arbitraryShellAllowed: false, pcRestartAllowed: false,
     visiblePowerShellRequired: false, blocker: '', relayDaemonHealthy: true, relayDaemonSourceHead: afterHead,
     relayDaemonSourceHeadMatchesLive: true, relayDaemonProcessCount: 1, relayDaemonHeartbeatAgeSeconds: 2,
-    relayDaemonBlocker: '', ...receipt };
+    relayDaemonBlocker: '', ...currentResident(afterHead), ...receipt };
   const adapter = createFixedPostSyncRuntimeAdapter({ spawnSyncFn: (command, args) => {
     calls.push({ command, args });
     if (String(command).toLowerCase().includes('powershell')) {
       assert.equal(args[args.indexOf('-RequireCapabilityVersion') + 1], '2026-10-18-island-action-contract-v6');
-      return { status: exitStatus, stdout: JSON.stringify(owner), stderr: '' };
+      return { status: exitStatus, error, signal, stdout: JSON.stringify(owner), stderr: '' };
     }
     assert.deepEqual(args, ['rev-parse', 'HEAD']);
     return { status: 0, stdout: afterHead + '\n', stderr: '' };
   } });
   return { adapter, calls };
 }
+
+test('early Commander transition denial is retained without granting source or runtime proof', () => {
+  const afterHead = 'b'.repeat(40);
+  const receipt = { schemaVersion: 'stephanos.sovereign-commander-watchdog.v1', taskName: 'Stephanos Sovereign Commander',
+    healthy: false, daemonHealthy: false, handoffCompleted: false, handoffDisposition: 'NO_HANDOFF_PROOF',
+    blocker: 'SOVEREIGN_COMMANDER_TRANSITION_BUSY', runtimeActivationGranted: false, sourceMutationAllowed: false,
+    arbitraryShellAllowed: false, pcRestartAllowed: false, finalVerdict: 'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED' };
+  const adapter = createFixedPostSyncRuntimeAdapter({ spawnSyncFn: command => String(command).toLowerCase().includes('powershell')
+    ? { status: 2, stdout: JSON.stringify(receipt), stderr: '' } : { status: 0, stdout: afterHead, stderr: '' } });
+  const observed = adapter.refreshSovereignCommander({ afterHead, paths: { repoRoot: 'C:/fixture/repo' } });
+  assert.equal(observed.blocker, receipt.blocker);
+  assert.equal(observed.watchdogExitStatus, 2);
+  for (const key of ['ok', 'exactHeadProofOk', 'freshProcessLoaded', 'handoffCompleted']) assert.equal(observed[key], false);
+});
+
+test('fixed Commander adapter requires resident identity and never infers a prior retirement from ordinary health', () => {
+  const afterHead = 'b'.repeat(40), paths = { repoRoot: 'C:/fixture/repo' };
+  const observe = receipt => fixedRelayRefreshFixture(afterHead, { receipt }).adapter.refreshSovereignCommander({ afterHead, paths });
+  const verified = { handoffCompleted: true, previousOwnerRetired: true, handoffTarget: afterHead,
+    handoffDisposition: 'VERIFIED_THIS_INVOCATION', startRequested: true, startedPid: 222 };
+  assert.equal(observe(verified).handoffCompleted, true);
+  assert.equal(observe(verified).ok, true);
+  for (const receipt of [{ ...verified, handoffTarget: 'c'.repeat(40) }, { ...verified, startedPid: 111 },
+    { ...verified, handoffDisposition: 'RETIRED_WITHOUT_SUCCESSOR_PROOF' },
+    { ...verified, previousOwnerRetired: false }, { residentIdentityProven: false }, { residentHead: 'a'.repeat(40) },
+    { residentPid: '222' }, { afterProcessCount: 2 }, { handoffDisposition: 'PRIVATE_SECRET' },
+    { handoffDisposition: 'RETIREMENT_UNPROVEN' }]) {
+    const failed = observe(receipt);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.exactHeadProofOk, false);
+    assert.equal(failed.freshProcessLoaded, false);
+    assert.equal(failed.handoffCompleted, false);
+    assert.doesNotMatch(JSON.stringify(failed), /PRIVATE_SECRET/);
+  }
+  for (const current of [observe({ beforeProcessCount: 0, startRequested: true, startedPid: 222 }), observe({})]) {
+    assert.equal(current.ok, true);
+    assert.equal(current.handoffCompleted, false);
+    assert.equal(current.handoffDisposition, 'NO_HANDOFF_PROOF');
+  }
+});
+
+test('Commander requires the requested capability and a closed child outcome even with coherent healthy stdout', () => {
+  const afterHead = 'b'.repeat(40), paths = { repoRoot: 'C:/fixture/repo' };
+  const verified = { handoffCompleted: true, previousOwnerRetired: true, handoffTarget: afterHead,
+    handoffDisposition: 'VERIFIED_THIS_INVOCATION', startRequested: true, startedPid: 222 };
+  const invalid = [
+    ...[2, 99, null, '0', '3', -1, 3.5].map(exitStatus => ({ exitStatus })),
+    { error: { code: 'EIO' } }, { error: new Error('no code') }, { signal: 'SIGTERM' },
+    { error: { code: 'ETIMEDOUT' }, exitStatus: null }, { error: { code: 'ENOBUFS' }, exitStatus: 3 },
+    { receipt: { requiredCapabilityVersion: 'other' } }, { receipt: { capabilityVersionAfter: 'other' } },
+    ...['2026-10-02-mailbox-rollover-v2', 'other', ' 2026-10-18-island-action-contract-v6 ',
+      ['2026-10-18-island-action-contract-v6']].map(version => ({
+      receipt: { requiredCapabilityVersion: version, capabilityVersionAfter: version },
+    })),
+  ];
+  for (const identity of [{}, verified]) {
+    for (const requireSovereignRelayProof of [false, true]) {
+      for (const mutation of invalid) {
+        const { adapter } = fixedRelayRefreshFixture(afterHead,
+          { ...mutation, receipt: { ...identity, ...mutation.receipt } });
+        const result = adapter.refreshSovereignCommander({ afterHead, paths, requireSovereignRelayProof });
+        assert.equal(result.blocker, 'SOVEREIGN_COMMANDER_REFRESH_PROOF_INVALID', JSON.stringify(mutation));
+        for (const key of ['ok', 'exactHeadProofOk', 'freshProcessLoaded', 'handoffCompleted']) assert.equal(result[key], false);
+        assert.equal(result.sovereignRelayProof, null);
+        assert.equal(result.governorProof, null);
+      }
+      for (const exitStatus of [0, 3, 4, 5]) {
+        const { adapter } = fixedRelayRefreshFixture(afterHead, { exitStatus, receipt: identity });
+        const result = adapter.refreshSovereignCommander({ afterHead, paths, requireSovereignRelayProof });
+        assert.equal(result.ok, true);
+        assert.equal(result.exactHeadProofOk, true);
+        assert.equal(result.freshProcessLoaded, true);
+        assert.equal(result.handoffCompleted, identity === verified);
+      }
+    }
+  }
+});
 
 test('actual fixed adapter refuses missing failed stale ambiguous or unsuccessful relay receipts only when required', () => {
   const afterHead = 'b'.repeat(40), paths = { repoRoot: 'C:/fixture/repo' };
@@ -47,7 +130,7 @@ test('actual fixed adapter refuses missing failed stale ambiguous or unsuccessfu
     { receipt: { relayDaemonProcessCount: '1' } },
     { receipt: { relayDaemonHeartbeatAgeSeconds: -1 } }, { receipt: { relayDaemonHeartbeatAgeSeconds: 31 } },
     { receipt: { relayDaemonHeartbeatAgeSeconds: '2' } },
-    { receipt: { relayDaemonBlocker: 'PRIVATE_ARBITRARY_FAILURE' } }, { exitStatus: 2 },
+    { receipt: { relayDaemonBlocker: 'PRIVATE_ARBITRARY_FAILURE' } },
   ];
   for (const mutation of invalid) {
     const fx = fixedRelayRefreshFixture(afterHead, mutation);
@@ -457,9 +540,9 @@ test('fixed Sovereign refresh proves current capability and exact source head wi
           schemaVersion: 'stephanos.sovereign-commander-watchdog.v1',
           taskName: 'Stephanos Sovereign Commander',
           daemonHealthy: true,
-          healthyAfter: true,
-          requiredCapabilityVersion: '2026-10-02-mailbox-rollover-v2',
-          capabilityVersionAfter: '2026-10-02-mailbox-rollover-v2',
+          healthyAfter: true, ...currentResident(afterHead),
+          requiredCapabilityVersion: '2026-10-18-island-action-contract-v6',
+          capabilityVersionAfter: '2026-10-18-island-action-contract-v6',
           staleCapabilityRecycleRequested: true,
           vendorMeterRequired: false,
           externalSaasRelayRequired: false,
@@ -483,7 +566,7 @@ test('fixed Sovereign refresh proves current capability and exact source head wi
   });
   assert.equal(result.ok, true);
   assert.equal(result.exactHeadProofOk, true);
-  assert.equal(result.capabilityVersion, '2026-10-02-mailbox-rollover-v2');
+  assert.equal(result.capabilityVersion, '2026-10-18-island-action-contract-v6');
   assert.equal(result.requiredCapabilityVersion, result.capabilityVersion);
   assert.equal(result.staleCapabilityRecycleRequested, true);
   const powershell = calls.find((entry) => String(entry.command).toLowerCase().includes('powershell'));
@@ -503,7 +586,7 @@ test('healthy exact-head Relay proof survives unrelated watchdog subhealth exit 
             schemaVersion: 'stephanos.sovereign-commander-watchdog.v1',
             taskName: 'Stephanos Sovereign Commander',
             daemonHealthy: true,
-            healthyAfter: true,
+            healthyAfter: true, ...currentResident(afterHead),
             requiredCapabilityVersion: '2026-10-18-island-action-contract-v6',
             capabilityVersionAfter: '2026-10-18-island-action-contract-v6',
             vendorMeterRequired: false,
@@ -556,7 +639,7 @@ test('unknown watchdog failure cannot manufacture Relay success from healthy-loo
           schemaVersion: 'stephanos.sovereign-commander-watchdog.v1',
           taskName: 'Stephanos Sovereign Commander',
           daemonHealthy: true,
-          healthyAfter: true,
+          healthyAfter: true, ...currentResident(afterHead),
           requiredCapabilityVersion: '2026-10-18-island-action-contract-v6',
           capabilityVersionAfter: '2026-10-18-island-action-contract-v6',
           vendorMeterRequired: false,
