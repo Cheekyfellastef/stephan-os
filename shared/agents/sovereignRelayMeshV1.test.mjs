@@ -264,7 +264,7 @@ test('relay refreshes its in-flight heartbeat while a guarded cycle remains acti
   assert.equal(clearCount, 1);
 });
 
-test('relay distinguishes recovering, fallback-covered, and recovered fast path', () => {
+test('relay distinguishes recovering, fallback-required, and recovered fast path', () => {
   assert.equal(SOVEREIGN_RELAY_FALLBACK_COVERAGE_FAILURES, 3);
   assert.equal(classifySovereignRelayDeliveryState({
     cycle: { ok: false },
@@ -273,7 +273,7 @@ test('relay distinguishes recovering, fallback-covered, and recovered fast path'
   assert.equal(classifySovereignRelayDeliveryState({
     cycle: { ok: false },
     consecutiveCarrierFailures: SOVEREIGN_RELAY_FALLBACK_COVERAGE_FAILURES,
-  }), 'FALLBACK_COVERED');
+  }), 'FALLBACK_REQUIRED');
   assert.equal(classifySovereignRelayDeliveryState({
     cycle: { ok: true, busy: false },
     consecutiveCarrierFailures: 0,
@@ -285,7 +285,7 @@ test('relay distinguishes recovering, fallback-covered, and recovered fast path'
   }), 'FAST_BUSY');
 });
 
-test('completed relay status exposes delivery and fallback proof without duplicate execution', () => {
+test('completed relay status distinguishes fallback expectation from proven coverage', () => {
   const completedAtMs = Date.parse('2026-10-03T12:00:00.000Z');
   const sourceHead = 'd'.repeat(40);
   const status = buildSovereignRelayStatus({
@@ -300,8 +300,9 @@ test('completed relay status exposes delivery and fallback proof without duplica
   });
   assert.equal(status.cycleInFlight, false);
   assert.equal(status.sourceHead, sourceHead);
-  assert.equal(status.deliveryState, 'FALLBACK_COVERED');
-  assert.equal(status.fallbackCovered, true);
+  assert.equal(status.deliveryState, 'FALLBACK_REQUIRED');
+  assert.equal(status.fallbackCovered, false);
+  assert.equal(status.fallbackRequired, true);
   assert.equal(status.scheduledMailboxFallbackExpected, true);
   assert.equal(status.retryIdentityPreserved, true);
   assert.equal(status.duplicateExecutionAllowed, false);
@@ -400,7 +401,7 @@ test('relay retains settled carrier failure while the next guard cycle is in fli
   });
   assert.equal(status.status, 'ATTENTION_REQUIRED');
   assert.equal(status.carrierHealthy, false);
-  assert.equal(status.deliveryState, 'FALLBACK_COVERED');
+  assert.equal(status.deliveryState, 'FALLBACK_REQUIRED');
   assert.equal(status.blocker, 'GITHUB_OBSERVATION_REFRESH_IN_PROGRESS');
   assert.equal(status.guardVerdict, 'MAILBOX_OUTBOX_GUARD_BLOCKED');
   assert.equal(status.lastCarrierHealthyAtUtc, '2026-10-15T18:30:00.000Z');
