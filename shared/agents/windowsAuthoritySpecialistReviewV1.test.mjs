@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import {
+  WINDOWS_AUTHORITY_COMMANDER_HANDOFF_BLOBS_V1,
+  inspectCommanderHandoffContractsForTest,
   WINDOWS_AUTHORITY_LIFEBOAT_PRINCIPAL_SID_PATHS_V1,
   WINDOWS_AUTHORITY_MAILBOX_ROLLOVER_PATHS_V1,
   WINDOWS_AUTHORITY_STARFIELD_VR_SPLASH_PATHS_V1,
@@ -1200,5 +1202,140 @@ test('Xbox Button Five specialist plans exact successor and refuses old/foreign 
     const rejected=analyzeWindowsAuthoritySpecialistReview(bad);
     assert.notEqual(rejected.eligible,true);
     assert.notEqual(rejected.clean,true);
+  }
+});
+
+const commanderPaths = Object.keys(WINDOWS_AUTHORITY_COMMANDER_HANDOFF_BLOBS_V1);
+function commanderHandoffCandidateForTest() {
+  const sourceHead = '7d86be89ecfeb5a7e0d88c28310f0bf614314c9f';
+  const baseSha = '6460658ac7e49d9f3372799dac3f0c29771a8713';
+  const repository = 'Cheekyfellastef/stephan-os';
+  return {
+    repository, prNumber: 3687, branch: 'fix/1574-commander-idle-handoff', sourceHead, baseSha, sources: [],
+    analysis: {
+      counts: { P0: 1, P1: 0, P2: 0 }, verdict: 'findings',
+      findings: [{ severity: 'P0', code: 'unsupported-high-risk-surface',
+        path: 'scripts/windows/run-sovereign-commander-hidden.ps1' }],
+      proofRefs: commanderPaths.map(path => 'proofs/changed-file/' + path),
+    },
+    lineageEvidence: {
+      schemaVersion: 'stephanos.windows-authority-reconciliation-lineage.v1',
+      repository, sourceHead, sourceCommitSha: sourceHead, baseSha,
+      liveMainBeforeSha: baseSha, liveMainAfterSha: baseSha,
+      parents: ['d81e078e55ce0e0a538fc1ee46b6c53870d1299c'],
+      comparison: { status: 'ahead', aheadBy: 5, behindBy: 0, baseCommitSha: baseSha, mergeBaseCommitSha: baseSha },
+    },
+  };
+}
+
+test('#3687 source acquisition asks for the complete exact changed estate without approval', () => {
+  const input = commanderHandoffCandidateForTest();
+  const assertAcquisition = candidate => {
+    const result = analyzeWindowsAuthoritySpecialistReview(candidate);
+    assert.equal(result.eligible, true);
+    assert.equal(result.clean, false);
+    assert.equal(result.findings[0].code, 'commander-handoff-source-estate-incomplete');
+    assert.equal(result.reviewedPaths.length, 22);
+    assert.deepEqual(result.reviewedPaths.slice(0, 13), commanderPaths);
+    assert.deepEqual(result.proofRefs, []);
+    for (const key of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority'])
+      assert.equal(result[key], false);
+  };
+  assertAcquisition(input);
+  const original = input.sourceHead;
+  const fresh = 'a'.repeat(40), base = 'b'.repeat(40);
+  input.sourceHead = fresh;
+  input.baseSha = base;
+  Object.assign(input.lineageEvidence, {
+    sourceHead: fresh, sourceCommitSha: fresh, baseSha: base,
+    liveMainBeforeSha: base, liveMainAfterSha: base, parents: [original, base],
+  });
+  Object.assign(input.lineageEvidence.comparison, { baseCommitSha: base, mergeBaseCommitSha: base });
+  assertAcquisition(input);
+  input.lineageEvidence.parents.reverse();
+  assert.equal(analyzeWindowsAuthoritySpecialistReview(input).eligible, false);
+});
+
+test('#3687 rejects mismatched review data without consuming or cleaning other findings', () => {
+  for (const mutate of [
+    input => input.analysis.counts.P1++,
+    input => input.analysis.findings[0].code = 'real-code-finding',
+    input => input.analysis.proofRefs.pop(),
+    input => input.analysis.proofRefs[0] = input.analysis.proofRefs[1],
+    input => input.analysis.proofRefs[0] = 'proofs/changed-file/third-party.ps1',
+    input => input.lineageEvidence.liveMainAfterSha = 'a'.repeat(40),
+    input => input.lineageEvidence.comparison.behindBy = 1,
+    input => input.branch = 'fix/other',
+    input => input.prNumber = 3711,
+  ]) {
+    const input = commanderHandoffCandidateForTest();
+    mutate(input);
+    const result = analyzeWindowsAuthoritySpecialistReview(input);
+    assert.equal(result.clean, false);
+    assert.equal(result.eligible, false);
+    assert.deepEqual(result.proofRefs, []);
+  }
+  const input = commanderHandoffCandidateForTest();
+  input.sources = analyzeWindowsAuthoritySpecialistReview(input).reviewedPaths.map(path => ({
+    schemaVersion: 'stephanos.windows-authority-source.v1',
+    repository: input.repository, path, ref: input.sourceHead, exists: true,
+    size: 1, content: 'x', blobSha: WINDOWS_AUTHORITY_COMMANDER_HANDOFF_BLOBS_V1[path],
+  }));
+  const result = analyzeWindowsAuthoritySpecialistReview(input);
+  assert.equal(result.clean, false);
+  assert.equal(result.findings[0].code, 'commander-handoff-exact-source-unproven');
+  assert.deepEqual(result.proofRefs, []);
+});
+
+test('#3687 semantic defenses detect independently changed authority stages', () => {
+  const runner = [
+    'function Request-CommanderIdleHandoff',
+    '$Candidate.ExecutablePath -ne $canonicalNode', '$target -cne (Get-CommanderCheckoutHead)',
+    '$listeners[0].OwningProcess -ne $owner.Id', 'http://127.0.0.1:$port/watchdog/retire-idle',
+    '-MaximumRedirection 0', '$owner.WaitForExit(10000)', '$owner.ExitCode -ne 0',
+    '$remaining.Count -eq 0 -and $bound.Count -eq 0', 'function Test-CommanderSuccessor',
+    '$handoffCompleted = $false', '$healthBefore.timeoutCustodyHeld -eq $true',
+    '$healthBefore.maintenanceInFlight -eq $true', '$before.Count -eq 0 -or $retired',
+    '(Get-CommanderCheckoutHead) -cne $retirement.target', 'Start-Process -FilePath $canonicalNode',
+    'Test-CommanderSuccessor -Retirement $retirement', 'RETIRED_WITHOUT_SUCCESSOR_PROOF', '$transition.Dispose()',
+  ].join('\n');
+  const http = [
+    '    freezeIdleOwner: () =>', 'nativeCyclePromise', 'state.maintenanceInFlight', 'state.timeoutCustodyHeld',
+    'custodyStore?.status()?.held !== false', 'stopped = true', '    stop: () =>',
+    'const readBoundedHandoffSource =', 'if (handoffSourceInFlight)', 'Math.min(8000, expires - Date.now())',
+    'handoffSourceInFlight = true', '.finally(() => { handoffSourceInFlight = false; })',
+    "res.once('close', onClose)", 'setTimeout(onClose, budget)', '  let handlers =',
+    "url.pathname === '/watchdog/retire-idle'", "req.socket.remoteAddress !== '127.0.0.1'", 'safeTokenEqual(mac,',
+    'await readBoundedHandoffSource(res, expires)', 'observedTarget !== target', '!idleForThisResponse()',
+    '!continuousRepairGuardian.freezeIdleOwner()', 'retiring = true', 'server.close()', 'frozen: true',
+    'if (await caravanHandler', 'function readHandoffSourceOffThread()', 'new Worker(new URL(import.meta.url)',
+    'execArgv: []', "worker.once('exit', code => resolve(!failed && code === 0 && messages === 1",
+    'export async function runSovereignCommanderHttpServer',
+    "if (!isMainThread && workerData === 'stephanos-commander-handoff-source-v1')",
+    'parentPort.postMessage(readMaintenanceRecoverySourceV1())', 'else if (isMainThread &&',
+  ].join('\n');
+  const refresh = [
+    '    refreshSovereignCommander({', 'run-sovereign-commander-hidden.ps1',
+    "'-RequireCapabilityVersion', requiredCapabilityVersion", "handoffDisposition === 'VERIFIED_THIS_INVOCATION'",
+    "handoffDisposition === 'NO_HANDOFF_PROOF'", 'result.exitedNormally && [0, 3, 4, 5].includes(result.status)',
+    'residentBound && (verifiedHandoff || ordinary)', 'exactHeadProofOk = receiptValid && checkoutMatches',
+    'handoffCompleted: exactHeadProofOk && verifiedHandoff', '    refreshFollowing',
+  ].join('\n');
+  const paths = ['scripts/windows/run-sovereign-commander-hidden.ps1', 'scripts/sovereign-commander-http.mjs',
+    'scripts/battle-bridge-post-sync-refresh.mjs'];
+  const sample = Object.fromEntries(paths.map((path,index) => [path,[runner,http,refresh][index]]));
+  assert.deepEqual(inspectCommanderHandoffContractsForTest(sample), []);
+  for (const [index, before, after, finding] of [
+    [0, 'Start-Process -FilePath $canonicalNode', 'Stop-Process -Name node\nStart-Process -FilePath $canonicalNode', 'runner'],
+    [0, '$owner.ExitCode -ne 0', '$owner.ExitCode -ne 99', 'runner'],
+    [1, 'safeTokenEqual(mac,', '// safeTokenEqual(mac,', 'http'],
+    [1, 'Math.min(8000, expires - Date.now())', 'expires', 'http'],
+    [1, 'custodyStore?.status()?.held !== false', 'false', 'http'],
+    [1, 'observedTarget !== target', 'false', 'http'],
+    [2, 'handoffCompleted: exactHeadProofOk && verifiedHandoff', 'handoffCompleted: true', 'refresh'],
+  ]) {
+    const path = paths[index];
+    assert.ok(inspectCommanderHandoffContractsForTest({ ...sample,
+      [path]: sample[path].replace(before, after) }).includes('commander-handoff-' + finding + '-contract-unproven'));
   }
 });

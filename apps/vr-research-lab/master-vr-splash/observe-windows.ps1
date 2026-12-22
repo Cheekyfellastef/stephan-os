@@ -52,28 +52,39 @@ try {
 } catch {}
 if ($profileRecord) { $star.iconPngBase64 = Read-OriginalIcon $profileRecord.game.launchExecutablePath 'Starfield.exe' }
 $paths = @('scripts/windows/install-starfield-vr-desktop-shortcut.ps1','scripts/windows/launch-starfield-vr-with-splash.ps1','scripts/windows/launch-starfield-vr.ps1','scripts/starfield-vr-provider-slot.mjs','shared/agents/starfieldVrLaunchPolicy.mjs','scripts/starfield-vr-updates.mjs','shared/agents/starfieldVrUpdatesV1.mjs')
-foreach ($p in ($paths + @('scripts/windows/run-starfield-aer-stabilizer-observe.ps1','scripts/windows/run-vr-resource-governor.ps1'))) {
+# The installer receipt separately binds the existing seven paths; never
+# expand that equality to silently redefine the receipt's source contract.
+$executionDependencies = @('scripts/windows/run-starfield-aer-stabilizer-observe.ps1','scripts/windows/run-vr-resource-governor.ps1','scripts/starfield-vr-launch-decision.mjs')
+foreach ($p in ($paths + $executionDependencies)) {
     if (-not (Test-Path -LiteralPath (Join-Path $RepositoryRoot $p) -PathType Leaf)) { $star.missing += $p }
 }
 if (-not (Test-Path -LiteralPath 'C:\Program Files\nodejs\node.exe' -PathType Leaf)) { $star.missing += 'Node runtime expected by native splash' }
 if (-not $profileRecord) { $star.missing += 'Readable launch profile' }
 if ($receipt -and $star.shortcut -and $star.missing.Count -eq 0) {
     try {
-        $head = (& git --no-optional-locks -C $RepositoryRoot rev-parse HEAD 2>$null | Select-Object -First 1).Trim()
-        if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[a-f0-9]{40}$' -or [string]$receipt.sourceHead -notmatch '^[a-f0-9]{40}$') { throw 'Unknown source identity.' }
-        # The installer receipt records the head installed at that time. A later unrelated commit
-        # (such as Master VR) must not invalidate an otherwise identical reviewed source closure.
-        # Require ancestry AND byte-identical tracked closure; never promote a changed daughter.
-        & git --no-optional-locks -C $RepositoryRoot merge-base --is-ancestor ([string]$receipt.sourceHead) $head 2>$null
-        $ancestor = $LASTEXITCODE -eq 0
-        & git --no-optional-locks -C $RepositoryRoot diff --quiet ([string]$receipt.sourceHead) $head -- $paths 2>$null
-        $sameClosure = $LASTEXITCODE -eq 0
-        $dirty = (& git --no-optional-locks -C $RepositoryRoot status --porcelain --untracked-files=no -- $paths 2>$null | Out-String).Trim()
+        # Capture the complete single-line result without early pipeline termination.
+        $headLines = @(& git --no-optional-locks -C $RepositoryRoot rev-parse HEAD 2>$null)
+        $headExit = $LASTEXITCODE
+        if ($headExit -ne 0 -or $headLines.Count -ne 1) { throw 'Unknown source identity.' }
+        $head = ([string]$headLines[0]).Trim()
+        if ($head -cnotmatch '^[a-f0-9]{40}$' -or [string]$receipt.sourceHead -cnotmatch '^[a-f0-9]{40}$') { throw 'Unknown source identity.' }
+        # The existing receipt does not bind all executable daughter dependencies.
+        # Require a receipt for this exact head until its full closure is pinned.
+        if ([string]$receipt.sourceHead -cne $head) { throw 'Older Starfield launcher receipt requires refresh.' }
+        # Status does not prove that an omitted executable is tracked, and
+        # skip-worktree/assume-unchanged can suppress its dirt reporting.
+        $tracked = @(& git --no-optional-locks -C $RepositoryRoot ls-files -v -- $executionDependencies 2>$null)
+        if ($LASTEXITCODE -ne 0) { throw 'Executable dependency tracking is unproven.' }
+        foreach ($dependency in $executionDependencies) {
+            if (@($tracked | Where-Object { $_ -ceq ('H ' + $dependency) }).Count -ne 1) { throw 'Executable dependency tracking is unproven.' }
+        }
+        $checkPaths = $paths + $executionDependencies
+        $dirty = (& git --no-optional-locks -C $RepositoryRoot status --porcelain --untracked-files=no -- $checkPaths 2>$null | Out-String).Trim()
         $gitOk = $LASTEXITCODE -eq 0
         $wrapper = Join-Path $RepositoryRoot 'scripts\windows\launch-starfield-vr-with-splash.ps1'
         $expectedTarget = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $hash = (Get-FileHash -LiteralPath $wrapper -Algorithm SHA256).Hash
-        $star.sourceMatchesReceipt = [bool]($gitOk -and -not $dirty -and $ancestor -and $sameClosure -and $hash -eq $receipt.splashLauncherSha256 -and
+        $star.sourceMatchesReceipt = [bool]($gitOk -and -not $dirty -and $hash -eq $receipt.splashLauncherSha256 -and
             ($paths -join '|') -ceq ($receipt.sourcePaths -join '|') -and $receipt.targetPath -ieq $expectedTarget -and
             $receipt.splashLauncherScript -ieq $wrapper -and $receipt.launcherScript -ieq (Join-Path $RepositoryRoot 'scripts\windows\launch-starfield-vr.ps1') -and $receipt.workingDirectory -ieq $RepositoryRoot)
     } catch {}

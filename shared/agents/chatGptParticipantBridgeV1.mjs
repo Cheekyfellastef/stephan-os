@@ -723,7 +723,9 @@ export async function createSanitizedSharedWorkspaceProjection(input = {}) {
   });
   const sovereignRelay = await readSanitizedSovereignRelayStatus(input);
   const handoffContinuity = projectChatHandoffContinuity({
-    directHandoffStatus: input.directHandoffStatus,
+    // Preserve a truly omitted legacy status, but never erase an explicit malformed status.
+    ...(Object.prototype.hasOwnProperty.call(input, 'directHandoffStatus')
+      ? { directHandoffStatus: input.directHandoffStatus } : {}),
     localSovereignCommanderAvailable: input.localSovereignCommanderAvailable === true,
     sovereignRelay,
     scheduledMailboxAvailable: input.scheduledMailboxAvailable === true,

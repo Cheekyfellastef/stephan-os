@@ -388,8 +388,12 @@ export function createHolodeckCubeGeometry(state={}) {
   const size=state.size??HOLODECK_CUBE.size;
   const corners=box(g,[0,0,0],[size,size,size],[0.66,0.88,0.96]);
   for(let i=0;i<g.solidPositions.length;i+=3) {
-    g.solidPositions.splice(i,3,...add3(position,rotate3(g.solidPositions.slice(i,i+3),orientation)));
-    g.normals.splice(i,3,...rotate3(g.normals.slice(i,i+3),orientation));
+    const moved=add3(position,rotate3([g.solidPositions[i],g.solidPositions[i+1],g.solidPositions[i+2]],orientation));
+    const normal=rotate3([g.normals[i],g.normals[i+1],g.normals[i+2]],orientation);
+    for(let component=0;component<3;component++){
+      g.solidPositions[i+component]=moved[component];
+      g.normals[i+component]=normal[component];
+    }
   }
   const world=corners.map(p=>add3(position,rotate3(p,orientation)));
   for(const [a,b] of [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]])
