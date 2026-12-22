@@ -40,8 +40,18 @@ export function sampleHolodeckControls({ inputSources = [], gamepads = [], prefe
     if (source.handedness === 'left') left ??= pad;
     if (source.handedness === 'right') right ??= pad;
   }
-  const xr = left || right ? controls('xr', 'Quest / VR controllers',
-    left?.axes[2], left?.axes[3], right?.axes[2], pressed(right?.buttons?.[3])) : null;
+  const xr = left || right ? {
+    ...controls('xr', 'Quest / VR controllers',
+      left?.axes[2], left?.axes[3], right?.axes[2], pressed(right?.buttons?.[3])),
+    xrHands: {
+      left: left ? { neutral: [left.axes[2], left.axes[3]].every(Number.isFinite)
+        && Math.hypot(left.axes[2], left.axes[3]) <= DEAD_ZONE } : null,
+      right: right ? {
+        turnNeutral: Number.isFinite(right.axes[2]) && Math.abs(right.axes[2]) <= DEAD_ZONE,
+        resetPressed: typeof right.buttons?.[3]?.pressed === 'boolean' ? right.buttons[3].pressed : null,
+      } : null,
+    },
+  } : null;
 
   const pads = [];
   for (const pad of gamepads) {
@@ -86,6 +96,7 @@ export function createHolodeckLocomotion({
   let previousSource = 'none';
   let headYaw = 0;
   let armed = false;
+  const handArmed = { left: false, turn: false, reset: false };
 
   function update({ time, pose, input, visible = true, dynamicObstacles = [], onWalk }) {
     rig.y = comfort?.getState().heightOffset ?? 0;
@@ -97,6 +108,7 @@ export function createHolodeckLocomotion({
     if (!visible || !head || !validTime || input.source === 'none') {
       previousTime = null;
       armed = false;
+      handArmed.left = handArmed.turn = handArmed.reset = false;
       previousSource = input.source;
       return { ...rig, controller: input.label, state: 'paused' };
     }
@@ -104,13 +116,28 @@ export function createHolodeckLocomotion({
     headYaw = head.yaw;
     if (input.source !== previousSource) {
       armed = false;
+      handArmed.left = handArmed.turn = handArmed.reset = false;
       previousSource = input.source;
+    }
+    // A surviving hand keeps the composite XR source alive. Rearm the other
+    // hand independently after an observed neutral sample, not just presence.
+    if (input.source === 'xr') {
+      const { left, right } = input.xrHands ?? {};
+      if (!left) handArmed.left = false;
+      else if (left.neutral === true) handArmed.left = true;
+      if (!right) handArmed.turn = false;
+      else if (right.turnNeutral === true) handArmed.turn = true;
+      // Optional recenter button metadata may be absent while turn is valid.
+      // An absent record is never an observed release.
+      if (typeof right?.resetPressed !== 'boolean') handArmed.reset = false;
+      else if (right.resetPressed === false && right.turnNeutral === true) handArmed.reset = true;
     }
     if (!armed) {
       armed = neutral;
       return { ...rig, controller: input.label, state: armed ? 'ready' : 'release-sticks' };
     }
-    if (input.reset) {
+    const xrInput = input.source === 'xr';
+    if (input.reset && (!xrInput || handArmed.reset)) {
       rig.yaw = -headYaw;
       const headAtEntrance = rotate(head.x, head.z, rig.yaw);
       rig.x = -headAtEntrance.x;
@@ -119,7 +146,7 @@ export function createHolodeckLocomotion({
       return { ...rig, controller: input.label, state: 'release-sticks' };
     }
     const dt = Math.min(MAX_FRAME_SECONDS, elapsed / 1000);
-    const turn = Math.abs(input.turn) <= DEAD_ZONE ? 0
+    const turn = (xrInput && !handArmed.turn) || Math.abs(input.turn) <= DEAD_ZONE ? 0
       : Math.sign(input.turn) * (Math.abs(input.turn) - DEAD_ZONE) / (1 - DEAD_ZONE);
     if (turn !== 0) {
       const before = rotate(head.x, head.z, rig.yaw);
@@ -130,7 +157,8 @@ export function createHolodeckLocomotion({
       rig.x += before.x - after.x;
       rig.z += before.z - after.z;
     }
-    const direction = rotate(input.moveX, input.moveY, rig.yaw + headYaw);
+    const direction = xrInput && !handArmed.left ? { x: 0, z: 0 }
+      : rotate(input.moveX, input.moveY, rig.yaw + headYaw);
     const tracked = rotate(head.x, head.z, rig.yaw);
     const collisionObstacles = Array.isArray(dynamicObstacles) && dynamicObstacles.length
       ? [...obstacles, ...dynamicObstacles] : obstacles;
