@@ -121,3 +121,18 @@ test('FALLBACK_COVERED without independently proven scheduled pickup does not au
   }, { nowMs: NOW });
   assert.equal(result.selectedRoute, 'TAILSCALE_PRIVATE');
 });
+
+test('an explicitly uncertain or already-running direct attempt must be reconciled, not re-dispatched', () => {
+  for (const directHandoffStatus of ['PENDING','UNKNOWN','FAILED','BLOCKED','TIMEOUT','RUNNING','COMPLETED']) {
+    const result = projectChatHandoffContinuity({directHandoffStatus, localSovereignCommanderAvailable:true, sovereignRelay:relay(), scheduledMailboxAvailable:true, tailscalePrivateAvailable:true}, {nowMs:NOW});
+    assert.equal(result.selectedRoute,'HOLD_ORIGINAL_HANDOFF_RECONCILIATION',directHandoffStatus);
+    assert.equal(result.duplicateDispatchAllowed,false);
+    assert.equal(result.operatorActionRequired,false);
+  }
+});
+
+test('confirmed pre-admission transport unavailability still selects an independently available backup', () => {
+  const result = projectChatHandoffContinuity({directHandoffStatus:'UNAVAILABLE', sovereignRelay:relay(), scheduledMailboxAvailable:true}, {nowMs:NOW});
+  assert.equal(result.selectedRoute,'SOVEREIGN_RELAY_FAST_CARRIER');
+  assert.equal(result.directHandoffFailedBeforeReceipt,true);
+});
