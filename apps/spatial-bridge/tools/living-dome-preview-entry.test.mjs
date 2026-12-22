@@ -26,6 +26,8 @@ assert.equal(creations,0);assert.equal(calls.length,0);assert.ok(c.hidden);
 enter.click();assert.equal(creations,1);assert.ok(!c.hidden);
 assert.equal(draws[0].width,960);assert.deepEqual(draws[0].eye,[0,6.6,-13.3]);
 controls[1].click();controls[2].click();assert.equal(draws.length,3);
+assert.deepEqual(draws[1].eye,[5.80,6.65,5.50]);
+assert.deepEqual(draws[1].target,[2.65,3.45,5.55]);
 assert.deepEqual(draws[2].target,[-3.1,4.8,12.8]);
 assert.equal(controls[2].attributes.get('aria-pressed'),'true');
 close.click();assert.ok(c.hidden);assert.equal(disposed,1);controls[0].click();assert.equal(draws.length,3);

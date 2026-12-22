@@ -1,7 +1,7 @@
 import { createHolodeckRoomRenderer } from './holodeck-room-v1.mjs';
 const viewpoints=Object.freeze({
  overview:{eye:[0,6.6,-13.3],target:[0,8.1,17.4]},
- stairs:{eye:[3.2,5.7,7.5],target:[3.5,3.2,4.7]},
+ stairs:{eye:[5.80,6.65,5.50],target:[2.65,3.45,5.55]},
  freight:{eye:[-3.1,5.9,7.5],target:[-3.1,4.8,12.8]},
 });
 export function bindLivingDomePreview(doc,window,{createRenderer=createHolodeckRoomRenderer}={}){
