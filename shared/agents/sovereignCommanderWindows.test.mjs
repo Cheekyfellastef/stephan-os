@@ -389,3 +389,11 @@ test('in-band maintenance never deadlocks on Sovereign self-health and waits for
   assert.match(runner, /Wait-StephanosCoreDaemonHealth/);
   assert.match(runner, /coreDaemonStartRequested -or \$coreDaemonRestartRequested/);
 });
+
+test('Windows Chat recovery fixture never loads a real host or starts a tunnel', { skip: process.platform !== 'win32' }, () => {
+  const script = fileURLToPath(new URL('../../scripts/windows/test-openclaw-chat-recovery.ps1', import.meta.url));
+  const run = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', script],
+    { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /CHAT_RECOVERY_FIXTURES_PASS/);
+});
