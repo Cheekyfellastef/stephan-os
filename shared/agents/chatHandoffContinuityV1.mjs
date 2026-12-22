@@ -25,8 +25,10 @@ export function projectChatHandoffContinuity(input = {}, {
   nowMs = Date.now(),
   fastRelayHeartbeatMaxAgeMs = CHAT_HANDOFF_FAST_RELAY_HEARTBEAT_MAX_AGE_MS,
 } = {}) {
-  const directHandoffStatus = upper(input.directHandoffStatus);
-  const directStatusProvided = typeof input.directHandoffStatus === 'string' && input.directHandoffStatus.trim().length > 0;
+  const directStatusProvided = Object.prototype.hasOwnProperty.call(input, 'directHandoffStatus');
+  const directStatusValid = typeof input.directHandoffStatus === 'string' && input.directHandoffStatus.trim().length > 0;
+  // Explicit malformed status is ambiguous, never a pre-receipt rejection.
+  const directHandoffStatus = directStatusValid ? upper(input.directHandoffStatus) : 'UNKNOWN';
   // An explicit unresolved or terminal status must retain its original custody.
   // Only a known pre-receipt rejection/unavailability may select a replacement route.
   const reconcileOriginal = directStatusProvided && !DIRECT_ACCEPTED.has(directHandoffStatus)

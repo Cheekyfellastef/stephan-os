@@ -136,3 +136,16 @@ test('confirmed pre-admission transport unavailability still selects an independ
   assert.equal(result.selectedRoute,'SOVEREIGN_RELAY_FAST_CARRIER');
   assert.equal(result.directHandoffFailedBeforeReceipt,true);
 });
+
+
+test('explicit malformed status never impersonates acceptance or triggers a new route', () => {
+  for (const status of [['UNKNOWN'], ['UNAVAILABLE'], ['ACCEPTED'], { toString: () => 'UNAVAILABLE' }, 0, '', ' ', null, undefined]) {
+    const result = projectChatHandoffContinuity({ directHandoffStatus: status, localSovereignCommanderAvailable: true, sovereignRelay: relay(), scheduledMailboxAvailable: true, tailscalePrivateAvailable: true }, { nowMs: NOW });
+    assert.equal(result.directHandoffStatus, 'UNKNOWN');
+    assert.equal(result.selectedRoute, 'HOLD_ORIGINAL_HANDOFF_RECONCILIATION');
+    assert.equal(result.directHandoffFailedBeforeReceipt, false);
+    assert.equal(result.duplicateDispatchAllowed, false);
+  }
+  const omitted = projectChatHandoffContinuity({ localSovereignCommanderAvailable: true }, { nowMs: NOW });
+  assert.equal(omitted.selectedRoute, 'LOCAL_SOVEREIGN_COMMANDER_MCP');
+});
