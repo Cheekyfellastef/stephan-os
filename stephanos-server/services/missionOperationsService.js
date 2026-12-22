@@ -155,6 +155,13 @@ function adaptAuthorizationConsumption(document = {}, file = {}) {
 
 function adaptSnapshot(document = {}, file = {}) {
   if (document.schemaVersion !== 'stephanos.mission-operations-snapshot.v1') return null;
+  const evidence = Array.isArray(document.receipts) ? document.receipts : [];
+  const fixture = evidence[0];
+  // Intake exercises can leave this unsigned placeholder in the retained feed.
+  // Do not merge its phase, worker or branch into the operational projection.
+  if (evidence.length === 1 && fixture?.receiptId === 'fixture-ready'
+    && fixture.source === 'test' && fixture.receiptType === 'command-output'
+    && !text(fixture.sha256 || fixture.commandOutputHash || document.sha256)) return null;
   const missionId = text(document.missionId || document.mission?.missionId);
   if (!missionId) return null;
   return {

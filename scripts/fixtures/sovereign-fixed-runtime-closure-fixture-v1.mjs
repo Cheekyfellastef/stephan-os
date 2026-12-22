@@ -44,7 +44,7 @@ const capturedReadAdapters = {
   'shared/agents/sovereignFileMoveV1.mjs': 'edb13d36cbe7c74d27834069d803601f13493919f0d6409fbb2ba1c82fc6a910',
   'shared/agents/sovereignPdfWriteV1.mjs': '90c5e0ecb3d1fdc354af1dbedcd04c24a2910e3fedb3277aa838168214164330',
 };
-const capturedProcessAdapterSha256 = 'c0e7d5e221ec5dc3c5579c6dd88a45cde393bc2484984ea4bfdd0c11e1e3549f';
+const capturedProcessAdapterSha256 = '37fa942b83cac187e3cfba55cab5057471c43d5630ba44a78c078d1bd6740cf3';
 for (const target of requiredRoots) if (!members.has(target)) missing.push({ role: 'profile-root', target });
 // Checking all admitted JS members also covers a newly reachable import in a
 // packaged library outside the previous selected-root traversal. This cannot
@@ -175,7 +175,7 @@ if (!maintenance) {
   // exception is limited to the production Windows fixed profile. Changed gates
   // must be reassessed; an optional-looking pathname is never a generic bypass.
   const applicabilityPins = {
-  "scripts/sovereign-commander-http.mjs": "e989d14bb01a83ce31ed6771d36025a67c103edf3f133dd277bb615680a5eea2",
+  "scripts/sovereign-commander-http.mjs": "6c4f39a78060f0981e1d6df15c51aff0e84ed1eb86550a4ff70cd51ab3bdf592",
   "scripts/sovereign-fixed-runtime-parent-v1.mjs": "92ea2a0f5b1c3ac1000a50ad6440ceebb62dcf6c360b9a0993044898f47db33e",
   "shared/agents/sovereignMaintenanceAdmissionV1.mjs": "43e8549cdfe07ccc944afbe5dc52d87e41146db021e6ff9997bf4b559b590888",
   "scripts/windows/SovereignFixedRuntimeHostV1.cs": "24f03a18fc7b81e807fc9c2ef0bfbafa205c2de871d55aad15c127b1b433812c"

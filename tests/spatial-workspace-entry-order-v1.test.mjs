@@ -1,9 +1,18 @@
+import { appendGateRoomToHolodeckGeometry } from '../apps/spatial-bridge/gate-room-geometry-v1.mjs';
+import { createHolodeckRoomGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
+import { addCorridorEntrance, CORRIDOR_ENTRANCE, CORRIDOR_PASSAGE } from '../apps/spatial-bridge/holodeck-corridor-integration-v1.mjs';
+import { TRANSFORMED_GATE_ROOM } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
+import { HOLODECK_ROOM } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 import test from 'node:test';
+import { createHolodeckNavigationObstacles } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
+import { getCorridorGuidance, resolveHolodeckMultiRegionMovement } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { attachPreviewCameraControls } from '../apps/spatial-bridge/preview-camera-controls.mjs';
 import {
   createHolodeckEntryLifecycle,
+  createHolodeckCapabilityObserver,
   enterHolodeckBaseline,
 } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
 
@@ -51,10 +60,10 @@ function fixture({ request, session = sessionFixture(), graphics, rendererError,
       return request ? request() : Promise.resolve(session);
     } } },
     xrWebGLLayerCtor: class {},
-    rendererFactory() {
+    rendererFactory(options) {
       events.push('renderer');
       if (rendererError) throw rendererError;
-      const renderer = { geometry: {}, disposed: 0, draws: 0,
+      const renderer = { geometry: {}, disposed: 0, draws: 0, textureImage: options.textureImage,
         drawFrame() { this.draws += 1; return { poseAvailable: true, viewCount: 2 }; },
         dispose() { this.disposed += 1; } };
       renderers.push(renderer);
@@ -75,18 +84,254 @@ function frame(session) {
   } }) };
 }
 
+// Execute the page's actual preview owner; only the browser/GL boundary is a
+// fixture. This proves scheduling and ownership, not real GPU restoration.
+function previewFixture() {
+  const start = html.indexOf('    const selectedCube = ');
+  const end = html.indexOf("    document.getElementById('preview-cube').addEventListener", start);
+  assert.ok(start > 0 && end > start);
+  const walkStart = html.indexOf('    let walkPosition = null;');
+  const walkEnd = html.indexOf('    function refreshComfortUI(', walkStart);
+  assert.ok(walkStart > 0 && walkEnd > walkStart);
+  let lost = false, busy = false, nextFrame = 0, onDraw = () => {}, onCapabilityRefresh = () => {};
+  const scheduled = new Map(), renderers = [], errors = [];
+  const calls = { advances: 0, checkpoints: 0, draws: 0, creates: 0,
+    stops: 0, pagehides: 0, capabilities: 0, micStops: 0 };
+  const cubes = [
+    { id: 'small', position: [0, 1, 0], sleeping: true },
+    { id: 'large', position: [1, 1, 0], sleeping: true },
+  ];
+  const makeRenderer = () => {
+    const renderer = { disposed: 0, draws: 0,
+      drawPreview(camera) { this.draws++; this.camera=camera; calls.draws++; onDraw(); },
+      dispose() { this.disposed++; } };
+    renderers.push(renderer);
+    return renderer;
+  };
+  const initialRenderer = makeRenderer();
+  const gl = { NO_ERROR: 0, getError: () => 0, isContextLost: () => lost };
+  const canvas = new EventTarget();
+  const canvasAttributes = new Map();
+  Object.assign(canvas, { id: 'holodeck-canvas', width: 800, height: 400,
+    clientWidth: 800, clientHeight: 400, style: {}, getContext: () => gl,
+    setAttribute: (name, value) => canvasAttributes.set(name, value),
+    getAttribute: name => canvasAttributes.get(name) });
+  const status = { textContent: 'Preview ready' };
+  const elements = new Map([['preview-status', status]]);
+  const document = new EventTarget();
+  const walkButtons = ['forward','back','left','right'].map(step=>Object.assign(new EventTarget(),{dataset:{step}}));
+  Object.assign(document, { hidden: false, querySelectorAll: selector => selector==='[data-step]'?walkButtons:[],
+    getElementById: id => {
+      if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), { value: 'small', disabled: false, setAttribute(name,value){this[name]=value;} }));
+      return elements.get(id);
+    } });
+  const window = new EventTarget(); window.devicePixelRatio = 1;
+  document.defaultView = window;
+  canvas.ownerDocument = document;
+  canvas.focus = () => { document.activeElement = canvas; };
+  const comfort = { state: { heightOffset: 0.17, keyboardTilt: 37 }, flushes: 0,
+    getState() { return this.state; }, flush() { this.flushes++; } };
+  const furniture = { state: { table: [0.1, 0, 0.2] }, flushes: 0, obstacles: () => [],
+    flush() { this.flushes++; } };
+  const cubeScene = { getStates: () => cubes,
+    getBody: id => ({ getState: () => cubes.find(cube => cube.id === id) }),
+    advance() { calls.advances++; return cubes; },
+    checkpoint() { calls.checkpoints++; }, stop() { calls.stops++; } };
+  const workspaceEntry = { isBusy: () => busy, stop() { calls.stops++; } };
+  const client = { pagehide() { calls.pagehides++; } };
+  const context = vm.createContext({ canvas, document, window, comfort, furniture,
+    cubeScene, workspaceEntry, client, previewReady: true, immersiveActive: false,
+    attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles,
+    previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
+    screen: { render() {} }, stopMicTest() { calls.micStops++; },
+    refreshCapabilities() { calls.capabilities++; return onCapabilityRefresh(); },
+    createHolodeckRoomRenderer() { calls.creates++; return makeRenderer(); },
+    requestAnimationFrame(callback) { const id = ++nextFrame; scheduled.set(id, callback); return id; },
+    cancelAnimationFrame(id) { scheduled.delete(id); },
+    console: { warn() {}, error(...args) { errors.push(args); } },
+  });
+  vm.runInContext(html.slice(walkStart,walkEnd) + '\n' + html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
+    ' draw: drawPreview, play: playPreview, renderer: () => previewRenderer\n};', context);
+  const event = (target, type, fields = {}) => {
+    const value = new Event(type, { cancelable: type === 'webglcontextlost' });
+    Object.assign(value, fields); target.dispatchEvent(value); return value;
+  };
+  return { canvas, document, window, gl, status, calls, renderers, errors, cubes,
+    comfort, furniture, cubeScene, workspaceEntry, client, scheduled, initialRenderer,
+    owner: context.previewOwner, walkButtons,
+    ownership(value, active = false) { busy = value; context.immersiveActive = active; },
+    onDraw(callback) { onDraw = callback; }, setLost(value) { lost = value; },
+    onCapabilityRefresh(callback) { onCapabilityRefresh = callback; },
+    lose() { lost = true; return event(canvas, 'webglcontextlost'); },
+    restore() { lost = false; return event(canvas, 'webglcontextrestored'); },
+    event,
+    next() {
+      const next = scheduled.entries().next().value;
+      assert.ok(next, 'the actual owner must schedule a frame');
+      const [id, callback] = next; scheduled.delete(id); callback(id * 16);
+    },
+  };
+}
+
+test('actual preview loss cancels its frame and invalidates GL resources even when getError is NO_ERROR', () => {
+  const h = previewFixture(); h.owner.play();
+  const stale = [...h.scheduled.values()][0];
+  const event = h.lose();
+  assert.equal(event.defaultPrevented, true, 'the real owner must request restoration');
+  assert.equal(h.scheduled.size, 0);
+  assert.equal(h.owner.renderer(), null);
+  assert.match(h.status.textContent, /unavailable.*context lost/);
+  assert.equal(h.owner.draw(), false);
+  stale(32);
+  assert.equal(h.scheduled.size, 0);
+  assert.equal(h.calls.advances, 0);
+  assert.equal(h.calls.draws, 0);
+  assert.equal(h.calls.creates, 0);
+  assert.equal(h.initialRenderer.disposed, 0, 'invalid GL handles are not reused or disposed while lost');
+  assert.deepEqual(h.errors, []);
+});
+
+test('actual preview waits for a healthy restored context and rebuilds only its renderer', () => {
+  const h = previewFixture();
+  const retained = { cubes: structuredClone(h.cubes), comfort: structuredClone(h.comfort.state),
+    furniture: structuredClone(h.furniture.state) };
+  h.lose();
+  h.event(h.canvas, 'webglcontextrestored');
+  assert.equal(h.scheduled.size, 0, 'an event cannot make a still-lost context healthy');
+  assert.equal(h.calls.creates, 0);
+  h.restore();
+  assert.equal(h.calls.creates, 0, 'restoration rebuilds lazily in the actual draw owner');
+  assert.equal(h.scheduled.size, 1);
+  h.next();
+  assert.equal(h.calls.creates, 1);
+  assert.equal(h.calls.draws, 1);
+  assert.notEqual(h.owner.renderer(), h.initialRenderer);
+  assert.doesNotMatch(h.status.textContent, /unavailable/);
+  assert.deepEqual({ cubes: h.cubes, comfort: h.comfort.state, furniture: h.furniture.state }, retained);
+  assert.equal(h.calls.pagehides, 0);
+  assert.equal(h.calls.stops, 0);
+  assert.equal(h.calls.capabilities, 0, 'graphics recovery does not request a new permission or session');
+});
+
+test('actual preview survives repeated losses and an old queued frame cannot replace the restored generation', () => {
+  const h = previewFixture();
+  for (let cycle = 1; cycle <= 2; cycle++) {
+    h.owner.play(); const stale = [...h.scheduled.values()][0];
+    const oldRenderer = h.owner.renderer();
+    h.lose(); h.restore();
+    const restoredFrame = [...h.scheduled.keys()];
+    stale(100 + cycle);
+    assert.deepEqual([...h.scheduled.keys()], restoredFrame);
+    assert.equal(h.calls.draws, cycle - 1);
+    h.next();
+    assert.equal(h.calls.creates, cycle);
+    assert.equal(h.calls.draws, cycle);
+    assert.notEqual(h.owner.renderer(), oldRenderer);
+    assert.equal(oldRenderer.disposed, 0);
+  }
+  assert.equal(h.scheduled.size, 0, 'sleeping scene does not create a new render loop');
+});
+
+test('actual preview restoration cannot take pending, active or stopping XR ownership', async t => {
+  for (const [phase, active] of [['pending', true], ['active', true], ['stopping', false]]) {
+    await t.test(phase, () => {
+      const h = previewFixture(); h.owner.play(); const stale = [...h.scheduled.values()][0];
+      h.ownership(true, active); h.lose(); h.restore(); stale(16); h.owner.play();
+      assert.equal(h.scheduled.size, 0);
+      assert.equal(h.owner.draw(), false);
+      assert.equal(h.calls.creates, 0);
+      assert.equal(h.calls.draws, 0);
+      assert.equal(h.calls.advances, 0);
+      assert.equal(h.calls.pagehides, 0);
+      h.ownership(false); h.owner.play(); h.next();
+      assert.equal(h.calls.creates, 1, 'the existing owner may resume only after XR releases it');
+    });
+  }
+});
+
+test('actual preview pagehide blocks a late restoration and stale frame until the existing pageshow owner resumes', () => {
+  const h = previewFixture(); h.owner.play(); const stale = [...h.scheduled.values()][0];
+  h.lose(); h.event(h.window, 'pagehide', { persisted: true }); h.restore(); stale(16);
+  assert.equal(h.scheduled.size, 0);
+  assert.equal(h.owner.draw(), false);
+  assert.equal(h.calls.draws, 0); assert.equal(h.calls.creates, 0);
+  assert.equal(h.calls.pagehides, 1); assert.equal(h.calls.stops, 2);
+  assert.equal(h.comfort.flushes, 1); assert.equal(h.furniture.flushes, 1);
+  h.event(h.window, 'pageshow', { persisted: true }); h.next();
+  assert.equal(h.calls.creates, 1);
+  assert.equal(h.calls.capabilities, 0, 'the capability observer owns its separate pageshow refresh');
+});
+
+test('actual preview and capability observer resume together after BFCache without a duplicate or stale capability refresh', async () => {
+  const h = previewFixture(), suspended = deferred(), timers = new Map(), observed = [];
+  let probes = 0, nextTimer = 0;
+  const observer = createHolodeckCapabilityObserver({
+    navigatorRef: { xr: new EventTarget() }, windowRef: h.window, documentRef: h.document,
+    inspect() {
+      probes++;
+      return probes === 1 ? suspended.promise : Promise.resolve({ immersiveSupported: true, reason: 'current' });
+    },
+    onCapability: capability => observed.push(capability),
+    setTimeoutRef: callback => { const id = ++nextTimer; timers.set(id, callback); return id; },
+    clearTimeoutRef: id => timers.delete(id),
+  });
+  h.onCapabilityRefresh(() => observer.refresh());
+  const initial = observer.start();
+  h.owner.play(); const staleFrame = [...h.scheduled.values()][0];
+  h.lose(); h.event(h.window, 'pagehide', { persisted: true }); h.restore(); staleFrame(16);
+  suspended.resolve({ immersiveSupported: false, reason: 'stale hidden result' });
+  await initial;
+  assert.equal(observed.length, 0, 'the suspended probe cannot publish after pagehide');
+  assert.equal(h.scheduled.size, 0); assert.equal(timers.size, 0);
+  assert.equal(h.calls.creates, 0); assert.equal(probes, 1);
+  h.event(h.window, 'pageshow', { persisted: true });
+  assert.equal(h.scheduled.size, 1); assert.equal(timers.size, 1);
+  assert.equal(probes, 1, 'pageshow defers capability observation to its single observer');
+  h.next();
+  const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach(callback => callback());
+  await flush();
+  assert.equal(h.calls.creates, 1); assert.equal(h.calls.draws, 1);
+  assert.equal(h.calls.capabilities, 0, 'preview resume cannot also call the capability wrapper');
+  assert.equal(probes, 2); assert.equal(observed.length, 1);
+  assert.deepEqual(observed[0], { immersiveSupported: true, reason: 'current' });
+  assert.equal(timers.size, 0);
+  observer.stop();
+});
+
+test('actual preview keeps restoration suspended while hidden and resumes through visibility ownership', () => {
+  const h = previewFixture(); h.owner.play(); h.lose();
+  h.document.hidden = true; h.event(h.document, 'visibilitychange'); h.restore();
+  assert.equal(h.scheduled.size, 0); assert.equal(h.owner.draw(), false);
+  assert.equal(h.calls.creates, 0); assert.equal(h.calls.advances, 0);
+  h.document.hidden = false; h.event(h.document, 'visibilitychange'); h.next();
+  assert.equal(h.calls.creates, 1); assert.equal(h.calls.draws, 1);
+});
+
+test('actual preview loss during a draw cannot publish success or keep invalid resources', async t => {
+  for (const throws of [false, true]) await t.test(throws ? 'lost draw throws' : 'lost draw returns', () => {
+    const h = previewFixture();
+    h.onDraw(() => { h.setLost(true); if (throws) throw new Error('context lost during draw'); });
+    assert.equal(h.owner.draw(), false);
+    assert.equal(h.owner.renderer(), null);
+    assert.match(h.status.textContent, /unavailable.*context lost/);
+    assert.equal(h.scheduled.size, 0); assert.deepEqual(h.errors, []);
+  });
+});
+
 test('the actual Enter handler requests XR in the click before any telemetry work; stalled telemetry cannot hold entry', { timeout: 1000 }, async () => {
   const telemetry = deferred(), startGate = deferred(), recorder = recorderFixture({ startGate });
   let activated = false, click;
   const h = fixture({ createTelemetry: () => telemetry.promise,
     request: () => { assert.equal(activated, true); return Promise.resolve(h.session); } });
+  const viewportTextureImage = { complete: true, naturalWidth: 1248, naturalHeight: 832,
+    decode() { h.events.push('decode'); return Promise.resolve(); } };
   const start = html.indexOf("    enterButton.addEventListener('click'");
   const end = html.indexOf("    pingButton.addEventListener('click'", start);
   assert.ok(start > 0 && end > start);
   vm.runInNewContext(html.slice(start, end), {
     workspaceEntry: h.entry, canvas: h.canvas,
     cubeScene: undefined, screen: undefined, comfort: undefined, furniture: undefined,
-    lastCapability: { device: 'Quest/browser' }, controllerStatus: {},
+    lastCapability: { device: 'Quest/browser' }, controllerStatus: {}, viewportTextureImage,
     document: { getElementById: () => ({}) },
     enterButton: { addEventListener: (_name, callback) => { click = callback; } },
   });
@@ -97,6 +342,8 @@ test('the actual Enter handler requests XR in the click before any telemetry wor
   await flush();
   assert.equal(h.states.at(-1).state, 'active');
   assert.equal(h.entry.isBusy(), true);
+  assert.equal(h.renderers[0].textureImage, viewportTextureImage, 'the real page must pass its existing image through the immersive adapter');
+  assert.ok(h.events.indexOf('request') < h.events.indexOf('decode'));
   assert.ok(h.events.indexOf('request') < h.events.indexOf('telemetry'));
   telemetry.resolve(recorder);
   await flush();
@@ -115,17 +362,20 @@ test('pending and active entries reject overlapping clicks, including a late cap
   const h = fixture({ request: () => grant.promise });
   const first = h.entry.enter();
   assert.equal((await h.entry.enter()).busy, true);
-  let refresh;
   const enterButton = { disabled: false };
-  const source = html.slice(html.indexOf('    async function refreshCapabilities('), html.indexOf('    const workspaceEntry ='));
+  const source = html.slice(html.indexOf('    function applyCapabilities('), html.indexOf('    async function refreshCapabilities('));
   const context = vm.createContext({ workspaceEntry: h.entry, enterButton, lastCapability: null,
-    inspectHolodeckBaselineCapabilities: () => capability.promise,
     webxrStatus: {}, deviceStatus: {}, sessionReason: {} });
-  vm.runInContext(source + '\nrefresh = refreshCapabilities;', context);
-  refresh = context.refresh();
+  vm.runInContext(source + '\napply = applyCapabilities;', context);
+  const observer = createHolodeckCapabilityObserver({
+    navigatorRef: {}, windowRef: new EventTarget(), documentRef: { hidden: false },
+    inspect: () => capability.promise, onCapability: context.apply,
+  });
+  const refresh = observer.start();
   capability.resolve({ immersiveSupported: true, device: 'Quest/browser', reason: 'available' });
   await refresh;
   assert.equal(enterButton.disabled, true);
+  observer.stop();
   grant.resolve(h.session);
   assert.equal((await first).ok, true);
   assert.equal((await h.entry.enter()).busy, true);
@@ -142,6 +392,7 @@ test('actual pagehide invalidates a pending request and closes a late grant with
   const source = html.split('\n').find(line => line.includes("window.addEventListener('pagehide'"));
   assert.ok(source);
   vm.runInNewContext(source, {
+    previewPageHidden: false, stopPreviewFrame() {},
     workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
     stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
     window: { addEventListener: (_name, callback) => { pagehide = callback; } },
@@ -339,4 +590,171 @@ test('stopping inside a frame callback disposes only that room and never rearms 
   oldFrame(16, frame(h.session));
   assert.equal(h.renderers[0].draws, 1);
   assert.equal(recorder.frames, 1);
+});
+
+test('immersive texture decode waits after the synchronous XR request and forwards the same ready image', async () => {
+  const decoded = deferred();
+  const h = fixture();
+  const textureImage = { complete: false, naturalWidth: 0, naturalHeight: 0,
+    decode() { h.events.push('decode'); return decoded.promise; } };
+  const pending = h.entry.enter({ textureImage });
+  assert.deepEqual(h.events, ['request']);
+  await flush();
+  assert.ok(h.events.indexOf('request') < h.events.indexOf('decode'));
+  assert.equal(h.events.includes('graphics'), false);
+  assert.equal(h.renderers.length, 0);
+  assert.equal(h.entry.isBusy(), true);
+  Object.assign(textureImage, { complete: true, naturalWidth: 1248, naturalHeight: 832 });
+  decoded.resolve();
+  assert.equal((await pending).ok, true);
+  assert.equal(h.renderers[0].textureImage, textureImage);
+  await h.session.end();
+  assert.equal(h.renderers[0].disposed, 1);
+  assert.equal(h.entry.isBusy(), false);
+});
+
+test('texture decode failures and broken image dimensions close the direct adapter grant without a renderer', async t => {
+  const images = {
+    'decode rejects': { complete: false, naturalWidth: 0, naturalHeight: 0,
+      decode: () => Promise.reject(new Error('texture decode rejected')) },
+    'decode throws': { complete: true, naturalWidth: 1248, naturalHeight: 832,
+      decode() { throw new Error('texture decode threw'); } },
+    'decoded image has no pixels': { complete: true, naturalWidth: 0, naturalHeight: 0,
+      decode: () => Promise.resolve() },
+    'unloaded image without decode': { complete: false, naturalWidth: 1248, naturalHeight: 832 },
+  };
+  for (const [name, textureImage] of Object.entries(images)) await t.test(name, async () => {
+    const h = fixture();
+    const result = await enterHolodeckBaseline({ ...h.room, textureImage });
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /texture|Viewport/);
+    assert.equal(h.session.endCalls, 1, 'the direct adapter must close its own grant');
+    assert.equal(h.renderers.length, 0);
+    assert.equal(h.events.includes('graphics'), false);
+    assert.equal(h.session.frameRequests, 0);
+  });
+});
+
+test('stop, actual pagehide and external end cancel delayed texture decode without adopting late completion', async t => {
+  for (const mode of ['stop', 'pagehide', 'external-end']) await t.test(mode, async () => {
+    const decoded = deferred();
+    const h = fixture();
+    const textureImage = { complete: false, naturalWidth: 0, naturalHeight: 0,
+      decode: () => decoded.promise };
+    const pending = h.entry.enter({ textureImage });
+    await flush();
+    assert.equal(h.entry.isBusy(), true);
+    if (mode === 'stop') h.entry.stop();
+    else if (mode === 'external-end') await h.session.end();
+    else {
+      let pagehide;
+      const source = html.split('\n').find(line => line.includes("window.addEventListener('pagehide'"));
+      assert.ok(source);
+      vm.runInNewContext(source, {
+        previewPageHidden: false, stopPreviewFrame() {},
+        workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
+        stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
+        window: { addEventListener: (_name, callback) => { pagehide = callback; } },
+      });
+      pagehide({ persisted: true });
+    }
+    assert.equal((await pending).ok, false);
+    assert.equal(h.session.endCalls, 1);
+    assert.equal(h.entry.isBusy(), false);
+    assert.equal(h.renderers.length, 0);
+    assert.equal(h.session.frameRequests, 0);
+    decoded.reject(new Error('late texture decode failure after session closed'));
+    await flush();
+    assert.equal(h.renderers.length, 0);
+    assert.equal(h.states.some(value => value.state === 'active'), false);
+  });
+});
+
+test('optional texture preserves null compatibility and accepts decoded canvas-like sources', async () => {
+  for (const textureImage of [null, { width: 1248, height: 832 }]) {
+    const h = fixture();
+    assert.equal((await h.entry.enter({ textureImage })).ok, true);
+    assert.equal(h.renderers[0].textureImage, textureImage);
+    await h.session.end();
+  }
+});
+
+test('preview walk advances through the shared corridor, pauses while XR owns the canvas, and exits to the preserved camera',()=>{
+  const h=previewFixture(),toggle=h.document.getElementById('preview-walk-mode');
+  const location=h.document.getElementById('preview-walk-location');
+  const keyboard=h.document.getElementById('comfort-preview'),cubes=h.document.getElementById('cube-inspect');
+  assert.equal(h.owner.draw(),true);
+  const original=JSON.stringify(h.owner.renderer().camera.eye);
+  h.event(toggle,'click');
+  assert.equal(toggle.textContent,'Stop walking');
+  assert.equal(location.textContent,'Holodeck');
+  assert.equal(keyboard.disabled,true);assert.equal(cubes.disabled,true);
+  const forward=h.walkButtons[0], areas=[];
+  for(let i=0;i<20;i++){h.event(forward,'click');if(location.textContent!==areas.at(-1))areas.push(location.textContent);}
+  assert.deepEqual(areas,['Holodeck','Corridor','Gate Room']);
+  const reached=JSON.stringify(h.owner.renderer().camera.eye);
+  h.ownership(true,true);h.event(forward,'click');
+  assert.equal(JSON.stringify(h.owner.renderer().camera.eye),reached);
+  h.ownership(false);h.event(toggle,'click');
+  assert.equal(toggle.textContent,'Walk through rooms');assert.equal(location.hidden,true);
+  assert.equal(keyboard.disabled,false);assert.equal(cubes.disabled,false);
+  assert.equal(JSON.stringify(h.owner.renderer().camera.eye),original);
+  assert.deepEqual(h.errors,[]);
+});
+
+const emptySolidGeometry = () => ({ positions:[], colors:[], solidPositions:[], solidColors:[], normals:[], emissions:[], texCoords:[] });
+const close = (a,b) => Math.abs(a-b)<1e-5;
+function solidTriangles(points) {
+  return Array.from({length:points.length/9},(_,i)=>Array.from(points.slice(9*i,9*i+9)));
+}
+function triangleCovers(x,y,points) {
+  const vertices=[0,3,6].map(i=>[points[i],points[i+1]]);
+  const sides=vertices.map(([ax,ay],i)=>{
+    const [bx,by]=vertices[(i+1)%3];return (bx-ax)*(y-ay)-(by-ay)*(x-ax);
+  });
+  return Math.abs(sides.reduce((sum,v)=>sum+v,0))>1e-8 &&
+    (sides.every(v=>v>=-1e-8)||sides.every(v=>v<=1e-8));
+}
+
+test('both real entrance meshes block side shoulders and roof while preserving the sightline through the passage',()=>{
+  const gate=appendGateRoomToHolodeckGeometry(emptySolidGeometry());
+  const holodeck=createHolodeckRoomGeometry({gateRoomPreview:true});
+  const apertureHalf=CORRIDOR_PASSAGE.width/2-.1;
+  const behind=[{geometry:holodeck,plane:HOLODECK_ROOM.backZ,headerPlane:HOLODECK_ROOM.backZ,
+    side:CORRIDOR_ENTRANCE.halfWidth},
+  {geometry:gate,plane:TRANSFORMED_GATE_ROOM.frontZ,headerPlane:TRANSFORMED_GATE_ROOM.frontZ+.01,side:apertureHalf}];
+  for(const {geometry,plane,headerPlane,side} of behind){
+    const at=z=>solidTriangles(geometry.solidPositions).filter(t=>[2,5,8].every(i=>close(t[i],z)));
+    const wall=at(plane),header=at(headerPlane);
+    for(const x of [-3.6,-side-.02,side+.02,3.6])for(const y of [.2,1.6,2.8]){
+      assert(wall.some(t=>triangleCovers(x,y,t)),'an entrance shoulder must occlude the next room');
+    }
+    for(const x of [-apertureHalf+.1,0,apertureHalf-.1]){
+      assert(!wall.some(t=>triangleCovers(x,1.6,t)),'eye-level doorway must stay open');
+      assert(header.some(t=>triangleCovers(x,CORRIDOR_PASSAGE.height+.08,t)),'no sightline above the corridor roof');
+    }
+  }
+});
+
+test('corridor side has two non-degenerate triangles and the roof stays out of the viewport texture band and cornice overlap',()=>{
+  const g=emptySolidGeometry();addCorridorEntrance(g);
+  const right=CORRIDOR_PASSAGE.width/2-.1,end=CORRIDOR_ENTRANCE.z+CORRIDOR_PASSAGE.length;
+  const walls=[],roofs=[],overlaps=[];
+  solidTriangles(g.solidPositions).forEach((t,i)=>{
+    if([0,3,6].every(j=>close(t[j],right))&&close(Math.min(t[2],t[5],t[8]),CORRIDOR_ENTRANCE.z)&&
+      close(Math.max(t[2],t[5],t[8]),end)){
+      const area=Math.abs((t[4]-t[1])*(t[8]-t[2])-(t[5]-t[2])*(t[7]-t[1]))/2;
+      if(area>1e-8)walls.push(area);
+    }
+    if(![1,4,7].every(j=>close(t[j],CORRIDOR_PASSAGE.height)))return;
+    const area=Math.abs((t[3]-t[0])*(t[8]-t[2])-(t[6]-t[0])*(t[5]-t[2]))/2;
+    if(area<=1e-8||Math.min(t[2],t[5],t[8])>=end-1e-5)return;
+    const shade=g.emissions[i*3];
+    if(shade>.55&&shade<.99)roofs.push(area);else overlaps.push(area);
+  });
+  assert.equal(walls.length,2);
+  assert(walls.every(a=>close(a,CORRIDOR_PASSAGE.height*CORRIDOR_PASSAGE.length/2)));
+  assert.equal(roofs.length,2);
+  assert(roofs.every(a=>close(a,right*CORRIDOR_PASSAGE.length)));
+  assert.deepEqual(overlaps,[],'no other triangles should share the roof depth before the exit');
 });

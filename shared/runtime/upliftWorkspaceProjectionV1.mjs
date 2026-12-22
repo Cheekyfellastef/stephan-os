@@ -1997,7 +1997,9 @@ function deriveOpenClawExcellenceSeedGrowth(payload = {}, nowMs = Date.now()) {
     rungProofCount: planted ? rungProof.filter(Boolean).length : null,
     currentGaps: Object.freeze(currentGaps),
     latestEvidenceAt: planted ? safeTime(latestByTime([heartbeat, ...uniqueProofRecords]) || heartbeat) : '',
-    nextBestAction: !planted
+    nextBestAction: !feedCurrent
+      ? 'Reconcile the existing #3094 heartbeat and gap evidence when complete current history is available; do not republish from unavailable history.'
+      : !planted
       ? 'Publish the #3094 exact-source-bound seed heartbeat; prove Local and Standalone runtime separately.'
       : currentGaps.length
         ? 'Deduplicate the first evidenced OpenClaw gap to its canonical owner: ' + currentGaps[0].summary

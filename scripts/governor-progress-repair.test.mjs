@@ -805,7 +805,7 @@ test('real concurrent owner makes every one-shot, Watch and caretaker busy witho
   const stateRoot = join(root, 'Documents', 'Stephanos-openclaw-workspace', 'vr');
   await mkdir(stateRoot, { recursive: true });
   await writeFile(join(stateRoot, 'vr-resource-governor-current.json'), JSON.stringify({
-    phase: 'NORMAL', active: false, profile: null, nativeProbeCustodyHeld: false,
+    phase: 'NORMAL', active: false, localModelAllowed: true, profile: null, nativeProbeCustodyHeld: false,
   }));
   const sources = isolatedMutexSources();
   const ready = join(root, 'ready'), release = join(root, 'release');
@@ -1224,4 +1224,717 @@ test('caretaker preserves a restrictive hold when a child appears between census
     $state=[IO.File]::ReadAllText($file)|ConvertFrom-Json
     [pscustomobject]@{reason=$reason;killed=$retained.Killed;held=$state.nativeProbeCustodyHeld;heavy=$state.heavyModelAllowed;local=$state.localModelAllowed}|ConvertTo-Json -Compress`, [caretaker]);
   assert.deepEqual(r, { reason: 'GOVERNOR_CHILD_CUSTODY_UNPROVEN', killed: true, held: true, heavy: false, local: false });
+});
+
+test('override permission requires a readable scalar object and preserves malformed evidence', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-override-validation-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const schemaVersion = 'stephanos.gaming-resource-override.v1';
+  const examples = [
+    ...['AUTO', 'FORCE_ON', 'FORCE_OFF'].map(mode => ({ name: mode, raw: JSON.stringify({ schemaVersion, mode }), expected: mode })),
+    ...[
+      null, [], [{ schemaVersion, mode: 'FORCE_OFF' }], 42, 'FORCE_OFF', {},
+      { schemaVersion: [schemaVersion], mode: 'FORCE_OFF' },
+      { schemaVersion, mode: ['FORCE_OFF'] },
+      { schemaVersion, mode: false },
+      { schemaVersion: 'wrong', mode: 'FORCE_OFF' },
+      { schemaVersion, mode: 'UNRECOGNIZED' },
+    ].map((value, index) => ({ name: `invalid-${index}`, raw: JSON.stringify(value), expected: 'FORCE_ON' })),
+    { name: 'truncated', raw: '{"schemaVersion":', expected: 'FORCE_ON' },
+    { name: 'empty', raw: '', expected: 'FORCE_ON' },
+    { name: 'oversized', raw: JSON.stringify({ schemaVersion, mode: 'FORCE_OFF', padding: 'x'.repeat(33000) }), expected: 'FORCE_ON' },
+  ];
+  const encoded = Buffer.from(JSON.stringify(examples)).toString('base64');
+  const result = run(String.raw`
+    $overridePath=Join-Path '${root.replaceAll("'", "''")}' 'override.json'
+    $missing=Read-OverrideMode
+    $cases=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))|ConvertFrom-Json
+    $rows=@()
+    foreach($case in $cases){
+      [IO.File]::WriteAllText($overridePath,[string]$case.raw)
+      $mode=Read-OverrideMode
+      $rows+=,[pscustomobject]@{name=$case.name;mode=$mode;unchanged=([IO.File]::ReadAllText($overridePath) -ceq [string]$case.raw)}
+    }
+    [IO.File]::Delete($overridePath)
+    [void][IO.Directory]::CreateDirectory($overridePath)
+    $directory=Read-OverrideMode
+    [pscustomobject]@{missing=$missing;directory=$directory;rows=$rows}|ConvertTo-Json -Compress -Depth 5
+  `);
+  assert.equal(result.missing, 'AUTO');
+  assert.equal(result.directory, 'FORCE_ON');
+  assert.equal(result.rows.length, examples.length);
+  for (let i = 0; i < examples.length; i++) {
+    assert.deepEqual(result.rows[i], { name: examples[i].name, mode: examples[i].expected, unchanged: true });
+  }
+});
+
+test('prepare leases round-trip through the real writer and reject expired, unbounded or wrong-typed authority', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-lease-validation-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const now = Date.now();
+  const good = { schemaVersion: 'stephanos.gaming-resource-prepare.v1', active: true,
+    processName: 'Starfield', profileName: 'heavy-game-maximum',
+    createdAtUtc: new Date(now - 10000).toISOString(), expiresAtUtc: new Date(now + 50000).toISOString() };
+  const invalid = [
+    null, [], [good], {}, { ...good, schemaVersion: [good.schemaVersion] },
+    { ...good, active: [true] }, { ...good, active: 'true' }, { ...good, active: false },
+    { ...good, processName: ['Starfield'] }, { ...good, processName: ' ' },
+    { ...good, profileName: ['heavy-game-maximum'] },
+    { ...good, createdAtUtc: [good.createdAtUtc] }, { ...good, expiresAtUtc: [good.expiresAtUtc] },
+    { ...good, createdAtUtc: now }, { ...good, expiresAtUtc: {} },
+    { ...good, createdAtUtc: 'not-a-date' },
+    { ...good, createdAtUtc: new Date(now + 30000).toISOString(), expiresAtUtc: new Date(now + 60000).toISOString() },
+    { ...good, createdAtUtc: new Date(now - 180000).toISOString(), expiresAtUtc: new Date(now - 60000).toISOString() },
+    { ...good, expiresAtUtc: new Date(now + 180000).toISOString() },
+    { ...good, expiresAtUtc: new Date(now - 20000).toISOString() },
+  ];
+  const examples = [
+    { name: 'valid-utc', raw: JSON.stringify(good), active: true },
+    { name: 'valid-offset', raw: JSON.stringify({ ...good,
+      createdAtUtc: good.createdAtUtc.replace('Z', '+00:00'),
+      expiresAtUtc: good.expiresAtUtc.replace('Z', '+00:00') }), active: true },
+    ...invalid.map((value, index) => ({ name: `invalid-${index}`, raw: JSON.stringify(value), active: false })),
+    { name: 'truncated', raw: '{"active":', active: false },
+  ];
+  const encoded = Buffer.from(JSON.stringify(examples)).toString('base64');
+  const result = run(String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$preparePath=Join-Path $stateRoot 'prepare.json'
+    $missing=Read-PrepareLease
+    $written=Write-PrepareLease -RequestedProcessName Starfield -RequestedProfileName heavy-game-maximum
+    $roundTrip=Read-PrepareLease
+    $created=[DateTimeOffset]::Parse([string]$written.createdAtUtc)
+    $expires=[DateTimeOffset]::Parse([string]$written.expiresAtUtc)
+    $cases=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))|ConvertFrom-Json
+    $rows=@()
+    foreach($case in $cases){
+      [IO.File]::WriteAllText($preparePath,[string]$case.raw)
+      $lease=Read-PrepareLease
+      $present=Test-Path -LiteralPath $preparePath
+      $unchanged=$false
+      if($present){$unchanged=([IO.File]::ReadAllText($preparePath) -ceq [string]$case.raw)}
+      $rows+=,[pscustomobject]@{name=$case.name;active=$lease.active;present=$present;unchanged=$unchanged;processName=$lease.processName;profileName=$lease.profileName}
+    }
+    [pscustomobject]@{missing=$missing.active;roundTrip=$roundTrip.active;processName=$roundTrip.processName;profileName=$roundTrip.profileName;durationSeconds=($expires-$created).TotalSeconds;rows=$rows}|ConvertTo-Json -Compress -Depth 5
+  `);
+  assert.equal(result.missing, false);
+  assert.equal(result.roundTrip, true);
+  assert.equal(result.processName, 'Starfield');
+  assert.equal(result.profileName, 'heavy-game-maximum');
+  assert.equal(result.durationSeconds, 120);
+  assert.equal(result.rows.length, examples.length);
+  for (let i = 0; i < examples.length; i++) {
+    const sample = examples[i];
+    assert.deepEqual(result.rows[i], { name: sample.name, active: sample.active,
+      present: sample.active, unchanged: sample.active,
+      processName: sample.active ? 'Starfield' : '', profileName: sample.active ? 'heavy-game-maximum' : '' });
+  }
+});
+
+test('typed governor state preserves held-attempt fields and never normalizes malformed permission into authority', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-state-validation-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const held = { schemaVersion: 'stephanos.vr-resource-governor.v1', governorVersion: 3,
+    phase: 'NORMAL', active: false, localModelAllowed: false, heavyModelAllowed: false,
+    nativeProbeCustodyHeld: true, dependencyObservationKnown: false,
+    nativeProbeAttempt: { schemaVersion: 'stephanos.governor-probe-attempt.v1',
+      attemptId: 'a'.repeat(32), operation: 'OllamaInventory',
+      commandSha256: '1'.repeat(64),
+      phase: 'PREPARING', ownerProcessId: 4242, ownerCreationFileTime: 0,
+      machineHash: 'UNOBSERVED', bootIdentifier: 'UNOBSERVED', preparedAtUtc: '2026-01-01T00:00:00.0000000Z' } };
+  const minimal = { phase: 'NORMAL', active: false, localModelAllowed: true };
+  const invalid = [null, [], [minimal], {}, { phase: 'NORMAL' },
+    { active: false, localModelAllowed: true }, { phase: 'NORMAL', localModelAllowed: true },
+    { phase: 'NORMAL', active: false }, { ...minimal, phase: ['NORMAL'] },
+    { ...minimal, active: 'false' }, { ...minimal, active: [false] },
+    { ...minimal, localModelAllowed: 'true' }, { ...minimal, localModelAllowed: [true] },
+    { ...minimal, localModelAllowed: null }, { ...held, active: null }];
+  const encodedHeld = Buffer.from(JSON.stringify(held)).toString('base64');
+  const encodedInvalid = Buffer.from(JSON.stringify(invalid.map(value => JSON.stringify(value)))).toString('base64');
+  const result = run(String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'state.json'
+    $CooldownSeconds=90;$ReleaseGraceSeconds=45;$script:governorNativeProbeOwnedHold=$false
+    $missing=Read-GovernorState
+    $original=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedHeld}'))
+    [IO.File]::WriteAllText($statePath,$original)
+    $held=Read-GovernorState
+    $custodyReason='';try{Assert-GovernorNativeCustodyUnheld}catch{$custodyReason=$_.Exception.Message}
+    $heldUnchanged=([IO.File]::ReadAllText($statePath) -ceq $original)
+    $cases=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedInvalid}'))|ConvertFrom-Json
+    $rows=@()
+    foreach($content in $cases){
+      [IO.File]::WriteAllText($statePath,[string]$content)
+      $readReason='';$holdReason='';$reconcileReason='';$publicationReason=''
+      try{$null=Read-GovernorState}catch{$readReason=$_.Exception.Message}
+      try{Set-GovernorNativeCustodyHold}catch{$holdReason=$_.Exception.Message}
+      try{$null=Invoke-Reconcile}catch{$reconcileReason=$_.Exception.Message}
+      try{$null=Write-GovernorState -Phase NORMAL}catch{$publicationReason=$_.Exception.Message}
+      $rows+=,[pscustomobject]@{read=$readReason;hold=$holdReason;reconcile=$reconcileReason;publication=$publicationReason;unchanged=([IO.File]::ReadAllText($statePath) -ceq [string]$content)}
+    }
+    [pscustomobject]@{missing=($null -eq $missing);held=$held.nativeProbeCustodyHeld;localAllowed=$held.localModelAllowed;active=$held.active;phase=$held.phase;attempt=$held.nativeProbeAttempt;custodyReason=$custodyReason;heldUnchanged=$heldUnchanged;rows=$rows}|ConvertTo-Json -Compress -Depth 8
+  `);
+  assert.equal(result.missing, true);
+  assert.equal(result.held, true);
+  assert.equal(result.localAllowed, false);
+  assert.equal(result.active, false);
+  assert.equal(result.phase, 'NORMAL');
+  assert.deepEqual(result.attempt, held.nativeProbeAttempt);
+  assert.equal(result.custodyReason, 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN');
+  assert.equal(result.heldUnchanged, true);
+  assert.equal(result.rows.length, invalid.length);
+  for (const row of result.rows) {
+    assert.deepEqual(row, { read: 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN', hold: 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN',
+      reconcile: 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN', publication: 'GOVERNOR_NATIVE_CHILD_EXIT_UNPROVEN', unchanged: true });
+  }
+});
+
+const realSharingReader = String.raw`
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+public static class GovernorSharingReaderFixture {
+    public static string Captured;
+    public static Task Hold(string path, int milliseconds) {
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Captured = File.ReadAllText(path);
+        return Task.Run(() => { try { Thread.Sleep(milliseconds); } finally { stream.Dispose(); } });
+    }
+}
+'@
+function Read-FixtureIOExceptionCode {
+    param($Failure)
+    $cause=$Failure.Exception
+    for($depth=0;$depth -lt 8 -and $null -ne $cause -and $cause -isnot [IO.IOException];$depth++){$cause=$cause.InnerException}
+    if($cause -is [IO.IOException]){return ($cause.HResult -band 65535)}
+    return -1
+}
+`;
+
+test('real concurrent readers cannot strand short BOUND writes and persistent readers preserve PREPARING custody', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-sharing-bind-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = run(realSharingReader + String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'private-state.json'
+    $CooldownSeconds=90;$ReleaseGraceSeconds=45
+    $script:governorMutationOwner=Enter-GovernorMutationOwner
+    if(-not $script:governorMutationOwner.acquired){throw 'PRIVATE_FIXTURE_OWNER_UNAVAILABLE'}
+    $script:readerTask=$null;$script:readerMilliseconds=0
+    # This IO fixture substitutes epoch observations only. It does not grant
+    # native qualification, run a governor probe or access production state.
+    function Get-GovernorNativeEpochV1 {
+      $script:readerTask=[GovernorSharingReaderFixture]::Hold($statePath,$script:readerMilliseconds)
+      [pscustomobject]@{machineHash=('a'*64);bootIdentifier=('b'*32);ownerProcessId=$PID;ownerCreationFileTime=([Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().ToFileTimeUtc())}
+    }
+    $rows=@()
+    try {
+      foreach($milliseconds in @(100,600)){
+        $script:readerMilliseconds=$milliseconds;$script:readerTask=$null
+        $script:governorNativeProbeOwnedHold=$false;$script:governorNativeAttemptDigest=''
+        $initial=[pscustomobject]@{schemaVersion='stephanos.vr-resource-governor.v1';governorVersion=3;phase='NORMAL';active=$false;localModelAllowed=$true;heavyModelAllowed=$true;nativeProbeCustodyHeld=$false}
+        [IO.File]::WriteAllText($statePath,($initial|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+        $script:governorNativeClock=[Diagnostics.Stopwatch]::StartNew()
+        $completed=$false;$code=-1
+        try{Set-GovernorNativeCustodyHold -Held $true -Operation OllamaInventory -CommandSha256 ('c'*64);$completed=$true}catch{$code=Read-FixtureIOExceptionCode $_}
+        $elapsed=$script:governorNativeClock.Elapsed.TotalMilliseconds
+        if($null -ne $script:readerTask){[void]$script:readerTask.Wait(2000)}
+        $bytes=[IO.File]::ReadAllText($statePath);$after=$bytes|ConvertFrom-Json
+        $rows+=,[pscustomobject]@{milliseconds=$milliseconds;completed=$completed;code=$code;elapsedMs=$elapsed;phase=$after.nativeProbeAttempt.phase;held=$after.nativeProbeCustodyHeld;localAllowed=$after.localModelAllowed;heavyAllowed=$after.heavyModelAllowed;owned=$script:governorNativeProbeOwnedHold;originalPreparingPreserved=($bytes -ceq [GovernorSharingReaderFixture]::Captured)}
+      }
+    } finally {Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}
+    ConvertTo-Json -InputObject $rows -Depth 5 -Compress
+  `, isolatedMutexSources());
+  const [short, persistent] = result;
+  assert.equal(short.completed, true);
+  assert.equal(short.phase, 'BOUND');
+  assert.equal(short.owned, true);
+  assert.equal(persistent.completed, false);
+  assert.equal(persistent.code, 32);
+  assert.equal(persistent.phase, 'PREPARING');
+  assert.equal(persistent.owned, false);
+  assert.equal(persistent.originalPreparingPreserved, true);
+  assert.ok(persistent.elapsedMs < 550, JSON.stringify(persistent));
+  for (const row of result) {
+    assert.equal(row.held, true);
+    assert.equal(row.localAllowed, false);
+    assert.equal(row.heavyAllowed, false);
+  }
+});
+
+test('state write retries preserve the original cycle deadline, refuse other IO errors and retain mandatory first writes', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-sharing-budget-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = run(realSharingReader + String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'private-state.json'
+    $script:governorMutationOwner=Enter-GovernorMutationOwner
+    if(-not $script:governorMutationOwner.acquired){throw 'PRIVATE_FIXTURE_OWNER_UNAVAILABLE'}
+    $script:sleeps=0
+    function Start-Sleep {param($Milliseconds) $script:sleeps++;Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds}
+    $rows=@()
+    try {
+      foreach($mode in @('expired','expires-during-wait','no-cycle')){
+        [IO.File]::WriteAllText($statePath,'original')
+        $reader=[GovernorSharingReaderFixture]::Hold($statePath,600)
+        $script:sleeps=0
+        # Deterministic clock fault injection checks the existing cycle boundary;
+        # sharing itself is an actual Windows handle, not a mocked IO failure.
+        $script:governorNativeClock=if($mode -ceq 'no-cycle'){$null}else{[pscustomobject]@{Elapsed=[pscustomobject]@{TotalMilliseconds=if($mode -ceq 'expired'){5001.0}else{4995.0}}}}
+        function Start-Sleep {param($Milliseconds)
+          $script:sleeps++
+          Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds
+          if($null -ne $script:governorNativeClock){$script:governorNativeClock.Elapsed.TotalMilliseconds=5001.0}
+        }
+        $clock=[Diagnostics.Stopwatch]::StartNew();$code=-1;$completed=$false
+        try{Write-GovernorOwnedStateJsonV1 -Json 'replacement';$completed=$true}catch{$code=Read-FixtureIOExceptionCode $_}
+        $elapsed=$clock.Elapsed.TotalMilliseconds
+        [void]$reader.Wait(2000)
+        $rows+=,[pscustomobject]@{mode=$mode;completed=$completed;code=$code;sleeps=$script:sleeps;elapsedMs=$elapsed;unchanged=([IO.File]::ReadAllText($statePath) -ceq 'original')}
+      }
+      $script:governorNativeClock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalMilliseconds=5001.0}}
+      $script:sleeps=0
+      Write-GovernorOwnedStateJsonV1 -Json 'mandatory-restrictive-cleanup'
+      $mandatory=([IO.File]::ReadAllText($statePath) -ceq 'mandatory-restrictive-cleanup')
+      $script:governorNativeClock=$null
+      [IO.File]::SetAttributes($statePath,[IO.FileAttributes]::ReadOnly)
+      $denied=$false;$script:sleeps=0
+      try{Write-GovernorOwnedStateJsonV1 -Json 'must-not-write'}catch{$denied=$true}
+      finally{[IO.File]::SetAttributes($statePath,[IO.FileAttributes]::Normal)}
+      $nonSharingSleeps=$script:sleeps
+      $nonSharingUnchanged=([IO.File]::ReadAllText($statePath) -ceq 'mandatory-restrictive-cleanup')
+      $savedOwner=$script:governorMutationOwner;$script:governorMutationOwner=$null;$ownerDenied=''
+      try{Write-GovernorOwnedStateJsonV1 -Json 'must-not-write'}catch{$ownerDenied=$_.Exception.Message}
+      finally{$script:governorMutationOwner=$savedOwner}
+      [pscustomobject]@{rows=$rows;mandatory=$mandatory;nonSharingDenied=$denied;nonSharingSleeps=$nonSharingSleeps;nonSharingUnchanged=$nonSharingUnchanged;ownerDenied=$ownerDenied}|ConvertTo-Json -Compress -Depth 5
+    } finally {Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}
+  `, isolatedMutexSources());
+  for (const row of result.rows) {
+    assert.equal(row.completed, false, row.mode);
+    assert.equal(row.code, 32, row.mode);
+    assert.equal(row.unchanged, true, row.mode);
+    assert.ok(row.elapsedMs < 550, JSON.stringify(row));
+  }
+  assert.equal(result.rows[0].sleeps, 0);
+  assert.equal(result.rows[1].sleeps, 1);
+  assert.ok(result.rows[2].sleeps > 0);
+  assert.equal(result.mandatory, true);
+  assert.equal(result.nonSharingDenied, true);
+  assert.equal(result.nonSharingSleeps, 0);
+  assert.equal(result.nonSharingUnchanged, true);
+  assert.equal(result.ownerDenied, 'GOVERNOR_MUTATION_OWNER_UNPROVEN');
+});
+
+
+test('publisher-qualified Ollama 0.40.21 pin admits exactly the three known digests', {skip:!windows},()=>{
+  const match=governor.match(/if\(\$pin\.hash -cnotin @(\([^\r\n]+\))\)\{throw 'GOVERNOR_RECOVERY_IDENTITY_UNPROVEN'\}/);
+  assert.ok(match,'exact recovery predicate must exist');
+  const predicate="$pin.hash -cnotin @"+match[1];
+  const result=run(String.raw`
+    $values=@('4ccefcbfecc50fb6526471adabbc20869dd614e29e351120b15083cb174b0b8a','61bb47664837c91af44e6bb0a9d3237e89ae9d87ed20ecdccf53284125db74b0','38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73e','38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73f','FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF','')
+    $out=@(); foreach($value in $values){$pin=[pscustomobject]@{hash=$value};$out+=(-not (`+predicate+String.raw`))}
+    ConvertTo-Json -InputObject $out -Compress
+  `);
+  assert.deepEqual(result,[true,true,true,false,false,false]);
+});
+
+// These cases import only the committed function definitions. The fake API
+// supplies read-only process metadata; lifecycle, recovery and mutation calls
+// are fatal fixture errors. The last case reads this PowerShell process under
+// the real normal token and never launches a production entry point.
+const opaqueCensusNoEffects = String.raw`
+  function Start-Process {throw 'CENSUS_FIXTURE_FORBIDS_START'}
+  function Stop-Process {throw 'CENSUS_FIXTURE_FORBIDS_STOP'}
+  function Invoke-GovernorNativeProbe {throw 'CENSUS_FIXTURE_FORBIDS_PROBE'}
+  function Invoke-GovernorHeldProbeRecoveryV1 {throw 'CENSUS_FIXTURE_FORBIDS_RECOVERY'}
+  function Write-GovernorState {throw 'CENSUS_FIXTURE_FORBIDS_STATE_WRITE'}
+  function Enter-GovernorMutationOwner {throw 'CENSUS_FIXTURE_FORBIDS_MUTATION_OWNER'}
+`;
+const opaqueCensusFixture = String.raw`
+  class OpaqueGovernorCensusFixture {
+    static [string]$Mode
+    static [string]$Image
+    static [string]$Command
+    static [long]$Birth
+    static [double]$Elapsed
+    static [int]$Opened
+    static [int]$Closed
+    static [int]$Reads
+    static [int]$Metadata
+    static [int]$PidReads
+    static [int]$Waits
+    static [void] Retained([IntPtr]$handle) {
+      if($handle -ne [IntPtr]77){throw 'CENSUS_FIXTURE_WRONG_HANDLE'}
+    }
+    static [IntPtr] OpenProcess([uint32]$access,[bool]$inherit,[uint32]$processId) {
+      if($access -ne 0x101000 -or $inherit -or $processId -ne 42){throw 'CENSUS_FIXTURE_WRONG_OPEN'}
+      [OpaqueGovernorCensusFixture]::Opened++
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'denied'){return [IntPtr]::Zero}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'invalid-handle'){return [IntPtr](-1)}
+      return [IntPtr]77
+    }
+    static [uint32] GetProcessId([IntPtr]$handle) {
+      [OpaqueGovernorCensusFixture]::Retained($handle)
+      [OpaqueGovernorCensusFixture]::PidReads++
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'wrong-pid' -or
+         ([OpaqueGovernorCensusFixture]::Mode -ceq 'pid-drift' -and [OpaqueGovernorCensusFixture]::Reads -gt 0)){return 43}
+      return 42
+    }
+    static [uint32] WaitForSingleObject([IntPtr]$handle,[uint32]$milliseconds) {
+      [OpaqueGovernorCensusFixture]::Retained($handle)
+      if($milliseconds -ne 0){throw 'CENSUS_FIXTURE_UNBOUNDED_WAIT'}
+      [OpaqueGovernorCensusFixture]::Waits++
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'wait-unknown'){return [uint32]::MaxValue}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'wait-abandoned'){return 128}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'exited' -or
+         ([OpaqueGovernorCensusFixture]::Mode -ceq 'exit-after-first-read' -and [OpaqueGovernorCensusFixture]::Reads -ge 1) -or
+         ([OpaqueGovernorCensusFixture]::Mode -ceq 'exit-after-second-read' -and [OpaqueGovernorCensusFixture]::Reads -ge 2)){return 0}
+      return 258
+    }
+    static [bool] GetProcessTimes([IntPtr]$handle,[ref]$birth,[ref]$exitTime,[ref]$kernel,[ref]$user) {
+      [OpaqueGovernorCensusFixture]::Retained($handle)
+      [OpaqueGovernorCensusFixture]::Metadata++
+      $birth.Value=[OpaqueGovernorCensusFixture]::Birth
+      $exitTime.Value=[long]0
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'live-undefined-exit-time'){$exitTime.Value=[long]123456789}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'wrong-birth'){$birth.Value=[long]([OpaqueGovernorCensusFixture]::Birth+10)}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'birth-drift-within-microsecond' -and [OpaqueGovernorCensusFixture]::Metadata -gt 1){$birth.Value=[long]([OpaqueGovernorCensusFixture]::Birth+1)}
+      return [OpaqueGovernorCensusFixture]::Mode -cne 'times-unreadable'
+    }
+    static [bool] QueryFullProcessImageNameW([IntPtr]$handle,[uint32]$flags,[Text.StringBuilder]$image,[ref]$size) {
+      [OpaqueGovernorCensusFixture]::Retained($handle)
+      if($flags -ne 0 -or $size.Value -ne 1024){throw 'CENSUS_FIXTURE_WRONG_IMAGE_QUERY'}
+      $value=[OpaqueGovernorCensusFixture]::Image
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'foreign-image' -or
+         ([OpaqueGovernorCensusFixture]::Mode -ceq 'image-drift' -and [OpaqueGovernorCensusFixture]::Reads -gt 0)){$value='C:\other\powershell.exe'}
+      [void]$image.Append($value);$size.Value=[uint32]$value.Length
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'image-size-mismatch'){$size.Value=[uint32]($value.Length-1)}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'image-size-limit'){$size.Value=[uint32]1024}
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'late-image'){[OpaqueGovernorCensusFixture]::Elapsed=5000.01}
+      return [OpaqueGovernorCensusFixture]::Mode -cne 'image-unreadable'
+    }
+    static [bool] CloseHandle([IntPtr]$handle) {
+      [OpaqueGovernorCensusFixture]::Retained($handle)
+      [OpaqueGovernorCensusFixture]::Closed++
+      if([OpaqueGovernorCensusFixture]::Mode -ceq 'late-close'){[OpaqueGovernorCensusFixture]::Elapsed=5000.01}
+      return [OpaqueGovernorCensusFixture]::Mode -cne 'close-failed'
+    }
+  }
+  function Get-GovernorNativeMetadataApiV1 {return [OpaqueGovernorCensusFixture]}
+  function Read-GovernorNativeCommandV1 {
+    param([IntPtr]$Handle)
+    [OpaqueGovernorCensusFixture]::Retained($Handle)
+    [OpaqueGovernorCensusFixture]::Reads++
+    $mode=[OpaqueGovernorCensusFixture]::Mode
+    if($mode -ceq 'command-unreadable'){throw 'CENSUS_FIXTURE_COMMAND_UNREADABLE'}
+    if($mode -ceq 'command-not-string'){return [pscustomobject]@{command='unproven'}}
+    if($mode -ceq 'command-empty'){return ' '}
+    if($mode -ceq 'command-nul'){return ('command'+[char]0+'tail')}
+    if($mode -ceq 'command-oversized'){return ('x'*32761)}
+    if($mode -ceq 'command-drift' -and [OpaqueGovernorCensusFixture]::Reads -gt 1){return 'changed command'}
+    if($mode -ceq 'late-first-read' -or ($mode -ceq 'late-second-read' -and [OpaqueGovernorCensusFixture]::Reads -gt 1)){[OpaqueGovernorCensusFixture]::Elapsed=5000.01}
+    return [OpaqueGovernorCensusFixture]::Command
+  }
+  function Reset-OpaqueCensusFixture {
+    param([string]$Mode='valid')
+    [OpaqueGovernorCensusFixture]::Mode=$Mode
+    [OpaqueGovernorCensusFixture]::Image='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+    [OpaqueGovernorCensusFixture]::Command='powershell.exe -NoProfile -Command fixture'
+    [OpaqueGovernorCensusFixture]::Birth=$script:cimFixtureBirth.ToFileTimeUtc()+7
+    [OpaqueGovernorCensusFixture]::Elapsed=0.0
+    [OpaqueGovernorCensusFixture]::Opened=0;[OpaqueGovernorCensusFixture]::Closed=0
+    [OpaqueGovernorCensusFixture]::Reads=0;[OpaqueGovernorCensusFixture]::Metadata=0
+    [OpaqueGovernorCensusFixture]::PidReads=0;[OpaqueGovernorCensusFixture]::Waits=0
+  }
+  function New-OpaqueCensusObservation {
+    $elapsed=[pscustomobject]@{}
+    $elapsed|Add-Member ScriptProperty TotalMilliseconds {[OpaqueGovernorCensusFixture]::Elapsed}
+    return [pscustomobject]@{clock=[pscustomobject]@{Elapsed=$elapsed};lastElapsed=0.0}
+  }
+  function New-OpaqueCensusRow {
+    return [pscustomobject]@{ProcessId=[uint32]42;Name='powershell.exe';CreationDate=$script:cimFixtureBirth;ExecutablePath=$null;CommandLine=$null}
+  }
+  $script:cimFixtureBirth=([DateTime]::new(2025,1,1,0,0,0,[DateTimeKind]::Utc)).AddTicks(1234560)
+`;
+
+test('opaque PowerShell census uses finite invocation-local clocks and the exact five-second boundary', {skip:!windows},()=>{
+  const result=run(opaqueCensusNoEffects+String.raw`
+    $script:governorRecoveryLastElapsed=4999.0
+    $results=@()
+    foreach($mode in @('zero','boundary','late','backwards','negative','nan','infinity','string','invalid-last','negative-last')){
+      $observation=[pscustomobject]@{clock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalMilliseconds=0.0}};lastElapsed=0.0}
+      switch($mode){
+        'boundary'{$observation.clock.Elapsed.TotalMilliseconds=5000.0}
+        'late'{$observation.clock.Elapsed.TotalMilliseconds=5000.01}
+        'backwards'{$observation.clock.Elapsed.TotalMilliseconds=1.0;$observation.lastElapsed=2.0}
+        'negative'{$observation.clock.Elapsed.TotalMilliseconds=-0.01}
+        'nan'{$observation.clock.Elapsed.TotalMilliseconds=[double]::NaN}
+        'infinity'{$observation.clock.Elapsed.TotalMilliseconds=[double]::PositiveInfinity}
+        'string'{$observation.clock.Elapsed.TotalMilliseconds='1.0'}
+        'invalid-last'{$observation.lastElapsed=[double]::NaN}
+        'negative-last'{$observation.lastElapsed=-1.0}
+      }
+      $accepted=$true;$reason=''
+      try{Assert-GovernorCensusDeadlineV1 $observation}catch{$accepted=$false;$reason=$_.Exception.Message}
+      $results+=,[pscustomobject]@{mode=$mode;accepted=$accepted;reason=$reason}
+    }
+    $first=[pscustomobject]@{clock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalMilliseconds=4000.0}};lastElapsed=0.0}
+    $second=[pscustomobject]@{clock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalMilliseconds=1.0}};lastElapsed=0.0}
+    Assert-GovernorCensusDeadlineV1 $first;Assert-GovernorCensusDeadlineV1 $second
+    [pscustomobject]@{rows=$results;first=$first.lastElapsed;second=$second.lastElapsed;recovery=$script:governorRecoveryLastElapsed}|ConvertTo-Json -Depth 5 -Compress
+  `);
+  assert.equal(result.rows.length,10);
+  for(const row of result.rows){
+    assert.equal(row.accepted,['zero','boundary'].includes(row.mode),row.mode);
+    if(!row.accepted)assert.equal(row.reason,'GOVERNOR_CENSUS_DEADLINE_UNPROVEN',row.mode);
+  }
+  assert.deepEqual([result.first,result.second,result.recovery],[4000,1,4999]);
+});
+
+test('opaque PowerShell census retains one original identity through both reads and verified cleanup', {skip:!windows},()=>{
+  const result=run(opaqueCensusNoEffects+opaqueCensusFixture+String.raw`
+    $results=@()
+    foreach($mode in @('valid','live-undefined-exit-time','denied','invalid-handle','wrong-pid','pid-drift','exited','wait-unknown','wait-abandoned','exit-after-first-read','exit-after-second-read','times-unreadable','wrong-birth','birth-drift-within-microsecond','foreign-image','image-drift','image-unreadable','image-size-mismatch','image-size-limit','late-image','command-unreadable','command-not-string','command-empty','command-nul','command-oversized','command-drift','late-first-read','late-second-read','close-failed','late-close')){
+      Reset-OpaqueCensusFixture $mode
+      $original=New-OpaqueCensusRow;$observation=New-OpaqueCensusObservation
+      $accepted=$true;$reason='';$row=$null
+      try{$row=Get-GovernorOpaquePowerShellRowV1 -Process $original -Observation $observation -ExpectedImage ([OpaqueGovernorCensusFixture]::Image)}catch{$accepted=$false;$reason=$_.Exception.Message}
+      $results+=,[pscustomobject]@{mode=$mode;accepted=$accepted;reason=$reason;opened=[OpaqueGovernorCensusFixture]::Opened;closed=[OpaqueGovernorCensusFixture]::Closed;reads=[OpaqueGovernorCensusFixture]::Reads;metadata=[OpaqueGovernorCensusFixture]::Metadata;pidReads=[OpaqueGovernorCensusFixture]::PidReads;waits=[OpaqueGovernorCensusFixture]::Waits;originalPreserved=($null -ne $row -and $row.ProcessId -eq 42 -and $row.CreationDate.Ticks -eq $original.CreationDate.Ticks -and $row.ExecutablePath -ceq [OpaqueGovernorCensusFixture]::Image -and $row.CommandLine -ceq [OpaqueGovernorCensusFixture]::Command);nativeBirthRemainder=([OpaqueGovernorCensusFixture]::Birth % 10)}
+    }
+    ConvertTo-Json -InputObject $results -Depth 5 -Compress
+  `);
+  assert.equal(result.length,30);
+  for(const row of result){
+    const positive=['valid','live-undefined-exit-time'].includes(row.mode);
+    assert.equal(row.accepted,positive,JSON.stringify(row));
+    assert.equal(row.opened,1,row.mode);
+    assert.equal(row.closed,['denied','invalid-handle'].includes(row.mode)?0:1,row.mode);
+    if(positive){
+      assert.equal(row.originalPreserved,true,row.mode);
+      assert.deepEqual([row.reads,row.metadata,row.pidReads,row.waits],[2,3,6,6],row.mode);
+      assert.equal(row.nativeBirthRemainder,7,'CIM precision must not require native 100 ns equality');
+    }else assert.match(row.reason,/^(GOVERNOR_CENSUS_|CENSUS_FIXTURE_COMMAND_UNREADABLE)/,row.mode);
+  }
+});
+
+test('opaque PowerShell census rejects malformed original metadata before opening a process', {skip:!windows},()=>{
+  const result=run(opaqueCensusNoEffects+opaqueCensusFixture+String.raw`
+    $results=@()
+    foreach($mode in @('zero-pid','negative-pid','string-pid','long-pid','overflow-pid','missing-birth','string-birth','future-birth','old-birth','sub-microsecond-birth','foreign-original-image','invalid-image-type','empty-expected-image')){
+      Reset-OpaqueCensusFixture
+      $row=New-OpaqueCensusRow;$expected=[OpaqueGovernorCensusFixture]::Image
+      switch($mode){
+        'zero-pid'{$row.ProcessId=0}
+        'negative-pid'{$row.ProcessId=-1}
+        'string-pid'{$row.ProcessId='42'}
+        'long-pid'{$row.ProcessId=[long]42}
+        'overflow-pid'{$row.ProcessId=[uint32]::MaxValue}
+        'missing-birth'{$row.CreationDate=$null}
+        'string-birth'{$row.CreationDate='2025-01-01T00:00:00Z'}
+        'future-birth'{$row.CreationDate=[DateTime]::UtcNow.AddDays(1)}
+        'old-birth'{$row.CreationDate=[DateTime]::new(2019,1,1)}
+        'sub-microsecond-birth'{$row.CreationDate=$row.CreationDate.AddTicks(1)}
+        'foreign-original-image'{$row.ExecutablePath='C:\other\powershell.exe'}
+        'invalid-image-type'{$row.ExecutablePath=42}
+        'empty-expected-image'{$expected=''}
+      }
+      $accepted=$true;$reason=''
+      try{$null=Get-GovernorOpaquePowerShellRowV1 -Process $row -Observation (New-OpaqueCensusObservation) -ExpectedImage $expected}catch{$accepted=$false;$reason=$_.Exception.Message}
+      $results+=,[pscustomobject]@{mode=$mode;accepted=$accepted;reason=$reason;opened=[OpaqueGovernorCensusFixture]::Opened;closed=[OpaqueGovernorCensusFixture]::Closed}
+    }
+    ConvertTo-Json -InputObject $results -Compress
+  `);
+  assert.equal(result.length,13);
+  for(const row of result){assert.equal(row.accepted,false,row.mode);assert.equal(row.reason,'GOVERNOR_CENSUS_IDENTITY_UNPROVEN',row.mode);assert.equal(row.opened,0,row.mode);assert.equal(row.closed,0,row.mode);}
+});
+
+test('opaque PowerShell census accounts for the whole original CIM inventory before absence is complete', {skip:!windows},()=>{
+  const result=run(opaqueCensusNoEffects+opaqueCensusFixture+String.raw`
+    $powershellExecutable=[OpaqueGovernorCensusFixture]::Image
+    $vrGovernorScript='C:\fixture\run-vr-resource-governor.ps1'
+    $vrGovernorScriptPattern='run-vr-resource-governor\.ps1'
+    function Get-CimInstance {
+      param([string]$ClassName,[string]$Filter,[int]$OperationTimeoutSec,[string]$ErrorAction)
+      if($ClassName -cne 'Win32_Process' -or $Filter -cne "Name='powershell.exe'" -or $OperationTimeoutSec -ne 5 -or $ErrorAction -cne 'Stop'){throw 'CENSUS_FIXTURE_UNBOUNDED_QUERY'}
+      $script:queryCalls++
+      if($script:censusMode -ceq 'query-failed'){throw 'CENSUS_FIXTURE_QUERY_UNREADABLE'}
+      return $script:censusRows
+    }
+    $results=@()
+    foreach($mode in @('readable-owner','opaque-owner','opaque-unrelated','unrelated-only','empty','mixed','denied','ambiguous-readable','ambiguous-opaque','wrong-readable-image','wrong-name','string-pid','missing-birth','future-birth','bad-command-type','oversized-command','nul-command','bad-image-type','duplicate-pid','malformed-later-row','row-overflow','query-failed')){
+      Reset-OpaqueCensusFixture
+      $powershellExecutable=[OpaqueGovernorCensusFixture]::Image
+      $expected='"'+$powershellExecutable+'" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$vrGovernorScript+'" -Action Watch'
+      [OpaqueGovernorCensusFixture]::Command=$expected
+      $row=New-OpaqueCensusRow;$script:censusRows=@($row)
+      $script:censusMode=$mode;$script:queryCalls=0
+      switch($mode){
+        'readable-owner'{$row.CommandLine=$expected;$row.ExecutablePath=$powershellExecutable}
+        'opaque-unrelated'{[OpaqueGovernorCensusFixture]::Command='powershell.exe -NoProfile -Command unrelated'}
+        'unrelated-only'{$row.CommandLine='powershell.exe -NoProfile -Command unrelated'}
+        'empty'{$script:censusRows=@()}
+        'mixed'{$other=New-OpaqueCensusRow;$other.ProcessId=[uint32]43;$other.CommandLine='powershell.exe -NoProfile -Command unrelated';$script:censusRows=@($other,$row)}
+        'denied'{[OpaqueGovernorCensusFixture]::Mode='denied'}
+        'ambiguous-readable'{$row.CommandLine=$expected+' extra';$row.ExecutablePath=$powershellExecutable}
+        'ambiguous-opaque'{[OpaqueGovernorCensusFixture]::Command=$expected+' extra'}
+        'wrong-readable-image'{$row.CommandLine=$expected;$row.ExecutablePath='C:\other\powershell.exe'}
+        'wrong-name'{$row.Name='other.exe'}
+        'string-pid'{$row.ProcessId='42'}
+        'missing-birth'{$row.CreationDate=$null}
+        'future-birth'{$row.CreationDate=[DateTime]::UtcNow.AddDays(1)}
+        'bad-command-type'{$row.CommandLine=[pscustomobject]@{command='other'}}
+        'oversized-command'{$row.CommandLine='x'*32768}
+        'nul-command'{$row.CommandLine='other'+[char]0+'tail'}
+        'bad-image-type'{$row.ExecutablePath=42}
+        'duplicate-pid'{$other=New-OpaqueCensusRow;$other.ProcessId=[int]42;$script:censusRows=@($row,$other)}
+        'malformed-later-row'{$other=New-OpaqueCensusRow;$other.ProcessId=[uint32]43;$other.CreationDate=$null;$script:censusRows=@($row,$other)}
+        'row-overflow'{$script:censusRows=@($row)*4097}
+      }
+      $returned=@(Get-VrResourceGovernorProcesses)
+      $results+=,[pscustomobject]@{mode=$mode;complete=$script:vrGovernorInventoryComplete;count=$returned.Count;queryCalls=$script:queryCalls;opened=[OpaqueGovernorCensusFixture]::Opened;closed=[OpaqueGovernorCensusFixture]::Closed;birthPreserved=($returned.Count -eq 1 -and $returned[0].CreationDate.Ticks -eq $script:cimFixtureBirth.Ticks)}
+    }
+    ConvertTo-Json -InputObject $results -Depth 5 -Compress
+  `,[governor,caretaker]);
+  assert.equal(result.length,22);
+  const complete=['readable-owner','opaque-owner','opaque-unrelated','unrelated-only','empty','mixed'];
+  const owner=['readable-owner','opaque-owner','mixed'];
+  const opened=['opaque-owner','opaque-unrelated','mixed','denied','ambiguous-opaque'];
+  for(const row of result){
+    assert.equal(row.complete,complete.includes(row.mode),JSON.stringify(row));
+    assert.equal(row.count,owner.includes(row.mode)?1:0,row.mode);
+    assert.equal(row.queryCalls,1,row.mode);
+    assert.equal(row.opened,opened.includes(row.mode)?1:0,row.mode);
+    assert.equal(row.closed,opened.includes(row.mode)&&row.mode!=='denied'?1:0,row.mode);
+    if(owner.includes(row.mode))assert.equal(row.birthPreserved,true,row.mode);
+  }
+});
+
+test('opaque PowerShell census refuses a CIM query that returns after its original deadline', {skip:!windows},()=>{
+  const result=run(opaqueCensusNoEffects+opaqueCensusFixture+String.raw`
+    Reset-OpaqueCensusFixture
+    $powershellExecutable=[OpaqueGovernorCensusFixture]::Image
+    $vrGovernorScript='C:\fixture\run-vr-resource-governor.ps1';$vrGovernorScriptPattern='run-vr-resource-governor\.ps1'
+    $script:queryCalls=0
+    function Get-CimInstance {
+      param([string]$ClassName,[string]$Filter,[int]$OperationTimeoutSec,[string]$ErrorAction)
+      if($OperationTimeoutSec -ne 5 -or $ErrorAction -cne 'Stop'){throw 'CENSUS_FIXTURE_UNBOUNDED_QUERY'}
+      $script:queryCalls++
+      Start-Sleep -Milliseconds 5100
+      return (New-OpaqueCensusRow)
+    }
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $returned=@(Get-VrResourceGovernorProcesses)
+    [pscustomobject]@{complete=$script:vrGovernorInventoryComplete;count=$returned.Count;elapsed=$timer.Elapsed.TotalMilliseconds;queryCalls=$script:queryCalls;opened=[OpaqueGovernorCensusFixture]::Opened}|ConvertTo-Json -Compress
+  `,[governor,caretaker]);
+  assert.equal(result.complete,false);
+  assert.equal(result.count,0);
+  assert.equal(result.queryCalls,1);
+  assert.equal(result.opened,0,'late query must be rejected before any native fallback');
+  assert.ok(result.elapsed>=5000);
+});
+
+test('opaque PowerShell census reads the same live process under the genuine normal Windows token', {skip:normalNativeSkip},()=>{
+  const result=run(opaqueCensusNoEffects+String.raw`
+    $observation=[pscustomobject]@{clock=[Diagnostics.Stopwatch]::StartNew();lastElapsed=0.0}
+    $observed=Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID) -OperationTimeoutSec 5 -ErrorAction Stop
+    Assert-GovernorCensusDeadlineV1 $observation
+    $original=[pscustomobject]@{ProcessId=$observed.ProcessId;Name=$observed.Name;CreationDate=$observed.CreationDate;ExecutablePath=$observed.ExecutablePath;CommandLine=$null}
+    $row=Get-GovernorOpaquePowerShellRowV1 -Process $original -Observation $observation -ExpectedImage 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+    $api=Get-GovernorNativeMetadataApiV1
+    [long]$nativeBirth=0;[long]$nativeExit=0;[long]$kernel=0;[long]$user=0
+    if(-not $api::GetProcessTimes($api::GetCurrentProcess(),[ref]$nativeBirth,[ref]$nativeExit,[ref]$kernel,[ref]$user)){throw 'CENSUS_FIXTURE_SELF_TIMES_UNREADABLE'}
+    [pscustomobject]@{pidBound=($row.ProcessId -eq $PID);birthPreserved=($row.CreationDate.Ticks -eq $observed.CreationDate.ToUniversalTime().Ticks);microsecondBound=(($nativeBirth-($nativeBirth % 10)) -eq $observed.CreationDate.ToUniversalTime().ToFileTimeUtc());commandMatchesCim=($row.CommandLine -ceq $observed.CommandLine);commandLength=$row.CommandLine.Length;elapsed=$observation.lastElapsed;imageBound=($row.ExecutablePath -ceq 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe')}|ConvertTo-Json -Compress
+  `);
+  for(const field of ['pidBound','birthPreserved','microsecondBound','commandMatchesCim','imageBound'])assert.equal(result[field],true,field);
+  assert.ok(result.commandLength>0&&result.commandLength<=32760);
+  assert.ok(result.elapsed>=0&&result.elapsed<=5000);
+});
+
+test('RDR2 with no headset process protects against repeated same-session Ollama runners only', {skip:!windows}, () => {
+  const rows = run(String.raw`
+    function Set-GovernorDependencyUnknown {$script:unknown=$true}
+    $script:unknown=$false
+    $ownerSession=[Diagnostics.Process]::GetCurrentProcess().SessionId
+    $game=[pscustomobject]@{Id=833;SessionId=$ownerSession;HasExited=$false;ProcessName='RDR2';Path='E:\SteamLibrary\steamapps\common\Red Dead Redemption 2\RDR2.exe'}
+    $script:kills=0
+    $fixtureBirth=[datetime]::UtcNow.AddMinutes(-2)
+    function Get-Process {param($Name,$ErrorAction,$Id)
+      if($Id -eq 741){
+        $fresh=[pscustomobject]@{SessionId=$ownerSession;StartTime=$fixtureBirth;HasExited=$false}
+        if($mode -eq 'runner-session'){$fresh.SessionId++}
+        if($mode -eq 'runner-reused'){$fresh.StartTime=$fixtureBirth.AddTicks(1)}
+        $fresh|Add-Member ScriptMethod Dispose {}
+        return $fresh
+      }
+      if($Name -eq 'RDR2'){return $game}
+      if($Name -ne 'llama-server'){throw 'unexpected inventory'}
+      foreach($session in @($ownerSession,($ownerSession+1))){
+        foreach($root in 'Programs\Ollama\lib\ollama','Programs\Other'){
+          $p=[pscustomobject]@{Id=741;StartTime=$fixtureBirth;Handle=1;HasExited=$false;SessionId=$session;Path=(Join-Path $env:LOCALAPPDATA "$root\llama-server.exe")}
+          $p|Add-Member ScriptMethod Kill {$script:kills++}
+          $p|Add-Member ScriptMethod WaitForExit {return $true}
+          $p|Add-Member ScriptMethod Dispose {}
+          $p
+        }
+      }
+    }
+    function Get-ProfileOverride {return $null}
+    $CooldownSeconds=90;$ReleaseGraceSeconds=45
+    $signal=Get-FlatGameSignal
+    $signal|Add-Member NoteProperty gameProcessName $signal.processName
+    $signal|Add-Member NoteProperty gameProcessId $signal.processId
+    $signal|Add-Member NoteProperty airLinkActive $false
+    $profile=Resolve-GamingProfile -Signal $signal
+    $effective=[pscustomobject]@{active=$true;profile=$profile;overrideMode='AUTO'}
+    $counts=@()
+    foreach($mode in 'AUTO','AUTO','FORCE_OFF','inactive','reused','other-session','exited','runner-session','runner-reused','foreign'){
+      $effective.overrideMode=$mode
+      $effective.active=($mode -ne 'inactive')
+      $game.Id=if($mode -eq 'reused'){999}else{833}
+      if($mode -eq 'foreign'){$game.Path='C:\Other\RDR2.exe'}
+      $game.SessionId=if($mode -eq 'other-session'){$ownerSession+1}else{$ownerSession}
+      $game.HasExited=$mode -eq 'exited'
+      $script:unknown=$false
+      $result=Protect-Rdr2Inference -Signal $signal -Effective $effective
+      $after=Protect-Rdr2Inference -Signal $signal -Effective $effective -ObserveOnly
+      if($mode -eq 'AUTO' -and ($result.stopped -ne 1 -or $after.observed -ne 1 -or $after.stopped -ne 0)){throw 'unreported reload'}
+      if($mode -in @('reused','runner-session','runner-reused') -and -not $script:unknown){throw 'lost game identity was accepted'}
+      $counts+=$script:kills
+    }
+    $game.SessionId=$ownerSession+1
+    $game.Path='E:\SteamLibrary\steamapps\common\Red Dead Redemption 2\RDR2.exe'
+    $game|Add-Member NoteProperty MainWindowHandle 1
+    $script:foreignWindow=$game
+    function Get-Process {param($Name,$ErrorAction) return $script:foreignWindow}
+    function Test-WindowsGamePresenceActive {return $false}
+    if((Get-FlatGameSignal).active){throw 'foreign session selected via generic detector'}
+    ConvertTo-Json -InputObject $counts -Compress
+  `);
+  assert.deepEqual(rows,[1,2,2,2,2,2,2,2,2,2]);
+});
+
+test('RDR2 keeps verified unload independent of GPU failure and reports a returning runner', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-rdr2-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = run(String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'state.json';$telemetryPath=Join-Path $stateRoot 'events.jsonl'
+    $lightweightModel='llama3.2:3b'
+    function Read-OverrideMode {return 'AUTO'}
+    function Read-PrepareLease {return [pscustomobject]@{active=$false;processName='';profileName='';expiresAtUtc=''}}
+    function Resolve-GamingProfile {param($Signal,$RequestedProcessName,$RequestedProfileName) return [pscustomobject]@{name='flat-game';processName='RDR2';parkAllModels=$true;lightweightOnly=$true;minFreeVramMiB=4096;cooldownSeconds=90}}
+    function Get-GpuSnapshot {Set-GovernorDependencyUnknown;return [pscustomobject]@{available=$false;memoryFreeMiB=16384;memoryUsedMiB=0;memoryTotalMiB=16384;utilizationGpu=0}}
+    function Resolve-OllamaExecutable {return 'C:\fixture\ollama.exe'}
+    $script:loaded=$true
+    function Get-LoadedOllamaModels {param($OllamaExecutable) if($script:loaded){return 'qwen3.5:27b'}}
+    function Get-Rdr2GamingProcess {return [pscustomobject]@{Id=4242;HasExited=$false}}
+    function Stop-OllamaModel {param($OllamaExecutable,$Model) $script:loaded=$false;return $true}
+    function Protect-Rdr2Inference {param($Signal,$Effective,[switch]$ObserveOnly) return [pscustomobject]@{observed=[int]$ObserveOnly.IsPresent;stopped=0}}
+    function Append-TelemetryEvent {param($Payload)}
+    $signal=[pscustomobject]@{active=$true;flatGameActive=$true;airLinkActive=$false;realAirLinkActive=$false;virtualAirLinkTestActive=$false;gameProcessId=4242;gameProcessName='RDR2';gameExecutablePath='C:\fixture\RDR2.exe';parentProcessId=0;parentProcessName='';parentExecutablePath='';reason='flat-game-process-active'}
+    $effective=Resolve-EffectiveState -Signal $signal -PriorState $null
+    Invoke-Reconcile -Signal $signal -Effective $effective -PriorState ([pscustomobject]@{phase='GAMING';active=$true;localModelAllowed=$false;reappearanceCount=2})|ConvertTo-Json -Compress -Depth 8
+  `);
+  assert.deepEqual(state.parkedModels, ['qwen3.5:27b']);
+  assert.equal(state.ollamaRuntimeProcessCountAfter, 1);
+  assert.equal(state.zeroLocalModelInvariant, false);
+  assert.equal(state.evictionHealthy, false);
+  assert.equal(state.reappearanceCount, 3);
 });

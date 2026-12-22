@@ -15,6 +15,7 @@ import { MAXIMUM_BUILD_LANES } from '../../shared/agents/elasticBuildCapacityV1.
 import {
   buildMissionWorkerAction,
   createMissionWorkerActionGrantV1,
+  missionWorkerActionGrantsMatchV1,
   projectMissionWorkerActionState,
 } from '../../shared/agents/missionOrchestratorWorker.mjs';
 import {
@@ -352,6 +353,7 @@ const SAFE_PUBLICATION_REASONS = new Set([
   'repair-transition-precondition-failed', 'mission-state-precondition-failed',
   'original-source-attempt-fenced', 'agent-already-running',
   'pending-capacity-reconciliation-blocked', 'queue-execution-binding-unavailable',
+  'pending-queue-create-collision',
   'forge-publication-parent-head-drift', 'unsupported-worker-adapter',
   'action-already-published', 'no-runnable-mission',
   'replacement-source-already-merged-forge-publication-fenced',
@@ -380,11 +382,10 @@ export async function dispatchElasticGoalBuilds(admission = {}, {
     .filter(Boolean));
   const availableSlots = Math.max(0, desiredWidth - running.length);
   const occupiedScopes = running.flatMap(missionScopes);
-  const usedCapacity = new Set(running.map((mission) => [
-    text(mission.dispatch?.adapter),
-    text(mission.dispatch?.workerId),
-    text(mission.dispatch?.capacityReceiptId),
-  ].join(':').toLowerCase()).filter((value) => value !== '::'));
+  // A capacity receipt can rotate while the same worker is occupied. Retain
+  // exact receipt identity for routing and grants, but count the worker once.
+  const usedWorkers = new Set(running
+    .map(mission => text(mission.dispatch?.workerId).toLowerCase()).filter(Boolean));
   const candidates = [...(Array.isArray(admission.runnableMissions) ? admission.runnableMissions : [])]
     .filter((mission) => !runningMissionIds.has(text(mission.missionId).toLowerCase()))
     .sort((left, right) => (
@@ -430,7 +431,7 @@ export async function dispatchElasticGoalBuilds(admission = {}, {
     }
 
     const routeCandidates = resolveCapacityCandidates(mission, capacityRouting, sourceRevision, now.toISOString())
-      .filter((candidate) => !usedCapacity.has(externalCandidateKey(candidate)));
+      .filter((candidate) => !usedWorkers.has(text(candidate.workerId).toLowerCase()));
     if (!routeCandidates.length) {
       held.push(Object.freeze({ missionId, reason: 'DISTINCT_PROVEN_EXTERNAL_CAPACITY_UNAVAILABLE' }));
       continue;
@@ -469,18 +470,23 @@ export async function dispatchElasticGoalBuilds(admission = {}, {
         } catch {
           indeterminatePublication = true;
           lastPublicationReason = 'publication-exception-reconciliation-exception';
-          usedCapacity.add(externalCandidateKey(capacity));
+          usedWorkers.add(text(capacity.workerId).toLowerCase());
           break;
         }
         if (publication?.published !== true || publication?.actionGrantAccepted !== true) {
           indeterminatePublication = true;
           lastPublicationReason = 'publication-exception-reconciliation-' + safePublicationReason(publication?.reason);
-          usedCapacity.add(externalCandidateKey(capacity));
+          usedWorkers.add(text(capacity.workerId).toLowerCase());
           break;
         }
       }
       if (publication?.published !== true || publication?.actionGrantAccepted !== true) {
         lastPublicationReason = safePublicationReason(publication?.reason);
+        if (publication?.publicationIndeterminate === true) {
+          indeterminatePublication = true;
+          usedWorkers.add(text(capacity.workerId).toLowerCase());
+          break;
+        }
         for (const field of safeGrantMismatchFields(publication)) grantMismatchFields.add(field);
         continue;
       }
@@ -494,6 +500,11 @@ export async function dispatchElasticGoalBuilds(admission = {}, {
         capacityReceiptId: capacity.receiptId || null,
         actionId: grant.actionId,
         grantId: grant.grantId,
+        // A summary alone is insufficient for the supervised worker to
+        // follow a disjoint publication. Bind the exact accepted envelope.
+        ...(missionWorkerActionGrantsMatchV1(publication.publishedActionGrant, grant)
+          ? { sourceRevision: grant.sourceRevision, missionRevision: grant.missionRevision, publishedActionGrant: grant }
+          : {}),
         resourceScopes: Object.freeze([...scopes]),
         handoffState: text(publication?.handoffResponsibility?.state, 'PICKUP_PENDING'),
         pickupProven: false,
@@ -502,7 +513,7 @@ export async function dispatchElasticGoalBuilds(admission = {}, {
       });
       dispatched.push(dispatchedMission);
       occupiedScopes.push(...scopes);
-      usedCapacity.add(externalCandidateKey(capacity));
+      usedWorkers.add(text(capacity.workerId).toLowerCase());
       break;
     }
 

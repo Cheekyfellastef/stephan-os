@@ -3,7 +3,8 @@ import test from 'node:test';
 import { CANONICAL_MAILBOX_ISSUE as current, CANONICAL_MAILBOX_RECEIPT_PREDECESSOR as previous } from './canonicalMailboxAuthorityV1.mjs';
 import { MAILBOX_ROTATION_OPERATION as operation, MAILBOX_ROTATION_SCHEMA, validateMailboxRotationCommandShape,
   auditMailboxRotationComments, mailboxRotationCommandAllowed, settleMailboxRotationDrain,
-  projectMailboxRotationReceipt, mailboxRotationDigest } from './canonicalMailboxRotationV1.mjs';
+  projectMailboxRotationReceipt, mailboxRotationDigest,
+  mailboxRotationVerifyAdmissionReady } from './canonicalMailboxRotationV1.mjs';
 import { selectBattleBridgeGitHubCommandBatch, validateBattleBridgeGitHubCommand } from './battleBridgeGitHubCommandMailbox.mjs';
 import { evaluateCanonicalMailboxWorkflowEvent } from '../../scripts/canonical-mailbox-workflow-event-gate.mjs';
 export const head = 'a'.repeat(40), target = 'b'.repeat(40), timestamp = '2026-10-25T21:00:00.000Z';
@@ -63,6 +64,45 @@ test('freeze permits only its exact protected environment packet and reviewed up
   assert.equal(mailboxRotationCommandAllowed({...approval,prNumber:4001},120,rotation),false);
   assert.equal(mailboxRotationCommandAllowed({operation:'UPDATE_STEPHANOS_FROM_CHAT',expectedHead:target},120,rotation),false);
   assert.equal(mailboxRotationCommandAllowed({operation:'UPDATE_STEPHANOS_FROM_CHAT',expectedHead:target},120,rotation,{approvedUpdateHead:target}),true);
+});
+
+test('VERIFY admission rejects every contradictory or stale drain observation without promoting state',()=>{
+  const base={mailboxRotation:{...record(),predecessorIssue:previous,successorIssue:current,
+    phase:'FROZEN',drained:true,globalFencePublished:true,outboxPendingCount:0,settledAt:timestamp},
+    mailboxRotationInventory:auditMailboxRotationComments([],{issueNumber:previous}),
+    mailboxRotationActions:{complete:true,observedAt:timestamp,pendingRuns:[]},
+    acceptedRequestIds:[],pendingReceiptPublications:[]};
+  const ready=state=>mailboxRotationVerifyAdmissionReady(state,{now:timestamp,sourceHead:head});
+  assert.equal(ready(base),true);
+  const cases=[
+    ['DRAINING',s=>{s.mailboxRotation.phase='DRAINING'}],
+    ['not drained',s=>{s.mailboxRotation.drained=false}],
+    ['missing fence',s=>{s.mailboxRotation.globalFencePublished=false}],
+    ['outbox debt',s=>{s.mailboxRotation.outboxPendingCount=1}],
+    ['unknown outbox',s=>{delete s.mailboxRotation.outboxPendingCount}],
+    ['wrong epoch',s=>{s.mailboxRotation.successorIssue=current+1}],
+    ['active native request',s=>{s.acceptedRequestIds=['another-request-001']}],
+    ['publication debt',s=>{s.pendingReceiptPublications=[{}]}],
+    ['missing predecessor',s=>{s.mailboxRotationInventory=null}],
+    ['wrong predecessor',s=>{s.mailboxRotationInventory.issueNumber=current}],
+    ['late predecessor',s=>{s.mailboxRotationInventory.pendingAfterBarrier=['late-request-001']}],
+    ['pending predecessor',s=>{s.mailboxRotationInventory.pendingBeforeBarrier=['prior-request-001']}],
+    ['accepted predecessor',s=>{s.mailboxRotationInventory.acceptedIds=['accepted-request-001']}],
+    ['incomplete Actions',s=>{s.mailboxRotationActions.complete=false}],
+    ['failed Actions',s=>{s.mailboxRotationActions.rotationInventoryFailure='MAILBOX_ACTION_BATCH_READ_FAILED'}],
+    ['active Actions',s=>{s.mailboxRotationActions.pendingRuns=[{id:1,workflow:'mailbox-receipt-index.yml',status:'in_progress'}]}],
+    ['future Actions',s=>{s.mailboxRotationActions.observedAt='2026-10-25T21:00:00.001Z'}],
+    ['future certificate',s=>{s.mailboxRotation.settledAt='2026-10-25T21:00:00.001Z'}],
+  ];
+  for(const [name,mutate]of cases){
+    const state=structuredClone(base);mutate(state);const before=JSON.stringify(state);
+    assert.equal(ready(state),false,name);assert.equal(JSON.stringify(state),before,name);
+  }
+  for(const [age,expected]of [[120000,true],[120001,false]]){
+    const now=new Date(Date.parse(timestamp)+age).toISOString();
+    assert.equal(mailboxRotationVerifyAdmissionReady(base,{now,sourceHead:head}),expected,`age ${age}`);
+  }
+  assert.equal(mailboxRotationVerifyAdmissionReady(base,{now:timestamp,sourceHead:'main'}),false);
 });
 test('only the outer guard can attest FROZEN after every action and publication drains',()=>{
   const inventory=auditMailboxRotationComments([],{issueNumber:current});

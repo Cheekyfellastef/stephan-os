@@ -511,3 +511,16 @@ test('protected canon: backend health cannot be overwritten by provider telemetr
   assert.match(cockpitSource, /deriveCockpitBackendHealthDiagnostics\(\{ apiStatus, routeTruthView, runtimeStatus \}\)/);
   assert.match(cockpitSource, /Backend health proof fresh: \$\{backendHealthDiagnostics\.fresh\}/);
 });
+
+test('autonomous agents panel has independent layout and toggle state', async () => {
+  const [app, store] = await Promise.all([
+    fs.readFile(appPath, 'utf8'),
+    fs.readFile(new URL('../stephanos-ui/src/state/aiStore.js', import.meta.url), 'utf8'),
+  ]);
+  assert.match(store, /autonomousAgentsPanel:\s*true/);
+  const panel = app.match(/<CollapsiblePanel\b[^>]*panelId="autonomousAgentsPanel"[\s\S]*?<\/CollapsiblePanel>/);
+  assert.ok(panel, 'Agents panel uses the same collapsible shell as other workspace panels');
+  assert.match(panel[0], /isOpen=\{uiLayout\?\.autonomousAgentsPanel !== false\}/);
+  assert.match(panel[0], /togglePanel\('autonomousAgentsPanel'\)/);
+  assert.match(panel[0], /<AutonomousAgentsTile\b/);
+});

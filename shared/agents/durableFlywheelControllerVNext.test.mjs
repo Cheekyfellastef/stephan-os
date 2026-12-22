@@ -342,8 +342,7 @@ test('ACTIVE one-file repair materializes verified elastic Native capacity into 
   assert.equal(result.workerActionGrant.leaseSeizureAllowed, false);
 });
 
-test('ACTIVE worker grant retrieves relevant Shared Lesson engineering memory', async () => {
-  const nativeCandidate = await verifiedNativeControllerCandidate();
+function controllerLesson() {
   const engineeringRecord = buildEngineeringIncidentMethodRecordV1({
     recordKey: 'controller-render-loop-method',
     recordClass: 'REUSABLE_METHOD',
@@ -363,7 +362,7 @@ test('ACTIVE worker grant retrieves relevant Shared Lesson engineering memory', 
     privacyAndSensitivity: 'INTERNAL_BOUNDED',
     status: 'CURRENT',
   });
-  const lesson = createSharedWorkspaceLessonRecord({
+  return createSharedWorkspaceLessonRecord({
     lessonId: 'controller-render-loop-method',
     participantId: 'stephanos',
     timestampUtc: NOW,
@@ -372,6 +371,11 @@ test('ACTIVE worker grant retrieves relevant Shared Lesson engineering memory', 
     sourceEventIds: ['render-loop-incident'],
     engineeringRecord,
   });
+}
+
+test('ACTIVE worker grant retrieves relevant Shared Lesson engineering memory', async () => {
+  const nativeCandidate = await verifiedNativeControllerCandidate();
+  const lesson = controllerLesson();
   const sourceMission = {
     missionId: 'critical-1497-controller-test',
     revision: 4,
@@ -416,7 +420,7 @@ test('ACTIVE worker grant retrieves relevant Shared Lesson engineering memory', 
     { nowUtc: NOW, sourceRevision: SOURCE_REVISION, env: {} },
   );
   assert.equal(result.status, 'ACTIVE');
-  assert.equal(result.workerActionGrant.engineeringMemoryPack?.records?.[0]?.recordId, engineeringRecord.recordId);
+  assert.equal(result.workerActionGrant.engineeringMemoryPack?.records?.[0]?.recordId, lesson.engineeringRecord.recordId);
   assert.equal(result.workerActionGrant.engineeringMemoryPack?.authority?.mergeAllowed, false);
   assert.equal(result.workerActionGrant.engineeringMemoryPackId, result.workerActionGrant.engineeringMemoryPack.packId);
 });
@@ -1037,4 +1041,175 @@ test('live authority refresh failure holds before any projection or worker grant
   assert.equal(result.allowWorkerTick, false);
   assert.equal(reads, 0);
   assert.ok(result.blockers.includes('controller-heartbeat:observation-refresh-failed'));
+});
+
+async function runSourceRefill({ change = () => {}, reverse = false, after = {}, hold = false, queue = null, engineeringLessonRecords = [], echo = true } = {}) {
+  const { ensureCriticalBacklogMission, dispatchElasticGoalBuilds } = await import('../../stephanos-server/services/criticalBacklogConveyorServiceCore.js');
+  const { ensureElasticGoalMissions } = await import('../../stephanos-server/services/elasticGoalMissionAdmissionService.js');
+  const { resolveElasticExternalCapacityCandidates } = await import('../../stephanos-server/services/elasticOpenClawProviderPoolService.js');
+  const mission = (issue, count) => ({
+    missionId: 'critical-' + issue + '-elastic-goal', revision: 1, currentPhase: 'AGENT_IMPLEMENTATION',
+    title: 'Repair goal ' + issue, repository: REPOSITORY, operatorIntent: 'Repair the scoped files.',
+    intendedOutcome: 'Pass focused tests.', requiredEvidence: ['focused tests'], requiredTests: ['node --test'],
+    allowedFiles: Array.from({ length: count }, (_, i) => 'shared/agents/example-' + issue + '-' + i + '.mjs'),
+    dispatch: { status: 'pending', adapter: 'codex' }, continuity: { parkingStatus: 'ACTIVE' },
+    git: { branch: 'openclaw/elastic-goal-' + issue, worktreePath: '/bounded/' + issue, worktreeReady: true },
+  });
+  const missions = [mission(8001, 6), mission(8002, 1)];
+  if (queue) {
+    const { createMissionRecord, appendMissionEvent } = await import('../../stephanos-server/services/missionOrchestratorStore.js');
+    for (const [index, item] of missions.entries()) {
+      const { missionId, operatorIntent, intendedOutcome, repository, requiredEvidence, requiredTests, allowedFiles } = item;
+      await createMissionRecord({ missionId, operatorIntent, intendedOutcome, repository, requiredEvidence, requiredTests,
+        allowedFiles, missionKind: 'implementation', repositoryRoot: queue.repoRoot, branch: item.git.branch,
+        worktreePath: join(queue.parent, missionId) }, queue);
+      const ready = await appendMissionEvent(missionId, {
+        eventId: 'worktree-' + missionId, eventType: 'WORKTREE_READY', worktreePath: join(queue.parent, missionId),
+        clean: true, receipt: { receiptId: 'test-' + missionId, requirement: 'isolated worktree', source: 'test',
+          evidenceType: 'command-output', verified: true, exitCode: 0 },
+      }, queue);
+      missions[index] = ready.state;
+    }
+  }
+  if (reverse) missions.reverse();
+  const receipt = {
+    schemaVersion: BUILD_LANE_CAPACITY_RECEIPT_SCHEMA, receiptId: 'forge-lifeboat-fixture',
+    route: 'FOUNDRY_FORGE', repository: REPOSITORY, workerId: 'stephanos-forge-lifeboat-local',
+    state: 'READY', supportedOperations: ['SOURCE_CONSTRUCTION','FOCUSED_TESTS'],
+    supportedTaskClasses: ['FOCUSED_REPAIR'], observedAtUtc: NOW, expiresAtUtc: '2026-07-30T13:04:00.000Z',
+    queueDepth: 0, p95StartLatencySeconds: 5, authorityReceiptIds: ['forge-lifeboat-local-source-' + SOURCE_REVISION],
+    proofRefs: ['proof/forge-lifeboat-local-capacity-' + SOURCE_REVISION + '.json'],
+  };
+  const capacity = { nowUtc: NOW, openAiBlackout: true, forgeLaneReceipt: receipt, forgeLaneReceipts: [receipt] };
+  const scheduler = { schemaVersion: 'stephanos.mission-scheduler.v1', readOnly: true, failClosed: false,
+    elasticCapacity: { status: 'RUNNING', remainingAdmissionSlots: 0, desiredWidth: 1 }, parallelCandidateDetails: [] };
+  const ready = projection(hold ? 'HOLD' : 'READY', {
+    engineeringLessonRecords,
+    scheduler, machineryInventory: { sourceHead: SOURCE_REVISION },
+    criticalBacklog: { decision: 'PARKED_BLOCKERS_ONLY', activeMission: null },
+  });
+  const publications = [];
+  const f = machineryFor(ready, {
+    loadCapacityRoutingInput: async () => ({ ...capacity, ...after }),
+    ensureBacklogMission: async () => {
+      const result = await ensureCriticalBacklogMission({
+        env: {}, now: new Date(NOW), paths: {}, readProgrammeProjection: async () => ready,
+        listMissions: async () => missions, createMission: async () => assert.fail('unexpected creation'),
+        ensureElasticMissions: input => ensureElasticGoalMissions(input, { testOnly: true, dependencies: {
+          listMissionRecords: async () => missions, createMissionRecord: async () => assert.fail('unexpected admission'),
+        }}),
+        readCapacityRouting: async () => capacity,
+        dispatchElasticBuilds: (admission, options) => dispatchElasticGoalBuilds(admission, {
+          ...options, resolveCapacityCandidates: resolveElasticExternalCapacityCandidates,
+          publishWorkerAction: async ({ actionGrant }) => {
+            publications.push(actionGrant);
+            if (queue) {
+              const { publishNextMissionWorkerAction } = await import('../../stephanos-server/services/missionOrchestratorWorkerService.js');
+              const result = await publishNextMissionWorkerAction({ ...queue, actionGrant, sourceRevision: SOURCE_REVISION });
+              queue.observed = { reason: result.reason, blockers: result.blockers, published: result.published };
+              return result;
+            }
+            return { published: true, actionGrantAccepted: true, publishedActionGrant: echo ? actionGrant : null };
+          },
+        }),
+      });
+      const copy = structuredClone(result);
+      change(copy);
+      return copy;
+    },
+  });
+  const result = await runDurableFlywheelStartupCycle(f.machinery, { nowUtc: NOW, sourceRevision: SOURCE_REVISION, env: {} });
+  return { result, publications };
+}
+
+test('READY follows an admitted published repair when the newest source mission has no compatible provider', async () => {
+  for (const reverse of [false, true]) {
+    const { result, publications } = await runSourceRefill({ reverse });
+    assert.equal(publications.length, 1, JSON.stringify(result.actionResult?.elasticIgnition ?? result.blockers));
+    assert.equal(publications[0].missionId, 'critical-8002-elastic-goal');
+    assert.equal(result.allowWorkerTick, true, JSON.stringify(result.blockers));
+    assert.deepEqual(result.workerActionGrant, publications[0]);
+    assert.equal(result.workerActionGrant.boundedActionCount, 1);
+    assert.equal(result.workerActionGrant.mergeAuthority, false);
+    assert.equal(result.workerActionGrant.leaseSeizureAllowed, false);
+    assert.equal(result.actionResult.elasticIgnition.dispatched[0].pickupProven, false);
+  }
+});
+
+test('a programme hold cannot become a worker grant through refill', async () => {
+  const { result, publications } = await runSourceRefill({ hold: true });
+  assert.equal(publications.length, 0);
+  assert.equal(result.allowWorkerTick, false);
+});
+
+
+for (const reverse of [false, true]) test('worker claims exactly the queued envelope once with lessons, reverse=' + reverse, async () => {
+  const { claimNextMissionWorkerItem } = await import('../../stephanos-server/services/missionOrchestratorWorkerConsumer.js');
+  const { readMissionRecord } = await import('../../stephanos-server/services/missionOrchestratorStore.js');
+  const parent = await mkdtemp(join(tmpdir(), 'refill-publication-'));
+  const queue = { parent, env: {}, root: join(parent, 'state'), snapshotRoot: join(parent, 'proof'),
+    queueRoot: join(parent, 'queue'), sharedWorkspaceRoot: join(parent, 'workspace'), repoRoot: join(parent, 'repo'),
+    now: new Date(NOW), nowUtc: NOW };
+  const { result, publications } = await runSourceRefill({ queue, reverse, engineeringLessonRecords: [controllerLesson()] });
+  assert.equal(publications.length, 1);
+  assert.equal(queue.observed?.published, true, JSON.stringify(queue.observed));
+  assert.deepEqual(result.workerActionGrant, publications[0], JSON.stringify(result.blockers));
+  const options = { ...queue, actionGrant: result.workerActionGrant };
+  const claim = await claimNextMissionWorkerItem('foundry-forge', options);
+  assert.equal(claim?.pickupProof?.state, 'PROCESSING_CLAIM_PROVEN');
+  assert.equal(claim.item.actionId, result.workerActionGrant.actionId);
+  assert.equal((await readMissionRecord('critical-8001-elastic-goal', queue)).state.dispatch.status, 'pending');
+  assert.equal((await readMissionRecord('critical-8002-elastic-goal', queue)).state.dispatch.status, 'running');
+  assert.equal(await claimNextMissionWorkerItem('foundry-forge', options), null);
+});
+
+test('refill refuses contradictory, stale, parked or ambiguous evidence without another publication', async () => {
+  const changes = [
+    r => { r.elasticIgnition.indeterminatePublicationCount = 1; },
+    r => { r.elasticIgnition.prHeadLease = { activeLease: { leaseId: 'held' } }; },
+    r => { r.elasticAdmission.runnableMissions[1].dispatch.startedAt = NOW; },
+    r => { r.elasticAdmission.runnableMissions[1].pullRequest = { number: 7 }; },
+    r => { r.elasticAdmission.runnableMissions[1].cancelled = true; },
+    r => { r.elasticIgnition.resourceDisjointOneWriterProven = false; },
+    r => { r.elasticIgnition.held[0].reason = 'RESOURCE_SCOPE_CONFLICT'; },
+    r => { r.elasticIgnition.dispatched.push(r.elasticIgnition.dispatched[0]); r.elasticIgnition.dispatchCount++; },
+    r => { r.elasticAdmission.runnableMissions[1].continuity.parkingStatus = 'PARKED_BLOCKED'; },
+    r => { r.elasticAdmission.runnableMissions[1].dispatch.status = 'running'; },
+    r => { r.elasticAdmission.runnableMissions[1].storeMetadata = { originalSourceAttemptFence: {} }; },
+    ...['actionId','workerId','grantId','capacityReceiptId','route','adapter','sourceRevision','missionRevision'].map(
+      key => r => { r.elasticIgnition.dispatched[0][key] = 'foreign'; }),
+  ];
+  for (const change of changes) {
+    const { result, publications } = await runSourceRefill({ change });
+    assert.equal(publications.length, 1);
+    assert.equal(result.allowWorkerTick, false, String(change));
+    assert.equal(result.workerActionGrant, undefined);
+  }
+});
+
+test('refill needs both the exact publisher acknowledgement and still available capacity', async () => {
+  for (const options of [{ echo: false }, { after: { forgeLaneReceipt: null, forgeLaneReceipts: [] } }]) {
+    const { result, publications } = await runSourceRefill(options);
+    assert.equal(publications.length, 1);
+    assert.equal(result.allowWorkerTick, false);
+    assert.equal(result.workerActionGrant, undefined);
+  }
+});
+
+test('both selection orders refuse a missing or altered accepted envelope', async () => {
+  for (const reverse of [false, true]) {
+    for (const alter of [
+      entry => { delete entry.publishedActionGrant; },
+      entry => { entry.publishedActionGrant.engineeringMemoryPackId = 'late'; },
+      entry => { entry.publishedActionGrant.capacityProofRefs = ['foreign']; },
+      entry => { entry.publishedActionGrant.mergeAuthority = true; },
+    ]) {
+      const { result, publications } = await runSourceRefill({
+        reverse, change: r => alter(r.elasticIgnition.dispatched[0]),
+      });
+      assert.equal(publications.length, 1);
+      assert.equal(result.allowWorkerTick, false);
+      assert.equal(result.workerActionGrant, undefined);
+    }
+  }
 });

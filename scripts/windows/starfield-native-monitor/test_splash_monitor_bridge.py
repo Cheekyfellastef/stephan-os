@@ -410,6 +410,22 @@ class AdapterTests(unittest.TestCase):
         result.unlink()
         self.assertIsNone(self.session.projection()["resultZip"])
 
+    def test_repeated_result_is_bound_to_its_exact_attempt_and_run(self):
+        self.prepare()
+        attempt = '0001-' + self.monitor.state['runId']
+        parent = self.directory / 'paired-source-v1' / 'attempts' / attempt
+        parent.mkdir(parents=True)
+        result = parent / ('Starfield-VR-monitor-result-' + 'a' * 12 + '.zip')
+        result.write_bytes(b'fixture')
+        (parent / ('result-' + 'a' * 12)).mkdir()
+        self.monitor.state.update(attemptId=attempt, resultZip=str(result))
+        self.assertEqual(self.session.projection()['resultZip'], str(result))
+        for invalid in ('0002-' + self.monitor.state['runId'], '0001-' + 'f' * 32,
+                        '../outside', '0033-' + self.monitor.state['runId']):
+            with self.subTest(invalid=invalid):
+                self.monitor.state['attemptId'] = invalid
+                self.assertIsNone(self.session.projection()['resultZip'])
+
     def test_result_symlink_is_not_exposed_as_a_result_action(self):
         self.prepare()
         nonce = "b" * 12

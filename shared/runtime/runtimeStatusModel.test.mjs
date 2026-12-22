@@ -1454,3 +1454,42 @@ test('normalizeRuntimeContext preserves operatorReliefProjection and nested Agen
   assert.deepEqual(normalized.operatorReliefProjection.agentRealityLoopProjection.copyOpenClawPacket, { headline: 'openclaw packet' });
   assert.deepEqual(normalized.operatorReliefProjection.agentRealityLoopProjection.copyOperatorProofChecklist, { headline: 'operator proof checklist' });
 });
+
+
+test('transport diagnostic stages never change canonical provider or route authority', () => {
+  const input = {
+    backendAvailable: false, selectedProvider: 'ollama', routeMode: 'auto',
+    providerHealth: { ollama: { ok: false }, groq: { ok: true, model: 'controlled-cloud-model' } },
+    runtimeContext: { frontendOrigin: 'https://launcher.example', apiBaseUrl: 'https://accepted-backend.example' },
+  };
+  const baseline = createRuntimeStatusModel(input);
+  const facts = [
+    { resolvedBaseUrl: 'https://accepted-backend.example', requestSucceeded: true },
+    { resolvedBaseUrl: 'https://accepted-backend.example', path: '/api/health', method: 'GET', requestAttempted: true, attemptedUrl: 'https://wrong.example/api/health', responseObserved: true, status: 200, requestSucceeded: true },
+    { resolvedBaseUrl: 'https://accepted-backend.example', path: '/api/health', method: 'GET', requestAttempted: true, attemptedUrl: 'https://accepted-backend.example/api/health', responseObserved: true, status: 503, requestSucceeded: true },
+    { resolvedBaseUrl: 'https://accepted-backend.example', path: '/api/health', method: 'GET', requestAttempted: true, attemptedUrl: 'https://accepted-backend.example/api/health', responseObserved: true, status: 200, requestSucceeded: true },
+  ];
+  for (const backendTransport of facts) {
+    const actual = createRuntimeStatusModel({ ...input, runtimeContext: { ...input.runtimeContext, backendTransport } });
+    for (const key of ['selectedProvider', 'activeProvider', 'localAvailable', 'cloudAvailable', 'backendAvailable', 'appLaunchState', 'routeKind', 'dependencySummary', 'finalRoute', 'canonicalRouteRuntimeTruth', 'guardrails']) {
+      assert.deepEqual(actual[key], baseline[key], key);
+    }
+    assert.equal(actual.backendAvailable, false);
+    assert.equal(actual.localAvailable, false);
+  }
+  const projected = normalizeRuntimeContext({ ...input.runtimeContext, backendTransport: { ...facts[0], privatePacket: { sensitive: true } } }).backendTransport;
+  assert.equal(projected.requestAttempted, false);
+  assert.equal(projected.requestSucceeded, false);
+  assert.equal(projected.successfulBaseUrl, '');
+  assert.equal('privatePacket' in projected, false);
+});
+
+
+test('null and primitive optional transport diagnostics degrade without breaking the canonical model', () => {
+  for (const backendTransport of [null, false, 1, 'unproven']) {
+    const projected = normalizeRuntimeContext({ backendTransport }).backendTransport;
+    assert.equal(projected.requestAttempted, false);
+    assert.equal(projected.responseObserved, false);
+    assert.equal(projected.requestSucceeded, false);
+  }
+});

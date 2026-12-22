@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeSpatialBridgeIcons } from '../apps/spatial-bridge/tools/build-icons.mjs';
@@ -23,6 +24,31 @@ const offlinePath = new URL('../apps/spatial-bridge/offline.html', import.meta.u
 const questContractPath = new URL('../apps/spatial-bridge/quest-entry-contract.v1.json', import.meta.url);
 const assetLinksTemplatePath = new URL('../apps/spatial-bridge/assetlinks.template.json', import.meta.url);
 const iconSourcePath = new URL('../apps/spatial-bridge/icons/icon-source.json', import.meta.url);
+
+test('local packaging ignores only the two exact generated Spatial icon paths', () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), 'stephanos-icon-ignore-'));
+  const git = process.platform === 'win32' ? 'C:\\Program Files\\Git\\cmd\\git.exe' : 'git';
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
+  try {
+    writeFileSync(join(fixtureRoot, '.gitignore'), readFileSync(new URL('../.gitignore', import.meta.url)));
+    execFileSync(git, ['init', '--quiet', fixtureRoot], { env, windowsHide: true });
+    const paths = [
+      'apps/spatial-bridge/icons/icon-192.png',
+      'apps/spatial-bridge/icons/icon-512.png',
+      'apps/spatial-bridge/icons/icon-999.png',
+      'apps/spatial-bridge/icons/icon-source.json',
+      'apps/spatial-bridge/tools/build-icons.mjs',
+      'other/apps/spatial-bridge/icons/icon-192.png',
+    ];
+    const ignored = execFileSync(git, ['-C', fixtureRoot, 'check-ignore', '--no-index', '--stdin'], {
+      env, windowsHide: true, encoding: 'utf8', input: `${paths.join('\n')}\n`,
+    }).trim().split(/\r?\n/);
+    assert.deepEqual(ignored, paths.slice(0, 2));
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true });
+  }
+});
 
 test('spatial bridge is launcher discoverable and explicitly read-only', () => {
   const appIndex = readJson(appIndexPath);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { realpathSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve, relative, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -25,7 +25,7 @@ const env={STEPHANOS_REVIEW_EXACT_HEAD:'a'.repeat(40),STEPHANOS_REVIEW_EXACT_BAS
   STEPHANOS_REVIEW_IMPLEMENTER_PRINCIPAL:'fixture-principal-a',STEPHANOS_REVIEW_REVIEWER_PRINCIPAL:'fixture-principal-b',
   STEPHANOS_SOVEREIGN_REVIEW_MODEL:'qwen:14b'};
 function fixture(t) {
-  const dir=mkdtempSync(join(tmpdir(),'stephanos-installed-reviewer-'));
+  const dir=mkdtempSync(join(realpathSync.native(tmpdir()),'stephanos-installed-reviewer-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));return dir;
 }
 function command(dir,args) {
@@ -96,7 +96,7 @@ for(const changed of [false,true]){
   assert.deepEqual(Array.from(args),['--inspect']);inspected++;
   return{status:0,stdout:'SOVEREIGN_REVIEWER_PROFILE_V1='+JSON.stringify({
    schemaVersion:'stephanos.reviewer-profile-observation.v1',sourceHead:changed&&inspected>1?'d'.repeat(40):'c'.repeat(40),
-   codeCustodyObserved:true,principalMatchesProfile:true,principalAdministrator:false,qualified:false,independentPrincipalObserved:false})};
+   codeCustodyObserved:true,principalMatchesProfile:true,principalAdministrator:false,principalDiffersFromInstaller:true,qualified:false,independentPrincipalObserved:false})};
  };
  const denied=()=>{throw Error('wrong production route');};
  const modules={
@@ -173,7 +173,7 @@ test('legacy WSL route holds before any conversion, Git, producer or model child
 });
 test('native observations are bounded diagnostics and never accept qualification or caller profile fields',()=>{
   const observation={schemaVersion:'stephanos.reviewer-profile-observation.v1',sourceHead:'c'.repeat(40),
-    codeCustodyObserved:true,principalMatchesProfile:true,principalAdministrator:false,
+    codeCustodyObserved:true,principalMatchesProfile:true,principalAdministrator:false,principalDiffersFromInstaller:true,
     independentPrincipalObserved:false,qualified:false};
   let called;
   const run=(exe,args,options)=>{called={exe,args,options};return{status:0,
@@ -181,7 +181,7 @@ test('native observations are bounded diagnostics and never accept qualification
   assert.equal(inspectInstalledReviewerSourceV1('c'.repeat(40),{run,platform:'win32'}),true);
   assert.equal(called.exe,SOVEREIGN_INSTALLED_REVIEWER_HOST_V1);assert.deepEqual(called.args,['--inspect']);
   for(const patch of [{qualified:true},{independentPrincipalObserved:true},{principalAdministrator:true},
-    {principalMatchesProfile:false},{codeCustodyObserved:false},{sourceHead:'d'.repeat(40)}]) {
+    {principalMatchesProfile:false},{principalDiffersFromInstaller:false},{principalDiffersFromInstaller:undefined},{principalDiffersFromInstaller:'true'},{codeCustodyObserved:false},{sourceHead:'d'.repeat(40)}]) {
     const fake=()=>({status:0,stdout:'SOVEREIGN_REVIEWER_PROFILE_V1='+JSON.stringify({...observation,...patch})+'\n'});
     assert.equal(inspectInstalledReviewerSourceV1('c'.repeat(40),{run:fake,platform:'win32'}),false);
   }

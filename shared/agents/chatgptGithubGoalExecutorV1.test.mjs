@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createChatgptGithubGoalExecutorV1 as create } from './chatgptGithubGoalExecutorV1.mjs';
+import { recordBrokeredGithubRateLimitHold } from './githubObservationBrokerV1.mjs';
 import { createBoundedParallelConstructionAuthority } from './boundedParallelConstructionLanesV1.mjs';
 import { appendExecutionReceipt, readExecutionReceiptHistory } from './executionReceiptV1.mjs';
 
@@ -86,7 +87,7 @@ async function harness(t, options = {}) {
     throw new Error('unexpected fixture request '+url);
   };
   let clock=Date.parse(NOW);
-  const host = {token:'test-only-not-a-credential',fetchImpl,authority,now:()=>new Date(clock++).toISOString(),
+  const host = {token:'test-only-not-a-credential',fetchImpl,workspaceRoot:root,authority,now:()=>new Date(clock++).toISOString(),
     readCustody:async({task})=>({inventory,ownershipEvidence:options.noCustody?undefined:
       Object.fromEntries(['canonical','seed','island','chatgpt'].map(source=>[source,{
         disposition:'VERIFIED_UNCLAIMED',mainHead:MAIN,observedAtUtc:NOW,issueNumber:1574,
@@ -100,6 +101,7 @@ async function harness(t, options = {}) {
       const persisted=await appendExecutionReceipt(root,receipt);
       if(persisted.ok!==true){const e=new Error(JSON.stringify(persisted));e.code=persisted.reason||persisted.finalVerdict;throw e;}
       receipts.push(receipt);
+      if(options.afterReceipt) await options.afterReceipt({root,receipt});
       durable={issueNumber:1574,commentId:123456,taskId:task.taskId,branch:context.task.branch,
         head:context.head,prNumber:context.prNumber,reservationId:context.lease.reservationId,
         lease:context.lease,commentSha256:context.task.commentSha256};
@@ -337,4 +339,40 @@ test('unproved later READY is held, but real protected merge proof can still rec
   const merged=await h.executor.reconcile({issueNumber:1574,commentId:123456});
   assert.equal(merged.verdict,'MERGED_SOURCE_TASK_RECONCILED');
   assert.equal(h.completed,true);
+});
+
+
+test('canonical GitHub cooldown prevents intake before source reservation or writes',async t=>{
+  const h=await harness(t);
+  recordBrokeredGithubRateLimitHold({repository:REPO,workspaceRoot:h.root});
+  const result=await h.run();
+  assert.equal(result.blocker,'GITHUB_RATE_LIMIT_BACKOFF');
+  assert.equal(h.calls.length,0); assert.equal(h.reservations,0); assert.equal(h.committed,false);
+});
+
+test('a hold acquired after reservation prevents POST with a known pre-dispatch outcome',async t=>{
+  const h=await harness(t,{afterReceipt:async({root,receipt})=>{
+    if(receipt.state==='accepted')recordBrokeredGithubRateLimitHold({repository:REPO,workspaceRoot:root});
+  }});
+  const result=await h.run();
+  assert.equal(result.blocker,'GITHUB_RATE_LIMIT_BACKOFF'); assert.equal(h.reservations,1);
+  assert.equal(h.calls.filter(c=>c.method==='POST'&&c.url===`${ROOT}/git/refs`).length,0);
+  assert.equal(h.committed,false); assert.equal(h.completed,false);
+});
+
+
+test('known quota rejection during POST reports persistence failure rather than an unknown write',async t=>{
+  const h=await harness(t,{
+    afterReceipt:async({root,receipt})=>{
+      if(receipt.state!=='accepted')return;
+      await mkdir(join(root,'status'),{recursive:true});
+      await writeFile(join(root,'status','github-observation-broker'),'fixture obstruction');
+    },
+    intercept:async({url,request})=>url===`${ROOT}/git/refs`&&request.method==='POST'
+      ?new Response('{}',{status:429,headers:{'retry-after':'120'}}):null,
+  });
+  const result=await h.run();
+  assert.equal(result.blocker,'GITHUB_RATE_LIMIT_HOLD_PERSISTENCE_FAILED');
+  assert.equal(h.calls.filter(c=>c.url===`${ROOT}/git/refs`).length,1);
+  assert.equal(h.committed,false); assert.equal(h.completed,false);
 });

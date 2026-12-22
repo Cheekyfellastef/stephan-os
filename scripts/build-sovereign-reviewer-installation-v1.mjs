@@ -12,17 +12,24 @@ import { SOVEREIGN_REVIEWER_PROFILE_FILES_V1, SOVEREIGN_REVIEWER_DATA_ROOT_V1 }
   from '../shared/agents/sovereignInstalledReviewerProfileV1.mjs';
 import { resolveBattleBridgeGitExecution, validateBattleBridgeLocalGitConfiguration }
   from '../shared/agents/battleBridgeExecutionBoundaryV1.mjs';
+import { createBattleBridgeGitProbeContextV1, validateBattleBridgeGitProbeConfigurationV1 } from '../shared/agents/battleBridgeGitProbeContextV1.mjs';
 const hash=(algorithm,bytes)=>createHash(algorithm).update(bytes).digest('hex');
 export function buildReviewerInstallationSourceV1({expectedMain, root=SOVEREIGN_REVIEWER_DATA_ROOT_V1,
   git=resolveBattleBridgeGitExecution(), run=spawnSync}={}) {
   if(!/^[a-f0-9]{40}$/.test(expectedMain??''))throw Error('REVIEWER_INSTALL_EXACT_MAIN_REQUIRED');
+  const probe=process.platform==='win32'?createBattleBridgeGitProbeContextV1(root):null;
+  try {
   const read=(args)=>{
-    const r=run(git.executable,[...git.fixedConfigArgs,'-C',root,...args],
+    probe?.assert();
+    const r=run(git.executable,[...git.fixedConfigArgs,'-C',root,...(probe?probe.repositoryArgs():[]),...args],
       {shell:false,windowsHide:true,timeout:12000,maxBuffer:2097152,env:git.environment});
     if(r.error||r.status!==0||!Buffer.isBuffer(r.stdout))throw Error('REVIEWER_INSTALL_GIT_READ_UNPROVEN');
+    probe?.assert();
     return r.stdout;
   };
-  if(!validateBattleBridgeLocalGitConfiguration(read(['config','--local','--null','--list','--no-includes']).toString()).ok)
+  const configBefore=read(['config','--local','--null','--list','--no-includes']).toString();
+  const validate=raw=>probe?validateBattleBridgeGitProbeConfigurationV1(raw,{gitProbeContext:probe,repoRoot:root}):validateBattleBridgeLocalGitConfiguration(raw);
+  if(!validate(configBefore).ok)
     throw Error('REVIEWER_INSTALL_GIT_CONFIGURATION_UNSAFE');
   if(read(['rev-parse','--verify','refs/remotes/origin/main']).toString().trim()!==expectedMain)
     throw Error('REVIEWER_INSTALL_CURRENT_MAIN_MISMATCH');
@@ -75,8 +82,13 @@ export function buildReviewerInstallationSourceV1({expectedMain, root=SOVEREIGN_
     +"$script:SovereignReviewerInstallerSourceV1=([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+encoded+"'))|ConvertFrom-Json)\n"
     +"$body=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+installer.ContentBase64+"'))\n"
     +"& ([ScriptBlock]::Create($body)) -ExpectedMain '"+expectedMain+"' -ReviewerSid $ReviewerSid -ExpectedInstalledHead $ExpectedInstalledHead\n";
+  const configAfter=read(['config','--local','--null','--list','--no-includes']).toString();
+  if(configAfter!==configBefore||!validate(configAfter).ok||read(['rev-parse','--verify','refs/remotes/origin/main']).toString().trim()!==expectedMain)
+    throw Error('REVIEWER_INSTALL_SOURCE_CONTEXT_CHANGED');
+  probe?.assert();
   return Object.freeze({sourceHead:expectedMain,sourceTree:tree,artifactSha256:hash('sha256',script),
     sourceFileCount:records.length,script,installationPerformed:false,qualified:false});
+  } finally {probe?.close();}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   if(process.argv.length!==4||process.argv[2]!=='--expected-main')throw Error('REVIEWER_INSTALL_FIXED_ARGUMENTS_REQUIRED');

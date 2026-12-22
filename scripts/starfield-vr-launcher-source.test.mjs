@@ -209,7 +209,8 @@ test('AER observe mode auto-records behind the splash and rolls back to the publ
   const observe = await readFile(aerObserveUrl, 'utf8');
   const guardian = await readFile(aerGuardianUrl, 'utf8');
 
-  assert.match(splash, /STABILIZED AER \/ AUTO RECORD \(REQUIRED\)/);
+  assert.match(splash, /\$aerObserveCheckbox\.Text = 'STABILIZED AER REQUIRED'/);
+  assert.match(splash, /AER stabilizer: OBSERVE \/ AUTO RECORD/);
   assert.match(splash, /Launch Stabilized MutaR/);
   assert.match(splash, /\$mutarButton\.Enabled = \(\$mutarProfileConfigured -and \$mutarPackageStaged -and \$monitorState\.DurableCustodyReleased\)/);
   assert.match(splash, /\$aerReadyAfterSlot = Test-AerObserveReady[\s\S]*?Start-AerObserveProcess/);
@@ -356,4 +357,20 @@ test('AER Observe persists prelaunch failure details for Commander diagnosis', a
   assert.match(source, /status = 'PRELAUNCH_FAILED'/);
   assert.match(source, /\$state\.error = \$failure\.Exception\.Message/);
   assert.match(source, /Write-JsonNoBom \$modeStatePath \$state/);
+});
+
+
+test('button five delegates temporary Steam readiness and an explicit click to the canonical launcher', async () => {
+  const splash = await readFile(splashUrl, 'utf8');
+  const launcher = await readFile(launcherUrl, 'utf8');
+  assert.match(splash, /\$form\.Add_Shown\(\{\s*Start-BasicSteamRequest -Mode Check/);
+  assert.match(splash, /\$basicSteamButton\.Add_Click\(\{\s*Start-BasicSteamRequest -Mode Launch/);
+  assert.match(splash, /Start-StarfieldVrLauncherProcess -BasicSteamMode \$Mode/);
+  assert.doesNotMatch(splash, /steam:\/\/rungameid|steam-temporary-switch-verified/);
+  assert.match(launcher, /if \(\$BasicSteamMode\) \{\s*[\s\S]+?if \(-not \(Test-Starfield2VrBasicSteamReady -SteamExecutable \$basicSteamExecutable\)\) \{ exit 2 \}\s*if \(\$BasicSteamMode -eq 'Check'\) \{ exit 0 \}\s*try \{\s*Start-Process -FilePath \$basicSteamExecutable -ArgumentList '-applaunch','1716740'/);
+});
+
+test('Basic Steam dispatch refuses a conflicting readiness-only launch before any work', async () => {
+  const source = await readFile(launcherUrl, 'utf8');
+  assert.match(source, /if \(\$BasicSteamMode\) \{\s*(?:#[^\r\n]*\s*)?if \(\$ReadinessOnly -and \$BasicSteamMode -ne 'Check'\) \{ exit 2 \}\s*\$basicSteamExecutable =/);
 });

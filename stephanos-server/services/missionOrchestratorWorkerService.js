@@ -208,6 +208,12 @@ export async function assertMissionWorkerPendingCapacityCurrent(item, bytes, opt
   )) {
     throw capacityRefusal('GRANT_MISMATCH');
   }
+  // A verified renewal is reserved for its exact caller. A general scan can
+  // defer it without deferring malformed history or authorizing the claim.
+  if (history.entries.length && !options.actionGrant && !options.assertPendingClaimContract
+      && !options.assertClaimCustody && missionWorkerActionGrantsMatchV1(item.actionGrant, item.actionGrant)) {
+    throw capacityRefusal('EXACT_GRANT_REQUIRED');
+  }
   if (history.entries.length && !missionWorkerActionGrantsMatchV1(item.actionGrant, options.actionGrant)) {
     throw capacityRefusal('GRANT_MISMATCH');
   }
@@ -658,6 +664,38 @@ function validateExactActionGrant(state, action, grant, options = {}) {
   return { valid: errors.length === 0, errors };
 }
 
+// One current-action predicate for original-domain pickup on both sides of the
+// pending rename. This never signs or verifies authorization; the existing
+// signed executor must still independently verify its complete envelope.
+export function assertMissionWorkerOriginalActionCurrent(item, state, options = {}) {
+  const payload = item?.payload;
+  const action = buildMissionWorkerAction(state, { ...options, actionGrant: item?.actionGrant || options.actionGrant });
+  const signed = action.actionKind === 'signed-openclaw-operation';
+  const claims = payload?.authorization?.claims;
+  const current = action.executable === true
+    && action.actionId === item?.actionId && action.missionId === item?.missionId
+    && item?.adapter === adapterForAction(action)
+    && payload?.actionId === item.actionId && payload?.missionId === item.missionId
+    && (signed
+      ? payload.schemaVersion === 'stephanos.mission-worker-request.v1'
+        && payload.operation === action.operation
+        && ['authorizationId', 'missionId', 'operation', 'repository', 'repositoryRoot',
+          'defaultBranch', 'baseBranch', 'branch', 'worktreePath', 'allowedFiles',
+          'changedFiles', 'singleUse', 'prNumber', 'expectedHeadSha'].every(key =>
+          isDeepStrictEqual(claims?.[key], action.claims?.[key]))
+      : isDeepStrictEqual(payload, action));
+  if (!current) throw new Error('MISSION_WORKER_ORIGINAL_ACTION_STATE_CHANGED');
+  if (options.actionGrant && !(missionWorkerActionGrantsMatchV1(item.actionGrant, options.actionGrant)
+      || isDeepStrictEqual(item.actionGrant, options.actionGrant)))
+    throw new Error('MISSION_WORKER_ORIGINAL_ACTION_GRANT_CHANGED');
+  if (item.actionGrant && (!validateExactActionGrant(state, action, item.actionGrant, options).valid
+      || !isDeepStrictEqual(item.executionBinding, durableQueueExecutionBinding(item.actionGrant))))
+    throw new Error('MISSION_WORKER_ORIGINAL_ACTION_GRANT_CHANGED');
+  if (!item.actionGrant && item.executionBinding)
+    throw new Error('MISSION_WORKER_ORIGINAL_ACTION_GRANT_CHANGED');
+  return action;
+}
+
 async function beginRepairIfRequired(state, options) {
   if (state.currentPhase !== 'REPAIR_REQUIRED') return { state, repairStarted: false };
   const round = Number.isInteger(state.repair?.currentRound) ? state.repair.currentRound + 1 : 1;
@@ -789,7 +827,15 @@ async function publishLockedMissionWorkerAction(state, options = {}) {
         blockers: [error.message], action, path, adapter };
     }
   }
-  const published = admission?.reused !== true && await createImmutableJson(path, queueItem);
+  const reused = admission?.reused === true;
+  const published = !reused && await createImmutableJson(path, queueItem);
+  if (!published && !reused && action.actionKind === 'agent-handoff') {
+    // The immutable write collided after reconciliation. The retained bytes
+    // are not the envelope already proved by that reconciliation. Do not
+    // publish a companion outbox or suggest fresh capacity for this action.
+    return { published: false, publicationIndeterminate: true,
+      reason: 'pending-queue-create-collision', action, path, adapter };
+  }
   const admittedGrant = admission?.item?.actionGrant;
   const capacityAdmission = {
     // Canonical context adoption applies only to the complete capacity-grant
@@ -993,7 +1039,7 @@ export async function publishNextMissionWorkerAction(options = {}) {
       }
     }
     const result = await publishMissionWorkerAction(actionState, options);
-    if (result.published || grant) {
+    if (result.published || result.publicationIndeterminate === true || grant) {
       return {
         ...result,
         repairStarted: repairStarted || result.repairStarted,

@@ -34,6 +34,7 @@ import {
   writeAtomicJson,
 } from '../shared/agents/sharedAgentWorkspaceStore.mjs';
 import { refreshStephanosUi4173 } from './refresh-stephanos-ui-4173.mjs';
+import { adoptPostSyncOpenClawSource, createFixedOpenClawAdoptionAdapter } from './battle-bridge-github-sync-openclaw-adoption.mjs';
 
 export const POST_SYNC_REFRESH_RUNTIME_SCHEMA = 'stephanos.post-sync-runtime-refresh-runtime.v1';
 export const POST_SYNC_REFRESH_RESULT_MARKER = 'POST_SYNC_REFRESH_RESULT=';
@@ -129,6 +130,10 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
   const gitCommand = process.platform === 'win32' ? 'git.exe' : 'git';
   let ancestryBudgetMs = 5_000;
   return Object.freeze({
+    adoptOpenClawSource({ afterHead, plan, paths }) {
+      return adoptPostSyncOpenClawSource({ afterHead, changedPaths: plan.internal.openClawPaths, paths,
+        adapter: createFixedOpenClawAdoptionAdapter({ spawnSyncFn }) });
+    },
     isAncestor(beforeHead, afterHead, repoRoot) {
       if (typeof beforeHead !== 'string' || typeof afterHead !== 'string' || !/^[0-9a-f]{40}$/.test(beforeHead)
         || !/^[0-9a-f]{40}$/.test(afterHead) || ancestryBudgetMs <= 0) return { ok: false, ancestor: false };
@@ -570,8 +575,13 @@ export async function runBattleBridgePostSyncRefresh({
       && records.refreshRecord?.finalVerdict === 'POST_SYNC_RUNTIME_REFRESH_BLOCKED'
       ? projectSovereignCaretakerExecutionEvidence(records.refreshRecord?.lastSovereignCaretakerFailure, normalizedAfter)
       : null;
+    // A legacy checkpoint can arrive in the previous Atlas-before-Backend
+    // order. Publish only its ordered prefix; keep original order for the
+    // executor so it can reject an early Atlas proof before resuming.
+    const firstUnalignedResult = completedResults.findIndex((entry, index) => entry.targetId !== plan.targetIds[index]);
+    const projectedResults = firstUnalignedResult < 0 ? completedResults : completedResults.slice(0, firstUnalignedResult);
     const planProjection = Object.freeze({
-      ...buildPostSyncRefreshProjection({ ok: false, classification: plan.classification, plan, results: completedResults }, { beforeHead: normalizedBefore, afterHead: normalizedAfter }),
+      ...buildPostSyncRefreshProjection({ ok: false, classification: plan.classification, plan, results: projectedResults }, { beforeHead: normalizedBefore, afterHead: normalizedAfter }),
       lastSovereignCaretakerFailure: retainedCaretakerFailure,
       targetFailureHistory,
     });
@@ -587,6 +597,7 @@ export async function runBattleBridgePostSyncRefresh({
       spatialAdoptionRequired: retained.debt.spatialAdoptionRequired,
       completedResults,
       adapters: {
+        adoptOpenClawSource: ({ afterHead: head, plan: targetPlan }) => adapter.adoptOpenClawSource?.({ afterHead: head, plan: targetPlan, paths }),
         refreshUi: ({ afterHead: head }) => adapter.refreshUi({ afterHead: head }),
         proveVrAtlas: ({ afterHead: head }) => adapter.proveVrAtlas({ afterHead: head, paths }),
         restartBackend: ({ afterHead: head }) => adapter.restartApprovedTarget({ target: 'backend', afterHead: head, paths }),

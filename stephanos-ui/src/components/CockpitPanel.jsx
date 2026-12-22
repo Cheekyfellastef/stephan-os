@@ -481,6 +481,63 @@ export default function CockpitPanel({ forceOpen = false, standalone = false, te
           <p className="muted">Mission proof and merge readiness are separate from service health.</p>
           <p role="status" data-testid="cockpit-ui-monitor">UI regression checks: {regressionEvidence?.verdict || 'checking'}{regressionEvidence?.failures.length ? ` · ${regressionEvidence.failures.join(', ')}` : ''}</p>
         </section>
+
+        {/* Route Topology - moved to top for immediate visibility */}
+        <section className="cockpit-route-topology" data-cockpit-block="route-topology" data-cockpit-kind="routing" data-cockpit-surface="expanded-pane" data-cockpit-projection-source="canonical cockpit projection" data-cockpit-render-signature={cockpitProjection ? cockpitProjection.currentStatus : 'unknown'} aria-label="Route Topology">
+          <h3>Route Topology</h3>
+          <p className="muted">Routing flow only; mission proof and merge truth remain bound to the canonical cockpit projection above.</p>
+          <svg className="cockpit-grid" viewBox={COCKPIT_VIEWBOX} role="img" aria-label="Stephanos route topology">
+            {CONNECTIONS.map((connection) => {
+              const from = NODE_LAYOUT[connection.from];
+              const to = NODE_LAYOUT[connection.to];
+              const state = cockpitModel.connectionStates[connection.id] || 'unknown';
+              return (
+                <g
+                  key={connection.id}
+                  className={`cockpit-connection ${stateClassName(state)} ${cockpitModel.animatedConnectionIds.includes(connection.id) ? 'cockpit-trace-animated' : ''} ${detailId === connection.id ? 'selected' : ''}`}
+                  onClick={() => setDetailId(connection.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      setDetailId(connection.id);
+                    }
+                  }}
+                  role="button"
+                  tabIndex={0}
+                >
+                  <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} className="wire-base" />
+                  <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} className="wire-energy" />
+                </g>
+              );
+            })}
+            {Object.entries(NODE_LAYOUT).map(([nodeId, node]) => {
+              const state = cockpitModel.nodeStates[nodeId] || 'unknown';
+              return (
+                <g
+                  key={nodeId}
+                  data-cockpit-node={nodeId}
+                  data-service-state={state}
+                  className={`cockpit-node ${stateClassName(state)} ${cockpitModel.animatedNodeIds.includes(nodeId) ? 'cockpit-trace-animated' : ''} ${detailId === nodeId ? 'selected' : ''}`}
+                  transform={`translate(${node.x}, ${node.y})`}
+                  onClick={() => setDetailId(nodeId)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      setDetailId(nodeId);
+                    }
+                  }}
+                  role="button"
+                  tabIndex={0}
+                >
+                  <circle r="42" className="node-ring" />
+                  <circle r="25" className="node-core" />
+                  <text y="66" textAnchor="middle" className="node-label">{node.label}</text>
+                </g>
+              );
+            })}
+          </svg>
+        </section>
+
         <CockpitDetailView projection={cockpitProjection} onPrimaryAction={routeCockpitPrimaryAction} />
 
         <div className="cockpit-mission-stack" data-cockpit-block="mission-stack" data-cockpit-kind="visual-language-v1" data-cockpit-layout-density="compact" data-cockpit-debug-collapsed-default="yes">
@@ -548,61 +605,6 @@ export default function CockpitPanel({ forceOpen = false, standalone = false, te
             {primaryProofCopyPacket ? <details className="cockpit-debug-drilldown" data-cockpit-debug-collapsed-default="yes"><summary>Packet text</summary><textarea readOnly value={primaryProofCopyPacket.payload} aria-label="Operator Proof Concierge packet text expanded" /></details> : <p className="muted" data-testid="operator-proof-concierge-no-packet">No proof packet is available.</p>}
           </CockpitCard>
         </div>
-
-        <section className="cockpit-route-topology" data-cockpit-block="route-topology" data-cockpit-kind="routing" data-cockpit-surface="expanded-pane" data-cockpit-projection-source="canonical cockpit projection" data-cockpit-render-signature={cockpitProjection ? cockpitProjection.currentStatus : 'unknown'} aria-label="Route Topology"><h3>Route Topology</h3><p className="muted">Routing flow only; mission proof and merge truth remain bound to the canonical cockpit projection above.</p><svg className="cockpit-grid" viewBox={COCKPIT_VIEWBOX} role="img" aria-label="Stephanos route topology">
-          {CONNECTIONS.map((connection) => {
-            const from = NODE_LAYOUT[connection.from];
-            const to = NODE_LAYOUT[connection.to];
-            const state = cockpitModel.connectionStates[connection.id] || 'unknown';
-
-            return (
-              <g
-                key={connection.id}
-                className={`cockpit-connection ${stateClassName(state)} ${cockpitModel.animatedConnectionIds.includes(connection.id) ? 'cockpit-trace-animated' : ''} ${detailId === connection.id ? 'selected' : ''}`}
-                onClick={() => setDetailId(connection.id)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    setDetailId(connection.id);
-                  }
-                }}
-                role="button"
-                tabIndex={0}
-              >
-                <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} className="wire-base" />
-                <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} className="wire-energy" />
-              </g>
-            );
-          })}
-
-          {Object.entries(NODE_LAYOUT).map(([nodeId, node]) => {
-            const state = cockpitModel.nodeStates[nodeId] || 'unknown';
-            return (
-              <g
-                key={nodeId}
-                data-cockpit-node={nodeId}
-                data-service-state={state}
-                className={`cockpit-node ${stateClassName(state)} ${cockpitModel.animatedNodeIds.includes(nodeId) ? 'cockpit-trace-animated' : ''} ${detailId === nodeId ? 'selected' : ''}`}
-                transform={`translate(${node.x}, ${node.y})`}
-                onClick={() => setDetailId(nodeId)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    setDetailId(nodeId);
-                  }
-                }}
-                role="button"
-                tabIndex={0}
-              >
-                <circle r="42" className="node-ring" />
-                <circle r="25" className="node-core" />
-                <text y="66" textAnchor="middle" className="node-label">{node.label}</text>
-              </g>
-            );
-          })}
-        </svg>
-
-        </section>
         <section className={`cockpit-detail ${stateClassName(detail.state)}`} data-cockpit-block="detail-text" aria-live="polite">
           <h3>{detail.title}</h3>
           <p>State: <strong>{detail.state}</strong></p>

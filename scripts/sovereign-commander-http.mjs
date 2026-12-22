@@ -44,6 +44,15 @@ function text(value) {
 
 export { projectGoalBuilderChildBlockerV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
 
+export function reviewerProbePlanMatchesV1(plan, repoRoot, current) {
+  return typeof current === 'string' && /^[a-f0-9]{40}$/.test(current)
+    && plan?.processId === 'reviewer-install-preflight' && plan.expectedMain === current
+    && plan.kind === 'fixed-process' && plan.executable === process.execPath
+    && plan.timeoutMs === 240000 && Array.isArray(plan.args) && plan.args.length === 3
+    && plan.args[0] === resolve(repoRoot, 'scripts', 'sovereign-reviewer-preflight.mjs')
+    && plan.args[1] === '--expected-main' && plan.args[2] === current;
+}
+
 export function classifySovereignMaintenanceExecutionRouteV1(
   processId,
   { nativeWindows = process.platform === 'win32' } = {},
@@ -51,6 +60,7 @@ export function classifySovereignMaintenanceExecutionRouteV1(
   const actionId = text(processId);
   if (!nativeWindows) return 'DIRECT_CHILD';
   if (fixedRuntimeMaintenanceActionQualifiedV1(actionId)) return 'FIXED_RUNTIME';
+  if (actionId === 'reviewer-install-preflight') return 'OWNED_REVIEWER_SOURCE_PROBE';
   if (actionId === 'sovereign-windows-reviewer-calibration') return 'DIRECT_CHILD_REVIEWER';
   return 'BLOCKED_UNQUALIFIED';
 }
@@ -242,6 +252,12 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
     );
     if (maintenanceRoute === 'BLOCKED_UNQUALIFIED')
       return prelaunchBlocked('FIXED_RUNTIME_PROFILE_NOT_QUALIFIED');
+    // The existing owner retains reservation, timeout and terminal custody.
+    // Only reconstruct metadata. A missing installed reviewer is expected here.
+    if (maintenanceRoute === 'OWNED_REVIEWER_SOURCE_PROBE') {
+      if (!custodyStore || !reviewerProbePlanMatchesV1(command.plan, repoRoot, continuationSource()))
+        return prelaunchBlocked('REVIEWER_PREFLIGHT_CUSTODY_UNPROVEN');
+    }
     const nativeGoal = maintenanceRoute === 'FIXED_RUNTIME';
     const qualification = nativeGoal ? inspectFixedRuntimeQualificationV1() : null;
     if (nativeGoal && (!custodyStore || qualification?.ok !== true))

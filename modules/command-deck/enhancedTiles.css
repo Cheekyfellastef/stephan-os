@@ -1,0 +1,334 @@
+/**
+ * Enhanced Tiles - Inline Workspace Styles
+ * Supports top-of-stack workspace integration for launcher tiles
+ */
+
+/* Enhanced tile badge indicator */
+.app-tile-badge-enhanced {
+  background: linear-gradient(135deg, rgba(69, 229, 255, 0.18), rgba(157, 103, 255, 0.18));
+  border: 1px solid rgba(101, 210, 255, 0.28);
+  color: #55e6ff;
+  font-size: 10px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+
+/* Expanded tile container */
+.app-tile-expanded {
+  position: relative;
+  background: rgba(8, 15, 31, 0.98);
+  border: 2px solid rgba(69, 229, 255, 0.4);
+  box-shadow:
+    0 8px 32px rgba(69, 229, 255, 0.15),
+    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  max-height: none; /* Allow expansion */
+  overflow: visible; /* Workspace needs to show inside tile */
+}
+
+/* Prevent page from getting stuck when tiles expand */
+html,
+body {
+  overflow-y: auto !important;
+}
+
+#workspace {
+  overflow-y: auto;
+  max-height: none;
+}
+
+/* Keep grid layout flexible for expanded tiles */
+#project-registry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  padding-bottom: 20px;
+}
+
+/* Full-width expansion when inline workspace is shown */
+.app-tile-expanded {
+  width: 100% !important;
+  flex-basis: 100% !important;
+  max-width: none !important;
+  box-sizing: border-box;
+}
+
+.app-tile-expanded::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(180deg, rgba(69, 229, 255, 0.03), transparent);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Workspace container inside tile - optimized for horizontal expansion */
+.inline-workspace-container {
+  position: relative;
+  z-index: 1;
+  border: 2px solid rgba(69, 229, 255, 0.3);
+  border-radius: 14px;
+  margin-top: 12px;
+  background: linear-gradient(180deg, rgba(8, 15, 31, 0.96), rgba(5, 10, 22, 0.92));
+  backdrop-filter: blur(22px);
+  overflow: visible;
+  animation: workspaceSlideDown 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  max-height: 50vh; /* Don't exceed half viewport height */
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+}
+
+/* When workspace expands, stretch full width */
+.inline-workspace-container::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: radial-gradient(ellipse at center, transparent 60%, rgba(69, 229, 255, 0.03));
+  pointer-events: none;
+  z-index: -1;
+}
+
+@keyframes workspaceSlideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.inline-workspace-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  background: rgba(7, 14, 29, 0.9);
+  border-bottom: 1px solid rgba(69, 229, 255, 0.3);
+}
+
+.inline-workspace-toolbar span {
+  font-size: 16px;
+  font-weight: 700;
+  color: #edf4ff;
+  letter-spacing: 0.3px;
+}
+
+.close-workspace-btn {
+  background: transparent;
+  border: none;
+  color: #8ea2c8;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  transition: all 0.2s ease;
+}
+
+.close-workspace-btn:hover {
+  background: rgba(142, 162, 200, 0.1);
+  color: #edf4ff;
+}
+
+.inline-workspace-content {
+  padding: 16px;
+  flex: 1;
+  overflow-y: visible;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Mini conversation stage for inline chat */
+.mini-conversation-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+}
+
+.mini-messages {
+  flex: 1;
+  min-height: 150px; /* Reduced for horizontal layout */
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 14px;
+  background: rgba(2, 5, 13, 0.8);
+  border-radius: 12px;
+  border: 1px solid rgba(69, 229, 255, 0.2);
+}
+
+.mini-message {
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  max-width: 85%;
+  font-size: 15px;
+  line-height: 1.5;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.mini-message.user {
+  background: rgba(53, 209, 226, 0.2);
+  border: 1px solid rgba(53, 209, 226, 0.3);
+  margin-left: auto;
+}
+
+.mini-message.assistant {
+  background: rgba(78, 130, 255, 0.12);
+  border: 1px solid rgba(78, 130, 255, 0.2);
+}
+
+.mini-composer {
+  display: flex;
+  gap: 12px;
+  align-items: center; /* Center vertically */
+  padding: 14px;
+  background: rgba(2, 5, 13, 0.8);
+  border-radius: 12px;
+  border: 1px solid rgba(69, 229, 255, 0.2);
+}
+
+.mini-composer textarea {
+  flex: 1;
+  background: rgba(7, 14, 29, 0.7);
+  border: 1px solid rgba(69, 229, 255, 0.15);
+  color: #edf4ff;
+  font-size: 15px;
+  padding: 10px;
+  resize: none;
+  outline: none;
+  height: 40px; /* Fixed height for horizontal layout */
+  line-height: 1.4;
+  border-radius: 8px;
+}
+
+.mini-composer textarea::placeholder {
+  color: #8ea2c8;
+}
+
+.mini-composer button {
+  background: linear-gradient(135deg, rgba(69, 229, 255, 0.25), rgba(157, 103, 255, 0.25));
+  border: 1px solid rgba(101, 210, 255, 0.4);
+  color: #55e6ff;
+  padding: 10px 20px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.mini-composer button:hover {
+  background: linear-gradient(135deg, rgba(69, 229, 255, 0.4), rgba(157, 103, 255, 0.4));
+  transform: scale(1.05);
+}
+
+.workspace-welcome {
+  text-align: center;
+  padding: 20px;
+  color: #8ea2c8;
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+.workspace-welcome strong {
+  font-size: 20px;
+  color: #edf4ff;
+}
+
+.workspace-welcome p {
+  margin-top: 12px;
+  font-size: 15px;
+}
+
+/* Flywheel-specific styles - compact for horizontal layout */
+.flywheel-mini-panel {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.flywheel-cycle-indicator {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.cycle-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #43e9a8;
+  box-shadow: 0 0 20px rgba(67, 233, 168, 0.9);
+  animation: pulse-green 2s infinite;
+}
+
+@keyframes pulse-green {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(0.95);
+  }
+}
+
+.cycle-status {
+  font-size: 16px;
+  color: #edf4ff;
+  font-weight: 600;
+}
+
+.flywheel-summary {
+  background: rgba(67, 233, 168, 0.12);
+  border: 1px solid rgba(67, 233, 168, 0.3);
+  border-radius: 12px;
+  padding: 14px;
+  font-size: 15px;
+  color: #d0ebff;
+  line-height: 1.6;
+}
+
+.flywheel-summary strong {
+  font-size: 17px;
+  display: block;
+  margin-bottom: 6px;
+  color: #edf4ff;
+}
+
+.flywheel-summary small {
+  font-size: 13px;
+}
+
+/* Tile expansion animation */
+.app-tile {
+  transition: all 0.2s ease;
+}
+
+.app-tile-expanded .app-tile-header {
+  background: rgba(69, 229, 255, 0.08);
+  border-bottom: 1px solid rgba(69, 229, 255, 0.2);
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .inline-workspace-content {
+    max-height: 300px;
+  }
+
+  .mini-messages {
+    max-height: 180px;
+  }
+}

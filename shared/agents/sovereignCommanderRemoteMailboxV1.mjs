@@ -1,6 +1,7 @@
 import { projectSovereignCapabilityCatalogTruth } from './sovereignCommanderCapabilityParityV1.mjs';
 import { SPATIAL_PREPARE_ACTION, parseSpatialPreparationOutputV1 } from './sovereignSpatialWorkspaceV1.mjs';
 import { createHash } from 'node:crypto';
+import { types as uiHealthTypes } from 'node:util';
 import { projectMaintenanceCustodyVisibilityV1, maintenanceCustodyVisibilityLightV1 } from './maintenanceCustodyVisibilityV1.mjs';
 import { parseWindowsCalibrationRemoteV1 } from './sovereignWindowsCalibrationRemoteV1.mjs';
 import { validateSovereignWindowsReviewIdentityV1 } from './sovereignCommanderV1.mjs';
@@ -21,7 +22,9 @@ import {
   captureCoreRepairStatusRequestV1, captureCoreRepairPrepareRequestV1, sameCoreRepairContinuationV1,
 } from './sovereignMaintenanceAdmissionV1.mjs';
 import { FLEET_SUPERVISOR_ACTION, projectFleetSupervisorReceiptV1 } from './sovereignCommanderFleetGoalSupervisorReceiptV1.mjs';
-import { battleBridgeCanonicalRepositoryArgs, inspectBattleBridgeGitTopology, resolveBattleBridgeGitExecution, validateBattleBridgeLocalGitConfiguration } from './battleBridgeExecutionBoundaryV1.mjs';
+import { battleBridgeCanonicalRepositoryArgs, createBattleBridgeMinimalChildEnvironment, inspectBattleBridgeGitTopology, resolveBattleBridgeGitExecution, validateBattleBridgeLocalGitConfiguration } from './battleBridgeExecutionBoundaryV1.mjs';
+
+const UI_HEALTH_SNAPSHOT_ACTION = 'ui-health-snapshot';
 
 export const SOVEREIGN_COMMANDER_REMOTE_OPERATION = 'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION';
 export const SOVEREIGN_COMMANDER_REMOTE_PLAN_MAX_STEPS = 6;
@@ -41,8 +44,10 @@ export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS = Object.freeze([
   'repair-canonical-git-worktree-config',
   'rescue-island-readonly-boundary',
   'cpu-pressure-snapshot',
+  UI_HEALTH_SNAPSHOT_ACTION,
   'publish-controller-activity',
   'repair-ui-4173',
+  'reviewer-install-preflight',
   SPATIAL_PREPARE_ACTION,
   'restart-stephanos-runtime',
   'status-recovery-mesh',
@@ -89,6 +94,10 @@ export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS = Object.freeze([
   'preservation-converge-pr-branch',
 ]);
 
+export function strictNativeFailureExitStatusV1(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
+}
+
 const SHA_PATTERN = /^[0-9a-f]{40}$/i;
 const PROOF_HASH_PATTERN = /^[0-9a-f]{64}$/i;
 const ALLOWED_FIELDS = new Set([
@@ -116,6 +125,7 @@ const ALLOWED_FIELDS = new Set([
 const GIT = 'C:\\Program Files\\Git\\cmd\\git.exe';
 const CPU_SNAPSHOT_POWERSHELL = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 const CPU_SNAPSHOT_SCRIPT = 'scripts/windows/read-battle-bridge-cpu-pressure.ps1';
+const UI_HEALTH_SNAPSHOT_SOURCE = 'shared/agents/sovereignCommanderUiHealthSnapshotV1.mjs';
 const ORIGINAL_CUSTODY_CENSUS_SCRIPT = 'scripts/windows/inspect-original-source-custody-readonly.ps1';
 const ORIGINAL_R7_READINESS_SCRIPT = 'scripts/windows/inspect-original-r7-witness-readiness-readonly.ps1';
 const HEALTH_URL = 'http://127.0.0.1:18791/health';
@@ -148,9 +158,15 @@ function validateRemoteControllerActivity(value) {
   if (value.schemaVersion !== 'stephanos.sovereign-controller-activity-publish.v1') {
     return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_SCHEMA_INVALID', { requested: true });
   }
+  if (typeof value.controllerId !== 'string') {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_CONTROLLER_INVALID', { requested: true });
+  }
   const controllerId = text(value.controllerId);
   if (!CANONICAL_CONTROLLER_IDS.has(controllerId)) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_CONTROLLER_INVALID', { requested: true });
+  }
+  if (typeof value.runId !== 'string') {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_RUN_INVALID', { requested: true });
   }
   const runId = text(value.runId);
   if (!/^[A-Za-z0-9._-]{1,80}$/.test(runId)) {
@@ -158,6 +174,9 @@ function validateRemoteControllerActivity(value) {
   }
   if (typeof value.observedEnabled !== 'boolean') {
     return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_ENABLEMENT_INVALID', { requested: true });
+  }
+  if (typeof value.executionState !== 'string') {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_STATE_INVALID', { requested: true });
   }
   const executionState = text(value.executionState).toUpperCase();
   if (!CONTROLLER_ACTIVITY_EXECUTION_STATES.has(executionState)) {
@@ -172,9 +191,9 @@ function validateRemoteControllerActivity(value) {
     const candidate = normalized[key];
     const legacyCountCandidate = typeof candidate === 'number'
       ? candidate
-      : (typeof candidate === 'string' && /^\\d+$/.test(candidate.trim()) ? Number(candidate) : null);
+      : (typeof candidate === 'string' && /^[0-9]+$/.test(candidate.trim()) ? Number(candidate) : null);
     if (Number.isSafeInteger(legacyCountCandidate) && legacyCountCandidate >= 0 && legacyCountCandidate <= 15) {
-      if (normalized[countKey] !== undefined && Number(normalized[countKey]) !== legacyCountCandidate) {
+      if (normalized[countKey] !== undefined && normalized[countKey] !== legacyCountCandidate) {
         return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_COUNT_INVALID', { requested: true });
       }
       normalized[countKey] = legacyCountCandidate;
@@ -192,10 +211,15 @@ function validateRemoteControllerActivity(value) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_ARRAY_INVALID', { requested: true });
   }
   const laneCounts = [normalized.activeLaneCount, normalized.parkedLaneCount].filter((item) => item !== undefined);
-  if (laneCounts.some((item) => !Number.isSafeInteger(Number(item)) || Number(item) < 0 || Number(item) > 15)) {
+  if (laneCounts.some((item) => !Number.isSafeInteger(item) || item < 0 || item > 15)) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_COUNT_INVALID', { requested: true });
   }
-  const materialActionsSucceeded = Number(normalized.materialActionsSucceeded ?? 0);
+  const materialActionsSucceeded = normalized.materialActionsSucceeded === undefined
+    ? 0 : normalized.materialActionsSucceeded;
+  if (!Number.isSafeInteger(materialActionsSucceeded)
+    || materialActionsSucceeded < 0 || materialActionsSucceeded > 100_000) {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_COUNT_INVALID', { requested: true });
+  }
   const materialLaneCount = Array.isArray(normalized.materialLanes) ? normalized.materialLanes.length : 0;
   const proofRefCount = Array.isArray(normalized.proofRefs) ? normalized.proofRefs.length : 0;
   if ((materialActionsSucceeded > 0 || materialLaneCount > 0) && proofRefCount === 0) {
@@ -205,8 +229,15 @@ function validateRemoteControllerActivity(value) {
     value.materialActionsSucceeded, value.goalsAdvanced, value.sourceChanges,
     value.reviewsAdvanced, value.mergesCompleted, value.safeEligibleWorkRemaining,
   ].filter((item) => item !== undefined);
-  if (counts.some((item) => !Number.isSafeInteger(Number(item)) || Number(item) < 0 || Number(item) > 100_000)) {
+  if (counts.some((item) => !Number.isSafeInteger(item) || item < 0 || item > 100_000)) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_COUNT_INVALID', { requested: true });
+  }
+  // Outcome counters are completed-material claims, not status-only telemetry.
+  // They must not bypass proof by reporting zero material actions and lanes.
+  const materialOutcomeClaimed = ['goalsAdvanced', 'sourceChanges', 'reviewsAdvanced', 'mergesCompleted']
+    .some((key) => (normalized[key] ?? 0) > 0);
+  if (materialOutcomeClaimed && materialActionsSucceeded === 0 && materialLaneCount === 0) {
+    return fail('SOVEREIGN_COMMANDER_REMOTE_CONTROLLER_ACTIVITY_MATERIAL_PROOF_REQUIRED', { requested: true });
   }
   return Object.freeze({
     ok: true,
@@ -317,7 +348,7 @@ function run(spawnSyncFn, executable, args, options = {}) {
     ...options,
   });
   return Object.freeze({
-    ok: !result?.error && Number(result?.status) === 0,
+    ok: !result?.error && result?.status === 0,
     status: Number.isInteger(result?.status) ? result.status : null,
     stdout: String(result?.stdout || ''),
     stderr: String(result?.stderr || ''),
@@ -349,7 +380,7 @@ function sovereignCommanderRepairEnvelopeRequired(command = {}) {
 }
 
 export function sovereignCommanderRemoteNetworkTimeoutMs(command = {}, requestedTimeoutMs) {
-  const fallbackMs = command.remoteAction === SPATIAL_PREPARE_ACTION
+  const fallbackMs = [SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight'].includes(command.remoteAction)
     ? SOVEREIGN_SPATIAL_PREPARE_NETWORK_TIMEOUT_MS
     : sovereignCommanderRepairEnvelopeRequired(command)
       ? SOVEREIGN_COMMANDER_REMOTE_REPAIR_NETWORK_TIMEOUT_MS
@@ -1350,6 +1381,77 @@ const CPU_SNAPSHOT_SCRIPT_NAMES = new Set([
   'battle-bridge-sovereign-relay-daemon.mjs',
 ].map((name) => name.toLowerCase()));
 
+const UI_HEALTH_SNAPSHOT_SCHEMA = 'stephanos.ui-health-snapshot.v1';
+const UI_HEALTH_OUTCOMES = new Set(['OBSERVED', 'NONCANONICAL', 'MALFORMED', 'BODY_LIMIT_EXCEEDED', 'TIMEOUT', 'NETWORK_ERROR', 'REDIRECT_REFUSED', 'UNEXPECTED_PROTOCOL']);
+const UI_HEALTH_FRESHNESS = new Set(['CURRENT', 'STALE', 'UNKNOWN']);
+const UI_HEALTH_BLOCKERS = new Set(['NONE', 'SERVED_SOURCE_HEAD_UNPROVEN', 'SERVED_BUILD_IDENTITY_UNPROVEN', 'SERVED_BUILD_SOURCE_MISMATCH', 'UNRECOGNIZED']);
+const UI_HEALTH_BODY_BOOLEAN_FIELDS = Object.freeze([
+  'canonicalService', 'canonicalRoot', 'canonicalMount', 'canonicalIdentity',
+  'reportedOk', 'reportedRuntimeBuildCurrent', 'distEntryExists', 'distMetadataExists',
+  'gitCommitPresent', 'runtimeMarkerPresent', 'buildTimestampPresent', 'sourceFingerprintPresent',
+]);
+const UI_HEALTH_DENIED_FLAGS = Object.freeze([
+  'runtimeMutationAllowed', 'arbitraryTargetAllowed', 'privateBodyReturned',
+  'rawPathsReturned', 'secretMaterialIncluded', 'runtimeCustodyProven', 'readinessProven',
+  'unknownMeansGreen',
+]);
+const uiHealthOwnData = (value) => {
+  try {
+    if (!value || typeof value !== 'object' || uiHealthTypes.isProxy(value) || Array.isArray(value)) return null;
+    const properties = Object.getOwnPropertyDescriptors(value);
+    if (Object.values(properties).some((entry) => !Object.hasOwn(entry, 'value'))) return null;
+    return Object.fromEntries(Object.entries(properties).map(([key, entry]) => [key, entry.value]));
+  } catch { return null; }
+};
+const uiHealthHttpStatus = (value) => Number.isInteger(value) && value >= 100 && value <= 599;
+const uiHealthBoolOrNull = (value) => value === null || typeof value === 'boolean';
+const uiHealthIdentity = (values) => values.every((value) => value === true)
+  ? true : values.some((value) => value === false) ? false : null;
+export function projectUiHealthSnapshotV1(value) {
+  const input = uiHealthOwnData(value);
+  if (!input || input.schemaVersion !== UI_HEALTH_SNAPSHOT_SCHEMA
+    || input.readOnly !== true || input.finalVerdict !== 'UI_HEALTH_OBSERVATION_COMPLETE'
+    || UI_HEALTH_DENIED_FLAGS.some((name) => input[name] !== false)
+    || typeof input.capturedAtUtc !== 'string' || input.capturedAtUtc.length !== 24
+    || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(input.capturedAtUtc)
+    || !Number.isFinite(Date.parse(input.capturedAtUtc))
+    || new Date(input.capturedAtUtc).toISOString() !== input.capturedAtUtc
+    || !UI_HEALTH_OUTCOMES.has(input.healthOutcome) || !UI_HEALTH_OUTCOMES.has(input.distOutcome)
+    || (input.healthHttpStatus !== null && !uiHealthHttpStatus(input.healthHttpStatus))
+    || (input.distHttpStatus !== null && !uiHealthHttpStatus(input.distHttpStatus))
+    || UI_HEALTH_BODY_BOOLEAN_FIELDS.some((name) => !uiHealthBoolOrNull(input[name]))
+    || (input.buildFreshness !== null && !UI_HEALTH_FRESHNESS.has(input.buildFreshness))
+    || (input.blocker !== null && !UI_HEALTH_BLOCKERS.has(input.blocker))) return null;
+  if ((input.healthOutcome === 'REDIRECT_REFUSED' && !(input.healthHttpStatus >= 300 && input.healthHttpStatus <= 399))
+    || (input.distOutcome === 'REDIRECT_REFUSED' && !(input.distHttpStatus >= 300 && input.distHttpStatus <= 399))
+    || (['OBSERVED', 'NONCANONICAL', 'MALFORMED', 'BODY_LIMIT_EXCEEDED'].includes(input.healthOutcome)
+      && (input.healthHttpStatus === null || (input.healthHttpStatus >= 300 && input.healthHttpStatus <= 399)))
+    || (input.distOutcome === 'OBSERVED' && input.distHttpStatus >= 300 && input.distHttpStatus <= 399)
+    || input.canonicalIdentity !== uiHealthIdentity([input.canonicalService, input.canonicalRoot, input.canonicalMount])
+    || (input.healthOutcome === 'OBSERVED' && (input.canonicalIdentity !== true || input.healthHttpStatus === null))
+    || (input.healthOutcome === 'NONCANONICAL' && (input.canonicalIdentity === true || input.healthHttpStatus === null))
+    || (!['OBSERVED', 'NONCANONICAL'].includes(input.healthOutcome)
+      && (UI_HEALTH_BODY_BOOLEAN_FIELDS.some((name) => input[name] !== null) || input.buildFreshness !== null || input.blocker !== null))
+    || (input.distOutcome === 'OBSERVED' && input.distHttpStatus === null)
+    || ['NONCANONICAL', 'MALFORMED', 'BODY_LIMIT_EXCEEDED'].includes(input.distOutcome)) return null;
+  return Object.freeze({
+    schemaVersion: UI_HEALTH_SNAPSHOT_SCHEMA, capturedAtUtc: input.capturedAtUtc,
+    healthHttpStatus: input.healthHttpStatus, healthOutcome: input.healthOutcome,
+    ...Object.fromEntries(UI_HEALTH_BODY_BOOLEAN_FIELDS.map((name) => [name, input[name]])),
+    buildFreshness: input.buildFreshness, blocker: input.blocker,
+    distHttpStatus: input.distHttpStatus, distOutcome: input.distOutcome,
+    readOnly: true, ...Object.fromEntries(UI_HEALTH_DENIED_FLAGS.map((name) => [name, false])),
+    finalVerdict: 'UI_HEALTH_OBSERVATION_COMPLETE',
+  });
+}
+
+export function safeUiHealthSnapshotProjection(value = {}, processId = '') {
+  if (processId !== UI_HEALTH_SNAPSHOT_ACTION) return null;
+  const stdout = value?.structuredContent?.stdout;
+  if (typeof stdout !== 'string' || Buffer.byteLength(stdout, 'utf8') > 8 * 1024) return null;
+  try { return projectUiHealthSnapshotV1(JSON.parse(stdout)); } catch { return null; }
+}
+
 export function safeCpuPressureSnapshotProjection(value = {}, processId = '') {
   if (processId !== 'cpu-pressure-snapshot') return null;
   const stdout = String(value?.structuredContent?.stdout || '').trim();
@@ -1368,8 +1470,9 @@ export function safeCpuPressureSnapshotProjection(value = {}, processId = '') {
     || parsed.secretMaterialIncluded !== false
     || parsed.unknownMeansGreen !== false
     || parsed.finalVerdict !== 'BATTLE_BRIDGE_CPU_PRESSURE_SAMPLED') return null;
-  const sampleSeconds = Number(parsed.sampleSeconds);
-  const processorCount = Number(parsed.processorCount);
+  // Do not coerce missing, string or boolean native process evidence into numbers.
+  const sampleSeconds = parsed.sampleSeconds;
+  const processorCount = parsed.processorCount;
   const capturedAt = text(parsed.capturedAtUtc);
   if (!Number.isFinite(Date.parse(capturedAt))
     || !Number.isFinite(sampleSeconds) || sampleSeconds < 4 || sampleSeconds > 20
@@ -1377,18 +1480,18 @@ export function safeCpuPressureSnapshotProjection(value = {}, processId = '') {
     || !Array.isArray(parsed.rows) || parsed.rows.length > 20) return null;
   const safeRows = [];
   for (const row of parsed.rows) {
-    const pid = Number(row?.pid);
-    const parentPid = Number(row?.parentPid);
+    const pid = row?.pid;
+    const parentPid = row?.parentPid;
     const processName = text(row?.processName);
     const startedAtUtc = text(row?.startedAtUtc);
     const script = text(row?.script);
-    const cpuPercent = row?.cpuPercent === null ? null : Number(row?.cpuPercent);
+    const cpuPercent = row?.cpuPercent;
     if (!Number.isSafeInteger(pid) || pid < 1 || pid > 2_147_483_647
       || !Number.isSafeInteger(parentPid) || parentPid < 0 || parentPid > 2_147_483_647
       || !CPU_SNAPSHOT_PROCESS_NAMES.has(processName.toLowerCase())
       || (startedAtUtc && !Number.isFinite(Date.parse(startedAtUtc)))
       || (script && !CPU_SNAPSHOT_SCRIPT_NAMES.has(script.toLowerCase()))
-      || (cpuPercent !== null && (!Number.isFinite(cpuPercent) || cpuPercent < 0 || cpuPercent > 100))
+      || (cpuPercent !== null && (typeof cpuPercent !== 'number' || !Number.isFinite(cpuPercent) || cpuPercent < 0 || cpuPercent > 100))
       || typeof row?.sampleMatched !== 'boolean') return null;
     safeRows.push(Object.freeze({
       pid,
@@ -1448,11 +1551,10 @@ function safeVisibilitySnapshotProjection(value = {}, processId = '') {
     const ms = Date.parse(candidate);
     return Number.isFinite(ms) ? new Date(ms).toISOString() : '';
   };
-  const bounded = (input, max = 1_000_000) => {
-    if (input === null || input === undefined || input === '') return null;
-    const number = Number(input);
-    return Number.isSafeInteger(number) && number >= 0 && number <= max ? number : null;
-  };
+  const bounded = (input, max = 1_000_000) => (
+    typeof input === 'number' && Number.isSafeInteger(input)
+      && input >= 0 && input <= max ? input : null
+  );
   const safeState = (input, max = 160) => {
     const candidate = text(input).toUpperCase().slice(0, max);
     return /^[A-Z0-9._:-]{0,160}$/.test(candidate) ? candidate : '';
@@ -2045,8 +2147,8 @@ function safeControllerActivityPublicationProjection(value = {}, processId = '')
   const statusId = text(parsed?.statusId);
   const proofId = text(parsed?.proofId);
   const executionState = text(parsed?.executionState).toUpperCase();
-  const materialLaneCount = Number(parsed?.materialLaneCount);
-  const materialActionsSucceeded = Number(parsed?.materialActionsSucceeded);
+  const materialLaneCount = parsed?.materialLaneCount;
+  const materialActionsSucceeded = parsed?.materialActionsSucceeded;
   if (!parsed
     || parsed.schemaVersion !== 'stephanos.sovereign-controller-activity-publish.v1'
     || parsed.ok !== true
@@ -2251,7 +2353,7 @@ function safeMaintenanceFailureProjection(value = {}, expectedAction = '') {
   });
 }
 
-function safeStarfieldVrResourcePreflightProjection(value = {}) {
+export function safeStarfieldVrResourcePreflightProjection(value = {}) {
   const failureEnvelope = findFailedMaintenanceExecutionEnvelope(value);
   const executionEnvelope = findMaintenanceExecutionEnvelope(value);
   const source = Object.keys(failureEnvelope).length > 0
@@ -2260,7 +2362,9 @@ function safeStarfieldVrResourcePreflightProjection(value = {}) {
   const structured = source?.structuredContent && typeof source.structuredContent === 'object'
     ? source.structuredContent
     : {};
-  const status = Number(structured?.status);
+  const rawStatus = structured?.status;
+  // A missing, boolean or textual native child status is not proof of exit zero.
+  const status = Number.isSafeInteger(rawStatus) ? rawStatus : null;
   const stdout = String(structured?.stdout || '').trim();
   const stderr = String(structured?.stderr || '').trim();
   let parsed = null;
@@ -2584,6 +2688,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
     }
     const invalidAction = remotePlan.find((actionId) => (
       actionId === 'status'
+      || actionId === 'reviewer-install-preflight'
       || actionId === SPATIAL_PREPARE_ACTION
       || actionId === 'sovereign-windows-reviewer-calibration'
       || actionId === 'search-project'
@@ -2593,6 +2698,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
       || actionId === 'meter-status'
       || actionId === 'controller-lane-status'
       || actionId === 'cpu-pressure-snapshot'
+      || actionId === UI_HEALTH_SNAPSHOT_ACTION
       || actionId === 'publish-controller-activity'
       || actionId === CANONICAL_GIT_WORKTREE_CONFIG_INSPECT_ACTION
       || actionId === CANONICAL_GIT_WORKTREE_CONFIG_ACTION
@@ -2972,7 +3078,7 @@ export function inspectCanonicalGitWorktreeConfigV1({
       maxBuffer: 64 * 1024,
     });
     return Object.freeze({
-      ok: !result?.error && Number(result?.status) === 0,
+      ok: !result?.error && result?.status === 0,
       status: Number.isInteger(result?.status) ? result.status : null,
       stdout: String(result?.stdout || ''),
       deadlineExceeded: false,
@@ -3168,7 +3274,7 @@ export function repairCanonicalGitWorktreeConfigV1({
       maxBuffer: 64 * 1024,
     });
     return Object.freeze({
-      ok: !result?.error && Number(result?.status) === 0,
+      ok: !result?.error && result?.status === 0,
       status: Number.isInteger(result?.status) ? result.status : null,
       stdout: String(result?.stdout || ''),
     });
@@ -3624,6 +3730,85 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       originalLeaseReleased: false, privilegedWindowsWitnessCommissioned: false,
       sourceMutationAllowed: false, arbitraryShellAllowed: false,
       mergeAuthority: false, vendorMeterRequired: false,
+    });
+    return Object.freeze({
+      ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION,
+      requestId: text(shape.command.requestId), result,
+    });
+  }
+
+  if (shape.command.remoteAction === UI_HEALTH_SNAPSHOT_ACTION) {
+    const held = (blocker) => fail(blocker, {
+      remoteAction: UI_HEALTH_SNAPSHOT_ACTION, readOnly: true,
+      publicReceiptSafe: true, secretMaterialReturned: false,
+    });
+    // Execute only the authenticated head's complete immutable collector blob.
+    // The existing fixed environment suppresses hooks, replacements, lazy fetch
+    // and Node preload options. No checkout module, MCP or repair is invoked.
+    let git;
+    try { git = resolveBattleBridgeGitExecution({ environment: env }); }
+    catch { return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_SOURCE_UNAVAILABLE'); }
+    const prefix = [...git.fixedConfigArgs, ...battleBridgeCanonicalRepositoryArgs(repositoryRoot)];
+    const capture = (args) => {
+      const timeout = remainingPlanTimeoutMs(5_000);
+      if (timeout <= 0) throw new Error('UI_HEALTH_DEADLINE');
+      return run(spawnSyncFn, git.executable, [...prefix, ...args], {
+        cwd: repositoryRoot, env: git.environment, timeout, maxBuffer: 16 * 1024,
+      });
+    };
+    let committed, collectorBlob, source, sample, sourceSha256;
+    try {
+      const beforeHead = capture(['rev-parse', '--verify', 'HEAD']);
+      const beforeBranch = capture(['branch', '--show-current']);
+      if (!beforeHead.ok || text(beforeHead.stdout) !== shape.expectedHead
+        || !beforeBranch.ok || text(beforeBranch.stdout) !== 'main') {
+        return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_SOURCE_CHANGED');
+      }
+      committed = capture(['rev-parse', '--verify', observedHead + ':' + UI_HEALTH_SNAPSHOT_SOURCE]);
+      collectorBlob = text(committed.stdout);
+      if (!committed.ok || !SHA_PATTERN.test(collectorBlob)) {
+        return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_SOURCE_UNAVAILABLE');
+      }
+      const content = capture(['cat-file', 'blob', collectorBlob]);
+      const bytes = Buffer.from(content.stdout, 'utf8');
+      if (!content.ok || bytes.length < 1 || bytes.length > 16 * 1024
+        || createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex') !== collectorBlob) {
+        return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_SOURCE_UNAVAILABLE');
+      }
+      source = content.stdout;
+      sourceSha256 = createHash('sha256').update(bytes).digest('hex');
+      const timeout = remainingPlanTimeoutMs(8_000);
+      if (timeout <= 0) return planDeadlineFailure();
+      sample = run(spawnSyncFn, process.execPath, ['--input-type=module', '-'], {
+        cwd: repositoryRoot, env: createBattleBridgeMinimalChildEnvironment(env),
+        input: source + '\nconst uiHealthSnapshot = await collectUiHealthSnapshotV1();\n'
+          + 'if (!uiHealthSnapshot) throw new Error("UI_HEALTH_OBSERVATION_INVALID");\n'
+          + 'process.stdout.write(JSON.stringify(uiHealthSnapshot) + "\\n");\n',
+        timeout, maxBuffer: 8 * 1024,
+      });
+      const afterHead = capture(['rev-parse', '--verify', 'HEAD']);
+      const afterBranch = capture(['branch', '--show-current']);
+      if (!afterHead.ok || text(afterHead.stdout) !== shape.expectedHead
+        || !afterBranch.ok || text(afterBranch.stdout) !== 'main') {
+        return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_SOURCE_CHANGED');
+      }
+    } catch { return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_SOURCE_UNAVAILABLE'); }
+    const uiHealthSnapshot = sample.ok
+      ? safeUiHealthSnapshotProjection({ structuredContent: { stdout: sample.stdout } }, UI_HEALTH_SNAPSHOT_ACTION)
+      : null;
+    if (!uiHealthSnapshot) return held('SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_RECEIPT_INVALID');
+    const result = Object.freeze({
+      ok: true, finalVerdict: 'SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_OBSERVED',
+      remoteAction: UI_HEALTH_SNAPSHOT_ACTION, sourceHead: observedHead,
+      proofHash: createHash('sha256').update(JSON.stringify({
+        sourceHead: observedHead, collectorBlob, sourceSha256, uiHealthSnapshot,
+      })).digest('hex'),
+      uiHealthSnapshot, executionSurface: 'canonical-sovereign-mailbox-fixed-sampler',
+      readOnly: true, vendorMeterRequired: false, externalSaasRelayRequired: false,
+      arbitraryShellAllowed: false, sourceMutationAllowed: false,
+      mergeAuthority: false, pcRestartAuthority: false,
+      publicReceiptSafe: true, secretMaterialReturned: false,
     });
     return Object.freeze({
       ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
@@ -4159,7 +4344,9 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
         && (actionId !== FLEET_SUPERVISOR_ACTION || fleetSupervisor?.ok === true)
         && runtimeProofComplete
         && browserObservationComplete
-        && (!aiProofRequired || projection.aiCommanderAcceptance?.toolCalled === true);
+        && (!aiProofRequired || projection.aiCommanderAcceptance?.toolCalled === true)
+        && (actionId !== 'reconcile-remote-commander-parity'
+          || projection.capabilityParity?.canonicalOwnerGoal === '#2573');
       if (!proofComplete) {
         return fail('SOVEREIGN_COMMANDER_REMOTE_PLAN_RECEIPT_INVALID', {
           stepIndex: index,
@@ -4170,6 +4357,7 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
           processIdMatch: projection.processId === actionId,
           successfulStatus: projection.status === 0,
           runtimeProof: projection.runtimeProof,
+          capabilityParityPresent: projection.capabilityParity?.canonicalOwnerGoal === '#2573',
           browserObservation: projection.browserObservation,
           completedSteps: Object.freeze(completedSteps),
           publicReceiptSafe: true,
@@ -4254,6 +4442,8 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
           }
           : shape.command.remoteAction === 'sovereign-windows-reviewer-calibration'
             ? { actionId: shape.command.remoteAction, reviewIdentity: shape.command.reviewIdentity }
+            : shape.command.remoteAction === 'reviewer-install-preflight'
+              ? { actionId: 'reviewer-install-preflight', expectedMain: shape.expectedHead }
             : shape.command.remoteAction === SPATIAL_PREPARE_ACTION
               ? { actionId: SPATIAL_PREPARE_ACTION, expectedMain: shape.expectedHead }
             : { actionId: shape.command.remoteAction },
@@ -4261,6 +4451,26 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
   }, sessionId);
   if (!actionCall.ok) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_MAINTENANCE_FAILED', { status: actionCall.status });
+  }
+  if (shape.command.remoteAction === 'reviewer-install-preflight') {
+    const envelope = findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);
+    const execution = envelope?.structuredContent;
+    const receipt = parseReviewerPreflightV1(execution?.stdout, shape.expectedHead);
+    if (!receipt || envelope?.command?.plan?.processId !== 'reviewer-install-preflight'
+        || envelope.command.plan.expectedMain !== shape.expectedHead || envelope.ok !== true
+        || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+        || typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash)
+        || execution.status !== 0 || execution.signal || execution.errorCode) {
+      return fail('REVIEWER_PREFLIGHT_UNPROVEN', { remoteAction: shape.command.remoteAction,
+        publicReceiptSafe: true, secretMaterialReturned: false });
+    }
+    const result = Object.freeze({ ok: true, finalVerdict: 'REVIEWER_SOURCE_RECONSTRUCTED',
+      remoteAction: shape.command.remoteAction, sourceHead: shape.expectedHead,
+      processId: shape.command.remoteAction, status: 0, proofHash: envelope.proofHash,
+      reviewerPreflight: receipt, vendorMeterRequired: false, arbitraryShellAllowed: false,
+      mergeAuthority: false, pcRestartAuthority: false, publicReceiptSafe: true, secretMaterialReturned: false });
+    return Object.freeze({ ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION, requestId: text(shape.command.requestId), result });
   }
   if (shape.command.remoteAction === SPATIAL_PREPARE_ACTION) {
     const raw = actionCall.body?.result?.structuredContent;
@@ -4395,7 +4605,15 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     const publication = projection.controllerActivityPublication;
     const requested = shape.command.controllerActivity;
     const requestedMaterialLaneCount = Array.isArray(requested?.materialLanes) ? requested.materialLanes.length : 0;
-    const requestedMaterialActionsSucceeded = Number(requested?.materialActionsSucceeded ?? 0);
+    const requestedMaterialActionsSucceeded = requested?.materialActionsSucceeded ?? 0;
+    // A material completion needs evidence that THIS run's proof was written.
+    // A canonical status ID cannot substitute for missing or foreign proof.
+    const materialProofRequired = requestedMaterialActionsSucceeded > 0 || requestedMaterialLaneCount > 0;
+    const proofRunFragment = (requested?.runId || '').replace(/^-+|-+$/g, '') || 'unknown';
+    const requestedProofId = 'controller-' + requested?.controllerId?.slice(0, 12) + '-run-' + proofRunFragment;
+    const publicationProofBound = materialProofRequired
+      ? publication?.proofWritten === true && publication?.proofId === requestedProofId
+      : publication?.proofWritten === false && publication?.proofId === '';
     const publicationProofComplete = projection.ok === true
       && projection.finalVerdict === 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
       && PROOF_HASH_PATTERN.test(projection.proofHash)
@@ -4403,6 +4621,8 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       && projection.status === 0
       && publication?.ok === true
       && publication?.statusWritten === true
+      && publication?.statusId === `controller-${requested?.controllerId}-activity`
+      && publicationProofBound
       && publication?.controllerId === requested?.controllerId
       && publication?.runId === requested?.runId
       && publication?.executionState === requested?.executionState
@@ -5005,7 +5225,7 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       && projection.finalVerdict === 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED';
     const failureEnvelope = findFailedMaintenanceExecutionEnvelope(rawMaintenance);
     const failedProcessId = text(failureEnvelope?.command?.plan?.processId);
-    const failedStatus = Number(failureEnvelope?.structuredContent?.status);
+    const failedStatus = strictNativeFailureExitStatusV1(failureEnvelope?.structuredContent?.status);
     const boundedFailureProven = preflight?.ok === false
       && failureEnvelope?.ok === false
       && failureEnvelope?.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_FAILED'
@@ -5069,7 +5289,7 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       && projection.finalVerdict === 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED';
     const failureEnvelope = findFailedMaintenanceExecutionEnvelope(rawMaintenance);
     const failedProcessId = text(failureEnvelope?.command?.plan?.processId);
-    const failedStatus = Number(failureEnvelope?.structuredContent?.status);
+    const failedStatus = strictNativeFailureExitStatusV1(failureEnvelope?.structuredContent?.status);
     const boundedFailureProven = acceptance?.ok === false
       && acceptance.finalVerdict === 'SOVEREIGN_COMMANDER_VIRTUAL_AIR_LINK_ACCEPTANCE_FAILED'
       && failureEnvelope?.ok === false
@@ -5202,15 +5422,36 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     && runtimeProofComplete
     && observationComplete
     && (!browserObservationRequired || browserObservationCompleteForAction(projection.browserObservation))
-    && (!aiProofRequired || projection.aiCommanderAcceptance?.toolCalled === true);
+    && (!aiProofRequired || projection.aiCommanderAcceptance?.toolCalled === true)
+    && (shape.command.remoteAction !== 'reconcile-remote-commander-parity'
+      || projection.capabilityParity?.canonicalOwnerGoal === '#2573');
   if (!proofComplete) {
+    // Closed diagnostic only: exact execution proof still fails. The GitHub
+    // byte-budget compressor retains finalVerdict but can omit executionBlocker.
+    // Both carry the same fixed non-secret reason, never native stdout/stderr.
+    const receiptFailure = projection.processId && projection.processId !== shape.command.remoteAction
+      ? 'COMMANDER_ACTION_PROCESS_ID_MISMATCH'
+      : projection.ok !== true || projection.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+        ? 'COMMANDER_ACTION_COMPLETION_UNVERIFIED'
+        : !PROOF_HASH_PATTERN.test(projection.proofHash)
+          ? 'COMMANDER_ACTION_PROOF_HASH_MISSING'
+          : !projection.processId
+            ? 'COMMANDER_ACTION_PROCESS_ID_UNVERIFIED'
+            : !Number.isSafeInteger(projection.status)
+              ? 'COMMANDER_ACTION_EXIT_UNVERIFIED'
+              : projection.status !== 0
+                ? 'COMMANDER_ACTION_NATIVE_EXIT_NONZERO'
+                : 'COMMANDER_ACTION_TYPED_PROOF_UNVERIFIED';
     return fail('SOVEREIGN_COMMANDER_REMOTE_RECEIPT_INVALID', {
       remoteAction: shape.command.remoteAction,
+      finalVerdict: receiptFailure,
+      executionBlocker: receiptFailure,
       proofHashPresent: PROOF_HASH_PATTERN.test(projection.proofHash),
       processIdMatch: projection.processId === shape.command.remoteAction,
       successfulStatus: projection.status === 0,
       runtimeProof: projection.runtimeProof,
       observation: projection.observation,
+      capabilityParityPresent: projection.capabilityParity?.canonicalOwnerGoal === '#2573',
       browserObservation: projection.browserObservation,
       publicReceiptSafe: true,
       secretMaterialReturned: false,
@@ -5259,4 +5500,20 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     maintenance: projection,
     result: maintenanceResult,
   });
+}
+
+export function parseReviewerPreflightV1(stdout, expectedHead) {
+  if (typeof stdout !== 'string' || stdout.length > 1024 ||
+      typeof expectedHead !== 'string' || !/^[a-f0-9]{40}$/.test(expectedHead)) return null;
+  const line = stdout.replace(/\r?\n$/, '');
+  try {
+    const r = JSON.parse(line);
+    if (typeof r.sourceTree !== 'string' || !/^[a-f0-9]{40}$/.test(r.sourceTree) ||
+        typeof r.artifactSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.artifactSha256) ||
+        !Number.isSafeInteger(r.bytes) || r.bytes < 1 || r.bytes > 16777216) return null;
+    const safe = { state: 'SOURCE_RECONSTRUCTED', sourceHead: expectedHead,
+      sourceTree: r.sourceTree, artifactSha256: r.artifactSha256, bytes: r.bytes,
+      installedByAction: false, approvalGranted: false, enrolledByAction: false };
+    return JSON.stringify(safe) === line ? Object.freeze(safe) : null;
+  } catch { return null; }
 }

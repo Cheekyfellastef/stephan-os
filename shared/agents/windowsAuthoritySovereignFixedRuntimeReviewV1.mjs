@@ -23,6 +23,24 @@ export const WINDOWS_AUTHORITY_SOVEREIGN_FIXED_RUNTIME_3551_BLOBS_V1 = Object.fr
   'scripts/windows/SovereignMobileInstallReleaseV1.cs': '914940cee363e8eb569d76a43afcd5c88db8eef5',
 });
 const CLOSURE_3551_PATH_SET_SHA256 = '62dd881fd8f0a25dbc26f73c4750d3be047960acaccc8577e0f7a2c8220973f9';
+// The original #3649 repair adds one already-imported shared module. Its three
+// Windows postimages retain the #3551 guards and change only the bounded count
+// and exact mobile path-set pin. Neither profile grants native qualification.
+export const WINDOWS_AUTHORITY_SOVEREIGN_FIXED_RUNTIME_3649_PATHS_V1 = Object.freeze([
+  ...WINDOWS_AUTHORITY_SOVEREIGN_FIXED_RUNTIME_3551_PATHS_V1,
+]);
+export const WINDOWS_AUTHORITY_SOVEREIGN_FIXED_RUNTIME_3649_BLOBS_V1 = Object.freeze({
+  'scripts/windows/install-sovereign-fixed-runtime-v1.ps1': 'b892a02221c1e70d0ae128f6b489702f0636d4da',
+  'scripts/windows/SovereignFixedRuntimeIdentityV1.cs': '8d9b85ab47cf4135902458f6a7b1dd05bd5ca71c',
+  'scripts/windows/SovereignMobileInstallReleaseV1.cs': '5c8a9e2851f731edd4c486fd193e9c37d8427c3f',
+});
+const CLOSURE_3551_PROFILE = Object.freeze({
+  prNumber: 3551, memberLimit: 302, pathSetSha256: CLOSURE_3551_PATH_SET_SHA256,
+});
+const CLOSURE_3649_PROFILE = Object.freeze({
+  prNumber: 3649, memberLimit: 303,
+  pathSetSha256: 'e05e6363f8fb9c38cd76f5c5bf9bd8e17c595f2199969723fbb54a1a814ef36b',
+});
 const CLOSURE_3551_INTEGRATION_MEMBERS = Object.freeze([
   'integrations/openclaw/stephanos-builder-provider/lib/oc1-gateway-provider.mjs',
   'integrations/openclaw/stephanos-builder-provider/lib/oc1-repository-scout.mjs',
@@ -37,6 +55,7 @@ const SHA40 = /^[a-f0-9]{40}$/;
 const REPOSITORY = 'Cheekyfellastef/stephan-os';
 const REVIEWED_PR = 3362;
 const REVIEWED_BRANCH = 'fix/2961-fixed-runtime-closure-relay-proof-20261031';
+const CLOSURE_3649_BRANCH = 'patch-escrow/issue-2002-ccfee5b6c888';
 const MAX_SOURCE_BYTES = 256 * 1024;
 
 const text = value => typeof value === 'string' ? value.trim() : '';
@@ -94,6 +113,16 @@ function exactLineage(lineage, sourceHead, baseSha) {
     && c.behindBy === 0
     && c.baseCommitSha === baseSha
     && c.mergeBaseCommitSha === baseSha;
+}
+
+function exactClosure3649Lineage(lineage, sourceHead, baseSha) {
+  if (!exactLineage(lineage, sourceHead, baseSha)
+      || !plainDataArray(lineage.parents, 4) || lineage.parents.length < 1) return false;
+  // The authenticated caller captures these parents with the commit and the
+  // fresh ahead-only comparison. Main can be an ancestor, not a direct parent.
+  return lineage.parents.every(parent => typeof parent === 'string'
+      && SHA40.test(parent) && parent !== sourceHead)
+    && new Set(lineage.parents).size === lineage.parents.length;
 }
 
 function exactSource(source, sourceHead, path, reviewedBlobs) {
@@ -163,13 +192,13 @@ function reviewIdentity(source, findings, path) {
   ]) forbidPattern(findings, source, pattern, code, summary, path);
 }
 
-function reviewClosure3551Installer(source, findings, path) {
+function reviewClosure3551Installer(source, findings, path, profile = CLOSURE_3551_PROFILE) {
   for (const [literal, code] of [
     ["param([switch]$OperatorApproved,[string]$ExpectedMain='')", 'operator-gate'],
     ["if(-not $OperatorApproved -or $ExpectedMain -cnotmatch '^[a-f0-9]{40}$' -or", 'exact-main-gate'],
     ["$null -eq $bootstrap -or $bootstrap.SourceHead -cne $ExpectedMain -or", 'bootstrap-head-binding'],
     ["$bootstrap.SourceTree -cnotmatch '^[a-f0-9]{40}$' -or", 'bootstrap-tree-binding'],
-    ["$bootstrap.Records.Count -lt 40 -or $bootstrap.Records.Count -gt 302){throw 'FIXED_INSTALL_IMMUTABLE_APPROVAL_REQUIRED'}", 'closure-bound'],
+    [`$bootstrap.Records.Count -lt 40 -or $bootstrap.Records.Count -gt ${profile.memberLimit}){throw 'FIXED_INSTALL_IMMUTABLE_APPROVAL_REQUIRED'}`, 'closure-bound'],
     ["throw 'FIXED_INSTALL_ADMINISTRATOR_REQUIRED'", 'attended-admin-gate'],
     ["if($identity.User.Value -cne $bootstrap.OperatorSid){throw 'FIXED_INSTALL_OPERATOR_IDENTITY_CHANGED'}", 'operator-identity'],
     ["$sourceRoot='C:\\Users\\Stephan Callear\\Documents\\GitHub\\stephan-os'", 'fixed-source-root'],
@@ -189,24 +218,24 @@ function reviewClosure3551Installer(source, findings, path) {
     ["if([DateTime]::Parse($installed) -le [DateTime]::Parse($compileCompleted)){throw 'FIXED_INSTALL_TIME_ORDER_UNPROVEN'}", 'compile-install-order'],
     ["# PENDING only: true later full boot + authenticated custody IDLE + exact pins", 'pending-only'],
     ["[IO.FileStream]::new($pendingPath,'CreateNew','Write','None')", 'pending-create-only'],
-  ]) requireLiteral(findings, source, literal, `fixed-runtime-3551-installer-${code}`,
-    'The #3551 installer must retain the reviewed operator, membership, physical-source and pending-install guards.', path);
+  ]) requireLiteral(findings, source, literal, `fixed-runtime-${profile.prNumber}-installer-${code}`,
+    `The #${profile.prNumber} installer must retain the reviewed operator, membership, physical-source and pending-install guards.`, path);
 
   const rule = source.match(/\$row\.Path -cnotmatch '([^']+)'/);
   const expected = '^(?:(?:scripts|shared|stephanos-server)/[A-Za-z0-9._/-]+|package\\.json|\\.gitattributes|integrations/openclaw/stephanos-builder-provider/lib/(?:oc1-(?:gateway-provider|repository-scout)|oc2-(?:deterministic-test-build|gateway-provider))\\.mjs|src/windows/Stephanos\\.SpatialWindow/SpatialWindow\\.cpp)$';
-  if (!rule || rule[1] !== expected) findings.push(finding('fixed-runtime-3551-installer-exact-integration-membership',
+  if (!rule || rule[1] !== expected) findings.push(finding(`fixed-runtime-${profile.prNumber}-installer-exact-integration-membership`,
     'Only the two existing OC1 and two exact OC2 integration filenames may enter this installer path rule.', path));
   for (const [pattern, code] of [
     [/\b(?:Invoke-Expression|Invoke-Command|Start-Job|Restart-Computer|Stop-Computer|shutdown\.exe)\b/i, 'shell-or-restart-authority'],
     [/\b(?:Invoke-WebRequest|Invoke-RestMethod|WebClient|HttpClient|curl|wget)\b/i, 'network-authority'],
     [/\bgit(?:\.exe)?\s+(?:push|reset|clean|rebase|checkout|switch|merge|stash|fetch)\b/i, 'git-mutation'],
-  ]) forbidPattern(findings, source, pattern, `fixed-runtime-3551-installer-${code}`,
+  ]) forbidPattern(findings, source, pattern, `fixed-runtime-${profile.prNumber}-installer-${code}`,
     'The bounded installer must not acquire unrelated execution, network or Git authority.', path);
 }
 
-function reviewClosure3551Identity(source, findings, path) {
+function reviewClosure3551Identity(source, findings, path, profile = CLOSURE_3551_PROFILE) {
   for (const [literal, code] of [
-    ['const int RuntimeSourceMemberLimitV1 = 302;', 'closure-bound'],
+    [`const int RuntimeSourceMemberLimitV1 = ${profile.memberLimit};`, 'closure-bound'],
     ['const string RuntimeSourceRootV1 = @"C:\\Users\\Stephan Callear\\Documents\\GitHub\\stephan-os";', 'fixed-source-root'],
     ['const string RuntimeProtectedRootV1 = @"C:\\Program Files\\Stephanos\\SovereignFixedRuntimeV1";', 'fixed-protected-root'],
     ['return compiled<installed && installed<boot && boot<now;', 'later-boot-order'],
@@ -229,27 +258,27 @@ function reviewClosure3551Identity(source, findings, path) {
     ['pending.GitClosureSha256!=source.Closure)', 'protected-closure-binding'],
     ['string expected=relative==".git/HEAD"?"ref: refs/heads/main":executionHead;', 'physical-main-binding'],
     ['throw new InvalidOperationException("RUNTIME_SOURCE_REF_CHANGED");', 'source-ref-failclose'],
-  ]) requireLiteral(findings, source, literal, `fixed-runtime-3551-identity-${code}`,
-    'The #3551 identity validator must preserve bounded membership, physical pins, normal-operator and later-boot proof.', path);
+  ]) requireLiteral(findings, source, literal, `fixed-runtime-${profile.prNumber}-identity-${code}`,
+    `The #${profile.prNumber} identity validator must preserve bounded membership, physical pins, normal-operator and later-boot proof.`, path);
   const guard = source.match(/foreach\(var row in manifest\.Files\) \{([\s\S]*?)string path=Path\.Combine/);
   const members = guard ? [...guard[1].matchAll(/row\.Path=="([^"]+)"/g)].map(match => match[1]).sort() : [];
   const expectedMembers = ['package.json', '.gitattributes', ...CLOSURE_3551_INTEGRATION_MEMBERS,
     'src/windows/Stephanos.SpatialWindow/SpatialWindow.cpp'].sort();
   if (JSON.stringify(members) !== JSON.stringify(expectedMembers)
       || !guard?.[1].includes('Regex.IsMatch(row.Path,@"^(scripts|shared|stephanos-server)/[A-Za-z0-9._/-]+$"))')) {
-    findings.push(finding('fixed-runtime-3551-identity-exact-integration-membership',
+    findings.push(finding(`fixed-runtime-${profile.prNumber}-identity-exact-integration-membership`,
       'Native membership must admit only the existing fixed roots and the exact four OC1/OC2 integration members.', path));
   }
-  reviewClosure3551ReadOnlyNative(source, findings, path, 'identity');
+  reviewClosure3551ReadOnlyNative(source, findings, path, 'identity', profile);
 }
 
-function reviewClosure3551Mobile(source, findings, path) {
+function reviewClosure3551Mobile(source, findings, path, profile = CLOSURE_3551_PROFILE) {
   for (const [literal, code] of [
     ['ExecutionAuthorityGranted=false, EnrollmentQualified=false, ReleaseEligibilityVerified=false;', 'no-qualification-authority'],
     ['internal const string ProtectedRoot=@"C:\\Program Files\\Stephanos\\SovereignMobileInstallerV1";', 'fixed-protected-root'],
     ['internal const int PackageLimit=16777216, EvidenceLimit=1048576, BootstrapLimit=32768;', 'input-bounds'],
-    ['internal const int ExpectedPathCount=302;', 'path-count'],
-    [`internal const string ExpectedPathSetSha256="${CLOSURE_3551_PATH_SET_SHA256}";`, 'path-set-pin'],
+    [`internal const int ExpectedPathCount=${profile.memberLimit};`, 'path-count'],
+    [`internal const string ExpectedPathSetSha256="${profile.pathSetSha256}";`, 'path-set-pin'],
     ['fields["repository"]!="Cheekyfellastef/stephan-os" || fields["action"]!="INSTALL_SOVEREIGN_FIXED_RUNTIME_V1"', 'operation-binding'],
     ['row==null || row.Count!=keys.Length', 'closed-records'],
     ['paths.Sort(StringComparer.Ordinal);', 'path-order'],
@@ -272,45 +301,50 @@ function reviewClosure3551Mobile(source, findings, path) {
     ['!trusted(common.SecurityIdentifier.Value))throw new IOException("RELEASE_PROTECTED_WRITE_AUTHORITY_UNPROVEN");', 'protected-write-denial'],
     ['string[] names={"release.pin","runtime-package.json","runtime-bootstrap.ps1","release-evidence.json"};', 'fixed-file-estate'],
     ['if(file.ReadByte()!=-1 || file.Length!=size)throw new IOException("RELEASE_PROTECTED_READ_UNPROVEN");', 'retained-handle-read-bound'],
-  ]) requireLiteral(findings, source, literal, `fixed-runtime-3551-mobile-${code}`,
-    'The #3551 mobile inspector must retain exact package/target/byte membership and remain unqualified for enrollment or execution.', path);
-  reviewClosure3551ReadOnlyNative(source, findings, path, 'mobile');
+  ]) requireLiteral(findings, source, literal, `fixed-runtime-${profile.prNumber}-mobile-${code}`,
+    `The #${profile.prNumber} mobile inspector must retain exact package/target/byte membership and remain unqualified for enrollment or execution.`, path);
+  reviewClosure3551ReadOnlyNative(source, findings, path, 'mobile', profile);
 }
 
-function reviewClosure3551ReadOnlyNative(source, findings, path, kind) {
+function reviewClosure3551ReadOnlyNative(source, findings, path, kind, profile = CLOSURE_3551_PROFILE) {
   for (const [pattern, code] of [
     [/\b(?:Process\.Start|CreateProcess\w*|ShellExecute\w*|CompileAssembly\w*)\s*\(/, 'process-authority'],
     [/\b(?:WebClient|HttpClient|WebRequest|FtpWebRequest)\b/, 'network-authority'],
     [/\b(?:RegistryKey\.CreateSubKey|SetValue|DeleteValue|DeleteSubKey)\b/, 'registry-mutation'],
     [/\b(?:File\.(?:Write\w*|Delete|Move|Copy|Create)|Directory\.(?:CreateDirectory|Delete|Move))\s*\(/, 'filesystem-mutation'],
-  ]) forbidPattern(findings, source, pattern, `fixed-runtime-3551-${kind}-${code}`,
+  ]) forbidPattern(findings, source, pattern, `fixed-runtime-${profile.prNumber}-${kind}-${code}`,
     'This fixed native source must remain an identity or release-data inspector without new mutation authority.', path);
 }
 
-function reviewClosure3551(source, findings, path) {
-  if (path.endsWith('.ps1')) reviewClosure3551Installer(source, findings, path);
-  else if (path.endsWith('/SovereignFixedRuntimeIdentityV1.cs')) reviewClosure3551Identity(source, findings, path);
-  else reviewClosure3551Mobile(source, findings, path);
+function reviewClosure3551(source, findings, path, profile = CLOSURE_3551_PROFILE) {
+  if (path.endsWith('.ps1')) reviewClosure3551Installer(source, findings, path, profile);
+  else if (path.endsWith('/SovereignFixedRuntimeIdentityV1.cs')) reviewClosure3551Identity(source, findings, path, profile);
+  else reviewClosure3551Mobile(source, findings, path, profile);
 }
 
 export function analyzeWindowsAuthoritySovereignFixedRuntimeReviewV1(input = {}) {
   input = plainDataRecord(input) ? input : {};
   const closure3551 = input.prNumber === 3551;
-  const reviewedPaths = closure3551 ? WINDOWS_AUTHORITY_SOVEREIGN_FIXED_RUNTIME_3551_PATHS_V1
+  const closure3649 = input.prNumber === 3649;
+  const closureProfile = closure3649 ? CLOSURE_3649_PROFILE : closure3551 ? CLOSURE_3551_PROFILE : null;
+  const reviewedPaths = closure3649 ? WINDOWS_AUTHORITY_SOVEREIGN_FIXED_RUNTIME_3649_PATHS_V1
+    : closure3551 ? WINDOWS_AUTHORITY_SOVEREIGN_FIXED_RUNTIME_3551_PATHS_V1
     : WINDOWS_AUTHORITY_SOVEREIGN_FIXED_RUNTIME_PATHS_V1;
-  const reviewedBlobs = closure3551 ? WINDOWS_AUTHORITY_SOVEREIGN_FIXED_RUNTIME_3551_BLOBS_V1
+  const reviewedBlobs = closure3649 ? WINDOWS_AUTHORITY_SOVEREIGN_FIXED_RUNTIME_3649_BLOBS_V1
+    : closure3551 ? WINDOWS_AUTHORITY_SOVEREIGN_FIXED_RUNTIME_3551_BLOBS_V1
     : WINDOWS_AUTHORITY_SOVEREIGN_FIXED_RUNTIME_BLOBS_V1;
   const repository = text(input.repository);
   const sourceHead = text(input.sourceHead).toLowerCase();
   const baseSha = text(input.baseSha).toLowerCase();
   const eligible = repository === REPOSITORY
-    && (input.prNumber === REVIEWED_PR || closure3551)
-    && text(input.branch) === REVIEWED_BRANCH
+    && (input.prNumber === REVIEWED_PR || closure3551 || closure3649)
+    && text(input.branch) === (closure3649 ? CLOSURE_3649_BRANCH : REVIEWED_BRANCH)
     && SHA40.test(sourceHead)
     && SHA40.test(baseSha)
     && sourceHead !== baseSha
     && exactEscalation(input.analysis, reviewedPaths)
-    && exactLineage(input.lineageEvidence, sourceHead, baseSha);
+    && (closure3649 ? exactClosure3649Lineage(input.lineageEvidence, sourceHead, baseSha)
+      : exactLineage(input.lineageEvidence, sourceHead, baseSha));
 
   if (!eligible) return Object.freeze({
     schemaVersion: SCHEMA,
@@ -354,13 +388,13 @@ export function analyzeWindowsAuthoritySovereignFixedRuntimeReviewV1(input = {})
         path));
       // Bounded hostile evidence may also explain which semantic guard changed.
       // It never gains proof refs or clean status without the exact blob pin.
-      if (closure3551 && plainDataRecord(source) && typeof source.content === 'string'
+      if (closureProfile && plainDataRecord(source) && typeof source.content === 'string'
           && Buffer.byteLength(source.content, 'utf8') <= MAX_SOURCE_BYTES) {
-        reviewClosure3551(source.content, findings, path);
+        reviewClosure3551(source.content, findings, path, closureProfile);
       }
       continue;
     }
-    if (closure3551) reviewClosure3551(source.content, findings, path);
+    if (closureProfile) reviewClosure3551(source.content, findings, path, closureProfile);
     else if (path.endsWith('.ps1')) reviewInstaller(source.content, findings, path);
     else reviewIdentity(source.content, findings, path);
     proofRefs.push('proofs/windows-authority-sovereign-fixed-runtime/'

@@ -10,6 +10,8 @@ on:
       - 'scripts/windows/status-battle-bridge-github-sync.ps1'
       - 'scripts/windows/uninstall-battle-bridge-github-sync.ps1'
       - '.github/workflows/battle-bridge-github-sync-policy-proof.yml'
+      - '.github/scripts/check-event-patch-whitespace.mjs'
+      - 'scripts/check-event-patch-whitespace.test.mjs'
   push:
     paths:
       - 'scripts/battle-bridge-github-sync-*.mjs'
@@ -19,6 +21,8 @@ on:
       - 'scripts/windows/status-battle-bridge-github-sync.ps1'
       - 'scripts/windows/uninstall-battle-bridge-github-sync.ps1'
       - '.github/workflows/battle-bridge-github-sync-policy-proof.yml'
+      - '.github/scripts/check-event-patch-whitespace.mjs'
+      - 'scripts/check-event-patch-whitespace.test.mjs'
 
 permissions:
   contents: read
@@ -37,6 +41,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Check event patch whitespace
+        run: node .github/scripts/check-event-patch-whitespace.mjs
+
+      - name: Test event patch range and whitespace enforcement
+        run: node --test scripts/check-event-patch-whitespace.test.mjs
 
       - name: Parse Node sources
         run: |
@@ -67,11 +77,3 @@ jobs:
             scripts/battle-bridge-github-sync-executor.test.mjs \
             scripts/battle-bridge-github-sync-installer.test.mjs \
             shared/agents/battleBridgeGitHubRuntimeDataPreservationMailboxV1.test.mjs
-
-      - name: Check pull request patch whitespace
-        if: github.event_name == 'pull_request'
-        run: git diff --check "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}"
-
-      - name: Check pushed patch whitespace
-        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
-        run: git diff --check "${{ github.event.before }}...${{ github.sha }}"

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { types } from 'node:util';
 
 export const OPENCLAW_PROVIDER_POOL_SUCCESSOR_SPECIALIST_PATHS_V1 = Object.freeze([
   'scripts/windows/restart-approved-stephanos-runtime.ps1',
@@ -18,6 +19,10 @@ export const MONITOR_MULTIPLEXER_PR1639_SPECIALIST_PATHS_V1 = Object.freeze([
   'scripts/windows/run-stephanos-scheduled-task-windowless.vbs',
 ]);
 
+export const OPENCLAW_SHARED_CONVERSATION_PR3563_SPECIALIST_PATHS_V1 = Object.freeze([
+  'integrations/openclaw/stephanos-builder-provider/index.js',
+]);
+
 const SCHEMA = 'stephanos.openclaw-builder-provider-specialist-review-successor.v1';
 const OC9_SCHEMA = 'stephanos.openclaw-update-preflight-specialist-review.v1';
 const MULTIPLEXER_SCHEMA = 'stephanos.monitor-multiplexer-pr1639-specialist-review.v1';
@@ -32,6 +37,8 @@ const OC9_PR = 1654;
 const OC9_BRANCH = 'agent/1415-openclaw-update-preflight-v1';
 const MULTIPLEXER_PR = 1639;
 const MULTIPLEXER_BRANCH = 'codex/1585-chatgpt-monitor-admission-bridge-v1';
+const SHARED_CONVERSATION_PR = 3563;
+const SHARED_CONVERSATION_BRANCH = 'fix/1506-openclaw-shared-conversation-native-20261121';
 const MULTIPLEXER_BLOB_SHA_BY_PATH = Object.freeze({
   'scripts/windows/install-battle-bridge-monitor-multiplexer.ps1': 'df93fed4ba5af91048f1ae8f748e5d5349d5cb2e',
   'scripts/windows/run-battle-bridge-monitor-multiplexer-hidden.ps1': 'ef2a8cf5a18cdb75ff545c52a89a6b81d933cbb2',
@@ -644,7 +651,7 @@ function countMatches(source, pattern) {
 function activeTestHas(source, title, assertionPattern) {
   const uncommented = stripComments(source);
   if (/\b(?:test|it|describe)\.(?:skip|todo|only)\s*\(/.test(uncommented)) return false;
-  const escapedTitle = title.replace(/[.*+?^${}()|[\]\\]/g, '\\export function analyzeOpenClawBuilderProviderSpecialistReviewSuccessorV1(input = {}) {');
+  const escapedTitle = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const opener = new RegExp(`\\btest\\s*\\(\\s*(['\"])${escapedTitle}\\1\\s*,`);
   const match = opener.exec(uncommented);
   if (!match) return false;
@@ -952,6 +959,365 @@ return Object.freeze({
 
 export const OPENCLAW_OC2_SUCCESSOR_SPECIALIST_PATHS_V1 = OPENCLAW_OC2_SUCCESSOR_PROFILE_V1.paths;
 
+
+function sharedConversationRequireLiterals(findings, source, path, rules) {
+  const uncommented = stripComments(source);
+  for (const [literal, code] of rules) {
+    if (!uncommented.includes(literal)) findings.push(finding(code, path));
+  }
+}
+
+function sharedConversationRequireExecutablePatterns(findings, source, path, rules) {
+  const executable = executableOnly(source);
+  for (const [pattern, code] of rules) {
+    if (!pattern.test(executable)) findings.push(finding(code, path));
+  }
+}
+
+function sharedConversationForbidExecutablePatterns(findings, source, path, rules) {
+  const executable = executableOnly(source);
+  for (const [pattern, code] of rules) {
+    if (pattern.test(executable)) findings.push(finding(code, path));
+  }
+}
+
+function sharedConversationHasGatewayAlias(source) {
+  const uncommented = stripComments(source);
+  return /\b(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*api\.registerGatewayMethod\b/.test(uncommented)
+    || /\bapi\.registerGatewayMethod\s*\.\s*bind\b/.test(uncommented)
+    || /\{\s*registerGatewayMethod\s*(?::|,|\})/.test(uncommented)
+    || /\bapi\s*\[\s*['"]registerGatewayMethod['"]\s*\]/.test(uncommented)
+    || /\b[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[[^\]]+\])\s*=\s*api\.registerGatewayMethod\b/.test(uncommented);
+}
+
+function reviewSharedConversationIndex(source, path, findings) {
+  sharedConversationRequireLiterals(findings, source, path, [
+    ["const SHARED_CONVERSATION_METHOD = 'stephanos-builder-provider.sharedConversation';", 'shared-conversation-method-not-fixed'],
+    ["const SHARED_CONVERSATION_SCHEMA = 'stephanos.openclaw-shared-conversation-gateway.v1';", 'shared-conversation-schema-not-fixed'],
+    ['const SHARED_CONVERSATION_KEYS = Object.freeze([', 'shared-conversation-request-keys-not-closed'],
+    ["'schemaVersion', 'requestId', 'messageId', 'threadId', 'turnId',", 'shared-conversation-lineage-keys-missing'],
+    ["'relatedIssue', 'text', 'issuedAtUtc', 'expiresAtUtc',", 'shared-conversation-scope-keys-missing'],
+    ['SHARED_SECRET.test(params.text)', 'shared-conversation-secret-gate-missing'],
+    ['params.text.length > 1200', 'shared-conversation-text-bound-missing'],
+    ['expiry - issued > 30 * 60_000', 'shared-conversation-expiry-bound-missing'],
+    ["context.pluginId !== 'stephanos-builder-provider'", 'shared-conversation-plugin-context-gate-missing'],
+    ['context.method !== SHARED_CONVERSATION_METHOD', 'shared-conversation-method-context-gate-missing'],
+    ["!/^openclaw-gateway:[1-9][0-9]*$/.test(context.providerInstance || '')", 'shared-conversation-instance-gate-missing'],
+    ["executionSurface: 'openclaw-gateway-plugin'", 'shared-conversation-execution-surface-missing'],
+    ["replyText: 'OpenClaw Gateway received the shared conversation turn. Native assistant reasoning is not yet qualified by this handshake.'", 'shared-conversation-fixed-ack-missing'],
+    ['sourceHeadProven: false, modelResponseProven: false', 'shared-conversation-model-source-denial-missing'],
+    ["Object.keys(params).sort().join(',') !== [...SHARED_CONVERSATION_KEYS].sort().join(',')", 'shared-conversation-envelope-closure-missing'],
+  ]);
+  sharedConversationRequireExecutablePatterns(findings, source, path, [
+    [/context\.executingInsideOpenClawGateway\s*!==\s*true/, 'shared-conversation-native-context-gate-missing'],
+  ]);
+
+  const uncommented = stripComments(source);
+  const registrationCount = (uncommented.match(/\bapi\.registerGatewayMethod\s*\(/g) || []).length;
+  if (registrationCount !== 3 || sharedConversationHasGatewayAlias(source)) {
+    findings.push(finding('shared-conversation-gateway-registration-set-not-closed', path));
+  }
+  const sharedRegistration = /api\.registerGatewayMethod\s*\(\s*SHARED_CONVERSATION_METHOD\s*,\s*async\s*\(params\)\s*=>\s*receiveOpenClawSharedConversationTurn\s*\(\s*params\s*,\s*gatewayContext\(SHARED_CONVERSATION_METHOD\)\s*\)\s*,\s*\{\s*scope:\s*['"]operator\.read['"]\s*\}\s*,?\s*\)/s;
+  if (!sharedRegistration.test(uncommented)) {
+    findings.push(finding('shared-conversation-registration-binding-incomplete', path));
+  }
+
+  const authorityDenials = (uncommented.match(/arbitraryShellAllowed:\s*false,\s*sourceMutationAllowed:\s*false,\s*mergeAuthority:\s*false/g) || []).length;
+  if (authorityDenials < 2) {
+    findings.push(finding('shared-conversation-authority-denials-incomplete', path));
+  }
+  sharedConversationForbidExecutablePatterns(findings, source, path, [
+    [/\b(?:exec|execSync|execFile|spawn|spawnSync|fork)\s*\(/, 'shared-conversation-process-authority-forbidden'],
+    [/\bshell\s*:\s*true|\beval\s*\(|new\s+Function\s*\(/i, 'shared-conversation-dynamic-code-forbidden'],
+    [/\b(?:fetch|writeFile|writeFileSync|appendFile|appendFileSync|rm|rmSync|unlink|unlinkSync|rename|renameSync|createWriteStream)\s*\(/, 'shared-conversation-network-filesystem-authority-forbidden'],
+    [/\b(?:arbitraryShellAllowed|sourceMutationAllowed|mergeAuthority|sourceHeadProven|modelResponseProven)\s*:\s*true\b/, 'shared-conversation-authority-widening-forbidden'],
+  ]);
+}
+
+function analyzeSharedConversationPr3563(input, repository, prNumber, branch, sourceHead, baseSha) {
+  const reviewedPaths = OPENCLAW_SHARED_CONVERSATION_PR3563_SPECIALIST_PATHS_V1;
+  const eligible = repository === CANONICAL_REPOSITORY
+    && prNumber === SHARED_CONVERSATION_PR
+    && branch === SHARED_CONVERSATION_BRANCH
+    && FULL_SHA.test(sourceHead)
+    && FULL_SHA.test(baseSha)
+    && exactUnsupportedEscalation(input.analysis, reviewedPaths);
+  if (!eligible) return null;
+
+  const findings = [];
+  if (!exactLineage(input.lineageEvidence, sourceHead, baseSha)) {
+    findings.push(finding('shared-conversation-exact-lineage-invalid', reviewedPaths[0]));
+  }
+  const sources = Array.isArray(input.sources) ? input.sources : [];
+  if (sources.length !== 1 || !exactSource(sources[0], sourceHead, reviewedPaths[0])) {
+    findings.push(finding('shared-conversation-source-evidence-invalid', reviewedPaths[0]));
+  } else {
+    reviewSharedConversationIndex(sources[0].content, reviewedPaths[0], findings);
+  }
+  const proofRefs = Object.freeze(findings.some((item) => item.code === 'shared-conversation-source-evidence-invalid')
+    ? []
+    : [`proofs/openclaw-shared-conversation-pr3563-specialist/${reviewedPaths[0]}@${sourceHead}#${sources[0]?.blobSha || ''}`]);
+  return Object.freeze({
+    schemaVersion: 'stephanos.openclaw-shared-conversation-pr3563-specialist-review.v1',
+    eligible: true,
+    clean: findings.length === 0,
+    reviewedPaths,
+    findings: Object.freeze(findings),
+    proofRefs,
+    finalVerdict: findings.length === 0
+      ? 'OPENCLAW_SHARED_CONVERSATION_PR3563_SPECIALIST_CLEAN'
+      : 'OPENCLAW_SHARED_CONVERSATION_PR3563_SPECIALIST_FINDINGS',
+  });
+}
+
+// BEGIN exact PR #3659 reviewed-source profile.
+// This is a fixed-source specialist profile, not a parser for arbitrary future
+// delivery implementations. The separately governed bootstrap admits these six
+// complete source blobs only. Git identity AND SHA-256 bind every import, active
+// statement, alias, fixture worker and test; even an otherwise benign byte change
+// requires a new independent assessment and protected reviewer bootstrap.
+//
+// The reviewed snapshot uses bounded identities and an 8 KiB closed canonical
+// payload, with immutable root/port/envelope plans for all recipients before any
+// adapter callback. It preserves atomic durable SEND_INTENT before the single
+// effect, no replay after uncertainty, separate authenticated recipient ACK,
+// post-await binding checks, contradictory-transport checks and blocked custody.
+// Test fixtures have fixed temporary-workspace and child-worker routes. Their
+// full bytes are covered, not merely test names or asserted success markers.
+// Native recipient enrollment, live delivery and custody remain separate gates.
+const AUTO_REPLY_PR3659_REVIEWED_SOURCE_V1 = Object.freeze({
+  "shared/agents/fixtures/openclawAutoReplyCrashWorkerV1.mjs": Object.freeze({
+    gitBlobSha: 'd6cfc2462d42cca2ee5e66d28df04ef2f7707c1a',
+    sha256: '653749ee6589f84bbe85a6f181da2e36026230b85b189802ffd921bbd728097e',
+    bytes: 1593,
+  }),
+  "shared/agents/fixtures/openclawAutoReplyTestFixturesV1.mjs": Object.freeze({
+    gitBlobSha: '335de49275d9c2c91fac8d732a34f0e40060f949',
+    sha256: 'd7d79add2ed27fb0cf967c670436acde1c27d9254e8d393597d4f18a7e95fa71',
+    bytes: 2306,
+  }),
+  "shared/agents/openclawAutoReplyIntegrationV1.mjs": Object.freeze({
+    gitBlobSha: '40682d5aa2850543c45a95178b7e188d138a7575',
+    sha256: 'ef7459d21c44e7afe3bcca3c385baf5ffc4d68c20fe1711ff8571a92bdf47433',
+    bytes: 24402,
+  }),
+  "shared/agents/openclawAutoReplyIntegrationV1.test.mjs": Object.freeze({
+    gitBlobSha: '9d051b08d72d8b3877a2e897e8d39953e9073080',
+    sha256: '6c6f0818de099fd7a95253d901b8fe601b48f3512548e0c5237bcf9a3ce8ddab',
+    bytes: 42254,
+  }),
+  "shared/agents/openclawChatTunnelOwnershipHandoffV1.mjs": Object.freeze({
+    gitBlobSha: 'dac0b6641c1982e341ec8b45ff3291b77e018da5',
+    sha256: '504fb1066fd412c3ea24a3ca85826514816e47dd59bbffcd19d58d5bd561b87d',
+    bytes: 1298,
+  }),
+  "shared/agents/openclawChatTunnelOwnershipHandoffV1.test.mjs": Object.freeze({
+    gitBlobSha: '054024d3867330677d926be9c87b688204c79c69',
+    sha256: '9da3969afdabc280706fc1cdcc0389a6d47c8f67e9b33d83ae6c8ebd8884d86b',
+    bytes: 2079,
+  }),
+});
+export const OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1 = Object.freeze(
+  Object.keys(AUTO_REPLY_PR3659_REVIEWED_SOURCE_V1),
+);
+
+function exactAutoReplyPr3659Escalation(analysis) {
+  const counts = analysis?.counts;
+  const changedFileProofs = (Array.isArray(analysis?.proofRefs) ? analysis.proofRefs : [])
+    .filter((proof) => typeof proof === 'string' && proof.startsWith('proofs/changed-file/'));
+  return analysis?.schemaVersion === 'stephanos.independent-security-analysis.v1'
+    && analysis.verdict === 'findings'
+    && analysis.finalVerdict === 'INDEPENDENT_SECURITY_REVIEW_FINDINGS'
+    && counts && typeof counts === 'object' && !Array.isArray(counts)
+    && JSON.stringify(Object.keys(counts).sort()) === JSON.stringify(['P0', 'P1', 'P2'])
+    && counts.P0 === OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1.length
+    && counts.P1 === 0 && counts.P2 === 0
+    && changedFileProofs.length === OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1.length
+    && new Set(changedFileProofs).size === changedFileProofs.length
+    && OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1
+      .every((path) => changedFileProofs.includes('proofs/changed-file/' + path))
+    && exactUnsupportedEscalation(analysis, OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1)
+    && analysis.findings.every((item) => item.severity === 'P0'
+      && item.code === 'unsupported-high-risk-surface'
+      && OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1.includes(item.path));
+}
+
+function analyzeAutoReplyPr3659(input, repository, prNumber, branch, sourceHead, baseSha) {
+  const reviewedPaths = OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_PATHS_V1;
+  const eligible = repository === CANONICAL_REPOSITORY
+    && input.repository === repository
+    && prNumber === 3659 && input.prNumber === prNumber
+    && branch === 'issue-1506-autoreply-receipt-fence' && input.branch === branch
+    && FULL_SHA.test(sourceHead) && input.sourceHead === sourceHead
+    && FULL_SHA.test(baseSha) && input.baseSha === baseSha && sourceHead !== baseSha
+    && exactAutoReplyPr3659Escalation(input.analysis);
+  if (!eligible) return null;
+
+  const findings = [];
+  const proofRefs = [];
+  if (!exactLineage(input.lineageEvidence, sourceHead, baseSha)) {
+    findings.push(finding('auto-reply-pr3659-exact-lineage-invalid', reviewedPaths[0]));
+  }
+  const sources = Array.isArray(input.sources) ? input.sources : [];
+  if (sources.length !== reviewedPaths.length) {
+    findings.push(finding('auto-reply-pr3659-source-estate-mismatch', reviewedPaths[0]));
+  }
+  for (const path of reviewedPaths) {
+    const candidates = sources.filter((source) => source?.path === path);
+    const source = candidates[0];
+    const pin = AUTO_REPLY_PR3659_REVIEWED_SOURCE_V1[path];
+    if (candidates.length !== 1 || !exactSource(source, sourceHead, path, pin.gitBlobSha)
+      || source.size !== pin.bytes
+      || createHash('sha256').update(source.content, 'utf8').digest('hex') !== pin.sha256) {
+      findings.push(finding('auto-reply-pr3659-reviewed-source-evidence-invalid', path));
+      continue;
+    }
+    proofRefs.push(`proofs/openclaw-auto-reply-pr3659-specialist/${path}@${sourceHead}#${pin.gitBlobSha}:${pin.sha256}:${pin.bytes}`);
+  }
+  const clean = findings.length === 0;
+  return Object.freeze({
+    schemaVersion: 'stephanos.openclaw-auto-reply-pr3659-specialist-review.v1',
+    eligible: true, clean, reviewedPaths,
+    findings: Object.freeze(findings), proofRefs: Object.freeze(proofRefs),
+    finalVerdict: clean
+      ? 'OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_CLEAN'
+      : 'OPENCLAW_AUTO_REPLY_PR3659_SPECIALIST_FINDINGS',
+  });
+}
+// END exact PR #3659 reviewed-source profile.
+
+// BEGIN exact PR #3662 reviewed-source profile.
+// The existing governor-only reviewer cannot adjudicate the paired caretaker
+// change. This separately bootstrapped profile covers one reviewed three-file
+// snapshot, not arbitrary PowerShell or future native census implementations.
+// Both original unsupported-surface findings and the complete changed-file
+// estate must match before the wrapper may collect all three exact-head files.
+//
+// Independent source review established the original-row validation, bounded
+// invocation-local census clock, QUERY_LIMITED_INFORMATION | SYNCHRONIZE access
+// to the original opaque PID, retained-handle identity/liveness checks around
+// two identical bounded command reads, and fail-closed cleanup and completion.
+// Existing exact-match refusal, mutex re-census, lifecycle and gaming protection
+// remain in the complete source contract. The test file includes the actual
+// PowerShell behavioral regressions and the explicit normal-token witness gate.
+// Full Git/SHA-256/length identities cover every active statement and test;
+// literal markers, caller-selected pins or claimed passing results cannot qualify
+// different bytes. Changed bytes require independent review and a new protected
+// bootstrap. Qualification here grants no install, custody or runtime authority,
+// and cannot turn a hosted elevated-runner skip into a normal-token native proof.
+const GOVERNOR_PR3662_REVIEWED_SOURCE_V1 = Object.freeze({
+  'scripts/governor-progress-repair.test.mjs': Object.freeze({
+    gitBlobSha: 'd71790f5ba54ac4a5d55ff47cc4daad6f1e6c934',
+    sha256: '6915b6556f351112a62534413ca4d18de9b31326624e109d5ec3d39753bcb929',
+    bytes: 123056,
+  }),
+  'scripts/windows/run-sovereign-commander-hidden.ps1': Object.freeze({
+    gitBlobSha: '44704e7ca773c6da95b5898f275dbe3d13a486ac',
+    sha256: '11302fee747b02422dc6c2fb8fce5f5142e2bc535bffbb228d72f35751b1086e',
+    bytes: 70825,
+  }),
+  'scripts/windows/run-vr-resource-governor.ps1': Object.freeze({
+    gitBlobSha: 'b20f5b7742be28b2e4e518930184468ed54c453f',
+    sha256: '5f0221060c0f079d77158d52866ba6f6c3ffef75a46271ace543f5001976bbee',
+    bytes: 111168,
+  }),
+});
+export const GOVERNOR_PR3662_SPECIALIST_PATHS_V1 = Object.freeze(
+  Object.keys(GOVERNOR_PR3662_REVIEWED_SOURCE_V1),
+);
+const GOVERNOR_PR3662_ESCALATION_PATHS_V1 = Object.freeze(
+  GOVERNOR_PR3662_SPECIALIST_PATHS_V1.slice(1),
+);
+
+function governorPr3662WireData(value, seen = new Set(), depth = 0) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (!value || typeof value !== 'object' || types.isProxy(value)
+    || depth > 8 || seen.has(value) || seen.size >= 256) return false;
+  const array = Array.isArray(value);
+  if (array && Object.getPrototypeOf(value) !== Array.prototype) return false;
+  if (!array && Object.getPrototypeOf(value) !== Object.prototype
+    && Object.getPrototypeOf(value) !== null) return false;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (Reflect.ownKeys(descriptors).some((key) => typeof key !== 'string')) return false;
+  const keys = Object.keys(descriptors).filter((key) => !array || key !== 'length');
+  if (array && (keys.length !== value.length
+    || keys.some((key, index) => key !== String(index)))) return false;
+  seen.add(value);
+  return keys.every((key) => Object.hasOwn(descriptors[key], 'value')
+    && governorPr3662WireData(descriptors[key].value, seen, depth + 1));
+}
+
+function exactGovernorPr3662Escalation(analysis) {
+  const counts = analysis?.counts;
+  const proofRefs = analysis?.proofRefs;
+  return analysis?.schemaVersion === 'stephanos.independent-security-analysis.v1'
+    && analysis.verdict === 'findings'
+    && analysis.finalVerdict === 'INDEPENDENT_SECURITY_REVIEW_FINDINGS'
+    && (!Object.hasOwn(analysis, 'clean') || analysis.clean === false)
+    && counts && !Array.isArray(counts)
+    && JSON.stringify(Object.keys(counts).sort()) === JSON.stringify(['P0', 'P1', 'P2'])
+    && counts.P0 === 2 && counts.P1 === 0 && counts.P2 === 0
+    && Array.isArray(proofRefs) && proofRefs.length === GOVERNOR_PR3662_SPECIALIST_PATHS_V1.length
+    && new Set(proofRefs).size === proofRefs.length
+    && GOVERNOR_PR3662_SPECIALIST_PATHS_V1.every((path) => proofRefs.includes('proofs/changed-file/' + path))
+    && exactUnsupportedEscalation(analysis, GOVERNOR_PR3662_ESCALATION_PATHS_V1)
+    && analysis.findings.every((item) => item.severity === 'P0'
+      && item.code === 'unsupported-high-risk-surface'
+      && GOVERNOR_PR3662_ESCALATION_PATHS_V1.includes(item.path));
+}
+
+function analyzeGovernorPr3662(input, repository, prNumber, branch, sourceHead, baseSha) {
+  const reviewedPaths = GOVERNOR_PR3662_SPECIALIST_PATHS_V1;
+  const eligible = governorPr3662WireData(input)
+    && repository === CANONICAL_REPOSITORY && input.repository === repository
+    && prNumber === 3662 && input.prNumber === prNumber
+    && branch === 'fix/2961-governor-census-native-fallback-20261214' && input.branch === branch
+    && FULL_SHA.test(sourceHead) && input.sourceHead === sourceHead
+    && FULL_SHA.test(baseSha) && input.baseSha === baseSha && sourceHead !== baseSha
+    && exactGovernorPr3662Escalation(input.analysis);
+  if (!eligible) return null;
+
+  const findings = [];
+  if (!exactLineage(input.lineageEvidence, sourceHead, baseSha)
+    || !input.lineageEvidence.parents.every((parent) => typeof parent === 'string' && FULL_SHA.test(parent))
+    || new Set(input.lineageEvidence.parents).size !== input.lineageEvidence.parents.length) {
+    findings.push(finding('governor-pr3662-exact-lineage-invalid', reviewedPaths[0]));
+  }
+  const sources = Array.isArray(input.sources) ? input.sources : [];
+  if (sources.length !== reviewedPaths.length) {
+    findings.push(finding('governor-pr3662-source-estate-mismatch', reviewedPaths[0]));
+  }
+  for (const path of reviewedPaths) {
+    const candidates = sources.filter((source) => source?.path === path);
+    const source = candidates[0];
+    const pin = GOVERNOR_PR3662_REVIEWED_SOURCE_V1[path];
+    if (candidates.length !== 1 || !exactSource(source, sourceHead, path, pin.gitBlobSha)
+      || source.blobSha !== pin.gitBlobSha || source.size !== pin.bytes
+      || createHash('sha256').update(source.content, 'utf8').digest('hex') !== pin.sha256) {
+      findings.push(finding('governor-pr3662-reviewed-source-evidence-invalid', path));
+    }
+  }
+  const clean = findings.length === 0;
+  return Object.freeze({
+    schemaVersion: 'stephanos.governor-pr3662-specialist-review.v1',
+    eligible: true, clean, reviewedPaths,
+    findings: Object.freeze(findings),
+    // No positive partial proof survives a bad sibling or stale lineage.
+    proofRefs: Object.freeze(clean ? reviewedPaths.map((path) => {
+      const pin = GOVERNOR_PR3662_REVIEWED_SOURCE_V1[path];
+      return `proofs/governor-pr3662-specialist/${path}@${sourceHead}#${pin.gitBlobSha}:${pin.sha256}:${pin.bytes}`;
+    }) : []),
+    sourceMutationAllowed: false,
+    mergeAuthority: false,
+    runtimeMutationAllowed: false,
+    providerQualificationAuthority: false,
+    finalVerdict: clean ? 'GOVERNOR_PR3662_SPECIALIST_CLEAN' : 'GOVERNOR_PR3662_SPECIALIST_FINDINGS',
+  });
+}
+// END exact PR #3662 reviewed-source profile.
+
+
 export function analyzeOpenClawBuilderProviderSpecialistReviewSuccessorV1(input = {}) {
   const repository = text(input.repository);
   const prNumber = Number(input.prNumber);
@@ -968,6 +1334,12 @@ export function analyzeOpenClawBuilderProviderSpecialistReviewSuccessorV1(input 
   if (oc9) return oc9;
   const oc2 = OPENCLAW_OC2_SUCCESSOR_PROFILE_V1.analyze(input);
   if (oc2.eligible) return oc2;
+  const sharedConversation = analyzeSharedConversationPr3563(input, repository, prNumber, branch, sourceHead, baseSha);
+  if (sharedConversation) return sharedConversation;
+  const autoReply = analyzeAutoReplyPr3659(input, repository, prNumber, branch, sourceHead, baseSha);
+  if (autoReply) return autoReply;
+  const governor = analyzeGovernorPr3662(input, repository, prNumber, branch, sourceHead, baseSha);
+  if (governor) return governor;
   return Object.freeze({
     schemaVersion: SCHEMA, eligible: false, clean: false, reviewedPaths: Object.freeze([]), findings: Object.freeze([]), proofRefs: Object.freeze([]),
     finalVerdict: 'OPENCLAW_BUILDER_PROVIDER_SUCCESSOR_SPECIALIST_NOT_APPLICABLE',

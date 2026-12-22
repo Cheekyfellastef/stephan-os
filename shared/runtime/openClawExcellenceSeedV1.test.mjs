@@ -557,12 +557,17 @@ test('stale feed or stale source freshness cannot plant a fresh seed or show cur
     { ...feed({ statusRecords: [heartbeat(), event('INVENTORY_BOTH_AGENTS')] }), state: 'stale' },
     { ...feed({ statusRecords: [heartbeat()] }), projection: { sourceFreshness: { truth: 'STALE' } } },
     { ...feed({ statusRecords: [heartbeat()] }), errors: ['BACKEND_FEED_INVALID'] },
+    { ...feed(), state: 'deferred' },
+    { ...feed(), state: 'unavailable' },
+    { ...feed(), state: 'stale' },
   ]) {
     const seed = view(payload).openClawExcellenceSeedGrowth;
     assert.equal(seed.planted, false);
     assert.notEqual(seed.sourceTruth, 'CURRENT');
     assert.equal(seed.pressureState, 'UNKNOWN');
     assert.equal(seed.rungProofCount, null);
+    assert.match(seed.nextBestAction, /Reconcile the existing #3094 heartbeat/);
+    assert.doesNotMatch(seed.nextBestAction, /^Publish /);
     assert.deepEqual(pressure(payload), []);
   }
 });
