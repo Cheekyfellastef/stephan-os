@@ -1,10 +1,15 @@
-const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v26';
+const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v27';
 const CACHE_PREFIX = 'stephanos-spatial-workspace-v1-';
 const CORE_ASSETS = [
   './',
   './quest-entry.html',
   './holodeck-baseline-v0.mjs',
   './holodeck-room-v1.mjs',
+  './living-deck-expanded-dome-preview.mjs',
+  './living-dome-preview.html',
+  './living-dome-preview-entry.mjs',
+  './living-deck-geometry-prototype.mjs',
+  './living-deck-freight-shaft-prototype.mjs',
   './preview-camera-controls.mjs',
   './holodeck-screen-v1.mjs',
   './holodeck-panels-v1.mjs',
