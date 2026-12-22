@@ -1719,6 +1719,53 @@ test('VR Atlas changes refresh UI then require exact-head browser proof', async 
 });
 
 
+test('mixed rollout verifies Backend before the dependent Atlas browser proof', async () => {
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({
+    beforeHead: A, afterHead: B,
+    changedPaths: ['apps/vr-capability-atlas/main.js', 'stephanos-server/index.js'],
+    adapters: {
+      refreshUi: async () => { calls.push('ui'); return pass(); },
+      restartBackend: async () => { calls.push('backend'); return pass(); },
+      proveVrAtlas: async () => {
+        calls.push('atlas');
+        return calls.includes('backend') ? pass() : { ok: false, blocker: 'BACKEND_NOT_READY' };
+      },
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, ['ui', 'backend', 'atlas']);
+});
+
+test('a failed Backend never starts Atlas or marks a mixed rollout proven', async () => {
+  const result = await executePostSyncRefreshPlan({
+    beforeHead: A, afterHead: B,
+    changedPaths: ['apps/vr-capability-atlas/main.js', 'stephanos-server/index.js'],
+    adapters: {
+      refreshUi: async () => pass(),
+      restartBackend: async () => ({ ok: false, blocker: 'BACKEND_NOT_READY' }),
+      proveVrAtlas: async () => assert.fail('cannot prove Atlas against an unverified Backend'),
+    },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.blocker, 'BACKEND_NOT_READY');
+});
+
+test('legacy Atlas checkpoint is re-proven without restarting a verified Backend', async () => {
+  const T = POST_SYNC_REFRESH_TARGETS;
+  let proofs = 0;
+  const result = await executePostSyncRefreshPlan({
+    beforeHead: A, afterHead: B,
+    changedPaths: ['apps/vr-capability-atlas/main.js', 'stephanos-server/index.js'],
+    completedResults: [T.UI_4173, T.VR_ATLAS_BROWSER_PROOF, T.BACKEND_8787].map(targetId => ({ targetId, ...pass() })),
+    adapters: { proveVrAtlas: async () => { proofs++; return pass(); } },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(proofs, 1);
+  assert.equal(result.results[1].resumed, true);
+  assert.notEqual(result.results[2].resumed, true);
+});
+
 test('retained maintenance owner observer changes restart only Sovereign Commander', () => {
   const plan = classifyPostSyncRefresh([
     'scripts/sovereign-maintenance-owner-observation-v2.mjs',

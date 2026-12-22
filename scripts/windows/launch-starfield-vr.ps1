@@ -33,16 +33,54 @@ function Test-Starfield2VrBasicSteamReady {
         $steamSignature = Get-AuthenticodeSignature -LiteralPath $SteamExecutable
         if ($steamSignature.Status -ne 'Valid' -or -not $steamSignature.SignerCertificate -or
             $steamSignature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne 'Valve Corp.') { return $false }
-        $receiptPath = Join-Path $env:USERPROFILE '.stephanos\starfield2vr-temporary-steam-20261219\steam-temporary-switch-verified.json'
-        $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-        if ($receipt.state -cne 'active-verified' -or $receipt.release -cne 'official-v1.3.0') { return $false }
+        $parent = Get-Item -LiteralPath $gameRoot -ErrorAction Stop
+        if (-not $parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+
+        # Decide from observed bytes, never from the receipt's unchecked profile name.
+        # Old stock consent cannot activate the separately reviewed Xbox-capable build.
+        $stockProxySha256 = '96E712F29F23FFA31EE1611C740D523AE75972C081E1183A2CF39BE53BD00FD5'
+        $xboxProxySha256 = '7C9C04067AAE12B81D2DD2704C5424E3A052927A8765331A801EEEEFB2687720'
+        $proxyPath = Join-Path $gameRoot 'dxgi.dll'
+        $proxyFile = Get-Item -LiteralPath $proxyPath -ErrorAction Stop
+        if ($proxyFile.PSIsContainer -or ($proxyFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        $observedProxySha256 = (Get-FileHash -LiteralPath $proxyPath -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($observedProxySha256 -ieq $stockProxySha256) {
+            $receiptPath = Join-Path $env:USERPROFILE '.stephanos\starfield2vr-temporary-steam-20261219\steam-temporary-switch-verified.json'
+            $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($receipt.state -cne 'active-verified' -or $receipt.release -cne 'official-v1.3.0') { return $false }
+            $profileProxySha256 = $stockProxySha256
+        } elseif ($observedProxySha256 -ieq $xboxProxySha256) {
+            # This local record only enables the exact source-pinned profile after rollout.
+            # It is not independent review, nor evidence that Xbox or stereo is selected.
+            $receiptPath = Join-Path $env:USERPROFILE '.stephanos\starfield2vr-xbox-steam\steam-xbox-launch-profile.json'
+            if (-not (Test-BasicSteamOrdinaryPath -Path $receiptPath)) { return $false }
+            $receiptFile = Get-Item -LiteralPath $receiptPath -Force -ErrorAction Stop
+            if ($receiptFile.PSIsContainer -or $receiptFile.Length -le 0 -or $receiptFile.Length -gt 4096) { return $false }
+            $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $expectedReceipt = [ordered]@{
+                schemaVersion = 'stephanos.starfield2vr-xbox-steam-launch-profile.v1'
+                state = 'enabled'
+                profile = 'kingmemarley-v1.3.0-physical-xbox'
+                steamAppId = '1716740'
+                workflowRun = '50547832952'
+                buildArtifact = '17333952841'
+                proxySha256 = $xboxProxySha256
+                loaderSha256 = '663F021E6ACE3A5624CE1D273D4A2714BF8E42BD595DEE4481190AD2AEA31F60'
+                gameSha256 = '7E9ADB1414A8E1B325E5E1F097B9B17B78DEB7EEBEDA37A333351A43A60F9D28'
+            }
+            if ($receipt -isnot [pscustomobject] -or @($receipt.PSObject.Properties).Count -ne $expectedReceipt.Count) { return $false }
+            foreach ($key in $expectedReceipt.Keys) {
+                $property = $receipt.PSObject.Properties[$key]
+                if ($null -eq $property -or $property.Name -cne $key -or
+                    $property.Value -isnot [string] -or $property.Value -cne $expectedReceipt[$key]) { return $false }
+            }
+            $profileProxySha256 = $xboxProxySha256
+        } else { return $false }
         $targets = [ordered]@{
-            'dxgi.dll' = '96E712F29F23FFA31EE1611C740D523AE75972C081E1183A2CF39BE53BD00FD5'
+            'dxgi.dll' = $profileProxySha256
             'openxr_loader.dll' = '663F021E6ACE3A5624CE1D273D4A2714BF8E42BD595DEE4481190AD2AEA31F60'
             'Starfield.exe' = '7E9ADB1414A8E1B325E5E1F097B9B17B78DEB7EEBEDA37A333351A43A60F9D28'
         }
-        $parent = Get-Item -LiteralPath $gameRoot -ErrorAction Stop
-        if (-not $parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
         foreach ($name in $targets.Keys) {
             $target = Join-Path $gameRoot $name
             $file = Get-Item -LiteralPath $target -ErrorAction Stop

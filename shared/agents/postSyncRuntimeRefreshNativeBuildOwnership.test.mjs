@@ -503,6 +503,11 @@ if($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput($data.source,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'SOURCE_PARSE_FAILED'}
+$helperAst=[Management.Automation.Language.Parser]::ParseInput($data.governorSource,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'GOVERNOR_HELPER_PARSE_FAILED'}
+$deadline=@($helperAst.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Assert-GovernorCensusDeadlineV1'},$false))
+if($deadline.Count -ne 1){throw 'GOVERNOR_DEADLINE_UNPROVEN'}
+. ([ScriptBlock]::Create($deadline[0].Extent.Text))
 $names=@('Get-VrResourceGovernorProcesses','Test-VrResourceGovernorProcessIdentity')
 $functions=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -cin $names},$false))
 if($functions.Count -ne 2){throw 'COLLECTOR_FUNCTIONS_UNPROVEN'}
@@ -518,10 +523,16 @@ function New-FixtureGovernorRow {
   CommandLine=$closedCommand+' ';CreationDate=[DateTime]::UtcNow.AddSeconds(-2)}
 }
 function Get-CimInstance {
- param([string]$ClassName,[string]$Filter,[string]$ErrorAction)
- if($ClassName -cne 'Win32_Process' -or $Filter -cne "Name='powershell.exe'" -or $ErrorAction -cne 'Stop'){throw 'FIXTURE_FIXED_QUERY_CHANGED'}
+ param([string]$ClassName,[string]$Filter,[int]$OperationTimeoutSec,[string]$ErrorAction)
+ if($ClassName -cne 'Win32_Process' -or $Filter -cne "Name='powershell.exe'" -or $OperationTimeoutSec -ne 5 -or $ErrorAction -cne 'Stop'){throw 'FIXTURE_FIXED_QUERY_CHANGED'}
  if($scenario -ceq 'query-failure'){throw 'FIXTURE_QUERY_FAILED'}
  return $fixtureRows
+}
+# Synthetic PID rows must never reach the real native process metadata API.
+function Get-GovernorOpaquePowerShellRowV1 {
+ param($Process,$Observation,[string]$ExpectedImage)
+ Assert-GovernorCensusDeadlineV1 $Observation
+ throw 'FIXTURE_NATIVE_METADATA_DENIED'
 }
 $results=@()
 foreach($scenario in @('zero','one','multiple','opaque-first','opaque-after-match','query-failure','wrong-image','future-birth','invalid-pid','extra-command')){
@@ -547,7 +558,7 @@ foreach($scenario in @('zero','one','multiple','opaque-first','opaque-after-matc
 ConvertTo-Json -InputObject $results -Compress`;
   const result = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(loader, 'utf16le').toString('base64')],
-    { input: JSON.stringify({ source: readSource('scripts/windows/run-sovereign-commander-hidden.ps1') }),
+    { input: JSON.stringify({ source: readSource('scripts/windows/run-sovereign-commander-hidden.ps1'), governorSource: readSource('scripts/windows/run-vr-resource-governor.ps1') }),
       cwd: 'C:\\Windows\\System32', encoding: 'utf8', shell: false, windowsHide: true, timeout: 10_000, maxBuffer: 16_384 });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 0, result.stderr);

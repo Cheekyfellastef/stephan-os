@@ -1057,7 +1057,34 @@ function Get-ParentProcessInfo {
     }
 }
 
+function Get-Rdr2GamingProcess {
+    # The launcher can have a window before the renderer does. Only the actual
+    # Steam game under steamapps qualifies for the extra runner guard.
+    $self = [Diagnostics.Process]::GetCurrentProcess()
+    try { $ownerSession = $self.SessionId } finally { $self.Dispose() }
+    foreach ($game in @(Get-Process -Name 'RDR2' -ErrorAction SilentlyContinue)) {
+        try {
+            if ($game.ProcessName -ine 'RDR2' -or $game.SessionId -ne $ownerSession) { continue }
+            if ($game.Path -match '^[A-Za-z]:\\(?:[^\\]+\\)*steamapps\\common\\Red Dead Redemption 2\\RDR2\.exe$') { return $game }
+        } catch {}
+    }
+    return $null
+}
+
 function Get-FlatGameSignal {
+    $game = Get-Rdr2GamingProcess
+    if ($game) {
+        return [pscustomobject]@{
+            active = $true
+            processId = [int]$game.Id
+            processName = 'RDR2'
+            executablePath = [string]$game.Path
+            parentProcessId = 0
+            parentProcessName = ''
+            parentExecutablePath = ''
+            reason = 'known-game-process-active'
+        }
+    }
     $knownProcessNames = @(
         'Starfield',
         'Cyberpunk2077',
@@ -1101,6 +1128,7 @@ function Get-FlatGameSignal {
     }
 
     $excludedNames = @(
+        'RDR2', # Only the validated same-session Steam signal above may select this game.
         'steam',
         'steamwebhelper',
         'EpicGamesLauncher',
@@ -1420,7 +1448,7 @@ function Resolve-GamingProfile {
     $parkAllModels = $false
     $cooldown = [Math]::Max([Math]::Max(30, $CooldownSeconds), [Math]::Max(5, $ReleaseGraceSeconds))
 
-    if ($Signal.airLinkActive) {
+    if ($Signal.airLinkActive -or $process -ieq 'RDR2') {
         $name = 'vr-maximum'
         $minFree = 12288
         $parkAllModels = $true
@@ -1895,6 +1923,66 @@ function Resolve-EffectiveState {
     }
 }
 
+function Protect-Rdr2Inference {
+    param($Signal, $Effective, [switch]$ObserveOnly)
+    $result = [pscustomobject]@{ observed = 0; stopped = 0 }
+    if (-not $Effective.active -or -not $Effective.profile.parkAllModels -or
+        $Signal.gameProcessName -ine 'RDR2' -or $Effective.overrideMode -eq 'FORCE_OFF') { return $result }
+    Assert-GovernorMutationOwner
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $game = Get-Rdr2GamingProcess
+    if (-not $game -or $game.Id -ne $Signal.gameProcessId -or $game.HasExited) {
+        Set-GovernorDependencyUnknown
+        return $result
+    }
+    # Bound the entire wait budget, including retries. Retain handles before
+    # checking identity. The observer never stops a process.
+    $base = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\lib\ollama\'
+    $inventoryErrors = @()
+    $runners = @(Get-Process -Name 'llama-server' -ErrorAction SilentlyContinue -ErrorVariable inventoryErrors)
+    foreach ($failure in $inventoryErrors) {
+        if ($failure.FullyQualifiedErrorId -notlike 'NoProcessFoundForGivenName,*') {
+            Set-GovernorDependencyUnknown
+            return $result
+        }
+    }
+    foreach ($runner in $runners) {
+        try {
+            if ($clock.ElapsedMilliseconds -ge 500) { Set-GovernorDependencyUnknown; break }
+            if ($runner.SessionId -ne $game.SessionId -or $runner.HasExited) { continue }
+            # Enumeration can predate PID reuse. Pin the process first, then
+            # compare a fresh observation to that retained handle's birth time.
+            $pin = $runner.Handle
+            if (-not $pin -or $runner.HasExited) { Set-GovernorDependencyUnknown; continue }
+            $born = $runner.StartTime.ToUniversalTime().ToFileTimeUtc()
+            $fresh = Get-Process -Id $runner.Id -ErrorAction Stop
+            try {
+                if ($born -le 0 -or $fresh.SessionId -ne $game.SessionId -or
+                    $fresh.StartTime.ToUniversalTime().ToFileTimeUtc() -ne $born -or
+                    $fresh.HasExited -or $runner.HasExited -or $runner.Handle -ne $pin) {
+                    Set-GovernorDependencyUnknown
+                    continue
+                }
+            } finally { $fresh.Dispose() }
+            $path = [string]$runner.Path
+            if (-not $path) { Set-GovernorDependencyUnknown; continue }
+            if (-not $path.StartsWith($base, [StringComparison]::OrdinalIgnoreCase) -or
+                [IO.Path]::GetFileName($path) -ine 'llama-server.exe') { continue }
+            $result.observed++
+            if ($ObserveOnly -or $game.HasExited) { continue }
+            if ($clock.ElapsedMilliseconds -ge 500) { Set-GovernorDependencyUnknown; break }
+            if ($runner.HasExited -or $runner.Handle -ne $pin) { Set-GovernorDependencyUnknown; continue }
+            $runner.Kill()
+            $remaining = [int][Math]::Max(0L, 500L - $clock.ElapsedMilliseconds)
+            if (-not $runner.WaitForExit($remaining)) { Set-GovernorDependencyUnknown; break }
+            $result.stopped++
+        } catch { Set-GovernorDependencyUnknown }
+        finally { $runner.Dispose() }
+    }
+    if ($clock.ElapsedMilliseconds -ge 500) { Set-GovernorDependencyUnknown }
+    return $result
+}
+
 function Invoke-Reconcile {
     param($Signal, $Effective, $PriorState)
 
@@ -1903,6 +1991,7 @@ function Invoke-Reconcile {
     $script:governorDependencyHealthy = $true
     $script:governorNativeClock = [Diagnostics.Stopwatch]::StartNew()
     try {
+    $rdrBefore = Protect-Rdr2Inference -Signal $Signal -Effective $Effective
     Start-GovernorCpuProbeContinuity -Signal $Signal -Effective $Effective
     $gpuBefore = Get-GpuSnapshot
     $parkAllModels = [bool]($Effective.active -and $Effective.profile.parkAllModels)
@@ -1931,6 +2020,15 @@ function Invoke-Reconcile {
         ($Effective.profile.lightweightOnly -or $vramPressure)
     )
     $modelsToPark = if ($parkAllModels) { @($loadedBefore) } else { @($heavyBefore) }
+    if ($Signal.gameProcessName -eq 'RDR2' -and $parkAllModels -and -not $hardBlockRealVr) {
+        # GPU observations are independent of game identity. Recheck the game
+        # after the probes, immediately before any model unload.
+        $liveGame = Get-Rdr2GamingProcess
+        if (-not $liveGame -or $liveGame.Id -ne $Signal.gameProcessId -or $liveGame.HasExited) {
+            $modelsToPark = @()
+            Set-GovernorDependencyUnknown
+        }
+    }
 
     # Plain PowerShell array avoids the Windows PowerShell 5.1 generic-list
     # binder failure seen during post-crash reconcile.
@@ -1952,7 +2050,9 @@ function Invoke-Reconcile {
         $runtimeProcessesAfter = @()
     }
     $heavyAfter = @(Get-HeavyModels -Models $loadedAfter)
+    $rdrAfter = Protect-Rdr2Inference -Signal $Signal -Effective $Effective -ObserveOnly
     $zeroLocalModelInvariant = [bool](
+        $rdrAfter.observed -eq 0 -and
         $script:governorDependencyHealthy -and
         (-not ($Effective.active -and $parkAllModels) -or
         ($loadedAfter.Count -eq 0 -and (-not $hardBlockRealVr -or $runtimeProcessesAfter.Count -eq 0)))
@@ -1962,8 +2062,8 @@ function Invoke-Reconcile {
         $priorReappearanceCount = [int]$PriorState.reappearanceCount
     }
     $runtimeReappearanceDetected = [bool](
-        $hardBlockRealVr -and
-        [int]$runtimeSuppression.processCountBefore -gt 0 -and
+        (($hardBlockRealVr -and [int]$runtimeSuppression.processCountBefore -gt 0) -or
+         $rdrBefore.observed -gt 0 -or $rdrAfter.observed -gt 0) -and
         $PriorState -and
         [bool]$PriorState.active -and
         $null -ne $PriorState.PSObject.Properties['localModelAllowed'] -and
@@ -2022,9 +2122,9 @@ function Invoke-Reconcile {
         ReappearanceDetected = $reappearanceDetected
         ReappearanceCount = $reappearanceCount
         OllamaRuntimeHardBlocked = $hardBlockRealVr
-        OllamaRuntimeProcessCountBefore = [int]$runtimeSuppression.processCountBefore
-        OllamaRuntimeProcessCountAfter = [int]$runtimeProcessesAfter.Count
-        OllamaRuntimeStoppedCount = [int]$runtimeSuppression.stoppedProcessCount
+        OllamaRuntimeProcessCountBefore = [int]$runtimeSuppression.processCountBefore + $rdrBefore.observed
+        OllamaRuntimeProcessCountAfter = [int]$runtimeProcessesAfter.Count + $rdrAfter.observed
+        OllamaRuntimeStoppedCount = [int]$runtimeSuppression.stoppedProcessCount + $rdrBefore.stopped
         OllamaExecutable = $ollamaExecutable
         Reason = [string]$Effective.reason
         OverrideMode = [string]$Effective.overrideMode

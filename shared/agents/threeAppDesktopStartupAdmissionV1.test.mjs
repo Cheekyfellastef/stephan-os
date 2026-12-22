@@ -10,7 +10,7 @@ import { collectPostSyncRefreshDebt, inspectPostSyncRefreshCompletion, resolvePo
 
 const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
 const OPTIONAL = ['spatial-resident', 'desktop-plugin-host'];
-const TARGETS = ['stephanos-ui-4173', 'vr-capability-atlas-browser-proof', 'stephanos-backend-8787',
+const TARGETS = ['stephanos-ui-4173', 'stephanos-backend-8787', 'vr-capability-atlas-browser-proof',
   'mission-orchestrator-worker', 'github-command-mailbox', 'sovereign-commander', 'natural-reload'];
 const PATHS = ['style.css', 'apps/vr-capability-atlas/index.html', 'stephanos-server/server.js',
   'scripts/mission-orchestrator-worker.mjs', 'scripts/battle-bridge-github-command-mailbox.mjs',
