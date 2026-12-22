@@ -48,4 +48,3 @@ function carFixture(clearance) {
 }
 
 export {carFixture};
-

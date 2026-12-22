@@ -61,4 +61,3 @@ export function preview(doc, raf, cancel){
  for(const node of controls)node.addEventListener('click',()=>action(node.dataset.action));
  return {action,snapshot:()=>rig?.snapshot()??null};
 }
-
