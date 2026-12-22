@@ -175,6 +175,7 @@ export default function AgentsTile({
       <p className="muted">{view.operatorSummary || 'No agent projection available.'}</p>
       <AgentsWorkspaceCanvas
         view={agentsWorkspaceView}
+        dashboardFeed={workspaceFeed}
         selectedAgentId={workspaceSelectedAgentId || selectedAgentId}
         onSelectAgent={handleWorkspaceSelectAgent}
       />

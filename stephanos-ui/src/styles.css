@@ -7639,12 +7639,6 @@ pre {
   .uplift-workspace--deluxe .agent-deluxe-card-grid {
     grid-template-columns: 1fr;
   }
-
-  .uplift-workspace--deluxe .conveyor-stage__count {
-    position: absolute;
-    top: -8px;
-    right: -8px;
-  }
 }
 
 /* Reduced motion */

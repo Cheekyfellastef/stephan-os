@@ -111,52 +111,105 @@ function AgentCard({ agent, isSelected, onClick }) {
   );
 }
 
-// Conveyor goal stage component
-function ConveyorGoalStage({ stage, progress }) {
-  const stages = [
-    { id: 'intake', label: 'Intake', icon: '📥' },
-    { id: 'qualified', label: 'Qualified', icon: '✅' },
-    { id: 'building', label: 'Building', icon: '🔨' },
-    { id: 'review', label: 'Review', icon: '👀' },
-    { id: 'ready', label: 'Ready', icon: '🚀' },
-    { id: 'merged', label: 'Merged', icon: '✨' },
-  ];
+const CONVEYOR_SCHEMA = 'stephanos.goal-build-conveyor-overview.v1';
+const FEED_SCHEMA = 'stephanos.shared-workspace-dashboard-feed.v1';
+const STAGE_IDS = ['admission', 'select', 'claim', 'pickup', 'edit', 'test', 'commit', 'proof', 'merge'];
+const GOAL_CLASSIFICATIONS = [
+  ['open', 'Open'], ['eligible', 'Labelled eligible'], ['active', 'Active or selected'],
+  ['held', 'Held'], ['dependency', 'Waiting on dependency'], ['approval', 'Waiting on approval'],
+  ['unknown', 'Unclassified'],
+];
+const displayText = value => typeof value === 'string' ? value.trim().slice(0, 240) : '';
+const time = value => typeof value === 'string' ? Date.parse(value) : NaN;
+const validCount = value => Number.isInteger(value) && value >= 0 ? value : null;
 
+// Same payload already read by AgentsTile. Display only; none of these fields
+// can advance a goal, grant work, or attest a release.
+export function readAgentsProgrammeEvidence(feed, now = Date.now()) {
+  const dashboard = feed?.projection;
+  const overview = dashboard?.goalBuildConveyorOverview;
+  if (feed?.schemaVersion !== FEED_SCHEMA || feed.readOnly !== true
+    || !['ready', 'stale'].includes(feed.state) || dashboard?.readOnly !== true
+    || overview?.schemaVersion !== CONVEYOR_SCHEMA || overview.readOnly !== true) return null;
+  if (!Array.isArray(overview.stages) || overview.stages.length !== STAGE_IDS.length
+    || STAGE_IDS.some(id => overview.stages.filter(stage => stage?.id === id && displayText(stage.label)).length !== 1)) return null;
+
+  const at = time(overview.generatedAtUtc);
+  const maxAge = overview.maxAgeMs;
+  if (!Number.isInteger(maxAge) || maxAge < 1000 || maxAge > 600000 || !Number.isFinite(at) || at > now) return null;
+  const current = feed.state === 'ready' && now - at <= maxAge;
+  const observedNow = expiry => current && Number.isFinite(time(expiry))
+    && time(expiry) >= now && time(expiry) <= at + maxAge;
+  const stages = overview.stages.map(stage => {
+    const operational = stage.operational;
+    const label = displayText(stage.label);
+    let status = 'Unknown';
+    if (['PROVEN', 'BLOCKED'].includes(stage.state)) {
+      status = observedNow(stage.expiresAtUtc)
+        ? (stage.state === 'PROVEN' ? 'Checkpoint evidenced' : 'Blocked checkpoint')
+        : 'Stale checkpoint evidence';
+    } else if (operational?.truth === 'CURRENT' && observedNow(operational.expiresAtUtc)
+      && Number.isFinite(time(operational.observedAtUtc)) && time(operational.observedAtUtc) <= now) {
+      status = displayText(operational.label) || 'Reported observation';
+    } else if (operational || stage.state === 'STALE' || !current) {
+      status = 'Current evidence unavailable';
+    } else if (stage.state === 'DIAGNOSTIC' || stage.state === 'WAITING') {
+      status = stage.state === 'DIAGNOSTIC' ? 'Diagnostic report only' : 'Waiting for prerequisite';
+    }
+    return { id: stage.id, label, status };
+  });
+  const blocker = overview.bottleneck;
+  const currentBlocker = blocker && displayText(blocker.title)
+    && ((Number.isInteger(blocker.gateId) && observedNow(blocker.expiresAtUtc))
+      || (blocker.gateId === null && overview.buildLive === true && observedNow(overview.buildExpiresAtUtc)))
+    ? { title: displayText(blocker.title), reason: displayText(blocker.reason), owner: displayText(blocker.owner) } : null;
+
+  return {
+    current,
+    stages,
+    classifications: GOAL_CLASSIFICATIONS.map(([key, label]) => ({
+      label, count: validCount(overview.queueCounts?.[key]),
+    })),
+    uncertainGoalCount: validCount(overview.uncertainGoalCount),
+    currentBlocker,
+    historicalBlocker: displayText(overview.lastReportedBlocker),
+    // These are published attention reasons, not severity or fleet-wide blockage.
+    attention: Array.isArray(dashboard.operatorAttention?.blockers)
+      ? [...new Set(dashboard.operatorAttention.blockers.map(displayText).filter(Boolean))].slice(0, 4) : [],
+  };
+}
+
+function CanonicalProgrammeStages({ evidence }) {
+  const hasCounts = evidence.classifications.some(metric => metric.count !== null);
   return (
     <section className="conveyor-goal-track" data-testid="conveyor-goals">
       <div className="conveyor-goal-track__header">
         <span className="uplift-kicker">GOAL CONVEYOR</span>
-        <h4>Active Goal Pipeline</h4>
-        <span>{countLabel(stage?.totalGoals)} goals in pipeline</span>
+        <h4>Programme handoffs</h4>
+        <p>{evidence.current ? 'Reported checkpoint and cycle observations.' : 'Stale overview. No current handoffs established.'}</p>
       </div>
-
+      {hasCounts ? (
+        <div className="conveyor-goal-track__header">
+          <strong>Durable goal classifications</strong>
+          <p>Not worker queue depth or counts by stage. {countLabel(evidence.uncertainGoalCount)} stale or unverified records.</p>
+          <dl>{evidence.classifications.map(metric => (
+            <div key={metric.label}><dt>{metric.label}</dt><dd>{countLabel(metric.count)}</dd></div>
+          ))}</dl>
+        </div>
+      ) : <p>Goal classifications unavailable.</p>}
       <div className="conveyor-goal-stages">
-        {stages.map((s) => {
-          const stageProgress = progress?.[s.id] ?? {};
-          return (
-            <div key={s.id} className={`conveyor-stage ${stageProgress.count > 0 ? 'has-goals' : ''}`}>
-              <div className="conveyor-stage__header">
-                <span className="conveyor-stage__icon">{s.icon}</span>
-                <strong>{s.label}</strong>
-                <span className="conveyor-stage__count">{countLabel(stageProgress.count)}</span>
-              </div>
-              {stageProgress.items && stageProgress.items.length > 0 ? (
-                <ul className="conveyor-stage__list">
-                  {stageProgress.items.slice(0, 4).map((goal, gi) => (
-                    <li key={gi} title={goal.description}>
-                      <span className="conveyor-goal-id">#{goal.id}</span>
-                      <span className="conveyor-goal-title">{goal.title}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
+        {evidence.stages.map(stage => (
+          <div key={stage.id} className="conveyor-stage" data-programme-stage={stage.id}>
+            <div className="conveyor-stage__header">
+              <strong>{stage.label}</strong><span className="conveyor-stage__count">{stage.status}</span>
             </div>
-          );
-        })}
+          </div>
+        ))}
       </div>
     </section>
   );
 }
+
 
 // Blocker impact radar component
 function BlockerImpactRadar({ blockers }) {
@@ -260,7 +313,7 @@ function EventTimelineFlywheel({ events }) {
 }
 
 // Executive overview component
-function ExecutiveOverview({ stats, summary }) {
+function ExecutiveOverview({ stats, summary, programmeEvidence }) {
   const hasRuntimeRoster = Number.isInteger(stats.runtimeVisibleAgents) && stats.runtimeVisibleAgents > 0;
   const acting = hasRuntimeRoster && Number.isInteger(stats.actingAgents) && stats.actingAgents >= 0
     && stats.actingAgents <= stats.runtimeVisibleAgents ? stats.actingAgents : 'UNKNOWN';
@@ -274,9 +327,9 @@ function ExecutiveOverview({ stats, summary }) {
         </article>
 
         <article className="executive-stat-card">
-          <span className="executive-stat-label">Goals in Pipeline</span>
-          <strong className="executive-stat-value">{countLabel(stats.totalGoals)}</strong>
-          <small>across stages</small>
+          <span className="executive-stat-label">Open goal records</span>
+          <strong className="executive-stat-value">{countLabel(programmeEvidence?.classifications[0]?.count)}</strong>
+          <small>{programmeEvidence?.current ? 'durable goal classification' : 'current count not established'}</small>
         </article>
 
         <article className="executive-stat-card">
@@ -306,7 +359,8 @@ function ExecutiveOverview({ stats, summary }) {
 export default function AgentsWorkspaceCanvas({
   view,
   selectedAgentId = '',
-  onSelectAgent
+  onSelectAgent,
+  dashboardFeed,
 }) {
   const agents = Array.isArray(view?.agents) ? view.agents : [];
   const selected = agents.find((agent) => agent.agentId === selectedAgentId)
@@ -316,7 +370,7 @@ export default function AgentsWorkspaceCanvas({
   const stats = view?.stats || {};
 
   // Extract deluxe data from view
-  const conveyorData = view?.conveyor || { stage: {}, progress: {} };
+  const programmeEvidence = readAgentsProgrammeEvidence(dashboardFeed);
   const blockers = Array.isArray(view?.blockers) ? view.blockers : null;
   const proofs = Array.isArray(view?.proofs) ? view.proofs : null;
   const timelineEvents = Array.isArray(view?.timeline) ? view.timeline : [];
@@ -351,7 +405,7 @@ export default function AgentsWorkspaceCanvas({
       </header>
 
       {/* Executive Overview Stats */}
-      <ExecutiveOverview stats={stats} summary={view?.executiveSummary} />
+      <ExecutiveOverview stats={stats} summary={view?.executiveSummary} programmeEvidence={programmeEvidence} />
 
       {/* Main content grid */}
       <div className="uplift-deluxe-grid">
@@ -379,15 +433,55 @@ export default function AgentsWorkspaceCanvas({
 
         {/* Right column: Conveyor, Blockers, Proofs, Timeline */}
         <aside className="uplift-deluxe-sidebar">
-          {conveyorData ? (
-            <ConveyorGoalStage stage={conveyorData.stage} progress={conveyorData.progress} />
-          ) : null}
+          {programmeEvidence ? (
+            <CanonicalProgrammeStages evidence={programmeEvidence} />
+          ) : (
+            <section className="conveyor-goal-track" data-testid="conveyor-evidence-unavailable">
+              <div className="conveyor-goal-track__header">
+                <span className="uplift-kicker">GOAL CONVEYOR</span>
+                <h4>Stage evidence unavailable</h4>
+                <p>Programme stage assignments and counts are not published in this Agents view.</p>
+              </div>
+            </section>
+          )}
 
           {blockers?.length > 0 ? (
             <BlockerImpactRadar blockers={blockers} />
-          ) : null}
+          ) : (
+            <section className="blocker-impact-radar" data-testid="blocker-evidence-summary">
+              <div className="uplift-section-heading"><div>
+                <span className="uplift-kicker">BLOCKER RADAR</span>
+                <h4>Fleet-wide severity evidence unavailable</h4>
+              </div></div>
+              <p>Agent gap reports do not establish fleet-wide blocker severity.</p>
+              {programmeEvidence?.currentBlocker ? (
+                <div><strong>Current programme bottleneck: {programmeEvidence.currentBlocker.title}</strong>
+                  <p>{programmeEvidence.currentBlocker.reason || 'Reason unavailable'} · {programmeEvidence.currentBlocker.owner || 'Owner unknown'}</p>
+                </div>
+              ) : <p>Current programme bottleneck unverified.</p>}
+              {programmeEvidence?.historicalBlocker ? <p>Last reported build blocker (historical): {programmeEvidence.historicalBlocker}</p> : null}
+              {programmeEvidence?.attention.length > 0 ? (
+                <div><strong>{programmeEvidence.current ? 'Reported operator attention reasons' : 'Historical operator attention reasons'}</strong>
+                  <ul>{programmeEvidence.attention.map(reason => <li key={reason}>{reason}</li>)}</ul>
+                </div>
+              ) : null}
+              {selected?.currentGaps?.length > 0 ? (
+                <div><strong>{selected.displayName}: reported gaps</strong>
+                  <ul>{selected.currentGaps.slice(0, 3).map((gap, index) => (
+                    <li key={index}>{gap.summary || 'Gap details unavailable'}</li>
+                  ))}</ul>
+                </div>
+              ) : <p>No current gap report for the selected agent is available here.</p>}
+            </section>
+          )}
 
           <ProofLadder proofs={proofs} />
+          {proofs === null && selected ? (
+            <p className="muted" data-testid="agent-proof-reference-summary">
+              {selected.displayName}: {evidenceCountLabel(selected.proofCount, selected.sharedWorkspaceTruth)} reported proof references.
+              See Shared Workspace Proof Index for available claims; references do not verify release stages.
+            </p>
+          ) : null}
 
           <EventTimelineFlywheel events={timelineEvents} />
         </aside>

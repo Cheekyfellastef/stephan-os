@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
-import AgentsWorkspaceCanvas from './AgentsWorkspaceCanvas';
+import AgentsWorkspaceCanvas, { readAgentsProgrammeEvidence } from './AgentsWorkspaceCanvas';
+import { projectGoalBuildConveyorOverviewV1 } from '../../../shared/agents/goalBuildConveyorOverviewV1.mjs';
 import { deriveAgentsWorkspaceView } from '../../../shared/runtime/upliftWorkspaceProjectionV1.mjs';
 
 describe('AgentsWorkspaceCanvas Deluxe Upgrade', () => {
@@ -69,8 +70,7 @@ describe('AgentsWorkspaceCanvas Deluxe Upgrade', () => {
       expect(screen.getByText('Runtime-visible agents')).toBeInTheDocument();
       expect(screen.getByText('Reported acting: 1')).toBeInTheDocument();
       expect(screen.getByText('2')).toBeInTheDocument();
-      expect(screen.getByText('Goals in Pipeline')).toBeInTheDocument();
-      expect(screen.getByText('4')).toBeInTheDocument();
+      expect(screen.getByText('Open goal records')).toBeInTheDocument();
     });
 
     it('displays executive summary when provided', () => {
@@ -119,24 +119,52 @@ describe('AgentsWorkspaceCanvas Deluxe Upgrade', () => {
     });
   });
 
-  describe('Conveyor Goal Stage', () => {
-    it('renders conveyor with goal stages', () => {
-      render(<AgentsWorkspaceCanvas view={baseView} />);
+  describe('Canonical programme overview', () => {
+    const at = Date.now();
+    const time = new Date(at).toISOString();
+    const dashboard = {
+      readOnly: true,
+      goalEstate: {
+        schemaVersion: 'stephanos.goal-dashboard-estate-summary.v1',
+        totalOpenGoals: 4, stateCounts: { eligible: 0, active: 2 },
+        goals: [{ statusTruth: 'STALE', observedAtUtc: time }],
+      },
+      stephanosBuildTruth: {
+        schemaVersion: 'stephanos.sovereign-build-truth.v1',
+        truth: 'CURRENT', state: 'BLOCKED', observedAtUtc: time, blockers: ['Qualified build report'],
+      },
+      operatorAttention: { blockers: ['Missing evidence in one goal record'] },
+    };
+    const overview = projectGoalBuildConveyorOverviewV1(dashboard, { nowMs: at });
+    const feed = {
+      schemaVersion: 'stephanos.shared-workspace-dashboard-feed.v1', readOnly: true, state: 'ready',
+      projection: { ...dashboard, goalBuildConveyorOverview: overview },
+    };
 
-      expect(screen.getByText('GOAL CONVEYOR')).toBeInTheDocument();
-      expect(screen.getByText('Intake')).toBeInTheDocument();
-      expect(screen.getByText('Building')).toBeInTheDocument();
+    it('renders the producer flow and durable classifications, not per-stage counts', () => {
+      const view = deriveAgentsWorkspaceView({ payload: feed, finalAgentView: {} });
+      render(<AgentsWorkspaceCanvas view={view} dashboardFeed={feed} />);
+      const conveyor = within(screen.getByTestId('conveyor-goals'));
+      expect(conveyor.getByText('Admission')).toBeInTheDocument();
+      expect(conveyor.getByText('Protected merge')).toBeInTheDocument();
+      expect(screen.getByTestId('conveyor-goals').querySelectorAll('[data-programme-stage]')).toHaveLength(9);
+      expect(conveyor.getByText('0')).toBeInTheDocument();
+      expect(conveyor.getByText(/Not worker queue depth or counts by stage/)).toBeInTheDocument();
+      expect(screen.getByText('Current programme bottleneck: Build flow held')).toBeInTheDocument();
+      expect(screen.getByText('Missing evidence in one goal record')).toBeInTheDocument();
+      expect(within(screen.getByTestId('proof-ladder')).getAllByText('UNPROVEN')).toHaveLength(5);
     });
 
-    it('displays goal count per stage', () => {
-      render(<AgentsWorkspaceCanvas view={baseView} />);
-
-      // Should show counts in conveyor stages
-      const conveyors = screen.getAllByTestId('conveyor-goals');
-      expect(conveyors.length).toBeGreaterThan(0);
+    it('keeps stale and expired observations out of current status and rejects invalid contracts', () => {
+      expect(readAgentsProgrammeEvidence({ ...feed, state: 'stale' }, at)).toMatchObject({
+        current: false, currentBlocker: null, historicalBlocker: 'Qualified build report',
+      });
+      expect(readAgentsProgrammeEvidence(feed, at + 600001).currentBlocker).toBeNull();
+      expect(readAgentsProgrammeEvidence(null, at)).toBeNull();
+      expect(readAgentsProgrammeEvidence({ ...feed, projection: { ...feed.projection,
+        goalBuildConveyorOverview: { ...overview, readOnly: false } } }, at)).toBeNull();
     });
   });
-
   describe('Blocker Impact Radar', () => {
     it('renders blocker radar when blockers exist', () => {
       render(<AgentsWorkspaceCanvas view={baseView} />);
@@ -302,4 +330,25 @@ describe('AgentsWorkspaceCanvas Deluxe Upgrade', () => {
       expect(container.querySelector('.agent-constellation-bg')).toBeInTheDocument();
     });
   });
+});
+
+
+it('labels unsupported fleet scopes and shows available per-agent evidence without granting release proof', () => {
+  const view = deriveAgentsWorkspaceView({
+    payload: {
+      schemaVersion: 'stephanos.shared-workspace-dashboard-feed.v1', state: 'stale',
+      records: { eventRecords: [{
+        participantId: 'review-agent', missionId: 'earlier-mission', timestampUtc: '2026-12-21T10:00:00Z',
+        eventKind: 'capability-gap', truth: 'STALE', proofRefs: ['fixture-proof'], summary: 'Reported read-only gap',
+      }] },
+    },
+    finalAgentView: { visibleAgents: [{ agentId: 'review-agent', displayName: 'Review agent', acting: false }] },
+  });
+  render(<AgentsWorkspaceCanvas view={view} selectedAgentId="review-agent" />);
+  expect(screen.getByTestId('conveyor-evidence-unavailable')).toHaveTextContent('Stage evidence unavailable');
+  const radar = within(screen.getByTestId('blocker-evidence-summary'));
+  expect(radar.getByText('Fleet-wide severity evidence unavailable')).toBeInTheDocument();
+  expect(radar.getByText('Reported read-only gap')).toBeInTheDocument();
+  expect(screen.getByTestId('agent-proof-reference-summary')).toHaveTextContent('Review agent: 1 reported proof references');
+  expect(within(screen.getByTestId('proof-ladder')).getAllByText('UNPROVEN')).toHaveLength(5);
 });

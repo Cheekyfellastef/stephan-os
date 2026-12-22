@@ -49,3 +49,37 @@ for (const width of [1180, 390]) {
     await expect(agents.locator('.agent-deluxe-node__pulse')).toHaveCSS('animation-name', 'none', { timeout: 900 });
   });
 }
+
+
+test('mobile conveyor counts stay within their own stage header', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.setContent(`
+    <main class="uplift-workspace--deluxe" style="position:relative">
+      <section class="conveyor-goal-track">
+        <div class="conveyor-goal-stages">
+          ${['Intake', 'Building', 'Review'].map(stage => `
+            <div class="conveyor-stage">
+              <div class="conveyor-stage__header">
+                <span class="conveyor-stage__icon" aria-hidden="true">•</span>
+                <strong>${stage}</strong>
+                <span class="conveyor-stage__count">UNKNOWN</span>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </section>
+    </main>`);
+  await page.addStyleTag({ content: await readFile(stylesheet, 'utf8') });
+  const samples = await page.locator('.conveyor-stage__header').evaluateAll(headers =>
+    headers.map(header => {
+      const badge = header.querySelector('.conveyor-stage__count');
+      const item = badge.getBoundingClientRect();
+      const parent = header.getBoundingClientRect();
+      return { x: item.x, y: item.y,
+        contained: item.left >= parent.left - 1 && item.right <= parent.right + 1
+          && item.top >= parent.top - 1 && item.bottom <= parent.bottom + 1 };
+    }));
+  expect(samples).toHaveLength(3);
+  expect(samples.every(sample => sample.contained)).toBe(true);
+  expect(new Set(samples.map(({ x, y }) => `${x}:${y}`)).size).toBe(3);
+});
