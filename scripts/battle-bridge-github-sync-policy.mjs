@@ -505,7 +505,7 @@ function completionGovernorBinding(completion) {
 }
 
 const REFRESH_TARGETS = Object.freeze([
-  'stephanos-ui-4173', 'vr-capability-atlas-browser-proof', 'stephanos-backend-8787',
+  'stephanos-ui-4173', 'stephanos-backend-8787', 'vr-capability-atlas-browser-proof',
   'mission-orchestrator-worker', 'github-command-mailbox', 'sovereign-commander', 'natural-reload',
 ]);
 const REFRESH_MAX_SPANS = 4;
