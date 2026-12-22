@@ -6881,3 +6881,789 @@ pre {
   color: #a3d7ff;
   font-size: 1.05rem;
 }
+
+/* =====================================================
+   DELUXE AGENTS WORKSPACE ANIMATED UPGRADE
+   Dark gold/cyan Tron mission-control theme
+   Request: agents-observatory-deluxe-20261217-01
+   ===================================================== */
+
+/* Core deluxe workspace container */
+.uplift-workspace--deluxe {
+  position: relative;
+  overflow: visible;
+}
+
+/* Executive Overview Section */
+.uplift-workspace--deluxe .executive-overview {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(8, 19, 36, 0.94), rgba(4, 11, 22, 0.97));
+  border: 1px solid rgba(135, 206, 250, 0.22);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.32), inset 0 0 0 1px rgba(255,255,255,0.02);
+}
+
+.uplift-workspace--deluxe .executive-overview__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.uplift-workspace--deluxe .executive-stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.9rem 1rem;
+  border-radius: 16px;
+  background: linear-gradient(145deg, rgba(16, 32, 52, 0.7), rgba(8, 18, 32, 0.8));
+  border: 1px solid rgba(119, 197, 236, 0.18);
+  box-shadow: inset 0 0 24px rgba(85, 166, 212, 0.06);
+}
+
+.uplift-workspace--deluxe .executive-stat-label {
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: rgba(184, 223, 250, 0.6);
+}
+
+.uplift-workspace--deluxe .executive-stat-value {
+  font-size: 2rem;
+  line-height: 1;
+  color: #eaf9ff;
+}
+
+.uplift-workspace--deluxe .executive-stat-value.attention {
+  color: #ffcc6d;
+  animation: agents-deluxe-pulse-attention 2s ease-in-out infinite;
+}
+
+.uplift-workspace--deluxe .executive-stat-card small {
+  font-size: 0.75rem;
+  color: rgba(184, 223, 250, 0.45);
+}
+
+.uplift-workspace--deluxe .executive-summary {
+  margin-top: 0.5rem;
+  padding: 0.9rem 1rem;
+  border-radius: 14px;
+  background: rgba(6, 16, 30, 0.68);
+  border: 1px solid rgba(104, 173, 255, 0.24);
+}
+
+.uplift-workspace--deluxe .executive-summary p {
+  margin: 0.4rem 0 0;
+  color: rgba(214, 236, 250, 0.82);
+  font-size: 0.9rem;
+}
+
+/* Animated Constellation Background */
+.uplift-workspace--deluxe .agent-constellation-bg {
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  right: -2px;
+  bottom: -2px;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.18;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-node {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(120, 203, 255, 0.18), rgba(7, 18, 35, 0.6));
+  border: 2px solid rgba(142, 209, 239, 0.3);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-node:hover {
+  transform: scale(1.15);
+  border-color: rgba(174, 235, 255, 0.85);
+  box-shadow: 0 0 35px rgba(174, 235, 255, 0.38);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-node.selected {
+  border-color: #ffd700;
+  box-shadow: 0 0 0 3px rgba(255, 215, 0, 0.2), 0 0 45px rgba(255, 215, 0, 0.35);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-node.acting {
+  border-color: #69f0ae;
+  animation: agents-deluxe-float-constellation 6s ease-in-out infinite, agents-deluxe-pulse-acting 2s ease-in-out infinite;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-node__core {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: #bff0ff;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-node__pulse {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 2px solid rgba(105, 240, 174, 0.5);
+  animation: agents-deluxe-pulse-ring 2s ease-in-out infinite;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-node__label {
+  position: absolute;
+  bottom: -28px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.62rem;
+  color: #a8d1ff;
+  white-space: nowrap;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-node__badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  padding: 0.08rem 0.28rem;
+  font-size: 0.55rem;
+  border-radius: 999px;
+  background: rgba(8, 16, 30, 0.92);
+  border: 1px solid rgba(142, 209, 239, 0.3);
+  color: #cbefff;
+}
+
+/* Deluxe Agent Cards */
+.uplift-workspace--deluxe .uplift-deluxe-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 1rem;
+  position: relative;
+  z-index: 1;
+}
+
+.uplift-workspace--deluxe .uplift-deluxe-column,
+.uplift-workspace--deluxe .uplift-deluxe-sidebar {
+  display: grid;
+  gap: 1.15rem;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 0.85rem;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.95rem;
+  border-radius: 18px;
+  background: linear-gradient(145deg, rgba(12, 26, 46, 0.82), rgba(6, 14, 26, 0.9));
+  border: 1px solid rgba(137, 194, 230, 0.18);
+  cursor: pointer;
+  transition: all 0.25s ease;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(164, 219, 255, 0.52);
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(174, 230, 255, 0.12);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card.selected {
+  border-color: #ffd700;
+  box-shadow: 0 0 0 3px rgba(255, 215, 0, 0.18), 0 16px 45px rgba(0, 0, 0, 0.35);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__header {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__avatar {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(136, 210, 255, 0.22), rgba(7, 20, 38, 0.7));
+  border: 2px solid rgba(142, 209, 239, 0.35);
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #d6f3ff;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__identity h4 {
+  margin: 0;
+  font-size: 1.05rem;
+  color: #eafaff;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__identity p {
+  margin: 0.2rem 0 0;
+  font-size: 0.82rem;
+  color: rgba(194, 227, 250, 0.6);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__body {
+  display: grid;
+  gap: 0.55rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid rgba(137, 194, 230, 0.12);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__mission {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.6rem;
+  background: rgba(8, 22, 40, 0.55);
+  border-radius: 12px;
+  border: 1px solid rgba(97, 173, 255, 0.22);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__label {
+  font-size: 0.64rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(189, 228, 252, 0.5);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__mission code {
+  font-size: 0.78rem;
+  color: #aef4ff;
+  word-break: break-all;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__blockers {
+  padding: 0.65rem;
+  background: rgba(52, 21, 18, 0.6);
+  border-radius: 12px;
+  border: 1px solid rgba(255, 137, 104, 0.28);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__warning {
+  font-size: 0.72rem;
+  color: #ffb868;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__blockers ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.78rem;
+  color: rgba(246, 219, 190, 0.8);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__proofs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.uplift-workspace--deluxe .agent-deluxe-proof-chip {
+  padding: 0.24rem 0.48rem;
+  font-size: 0.68rem;
+  border-radius: 999px;
+  background: rgba(8, 22, 40, 0.58);
+  border: 1px solid rgba(137, 194, 230, 0.24);
+  color: rgba(205, 238, 255, 0.78);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-card__footer {
+  display: flex;
+  gap: 0.7rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid rgba(137, 194, 230, 0.1);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-stat {
+  font-size: 0.75rem;
+  color: rgba(189, 226, 252, 0.6);
+}
+
+.uplift-workspace--deluxe .agent-deluxe-stat strong {
+  color: #cbefff;
+}
+
+/* Conveyor Goal Stage */
+.uplift-workspace--deluxe .conveyor-goal-track {
+  padding: 1.05rem;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(9, 20, 36, 0.92), rgba(4, 11, 21, 0.97));
+  border: 1px solid rgba(124, 186, 255, 0.2);
+}
+
+.uplift-workspace--deluxe .conveyor-goal-track__header {
+  margin-bottom: 0.95rem;
+}
+
+.uplift-workspace--deluxe .conveyor-goal-stages {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.uplift-workspace--deluxe .conveyor-stage {
+  padding: 0.7rem 0.75rem;
+  border-radius: 14px;
+  background: rgba(8, 19, 34, 0.62);
+  border: 1px solid rgba(124, 186, 255, 0.14);
+}
+
+.uplift-workspace--deluxe .conveyor-stage.has-goals {
+  border-color: rgba(124, 186, 255, 0.38);
+  box-shadow: inset 0 0 18px rgba(89, 157, 212, 0.06);
+}
+
+.uplift-workspace--deluxe .conveyor-stage__header {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  margin-bottom: 0.5rem;
+}
+
+.uplift-workspace--deluxe .conveyor-stage__icon {
+  font-size: 1.05rem;
+}
+
+.uplift-workspace--deluxe .conveyor-stage__count {
+  margin-left: auto;
+  padding: 0.12rem 0.48rem;
+  font-size: 0.72rem;
+  border-radius: 999px;
+  background: rgba(76, 143, 255, 0.16);
+  color: #a8d5ff;
+}
+
+.uplift-workspace--deluxe .conveyor-stage__list {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding-left: 0;
+}
+
+.uplift-workspace--deluxe .conveyor-stage__list li {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  padding: 0.42rem 0.52rem;
+  border-radius: 10px;
+  background: rgba(6, 16, 29, 0.45);
+  font-size: 0.78rem;
+}
+
+.uplift-workspace--deluxe .conveyor-goal-id {
+  font-weight: 700;
+  color: #ffd700;
+}
+
+.uplift-workspace--deluxe .conveyor-goal-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(210, 238, 253, 0.85);
+}
+
+/* Blocker Impact Radar */
+.uplift-workspace--deluxe .blocker-impact-radar {
+  padding: 1.05rem;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(9, 20, 36, 0.92), rgba(4, 11, 21, 0.97));
+  border: 1px solid rgba(189, 106, 106, 0.22);
+}
+
+.uplift-workspace--deluxe .blocker-impact-grid {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.uplift-workspace--deluxe .blocker-severity-group {
+  padding: 0.75rem;
+  border-radius: 14px;
+  background: rgba(8, 16, 28, 0.58);
+  border-left: 3px solid;
+}
+
+.uplift-workspace--deluxe .blocker-severity-group.critical {
+  border-left-color: #ff6b6b;
+  background: linear-gradient(90deg, rgba(255, 107, 107, 0.08), transparent);
+}
+
+.uplift-workspace--deluxe .blocker-severity-group.high {
+  border-left-color: #ffd93d;
+  background: linear-gradient(90deg, rgba(255, 217, 61, 0.06), transparent);
+}
+
+.uplift-workspace--deluxe .blocker-severity-group.medium {
+  border-left-color: #6bcf7f;
+  background: linear-gradient(90deg, rgba(107, 207, 127, 0.05), transparent);
+}
+
+.uplift-workspace--deluxe .blocker-severity-group.low {
+  border-left-color: #4d90fe;
+  background: linear-gradient(90deg, rgba(77, 144, 254, 0.05), transparent);
+}
+
+.uplift-workspace--deluxe .blocker-severity-group h5 {
+  margin: 0 0 0.55rem;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.uplift-workspace--deluxe .blocker-severity-group ul {
+  display: grid;
+  gap: 0.42rem;
+  margin: 0;
+  padding: 0;
+}
+
+.uplift-workspace--deluxe .blocker-severity-group li {
+  padding: 0.52rem 0.62rem;
+  border-radius: 10px;
+  background: rgba(3, 11, 21, 0.48);
+  font-size: 0.76rem;
+}
+
+.uplift-workspace--deluxe .blocker-title {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: #eef9ff;
+}
+
+.uplift-workspace--deluxe .blocker-impact {
+  display: block;
+  font-size: 0.7rem;
+  color: rgba(194, 226, 248, 0.65);
+}
+
+/* Proof Ladder */
+.uplift-workspace--deluxe .proof-ladder {
+  padding: 1.05rem;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(9, 20, 36, 0.92), rgba(4, 11, 21, 0.97));
+  border: 1px solid rgba(119, 198, 157, 0.22);
+}
+
+.uplift-workspace--deluxe .proof-ladder__track {
+  display: grid;
+  gap: 0.48rem;
+}
+
+.uplift-workspace--deluxe .proof-ladder__rung {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 12px;
+  background: rgba(8, 19, 32, 0.55);
+  border: 1px solid rgba(119, 198, 157, 0.16);
+}
+
+.uplift-workspace--deluxe .proof-ladder__rung.completed {
+  border-color: rgba(119, 198, 157, 0.48);
+  background: linear-gradient(90deg, rgba(73, 219, 157, 0.08), transparent);
+}
+
+.uplift-workspace--deluxe .proof-ladder__progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #49db9d, #6bf6b1);
+}
+
+.uplift-workspace--deluxe .proof-ladder__label {
+  flex: 1;
+  font-size: 0.82rem;
+  color: #eaf9ff;
+}
+
+.uplift-workspace--deluxe .proof-ladder__threshold {
+  font-size: 0.75rem;
+  color: rgba(168, 232, 194, 0.7);
+}
+
+.uplift-workspace--deluxe .proof-ladder__status {
+  margin-top: 0.75rem;
+  padding: 0.55rem 0.65rem;
+  text-align: center;
+  border-radius: 12px;
+  background: rgba(48, 136, 92, 0.12);
+  border: 1px solid rgba(119, 198, 157, 0.28);
+  color: #b6f5cd;
+}
+
+/* Event Timeline Flywheel */
+.uplift-workspace--deluxe .event-timeline-flywheel {
+  padding: 1.05rem;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(9, 20, 36, 0.92), rgba(4, 11, 21, 0.97));
+  border: 1px solid rgba(150, 121, 255, 0.2);
+}
+
+.uplift-workspace--deluxe .event-timeline {
+  display: grid;
+  gap: 0.65rem;
+  position: relative;
+}
+
+.uplift-workspace--deluxe .event-timeline::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  background: linear-gradient(180deg, rgba(150, 121, 255, 0.3), transparent);
+}
+
+.uplift-workspace--deluxe .timeline-event {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 0.55rem;
+  padding: 0.55rem 0 0.55rem 0.85rem;
+  border-radius: 12px;
+  background: rgba(8, 17, 31, 0.48);
+  border-left: 2px solid rgba(169, 176, 214, 0.22);
+}
+
+.uplift-workspace--deluxe .timeline-event.current {
+  border-left-color: #7be6b1;
+  background: linear-gradient(90deg, rgba(83, 230, 177, 0.05), transparent);
+}
+
+.uplift-workspace--deluxe .timeline-event.stale {
+  border-left-color: #ffd54f;
+  background: linear-gradient(90deg, rgba(255, 213, 79, 0.04), transparent);
+}
+
+.uplift-workspace--deluxe .timeline-event.attention {
+  border-left-color: #ff8b8b;
+  background: linear-gradient(90deg, rgba(255, 139, 139, 0.05), transparent);
+}
+
+.uplift-workspace--deluxe .timeline-event__marker {
+  width: 14px;
+  height: 14px;
+  margin-top: 0.35rem;
+  border-radius: 50%;
+  background: rgba(170, 186, 217, 0.35);
+  box-shadow: 0 0 0 4px rgba(170, 186, 217, 0.05);
+}
+
+.uplift-workspace--deluxe .timeline-event.current .timeline-event__marker {
+  background: #7be6b1;
+  box-shadow: 0 0 0 4px rgba(83, 230, 177, 0.12);
+}
+
+.uplift-workspace--deluxe .timeline-event.stale .timeline-event__marker {
+  background: #ffd54f;
+  box-shadow: 0 0 0 4px rgba(255, 213, 79, 0.1);
+}
+
+.uplift-workspace--deluxe .timeline-event.attention .timeline-event__marker {
+  background: #ff8b8b;
+  box-shadow: 0 0 0 4px rgba(255, 139, 139, 0.12);
+}
+
+.uplift-workspace--deluxe .timeline-event__content header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.48rem;
+  margin-bottom: 0.35rem;
+}
+
+.uplift-workspace--deluxe .timeline-event__content strong {
+  font-size: 0.86rem;
+  color: #eaf9ff;
+}
+
+.uplift-workspace--deluxe .timeline-event__content time {
+  font-size: 0.68rem;
+  color: rgba(184, 219, 245, 0.5);
+}
+
+.uplift-workspace--deluxe .timeline-event__content p {
+  margin: 0.35rem 0;
+  font-size: 0.78rem;
+  color: rgba(205, 234, 252, 0.75);
+  line-height: 1.45;
+}
+
+.uplift-workspace--deluxe .timeline-event__contribution,
+.uplift-workspace--deluxe .timeline-event__capability {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.42rem 0.52rem;
+  margin-top: 0.35rem;
+  border-radius: 10px;
+  font-size: 0.74rem;
+}
+
+.uplift-workspace--deluxe .timeline-event__contribution {
+  background: rgba(255, 215, 0, 0.08);
+  color: #ffe484;
+}
+
+.uplift-workspace--deluxe .timeline-event__capability {
+  background: rgba(105, 240, 174, 0.08);
+  color: #9bf3c2;
+}
+
+/* Detail Panel */
+.uplift-workspace--deluxe .uplift-deluxe-detail-panel {
+  padding: 1.15rem;
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(9, 21, 39, 0.96), rgba(4, 11, 22, 0.99));
+  border: 2px solid rgba(255, 215, 0, 0.28);
+  box-shadow: inset 0 0 32px rgba(255, 215, 0, 0.06), 0 20px 70px rgba(0, 0, 0, 0.4);
+}
+
+.uplift-workspace--deluxe .agent-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr);
+  gap: 1.2rem;
+  margin-top: 0.95rem;
+}
+
+.uplift-workspace--deluxe .agent-detail-info {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin: 0;
+}
+
+.uplift-workspace--deluxe .agent-detail-info > div {
+  padding: 0.6rem 0.7rem;
+  border-radius: 12px;
+  background: rgba(8, 19, 34, 0.52);
+  border: 1px solid rgba(124, 186, 255, 0.14);
+}
+
+.uplift-workspace--deluxe .agent-detail-info .wide {
+  grid-column: 1 / -1;
+}
+
+.uplift-workspace--deluxe .agent-detail-info dt {
+  font-size: 0.64rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(189, 227, 252, 0.5);
+  margin-bottom: 0.25rem;
+}
+
+.uplift-workspace--deluxe .agent-detail-info dd {
+  margin: 0;
+  font-size: 0.86rem;
+  color: #eafaff;
+  overflow-wrap: anywhere;
+}
+
+.uplift-workspace--deluxe .agent-detail-capability-vector {
+  padding: 0.95rem;
+  border-radius: 16px;
+  background: rgba(7, 17, 32, 0.58);
+  border: 1px solid rgba(124, 186, 255, 0.18);
+}
+
+.uplift-workspace--deluxe .agent-detail-capability-vector h5 {
+  margin: 0 0 0.85rem;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(204, 236, 254, 0.7);
+}
+
+/* Animations */
+@keyframes agents-deluxe-float-constellation {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-8px) rotate(2deg); }
+}
+
+@keyframes agents-deluxe-pulse-acting {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(105, 240, 174, 0.4); }
+  50% { box-shadow: 0 0 0 12px rgba(105, 240, 174, 0); }
+}
+
+@keyframes agents-deluxe-pulse-ring {
+  0% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(1.8); opacity: 0; }
+}
+
+@keyframes agents-deluxe-pulse-attention {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 1200px) {
+  .uplift-workspace--deluxe .uplift-deluxe-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .uplift-workspace--deluxe .agent-deluxe-card-grid {
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .uplift-workspace--deluxe .executive-overview__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .uplift-workspace--deluxe .agent-detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .uplift-workspace--deluxe {
+    padding: 0.75rem;
+  }
+}
+
+@media (max-width: 620px) {
+  .uplift-workspace--deluxe .executive-stat-value {
+    font-size: 1.55rem;
+  }
+
+  .uplift-workspace--deluxe .agent-deluxe-card-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .uplift-workspace--deluxe .conveyor-stage__count {
+    position: absolute;
+    top: -8px;
+    right: -8px;
+  }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .uplift-workspace--deluxe .agent-deluxe-node,
+  .uplift-workspace--deluxe .agent-deluxe-card,
+  .uplift-workspace--deluxe .executive-stat-value.attention {
+    animation: none;
+  }
+
+  .uplift-workspace--deluxe .agent-constellation-bg {
+    opacity: 0.12;
+  }
+}
+
+@media (max-width: 460px) {
+  .uplift-workspace--deluxe .executive-stat-value {
+    font-size: clamp(.65rem, 3.1vw, .9rem);
+    white-space: nowrap;
+    letter-spacing: 0;
+  }
+}
