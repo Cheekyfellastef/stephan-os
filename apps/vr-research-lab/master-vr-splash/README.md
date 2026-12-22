@@ -40,3 +40,18 @@ Every game added or created MUST have its own daughter screen, technology sectio
 - Risk tier: presentation/standard source projection; native integration remains separate review. Applicable laws: separate entry/runtime truth, shared state, proof of done and zero-faff. No new durable authority or competing writer.
 
 Evidence/source references: [Starfield installer](https://github.com/Cheekyfellastef/stephan-os/blob/6b6decd113751936098ece829bbe2fc7dc94076c/scripts/windows/install-starfield-vr-desktop-shortcut.ps1), [delivery truth probe](https://github.com/Cheekyfellastef/stephan-os/blob/6b6decd113751936098ece829bbe2fc7dc94076c/scripts/starfield-vr-delivery-truth-probe.mjs), [Governor](https://github.com/Cheekyfellastef/stephan-os/blob/6b6decd113751936098ece829bbe2fc7dc94076c/scripts/windows/run-vr-resource-governor.ps1), [RDR2 installation note](https://github.com/Cheekyfellastef/stephan-os/issues/3708#issuecomment-7928307061).
+
+## Requested native installation continuation (22 December)
+
+The operator has now authorised review and commission of the master and both daughters. This branch adds the user-session WinForms embodiment, with a **new** `Master VR Splash.lnk` only. It uses the same registry, observer and model over bounded stdin using `native-entry-plan.mjs` — no listener, controller, queue, or duplicated launch policy. The master card opens the existing native Starfield daughter by the original shortcut; the RDR2 card opens a distinct daughter workspace; only an explicit confirmed RDR2 Start action opens the existing hands-free shortcut. No game is required to prove the master or either splash. The actual RDR2 game acknowledgement and VR gameplay acceptance remain separate.
+
+Native owner checks (in reviewed isolated Windows checkout; PowerShell parser tests may run independently of the desktop):
+```powershell
+node --test model.test.mjs preview.test.mjs native-entry-plan.test.mjs
+powershell.exe -NoProfile -File .\native-windows-proof.ps1
+powershell.exe -NoProfile -STA -File .\native-windows-proof.ps1 -Render
+powershell.exe -NoProfile -File ..\..\..\scripts\windows\install-master-vr-splash-desktop-shortcut.ps1 -WhatIf
+```
+Require actual qualified Windows specialist review and protected merge on the exact native commit before creating the Master shortcut. Using the owner-approved post-merge checkout, run the installer, read back the exact master shortcut and source identity, open normal Master entry, navigate into existing Starfield VR splash without selecting a provider, return, navigate into RDR2 VR daughter without Start, verify controller focus/back, icon source and no changes to original shortcuts. Record separate live acceptance for each. Native proof mode deliberately never opens the installed Starfield splash and cannot substitute for that acceptance. If the existing Starfield receipt is older but ancestor + its full reviewed source closure is unchanged and clean, master may recognize it; source/target/argument drift blocks. Do not rewrite a daughter to make the master pass. Original executable icons unavailable on source-only runs must remain labelled unavailable.
+
+Windows native embodiment has input-only XInput D-pad/A/B handling (mouse and keyboard as alternatives); physical Xbox/gamepad and Quest Touch acceptance still require device proof. The master native installation adds no running background controller. Source review/independent review/merge do not prove install or normal-entry runtime acceptance. No provider launch or RDR2 Start should be used to verify the splash screens.

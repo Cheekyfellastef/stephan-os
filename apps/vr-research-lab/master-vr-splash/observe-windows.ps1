@@ -41,7 +41,15 @@ $receipt = Read-BoundedJson (Join-Path $workspace 'starfield-vr-shortcut-install
 $star.installReceipt = $receipt
 $star.sourceMatchesReceipt = $false
 $profile = if ($receipt -and $receipt.profilePath) { [string]$receipt.profilePath } else { Join-Path $workspace 'starfield-vr-launch-profile.json' }
-$profileRecord = Read-BoundedJson $profile
+# This reader is limited to the existing VR workspace, even for a corrupted receipt.
+$profileRecord = $null
+try {
+    $fullProfile = [IO.Path]::GetFullPath($profile)
+    $fullWorkspace = [IO.Path]::GetFullPath($workspace).TrimEnd('\') + '\'
+    if ($fullProfile.StartsWith($fullWorkspace,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetExtension($fullProfile) -ieq '.json') {
+        $profileRecord = Read-BoundedJson $fullProfile
+    }
+} catch {}
 if ($profileRecord) { $star.iconPngBase64 = Read-OriginalIcon $profileRecord.game.launchExecutablePath 'Starfield.exe' }
 $paths = @('scripts/windows/install-starfield-vr-desktop-shortcut.ps1','scripts/windows/launch-starfield-vr-with-splash.ps1','scripts/windows/launch-starfield-vr.ps1','scripts/starfield-vr-provider-slot.mjs','shared/agents/starfieldVrLaunchPolicy.mjs','scripts/starfield-vr-updates.mjs','shared/agents/starfieldVrUpdatesV1.mjs')
 foreach ($p in ($paths + @('scripts/windows/run-starfield-aer-stabilizer-observe.ps1','scripts/windows/run-vr-resource-governor.ps1'))) {
@@ -52,12 +60,20 @@ if (-not $profileRecord) { $star.missing += 'Readable launch profile' }
 if ($receipt -and $star.shortcut -and $star.missing.Count -eq 0) {
     try {
         $head = (& git --no-optional-locks -C $RepositoryRoot rev-parse HEAD 2>$null | Select-Object -First 1).Trim()
+        if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[a-f0-9]{40}$' -or [string]$receipt.sourceHead -notmatch '^[a-f0-9]{40}$') { throw 'Unknown source identity.' }
+        # The installer receipt records the head installed at that time. A later unrelated commit
+        # (such as Master VR) must not invalidate an otherwise identical reviewed source closure.
+        # Require ancestry AND byte-identical tracked closure; never promote a changed daughter.
+        & git --no-optional-locks -C $RepositoryRoot merge-base --is-ancestor ([string]$receipt.sourceHead) $head 2>$null
+        $ancestor = $LASTEXITCODE -eq 0
+        & git --no-optional-locks -C $RepositoryRoot diff --quiet ([string]$receipt.sourceHead) $head -- $paths 2>$null
+        $sameClosure = $LASTEXITCODE -eq 0
         $dirty = (& git --no-optional-locks -C $RepositoryRoot status --porcelain --untracked-files=no -- $paths 2>$null | Out-String).Trim()
         $gitOk = $LASTEXITCODE -eq 0
         $wrapper = Join-Path $RepositoryRoot 'scripts\windows\launch-starfield-vr-with-splash.ps1'
         $expectedTarget = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $hash = (Get-FileHash -LiteralPath $wrapper -Algorithm SHA256).Hash
-        $star.sourceMatchesReceipt = [bool]($gitOk -and -not $dirty -and $head -eq $receipt.sourceHead -and $hash -eq $receipt.splashLauncherSha256 -and
+        $star.sourceMatchesReceipt = [bool]($gitOk -and -not $dirty -and $ancestor -and $sameClosure -and $hash -eq $receipt.splashLauncherSha256 -and
             ($paths -join '|') -ceq ($receipt.sourcePaths -join '|') -and $receipt.targetPath -ieq $expectedTarget -and
             $receipt.splashLauncherScript -ieq $wrapper -and $receipt.launcherScript -ieq (Join-Path $RepositoryRoot 'scripts\windows\launch-starfield-vr.ps1') -and $receipt.workingDirectory -ieq $RepositoryRoot)
     } catch {}
