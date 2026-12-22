@@ -475,6 +475,9 @@ const NO_RUNTIME_EXACT = new Set([
   // neither run the Pillow generator nor open its standalone canvas preview.
   'media/generate_preview.py',
   'media/preview-oneill-cylinder.html',
+  // This exact #3693 fixture parses the launcher and substitutes inert mocks;
+  // source adoption must never run it, start Steam or change the game profile.
+  'scripts/windows/test-starfield-vr-xbox-steam-profile.ps1',
   'scripts/windows/Test-StarfieldMonitorSplash.ps1',
   'scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py',
   'scripts/windows/starfield-native-monitor/test_run_native_eye_output_monitor.py',
