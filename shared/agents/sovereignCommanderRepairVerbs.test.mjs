@@ -13,6 +13,8 @@ import { buildSovereignControllerLaneStatus } from '../../scripts/sovereign-cont
 import { buildSovereignCommanderCommandV1 } from './sovereignCommanderV1.mjs';
 import { STEPHANOS_EXECUTION_COMMAND_FABRIC_SCHEMA, STEPHANOS_EXECUTION_SURFACE } from './stephanosExecutionCommandFabricV1.mjs';
 
+import { chatRecoveryPlanMatchesV1, classifySovereignMaintenanceExecutionRouteV1 } from '../../scripts/sovereign-commander-http.mjs';
+
 const HEAD = 'a'.repeat(40);
 
 test('guarded remote Commander exposes semantic recovery and proof verbs', () => {
@@ -223,6 +225,14 @@ test('Chat recovery only admits a single fixed maintenance action on a bound che
   const result = build(payload);
   assert.equal(result.dispatchAllowed, true, result.blockers.join(','));
   assert.equal(result.plan.expectedMain, HEAD);
+  const route = id => classifySovereignMaintenanceExecutionRouteV1(id, { nativeWindows: true });
+  assert.equal(route(actionId), 'OWNED_CHAT_RECOVERY');
+  assert.equal(route(actionId + '-other'), 'BLOCKED_UNQUALIFIED');
+  assert.equal(chatRecoveryPlanMatchesV1(result.plan, process.cwd(), HEAD), true);
+  assert.equal(chatRecoveryPlanMatchesV1(result.plan, process.cwd(), 'b'.repeat(40)), false);
+  for (const change of [{ executable: 'other' }, { timeoutMs: 1 }, { args: [...result.plan.args, 'extra'] }]) {
+    assert.equal(chatRecoveryPlanMatchesV1({ ...result.plan, ...change }, process.cwd(), HEAD), false);
+  }
   assert.deepEqual(result.plan.args.slice(-2), ['-ExpectedMain', HEAD]);
   assert.match(result.plan.args.at(-3), /[\\/]repair-openclaw-chat-tunnel\.ps1$/);
   assert.equal(build(payload, 'START_PROCESS').dispatchAllowed, false);

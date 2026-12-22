@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile, open, lstat, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
@@ -44,7 +45,28 @@ function text(value) {
 
 export { projectGoalBuilderChildBlockerV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
 
-export function reviewerProbePlanMatchesV1(plan, repoRoot, current) {
+export const CHAT_RECOVERY_ID = 'repair-openclaw-chat-tunnel';
+const CHAT_RECOVERY_PIN = '41e835f2ea9583375739e22aa22092a94f84e2ccc30022e7efd8f79cece3a876';
+
+// The installed alias owner controls the persistent client. Only the
+// fixed, pinned helper runs as a child of the maintenance guardian.
+export function chatRecoveryPlanMatchesV1(plan, repoRoot, current) {
+  try {
+    if (typeof current !== 'string' || !/^[a-f0-9]{40}$/.test(current)
+        || plan?.processId !== CHAT_RECOVERY_ID || plan.expectedMain !== current
+        || plan.kind !== 'fixed-process' || plan.timeoutMs !== 120000
+        || plan.executable !== 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe') return false;
+    const file = resolve(repoRoot, 'scripts', 'windows', 'repair-openclaw-chat-tunnel.ps1');
+    const args = ['-NoProfile', '-NonInteractive', '-File', file, '-ExpectedMain', current];
+    if (!Array.isArray(plan.args) || plan.args.length !== args.length
+        || args.some((value, i) => plan.args[i] !== value)) return false;
+    const info = lstatSync(file);
+    return info.isFile() && info.size <= 32768 && realpathSync.native(file) === file
+      && createHash('sha256').update(readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).digest('hex') === CHAT_RECOVERY_PIN;
+  } catch { return false; }
+}
+
+function reviewerProbePlanMatchesV1(plan, repoRoot, current) {
   return typeof current === 'string' && /^[a-f0-9]{40}$/.test(current)
     && plan?.processId === 'reviewer-install-preflight' && plan.expectedMain === current
     && plan.kind === 'fixed-process' && plan.executable === process.execPath
@@ -60,6 +82,7 @@ export function classifySovereignMaintenanceExecutionRouteV1(
   const actionId = text(processId);
   if (!nativeWindows) return 'DIRECT_CHILD';
   if (fixedRuntimeMaintenanceActionQualifiedV1(actionId)) return 'FIXED_RUNTIME';
+  if (actionId === CHAT_RECOVERY_ID) return 'OWNED_CHAT_RECOVERY';
   if (actionId === 'reviewer-install-preflight') return 'OWNED_REVIEWER_SOURCE_PROBE';
   if (actionId === 'sovereign-windows-reviewer-calibration') return 'DIRECT_CHILD_REVIEWER';
   return 'BLOCKED_UNQUALIFIED';
@@ -258,6 +281,14 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
       if (!custodyStore || !reviewerProbePlanMatchesV1(command.plan, repoRoot, continuationSource()))
         return prelaunchBlocked('REVIEWER_PREFLIGHT_CUSTODY_UNPROVEN');
     }
+    const chatRecovery = maintenanceRoute === 'OWNED_CHAT_RECOVERY';
+    if (chatRecovery) {
+      if (!custodyStore || !chatRecoveryPlanMatchesV1(command.plan, repoRoot, continuationSource()))
+        return prelaunchBlocked('CHAT_TUNNEL_CUSTODY_UNPROVEN');
+      const fixed = inspectFixedRuntimeQualificationV1();
+      if (fixed?.ok !== true || fixed.sourceHead !== command.plan.expectedMain)
+        return prelaunchBlocked('CHAT_TUNNEL_RUNTIME_UNQUALIFIED');
+    }
     const nativeGoal = maintenanceRoute === 'FIXED_RUNTIME';
     const qualification = nativeGoal ? inspectFixedRuntimeQualificationV1() : null;
     if (nativeGoal && (!custodyStore || qualification?.ok !== true))
@@ -331,7 +362,13 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
       // descendant custody. No caller retry or timer clears this hold.
       const execution = result?.structuredContent;
       const provenPreExecutionDenial = isProvenSovereignWindowsReviewerPreExecutionDenialV1(command, result);
-      if (!provenPreExecutionDenial
+      const chatUnknown = chatRecovery && !(
+        (execution?.status === 0 && result?.ok === true
+          && /^OPENCLAW_CHAT_TUNNEL_V1=LOCAL_(ALREADY_READY|RECOVERED)$/.test(execution.stdout?.trim()))
+        || (Number.isInteger(execution?.status) && execution.status !== 0
+          && /^OPENCLAW_CHAT_TUNNEL_V1=(OWNER_OR_ALIAS_UNPROVEN|PROCESS_VISIBILITY_UNPROVEN|EXISTING_PROCESS_HELD|CUSTODY_BUSY|PROFILE_UNVERIFIED|PATH_UNVERIFIED|HOST_VERSION_UNVERIFIED|SOURCE_CHANGED)$/.test(execution.stdout?.trim()))
+      );
+      if (chatUnknown || !provenPreExecutionDenial
           && sovereignMaintenanceCustodyUnprovenV1(execution,
             readSovereignMaintenanceTerminalReceiptV1(execution?.stdout, command?.plan?.processId), command?.plan?.processId)) {
         state.timeoutCustodyHeld = true;
