@@ -83,6 +83,7 @@ export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS = Object.freeze([
   'repair-openclaw-stack',
   'repair-openclaw-standalone',
   'repair-openclaw-local',
+  'repair-openclaw-chat-tunnel',
   'repair-goal-builder-flow',
   'repair-stephanos',
   'prove-vr-atlas-runtime',
@@ -2702,6 +2703,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
       || actionId === 'publish-controller-activity'
       || actionId === CANONICAL_GIT_WORKTREE_CONFIG_INSPECT_ACTION
       || actionId === CANONICAL_GIT_WORKTREE_CONFIG_ACTION
+      || actionId === 'repair-openclaw-chat-tunnel'
       || actionId === 'preservation-converge-pr-branch'
       || !SOVEREIGN_COMMANDER_REMOTE_ACTIONS.includes(actionId)
     ));
@@ -4442,8 +4444,8 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
           }
           : shape.command.remoteAction === 'sovereign-windows-reviewer-calibration'
             ? { actionId: shape.command.remoteAction, reviewIdentity: shape.command.reviewIdentity }
-            : shape.command.remoteAction === 'reviewer-install-preflight'
-              ? { actionId: 'reviewer-install-preflight', expectedMain: shape.expectedHead }
+            : ['reviewer-install-preflight', 'repair-openclaw-chat-tunnel'].includes(shape.command.remoteAction)
+              ? { actionId: shape.command.remoteAction, expectedMain: shape.expectedHead }
             : shape.command.remoteAction === SPATIAL_PREPARE_ACTION
               ? { actionId: SPATIAL_PREPARE_ACTION, expectedMain: shape.expectedHead }
             : { actionId: shape.command.remoteAction },
@@ -4451,6 +4453,29 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
   }, sessionId);
   if (!actionCall.ok) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_MAINTENANCE_FAILED', { status: actionCall.status });
+  }
+  if (shape.command.remoteAction === 'repair-openclaw-chat-tunnel') {
+    const envelope = findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);
+    const execution = envelope?.structuredContent;
+    const remoteAction = shape.command.remoteAction;
+    const marker = typeof execution?.stdout === 'string' ? execution.stdout.trim() : '';
+    const failure = /^OPENCLAW_CHAT_TUNNEL_V1=(OWNER_OR_ALIAS_UNPROVEN|PROCESS_VISIBILITY_UNPROVEN|EXISTING_PROCESS_HELD|CUSTODY_BUSY|OUTCOME_UNKNOWN_NO_REPLAY|RECOVERY_UNVERIFIED|PROFILE_UNVERIFIED|PATH_UNVERIFIED|HOST_VERSION_UNVERIFIED|HOST_CHECK_FAILED|SOURCE_CHANGED)$/.exec(marker);
+    if (envelope?.command?.plan?.processId !== remoteAction
+        || envelope.command.plan.expectedMain !== shape.expectedHead || envelope.ok !== true
+        || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+        || typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash)
+        || execution.status !== 0 || execution.signal || execution.errorCode
+        || !/^OPENCLAW_CHAT_TUNNEL_V1=LOCAL_(ALREADY_READY|RECOVERED)$/.test(marker)) {
+      return fail('CHAT_TUNNEL_RECOVERY_UNPROVEN', { remoteAction,
+        finalVerdict: failure ? 'CHAT_TUNNEL_' + failure[1] : 'CHAT_TUNNEL_PROOF_UNAVAILABLE',
+        publicReceiptSafe: true, secretMaterialReturned: false });
+    }
+    const result = Object.freeze({ ok: true, remoteAction, sourceHead: shape.expectedHead,
+      processId: remoteAction, status: 0, proofHash: envelope.proofHash,
+      finalVerdict: 'CHAT_TUNNEL_LOCAL_READY_CLOUD_UNVERIFIED',
+      publicReceiptSafe: true, secretMaterialReturned: false });
+    return Object.freeze({ ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION, requestId: text(shape.command.requestId), result });
   }
   if (shape.command.remoteAction === 'reviewer-install-preflight') {
     const envelope = findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);

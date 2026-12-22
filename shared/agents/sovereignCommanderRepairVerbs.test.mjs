@@ -16,6 +16,7 @@ test('guarded remote Commander exposes semantic recovery and proof verbs', () =>
   for (const remoteAction of [
     'repair-openclaw-standalone',
     'repair-openclaw-local',
+    'repair-openclaw-chat-tunnel',
     'repair-goal-builder-flow',
     'repair-openclaw-stack',
     'prove-vr-atlas-runtime',
@@ -58,6 +59,7 @@ test('local Commander MCP advertises the same recovery and proof verbs', async (
   for (const actionId of [
     'repair-openclaw-standalone',
     'repair-openclaw-local',
+    'repair-openclaw-chat-tunnel',
     'repair-goal-builder-flow',
     'repair-openclaw-stack',
     'prove-vr-atlas-runtime',
@@ -199,4 +201,42 @@ test('controller lane status composes proof-backed lane truth without inventing 
   assert.equal(result.lanes.refillHealth, 'AMBER');
   assert.equal(result.logical.active, 2);
   assert.equal(result.unknownMeansGreen, false);
+});
+
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { buildSovereignCommanderCommandV1 } from './sovereignCommanderV1.mjs';
+import { STEPHANOS_EXECUTION_COMMAND_FABRIC_SCHEMA, STEPHANOS_EXECUTION_SURFACE } from './stephanosExecutionCommandFabricV1.mjs';
+
+test('Chat recovery only admits a single fixed maintenance action on a bound checkout', () => {
+  const actionId = 'repair-openclaw-chat-tunnel';
+  const command = { operation: 'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION', expectedHead: HEAD };
+  assert.equal(validateSovereignCommanderRemoteCommandShape({ ...command, remotePlan: [actionId] }).ok, false);
+  for (const extra of [{ pid: 12 }, { path: 'override' }, { searchQuery: 'args' }, { targetHead: HEAD }]) {
+    assert.equal(validateSovereignCommanderRemoteCommandShape({ ...command, remoteAction: actionId, ...extra }).ok, false);
+  }
+  const build = (payload, operation = 'MAINTENANCE_ACTION') => buildSovereignCommanderCommandV1({
+    schemaVersion: STEPHANOS_EXECUTION_COMMAND_FABRIC_SCHEMA, operation, payload,
+    surface: STEPHANOS_EXECUTION_SURFACE.SOVEREIGN_COMMANDER, dispatchAllowed: true,
+    mergeAuthority: false, leaseSeizureAllowed: false, pcRestartAuthority: false,
+    arbitraryUnboundedCommandAllowed: false,
+  }, { repoRoot: process.cwd() });
+  const payload = { actionId, expectedMain: HEAD };
+  const result = build(payload);
+  assert.equal(result.dispatchAllowed, true, result.blockers.join(','));
+  assert.equal(result.plan.expectedMain, HEAD);
+  assert.deepEqual(result.plan.args.slice(-2), ['-ExpectedMain', HEAD]);
+  assert.match(result.plan.args.at(-3), /[\\/]repair-openclaw-chat-tunnel\.ps1$/);
+  assert.equal(build(payload, 'START_PROCESS').dispatchAllowed, false);
+  for (const bad of [{ actionId }, { ...payload, pid: 24 }, { ...payload, expectedMain: 'stale' }]) {
+    assert.equal(build(bad).dispatchAllowed, false);
+  }
+});
+
+test('Windows Chat recovery fixture never loads a real host or starts a tunnel', { skip: process.platform !== 'win32' }, () => {
+  const script = fileURLToPath(new URL('../../scripts/windows/test-openclaw-chat-recovery.ps1', import.meta.url));
+  const run = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', script],
+    { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /CHAT_RECOVERY_FIXTURES_PASS/);
 });
