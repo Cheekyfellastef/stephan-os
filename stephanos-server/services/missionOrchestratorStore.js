@@ -1146,7 +1146,7 @@ export async function reconcileManualWorktreeParking(missionId, {
               || await readFile(paths.statePath,'utf8') !== stateBytes) fail('COMMIT_MOVED');
           await writeMissionJsonAtomically(paths.statePath,next,{ durable:true });
           current = next;
-        });
+        }, Object.freeze({ branch:state.git?.branch, worktreePath:state.git?.worktreePath }));
         if (!observed || current !== next) fail('MIGRATION_OBSERVATION_UNPROVEN');
       }
       // Verified committed state/journal owns its current projection. Recovery

@@ -732,3 +732,54 @@ test('live feed observes the clock after asynchronous record reads and retains e
   const future = await readSharedWorkspaceDashboardFeed({ root });
   assert.equal(future.state, DASHBOARD_FEED_STATES.STALE, 'genuinely future-dated evidence must remain refused');
 });
+
+test('gaming drops advisory history reads and returns fresh proof only after release', async t => {
+  const profile = await mkdtemp(join(tmpdir(), 'gaming-feed-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const root = join(profile, 'Documents', 'Stephanos-openclaw-workspace');
+  for (const dir of ['status', 'goals', 'events', 'proof', 'receipts', 'vr', 'capabilities', 'lessons']) {
+    await mkdir(join(root, dir), { recursive: true });
+  }
+  const timestampUtc = new Date().toISOString();
+  const state = {
+    schemaVersion: 'stephanos.vr-resource-governor.v1', governorVersion: 3, updatedAtUtc: timestampUtc,
+    overrideMode: 'AUTO', airLinkActive: false, realAirLinkActive: false, virtualAirLinkTestActive: false,
+    prepareLeaseActive: false, cooldownUntilUtc: '', active: true, flatGameActive: true,
+    phase: 'GAMING', ollamaLoadMode: 'off', localModelAllowed: false, heavyModelAllowed: false,
+  };
+  const save = () => writeJson(root, 'vr', 'vr-resource-governor-current.json', state);
+  const proof = createSharedWorkspaceProofRecord({ proofId: 'workspace-proof', timestampUtc, status: 'PASS',
+    summary: 'initial', correlationId: 'test', relatedIssue: '#3709', proofRefs: ['proof/current'], refs: ['proof/current'] });
+  await writeJson(root, 'proof', 'current.json', proof);
+  const opened = [];
+  const run = () => readSharedWorkspaceDashboardFeed({ root, env: { USERPROFILE: profile },
+    readFile: (path, ...args) => { opened.push(path); return readFile(path, ...args); } });
+  await save();
+  for (const phase of ['GAMING', 'COOLDOWN']) {
+    state.phase = phase;
+    await save();
+    const feed = await run();
+    assert.equal(feed.reason, 'GAMING_HISTORY_DEFERRED');
+    assert.equal(feed.state, 'stale');
+    assert.deepEqual(feed.records.proofRecords, []);
+    assert.ok(!opened.includes(join(root, 'proof', 'current.json')));
+  }
+  state.updatedAtUtc = new Date(Date.now() - 60000).toISOString();
+  await save();
+  assert.equal((await run()).gamingHistoryDeferred, true);
+  state.updatedAtUtc = new Date().toISOString();
+  await save();
+  const override = mode => writeJson(root, 'vr', 'gaming-resource-override.json',
+    { schemaVersion: 'stephanos.gaming-resource-override.v1', mode });
+  await override('FORCE_ON');
+  assert.equal((await run()).gamingHistoryDeferred, true);
+  assert.ok(!opened.includes(join(root, 'proof', 'current.json')));
+  await override('AUTO');
+  await writeJson(root, 'proof', 'current.json', { ...proof, summary: 'changed' });
+  Object.assign(state, { phase: 'NORMAL', active: false, flatGameActive: false,
+    ollamaLoadMode: 'balanced', localModelAllowed: true, heavyModelAllowed: true });
+  await save();
+  const resumed = await run();
+  assert.equal(resumed.gamingHistoryDeferred, false);
+  assert.equal(resumed.records.proofRecords[0]?.summary, 'changed');
+});

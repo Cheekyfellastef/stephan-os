@@ -96,6 +96,7 @@ export async function runSovereignCommanderFleetGoalSupervisor({
   conveyor = ensureCriticalBacklogMission,
   reconcileCommanderParity = reconcileSovereignCommanderCapabilityParity,
   parityOptions = {},
+  nativeProgrammeConstructionHost,
   now = new Date(),
 } = {}) {
   const nowUtc = now instanceof Date ? now.toISOString() : new Date().toISOString();
@@ -120,6 +121,7 @@ export async function runSovereignCommanderFleetGoalSupervisor({
     conveyorResult = await conveyor({
       allowLegacyMissionCreation: false,
       admissionOwner: 'sovereign-commander-fleet-goal-supervisor',
+      ...(nativeProgrammeConstructionHost === undefined ? {} : { nativeProgrammeConstructionHost }),
     });
   } catch (error) {
     return blockedResult(error?.message || 'CANONICAL_GOAL_CONVEYOR_EXCEPTION', { commanderParity });

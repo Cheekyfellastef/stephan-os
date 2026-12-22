@@ -131,7 +131,7 @@ test('Meta Air Link runtime metrics producer feeds measured render and transport
   assert.match(runtimeProducer, /app_render_height/);
   assert.match(runtimeProducer, /SessionStartedAtUtc/);
   assert.match(runtimeProducer, /NoGameGraceSeconds = 35/);
-  assert.match(runtimeProducer, /eventUtc -lt \$sessionStartUtc\s*-/);
+  assert.match(runtimeProducer, /\$eventUtc -lt \$sessionStartUtc -or \$eventUtc -gt \$observedNow\.AddSeconds\(5\) -or \(\$lastMetaEventUtc -and \$eventUtc -lt \$lastMetaEventUtc\)/);
   assert.match(runtimeProducer, /Get-LatestOpenXrVisualEvent/);
   assert.match(runtimeProducer, /Get-ProviderTelemetryState/);
   assert.match(runtimeProducer, /visualFrameState/);

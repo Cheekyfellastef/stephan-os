@@ -2442,7 +2442,7 @@ $basicSteamButton.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(
 $basicSteamButton.BackColor = [System.Drawing.Color]::FromArgb(10, 32, 30)
 $basicSteamButton.ForeColor = [System.Drawing.Color]::FromArgb(185, 241, 215)
 $basicSteamButton.Text = '5. Starfield2VR - Basic Steam launch'
-$basicSteamButton.AccessibleDescription = 'Starts the already active official Starfield2VR release through Steam; no file switching or managed telemetry.'
+$basicSteamButton.AccessibleDescription = 'Starts the verified installed Starfield2VR build through Steam; no file switching, controller toggles or managed telemetry.'
 $basicSteamButton.Enabled = $false
 $form.Controls.Add($basicSteamButton)
 $basicSteamState = [pscustomobject]@{ Process = $null; Mode = '' }
