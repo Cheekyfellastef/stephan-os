@@ -212,3 +212,76 @@ test('entry explains smooth controls and the offline module graph includes locom
   assert.match(entry, /onLocomotionStatus/);
   assert.match(worker, /'\.\/holodeck-locomotion-v1\.mjs'/);
 });
+
+test('returning right Touch hand must release held turn and recenter without stopping left walking', () => {
+  const nav = createHolodeckLocomotion({ obstacles: [] });
+  const head = pose(.34, .22, .4);
+  const leftMoving = quest('left', [0, 0, 0, -1]);
+  const frame = (time, ...inputSources) => nav.update({ time, pose: head, input: sampleHolodeckControls({ inputSources }) });
+  frame(0, quest('left'), quest('right'));
+  const continuous = frame(16, leftMoving, quest('right', [0, 0, 1, 0]));
+  assert.notEqual(continuous.yaw, 0);
+  const dropped = frame(32, leftMoving);
+  const held = frame(48, leftMoving, quest('right', [0, 0, 1, 0], { buttons: buttons(3) }));
+  close(held.yaw, dropped.yaw);
+  close(Math.hypot(held.x - dropped.x, held.z - dropped.z), .0192);
+  const malformed = frame(64, leftMoving, quest('right', [0, 0, NaN, 0]));
+  const stillHeld = frame(80, leftMoving, quest('right', [0, 0, 1, 0], { buttons: buttons(3) }));
+  close(stillHeld.yaw, malformed.yaw);
+  close(Math.hypot(stillHeld.x - malformed.x, stillHeld.z - malformed.z), .0192);
+  const released = frame(96, leftMoving, quest('right'));
+  close(released.yaw, stillHeld.yaw);
+  const deliberate = frame(112, leftMoving, quest('right', [0, 0, 1, 0]));
+  assert.notEqual(deliberate.yaw, released.yaw);
+  const reset = frame(128, leftMoving, quest('right', [0, 0, 0, 0], { buttons: buttons(3) }));
+  close(reset.yaw, -.4);
+  assert.equal(reset.state, 'release-sticks');
+});
+
+test('returning left Touch hand must release held travel without stopping right turn', () => {
+  const nav = createHolodeckLocomotion({ obstacles: [] });
+  const head = pose();
+  const heldLeft = quest('left', [0, 0, 0, -1]);
+  const movingRight = quest('right', [0, 0, 1, 0]);
+  const frame = (time, ...inputSources) => nav.update({ time, pose: head, input: sampleHolodeckControls({ inputSources }) });
+  frame(0, quest('left'), quest('right'));
+  const first = frame(16, movingRight);
+  const held = frame(32, heldLeft, movingRight);
+  close(held.z, first.z);
+  assert.notEqual(held.yaw, first.yaw);
+  frame(48, quest('left'), movingRight);
+  const deliberate = frame(64, heldLeft, movingRight);
+  close(Math.hypot(deliberate.x, deliberate.z), .0192);
+});
+
+test('optional Quest recenter button cannot arm without explicit release, while turn still works', () => {
+  const nav = createHolodeckLocomotion({ obstacles: [] });
+  const head = pose(.24, .18, .4), noButton = { buttons: [] };
+  const frame = (time, x, extra) => nav.update({ time, pose: head, input: sampleHolodeckControls({ inputSources: [
+    quest('right', [0, 0, x, 0], extra),
+  ] }) });
+  frame(0, 0, noButton);
+  const turning = frame(20, 1, noButton);
+  assert.notEqual(turning.yaw, 0, 'button absence is not evidence of lost turn tracking');
+  const heldNewButton = frame(40, 0, { buttons: buttons(3) });
+  close(heldNewButton.yaw, turning.yaw);
+  frame(60, 0, { buttons: buttons() });
+  const resetAfterRelease = frame(80, 0, { buttons: buttons(3) });
+  close(resetAfterRelease.yaw, -.4);
+  assert.equal(resetAfterRelease.state, 'release-sticks');
+});
+
+test('unsampled or malformed XR evidence cannot authorize travel, turn, or recenter', () => {
+  const nav = createHolodeckLocomotion({ obstacles: [] });
+  const head = pose(.24, .18, .4);
+  const raw = { source:'xr', label:'unproven', moveX:0,moveY:0,turn:0,reset:false };
+  const frame = (time,input) => nav.update({time,pose:head,input});
+  frame(0, raw);
+  const refused = frame(20,{...raw,moveY:-1,turn:1,reset:true});
+  close(refused.x,0);close(refused.z,0);close(refused.yaw,0);
+  const malformed = sampleHolodeckControls({inputSources:[quest('left',[0,0,NaN,0]),quest('right',[0,0,NaN,0])]});
+  frame(40,malformed);
+  const held = sampleHolodeckControls({inputSources:[quest('left',[0,0,0,-1]),quest('right',[0,0,1,0],{buttons:buttons(3)})]});
+  const stillRefused = frame(60,held);
+  close(stillRefused.x,0);close(stillRefused.z,0);close(stillRefused.yaw,0);
+});

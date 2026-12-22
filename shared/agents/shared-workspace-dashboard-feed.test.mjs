@@ -783,3 +783,52 @@ test('gaming drops advisory history reads and returns fresh proof only after rel
   assert.equal(resumed.gamingHistoryDeferred, false);
   assert.equal(resumed.records.proofRecords[0]?.summary, 'changed');
 });
+
+test('unconfirmed governor defers proof history only, preserves live status and rereads evidence on release', async t => {
+  const profile = await mkdtemp(join(tmpdir(), 'governor-history-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const root = join(profile, 'Documents', 'Stephanos-openclaw-workspace');
+  for (const dir of ['status', 'events', 'proof', 'receipts', 'vr']) await mkdir(join(root, dir), { recursive: true });
+  const timestampUtc = new Date().toISOString();
+  const normal = {
+    schemaVersion: 'stephanos.vr-resource-governor.v1', governorVersion: 3, updatedAtUtc: timestampUtc,
+    overrideMode: 'AUTO', airLinkActive: false, realAirLinkActive: false, virtualAirLinkTestActive: false,
+    prepareLeaseActive: false, cooldownUntilUtc: '', active: false, flatGameActive: false,
+    phase: 'NORMAL', ollamaLoadMode: 'balanced', localModelAllowed: true, heavyModelAllowed: true,
+  };
+  const save = changes => writeJson(root, 'vr', 'vr-resource-governor-current.json', { ...normal, ...changes });
+  const proof = createSharedWorkspaceProofRecord({ proofId: 'current', timestampUtc, status: 'PASS',
+    summary: 'original', correlationId: 'test', relatedIssue: '#3709', proofRefs: ['proof/current'], refs: ['proof/current'] });
+  await writeJson(root, 'proof', 'current.json', proof);
+  await writeJson(root, 'status', 'live.json', createSharedWorkspaceStatusRecord({ statusId: 'live', timestampUtc, status: 'CURRENT' }));
+  await writeJson(root, 'receipts', 'operator-decision-probe.json', {});
+  const opened = [];
+  const run = async (recordScope = SHARED_WORKSPACE_FEED_RECORD_SCOPES.FULL_HISTORY) => {
+    opened.length = 0;
+    return readSharedWorkspaceDashboardFeed({ root, recordScope, env: { USERPROFILE: profile },
+      readFile: (path, ...args) => { opened.push(path); return readFile(path, ...args); } });
+  };
+  for (const changes of [null, { governorVersion: 2 }, { updatedAtUtc: 'invalid' },
+    { updatedAtUtc: new Date(Date.now() + 120000).toISOString() }]) {
+    if (changes) await save(changes);
+    const held = await run();
+    assert.equal(held.reason, 'GOVERNOR_UNCONFIRMED_HISTORY_DEFERRED');
+    assert.equal(held.state, 'stale');
+    assert.equal(held.records.statusRecords[0].statusId, 'live');
+    assert.ok(opened.includes(join(root, 'receipts', 'operator-decision-probe.json')));
+    assert.ok(!opened.includes(join(root, 'proof', 'current.json')));
+    assert.deepEqual(held.records.proofRecords, []);
+    assert.equal((await run(SHARED_WORKSPACE_FEED_RECORD_SCOPES.CURRENT_STATE)).state, 'stale');
+    assert.ok(!opened.includes(join(root, 'proof', 'current.json')));
+  }
+  for (const flag of ['realAirLinkActive', 'virtualAirLinkTestActive']) {
+    await save({ [flag]: true });
+    assert.equal((await run()).reason, 'GAMING_HISTORY_DEFERRED');
+    assert.ok(!opened.includes(join(root, 'proof', 'current.json')));
+  }
+  await writeJson(root, 'proof', 'current.json', { ...proof, summary: 'after release' });
+  await save({ updatedAtUtc: new Date().toISOString() });
+  assert.equal((await run()).records.proofRecords[0].summary, 'after release');
+  await rm(join(root, 'proof', 'current.json'));
+  assert.deepEqual((await run()).records.proofRecords, []);
+});
