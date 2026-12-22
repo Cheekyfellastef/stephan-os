@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { readFile, open, lstat, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
@@ -1043,6 +1044,27 @@ export async function createSovereignCommanderHttpServer(options = {}) {
     && options.readHandoffSource && options.custodyStore
     ? { version: 1, pid: process.pid, installed, instance: randomUUID() } : null;
   let retiring = false;
+  let handoffSourceInFlight = false;
+  const readBoundedHandoffSource = async (res, expires) => {
+    if (handoffSourceInFlight) return '';
+    const budget = Math.min(8000, expires - Date.now());
+    if (budget <= 0 || res.destroyed) return '';
+    handoffSourceInFlight = true;
+    const proof = Promise.resolve().then(() => options.readHandoffSource())
+      .catch(() => '').finally(() => { handoffSourceInFlight = false; });
+    let timer;
+    let onClose;
+    try {
+      return await Promise.race([proof, new Promise(resolve => {
+        onClose = () => resolve('');
+        res.once('close', onClose);
+        timer = setTimeout(onClose, budget);
+      })]);
+    } finally {
+      clearTimeout(timer);
+      res.removeListener('close', onClose);
+    }
+  };
   let handlers = 0;
   const sockets = new Set();
   const pendingResponses = new Set();
@@ -1063,10 +1085,16 @@ export async function createSovereignCommanderHttpServer(options = {}) {
           || !Number.isSafeInteger(expires) || expires <= Date.now() || expires > Date.now() + 30000
           || typeof mac !== 'string' || !safeTokenEqual(mac, createHmac('sha256', token).update(message).digest('hex')))
           return sendJson(res, 403, { ok: false });
+        const idleForThisResponse = () => handlers === 1 && pendingResponses.size === 1
+          && pendingResponses.has(res) && !retiring && server.listening
+          && !sessions.size && !initializingSessions && !res.destroyed && Date.now() < expires;
         if (handlers === 1) await reapIdleSessions();
-        if (handlers !== 1 || pendingResponses.size !== 1 || !pendingResponses.has(res)
-          || retiring || !server.listening || sessions.size || initializingSessions
-          || options.readHandoffSource() !== target || Date.now() >= expires || res.destroyed
+        if (!idleForThisResponse()) return sendJson(res, 409, { ok: false });
+        const observedTarget = await readBoundedHandoffSource(res, expires);
+        // New handlers or custody may have arrived while source was checked.
+        // Check again immediately before the synchronous admission fence.
+        if (res.destroyed) return;
+        if (observedTarget !== target || !idleForThisResponse()
           || !continuousRepairGuardian.freezeIdleOwner()) return sendJson(res, 409, { ok: false });
         retiring = true;
         server.close();
@@ -1288,6 +1316,28 @@ export async function createSovereignCommanderHttpServer(options = {}) {
   });
 }
 
+function readHandoffSourceOffThread() {
+  return new Promise(resolve => {
+    // This solely runs the pre-existing canonical source reader. No token,
+    // action or caller-supplied arguments are passed to the source worker.
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: 'stephanos-commander-handoff-source-v1',
+      execArgv: [],
+    });
+    let observed = '';
+    let messages = 0;
+    let failed = false;
+    worker.on('message', head => {
+      messages++;
+      if (typeof head === 'string' && /^[a-f0-9]{40}$/.test(head)) observed = head;
+    });
+    worker.once('error', () => { failed = true; });
+    // Keep the single proof slot occupied until the worker actually exits,
+    // even when its HTTP request expired or disconnected.
+    worker.once('exit', code => resolve(!failed && code === 0 && messages === 1 ? observed : ''));
+  });
+}
+
 export async function runSovereignCommanderHttpServer(options = {}) {
   const token = await loadSovereignCommanderToken(options);
   const readRecoverySource = options.readRecoverySource || readMaintenanceRecoverySourceV1;
@@ -1350,7 +1400,7 @@ export async function runSovereignCommanderHttpServer(options = {}) {
     token,
     custodyStore,
     mobileInstallationExpectedMain: installedSourceHead,
-    readHandoffSource: readRecoverySource,
+    readHandoffSource: options.readHandoffSource || readHandoffSourceOffThread,
     readContinuationSourceHead: () => {
       if (!installedSourceHead) return '';
       try { return readRecoverySource() === installedSourceHead ? installedSourceHead : ''; } catch { return ''; }
@@ -1380,6 +1430,10 @@ export async function runSovereignCommanderHttpServer(options = {}) {
   return created;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (!isMainThread && workerData === 'stephanos-commander-handoff-source-v1') {
+  // The proof is never cached or reused, and it is not a retirement receipt.
+  try { parentPort.postMessage(readMaintenanceRecoverySourceV1()); }
+  catch { parentPort.postMessage(''); }
+} else if (isMainThread && process.argv[1] === fileURLToPath(import.meta.url)) {
   await runSovereignCommanderHttpServer();
 }
