@@ -2,7 +2,7 @@ import './spatial-workspace-carry-locomotion-v1.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { HOLODECK_CONSOLE, HOLODECK_TABLE } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
+import { HOLODECK_ROOM, HOLODECK_CONSOLE, HOLODECK_TABLE } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 import { createHolodeckRoomGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
 import { createCubeSolids } from '../apps/spatial-bridge/holodeck-cube-physics-v1.mjs';
 import { createHolodeckComfortSolids } from '../apps/spatial-bridge/holodeck-comfort-v1.mjs';
@@ -52,7 +52,7 @@ test('released table preserves its horizontal placement on the floor while keybo
 test('out-of-room positions clamp to the room, invalid positions do not move furniture', () => {
   const storage=store(),furniture=createHolodeckFurniture({storage});
   furniture.setOffset('table',[100,100,100]);
-  vec(furniture.getOffset('table'),[3.75,2.312,4.48]);
+  vec(furniture.getOffset('table'),[HOLODECK_ROOM.halfWidth-HOLODECK_TABLE.halfWidth,2.312,4.48]);
   furniture.setOffset('keyboard',[NaN,2,0]);
   vec(furniture.getOffset('keyboard'),[0,0,0]);
   furniture.flush();
@@ -60,7 +60,7 @@ test('out-of-room positions clamp to the room, invalid positions do not move fur
     version:1,offsets:{table:[999,0,0],keyboard:[0,0,0]},
   }));
   const restored=createHolodeckFurniture({storage});
-  vec(restored.getOffset('table'),[3.75,0,0]);
+  vec(restored.getOffset('table'),[HOLODECK_ROOM.halfWidth-HOLODECK_TABLE.halfWidth,0,0]);
   vec(restored.getOffset('keyboard'),[0,0,0]);
 });
 

@@ -11,7 +11,7 @@ import {
 } from '../apps/spatial-bridge/holodeck-collision-v1.mjs';
 import { createHolodeckLocomotion } from '../apps/spatial-bridge/holodeck-locomotion-v1.mjs';
 import {
-  HOLODECK_BODY_RADIUS, HOLODECK_CONSOLE, HOLODECK_CUBE, HOLODECK_DISPLAY,
+  HOLODECK_ROOM, HOLODECK_BODY_RADIUS, HOLODECK_CONSOLE, HOLODECK_CUBE, HOLODECK_DISPLAY,
 } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 
 const close = (actual, expected, tolerance = 0.003) =>
@@ -110,14 +110,14 @@ test('floor-relative locomotion ignores overhead cubes without weakening solid r
     const nav = createHolodeckLocomotion({ obstacles: [], floorRelativeY });
     nav.update({ time:0, pose, input:neutral, dynamicObstacles:[obstacle] });
     let state;
-    for (let time = 50; time <= 5000; time += 50)
+    for (let time = 50; time <= 20000; time += 50)
       state = nav.update({ time, pose, input:forward, dynamicObstacles:[obstacle] });
     return state;
   };
 
   close(travel(floorCube).z, floorCube.maxZ + HOLODECK_BODY_RADIUS);
-  close(travel(overheadCube).z, -5.72);
-  close(travel(unreachableCube).z, -5.72);
+  close(travel(overheadCube).z, HOLODECK_ROOM.frontZ+HOLODECK_BODY_RADIUS);
+  close(travel(unreachableCube).z, HOLODECK_ROOM.frontZ+HOLODECK_BODY_RADIUS);
   // Without a floor-relative reference, fail conservatively rather than guessing
   // body height from an arbitrary local-space Y value.
   close(travel(overheadCube, false).z, overheadCube.maxZ + HOLODECK_BODY_RADIUS);
