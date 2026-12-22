@@ -575,8 +575,13 @@ export async function runBattleBridgePostSyncRefresh({
       && records.refreshRecord?.finalVerdict === 'POST_SYNC_RUNTIME_REFRESH_BLOCKED'
       ? projectSovereignCaretakerExecutionEvidence(records.refreshRecord?.lastSovereignCaretakerFailure, normalizedAfter)
       : null;
+    // A legacy checkpoint can arrive in the previous Atlas-before-Backend
+    // order. Publish only its ordered prefix; keep original order for the
+    // executor so it can reject an early Atlas proof before resuming.
+    const firstUnalignedResult = completedResults.findIndex((entry, index) => entry.targetId !== plan.targetIds[index]);
+    const projectedResults = firstUnalignedResult < 0 ? completedResults : completedResults.slice(0, firstUnalignedResult);
     const planProjection = Object.freeze({
-      ...buildPostSyncRefreshProjection({ ok: false, classification: plan.classification, plan, results: completedResults }, { beforeHead: normalizedBefore, afterHead: normalizedAfter }),
+      ...buildPostSyncRefreshProjection({ ok: false, classification: plan.classification, plan, results: projectedResults }, { beforeHead: normalizedBefore, afterHead: normalizedAfter }),
       lastSovereignCaretakerFailure: retainedCaretakerFailure,
       targetFailureHistory,
     });

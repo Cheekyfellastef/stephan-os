@@ -34,6 +34,9 @@ const CURRENT_GOVERNOR_SOURCE_CONTRACTS = Object.freeze([
   // its parent pin still require the separate protected bootstrap review.
   Object.freeze({ blobSha: '3abfb9a08a718efbffd67bc6e040da4f813725d7', size: 106099, nativeCustody: true }),
   Object.freeze({ blobSha: 'eca2e3fbcd18a53d7953a5fb8c8e7a1a830d7e23', size: 106166, nativeCustody: true, ollama0421: true }),
+  // #3710 keeps native custody and the 0.40.21 pins. Only the complete
+  // reviewed RDR2 runner and census implementation is eligible.
+  Object.freeze({ blobSha: '7c5970e7368fca4de736a7046c02db28e9869d9e', size: 116394, nativeCustody: true, ollama0421: true }),
 ]);
 
 const finding = (code, summary = code) => Object.freeze({

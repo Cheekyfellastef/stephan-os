@@ -160,3 +160,28 @@ test('malformed READY-looking ChatGPT status cannot suppress automatic blackout'
     assert.equal(result.openAiCapacityProven.chatgptGithub, false);
   });
 });
+
+test('current blocked, unknown or misbound worker status cannot recycle an inner READY receipt', async () => {
+  await fixture(async ({ root, status, repoRoot }) => {
+    const github = canonicalGithubRecord();
+    const desktop = createBuildLaneCapacityStatusRecord({
+      ...github.capacityReceipt, route: MISSION_CONTROLLER_ROUTE.DESKTOP_COMMANDER,
+      sourceHead: 'a'.repeat(40), workerId: 'independent-desktop-worker',
+    }, { nowUtc: NOW });
+    assert.ok(desktop);
+    await writeJson(path.join(status, 'desktop-commander-build-capacity-current.json'), desktop);
+    for (const unhealthy of [
+      { ...github, status: 'BLOCKED' }, { ...github, status: 'UNKNOWN' },
+      { ...github, participantId: 'different-owner' },
+      { ...github, statusId: 'foreign-capacity-slot' },
+      { ...github, timestampUtc: '2026-09-29T11:40:00.000Z' },
+      { ...github, timestampUtc: '2026-09-29T11:59:01.000Z' }, github.capacityReceipt,
+    ]) {
+      await writeJson(path.join(status, 'chatgpt-github-build-capacity-current.json'), unhealthy);
+      const result = await readMissionControllerCapacityRoutingInput({ root, repoRoot, nowUtc: NOW, env: {} });
+      assert.equal(result.githubLaneReceipt, null);
+      assert.equal(result.openAiBlackout, true);
+      assert.deepEqual(result.desktopCommanderLaneReceipt, desktop.capacityReceipt);
+    }
+  });
+});

@@ -114,8 +114,8 @@ export const LOCAL_LAUNCHER_FRESH_ENTRY_PATHS = Object.freeze([
 ]);
 const TARGET_ORDER = Object.freeze([
   POST_SYNC_REFRESH_TARGETS.UI_4173,
-  POST_SYNC_REFRESH_TARGETS.VR_ATLAS_BROWSER_PROOF,
   POST_SYNC_REFRESH_TARGETS.BACKEND_8787,
+  POST_SYNC_REFRESH_TARGETS.VR_ATLAS_BROWSER_PROOF,
   POST_SYNC_REFRESH_TARGETS.MISSION_WORKER,
   POST_SYNC_REFRESH_TARGETS.GITHUB_MAILBOX,
   POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER,
@@ -1133,6 +1133,13 @@ export async function executePostSyncRefreshPlan({
     .filter((entry) => plan.targetIds.includes(entry?.targetId)
       && postSyncRefreshTargetResultPass(entry, { targetId: entry.targetId, plan, expectedHead: afterHead }))
     .map((entry) => [entry.targetId, Object.freeze({ ...entry, resumed: true })]));
+  // A pre-ordering checkpoint can contain Atlas proof taken against the
+  // previous Backend. Reuse it only if its required Backend passed first.
+  const backendId = POST_SYNC_REFRESH_TARGETS.BACKEND_8787;
+  const atlasId = POST_SYNC_REFRESH_TARGETS.VR_ATLAS_BROWSER_PROOF;
+  if (plan.targetIds.includes(backendId) && resumable.has(atlasId)
+    && (!resumable.has(backendId) || checkpointEntries.findIndex(row => row?.targetId === backendId)
+      > checkpointEntries.findIndex(row => row?.targetId === atlasId))) resumable.delete(atlasId);
   const results = [];
   const handlers = {
     [POST_SYNC_REFRESH_TARGETS.UI_4173]: adapters.refreshUi,

@@ -37,6 +37,7 @@ struct Dispatch {
 
 struct Session {
     std::shared_ptr<Dispatch> dispatch;
+    uint64_t sessionSerial{};
     uint64_t frameSerial{};
     XrFrameState waitState{XR_TYPE_FRAME_STATE};
     int64_t waitReturnedQpc{};
@@ -88,12 +89,25 @@ std::shared_ptr<Dispatch> fallbackDispatch;
 PFN_xrGetInstanceProcAddr passThroughGipa{};
 FILE* output{};
 uint64_t rows{};
+uint64_t lastSessionSerial{}; // protected by stateMutex
 uint64_t bytesWritten{};
 std::atomic<uint64_t> droppedRows{};
 LARGE_INTEGER qpcFrequency{};
 std::string launchSessionId;
 std::string gameId;
 
+uint64_t ft64(FILETIME ft) {
+    return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+}
+uint64_t utcNow() {
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    return ft64(now);
+}
+uint64_t processBirth() {
+    FILETIME born{}, exited{}, kernel{}, user{};
+    return GetProcessTimes(GetCurrentProcess(), &born, &exited, &kernel, &user) ? ft64(born) : 0;
+}
 int64_t qpc() {
     LARGE_INTEGER value{};
     QueryPerformanceCounter(&value);
@@ -165,18 +179,18 @@ void openOutput() noexcept {
         const uint64_t filetime = (static_cast<uint64_t>(utc.dwHighDateTime) << 32) | utc.dwLowDateTime;
         fprintf(output,
             "{\"event\":\"observer_ready\",\"schemaVersion\":\"stephanos.openxr-visual-telemetry.v1\","
-            "\"pid\":%lu,\"qpc\":%lld,\"qpcFrequency\":%lld,\"utcFiletime100ns\":%llu,"
+            "\"pid\":%lu,\"qpc\":%lld,\"qpcFrequency\":%lld,\"utcFiletime100ns\":%llu,\"witnessUtcFiletime100ns\":\"%llu\",\"processBornFiletime100ns\":\"%llu\",\"witnessReturnedQpc\":\"%lld\",\"droppedLogRows\":0,"
             "\"launchSessionId\":\"%s\",\"gameId\":\"%s\","
             "\"capabilities\":[\"frame_lifecycle\",\"swapchain_release\",\"stereo_submission\",\"pose_fov\","
             "\"eye_skew\",\"pose_display_delta\",\"projection_presence\",\"submission_anomaly\"],"
             "\"pixelContentAvailable\":false,\"modifiesFrameData\":false}\n",
-            GetCurrentProcessId(), qpc(), qpcFrequency.QuadPart, filetime,
+            GetCurrentProcessId(), qpc(), qpcFrequency.QuadPart, filetime, filetime, processBirth(), qpc(),
             launchSessionId.c_str(), gameId.c_str());
         fflush(output);
     } catch (...) {}
 }
 
-void emit(const std::string& row) noexcept {
+void emit(const std::string& row, bool flushBoundedTail = false) noexcept {
     try {
         std::unique_lock<std::mutex> guard(outputMutex, std::try_to_lock);
         if (!guard.owns_lock()) { ++droppedRows; return; }
@@ -194,7 +208,8 @@ void emit(const std::string& row) noexcept {
             return;
         }
         bytesWritten += row.size();
-        if ((++rows % 72) == 0) fflush(output);
+        ++rows;
+        if (flushBoundedTail || (rows % 72) == 0) fflush(output);
     } catch (...) {}
 }
 
@@ -290,6 +305,21 @@ extern "C" XrResult XRAPI_CALL telemetryCreate(
     return result;
 }
 
+static void emitSessionLifecycle(const char* event, uint64_t serial, XrResult result) noexcept {
+    using namespace stephanos_vr;
+    try {
+        if (!serial || result != XR_SUCCESS) return;
+        const auto birth = processBirth();
+        if (!birth) return;
+        char row[768]{};
+        const int n = snprintf(row, sizeof(row),
+            "{\"event\":\"%s\",\"schemaVersion\":\"stephanos.openxr-visual-telemetry.v1\","
+            "\"launchSessionId\":\"%s\",\"gameId\":\"%s\",\"pid\":%lu,\"processBornFiletime100ns\":\"%llu\","
+            "\"sessionSerial\":%llu,\"witnessReturnedQpc\":\"%lld\",\"witnessUtcFiletime100ns\":\"%llu\",\"droppedLogRows\":%llu,\"result\":%d}\n",
+            event, launchSessionId.c_str(), gameId.c_str(), GetCurrentProcessId(), birth, serial, qpc(), utcNow(), droppedRows.load(), result);
+        if (n > 0 && static_cast<size_t>(n) < sizeof(row)) emit(std::string(row, n), strcmp(event, "session_destroyed") == 0);
+    } catch (...) {}
+}
 extern "C" XrResult XRAPI_CALL telemetryCreateSession(XrInstance instance, const XrSessionCreateInfo* info, XrSession* session) {
     using namespace stephanos_vr;
     auto d = dispatchInstance(instance);
@@ -299,7 +329,9 @@ extern "C" XrResult XRAPI_CALL telemetryCreateSession(XrInstance instance, const
             std::lock_guard<std::mutex> guard(stateMutex);
             Session state;
             state.dispatch = d;
+            state.sessionSerial = ++lastSessionSerial;
             sessions[*session] = state;
+            emitSessionLifecycle("session_created", state.sessionSerial, result);
         } catch (...) {}
     }
     return result;
@@ -321,13 +353,31 @@ extern "C" XrResult XRAPI_CALL telemetryBeginSession(XrSession session, const Xr
 extern "C" XrResult XRAPI_CALL telemetryDestroySession(XrSession session) {
     using namespace stephanos_vr;
     auto d = dispatchSession(session);
+    uint64_t serial{};
+    try {
+        std::lock_guard<std::mutex> guard(stateMutex);
+        const auto observed = sessions.find(session);
+        if (observed != sessions.end()) serial = observed->second.sessionSerial;
+    } catch (...) {}
     const XrResult result = d->destroySession(session);
     if (XR_SUCCEEDED(result)) {
-        std::lock_guard<std::mutex> guard(stateMutex);
-        sessions.erase(session);
-        for (auto it = swapchains.begin(); it != swapchains.end();) {
-            it = it->second.session == session ? swapchains.erase(it) : std::next(it);
-        }
+        try {
+
+            {
+                std::lock_guard<std::mutex> guard(stateMutex);
+                const auto observed = sessions.find(session);
+                if (serial && observed != sessions.end() && observed->second.sessionSerial == serial) {
+
+                    sessions.erase(observed);
+                } else {
+                    serial = 0;
+                }
+                for (auto it = swapchains.begin(); it != swapchains.end();) {
+                    it = serial && it->second.session == session ? swapchains.erase(it) : std::next(it);
+                }
+            }
+            emitSessionLifecycle("session_destroyed", serial, result);
+        } catch (...) {} // Observer must never alter the real runtime result.
     }
     return result;
 }
@@ -547,8 +597,8 @@ extern "C" XrResult XRAPI_CALL telemetryEndFrame(XrSession session, const XrFram
         int n = snprintf(
             header, sizeof(header),
             "{\"event\":\"end_frame\",\"schemaVersion\":\"stephanos.openxr-visual-telemetry.v1\","
-            "\"launchSessionId\":\"%s\",\"gameId\":\"%s\",\"frame\":%llu,"
-            "\"calledQpc\":%lld,\"returnedQpc\":%lld,\"result\":%d,"
+            "\"launchSessionId\":\"%s\",\"gameId\":\"%s\",\"sessionSerial\":%llu,\"frame\":%llu,"
+            "\"pid\":%lu,\"processBornFiletime100ns\":\"%llu\",\"witnessUtcFiletime100ns\":\"%llu\",\"calledQpc\":%lld,\"returnedQpc\":%lld,\"witnessReturnedQpc\":\"%lld\",\"result\":%d,"
             "\"displayTime\":%lld,\"predictedDisplayTime\":%lld,\"predictedDisplayPeriod\":%lld,"
             "\"locateDisplayTime\":%lld,\"viewStateFlags\":%llu,\"shouldRender\":%u,"
             "\"viewConfigurationType\":%d,\"projectionLayers\":%u,\"projectionViews\":%u,"
@@ -557,8 +607,8 @@ extern "C" XrResult XRAPI_CALL telemetryEndFrame(XrSession session, const XrFram
             "\"locateCallMs\":%.4f,\"predictionDeltaMs\":%.4f,\"poseDisplayDeltaMs\":%.4f,"
             "\"eyePresentationSkewMs\":%.4f,\"releaseMissing\":%s,\"releaseReused\":%s,"
             "\"visualFrameState\":\"%s\",\"pixelContentState\":\"UNOBSERVED\",\"eyes\":[",
-            launchSessionId.c_str(), gameId.c_str(), serial,
-            called, returned, result,
+            launchSessionId.c_str(), gameId.c_str(), snapshot.sessionSerial, serial,
+            GetCurrentProcessId(), processBirth(), utcNow(), called, returned, returned, result,
             frame ? frame->displayTime : 0,
             snapshot.waitState.predictedDisplayTime,
             snapshot.waitState.predictedDisplayPeriod,
