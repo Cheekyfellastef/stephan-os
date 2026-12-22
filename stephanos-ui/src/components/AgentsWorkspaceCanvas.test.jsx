@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import AgentsWorkspaceCanvas from './AgentsWorkspaceCanvas';
+import { deriveAgentsWorkspaceView } from '../../../shared/runtime/upliftWorkspaceProjectionV1.mjs';
 
 describe('AgentsWorkspaceCanvas Deluxe Upgrade', () => {
   const baseView = {
@@ -57,16 +58,6 @@ describe('AgentsWorkspaceCanvas Deluxe Upgrade', () => {
       { severity: 'medium', title: 'Missing review', impact: 'Blocked merge' },
     ],
     proofs: Array(15).fill({ type: 'test', status: 'CURRENT', summary: 'Test proof' }),
-    events: [
-      {
-        title: 'Goal completed',
-        description: 'Deluxe agents workspace implemented',
-        timestamp: new Date().toISOString(),
-        contribution: 'Reusable deluxe UI pattern',
-        capabilityGained: 'Animated constellation visualization',
-        status: 'CURRENT',
-      },
-    ],
     executiveSummary: 'Mission progressing with 2 active agents and 4 goals in pipeline.',
     exactNextAction: 'Await independent review for PR submission',
   };
@@ -180,26 +171,35 @@ describe('AgentsWorkspaceCanvas Deluxe Upgrade', () => {
     });
   });
 
-  describe('Event Timeline Flywheel', () => {
-    it('renders event timeline with Flywheel events', () => {
-      render(<AgentsWorkspaceCanvas view={baseView} />);
-
-      expect(screen.getByText('FLYWHEEL LOOP')).toBeInTheDocument();
-      expect(screen.getByText(/Goal completed/)).toBeInTheDocument();
+  describe('Canonical evidence timeline', () => {
+    it('renders the projected event shape used by AgentsTile and preserves the selected-agent evidence', () => {
+      const view = deriveAgentsWorkspaceView({
+        payload: {
+          schemaVersion: 'stephanos.shared-workspace-dashboard-feed.v1',
+          state: 'stale',
+          records: { eventRecords: [{
+            participantId: 'timeline-agent', missionId: 'earlier-mission',
+            timestampUtc: '2026-12-21T10:00:00Z', truth: 'STALE',
+            summary: 'Historical review record received',
+          }] },
+        },
+        finalAgentView: { visibleAgents: [{ agentId: 'timeline-agent', displayName: 'Test agent', acting: false }] },
+      });
+      render(<AgentsWorkspaceCanvas view={view} selectedAgentId="timeline-agent" />);
+      const timeline = within(screen.getByTestId('event-timeline'));
+      expect(timeline.getByText('EVENT')).toBeInTheDocument();
+      expect(timeline.getByText('Historical review record received')).toBeInTheDocument();
+      expect(timeline.getByText('2026-12-21T10:00:00Z')).toBeInTheDocument();
+      expect(timeline.getByText(/timeline-agent · earlier-mission · STALE · 0 proof references/)).toBeInTheDocument();
+      expect(within(screen.getByTestId('agents-evidence-timeline')).getByText('Historical review record received')).toBeInTheDocument();
     });
 
-    it('displays contributions and capability gains', () => {
-      render(<AgentsWorkspaceCanvas view={baseView} />);
-
-      expect(screen.getByText(/Reusable deluxe UI pattern/)).toBeInTheDocument();
-      expect(screen.getByText(/Animated constellation visualization/)).toBeInTheDocument();
-    });
-
-    it('does not render when no events', () => {
-      const viewWithoutEvents = { ...baseView, events: [] };
-      render(<AgentsWorkspaceCanvas view={viewWithoutEvents} />);
-
-      expect(screen.queryByText('FLYWHEEL LOOP')).not.toBeInTheDocument();
+    it('reports missing evidence without implying zero work', () => {
+      const view = deriveAgentsWorkspaceView({ payload: {}, finalAgentView: {} });
+      render(<AgentsWorkspaceCanvas view={view} />);
+      const timeline = within(screen.getByTestId('event-timeline'));
+      expect(timeline.getByText('Timeline unavailable')).toBeInTheDocument();
+      expect(timeline.getByText(/does not establish that no work happened/)).toBeInTheDocument();
     });
   });
 

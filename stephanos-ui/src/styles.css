@@ -7650,6 +7650,8 @@ pre {
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   .uplift-workspace--deluxe .agent-deluxe-node,
+  .uplift-workspace--deluxe .agent-deluxe-node.acting,
+  .uplift-workspace--deluxe .agent-deluxe-node__pulse,
   .uplift-workspace--deluxe .agent-deluxe-card,
   .uplift-workspace--deluxe .executive-stat-value.attention {
     animation: none;

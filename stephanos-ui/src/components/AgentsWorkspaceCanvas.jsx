@@ -229,48 +229,32 @@ function ProofLadder({ proofs }) {
   );
 }
 
-// Event timeline with Flywheel visualization
+// Show canonical evidence without treating chronology as a completion receipt.
 function EventTimelineFlywheel({ events }) {
-  const flywheelEvents = events || [];
-
+  const displayed = events.slice(0, 8);
   return (
     <section className="event-timeline-flywheel" data-testid="event-timeline">
       <div className="uplift-section-heading">
-        <div>
-          <span className="uplift-kicker">FLYWHEEL LOOP</span>
-          <h4>Event Timeline & Human–AI Closure</h4>
+        <div><span className="uplift-kicker">FLYWHEEL EVIDENCE</span><h4>Recent evidence timeline</h4></div>
+        <span>{displayed.length > 0 ? `Showing ${displayed.length} of ${events.length} projected records` : 'Timeline unavailable'}</span>
+      </div>
+      {displayed.length > 0 ? (
+        <div className="event-timeline">
+          {displayed.map((event, i) => (
+            <article key={i} className={`timeline-event ${truthClass(event.truth)}`}>
+              <div className="timeline-event__marker" aria-hidden="true" />
+              <div className="timeline-event__content">
+                <header>
+                  <strong>{event.type || 'Unknown record type'}</strong>
+                  {event.at ? <time dateTime={event.at}>{event.at}</time> : <span>Time unknown</span>}
+                </header>
+                <p>{event.summary || 'Summary unavailable'}</p>
+                <small>{event.participantId || 'UNKNOWN'} · {event.missionId || 'Mission unknown'} · {event.truth || 'UNKNOWN'} · {countLabel(event.proofCount)} proof references</small>
+              </div>
+            </article>
+          ))}
         </div>
-        <span>{flywheelEvents.length} recent events</span>
-      </div>
-
-      <div className="event-timeline">
-        {flywheelEvents.slice(0, 8).map((event, i) => (
-          <article key={i} className={`timeline-event ${truthClass(event.status)} ${event.type || ''}`}>
-            <div className="timeline-event__marker" />
-            <div className="timeline-event__content">
-              <header>
-                <strong>{event.title}</strong>
-                <time dateTime={event.timestamp}>{event.timestamp ? new Date(event.timestamp).toLocaleTimeString() : ''}</time>
-              </header>
-              {event.description ? (
-                <p>{event.description}</p>
-              ) : null}
-              {event.contribution ? (
-                <div className="timeline-event__contribution">
-                  <span>💡</span>
-                  <span>{event.contribution}</span>
-                </div>
-              ) : null}
-              {event.capabilityGained ? (
-                <div className="timeline-event__capability">
-                  <span>⚡</span>
-                  <span>New capability: {event.capabilityGained}</span>
-                </div>
-              ) : null}
-            </div>
-          </article>
-        ))}
-      </div>
+      ) : <p>No recent records are available in the current projection. This does not establish that no work happened.</p>}
     </section>
   );
 }
@@ -335,7 +319,7 @@ export default function AgentsWorkspaceCanvas({
   const conveyorData = view?.conveyor || { stage: {}, progress: {} };
   const blockers = Array.isArray(view?.blockers) ? view.blockers : null;
   const proofs = Array.isArray(view?.proofs) ? view.proofs : null;
-  const timelineEvents = view?.events || [];
+  const timelineEvents = Array.isArray(view?.timeline) ? view.timeline : [];
 
   return (
     <section className="uplift-workspace uplift-workspace--agents uplift-workspace--deluxe" data-testid="agents-uplift-workspace-deluxe">
@@ -405,9 +389,7 @@ export default function AgentsWorkspaceCanvas({
 
           <ProofLadder proofs={proofs} />
 
-          {timelineEvents.length > 0 ? (
-            <EventTimelineFlywheel events={timelineEvents} />
-          ) : null}
+          <EventTimelineFlywheel events={timelineEvents} />
         </aside>
       </div>
 

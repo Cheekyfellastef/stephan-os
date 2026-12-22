@@ -345,6 +345,7 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
   endFurniture('table');
   // Wall-wide suspended holographic field; separated light rails give it depth.
   const display=HOLODECK_DISPLAY,c=HOLODECK_CONSOLE;
+  startFurniture('display');
   for(const depth of [0.02,-0.08]) {
     const z=display.z+depth;
     outline(g,[[-3.86,0.60,z],[3.86,0.60,z],[3.86,3.08,z],[-3.86,3.08,z]],depth>0?CYAN:GRID);
@@ -354,6 +355,7 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
       line(g,[side*4.02,0.76,z-0.1],[side*4.02,2.92,z-0.1],GRID);
     }
   }
+  endFurniture('display');
   for(const x of [-3.6,-2.4,2.4,3.6]) {
     quad(g,[x-0.04,0.40,f+0.04],[x+0.04,0.40,f+0.04],[x+0.04,0.58,display.z],[x-0.04,0.58,display.z],CYAN,1);
   }
@@ -589,12 +591,12 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   function updateRoom() {
     const tilt=comfort?.getState().keyboardTilt??0;
     const offsets=furniture?.getState?.()??{table:[0,0,0],keyboard:[0,0,0]};
-    const version=JSON.stringify([tilt,offsets.table,offsets.keyboard]);
+    const version=JSON.stringify([tilt,offsets.table,offsets.keyboard,offsets.display]);
     if(version===roomVersion)return;
     roomVersion=version;
     for(const key of ['positions','solidPositions','normals'])roomArrays[key].set(geometry[key]);
     tiltKeyboardArrays(geometry,roomArrays,geometry.keyboardRanges,tilt);
-    for(const id of ['table','keyboard']) {
+    for(const id of ['table','keyboard','display']) {
       const offset=offsets[id]??[0,0,0];
       for(const key of ['positions','solidPositions']) {
         const range=geometry.furnitureRanges[id][key];
