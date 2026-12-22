@@ -33,9 +33,9 @@ export function validateSavedCubes(value) {
 // for import only once a workspace attaches; one atomic setItem commits both.
 export function validateSavedFurniture(value) {
   if(value?.version!==1||!value.offsets||typeof value.offsets!=='object'
-    ||Object.keys(value.offsets).sort().join(',')!=='keyboard,table')return null;
+    ||!['keyboard,table','display,keyboard,table'].includes(Object.keys(value.offsets).sort().join(',')))return null;
   const offsets={};
-  for(const id of ['table','keyboard']) {
+  for(const id of Object.keys(value.offsets)) {
     const coords=value.offsets[id],bounds=FURNITURE_MOVEMENT_BOUNDS[id];
     if(!vector(coords,3,10)||coords.some((n,axis)=>n<bounds[axis][0]-1e-7||n>bounds[axis][1]+1e-7))return null;
     offsets[id]=[...coords];
