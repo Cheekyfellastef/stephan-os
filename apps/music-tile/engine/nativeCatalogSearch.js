@@ -1,5 +1,6 @@
 import { applyCatalogEnrichmentToBrowser } from './nativeCatalogAutoApply.js';
 import { resolveSpotifyReference } from '../utils/spotifyEmbed.js';
+import { requestStephanosBackend } from '../../../shared/runtime/backendClient.mjs';
 
 const MAX_QUERY_LENGTH = 160;
 export const DEFAULT_PROVIDER_ATTEMPT_TIMEOUT_MS = 8000;
@@ -51,12 +52,13 @@ export function catalogResultActionKey(result = {}) {
   return `${provider}:${providerItemId}`;
 }
 
-export async function requestNativeCatalogSearch(query, { fetchImpl = globalThis.fetch, limit = 5, timeoutMs = DEFAULT_BROWSER_TIMEOUT_MS, signal } = {}) {
+export async function requestNativeCatalogSearch(query, { fetchImpl = globalThis.fetch, limit = 5, timeoutMs = DEFAULT_BROWSER_TIMEOUT_MS, signal, runtimeContext = {} } = {}) {
   const normalizedQuery = normalizeNativeCatalogQuery(query);
   if (!normalizedQuery) return { ok: false, error: 'Type a song, artist or musical direction.' };
   const controller = new AbortController();
-  const abortFromCaller = () => controller.abort();
+  const abortFromCaller = () => controller.abort(signal.reason);
   signal?.addEventListener?.('abort', abortFromCaller, { once: true });
+  if (signal?.aborted) abortFromCaller();
   let timer;
   const deadline = new Promise((_, reject) => {
     timer = setTimeout(() => {
@@ -65,16 +67,24 @@ export async function requestNativeCatalogSearch(query, { fetchImpl = globalThis
     }, Math.max(1, Number(timeoutMs || DEFAULT_BROWSER_TIMEOUT_MS)));
   });
   try {
-    const url = `/api/music/catalog/search?q=${encodeURIComponent(normalizedQuery)}&limit=${Math.min(Math.max(Number(limit) || 5, 1), 10)}`;
-    const response = await Promise.race([fetchImpl(url, { signal: controller.signal }), deadline]);
-    const payload = await Promise.race([response.json(), deadline]);
-    if (!response.ok || !payload?.ok) {
+    const path = `/api/music/catalog/search?q=${encodeURIComponent(normalizedQuery)}&limit=${Math.min(Math.max(Number(limit) || 5, 1), 10)}`;
+    const { json: payload } = await Promise.race([requestStephanosBackend({
+      path, fetchImpl, runtimeContext, timeoutMs, signal: controller.signal,
+    }), deadline]);
+    if (!payload?.ok) {
       return { ok: false, error: payload?.error || 'Music search is temporarily unavailable.', results: [] };
     }
     return payload;
   } catch (error) {
-    if (error?.code === 'catalog_search_timeout' || error?.name === 'AbortError') {
+    if (signal?.aborted) {
+      signal.throwIfAborted?.();
+      throw error;
+    }
+    if (error?.code === 'catalog_search_timeout' || error?.code === 'backend-timeout' || error?.name === 'AbortError') {
       return { ok: false, error: 'Music search timed out. Please try again.', results: [] };
+    }
+    if (Number.isInteger(error?.status)) {
+      return { ok: false, error: error.payload?.error || 'Music search is temporarily unavailable.', results: [] };
     }
     throw error;
   } finally {

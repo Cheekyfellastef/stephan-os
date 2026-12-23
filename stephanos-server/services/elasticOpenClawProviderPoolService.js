@@ -1,3 +1,4 @@
+import { resolveStephanosNativeFocusedSourceFile } from '../../shared/agents/stephanosNativeFocusedTaskV1.mjs';
 import { readFile, readdir } from 'node:fs/promises';
 
 import { MAXIMUM_BUILD_LANES } from '../../shared/agents/elasticBuildCapacityV1.mjs';
@@ -11,15 +12,18 @@ import {
   routeMissionControllerCapacity,
 } from '../../shared/agents/missionControllerCapacityRouterV1.mjs';
 import {
+  isProviderIndependentSourceCapacityCandidateV1,
+  providerIndependentSourceCapacityInputV1,
+} from '../../shared/agents/providerIndependentMissionCapacityRouteV1.mjs';
+import {
   OPENCLAW_PROVIDER_ROUTE,
   routeWithQualifiedOpenClawProvider,
 } from '../../shared/agents/openClawProviderPoolQualificationV1.mjs';
 import {
   resolveSharedWorkspacePath,
-  validateSharedWorkspaceRecord,
 } from '../../shared/agents/sharedAgentWorkspaceStore.mjs';
 import { readVerifiedStephanosNativeRoutingCandidate } from '../../shared/agents/stephanosNativeCapacityRoutingAdmissionV1.mjs';
-import { readMissionControllerCapacityRoutingInput } from './programmeAuthorityService.js';
+import { currentReadyBuildLaneCapacityReceipt, readMissionControllerCapacityRoutingInput } from './programmeAuthorityService.js';
 
 export const OPENCLAW_ELASTIC_PROVIDER_POOL_SCHEMA = 'stephanos.openclaw-elastic-provider-pool.v1';
 export const OPENCLAW_ELASTIC_PROVIDER_POOL_STATUS_FILE = 'openclaw-provider-pool-current.json';
@@ -29,16 +33,54 @@ const FORGE_WORKER_CAPACITY_FILE = new RegExp(`^${FOUNDRY_FORGE_WORKER_CAPACITY_
 const ALLOWED_EXTERNAL_ROUTES = new Set([
   MISSION_CONTROLLER_ROUTE.CHATGPT_GITHUB,
   MISSION_CONTROLLER_ROUTE.FOUNDRY_FORGE,
+  MISSION_CONTROLLER_ROUTE.DESKTOP_COMMANDER,
+  MISSION_CONTROLLER_ROUTE.SOVEREIGN_COMMANDER,
   MISSION_CONTROLLER_ROUTE.STEPHANOS_NATIVE,
-  OPENCLAW_PROVIDER_ROUTE,
+  MISSION_CONTROLLER_ROUTE.OPENCLAW_STANDALONE,
+  MISSION_CONTROLLER_ROUTE.OPENCLAW_LOCAL,
 ]);
-const ALLOWED_EXTERNAL_ADAPTERS = new Set(['chatgpt-github', 'foundry-forge', 'stephanos-native', 'openclaw-local']);
-const CURRENT_MISSION_WORKER_SOURCE_HANDOFF_ADAPTERS = new Set(['chatgpt-github', 'foundry-forge', 'stephanos-native']);
+const ALLOWED_EXTERNAL_ADAPTERS = new Set(['chatgpt-github', 'foundry-forge', 'desktop-commander', 'sovereign-commander', 'stephanos-native', 'openclaw-standalone', 'openclaw-local']);
+const CURRENT_MISSION_WORKER_SOURCE_HANDOFF_ADAPTERS = new Set(['chatgpt-github', 'foundry-forge', 'desktop-commander', 'sovereign-commander', 'stephanos-native', 'openclaw-standalone', 'openclaw-local']);
 const STEPHANOS_NATIVE_SOURCE_TASK_CLASS = CODEX_TASK_CLASS.FOCUSED_REPAIR;
 
 function text(value, fallback = '') {
   const normalized = String(value ?? '').trim();
   return normalized || fallback;
+}
+
+function standaloneCompatibilityBlockedAdapters(blockedAdapters = []) {
+  return [...new Set(
+    (Array.isArray(blockedAdapters) ? blockedAdapters : [])
+      .map((value) => text(value).toLowerCase())
+      .filter(Boolean),
+  )];
+}
+
+function qualifiedStandaloneCandidate(routed = {}) {
+  if (routed?.dispatchAllowed !== true) return null;
+  const adapter = text(routed.adapter).toLowerCase();
+  const route = text(routed.route).toUpperCase();
+  const provider = text(
+    routed?.openClawQualification?.receipt?.provider
+      || routed?.openClawCapacity?.receipt?.provider,
+  ).toLowerCase();
+  const directStandalone = adapter === 'openclaw-standalone'
+    && route === MISSION_CONTROLLER_ROUTE.OPENCLAW_STANDALONE;
+  const directLocal = adapter === 'openclaw-local'
+    && route === MISSION_CONTROLLER_ROUTE.OPENCLAW_LOCAL
+    && provider === 'openclaw-standalone';
+  if (!directStandalone && !directLocal) return null;
+  return Object.freeze({
+    route: directLocal
+      ? MISSION_CONTROLLER_ROUTE.OPENCLAW_LOCAL
+      : MISSION_CONTROLLER_ROUTE.OPENCLAW_STANDALONE,
+    adapter: directLocal ? 'openclaw-local' : 'openclaw-standalone',
+    workerId: routed.workerId,
+    receiptId: routed.selectedCapacityReceiptId,
+    proofRefs: routed.proofRefs,
+    queueDepth: routed.openClawCapacity?.receipt?.queueDepth,
+    p95StartLatencySeconds: routed.openClawCapacity?.receipt?.p95StartLatencySeconds,
+  });
 }
 
 function safePoolContexts(record) {
@@ -57,7 +99,7 @@ function normalizedCandidate(candidate = {}) {
     route,
     adapter,
     workerId,
-    receiptId: text(candidate.receiptId || candidate.selectedCapacityReceiptId),
+    receiptId: text(candidate.receiptId || candidate.capacityReceiptId || candidate.selectedCapacityReceiptId),
     proofRefs: Object.freeze(Array.isArray(candidate.proofRefs) ? [...candidate.proofRefs] : []),
     queueDepth: Number.isSafeInteger(candidate.queueDepth) ? candidate.queueDepth : 0,
     p95StartLatencySeconds: Number.isFinite(candidate.p95StartLatencySeconds) ? candidate.p95StartLatencySeconds : 0,
@@ -126,15 +168,12 @@ async function readForgeWorkerCapacityReceipts({
     if (receipts.length >= MAXIMUM_BUILD_LANES) break;
     try {
       const record = JSON.parse(await readFileImpl(`${resolved.path}/${name}`, 'utf8'));
-      const validation = validateSharedWorkspaceRecord(record, { nowMs });
-      const receipt = record?.capacityReceipt;
-      const expectedStatusId = foundryForgeWorkerCapacityStatusId(receipt?.workerId);
-      if (!validation.valid || validation.stale) continue;
-      if (record.workerScopedCapacity !== true) continue;
-      if (record.statusId !== name.slice(0, -5) || record.statusId !== expectedStatusId) continue;
-      if (record.participantId !== receipt?.workerId) continue;
-      if (text(receipt?.route).toUpperCase() !== MISSION_CONTROLLER_ROUTE.FOUNDRY_FORGE) continue;
-      receipts.push(receipt);
+      const statusId = foundryForgeWorkerCapacityStatusId(record?.capacityReceipt?.workerId);
+      if (record?.workerScopedCapacity !== true || statusId !== name.slice(0, -5)) continue;
+      const receipt = currentReadyBuildLaneCapacityReceipt(record, {
+        statusId, route: MISSION_CONTROLLER_ROUTE.FOUNDRY_FORGE, nowUtc,
+      });
+      if (receipt) receipts.push(receipt);
     } catch {}
   }
   return receipts;
@@ -176,7 +215,7 @@ export async function readElasticMissionControllerCapacityRoutingInput({
   readBaseInput = readMissionControllerCapacityRoutingInput,
   readNativeCandidate = readVerifiedStephanosNativeRoutingCandidate,
 } = {}) {
-  const base = await readBaseInput({ root, repoRoot, nowUtc, readFileImpl });
+  const base = await readBaseInput({ root, repoRoot, nowUtc, readFileImpl, env });
   if (!base) return null;
 
   const [forgeLaneReceipts, nativeRoutingCandidatesByTaskClass] = await Promise.all([
@@ -246,8 +285,11 @@ export function resolveElasticExternalCapacityCandidates(
   if (!capacityRouting || !SHA_40.test(text(sourceRevision))) return [];
   const routeCapacity = dependencies.routeCapacity ?? routeMissionControllerCapacity;
   const routeOpenClaw = dependencies.routeOpenClaw ?? routeWithQualifiedOpenClawProvider;
+  const openAiBlackout = capacityRouting.openAiBlackout === true;
   const baseInput = {
-    ...capacityRouting,
+    ...(openAiBlackout
+      ? providerIndependentSourceCapacityInputV1(capacityRouting)
+      : capacityRouting),
     nowUtc,
     sourceHead: text(sourceRevision).toLowerCase(),
     mission,
@@ -255,9 +297,7 @@ export function resolveElasticExternalCapacityCandidates(
   const probe = routeCapacity({ ...baseInput, codexStatus: null, nativeRoutingCandidate: null });
   const taskClass = text(probe?.task?.taskClass).toUpperCase();
   const singleFileNativeMission = taskClass === STEPHANOS_NATIVE_SOURCE_TASK_CLASS
-    && Array.isArray(mission?.allowedFiles)
-    && mission.allowedFiles.length === 1
-    && text(mission.allowedFiles[0]);
+    && Boolean(resolveStephanosNativeFocusedSourceFile(mission?.allowedFiles));
   const nativeRoutingCandidate = singleFileNativeMission
     ? capacityRouting.nativeRoutingCandidatesByTaskClass?.[STEPHANOS_NATIVE_SOURCE_TASK_CLASS] ?? null
     : null;
@@ -285,21 +325,20 @@ export function resolveElasticExternalCapacityCandidates(
   for (const hostContext of openClawHostContextsFromCapacityRouting(capacityRouting)) {
     const routed = routeOpenClaw({
       ...baseInput,
+      blockedAdapters: standaloneCompatibilityBlockedAdapters(baseInput.blockedAdapters),
       mission: { ...mission, preferredProviderRoute: OPENCLAW_PROVIDER_ROUTE },
       task: { preferredProviderRoute: OPENCLAW_PROVIDER_ROUTE },
     }, hostContext);
-    if (routed?.dispatchAllowed !== true || text(routed.adapter).toLowerCase() !== 'openclaw-local') continue;
-    const receipt = routed.openClawCapacity?.receipt;
-    candidates.push({
-      route: routed.route,
-      adapter: routed.adapter,
-      workerId: routed.workerId,
-      receiptId: routed.selectedCapacityReceiptId,
-      proofRefs: routed.proofRefs,
-      queueDepth: receipt?.queueDepth,
-      p95StartLatencySeconds: receipt?.p95StartLatencySeconds,
-    });
+    const standalone = qualifiedStandaloneCandidate(routed);
+    const blocked = new Set(standaloneCompatibilityBlockedAdapters(baseInput.blockedAdapters));
+    if (standalone && !blocked.has(standalone.adapter)) candidates.push(standalone);
   }
 
-  return Object.freeze(dedupeCandidates(candidates));
+  // Snapshot before admission so mutable dependency results cannot change the
+  // route/adapter pair after the blackout filter. Filter before deduplication so
+  // a faster mismatched candidate cannot conceal an already-qualified worker.
+  const admittedCandidates = openAiBlackout
+    ? candidates.map(normalizedCandidate).filter(Boolean).filter(isProviderIndependentSourceCapacityCandidateV1)
+    : candidates;
+  return Object.freeze(dedupeCandidates(admittedCandidates));
 }

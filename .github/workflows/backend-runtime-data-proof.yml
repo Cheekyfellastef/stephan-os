@@ -1,0 +1,52 @@
+name: Backend Runtime Data Proof
+
+on:
+  pull_request:
+    paths:
+      - 'stephanos-server/services/storageUtils.js'
+      - 'stephanos-server/services/activityLogStore.js'
+      - 'stephanos-server/services/graphStore.js'
+      - 'stephanos-server/services/proposalStore.js'
+      - 'stephanos-server/services/roadmapStore.js'
+      - 'stephanos-server/services/simulationHistoryStore.js'
+      - 'stephanos-server/services/simulationPresets.js'
+      - 'stephanos-server/services/assistantContextService.js'
+      - 'stephanos-server/services/subsystemRegistry.js'
+      - 'stephanos-server/services/memoryService.js'
+      - 'stephanos-server/tests/helpers/backend-store-capsule.mjs'
+      - 'stephanos-server/tests/backend-data-root.test.js'
+      - 'stephanos-server/tests/integration-hardening.test.js'
+      - 'stephanos-server/tests/near-term-intelligence.test.js'
+      - 'stephanos-server/tests/memory-service.test.js'
+      - '.github/workflows/backend-runtime-data-proof.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-runtime-data-proof-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact pull request head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Setup fixed Node.js major
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Restricted actual-source backend data proof
+        run: >-
+          node --test --test-concurrency=1 --test-reporter=tap
+          stephanos-server/tests/backend-data-root.test.js
+          stephanos-server/tests/integration-hardening.test.js
+          stephanos-server/tests/near-term-intelligence.test.js
+          stephanos-server/tests/memory-service.test.js

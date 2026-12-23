@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
+import { projectExternalMergeExecutionObligationV1 } from '../../shared/agents/externalMergeObservationV1.mjs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { readFileSync, readdirSync, lstatSync, realpathSync } from 'node:fs';
+import { readExecutionReceiptHistory } from '../../shared/agents/executionReceiptV1.mjs';
 import { readFile } from 'node:fs/promises';
 
 import {
@@ -7,6 +11,14 @@ import {
   SELF_HOSTING_NON_BLOCKING_MISSION_ACCEPTANCES,
   projectSelfHostingCriticalMissionRecords,
 } from '../../shared/agents/criticalBacklogGoalBuildingBootstrapV1.mjs';
+import { isRetryableAgentFailureBlocker, isRetryableParkedAgentFailure, projectNarrowedMissionSourceScopeV1 } from '../../shared/agents/missionOrchestrator.mjs';
+import { projectOwnerGoalRequiredTestsV1, projectStrengthenedRetryTestsV1, projectFreshOwnerGoalRetryContractV1 } from '../../shared/agents/goalAdmissionRequiredTestsV1.mjs';
+import { isModelTransportFailureV1, modelTransportFailureProofMatchesV1 } from '../../shared/agents/modelTransportFailureRetryV1.mjs';
+import { isKnownMalformedPatchRetryV1, knownMalformedPatchDigestV1 } from '../../shared/agents/knownMalformedPatchRetryV1.mjs';
+import { projectKnownMalformedPatchOwnerPlanV1 } from '../../shared/agents/knownMalformedPatchOwnerPlanV1.mjs';
+import { collectKnownMalformedPatchRetryEvidenceV1 } from './knownMalformedPatchRetryService.js';
+import { createFleetRetryScanObservationV1, fleetRetryAcceptanceGateCodeV1 } from '../../shared/agents/sovereignCommanderFleetGoalSupervisorReceiptV1.mjs';
+import { projectCanonicalResourceIds } from '../../shared/agents/elasticBuildCapacityV1.mjs';
 import {
   createSharedWorkspaceEventRecord,
   resolveSharedWorkspacePath,
@@ -22,14 +34,16 @@ import {
   publishCriticalBacklogProjection as publishCriticalBacklogProjectionCore,
   resolveCriticalBacklogRuntimePaths,
 } from './criticalBacklogConveyorServiceCore.js';
-import { readAuthoritativeProgrammeProjection } from './programmeAuthorityService.js';
+import { withOriginalSourceLeaseFenceGuard, readSourceMutationLease, readAuthoritativeProgrammeProjection } from './programmeAuthorityService.js';
+import { finalizeRetainedOriginalMissionCreation } from './missionOrchestratorStore.js';
 import {
   readElasticMissionControllerCapacityRoutingInput,
   resolveElasticExternalCapacityCandidates,
 } from './elasticOpenClawProviderPoolService.js';
 import { dispatchElasticPrHeadBuildsFromCanonicalLease } from './elasticPrHeadLeaseService.js';
-import { publishMissionWorkerAction } from './missionOrchestratorWorkerService.js';
-import { appendMissionEvent, listMissionRecords } from './missionOrchestratorStore.js';
+import { proveMissionWorkerRetryOwnershipReleased } from './missionOrchestratorWorkerConsumer.js';
+import { publishMissionWorkerAction, resolveMissionWorkerQueueRoot } from './missionOrchestratorWorkerService.js';
+import { missionSnapshotMatches, reconcileManualWorktreeParking, legacyMissionOwner, appendMissionEvent, listMissionRecords, MISSION_STATE_LOCK_BUSY } from './missionOrchestratorStore.js';
 
 const SHA_40 = /^[0-9a-f]{40}$/i;
 const ACTIVE_SOURCE_PHASES = new Set(['AGENT_IMPLEMENTATION', 'REPAIR_REQUIRED']);
@@ -47,6 +61,42 @@ function text(value, fallback = '') {
   return normalized || fallback;
 }
 
+function defaultGitCommand(executable, args, options = {}) {
+  return spawnSync(executable, args, {
+    cwd: options.cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000,
+  });
+}
+
+export function refreshRetryWorktreeToCurrentMain({ mission, repoRoot, expectedSourceHead, runCommand = defaultGitCommand } = {}) {
+  const worktreePath = text(mission?.git?.worktreePath);
+  const expectedBranch = text(mission?.git?.branch);
+  const repositoryRoot = text(repoRoot || mission?.repositoryRoot);
+  if (!worktreePath || !expectedBranch || !repositoryRoot) return Object.freeze({ ok: false, classification: 'RETRY_WORKTREE_IDENTITY_INCOMPLETE' });
+  const runGit = (cwd, args) => runCommand('git.exe', ['-C', cwd, ...args], { cwd });
+  const status = runGit(worktreePath, ['status', '--porcelain=v1', '--untracked-files=all']);
+  if (status.error || status.status !== 0 || text(status.stdout)) return Object.freeze({ ok: false, classification: 'RETRY_WORKTREE_NOT_CLEAN', worktreePath, detail: text(status.error?.message || status.stderr || status.stdout) });
+  const branchResult = runGit(worktreePath, ['branch', '--show-current']);
+  const actualBranch = text(branchResult.stdout);
+  if (branchResult.error || branchResult.status !== 0 || actualBranch !== expectedBranch) return Object.freeze({ ok: false, classification: 'RETRY_WORKTREE_BRANCH_MISMATCH', worktreePath, expectedBranch, actualBranch });
+  const currentHeadResult = runGit(repositoryRoot, ['rev-parse', 'HEAD']);
+  const worktreeHeadResult = runGit(worktreePath, ['rev-parse', 'HEAD']);
+  const targetHead = text(currentHeadResult.stdout).toLowerCase();
+  const beforeHead = text(worktreeHeadResult.stdout).toLowerCase();
+  if (currentHeadResult.error || currentHeadResult.status !== 0 || worktreeHeadResult.error || worktreeHeadResult.status !== 0 || !SHA_40.test(targetHead) || !SHA_40.test(beforeHead)) return Object.freeze({ ok: false, classification: 'RETRY_WORKTREE_HEAD_UNPROVEN', worktreePath, beforeHead, targetHead });
+  if (expectedSourceHead !== undefined && (!SHA_40.test(expectedSourceHead) || targetHead !== expectedSourceHead)) return Object.freeze({ ok: false, classification: 'RETRY_WORKTREE_EXPECTED_HEAD_MOVED', worktreePath, beforeHead, targetHead });
+  if (beforeHead !== targetHead) {
+    const ancestor = runGit(worktreePath, ['merge-base', '--is-ancestor', beforeHead, targetHead]);
+    if (ancestor.error || ancestor.status !== 0) return Object.freeze({ ok: false, classification: 'RETRY_WORKTREE_NOT_FAST_FORWARDABLE', worktreePath, beforeHead, targetHead });
+    const fastForward = runGit(worktreePath, ['merge', '--ff-only', targetHead]);
+    if (fastForward.error || fastForward.status !== 0) return Object.freeze({ ok: false, classification: 'RETRY_WORKTREE_FAST_FORWARD_FAILED', worktreePath, beforeHead, targetHead, detail: text(fastForward.error?.message || fastForward.stderr || fastForward.stdout) });
+  }
+  const verifiedHeadResult = runGit(worktreePath, ['rev-parse', 'HEAD']);
+  const verifiedStatus = runGit(worktreePath, ['status', '--porcelain=v1', '--untracked-files=all']);
+  const afterHead = text(verifiedHeadResult.stdout).toLowerCase();
+  const clean = !text(verifiedStatus.stdout);
+  const ok = !verifiedHeadResult.error && verifiedHeadResult.status === 0 && !verifiedStatus.error && verifiedStatus.status === 0 && afterHead === targetHead && clean;
+  return Object.freeze({ ok, classification: ok ? (beforeHead === targetHead ? 'RETRY_WORKTREE_ALREADY_CURRENT' : 'RETRY_WORKTREE_FAST_FORWARDED') : 'RETRY_WORKTREE_POST_REFRESH_PROOF_FAILED', worktreePath, branch: expectedBranch, beforeHead, targetHead, afterHead, clean });
+}
 function positiveIssue(value) {
   const match = text(value).match(/^#?([1-9]\d*)$/);
   const issue = Number(match?.[1]);
@@ -161,6 +211,7 @@ function isElasticGoalMission(record = {}) {
 
 function isLegacyCapacityActive(record = {}) {
   if (isElasticGoalMission(record)) return false;
+  if (projectExternalMergeExecutionObligationV1(record).acceptanceOnly) return false;
   if (continuityStatus(record) !== ACTIVE_CONTINUITY) return false;
   return !LEGACY_CAPACITY_PARKED_PHASES.has(text(record?.currentPhase).toUpperCase());
 }
@@ -181,6 +232,28 @@ function orderedBacklogCandidates(backlog, records, predicate) {
     ));
 }
 
+function orderedContinuityCandidates(backlog, records, predicate) {
+  return records
+    .filter((record) => predicate(record))
+    .filter((record) => (
+      isElasticGoalMission(record)
+      || criticalBacklogPriority(backlog, record.missionId) !== Number.MAX_SAFE_INTEGER
+    ))
+    .sort((left, right) => {
+      const leftPriority = criticalBacklogPriority(backlog, left.missionId);
+      const rightPriority = criticalBacklogPriority(backlog, right.missionId);
+      if (leftPriority !== rightPriority
+        && leftPriority !== Number.MAX_SAFE_INTEGER
+        && rightPriority !== Number.MAX_SAFE_INTEGER) {
+        return leftPriority - rightPriority;
+      }
+      if (leftPriority !== rightPriority) {
+        return leftPriority === Number.MAX_SAFE_INTEGER ? 1 : -1;
+      }
+      return text(left.missionId).localeCompare(text(right.missionId));
+    });
+}
+
 
 async function readJsonIfPresent(filePath) {
   try {
@@ -194,6 +267,177 @@ async function readJsonIfPresent(filePath) {
 function missionAgeMs(record = {}, now = new Date()) {
   const timestamp = Date.parse(text(record.updatedAt || record.createdAt));
   return Number.isFinite(timestamp) ? Math.max(0, now.getTime() - timestamp) : null;
+}
+
+function manualQueueClear(candidate, queue) {
+  try {
+    if (!queue || !lstatSync(queue).isDirectory()) return false;
+    let inspected = 0;
+    let bytes = 0;
+    const adapters = readdirSync(queue, { withFileTypes: true });
+    if (adapters.length > 64) return false;
+    for (const adapter of adapters) {
+      if (adapter.isSymbolicLink()) return false;
+      if (!adapter.isDirectory()) continue;
+      for (const bucket of ['pending', 'processing']) {
+        let entries;
+        try {
+          const bucketPath = path.join(queue, adapter.name, bucket);
+          if (!(lstatSync(bucketPath)).isDirectory()) return false;
+          entries = readdirSync(bucketPath, { withFileTypes: true });
+        }
+        catch (error) { if (error?.code === 'ENOENT') continue; throw error; }
+        if (entries.length > 128) return false;
+        for (const entry of entries) {
+          if (entry.isSymbolicLink()) return false;
+          if (!entry.isFile() || !entry.name.endsWith('.json')) return false;
+          const file = path.join(queue, adapter.name, bucket, entry.name);
+          const info = lstatSync(file);
+          bytes += info.size;
+          if (bytes > 4194304 || ++inspected > 128 || !info.isFile() || info.size > 1048576) return false;
+          const task = JSON.parse(readFileSync(file, 'utf8'));
+          if (!text(task.missionId) || legacyMissionOwner(text(task.missionId).toLowerCase()) === candidate.missionId) return false;
+        }
+      }
+    }
+    return true;
+  } catch { return false; }
+}
+
+
+// Exact migration inputs, not a general-purpose unpark operation. The later
+// manual edit has no canonical event ID. Never synthesize a historical event.
+const MANUAL_RECOVERY = new Map([
+  ['critical-1418-universal-chat-bootstrap', [
+    '0a50fbc790a356ee2e67caf036e098c731979490f51c478b5cdf65de105307f9',
+    'f3971ef502e70caa004206050d157fcd5a39f24636c32b69bc43780783b6f477']],
+  ['critical-2002-goal-building-self-hosting', [
+    '38dcae45a3be2750c34532fea95ba3f2cde7c2bf77403943a775df1af9884d9e',
+    'ec83de020fcddbe14279941db5e9df3d592ed7f0c3a267596261c016fc8253db']],
+]);
+
+
+/** Existing #2002 native-owner integration only; never an intake/public route. */
+export async function finalizeExistingOriginalProgrammeCreation(input, {
+  paths, authenticateOriginalNativeCreationCustody,
+} = {}) {
+  if (!paths?.workspaceRoot || !paths?.repoRoot || !paths?.orchestratorRoot || !paths?.snapshotRoot
+      || typeof authenticateOriginalNativeCreationCustody !== 'function')
+    return Object.freeze({ ok: false, reason: 'ORIGINAL_CREATION_NATIVE_CUSTODY_ADAPTER_UNAVAILABLE',
+      replayAllowed: false, releaseAllowed: false });
+  const context = { root: paths.workspaceRoot, repoRoot: paths.repoRoot };
+  return finalizeRetainedOriginalMissionCreation(input, {
+    root: paths.orchestratorRoot, snapshotRoot: paths.snapshotRoot,
+    withOriginalSourceLeaseFenceGuard: operation => withOriginalSourceLeaseFenceGuard(operation, context),
+    authorizeOriginalMissionCreationFinalization: async witness => {
+      // The Store holds mission lock -> lease-operation lock at this point.
+      // Absent/invalid/inconclusive lease are distinct; absence is not a freeze.
+      const nowUtc = new Date().toISOString();
+      const lease = await readSourceMutationLease({ ...context, nowUtc });
+      if (!lease.ok || lease.present !== false) return null;
+      // Must authenticate the existing original native execution-domain freeze
+      // and historical reservation custody independently of this lease read.
+      return authenticateOriginalNativeCreationCustody(witness, { nowUtc, leaseObservation: 'ABSENCE_VERIFIED_UNDER_CANONICAL_FENCE' });
+    },
+  });
+}
+
+// Read-only retention preflight; never an execution exclusion proof. Run
+// only inside the original mission/lease locks, after exact preimage checks.
+function assertManualLegacyWorktreeRetention(identity, repoRoot) {
+  const fail = code => { throw new Error('MANUAL_WORKTREE_' + code); };
+  const {branch,worktreePath} = identity || {};
+  if (typeof branch !== 'string' || !branch || typeof worktreePath !== 'string'
+      || !path.isAbsolute(worktreePath) || typeof repoRoot !== 'string' || !path.isAbsolute(repoRoot))
+    fail('IDENTITY_UNPROVEN');
+  const canonical = candidate => {
+    try {
+      const resolved = realpathSync.native(candidate);
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    } catch { return null; }
+  };
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  const git = (...args) => {
+    const result = spawnSync('git',['--no-optional-locks','-c','core.fsmonitor=false',...args],{
+      cwd:worktreePath,env,encoding:'utf8',shell:false,windowsHide:true,timeout:5_000,maxBuffer:64*1024,
+    });
+    if (result.error || result.status !== 0 || typeof result.stdout !== 'string') fail('IDENTITY_UNPROVEN');
+    return result.stdout;
+  };
+  let worktreeCanonical,commonCanonical;
+  try {
+    if (lstatSync(worktreePath).isDirectory() && lstatSync(path.join(worktreePath,'.git')).isFile()
+        && lstatSync(path.join(repoRoot,'.git')).isDirectory()) {
+      worktreeCanonical=canonical(worktreePath);
+      commonCanonical=canonical(path.join(repoRoot,'.git'));
+    }
+  } catch {}
+  if (!worktreeCanonical || !commonCanonical
+      || canonical(git('rev-parse','--show-toplevel').trim()) !== worktreeCanonical
+      || canonical(git('rev-parse','--path-format=absolute','--git-common-dir').trim()) !== commonCanonical)
+    fail('IDENTITY_UNPROVEN');
+  // Prefer the branch mismatch over dirt: the worktree may belong to a different
+  // original owner, and must not be reset or checked out to clear this failure.
+  const readBranch = () => git('branch','--show-current').trim();
+  if (readBranch() !== branch) fail('BRANCH_MISMATCH');
+  if (git('status','--porcelain=v1','-z','--untracked-files=normal','--ignore-submodules=none') !== '')
+    fail('DIRTY');
+  if (readBranch() !== branch) fail('BRANCH_MISMATCH');
+}
+
+export async function recoverManualLegacyWorktree(missionId, { paths, env, expectedHead }) {
+  if (!MANUAL_RECOVERY.has(missionId) || !SHA_40.test(expectedHead))
+    throw new Error('MANUAL_WORKTREE_BINDING_REQUIRED');
+  const [stateSha256, journalSha256] = MANUAL_RECOVERY.get(missionId);
+  const context = {root:paths.workspaceRoot,repoRoot:paths.repoRoot};
+  const queue = resolveMissionWorkerQueueRoot({...env,STEPHANOS_MISSION_ORCHESTRATOR_DIR:paths.orchestratorRoot});
+  return reconcileManualWorktreeParking(missionId, {
+    root:paths.orchestratorRoot, snapshotRoot:paths.snapshotRoot, stateSha256, journalSha256,
+    withLeaseGuard: operation => withOriginalSourceLeaseFenceGuard(operation,context),
+    async withMigrationObservation(_operation, {branch,worktreePath}) {
+      assertManualLegacyWorktreeRetention({branch,worktreePath},paths.repoRoot);
+      // No authenticated producer currently proves this original signed
+      // execution domain quiescent. Heartbeat omissions are UNREPORTED, not
+      // custody. Keep fresh lifecycle migration held; committed projection
+      // recovery neither invokes this observation nor replays lifecycle work.
+      throw new Error('MANUAL_WORKTREE_EXECUTION_DOMAIN_UNPROVEN');
+    },
+    async assertIdle(state) {
+      assertManualLegacyWorktreeRetention({branch:state.git?.branch,worktreePath:state.git?.worktreePath},paths.repoRoot);
+      const nowUtc = new Date().toISOString();
+      const lease = await readSourceMutationLease({...context,nowUtc});
+      if (!lease.ok || lease.present !== false) return false;
+      const history = await readExecutionReceiptHistory(context.root,{},context);
+      if (!history.ok) throw new Error('MANUAL_WORKTREE_RESERVATION_HISTORY_UNPROVEN');
+      // No authenticated historical reservation reader is installed in this sweep.
+      // Neither age nor a terminal-looking log row establishes owner release.
+      if (history.receipts.some(r => r.phase.startsWith('PRE_PR_RESERVATION_INTENT')))
+        throw new Error('MANUAL_WORKTREE_RESERVATION_TERMINAL_AUTHORITY_REQUIRED');
+      return lstatSync(state.git.worktreePath).isDirectory()
+        && lstatSync(path.join(state.git.worktreePath,'.git')).isFile()
+        && manualQueueClear(state,queue);
+    },
+  });
+}
+
+// Selection is advisory. The locked recovery authenticates the entire attempt.
+export function requiresManualLegacyWorktreeRecoveryV1(state) {
+  return MANUAL_RECOVERY.has(state?.missionId)
+    && ((state.currentPhase === 'WORKTREE_READY' && !state.storeMetadata?.manualWorktreeParkingV1)
+      || state.storeMetadata?.manualWorktreeParkingV1?.projectionPending === true);
+}
+
+
+export async function findManualLegacyWorktreeRecoveryV1(states, snapshotRoot) {
+  const unfinished = states.find(requiresManualLegacyWorktreeRecoveryV1);
+  if (unfinished) return unfinished;
+  for (const state of states) {
+    if (!MANUAL_RECOVERY.has(state?.missionId)
+        || !state.storeMetadata?.manualWorktreeParkingV1) continue;
+    if (state.storeMetadata.manualWorktreeParkingV1.projectionPending !== false
+        || !await missionSnapshotMatches(state, snapshotRoot)) return state;
+  }
+  return undefined;
 }
 
 export async function recoverOrphanedLegacyCriticalMission({
@@ -253,6 +497,7 @@ export async function recoverOrphanedLegacyCriticalMission({
   });
   const workerIdle = worker.valid === true
     && worker.fresh === true
+    && worker.lastTickVerdict !== 'MISSION_WORKER_EXTERNAL_HANDOFF_PENDING'
     && !text(workerRecord.activeTaskId)
     && !text(workerRecord.activeReceiptId)
     && !text(workerRecord.executionPhase);
@@ -340,6 +585,432 @@ export async function recoverOrphanedLegacyCriticalMission({
   });
 }
 
+function selectRetryOwnerPlan(authority, issueNumber, repository, nowUtc, allowFreshOwnerContract, knownMission) {
+  const mirrors = (authority?.goalMirrorEstate?.records || []).filter(record => record?.issueNumber === issueNumber);
+  const record = mirrors.length === 1 ? mirrors[0] : null;
+  const contract = knownMission ? projectKnownMalformedPatchOwnerPlanV1(knownMission, record, authority?.githubGoalEstateRead, nowUtc)
+    : allowFreshOwnerContract ? projectFreshOwnerGoalRetryContractV1(record,
+      authority?.githubGoalEstateRead, issueNumber, repository, nowUtc) : null;
+  return { ownerPlan: contract?.valid ? contract : projectOwnerGoalRequiredTestsV1(record, issueNumber, repository),
+    ownerResources: contract?.valid ? contract.resourceIds : record?.resourceIds,
+    freshOwnerContract: contract?.valid === true, ownerContractUpdatedAt: contract?.valid ? contract.updatedAtUtc : '' };
+}
+
+export async function retrySafelyBlockedAgentFailure({
+  backlog = SELF_HOSTING_CRITICAL_BACKLOG,
+  env = process.env,
+  now = new Date(),
+  paths = resolveCriticalBacklogRuntimePaths({ env }),
+  listMissions = listMissionRecords,
+  appendEvent = appendMissionEvent,
+  proveRetryOwnershipReleased = proveMissionWorkerRetryOwnershipReleased,
+  refreshRetryWorktree = refreshRetryWorktreeToCurrentMain,
+  readProgrammeProjection = readAuthoritativeProgrammeProjection,
+  collectKnownPatchEvidence = collectKnownMalformedPatchRetryEvidenceV1,
+  blockedAdapters = [],
+} = {}) {
+  const retryClockStart = performance.now();
+  const retryEpoch = Date.now();
+  // Anchor freshness at entry, including time already spent by the caller.
+  // Neither a backward wall clock nor a snapshot timestamp can renew evidence.
+  const retryNow = () => new Date(Math.max(Date.now(),
+    retryEpoch + Math.max(0, performance.now() - retryClockStart))).toISOString();
+  const readKnownPatchRetryCapacity = async (mission, allowedFiles, requiredTests, sourceRevision) => {
+    try {
+      const capacityRouting = capacityRoutingWithBlockedAdapters(await readElasticMissionControllerCapacityRoutingInput({
+        root: paths.workspaceRoot, repoRoot: paths.repoRoot, env,
+        nowUtc: retryNow(), sourceRevision,
+      }), blockedAdapters);
+      const proposed = { ...mission, currentPhase: 'AGENT_IMPLEMENTATION', allowedFiles,
+        requiredTests, dispatch: { ...mission.dispatch, status: 'pending' } };
+      // Re-evaluate freshness after the awaited native reads. Serialized
+      // caller options cannot supply a capacity verdict or replace this reader.
+      const [selected] = resolveElasticExternalCapacityCandidates(proposed,
+        capacityRouting, sourceRevision, retryNow());
+      return selected ? JSON.stringify({ route: selected.route, adapter: selected.adapter,
+        workerId: selected.workerId, receiptId: selected.receiptId, proofRefs: selected.proofRefs }) : null;
+    } catch {
+      return null;
+    }
+  };
+  const records = await listMissions({ root: paths.orchestratorRoot, snapshotRoot: paths.snapshotRoot, env });
+  // Observe the existing scan without selecting work or evaluating extra proof.
+  // Scalar snapshots are captured before a possible retry event mutates state.
+  const observation = createFleetRetryScanObservationV1(records);
+  const filterPassed = new Set();
+  let evaluatedCount = 0;
+  const candidates = orderedContinuityCandidates(backlog, records, (record) => {
+    const blockers = Array.isArray(record?.blockers) ? record.blockers.map((item) => text(item)).filter(Boolean) : [];
+    const knownPatchRetry = isKnownMalformedPatchRetryV1(record);
+    const currentRound = Number(record?.repair?.currentRound);
+    const maximumRounds = Number(record?.repair?.maximumRounds);
+    const checked = (gateCode, passed) => {
+      if (!passed) observation.note(record, gateCode);
+      return passed;
+    };
+    const eligible = checked('PHASE_NOT_BLOCKED', text(record?.currentPhase).toUpperCase() === 'BLOCKED')
+      && checked('CONTINUITY_NOT_RETRYABLE', continuityStatus(record) === ACTIVE_CONTINUITY
+        || (continuityStatus(record) === PARKED_BLOCKED && (isRetryableParkedAgentFailure(blockers, record.requiredTests) || knownPatchRetry)))
+      && checked('DISPATCH_NOT_FAILED', text(record?.dispatch?.status).toLowerCase() === 'failed')
+      && checked('NO_RETRYABLE_BLOCKERS', blockers.length > 0)
+      && checked('NON_RETRYABLE_BLOCKER', knownPatchRetry || blockers.every(reason => isRetryableAgentFailureBlocker(reason, record.requiredTests)))
+      && checked('REPAIR_BUDGET_INVALID', Number.isSafeInteger(currentRound))
+      && checked('REPAIR_BUDGET_INVALID', currentRound >= 0)
+      && checked('REPAIR_BUDGET_INVALID', Number.isSafeInteger(maximumRounds))
+      && checked('REPAIR_BUDGET_INVALID', maximumRounds > 0)
+      && checked('REPAIR_BUDGET_EXHAUSTED', currentRound < maximumRounds);
+    if (eligible) filterPassed.add(record);
+    return eligible;
+  });
+  const candidateSet = new Set(candidates);
+  for (const record of filterPassed) if (!candidateSet.has(record)) observation.note(record, 'MISSION_OUTSIDE_RETRY_DOMAIN');
+  const observedResult = result => Object.freeze({ ...result,
+    retryScan: observation.snapshot(candidates, evaluatedCount) });
+  if (!candidates.length) return observedResult({
+    ok: true,
+    classification: 'NO_RETRYABLE_BLOCKED_AGENT_FAILURE',
+    retried: false,
+    missionId: '',
+  });
+
+  let candidate = null;
+  let candidateRecord = null;
+  let firstBlockedCandidate = null;
+  let retryAuthority;
+  // One bounded cohort request keeps negative owner lookups cached across the scan.
+  const requiredPrimaryOwnerCommentIssueNumbers = [...new Set(candidates.filter(record =>
+    (record.blockers.includes('SOURCE_ARTIFACT_DIFF_CHECK_FAILED') || isKnownMalformedPatchRetryV1(record)) && !record.blockers.some(isModelTransportFailureV1))
+    .map(record => issueFromMissionId(record.missionId)).filter(id => Number.isSafeInteger(id) && id > 0))];
+  for (const currentCandidate of candidates) {
+    evaluatedCount += 1;
+    if (!Number.isSafeInteger(currentCandidate.revision) || currentCandidate.revision < 0) {
+      observation.note(currentCandidate, 'REVISION_UNPROVEN');
+      firstBlockedCandidate ??= {
+        ok: false,
+        classification: 'RETRYABLE_AGENT_FAILURE_REVISION_UNPROVEN',
+        retried: false,
+        missionId: text(currentCandidate.missionId),
+      };
+      continue;
+    }
+
+    let retryRequiredTests;
+    let retryAllowedFiles;
+    let retryPlanBinding;
+    const knownPatchRetry = isKnownMalformedPatchRetryV1(currentCandidate);
+    const transportRetry = currentCandidate.blockers.some(isModelTransportFailureV1);
+    if (currentCandidate.blockers.includes('SOURCE_ARTIFACT_DIFF_CHECK_FAILED') || transportRetry || knownPatchRetry) {
+      // Re-admission is not repair/completion proof. Require a newly strengthened
+      // owner-authenticated acceptance contract before another consumed attempt.
+      retryAuthority ??= await readProgrammeProjection({ env, nowUtc: retryNow(),
+        ...(requiredPrimaryOwnerCommentIssueNumbers.length ? { requiredPrimaryOwnerCommentIssueNumbers } : {}),
+        root: paths.workspaceRoot, repoRoot: paths.repoRoot,
+        orchestratorRoot: paths.orchestratorRoot, snapshotRoot: paths.snapshotRoot });
+      const issueNumber = issueFromMissionId(currentCandidate.missionId);
+      const mirrors = (retryAuthority?.goalMirrorEstate?.records || []).filter(record => record?.issueNumber === issueNumber);
+      const selectedOwner = selectRetryOwnerPlan(retryAuthority, issueNumber, currentCandidate.repository,
+        retryNow(), !transportRetry, knownPatchRetry ? currentCandidate : undefined);
+      const { ownerPlan, ownerResources } = selectedOwner;
+      // Admission expands each resource path to path and path/**. Match its
+      // resource reconstruction: remove representation duplicates before validation.
+      const retainedScopes = projectCanonicalResourceIds([...new Set((currentCandidate.allowedFiles || []).map(path =>
+        path === '**' ? `repo:${currentCandidate.repository}`
+          : `repo:${currentCandidate.repository}:path:${path.endsWith('/**') ? path.slice(0, -3) : path}`))]);
+      const currentScopes = projectCanonicalResourceIds(ownerResources || []);
+      const sameSourceScope = retainedScopes.valid && currentScopes.valid && currentScopes.resourceIds.length > 0
+        && JSON.stringify(retainedScopes.resourceIds) === JSON.stringify(currentScopes.resourceIds);
+      const prefix = `repo:${currentCandidate.repository.toLowerCase()}:path:`;
+      const narrowedScope = !transportRetry && !sameSourceScope && currentScopes.valid && Array.isArray(ownerResources)
+        && ownerResources.length > 0 && ownerResources.every(value => typeof value === 'string' && value.toLowerCase().startsWith(prefix))
+        ? projectNarrowedMissionSourceScopeV1(currentCandidate.allowedFiles,
+          ownerResources.flatMap(value => {
+            const scope = value.slice(prefix.length);
+            return projectNarrowedMissionSourceScopeV1(currentCandidate.allowedFiles, [`${scope}/**`]).valid
+              ? [scope, `${scope}/**`] : [scope];
+          }))
+        : null;
+      const admittedScope = sameSourceScope || narrowedScope?.valid === true;
+      const nextRequiredTests = admittedScope && ownerPlan?.valid && ownerPlan.supplied
+        ? [...new Set(['npm run stephanos:verify', ...ownerPlan.commands])] : null;
+      const strengthened = nextRequiredTests
+        ? (transportRetry
+          ? { valid: JSON.stringify(currentCandidate.requiredTests) === JSON.stringify(nextRequiredTests), commands: nextRequiredTests }
+          : projectStrengthenedRetryTestsV1(currentCandidate.requiredTests, nextRequiredTests, narrowedScope?.allowedFiles || currentCandidate.allowedFiles))
+        : null;
+      if (currentCandidate.blockers.length !== 1 || !strengthened?.valid
+          || (knownPatchRetry && (!selectedOwner.freshOwnerContract || !narrowedScope?.valid))) {
+        observation.note(currentCandidate, fleetRetryAcceptanceGateCodeV1({
+          singleBlocker: currentCandidate.blockers.length === 1, mirrorCount: mirrors.length,
+          sameSourceScope: admittedScope, ownerPlan, previousRequiredTests: currentCandidate.requiredTests, nextRequiredTests,
+        }));
+        firstBlockedCandidate ??= { ok: true, classification: 'SOURCE_DIFF_RETRY_REQUIRES_STRONGER_OWNER_ACCEPTANCE',
+          retried: false, missionId: currentCandidate.missionId };
+        continue;
+      }
+      if (!transportRetry) retryRequiredTests = strengthened.commands;
+      if (narrowedScope?.valid || transportRetry || selectedOwner.freshOwnerContract) {
+        const sourceHead = text(retryAuthority?.machineryInventory?.sourceHead).toLowerCase();
+        if (!SHA_40.test(sourceHead)) {
+          observation.note(currentCandidate, 'OWNER_PLAN_INVALID');
+          firstBlockedCandidate ??= { ok: true, classification: 'NARROWED_RETRY_PLAN_HEAD_UNPROVEN',
+            retried: false, missionId: currentCandidate.missionId };
+          continue;
+        }
+        if (narrowedScope?.valid) retryAllowedFiles = narrowedScope.allowedFiles;
+        retryPlanBinding = { sourceHead, ownerResources: JSON.stringify(ownerResources),
+          requiredTests: JSON.stringify(ownerPlan.commands), freshOwnerContract: selectedOwner.freshOwnerContract,
+          ownerContractUpdatedAt: selectedOwner.ownerContractUpdatedAt };
+      }
+    }
+
+    const missionId = text(currentCandidate.missionId).toLowerCase();
+    const lastEventId = text(currentCandidate?.storeMetadata?.lastEventId).toLowerCase();
+    // Legacy resultId recovery is valid only when the atomically persisted last
+    // event is the result event that produced this exact blocked mission state.
+    // Never scan older processed events because a released prior attempt must not
+    // authorize retry of the current failed dispatch.
+    const terminalResultEventId = lastEventId.startsWith(`result-${missionId}-`)
+      ? lastEventId
+      : '';
+    const failedActionId = text(currentCandidate?.dispatch?.resultId).toLowerCase()
+      || terminalResultEventId.replace(/^result-/, '');
+    const failedAdapter = text(currentCandidate?.dispatch?.adapter).toLowerCase();
+    if (!failedActionId || !failedAdapter) {
+      observation.note(currentCandidate, 'TERMINAL_IDENTITY_UNPROVEN');
+      firstBlockedCandidate ??= {
+        ok: true,
+        classification: 'RETRYABLE_AGENT_FAILURE_TERMINAL_IDENTITY_UNPROVEN',
+        retried: false,
+        parked: true,
+        missionId: text(currentCandidate.missionId),
+      };
+      continue;
+    }
+
+    const workspaceResolution = resolveSharedWorkspacePath({
+      root: env.STEPHANOS_SHARED_AGENT_WORKSPACE || paths.workspaceRoot,
+      repoRoot: paths.repoRoot,
+    });
+    if (workspaceResolution.ok !== true) {
+      observation.note(currentCandidate, 'WORKSPACE_UNRESOLVED');
+      return observedResult({
+        ok: false,
+        classification: 'RETRYABLE_AGENT_FAILURE_WORKSPACE_UNRESOLVED',
+        retried: false,
+        missionId: text(currentCandidate.missionId),
+        workspaceReason: text(workspaceResolution.reason),
+      });
+    }
+    const ownershipRelease = await proveRetryOwnershipReleased({
+      missionId: currentCandidate.missionId,
+      actionId: failedActionId,
+      adapter: failedAdapter,
+      queueRoot: resolveMissionWorkerQueueRoot(env),
+      sharedWorkspaceRoot: workspaceResolution.root,
+      repoRoot: paths.repoRoot,
+      env,
+    });
+    if (ownershipRelease?.ok !== true) {
+      observation.note(currentCandidate, 'OWNERSHIP_RELEASE_UNPROVEN');
+      firstBlockedCandidate ??= {
+        ok: true,
+        classification: ownershipRelease?.classification || 'RETRYABLE_AGENT_FAILURE_OWNERSHIP_RELEASE_UNPROVEN',
+        retried: false,
+        missionId: text(currentCandidate.missionId),
+        ownershipRelease,
+      };
+      continue;
+    }
+
+    if (transportRetry && !modelTransportFailureProofMatchesV1(ownershipRelease.providerTransportFailure,
+      currentCandidate.missionId, failedActionId, currentCandidate.blockers[0])) {
+      observation.note(currentCandidate, 'OWNERSHIP_RELEASE_UNPROVEN');
+      firstBlockedCandidate ??= { ok: true, classification: 'MODEL_TRANSPORT_RETRY_TERMINAL_FAILURE_UNPROVEN',
+        retried: false, missionId: currentCandidate.missionId };
+      continue;
+    }
+    let knownPatchEvidence;
+    let retryCapacityBinding;
+    if (knownPatchRetry) {
+      knownPatchEvidence = await collectKnownPatchEvidence({ mission: currentCandidate,
+        sourceHead: retryPlanBinding.sourceHead, ownershipRelease, repoRoot: paths.repoRoot });
+      if (knownPatchEvidence?.ok !== true) {
+        firstBlockedCandidate ??= { ok: true, classification: knownPatchEvidence?.reason || 'KNOWN_PATCH_SOURCE_QUALIFICATION_FAILED',
+          retried: false, missionId: currentCandidate.missionId };
+        continue;
+      }
+      // Read the same native capacity estate and use the same planner as normal
+      // elastic dispatch, against the proposed scope, not the retained '**'.
+      // This is a readiness precondition, never a grant or a queue reservation.
+      retryCapacityBinding = await readKnownPatchRetryCapacity(currentCandidate,
+        retryAllowedFiles, retryRequiredTests, retryPlanBinding.sourceHead);
+      if (!retryCapacityBinding) {
+        firstBlockedCandidate ??= { ok: true, classification: 'KNOWN_PATCH_COMPATIBLE_CAPACITY_UNPROVEN',
+          retried: false, missionId: currentCandidate.missionId };
+        continue;
+      }
+    }
+    // This newly admitted failure must not fast-forward a subsequently fenced
+    // mission. Preserve its branch only inside the store's existing CAS lock.
+    const worktreeRefresh = knownPatchRetry ? { ok: true, deferredUntilMissionLock: true }
+      : await refreshRetryWorktree({ mission: currentCandidate, repoRoot: paths.repoRoot, env });
+    if (worktreeRefresh?.ok !== true) {
+      observation.note(currentCandidate, 'WORKTREE_REFRESH_BLOCKED');
+      firstBlockedCandidate ??= {
+        ok: true, classification: 'RETRYABLE_AGENT_FAILURE_WORKTREE_REFRESH_BLOCKED', retried: false,
+        missionId: text(currentCandidate.missionId), worktreeRefresh,
+      };
+      continue;
+    }
+    if (retryPlanBinding) {
+      // Custody and worktree checks await external reads. Re-observe the same
+      // authenticated plan/head before the existing revision-guarded event.
+      const refreshed = await readProgrammeProjection({ env,
+        ...(requiredPrimaryOwnerCommentIssueNumbers.length ? { requiredPrimaryOwnerCommentIssueNumbers } : {}),
+        root: paths.workspaceRoot, repoRoot: paths.repoRoot,
+        orchestratorRoot: paths.orchestratorRoot, snapshotRoot: paths.snapshotRoot });
+      const issueNumber = issueFromMissionId(currentCandidate.missionId);
+      const selectedOwner = selectRetryOwnerPlan(refreshed, issueNumber, currentCandidate.repository,
+        retryNow(), !transportRetry, knownPatchRetry ? currentCandidate : undefined);
+      const { ownerPlan, ownerResources } = selectedOwner;
+      if (!ownerPlan?.valid || !ownerPlan.supplied
+          || text(refreshed?.machineryInventory?.sourceHead).toLowerCase() !== retryPlanBinding.sourceHead
+          || (!knownPatchRetry && (worktreeRefresh.clean !== true || worktreeRefresh.afterHead !== retryPlanBinding.sourceHead))
+          || selectedOwner.freshOwnerContract !== retryPlanBinding.freshOwnerContract
+          || selectedOwner.ownerContractUpdatedAt !== retryPlanBinding.ownerContractUpdatedAt
+          || JSON.stringify(ownerResources) !== retryPlanBinding.ownerResources
+          || JSON.stringify(ownerPlan.commands) !== retryPlanBinding.requiredTests) {
+        observation.note(currentCandidate, 'OWNER_PLAN_INVALID');
+        firstBlockedCandidate ??= { ok: true, classification: 'NARROWED_RETRY_PLAN_CHANGED_OR_WORKTREE_UNBOUND',
+          retried: false, missionId: currentCandidate.missionId };
+        continue;
+      }
+    }
+    observation.note(currentCandidate, 'RETRY_SELECTED');
+    candidateRecord = currentCandidate;
+    candidate = { ...currentCandidate, retryRequiredTests, retryAllowedFiles, retryPlanBinding, knownPatchEvidence, retryCapacityBinding, retryWorkspaceRoot: workspaceResolution.root,
+      retryProviderFailureProof: transportRetry ? ownershipRelease.providerTransportFailure : undefined,
+      retryWorktreeRefresh: worktreeRefresh };
+    break;
+  }
+
+  if (!candidate) return observedResult({
+    ...(firstBlockedCandidate || {
+      ok: true,
+      classification: 'NO_RETRYABLE_BLOCKED_AGENT_FAILURE',
+      retried: false,
+      missionId: '',
+    }),
+    skippedCandidateIds: Object.freeze(candidates.map((item) => text(item.missionId)).filter(Boolean)),
+  });
+
+  const retryableBlockers = Object.freeze(candidate.blockers.map((item) => text(item)).filter(Boolean));
+  const timestamp = candidate.retryPlanBinding?.freshOwnerContract ? retryNow()
+    : now instanceof Date ? now.toISOString() : new Date().toISOString();
+  const digest = createHash('sha256')
+    .update([text(candidate.missionId), candidate.revision, retryableBlockers.join('|'), timestamp].join(':'))
+    .digest('hex')
+    .slice(0, 20);
+  const receiptId = 'agent-retry-' + digest;
+  const authorizeKnownMalformedPatchRetry = candidate.knownPatchEvidence ? async (current, event) => {
+    const reject = () => { throw new Error('KNOWN_MALFORMED_PATCH_RETRY_REVALIDATION_FAILED'); };
+    if (!isKnownMalformedPatchRetryV1(current) || current.revision !== candidate.revision
+        || event.retryPlanSourceHead !== candidate.retryPlanBinding.sourceHead
+        || JSON.stringify(event.retryAllowedFiles) !== JSON.stringify(candidate.retryAllowedFiles)
+        || JSON.stringify(event.retryRequiredTests) !== JSON.stringify(candidate.retryRequiredTests)
+        || JSON.stringify(event.retryableBlockers) !== JSON.stringify(retryableBlockers)) reject();
+    const reobserve = async () => {
+      const authority = await readProgrammeProjection({ env, nowUtc: retryNow(),
+        requiredPrimaryOwnerCommentIssueNumbers, root: paths.workspaceRoot, repoRoot: paths.repoRoot,
+        orchestratorRoot: paths.orchestratorRoot, snapshotRoot: paths.snapshotRoot });
+      const owner = selectRetryOwnerPlan(authority, issueFromMissionId(current.missionId), current.repository, retryNow(), true, current);
+      if (!owner.freshOwnerContract || !owner.ownerPlan?.valid
+          || text(authority?.machineryInventory?.sourceHead).toLowerCase() !== candidate.retryPlanBinding.sourceHead
+          || owner.ownerContractUpdatedAt !== candidate.retryPlanBinding.ownerContractUpdatedAt
+          || JSON.stringify(owner.ownerResources) !== candidate.retryPlanBinding.ownerResources
+          || JSON.stringify(owner.ownerPlan.commands) !== candidate.retryPlanBinding.requiredTests) reject();
+      const ownershipRelease = await proveRetryOwnershipReleased({ missionId: current.missionId,
+        actionId: current.dispatch.resultId, adapter: current.dispatch.adapter,
+        queueRoot: resolveMissionWorkerQueueRoot(env), sharedWorkspaceRoot: candidate.retryWorkspaceRoot, repoRoot: paths.repoRoot, env });
+      const evidence = await collectKnownPatchEvidence({ mission: current, sourceHead: candidate.retryPlanBinding.sourceHead,
+        ownershipRelease, repoRoot: paths.repoRoot });
+      if (evidence?.ok !== true
+          || knownMalformedPatchDigestV1(evidence.proof) !== knownMalformedPatchDigestV1(candidate.knownPatchEvidence.proof)) reject();
+      const capacity = await readKnownPatchRetryCapacity(current, candidate.retryAllowedFiles,
+        candidate.retryRequiredTests, candidate.retryPlanBinding.sourceHead);
+      if (!capacity || capacity !== candidate.retryCapacityBinding) reject();
+      // Awaited custody/source reads cannot extend the owner observation's TTL.
+      const finalOwner = selectRetryOwnerPlan(authority, issueFromMissionId(current.missionId), current.repository, retryNow(), true, current);
+      if (!finalOwner.freshOwnerContract || !finalOwner.ownerPlan?.valid
+          || finalOwner.ownerContractUpdatedAt !== candidate.retryPlanBinding.ownerContractUpdatedAt
+          || JSON.stringify(finalOwner.ownerResources) !== candidate.retryPlanBinding.ownerResources
+          || JSON.stringify(finalOwner.ownerPlan.commands) !== candidate.retryPlanBinding.requiredTests) reject();
+      return evidence.proof;
+    };
+    await reobserve();
+    const refreshed = await refreshRetryWorktree({ mission: current, repoRoot: paths.repoRoot,
+      expectedSourceHead: candidate.retryPlanBinding.sourceHead, env });
+    if (refreshed?.ok !== true || refreshed.clean !== true || refreshed.afterHead !== candidate.retryPlanBinding.sourceHead) reject();
+    const proof = await reobserve();
+    candidate.retryWorktreeRefresh = refreshed;
+    return proof;
+  } : undefined;
+  const result = await appendEvent(candidate.missionId, {
+    eventId: 'agent-retry-' + digest,
+    eventType: 'AGENT_FAILURE_RETRY_ADMITTED',
+    expectedRevision: candidate.revision,
+    expectedCurrentPhase: 'BLOCKED',
+    timestamp,
+    retryableBlockers,
+    ...(candidate.retryRequiredTests ? { retryRequiredTests: candidate.retryRequiredTests } : {}),
+    ...(candidate.retryAllowedFiles ? { retryAllowedFiles: candidate.retryAllowedFiles } : {}),
+    ...(candidate.retryPlanBinding ? { retryPlanSourceHead: candidate.retryPlanBinding.sourceHead } : {}),
+    ...(candidate.retryProviderFailureProof ? { retryProviderFailureProof: candidate.retryProviderFailureProof } : {}),
+    receipt: {
+      receiptId,
+      requirement: 'bounded retry admission for retryable agent execution failure',
+      source: 'critical-backlog-conveyor',
+      evidenceType: 'scheduler-retry-admission',
+      verified: true,
+      createdAt: timestamp,
+      exitCode: 0,
+    },
+    summary: 'Re-admit ' + text(candidate.missionId) + ' for one bounded agent retry without widening source or merge authority.',
+  }, {
+    root: paths.orchestratorRoot,
+    snapshotRoot: paths.snapshotRoot,
+    env,
+    now,
+    ...(authorizeKnownMalformedPatchRetry ? { authorizeKnownMalformedPatchRetry } : {}),
+  });
+  if (result?.preconditionFailed === true || result?.duplicate === true) {
+    observation.note(candidateRecord, 'RETRY_PRECONDITION_MOVED');
+    return observedResult({
+      ok: true,
+      classification: 'RETRYABLE_AGENT_FAILURE_PRECONDITION_MOVED',
+      retried: false,
+      missionId: text(candidate.missionId),
+    });
+  }
+  const state = result?.state;
+  const retried = continuityStatus(state) === ACTIVE_CONTINUITY
+    && text(state?.dispatch?.status).toLowerCase() === 'pending'
+    && text(state?.currentPhase).toUpperCase() === 'AGENT_IMPLEMENTATION'
+    && !(Array.isArray(state?.blockers) && state.blockers.some(reason => isRetryableAgentFailureBlocker(reason, state.requiredTests)));
+  observation.note(candidateRecord, retried ? 'RETRY_READMITTED' : 'RETRY_READMISSION_BLOCKED');
+  return observedResult({
+    ok: retried,
+    classification: retried ? 'RETRYABLE_AGENT_FAILURE_READMITTED' : 'RETRYABLE_AGENT_FAILURE_READMISSION_BLOCKED',
+    retried,
+    missionId: text(candidate.missionId),
+    revision: Number(state?.revision),
+    currentPhase: text(state?.currentPhase).toUpperCase(),
+    repairRound: Number(state?.repair?.currentRound),
+    receiptId,
+    retryWorktreeRefresh: candidate.retryWorktreeRefresh || null,
+  });
+}
+
 export async function parkSafelyBlockedCriticalMission({
   backlog = SELF_HOSTING_CRITICAL_BACKLOG,
   env = process.env,
@@ -349,7 +1020,7 @@ export async function parkSafelyBlockedCriticalMission({
   appendEvent = appendMissionEvent,
 } = {}) {
   const records = await listMissions({ root: paths.orchestratorRoot, snapshotRoot: paths.snapshotRoot, env });
-  const candidates = orderedBacklogCandidates(backlog, records, (record) => (
+  const candidates = orderedContinuityCandidates(backlog, records, (record) => (
     text(record?.currentPhase).toUpperCase() === 'BLOCKED'
     && continuityStatus(record) === ACTIVE_CONTINUITY
   ));
@@ -440,7 +1111,7 @@ export async function readmitReentryReadyCriticalMission({
 } = {}) {
   const records = await listMissions({ root: paths.orchestratorRoot, snapshotRoot: paths.snapshotRoot, env });
   const active = records.filter(isLegacyCapacityActive);
-  const ready = orderedBacklogCandidates(backlog, records, (record) => continuityStatus(record) === REENTRY_READY);
+  const ready = orderedContinuityCandidates(backlog, records, (record) => continuityStatus(record) === REENTRY_READY);
 
   if (!ready.length) return Object.freeze({
     ok: true,
@@ -524,6 +1195,9 @@ function parkedProjection(projection = {}) {
     parkedMissionIds: Object.freeze(Array.isArray(projection.parkedMissionIds) ? [...projection.parkedMissionIds] : []),
     parkedApprovalMissionIds: Object.freeze(Array.isArray(projection.parkedApprovalMissionIds) ? [...projection.parkedApprovalMissionIds] : []),
     parkedBlockedMissionIds: Object.freeze(Array.isArray(projection.parkedBlockedMissionIds) ? [...projection.parkedBlockedMissionIds] : []),
+    parkedAcceptanceMissionIds: Object.freeze(Array.isArray(projection.parkedAcceptanceMissionIds) ? [...projection.parkedAcceptanceMissionIds] : []),
+    parkedAcceptanceCount: Array.isArray(projection.parkedAcceptanceMissionIds)
+      ? projection.parkedAcceptanceMissionIds.length : 0,
     parkedApprovalCount: Number.isSafeInteger(projection.parkedApprovalCount)
       ? projection.parkedApprovalCount
       : Array.isArray(projection.parkedApprovalMissionIds)
@@ -990,6 +1664,27 @@ export async function ensureCriticalBacklogMission(options = {}) {
     publishOptions,
   );
 
+  // Only the existing local discovery sweep performs this bounded migration.
+  // Disallow caller-selected roots, alternate backlogs or injected stores.
+  if (normalized.admissionOwner === 'battle-bridge-goal-discovery'
+      && normalized.allowLegacyMissionCreation === false && selfHostingPolicyActive
+      && !normalized.paths && !normalized.env && !normalized.listMissions && !normalized.appendMissionEvent) {
+    const existing = await listMissions({root:paths.orchestratorRoot});
+    const conflict = await findManualLegacyWorktreeRecoveryV1(existing, paths.snapshotRoot);
+    if (conflict) {
+      const git = (...args) => {
+        const result = defaultGitCommand('git',args,{cwd:paths.repoRoot});
+        return result.status === 0 ? text(result.stdout) : '';
+      };
+      const expectedHead = git('rev-parse','HEAD');
+      if (!SHA_40.test(expectedHead) || git('branch','--show-current') !== 'main'
+          || expectedHead !== git('rev-parse','refs/remotes/origin/main'))
+        throw new Error('MANUAL_WORKTREE_MAIN_UNPROVEN');
+      const repaired = await recoverManualLegacyWorktree(conflict.missionId,{paths, env, expectedHead});
+      if (!repaired?.ok) throw new Error(repaired?.reason || 'MANUAL_WORKTREE_REPAIR_UNKNOWN');
+    }
+  }
+
   const orphanRecovery = await recoverOrphanedLegacyCriticalMission({
     backlog,
     env,
@@ -1015,7 +1710,47 @@ export async function ensureCriticalBacklogMission(options = {}) {
     });
   }
 
-  const parking = await parkSafelyBlockedCriticalMission({ backlog, env, now, paths, listMissions, appendEvent });
+  const retryAdmission = await retrySafelyBlockedAgentFailure({
+    backlog,
+    env,
+    now,
+    paths,
+    listMissions,
+    appendEvent,
+    blockedAdapters: normalized.blockedAdapters,
+  });
+  if (retryAdmission?.ok === false) {
+    return Object.freeze({
+      schemaVersion: CRITICAL_BACKLOG_CONVEYOR_SERVICE_SCHEMA,
+      ok: false,
+      classification: retryAdmission.classification,
+      orphanRecovery,
+      retryAdmission,
+      arbitraryShellAllowed: false,
+      destructiveGitAllowed: false,
+      duplicateActiveMissionAllowed: false,
+      mergeAuthority: false,
+      finalVerdict: 'CRITICAL_BACKLOG_CONVEYOR_SERVICE_BLOCKED',
+    });
+  }
+
+  let parking;
+  try {
+    parking = await parkSafelyBlockedCriticalMission({ backlog, env, now, paths, listMissions, appendEvent });
+  } catch (error) {
+    if (error?.code !== MISSION_STATE_LOCK_BUSY
+        || !/^[a-z0-9][a-z0-9._-]{2,127}$/.test(error?.missionId || '')) throw error;
+    // Parking is mission-local housekeeping. Retain its exact failed state,
+    // lock and claim; ordinary authority still decides unrelated admission.
+    parking = Object.freeze({
+      ok: true,
+      classification: 'BLOCKED_MISSION_PARKING_LOCK_BUSY',
+      blocker: MISSION_STATE_LOCK_BUSY,
+      missionId: error.missionId,
+      parked: false,
+      stateTransitionDeferred: true,
+    });
+  }
   if (parking?.ok === false) {
     return Object.freeze({
       schemaVersion: CRITICAL_BACKLOG_CONVEYOR_SERVICE_SCHEMA,
@@ -1059,12 +1794,16 @@ export async function ensureCriticalBacklogMission(options = {}) {
     listMissions,
     publishProjection,
     readCapacityRouting,
-    dispatchElasticBuilds: normalized.dispatchElasticBuilds ?? dispatchElasticGoalBuildsFromCanonicalMain,
+    dispatchElasticBuilds: normalized.dispatchElasticBuilds ?? ((admission, routing) =>
+      dispatchElasticGoalBuildsFromCanonicalMain(admission, {
+        ...routing,
+        nativeProgrammeConstructionHost: normalized.nativeProgrammeConstructionHost,
+      })),
   });
   const projectedResult = selfHostingPolicyActive && result?.projection
     ? Object.freeze({ ...result, projection: decorateProjection(result.projection) })
     : result;
-  if (projectedResult?.ok !== true) return Object.freeze({ ...projectedResult, orphanRecovery, parking, reentry });
+  if (projectedResult?.ok !== true) return Object.freeze({ ...projectedResult, orphanRecovery, retryAdmission, parking, reentry });
   const dispatchActiveCriticalMission = normalized.dispatchActiveCriticalMission ?? dispatchActiveCriticalMissionFromCanonicalMain;
   const activeMissionIgnition = await dispatchActiveCriticalMission(projectedResult, normalized);
   if (activeMissionIgnition?.ok === false) {
@@ -1072,13 +1811,14 @@ export async function ensureCriticalBacklogMission(options = {}) {
       ...projectedResult,
       ok: false,
       orphanRecovery,
+      retryAdmission,
       parking,
       reentry,
       activeMissionIgnition,
       finalVerdict: 'CRITICAL_BACKLOG_CONVEYOR_SERVICE_BLOCKED',
     });
   }
-  const completed = Object.freeze({ ...projectedResult, orphanRecovery, parking, reentry, activeMissionIgnition });
+  const completed = Object.freeze({ ...projectedResult, orphanRecovery, retryAdmission, parking, reentry, activeMissionIgnition });
   const executiveIngressAcceptance = projectExecutiveIngressAcceptance(normalized, completed);
   if (!executiveIngressAcceptance) return completed;
   if (executiveIngressAcceptance.accepted !== true) {

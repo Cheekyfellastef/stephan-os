@@ -47,6 +47,18 @@ export const sharedAiRoot = resolveFsPath(repoRoot, 'shared', 'ai');
 export const stephanosDistRoot = resolveFsPath(repoRoot, 'apps', 'stephanos', 'dist');
 export const stephanosDistIndexPath = resolveFsPath(stephanosDistRoot, 'index.html');
 export const stephanosDistMetadataPath = resolveFsPath(stephanosDistRoot, 'stephanos-build.json');
+export const spatialBridgeDistIconsRoot = resolveFsPath(stephanosDistRoot, 'spatial-bridge', 'icons');
+const SPATIAL_BRIDGE_ICON_FILES = Object.freeze({
+  '/apps/spatial-bridge/icons/icon-192.png': 'icon-192.png',
+  '/apps/spatial-bridge/icons/icon-512.png': 'icon-512.png',
+});
+
+export function resolveSpatialBridgeDistIconPath(requestPath) {
+  return Object.hasOwn(SPATIAL_BRIDGE_ICON_FILES, requestPath)
+    ? resolveFsPath(spatialBridgeDistIconsRoot, SPATIAL_BRIDGE_ICON_FILES[requestPath])
+    : null;
+}
+
 export const stephanosUiPackagePath = resolveFsPath(stephanosUiRoot, 'package.json');
 export const stephanosUiPackage = JSON.parse(readFileSyncWithDebug(stephanosUiPackagePath, 'utf8'));
 
@@ -126,11 +138,25 @@ function normalizeDistAssetReference(reference = '') {
   return relativePath;
 }
 
+function isEmptyInlineFaviconTag(tag) {
+  // The empty favicon has no fetchable bytes outside index.html. Recognize its
+  // complete, closed attribute shape; other data URLs still fail local-path
+  // validation, including duplicate attributes and src-bearing link/script tags.
+  const match = /^<link\s+(rel|href)\s*=\s*(["'])([^"']*)\2\s+(rel|href)\s*=\s*(["'])([^"']*)\5\s*\/?>$/i.exec(tag);
+  if (!match || match[1].toLowerCase() === match[4].toLowerCase()) return false;
+  const attributes = {
+    [match[1].toLowerCase()]: match[3],
+    [match[4].toLowerCase()]: match[6],
+  };
+  return attributes.rel.toLowerCase() === 'icon' && attributes.href === 'data:,';
+}
+
 export function getStephanosDistRuntimeAssetReferences(indexHtml = '') {
   const references = [];
   const seen = new Set();
   const tags = String(indexHtml || '').match(/<(?:script|link)\b[^>]*>/gi) || [];
   for (const tag of tags) {
+    if (isEmptyInlineFaviconTag(tag)) continue;
     const attributes = [
       ...tag.matchAll(/\b(?:src|href)\s*=\s*(["'])([^"']*)\1/gi),
     ].map((match) => match[2]);
@@ -618,3 +644,5 @@ export function formatDurationMs(durationMs) {
   const minutes = Math.round(seconds / 60);
   return `${minutes}m`;
 }
+
+// Fixed frontend source admission requires canonical LF deployment bytes.

@@ -542,7 +542,13 @@ test('generic MCP dispatch can route a proven Codex capacity outage through exis
   assert.match(result.structuredContent.dispatchJobId, /^codex-job-[0-9a-f]{20}$/);
   assert.equal(result.structuredContent.providerTaskId, '');
   assert.equal(result.structuredContent.providerExecutionStarted, false);
+  assert.equal(result.structuredContent.pickupProven, false);
+  assert.equal(result.structuredContent.handoffResponsibilityRetained, true);
+  assert.equal(result.structuredContent.publicationIsTerminal, false);
+  assert.equal(result.structuredContent.retryCodexAllowed, false);
   assert.equal(result.structuredContent.resultReadbackOperation, '');
+  assert.match(result.structuredContent.nextAutomaticAction, /canonical provider router/i);
+  assert.match(result.structuredContent.nextOperatorAction, /No operator action required/i);
   assert.equal(integration.calls.length, 0);
 });
 
@@ -777,6 +783,10 @@ test('provider-neutral route is not reported ready until its durable baton is pe
   assert.equal(result.structuredContent.ok, true);
   assert.equal(result.structuredContent.dispatcherState, 'ROUTED_PROVIDER_NEUTRAL');
   assert.equal(result.structuredContent.providerExecutionStarted, false);
+  assert.equal(result.structuredContent.pickupProven, false);
+  assert.equal(result.structuredContent.handoffResponsibilityRetained, true);
+  assert.equal(result.structuredContent.publicationIsTerminal, false);
+  assert.equal(result.structuredContent.retryCodexAllowed, false);
   assert.equal(result.structuredContent.providerNeutralBaton.finalVerdict, 'PROVIDER_NEUTRAL_DISPATCH_BATON_PERSISTED');
   assert.equal(batonCalls.length, 1);
   assert.equal(batonCalls[0].batonInput.dispatchJobId, result.structuredContent.dispatchJobId);
@@ -1315,4 +1325,44 @@ test('non-routed capacity blocker preserves exact dispatcher telemetry across th
   assert.equal(result.structuredContent.providerExecutionStarted, false);
   assert.equal(result.structuredContent.providerTaskId, '');
   assert.equal(integration.calls.length, 0);
+});
+
+test('zero-balance reset wait hands off exactly once to existing qualified capability', async () => {
+  for (const [remaining, trusted, routes, expected] of [
+    [0, true, [openClawCapacityCandidate()], true],
+    [1, true, [openClawCapacityCandidate()], false],
+    [0, false, [openClawCapacityCandidate()], false],
+    [0, true, [], false],
+  ]) {
+    const integration = fakeIntegration();
+    const batons = [];
+    const handler = createCodexDispatchMcpHandler({
+      integration, hostOps: fakeHostOps(),
+      ...windowsAttachmentOptions({
+        persistProviderNeutralBaton: async (_root, packet) => {
+          batons.push(packet);
+          return { ok:true, alreadyPresent:false, dispatchJobId:packet.dispatchJobId };
+        },
+      }),
+      readLiveProviderNeutralCapacity: async () => ({
+        capacityProjection: {
+          decision:'CODEX_DEFER_UNTIL_NATURAL_RESET', dispatchAllowed:false,
+          selectedRoute:'BLOCKED', exactNextAction:'Wait for the reset.',
+          observation:{availability:'AVAILABLE',remainingPercentObserved:true,remainingPercent:remaining},
+          meterTruth:{trusted},
+        },
+        externalCandidates:routes,
+      }),
+    });
+    await initializeCompatibleSession(handler);
+    const result = await handler('tools/call',{name:'dispatch_codex_task',arguments:remoteDispatchArgs()});
+    assert.equal(integration.calls.length,0);
+    assert.equal(batons.length,expected?1:0);
+    if (expected) {
+      assert.equal(result.structuredContent.dispatcherState,'ROUTED_PROVIDER_NEUTRAL');
+      assert.equal(result.structuredContent.providerNeutralHandoff.reason,'CODEX_CAPACITY_UNAVAILABLE');
+      assert.equal(result.structuredContent.pickupProven,false);
+      assert.equal(result.structuredContent.providerNeutralHandoff.authority.reviewAllowed,false);
+    }
+  }
 });

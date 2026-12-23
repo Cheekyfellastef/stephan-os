@@ -8,6 +8,8 @@ const script = html.match(/<script>([\s\S]*)<\/script>/)?.[1] || '';
 
 function runDashboard({ fetchImpl, hostname = 'localhost', protocol = 'http:', port = '', hostedExecutionBridgeUrl = '' } = {}) {
   const telemetry = new Map();
+  const documentEvents = new Map(), windowEvents = new Map(), timers = new Map();
+  let nextTimer = 0;
   const grid = {
     textContent: '',
     children: [],
@@ -16,6 +18,8 @@ function runDashboard({ fetchImpl, hostname = 'localhost', protocol = 'http:', p
     appendChild(node) { this.children.push(node); },
   };
   const document = {
+    visibilityState: 'visible',
+    addEventListener(type, callback) { documentEvents.set(type, callback); },
     getElementById(id) { return id === 'goal-grid' ? grid : null; },
     createElement(tag) {
       return { tag, className: '', attrs: {}, innerHTML: '', setAttribute(key, value) { this.attrs[key] = value; } };
@@ -38,8 +42,9 @@ function runDashboard({ fetchImpl, hostname = 'localhost', protocol = 'http:', p
     location: { hostname, protocol, port },
     fetch: fetchImpl,
     localStorage: storage,
-    setTimeout: (_fn) => 1,
-    clearTimeout: () => {},
+    addEventListener(type, callback) { windowEvents.set(type, callback); },
+    setTimeout(fn) { const id = ++nextTimer; timers.set(id, fn); return id; },
+    clearTimeout(id) { timers.delete(id); },
   };
   windowObj.parent = windowObj;
   const context = {
@@ -49,8 +54,55 @@ function runDashboard({ fetchImpl, hostname = 'localhost', protocol = 'http:', p
     AbortController: class { constructor() { this.signal = {}; } abort() {} },
   };
   vm.runInNewContext(script, context);
-  return { telemetry, grid };
+  return { telemetry, grid, context, documentEvents, windowEvents, timers };
 }
+
+test('mission observability distinguishes active, queued, and unwatched mission attention without inventing work', () => {
+  const { context } = runDashboard({ fetchImpl: async () => ({ ok: false }) });
+  const mission = { issue: '#2670', title: 'Mission: Stephanos Whole-System Capability Closure', blockers: [] };
+
+  const active = context.missionObservability(mission, [], {
+    portfolioObservedAt: '2026-10-03T17:30:00.000Z',
+    logicalGoalControllers: {
+      truth: 'CURRENT',
+      controllers: [{
+        issueNumber: 2670,
+        logicalControllerId: 'goal-2670',
+        continuityState: 'ACTIVE',
+        hostControllerId: 'controller-autonomous-goal-builder',
+        hostControllerTitle: 'Stephanos Autonomous Goal Builder',
+      }],
+    },
+    controllerFleet: { controllers: [] },
+  }, false);
+  assert.equal(active.systemLooking, true);
+  assert.equal(active.attention, 'ACTIVE');
+  assert.equal(active.owner, 'Stephanos Autonomous Goal Builder');
+
+  const queued = context.missionObservability(mission, [], {
+    logicalGoalControllers: {
+      truth: 'CURRENT',
+      controllers: [{
+        issueNumber: 2670,
+        logicalControllerId: 'goal-2670',
+        continuityState: 'PARKED',
+        selectedForAdmission: true,
+        hostControllerTitle: 'Stephanos Autonomous Goal Builder',
+      }],
+    },
+    controllerFleet: { controllers: [] },
+  }, false);
+  assert.equal(queued.systemLooking, false);
+  assert.equal(queued.attention, 'QUEUED');
+
+  const unwatched = context.missionObservability(mission, [], {
+    logicalGoalControllers: { truth: 'CURRENT', controllers: [] },
+    controllerFleet: { controllers: [] },
+  }, false);
+  assert.equal(unwatched.systemLooking, false);
+  assert.equal(unwatched.attention, 'UNWATCHED');
+  assert.match(unwatched.owner, /No mission-specific owner signal/);
+});
 
 test('standalone Goal Dashboard static fallback remains honest when backend unavailable', async () => {
   const { telemetry, grid } = runDashboard({ fetchImpl: async () => ({ ok: false }) });
@@ -194,7 +246,8 @@ test('standalone Goal Dashboard renders stale Shared Workspace evidence without 
     },
   });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2, 'the feed read and independent cheap backend health probe are both expected');
+  assert.match(calls[1], /\/api\/health$/);
   assert.match(calls[0], /\/api\/shared-workspace\/dashboard-feed$/);
   assert.equal(telemetry.get('source-badge').textContent, 'STALE');
   assert.equal(telemetry.get('source-badge').attrs['data-truth'], 'STALE');
@@ -250,6 +303,17 @@ test('Goal Dashboard exposes the live autonomous build trace and diagnosis surfa
 });
 
 
+
+test('Goal Dashboard exposes live per-goal logical controller lanes and counts', () => {
+  assert.match(html, /id="logical-goal-lane-grid"/);
+  assert.match(html, /id="logical-goal-lane-summary"/);
+  assert.match(script, /function renderLogicalGoalLanes\(lanes\)/);
+  assert.match(script, /data-logical-controller-id/);
+  assert.match(script, /activeMaterialLaneCount/);
+  assert.match(script, /selectedForAdmissionCount/);
+  assert.match(script, /projection\?\.logicalGoalControllers/);
+});
+
 test('Goal Dashboard exposes proof-backed five-controller fleet telemetry', () => {
   assert.match(html, /id="controller-fleet-grid"/);
   assert.match(html, /id="controller-fleet-summary"/);
@@ -257,4 +321,35 @@ test('Goal Dashboard exposes proof-backed five-controller fleet telemetry', () =
   assert.match(script, /data-controller-id/);
   assert.match(script, /materialActionsSucceeded/);
   assert.match(script, /projection\?\.controllerFleet/);
+});
+
+test('dashboard pauses polling while hidden and refreshes on return and page restore', async () => {
+  let reads = 0;
+  const { context, documentEvents, windowEvents, timers } = runDashboard({
+    fetchImpl: async url => {
+      if (String(url).endsWith('/api/shared-workspace/dashboard-feed')) reads++;
+      return { ok: false };
+    },
+  });
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  const refreshTimers = () => [...timers.values()].filter(fn => fn.name === 'refresh').length;
+  await settled();
+  assert.equal(reads, 1);
+  assert.equal(refreshTimers(), 1);
+  context.document.visibilityState = 'hidden';
+  documentEvents.get('visibilitychange')();
+  assert.equal(refreshTimers(), 0);
+  assert.equal(reads, 1);
+  context.document.visibilityState = 'visible';
+  documentEvents.get('visibilitychange')();
+  documentEvents.get('visibilitychange')();
+  await settled();
+  assert.equal(reads, 2);
+  assert.equal(refreshTimers(), 1);
+  windowEvents.get('pagehide')();
+  assert.equal(refreshTimers(), 0);
+  windowEvents.get('pageshow')();
+  await settled();
+  assert.equal(reads, 3);
+  assert.equal(refreshTimers(), 1);
 });

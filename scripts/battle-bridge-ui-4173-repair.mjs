@@ -19,7 +19,13 @@ const WINDOWS_NPM_WRAPPER_ARGS = Object.freeze(['/d', '/s', '/c', 'npm.cmd', ...
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const UI_ROOT = resolve(REPO_ROOT, 'stephanos-ui');
 const REQUIRED_UI_BUILD_DEPENDENCIES = Object.freeze(['vite', '@vitejs/plugin-react']);
-const DEFAULT_READY_TIMEOUT_MS = 30_000;
+const DEFAULT_READY_TIMEOUT_MS = 120_000;
+const PROBE_TIMEOUT_MS = 5_000;
+const SYSTEM_CLOCK = Object.freeze({
+  now: () => performance.now(),
+  setTimeout: (callback, delay) => setTimeout(callback, delay),
+  clearTimeout: (timer) => clearTimeout(timer),
+});
 const NO_LOCKFILE_INSTALL_ACTION = 'npm install --prefix .\\stephanos-ui --no-audit --no-fund --package-lock=false';
 const SHA40 = /^[0-9a-f]{40}$/;
 
@@ -124,22 +130,70 @@ function logMetadata(logs) {
   return { ...logs, logBytes: { stdout: stdoutBytes, stderr: stderrBytes } };
 }
 
-async function waitForUiReady({ probeFetch = fetch, timeoutMs = DEFAULT_READY_TIMEOUT_MS, intervalMs = 250 } = {}) {
-  const started = Date.now();
+async function collectUiProbe(url, { fetchFn = fetch, deadlineMs = Infinity, clock = SYSTEM_CLOCK } = {}) {
+  const probeDeadlineMs = Math.min(deadlineMs, clock.now() + PROBE_TIMEOUT_MS);
+  const timeoutMs = probeDeadlineMs - clock.now();
+  const timeoutError = Object.assign(new Error('UI_4173_PROBE_TIMEOUT'), { code: 'UI_4173_PROBE_TIMEOUT' });
+  if (timeoutMs <= 0) throw timeoutError;
+  const controller = new AbortController();
+  let timer;
+  try {
+    const probe = (async () => {
+      const response = await fetchFn(url, { signal: controller.signal, cache: 'no-store' });
+      // The timeout covers the body too: a listener that only sends headers
+      // must not hold either readiness phase beyond its remaining budget.
+      const text = await response.text();
+      if (clock.now() >= probeDeadlineMs) throw timeoutError;
+      return { response, text };
+    })();
+    return await Promise.race([probe, new Promise((_, reject) => {
+      timer = clock.setTimeout(() => {
+        controller.abort(timeoutError);
+        reject(timeoutError);
+      }, timeoutMs);
+    })]);
+  } finally {
+    clock.clearTimeout(timer);
+  }
+}
+
+async function pauseBeforeProbe(deadlineMs, intervalMs, clock) {
+  const remainingMs = deadlineMs - clock.now();
+  if (remainingMs > 0) await new Promise((resolveWait) => clock.setTimeout(resolveWait, Math.min(intervalMs, remainingMs)));
+}
+
+async function waitForUiReady({ probeFetch = fetch, timeoutMs = DEFAULT_READY_TIMEOUT_MS, deadlineMs, intervalMs = 250, clock = SYSTEM_CLOCK } = {}) {
   const attempts = [];
-  while (Date.now() - started <= timeoutMs) {
+  while (clock.now() < deadlineMs) {
     for (const url of ['http://127.0.0.1:4173/__stephanos/health', 'http://127.0.0.1:4173/']) {
+      if (clock.now() >= deadlineMs) break;
       try {
-        const response = await probeFetch(url);
+        const { response } = await collectUiProbe(url, { fetchFn: probeFetch, deadlineMs, clock });
         attempts.push({ url, ok: response.ok, status: response.status });
         if (response.ok) return { ready: true, url, status: response.status, attempts };
       } catch (error) {
         attempts.push({ url, ok: false, error: error?.code || error?.message || String(error) });
       }
     }
-    await new Promise((resolveWait) => setTimeout(resolveWait, intervalMs));
+    await pauseBeforeProbe(deadlineMs, intervalMs, clock);
   }
   return { ready: false, attempts: attempts.slice(-6), timeoutMs };
+}
+
+async function waitForUiExactHeadReady({ expectedHead = '', probeFetch = fetch, servedRuntimeProofFn = collectUi4173ServedExactHeadProof, timeoutMs = DEFAULT_READY_TIMEOUT_MS, deadlineMs, intervalMs = 250, clock = SYSTEM_CLOCK } = {}) {
+  const attempts = [];
+  let lastProof = null;
+  while (clock.now() < deadlineMs) {
+    try {
+      lastProof = await servedRuntimeProofFn({ expectedHead, fetchFn: probeFetch, deadlineMs, clock });
+      attempts.push({ ready: lastProof?.ready === true, gitCommit: lastProof?.gitCommit || '', runtimeMarker: lastProof?.runtimeMarker || '' });
+      if (lastProof?.ready === true && clock.now() < deadlineMs) return { ready: true, proof: lastProof, attempts };
+    } catch (error) {
+      attempts.push({ ready: false, error: error?.code || error?.message || String(error) });
+    }
+    await pauseBeforeProbe(deadlineMs, intervalMs, clock);
+  }
+  return { ready: false, proof: lastProof, attempts: attempts.slice(-8), timeoutMs };
 }
 
 function uiRepairCommitMatchesHead(value, head) {
@@ -148,13 +202,12 @@ function uiRepairCommitMatchesHead(value, head) {
   return Boolean(served && expected && (served === expected || (served.length >= 7 && expected.startsWith(served))));
 }
 
-export async function collectUi4173ServedExactHeadProof({ expectedHead = '', fetchFn = fetch } = {}) {
+export async function collectUi4173ServedExactHeadProof({ expectedHead = '', fetchFn = fetch, deadlineMs = Infinity, clock = SYSTEM_CLOCK } = {}) {
   const expected = String(expectedHead || '').trim().toLowerCase();
-  const healthResponse = await fetchFn('http://127.0.0.1:4173/__stephanos/health');
-  const healthText = await healthResponse.text();
+  const { response: healthResponse, text: healthText } = await collectUiProbe('http://127.0.0.1:4173/__stephanos/health', { fetchFn, deadlineMs, clock });
   let health = null;
   try { health = JSON.parse(healthText); } catch {}
-  const distResponse = await fetchFn('http://127.0.0.1:4173/apps/stephanos/dist/index.html');
+  const { response: distResponse } = await collectUiProbe('http://127.0.0.1:4173/apps/stephanos/dist/index.html', { fetchFn, deadlineMs, clock });
   const gitCommit = health?.gitCommit || health?.commit || '';
   const runtimeMarker = health?.runtimeMarker || health?.marker || '';
   const markerTokens = String(runtimeMarker).match(/[0-9a-f]{7,40}/gi) || [];
@@ -180,14 +233,16 @@ function hasFreshWorkspace(report) {
   return serviceReady(report, 'shared-workspace') && !(report?.staleWorkspaceRecords || []).length;
 }
 
-export function evaluateUi4173Repair({ readinessReport, dryRun = true, commandIdentity = UI_4173_REPAIR_COMMAND_IDENTITY } = {}) {
+export function evaluateUi4173Repair({ readinessReport, dryRun = true, commandIdentity = UI_4173_REPAIR_COMMAND_IDENTITY, servedRuntimeProof = null } = {}) {
   const finalVerdict = String(readinessReport?.finalVerdict || '').toLowerCase();
+  const uiReachable = serviceReady(readinessReport, 'stephanos-ui');
+  const staleServedRuntime = uiReachable && servedRuntimeProof?.ready === false;
   const blockers = [];
   if (!serviceReady(readinessReport, 'backend')) blockers.push({ id: 'backend-8787-not-connected', detail: 'Backend 8787 must already be connected before UI-only repair.' });
   if (!serviceReady(readinessReport, 'openclaw-gateway')) blockers.push({ id: 'openclaw-gateway-18789-not-connected', detail: 'OpenClaw gateway 18789 must already be connected before UI-only repair.' });
-  if (!hasFreshWorkspace(readinessReport)) blockers.push({ id: 'shared-workspace-not-fresh', detail: 'Shared workspace records must be fresh and not UNKNOWN before UI-only repair.', records: readinessReport?.staleWorkspaceRecords || [] });
-  if (serviceReady(readinessReport, 'stephanos-ui')) blockers.push({ id: 'stephanos-ui-already-ready', detail: 'Stephanos UI 4173 is already reachable; no repair start is needed.' });
-  if (finalVerdict !== 'partial-ui-missing') blockers.push({ id: 'readiness-not-partial-ui-missing', detail: `Expected partial-ui-missing readiness verdict, got ${readinessReport?.finalVerdict || 'unknown'}.` });
+  if (!hasFreshWorkspace(readinessReport)) blockers.push({ id: 'shared-workspace-not-fresh', detail: 'Shared workspace publication must be valid and current before UI-only repair; runtime readiness is separate.', records: readinessReport?.staleWorkspaceRecords || [] });
+  if (uiReachable && !staleServedRuntime) blockers.push({ id: 'stephanos-ui-already-ready', detail: 'Stephanos UI 4173 is already reachable and exact-head proof is not stale; no repair start is needed.' });
+  if (finalVerdict !== 'partial-ui-missing' && !staleServedRuntime) blockers.push({ id: 'readiness-not-partial-ui-missing', detail: `Expected partial-ui-missing readiness verdict or a stale served runtime, got ${readinessReport?.finalVerdict || 'unknown'}.` });
   for (const blocker of readinessReport?.safetyBlockers || []) blockers.push({ id: `safety-${blocker.id || 'blocker'}`, detail: blocker.detail || 'Readiness safety blocker present.', blocker });
   if (!isAllowedLauncherStartCommand(commandIdentity.commandText)) blockers.push({ id: 'command-not-allowlisted', detail: 'Resolved UI start command is not allowlisted.', commandText: commandIdentity.commandText });
 
@@ -195,10 +250,16 @@ export function evaluateUi4173Repair({ readinessReport, dryRun = true, commandId
   return {
     schema: UI_4173_REPAIR_SCHEMA,
     before: readinessReport,
-    action: allowedToStart ? (dryRun ? 'dry-run-plan-ui-4173-start' : 'start-ui-4173-spawned') : 'blocked',
+    action: allowedToStart
+      ? (dryRun
+        ? (staleServedRuntime ? 'dry-run-plan-stale-ui-4173-restart' : 'dry-run-plan-ui-4173-start')
+        : (staleServedRuntime ? 'restart-stale-ui-4173-spawned' : 'start-ui-4173-spawned'))
+      : 'blocked',
     commandIdentity: { id: commandIdentity.id, commandText: commandIdentity.commandText, source: commandIdentity.source, purpose: commandIdentity.purpose },
     dryRun,
     allowedToStart,
+    staleServedRuntime,
+    servedRuntimeProof,
     blockers,
     authority: UI_4173_REPAIR_AUTHORITY,
     afterProofInstruction: 'After UI repair starts, rerun: node scripts/battle-bridge-shared-workspace-publisher.mjs --shared-workspace <path> --json && node scripts/launcher-readiness-live-facts.mjs --report --json --shared-workspace <path>. Do not claim live health without Battle Bridge/browser proof.',
@@ -305,10 +366,20 @@ export function getUi4173RepairCurrentGitHead({
   return head;
 }
 
-export async function runUi4173Repair({ sharedWorkspace = null, dryRun = true, expectedHead = '', currentHeadFn = getUi4173RepairCurrentGitHead, servedRuntimeProofFn = collectUi4173ServedExactHeadProof, spawnFn = spawn, stdout = process.stdout, platform = process.platform, environment = process.env, collectFactsFn = collectLauncherReadinessLiveFacts, plannerFn = planLauncherReadiness, preflightDepsFn = preflightUiBuildDependencies, probeFetch = fetch, readyTimeoutMs = DEFAULT_READY_TIMEOUT_MS } = {}) {
-  const facts = await collectFactsFn({ sharedWorkspace });
+export async function runUi4173Repair({ sharedWorkspace = null, dryRun = true, expectedHead = '', currentHeadFn = getUi4173RepairCurrentGitHead, servedRuntimeProofFn = collectUi4173ServedExactHeadProof, spawnFn = spawn, stdout = process.stdout, platform = process.platform, environment = process.env, collectFactsFn = collectLauncherReadinessLiveFacts, plannerFn = planLauncherReadiness, preflightDepsFn = preflightUiBuildDependencies, probeFetch = fetch, readyTimeoutMs = DEFAULT_READY_TIMEOUT_MS, clock = SYSTEM_CLOCK } = {}) {
+  const facts = await collectFactsFn({ sharedWorkspace, repoRoot: REPO_ROOT });
   const readinessReport = plannerFn(facts);
-  const result = evaluateUi4173Repair({ readinessReport, dryRun });
+  const expected = String(expectedHead || '').trim().toLowerCase();
+  let initialServedRuntimeProof = null;
+  if (serviceReady(readinessReport, 'stephanos-ui') && SHA40.test(expected)) {
+    try {
+      initialServedRuntimeProof = await servedRuntimeProofFn({ expectedHead: expected, fetchFn: probeFetch, clock });
+    } catch (error) {
+      initialServedRuntimeProof = { ready: false, expectedHead: expected, error: error?.code || error?.message || String(error) };
+    }
+  }
+  const result = evaluateUi4173Repair({ readinessReport, dryRun, servedRuntimeProof: initialServedRuntimeProof });
+  result.initialServedRuntimeProof = initialServedRuntimeProof;
   if (result.allowedToStart && !dryRun) {
     const dependencyPreflight = preflightDepsFn();
     result.dependencyPreflight = dependencyPreflight;
@@ -324,7 +395,6 @@ export async function runUi4173Repair({ sharedWorkspace = null, dryRun = true, e
       return 2;
     }
     const logs = createRepairLogs(sharedWorkspace);
-    const expected = String(expectedHead || '').trim().toLowerCase();
     let observedHead = '';
     let headProofError = '';
     try {
@@ -365,35 +435,36 @@ export async function runUi4173Repair({ sharedWorkspace = null, dryRun = true, e
       stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return 1;
     }
-    result.action = 'start-ui-4173-spawned';
+    const staleRepair = result.staleServedRuntime === true;
+    result.action = staleRepair ? 'restart-stale-ui-4173-spawned' : 'start-ui-4173-spawned';
     result.invocation = formatInvocation(spawnResult.invocation);
     result.started = true;
     result.ready = false;
     result.pid = Number(spawnResult.child?.pid || 0) || null;
-    const portProof = await waitForUiReady({ probeFetch, timeoutMs: readyTimeoutMs });
+    // A cold canonical ignition includes its build. Port and exact-head proof
+    // share one budget, within the fixed command registry's 180-second limit.
+    const readyDeadlineMs = clock.now() + readyTimeoutMs;
+    const portProof = await waitForUiReady({ probeFetch, timeoutMs: readyTimeoutMs, deadlineMs: readyDeadlineMs, clock });
     result.portProof = portProof;
     result.processAlive = spawnResult.child?.exitCode == null && spawnResult.child?.signalCode == null ? 'unknown' : false;
     result.logs = logMetadata(logs);
     if (portProof.ready) {
       let postStartObservedHead = '';
       try { postStartObservedHead = String(currentHeadFn({ cwd: REPO_ROOT, platform, environment }) || '').trim().toLowerCase(); } catch {}
-      let servedRuntimeProof = null;
-      try {
-        servedRuntimeProof = await servedRuntimeProofFn({ expectedHead: expected, fetchFn: probeFetch });
-      } catch (error) {
-        servedRuntimeProof = { ready: false, expectedHead: expected, blocker: error?.code || 'UI_REPAIR_SERVED_RUNTIME_PROOF_FAILED' };
-      }
+      const exactHeadProof = await waitForUiExactHeadReady({ expectedHead: expected, probeFetch, servedRuntimeProofFn, timeoutMs: readyTimeoutMs, deadlineMs: readyDeadlineMs, clock });
+      const servedRuntimeProof = exactHeadProof.proof || { ready: false, expectedHead: expected, blocker: 'UI_REPAIR_SERVED_RUNTIME_PROOF_TIMEOUT' };
       let postProofObservedHead = '';
       try { postProofObservedHead = String(currentHeadFn({ cwd: REPO_ROOT, platform, environment }) || '').trim().toLowerCase(); } catch {}
       result.postStartObservedHead = postStartObservedHead;
       result.postProofObservedHead = postProofObservedHead;
+      result.exactHeadProof = exactHeadProof;
       result.servedRuntimeProof = servedRuntimeProof;
-      if (postStartObservedHead === expected && postProofObservedHead === expected && servedRuntimeProof?.ready === true) {
-        result.action = 'start-ui-4173-ready';
+      if (postStartObservedHead === expected && postProofObservedHead === expected && exactHeadProof.ready === true) {
+        result.action = staleRepair ? 'restart-stale-ui-4173-ready' : 'start-ui-4173-ready';
         result.ready = true;
         result.processAlive = true;
       } else {
-        result.action = 'start-ui-4173-exact-head-unproven';
+        result.action = staleRepair ? 'restart-stale-ui-4173-exact-head-unproven' : 'start-ui-4173-exact-head-unproven';
         result.ready = false;
         result.blockers.push({
           id: postStartObservedHead !== expected || postProofObservedHead !== expected ? 'ui-repair-post-start-head-changed' : 'ui-repair-served-runtime-head-mismatch',
