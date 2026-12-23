@@ -176,7 +176,7 @@ export function sharedCylinderViewportGeometry() {
   return {positions,colors};
 }
 
-export function gateRoomGeometry(phase, emissionMarks) {
+export function gateRoomGeometry(phase, emissionMarks, previewShaft=false) {
   const a=[];
   let emission=0;
   const tri=(p,q,r,c)=>{
@@ -215,8 +215,8 @@ export function gateRoomGeometry(phase, emissionMarks) {
   // The tiny room-side setback keeps the header face off the coplanar edge
   // of the recessed passage cornice without reducing the clear opening.
   entranceWall(-doorwayHalf,doorwayHalf,doorwayTop,height,backZ-.01);
-  box(0,-.06,(frontZ+backZ)/2,roomW*2,.1,backZ-frontZ,[.17,.24,.29]);
-  box(0,height+.04,(frontZ+backZ)/2,roomW*2,.1,backZ-frontZ,[.13,.20,.25]);
+  if(!previewShaft)box(0,-.06,(frontZ+backZ)/2,roomW*2,.1,backZ-frontZ,[.17,.24,.29]);
+  if(!previewShaft)box(0,height+.04,(frontZ+backZ)/2,roomW*2,.1,backZ-frontZ,[.13,.20,.25]);
   const roomMidZ=(frontZ+backZ)/2, roomLength=backZ-frontZ;
   for(const sign of [-1,1]) {
     box(sign*roomW,1.7,roomMidZ,.13,3.4,roomLength,[.14,.22,.28]);
@@ -281,9 +281,9 @@ export function gateRoomGeometry(phase, emissionMarks) {
 
 // Convert the original interleaved preview triangles into the existing room
 // buffer layout. The same bounded geometry is shared by desktop and both eyes.
-export function appendGateRoomToHolodeckGeometry(g, phase='idle') {
+export function appendGateRoomToHolodeckGeometry(g, phase='idle', previewShaft=false) {
   const lightMarks=[];
-  const mesh=gateRoomGeometry(phase==='armed'?'armed':'idle',lightMarks);
+  const mesh=gateRoomGeometry(phase==='armed'?'armed':'idle',lightMarks,previewShaft===true);
   if (mesh.length%18!==0) throw new Error('Gate Room triangle stride mismatch');
   for(let at=0;at<mesh.length;at+=18){
     const vertices=[0,6,12].map(i=>gateRoomPointToWorld(mesh[at+i],mesh[at+i+1],mesh[at+i+2]));
