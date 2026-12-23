@@ -97,4 +97,3 @@ export function printerColliderOverlap(bay, bounds) {
   if (!bay?.colliders || !isBox(bounds)) return null;
   return bay.colliders.filter(part=>positiveOverlap(part,bounds)).map(part=>part.id);
 }
-
