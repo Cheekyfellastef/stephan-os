@@ -1,3 +1,4 @@
+import { virtualPrinterNavigationObstacles } from './spatial-virtual-printer-placed-v1.mjs';
 /**
  * Holodeck Multi-Region Collision System V1
  *
@@ -78,7 +79,7 @@ const boundaryWalls=Object.freeze([
 export function getAllNavigationObstacles() {
   const holodeckWithCorridor = mergeCorridorObstacles(HOLODECK_OBSTACLES);
   const transformedGateRoom = transformGateRoomObstacles();
-  return [...holodeckWithCorridor, ...transformedGateRoom, ...boundaryWalls];
+  return [...holodeckWithCorridor, ...transformedGateRoom, ...boundaryWalls, ...virtualPrinterNavigationObstacles()];
 }
 
 /**

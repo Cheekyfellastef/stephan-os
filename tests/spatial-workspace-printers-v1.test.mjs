@@ -1,0 +1,171 @@
+import { HOLODECK_ROOM,HOLODECK_CUBES } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
+import { validateSavedCubes } from '../apps/spatial-bridge/holodeck-cube-store-v1.mjs';
+import { FURNITURE_MOVEMENT_BOUNDS,FURNITURE_PHYSICAL_EXTENTS } from '../apps/spatial-bridge/holodeck-furniture-bounds-v1.mjs';
+// Isolated normal production renderer regression: virtual printer scenery only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHolodeckRoomRenderer } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
+import { ONEILL_CYLINDER_VIEWPORTS } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
+import { appendGateRoomToHolodeckGeometry } from '../apps/spatial-bridge/gate-room-geometry-v1.mjs';
+import { getAllNavigationObstacles,resolveHolodeckMultiRegionMovement,TRANSFORMED_GATE_ROOM } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
+import { appendVirtualPrinterScenery,virtualPrinterNavigationObstacles,VIRTUAL_PRINTER_PLACEMENTS } from '../apps/spatial-bridge/spatial-virtual-printer-placed-v1.mjs';
+import { createVirtualPrinterBay,printerBayMesh,PRINTER_BAY_FIXTURES,objectFitsPrinterBay,tracePrinterFrontExtraction } from '../apps/spatial-bridge/spatial-virtual-printer-bay-shell.mjs';
+
+function createTrackedGl() {
+  const calls=[],resources={buffers:[],textures:[]};
+  const gl={drawingBufferWidth:800,drawingBufferHeight:400};
+  for (const key of ['VERTEX_SHADER','FRAGMENT_SHADER','COMPILE_STATUS','LINK_STATUS','ARRAY_BUFFER',
+    'STATIC_DRAW','DYNAMIC_DRAW','DEPTH_TEST','LEQUAL','BLEND','CULL_FACE','SCISSOR_TEST','FRAMEBUFFER','FLOAT',
+    'TRIANGLES','LINES','FRONT','BACK','SRC_ALPHA','ONE_MINUS_SRC_ALPHA','TEXTURE_2D','TEXTURE_WRAP_S',
+    'TEXTURE_WRAP_T','CLAMP_TO_EDGE','TEXTURE_MIN_FILTER','TEXTURE_MAG_FILTER','LINEAR','RGBA','UNSIGNED_BYTE','TEXTURE0']) gl[key]=key;
+  gl.COLOR_BUFFER_BIT=1;gl.DEPTH_BUFFER_BIT=2;
+  gl.createShader=gl.createProgram=()=>({});
+  gl.createBuffer=()=>{const handle={buffer:resources.buffers.length};resources.buffers.push(handle);return handle;};
+  gl.createTexture=()=>{const handle={texture:resources.textures.length};resources.textures.push(handle);return handle;};
+  gl.getShaderParameter=gl.getProgramParameter=()=>true;
+  gl.getAttribLocation=(_p,name)=>name;gl.getUniformLocation=(_p,name)=>name;
+  const record=(key,args)=>calls.push([key,...args.map(v=>v instanceof Float32Array?Array.from(v):v)]);
+  for (const key of ['shaderSource','compileShader','deleteShader','attachShader','linkProgram','deleteProgram',
+    'vertexAttrib1f','vertexAttrib2f','vertexAttrib3f','bindFramebuffer','enable','depthFunc','depthMask','disable',
+    'clearColor','clear','useProgram','uniformMatrix4fv','uniform1f','blendFunc','cullFace','viewport',
+    'deleteBuffer','bindTexture','texParameteri','texImage2D','activeTexture','deleteTexture'])
+    gl[key]=(...args)=>record(key,args);
+  let boundBuffer,useTexture=0;
+  const sizes=new Map(),enabled=new Set(),attributes=new Map(),uniforms=new Map();
+  for (const [key,size] of [['uniform2f',2],['uniform3f',3],['uniform4f',4]]) {
+    gl[key]=(location,...values)=>{
+      assert.equal(values.length,size);
+      assert.ok(values.every(Number.isFinite),`${location}: non-finite uniform`);
+      uniforms.set(location,values);record(key,[location,...values]);
+    };
+  }
+  gl.uniform3fv=(location,values)=>{assert.ok(values.length%3===0);assert.ok([...values].every(Number.isFinite));record('uniform3fv',[location,values]);};
+  gl.bindBuffer=(target,handle)=>{boundBuffer=handle;record('bindBuffer',[target,handle]);};
+  gl.bufferData=(target,data,usage)=>{sizes.set(boundBuffer,data.byteLength);record('bufferData',[target,data,usage]);};
+  gl.enableVertexAttribArray=location=>{enabled.add(location);record('enableVertexAttribArray',[location]);};
+  gl.disableVertexAttribArray=location=>{enabled.delete(location);record('disableVertexAttribArray',[location]);};
+  gl.vertexAttribPointer=(location,size,type,normalized,stride,offset)=>{
+    assert.equal(type,gl.FLOAT);
+    attributes.set(location,{buffer:boundBuffer,size,stride,offset});
+    record('vertexAttribPointer',[location,size,type,normalized,stride,offset]);
+  };
+  gl.uniform1i=(location,value)=>{if(location==='uUseTexture')useTexture=value;record('uniform1i',[location,value]);};
+  gl.drawArrays=(primitive,first,count)=>{
+    for(const location of enabled) {
+      const attribute=attributes.get(location);
+      assert.ok(attribute,`${location}: enabled attribute has no buffer binding`);
+      const {buffer,size,stride,offset}=attribute;
+      const required=count===0?0:offset+(first+count-1)*(stride||size*4)+size*4;
+      assert.ok(sizes.get(buffer)>=required,
+        `${primitive} ${location}: ${sizes.get(buffer)} bytes cannot cover ${first}+${count} vertices (${required} bytes)`);
+    }
+    const aperture=uniforms.get('uSideAperture');
+    if(aperture?.[3]){
+      const v=Object.values(ONEILL_CYLINDER_VIEWPORTS).find(v=>v.position[0]===aperture[0]);
+      assert.ok(v,'side aperture must identify an existing, physical window');
+      assert.deepEqual(aperture,[...v.position,Math.sign(v.position[0])]);
+      assert.deepEqual(uniforms.get('uSideHalfSize'),[v.size[1]/2,v.size[2]/2]);
+      assert.equal(primitive,gl.TRIANGLES);
+      assert.ok(count>0,'a side aperture must draw real geometry');
+      assert.equal(useTexture,0,'side aperture draws must not sample the retained center texture');
+      record('apertureDraw',[...aperture]);
+    }
+    if(primitive===gl.LINES) {
+      assert.equal(aperture?.[3]??0,0,'clear aperture before room and object lines');
+      assert.equal(enabled.has('aTexCoord'),false,'line vertices must not consume the solid UV buffer');
+      assert.equal(useTexture,0,'line colors must not be sampled from the viewport image');
+    }
+    record('drawArrays',[primitive,first,count]);
+  };
+  return {gl,calls,resources};
+}
+
+const blank=()=>({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]});
+const keys=Object.keys(blank());
+const overlap=(a,b)=>a.minX<b.maxX && a.maxX>b.minX && a.minZ<b.maxZ && a.maxZ>b.minZ;
+
+test('all three retained virtual sizes fit their intended objects and unchanged extraction clearances',()=>{
+  const sizes=[[.50,.50,.65],[1.20,1.15,1.35],[3.20,1.55,1.65]];
+  for(const [i,{id}] of VIRTUAL_PRINTER_PLACEMENTS.entries()){
+    const bay=createVirtualPrinterBay(id), item=PRINTER_BAY_FIXTURES[['lamp','chair','sofa'][i]];
+    assert.deepEqual([bay.dimensions.width,bay.dimensions.height,bay.dimensions.depth],sizes[i]);
+    assert.equal(objectFitsPrinterBay(bay,item),true);
+    assert.equal(tracePrinterFrontExtraction(bay,item).clear,true);
+  }
+  assert.equal(objectFitsPrinterBay(createVirtualPrinterBay('normal'),PRINTER_BAY_FIXTURES.sofa),false);
+  assert.equal(objectFitsPrinterBay(createVirtualPrinterBay('xl'),{width:3.5,height:1,depth:1}),false);
+});
+test('normal Gate uploads append exact three indexed shell meshes without changing the isolated shaft preview',()=>{
+  const added=appendVirtualPrinterScenery(blank());
+  let at=0;
+  for(const {id,x,z} of VIRTUAL_PRINTER_PLACEMENTS){
+    const mesh=printerBayMesh(createVirtualPrinterBay(id));
+    for(const index of mesh.indices){
+      assert.deepEqual(added.solidPositions.slice(at,at+3),[mesh.positions[index*3]+x,mesh.positions[index*3+1],mesh.positions[index*3+2]+z]);at+=3;
+    }
+  }
+  assert.equal(added.solidPositions.length,at);
+  assert.ok(added.emissions.some(x=>x===1));
+  assert.ok(keys.every(k=>added[k].every(Number.isFinite)));
+  for(const phase of ['idle','armed']){
+    const all=appendGateRoomToHolodeckGeometry(blank(),phase);
+    for(const k of keys)assert.deepEqual(all[k].slice(-added[k].length),added[k],k);
+  }
+  assert.notDeepEqual(appendGateRoomToHolodeckGeometry(blank(),'idle',true).solidPositions.slice(-added.solidPositions.length),added.solidPositions);
+});
+test('new conservative static navigation footprints are disjoint and stop motion at the actual visible housings',()=>{
+  const all=getAllNavigationObstacles(), added=virtualPrinterNavigationObstacles();
+  assert.deepEqual(all.slice(-3),added);assert.equal(TRANSFORMED_GATE_ROOM.halfWidth,8);
+  const incumbent=all.slice(0,-3);
+  for(const [i,p] of added.entries()){
+    assert.ok(!incumbent.some(x=>overlap(x,p)));
+    assert.ok(!added.some((b,j)=>i!==j&&overlap(p,b)));
+    assert.ok(p.minX> -8 && p.maxX<8 && p.minZ>=TRANSFORMED_GATE_ROOM.frontZ && p.maxZ<=TRANSFORMED_GATE_ROOM.backZ);
+    const start={x:(p.minX+p.maxX)/2,z:p.minZ-.27},r=.18;
+    const after=resolveHolodeckMultiRegionMovement(start,{x:0,z:.5},{radius:r});
+    assert.ok(start.z+after.z<=p.minZ-r+1e-7);assert.ok(after.z>=0);
+    assert.ok(resolveHolodeckMultiRegionMovement(start,{x:0,z:-.1},{radius:r}).z<-.09);
+  }
+  for(const z of [5,8.8,10.8]){
+    const move=resolveHolodeckMultiRegionMovement({x:0,z},{x:0,z:.1});
+    assert.ok(Math.abs(move.z-.1)<1e-6,'central approach clear');
+  }
+});
+test('actual normal-room renderer creates the Gate buffer once then draws all three printers in both eye passes with aligned attributes',()=>{
+  const {gl,calls,resources}=createTrackedGl();
+  const renderer=createHolodeckRoomRenderer({gl,gateRoomPreview:true});
+  const expected=appendGateRoomToHolodeckGeometry(blank(),'idle');
+  const count=expected.solidPositions.length/3;
+  const expected32=Array.from(Float32Array.from(expected.solidPositions));
+  const matches=calls.filter(c=>c[0]==='bufferData'&&c[2].length===expected32.length&&c[2].every((v,i)=>v===expected32[i]));
+  assert.equal(matches.length,1,'single complete Gate mesh upload, used by both eyes');
+  const matrix=(x=0)=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,-1.7,-12,1]);
+  const views=[-.032,.032].map((x,eye)=>({eye,projectionMatrix:matrix(),transform:{inverse:{matrix:matrix(x)}}}));
+  const frame={session:{renderState:{baseLayer:{framebuffer:{},getViewport:v=>({x:v.eye*400,y:0,width:400,height:400})}}}};
+  calls.length=0;
+  assert.deepEqual(renderer.drawFrame(frame,{}, {pose:{views}}),{poseAvailable:true,viewCount:2});
+  assert.deepEqual(calls.filter(c=>c[0]==='viewport').map(c=>c.slice(1)),[[0,0,400,400],[400,0,400,400]]);
+  assert.equal(calls.filter(c=>c[0]==='drawArrays'&&c[1]===gl.TRIANGLES&&c[3]===count).length,2);
+  renderer.dispose();
+  assert.deepEqual(new Set(calls.filter(c=>c[0]==='deleteBuffer').map(c=>c[1])),new Set(resources.buffers));
+});
+test('cache closure includes both printer modules and retains mandatory Gate local audio',()=>{
+  const s=readFileSync(new URL('../apps/spatial-bridge/service-worker.js',import.meta.url),'utf8');
+  for(const f of ['./spatial-virtual-printer-bay-shell.mjs','./spatial-virtual-printer-placed-v1.mjs','./gate-local-sound-pilot.mjs'])assert.ok(s.includes("'"+f+"'"));
+});
+
+test('existing saved cube and furniture checkpoint bounds cannot overlap the new remote Gate printers',()=>{
+  const saved=HOLODECK_CUBES.map(c=>({id:c.id,position:[...c.center],orientation:[0,0,0,1],velocity:[0,0,0],angularVelocity:[0,0,0],sleeping:true}));
+  assert.deepEqual(validateSavedCubes({version:1,cubes:saved}),saved);
+  for(const footprint of virtualPrinterNavigationObstacles()){
+    assert.ok(footprint.minZ>HOLODECK_ROOM.backZ);
+    const invalid=saved.map(s=>({...s,position:[...s.position]}));
+    invalid[0].position=[(footprint.minX+footprint.maxX)/2,1,(footprint.minZ+footprint.maxZ)/2];
+    assert.equal(validateSavedCubes({version:1,cubes:invalid}),null);
+  }
+  for(const [id,bounds] of Object.entries(FURNITURE_MOVEMENT_BOUNDS)){
+    const maximum=FURNITURE_PHYSICAL_EXTENTS[id][2][1]+bounds[2][1];
+    assert.ok(virtualPrinterNavigationObstacles().every(p=>maximum<p.minZ));
+  }
+});
