@@ -123,6 +123,8 @@ export function classifySovereignCommanderRepairOutcome(repair = {}) {
   if (repair?.ok !== true) {
     return text(repair?.blocker) ? 'BLOCKED' : 'NEEDS_REPAIR';
   }
+  if (repair?.cpuRelief?.unresolvedCpuPressure === true
+    || repair?.cpuRelief?.ok === false) return 'NEEDS_REPAIR';
   if ((Array.isArray(repair?.steps) ? repair.steps : []).some(stepAppliedRepair)) {
     return 'REPAIRED';
   }
@@ -140,6 +142,27 @@ function projectedActions(repair = {}) {
         blocker: bounded(step?.blocker),
       })),
   );
+}
+
+function projectedCpuRelief(repair = {}) {
+  const cpu = repair?.cpuRelief;
+  if (!cpu || cpu.actionId !== 'verified-orphan-cpu-relief') return null;
+  const percent = value => typeof value === 'number'
+    && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
+  return Object.freeze({
+    actionId: 'verified-orphan-cpu-relief',
+    ok: cpu.ok === true,
+    finalVerdict: bounded(cpu.finalVerdict, 100),
+    blocker: bounded(cpu.blocker, 100),
+    oneProcessTerminated: false,
+    cpuReductionVerified: false,
+    unresolvedCpuPressure: cpu.unresolvedCpuPressure === true,
+    beforeSystemCpuPct: percent(cpu.cpuBefore),
+    afterSystemCpuPct: percent(cpu.cpuAfter),
+    sourceMutationAllowed: false,
+    arbitraryProcessTerminationAllowed: false,
+    vrProcessTerminationAllowed: false,
+  });
 }
 
 function projectedVerification(repair = {}) {
@@ -172,9 +195,11 @@ export function buildSovereignCommanderRepairReport({
   const status = REPAIR_STATUS_BY_OUTCOME[outcome];
   const blocker = text(repair?.blocker) || (repair.scope !== undefined && outcome === 'BLOCKED'
     ? 'SOVEREIGN_QUALIFIED_MAINTENANCE_PROOF_UNPROVEN' : '');
-  const detectedFaults = blocker
-    ? Object.freeze([bounded(blocker)])
-    : Object.freeze([]);
+  const cpuRelief = scopedMaintenance ? null : projectedCpuRelief(repair);
+  const faults = blocker ? [bounded(blocker)] : [];
+  if (cpuRelief?.unresolvedCpuPressure === true) faults.push('CPU_PRESSURE_UNRESOLVED_OR_UNVERIFIED');
+  if (cpuRelief?.ok === false) faults.push(cpuRelief.blocker || 'CPU_RELIEF_NOT_PROVEN');
+  const detectedFaults = Object.freeze([...new Set(faults)].slice(0, 5));
   const actions = projectedActions(repair);
   const verification = scopedMaintenance ? Object.freeze({
     sourceHead: bounded(repair.sourceHead, 40),
@@ -192,6 +217,8 @@ export function buildSovereignCommanderRepairReport({
     ? outcome === 'MAINTENANCE_COMPLETED'
       ? 'Sovereign Commander completed qualified goal-builder maintenance; whole-system health remains unproven.'
       : 'Sovereign Commander could not complete qualified goal-builder maintenance and recorded the blocker.'
+    : cpuRelief?.unresolvedCpuPressure === true
+      ? 'Sovereign observed high CPU; safe automatic relief did not prove a reduction.'
     : outcome === 'HEALTHY'
     ? 'Sovereign Commander completed a repair cycle and verified Stephanos healthy.'
     : outcome === 'REPAIRED'
@@ -212,6 +239,7 @@ export function buildSovereignCommanderRepairReport({
     detectedFaults,
     actions,
     verification,
+    cpuRelief,
     ...(scopedMaintenance ? { scope: SOVEREIGN_QUALIFIED_MAINTENANCE_SCOPE,
       fullStephanosRepairProven: false } : {}),
     arbitraryShellAllowed: false,
