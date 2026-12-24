@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import CollapsiblePanel from './CollapsiblePanel';
 import ConversationLearningJourney from './ConversationLearningJourney.jsx';
-import { requestStephanosBackend } from '../../../shared/runtime/backendClient.mjs';
+import { useSharedWorkspaceDashboardFeed } from '../hooks/useSharedWorkspaceDashboardFeed.js';
 import { SEED_SKILL_CANDIDATES } from '../../../shared/skill-forge/seedSkillCandidates.mjs';
 import { buildSkillReviewHandoff, filterSkillCandidates, getSkillPermissionLabel, getSkillRiskLabel, getSkillStatusLabel } from '../../../shared/skill-forge/skillForgeSchema.mjs';
 import { buildSkillTransferAssessmentV1, deriveSkillGrowthObservatoryV1, SKILL_TRANSFER_ACTORS } from '../../../shared/skill-forge/skillGrowthProjectionV1.mjs';
@@ -25,8 +25,6 @@ function isHostedBrowserSurface() {
   return window.location.protocol === 'https:' && !['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(host);
 }
 function SkillForgeObservatory({ runtimeStatusModel }) {
-  const [feed, setFeed] = useState(null);
-  const [refreshState, setRefreshState] = useState('CONNECTING');
   const [filter, setFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(SEED_SKILL_CANDIDATES[0]?.id || '');
   const [copyState, setCopyState] = useState('');
@@ -42,28 +40,7 @@ function SkillForgeObservatory({ runtimeStatusModel }) {
     bridgeUrl: localTarget,
     homeNodeBridge: runtimeStatusModel?.runtimeContext?.homeNodeBridge || null,
   }), [hostedTarget, localTarget, runtimeStatusModel?.runtimeContext?.homeNodeBridge]);
-  useEffect(() => {
-    let cancelled = false;
-    let timer = null;
-    async function refresh() {
-      try {
-        const response = await requestStephanosBackend({
-          path: '/api/shared-workspace/dashboard-feed?scope=full-history',
-          runtimeContext, timeoutMs: 10000,
-        });
-        if (!cancelled) {
-          setFeed(response.json || null);
-          setRefreshState(response.json ? 'RECEIVED' : 'NO_RESPONSE');
-        }
-      } catch (_error) {
-        if (!cancelled) { setFeed(null); setRefreshState('OFFLINE'); }
-      } finally {
-        if (!cancelled && typeof window !== 'undefined') timer = window.setTimeout(refresh, 30000);
-      }
-    }
-    void refresh();
-    return () => { cancelled = true; if (timer != null && typeof window !== 'undefined') window.clearTimeout(timer); };
-  }, [runtimeContext]);
+  const { feed, state: refreshState } = useSharedWorkspaceDashboardFeed(runtimeContext, { scope: 'full-history', timeoutMs: 10000, intervalMs: 30000 });
 
   const view = useMemo(() => deriveSkillGrowthObservatoryV1({
     payload: feed || {}, seedSkills: SEED_SKILL_CANDIDATES, runtimeStatusModel,

@@ -1,10 +1,15 @@
-const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v23';
+const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v28';
 const CACHE_PREFIX = 'stephanos-spatial-workspace-v1-';
 const CORE_ASSETS = [
   './',
   './quest-entry.html',
   './holodeck-baseline-v0.mjs',
   './holodeck-room-v1.mjs',
+  './living-deck-expanded-dome-preview.mjs',
+  './living-dome-preview.html',
+  './living-dome-preview-entry.mjs',
+  './living-deck-geometry-prototype.mjs',
+  './living-deck-freight-shaft-prototype.mjs',
   './preview-camera-controls.mjs',
   './holodeck-screen-v1.mjs',
   './holodeck-panels-v1.mjs',
@@ -14,9 +19,12 @@ const CORE_ASSETS = [
   './holodeck-furniture-v1.mjs',
   './holodeck-furniture-bounds-v1.mjs',
   './holodeck-audio-v1.mjs',
+  './gate-local-sound-pilot.mjs',
   './holodeck-display-renderer-v1.mjs',
   './holodeck-locomotion-v1.mjs',
   './gate-room-geometry-v1.mjs',
+  './spatial-virtual-printer-bay-shell.mjs',
+  './spatial-virtual-printer-placed-v1.mjs',
   './holodeck-gate-room-v1.mjs',
   './holodeck-corridor-integration-v1.mjs',
   './holodeck-multi-region-collision-v1.mjs',

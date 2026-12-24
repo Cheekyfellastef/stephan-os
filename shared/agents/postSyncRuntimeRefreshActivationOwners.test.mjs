@@ -696,3 +696,25 @@ test('hosted physical-gamepad inputs preserve invocation owners and all retained
   assert.equal(spatial.classification, 'BLOCKED_SPATIAL_ADOPTION_REQUIRED');
   assert.equal(spatial.spatialAdoptionRequired, true);
 });
+
+test('exact Xbox fixture and passive workspace entry check require no resident refresh', () => {
+  const paths = ['scripts/windows/test-starfield-vr-xbox-steam-profile.ps1', 'scripts/workspace-entry-smoke.mjs'];
+  const plan = classifyPostSyncRefresh(paths);
+  assert.equal(plan.classification, 'NO_RUNTIME_REFRESH_REQUIRED');
+  assert.deepEqual(plan.targetIds, []);
+  assert.equal(plan.noRuntimePathCount, 2);
+  assert.equal(plan.unknownPathCount, 0);
+  for (const neighbor of ['scripts/windows/test-starfield-vr-xbox-steam-profile-v2.ps1', 'scripts/workspace-entry-smoke-v2.mjs']) {
+    const mixed = classifyPostSyncRefresh([...paths, neighbor]);
+    assert.equal(mixed.classification, 'BLOCKED_UNCLASSIFIED_RUNTIME_PATH');
+    assert.equal(mixed.automaticExecutionAllowed, false);
+    assert.deepEqual(mixed.internal.unknownPaths, [neighbor]);
+  }
+  assert.equal(classifyPostSyncRefresh([...paths, '../unsafe']).classification, 'BLOCKED_UNSAFE_CHANGED_PATH');
+  const launcher = 'scripts/windows/launch-starfield-vr.ps1';
+  assert.deepEqual(classifyPostSyncRefresh([...paths, launcher]).targetIds, classifyPostSyncRefresh([launcher]).targetIds);
+  const scope = classifyPostSyncRefresh([...paths, 'scripts/battle-bridge-github-sync-policy.mjs', 'shared/runtime/unifiedIntelligenceDashboard.mjs']);
+  assert.equal(scope.classification, 'APPROVAL_REQUIRED_OPENCLAW');
+  assert.equal(scope.openClawPathCount, 1);
+  assert.ok(scope.targetIds.includes('stephanos-ui-4173'));
+});

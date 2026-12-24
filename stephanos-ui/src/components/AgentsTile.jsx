@@ -4,7 +4,7 @@ import { writeTextToClipboard } from '../utils/clipboardCopy';
 import CollapsiblePanel from './CollapsiblePanel';
 import AgentsWorkspaceCanvas from './AgentsWorkspaceCanvas';
 import SharedWorkspaceProofIndex from './SharedWorkspaceProofIndex';
-import { requestStephanosBackend } from '../../../shared/runtime/backendClient.mjs';
+import { useSharedWorkspaceDashboardFeed } from '../hooks/useSharedWorkspaceDashboardFeed.js';
 import { deriveAgentsWorkspaceView } from '../../../shared/runtime/upliftWorkspaceProjectionV1.mjs';
 
 function formatList(list = []) {
@@ -83,7 +83,6 @@ export default function AgentsTile({
     [operatorTask?.codexHandoffPacketText],
   );
   const [manualReturnDraft, setManualReturnDraft] = useState('');
-  const [workspaceFeed, setWorkspaceFeed] = useState(null);
   const [workspaceSelectedAgentId, setWorkspaceSelectedAgentId] = useState(selectedAgentId || '');
 
   const workspaceRuntimeContext = useMemo(() => {
@@ -114,29 +113,7 @@ export default function AgentsTile({
     runtimeStatusModel?.runtimeContext?.homeNodeBridge,
   ]);
 
-  useEffect(() => {
-    let cancelled = false;
-    let timer = null;
-    const refresh = async () => {
-      try {
-        const result = await requestStephanosBackend({
-          path: '/api/shared-workspace/dashboard-feed?scope=full-history',
-          runtimeContext: workspaceRuntimeContext,
-          timeoutMs: 10000,
-        });
-        if (!cancelled) setWorkspaceFeed(result.json || null);
-      } catch (_error) {
-        if (!cancelled) setWorkspaceFeed(null);
-      } finally {
-        if (!cancelled && typeof window !== 'undefined') timer = window.setTimeout(refresh, 15000);
-      }
-    };
-    void refresh();
-    return () => {
-      cancelled = true;
-      if (timer !== null && typeof window !== 'undefined') window.clearTimeout(timer);
-    };
-  }, [workspaceRuntimeContext]);
+  const { feed: workspaceFeed } = useSharedWorkspaceDashboardFeed(workspaceRuntimeContext, { scope: 'full-history', timeoutMs: 10000, intervalMs: 15000 });
 
   const agentsWorkspaceView = useMemo(
     () => deriveAgentsWorkspaceView({ payload: workspaceFeed || {}, finalAgentView: view }),
@@ -175,6 +152,7 @@ export default function AgentsTile({
       <p className="muted">{view.operatorSummary || 'No agent projection available.'}</p>
       <AgentsWorkspaceCanvas
         view={agentsWorkspaceView}
+        dashboardFeed={workspaceFeed}
         selectedAgentId={workspaceSelectedAgentId || selectedAgentId}
         onSelectAgent={handleWorkspaceSelectAgent}
       />

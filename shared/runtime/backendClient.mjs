@@ -152,6 +152,7 @@ function joinBackendUrl(baseUrl, path) {
 export async function requestStephanosBackend({
   path = '/', method = 'GET', body, headers = {}, runtimeContext = {},
   fetchImpl = globalThis?.fetch, timeoutMs = DEFAULT_BACKEND_TIMEOUT_MS, signal, diagnostics,
+  requireExactResponseUrl = false,
 } = {}) {
   const selection = resolveStephanosBackendClientTarget(runtimeContext);
   const baseUrl = selection.resolvedBaseUrl;
@@ -191,9 +192,21 @@ export async function requestStephanosBackend({
   try {
     const serializedBody = hasJsonBody ? JSON.stringify(body) : undefined;
     requestAttempted = true;
-    const response = await fetchImpl(url, { method, cache: 'no-store', headers: requestHeaders, body: serializedBody, signal: controller.signal });
+    const response = await fetchImpl(url, {
+      method, cache: 'no-store', headers: requestHeaders, body: serializedBody, signal: controller.signal,
+      ...(requireExactResponseUrl === true ? { redirect: 'error' } : {}),
+    });
     responseObserved = true;
     status = response.status;
+    if (requireExactResponseUrl === true) {
+      // This opt-in read may not consume a body served from a redirected or
+      // different origin/path/query. The caller's existing destination policy
+      // is untouched, and other requests retain the browser's default behavior.
+      let exact = false;
+      try { exact = response.redirected === false && new URL(response.url).href === new URL(url).href; }
+      catch { /* missing or malformed observation remains unverified */ }
+      if (!exact) throw Object.assign(new Error('Backend response URL did not match the requested destination.'), { code: 'backend-response-url-mismatch' });
+    }
     const text = await response.text();
     let json = null;
     if (text) {
