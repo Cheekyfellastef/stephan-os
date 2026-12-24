@@ -286,3 +286,18 @@ test('whole-system and browser aggregate CPU cannot coerce unknown evidence into
   const absent = sample().browserApps.find(a => a.processCount === 0);
   assert.equal(project({ browserApps: sample().browserApps.map(a => a.app === absent.app ? { ...a, cpuPercent: 1 } : a) }), null);
 });
+test('historical v1 CPU receipts preserve process evidence without guessing unavailable aggregates', () => {
+  const legacy = sample();
+  const fields = ['systemCpuMeasured','systemCpuPct','browserApps','browserTabsInspected','browserProfilesInspected'];
+  for (const field of fields) delete legacy[field];
+  const projected = safeCpuPressureSnapshotProjection(envelope(legacy), 'cpu-pressure-snapshot');
+  assert.equal(projected.rows[0].cpuPercent, 9.3);
+  for (const field of fields) assert.equal(Object.hasOwn(projected, field), false);
+  assert.deepEqual(safeCpuPressureSnapshotProjection(envelope(projected), 'cpu-pressure-snapshot'), projected);
+  for (const field of fields) assert.equal(safeCpuPressureSnapshotProjection(envelope({ ...legacy, [field]: sample()[field] }), 'cpu-pressure-snapshot'), null);
+  for (const field of fields) {
+    const partial = sample();
+    delete partial[field];
+    assert.equal(safeCpuPressureSnapshotProjection(envelope(partial), 'cpu-pressure-snapshot'), null);
+  }
+});

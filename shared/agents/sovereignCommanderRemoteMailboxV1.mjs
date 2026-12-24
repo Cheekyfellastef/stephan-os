@@ -1477,21 +1477,29 @@ export function safeCpuPressureSnapshotProjection(value = {}, processId = '') {
   const capturedAt = text(parsed.capturedAtUtc);
   // This is total machine utilisation, not the sum of our process allowlist.
   // Missing OS counters must remain UNKNOWN, never silently become 0%.
+  // Historical v1 receipts predate all five aggregate fields. Preserve their
+  // typed process evidence without inventing aggregate readings; partial
+  // aggregate envelopes are malformed, never treated as historical.
+  const aggregateFields = ['systemCpuMeasured', 'systemCpuPct', 'browserApps',
+    'browserTabsInspected', 'browserProfilesInspected'];
+  const presentAggregateCount = aggregateFields.filter((field) => Object.hasOwn(parsed, field)).length;
+  const hasAggregates = presentAggregateCount === aggregateFields.length;
+  if (presentAggregateCount !== 0 && !hasAggregates) return null;
   const systemCpuMeasured = parsed.systemCpuMeasured;
   const systemCpuPct = parsed.systemCpuPct;
   if (!Number.isFinite(Date.parse(capturedAt))
     || !Number.isFinite(sampleSeconds) || sampleSeconds < 4 || sampleSeconds > 20
     || !Number.isSafeInteger(processorCount) || processorCount < 1 || processorCount > 256
-    || typeof systemCpuMeasured !== 'boolean'
-    || (systemCpuMeasured !== (systemCpuPct !== null))
-    || (systemCpuPct !== null && (!Number.isFinite(systemCpuPct) || systemCpuPct < 0 || systemCpuPct > 100))
-    || parsed.browserTabsInspected !== false
-    || parsed.browserProfilesInspected !== false
-    || !Array.isArray(parsed.browserApps)
-    || parsed.browserApps.length !== CPU_SNAPSHOT_BROWSER_APP_NAMES.length
+    || (hasAggregates && (typeof systemCpuMeasured !== 'boolean'
+      || (systemCpuMeasured !== (systemCpuPct !== null))
+      || (systemCpuPct !== null && (!Number.isFinite(systemCpuPct) || systemCpuPct < 0 || systemCpuPct > 100))
+      || parsed.browserTabsInspected !== false
+      || parsed.browserProfilesInspected !== false
+      || !Array.isArray(parsed.browserApps)
+      || parsed.browserApps.length !== CPU_SNAPSHOT_BROWSER_APP_NAMES.length))
     || !Array.isArray(parsed.rows) || parsed.rows.length > 20) return null;
   const safeBrowserApps = [];
-  for (let i = 0; i < CPU_SNAPSHOT_BROWSER_APP_NAMES.length; i += 1) {
+  for (let i = 0; hasAggregates && i < CPU_SNAPSHOT_BROWSER_APP_NAMES.length; i += 1) {
     const app = parsed.browserApps[i];
     const expectedName = CPU_SNAPSHOT_BROWSER_APP_NAMES[i];
     const count = app?.processCount;
@@ -1547,11 +1555,13 @@ export function safeCpuPressureSnapshotProjection(value = {}, processId = '') {
     sampleSeconds,
     processorCount,
     metadataAvailable: parsed.metadataAvailable === true,
-    systemCpuMeasured,
-    systemCpuPct,
-    browserApps: Object.freeze(safeBrowserApps),
-    browserTabsInspected: false,
-    browserProfilesInspected: false,
+    ...(hasAggregates ? {
+      systemCpuMeasured,
+      systemCpuPct,
+      browserApps: Object.freeze(safeBrowserApps),
+      browserTabsInspected: false,
+      browserProfilesInspected: false,
+    } : {}),
     rows: Object.freeze(safeRows),
     readOnly: true,
     processTerminationAllowed: false,
