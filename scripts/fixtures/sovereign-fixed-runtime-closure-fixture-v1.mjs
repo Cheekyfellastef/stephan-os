@@ -175,7 +175,7 @@ if (!maintenance) {
   // exception is limited to the production Windows fixed profile. Changed gates
   // must be reassessed; an optional-looking pathname is never a generic bypass.
   const applicabilityPins = {
-  "scripts/sovereign-commander-http.mjs": "6c4f39a78060f0981e1d6df15c51aff0e84ed1eb86550a4ff70cd51ab3bdf592",
+  "scripts/sovereign-commander-http.mjs": "f7d1d3289338136e638aacb7adc65ca1d941de33851399858731a9b796235266",
   "scripts/sovereign-fixed-runtime-parent-v1.mjs": "92ea2a0f5b1c3ac1000a50ad6440ceebb62dcf6c360b9a0993044898f47db33e",
   "shared/agents/sovereignMaintenanceAdmissionV1.mjs": "43e8549cdfe07ccc944afbe5dc52d87e41146db021e6ff9997bf4b559b590888",
   "scripts/windows/SovereignFixedRuntimeHostV1.cs": "24f03a18fc7b81e807fc9c2ef0bfbafa205c2de871d55aad15c127b1b433812c"
@@ -187,6 +187,10 @@ if (!maintenance) {
       scopeProven = false; missing.push({ file, fixedProfileApplicabilityUnproven: true });
     }
   }
+  // The pinned handoff verifier's sole Worker target is its own packaged module.
+  // It runs only the already imported canonical source observation; the main
+  // entry guard excludes creating a second listener/owner from the Worker.
+  if (scopeProven) edge('scripts/sovereign-commander-http.mjs', './sovereign-commander-http.mjs', 'runtime-worker');
   coverage.push({ file: 'scripts/sovereign-commander-http.mjs',
     target: 'scripts/sovereign-commander-stephanos-repair.mjs', role: 'conditional-exec',
     profile: 'production-windows-fixed-runtime',

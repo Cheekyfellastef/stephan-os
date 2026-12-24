@@ -362,6 +362,26 @@ test('target history rejects contradictory identities and never promotes a wrong
   assert.equal(mismatch.failures[0].failureKind, 'RESULT_UNPROVEN');
 });
 
+test('Commander handoff refusals survive the refresh checkpoint and retained history without accepting other strings', async () => {
+  for (const blocker of ['SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED',
+    'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN_PRIVATE',
+    'SOVEREIGN_COMMANDER_TRANSITION_BUSY', 'SOVEREIGN_COMMANDER_TRANSITION_BUSY_PRIVATE']) {
+    let history;
+    const outcome = await executePostSyncRefreshPlan({
+      beforeHead: A, afterHead: B, changedPaths: ['scripts/sovereign-commander-http.mjs'],
+      adapters: { refreshSovereignCommander: () => ({ ok: false, sourceHead: B, exactHeadProofOk: true, blocker }) },
+      onTargetComplete: (_, observation) => {
+        history = reducePostSyncTargetFailureHistory(null, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME, ...observation });
+      },
+    });
+    assert.equal(outcome.ok, false);
+    const retained = projectPostSyncTargetFailureHistory(history, { expectedSourceHead: B, nowMs: Date.parse(NEXT_OUTCOME_TIME) });
+    assert.equal(retained.failures.length, 1);
+    assert.equal(retained.failures[0].targetId, POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER);
+    assert.equal(retained.failures[0].blocker, blocker.endsWith('_PRIVATE') ? 'REFRESH_TARGET_PROOF_FAILED' : blocker);
+  }
+});
+
 test('target history is bounded closed-schema diagnostic data with no favorable-prefix selection', () => {
   const history = targetRefusal(null, POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER, {
     result: { ok: false, sourceHead: B, blocker: 'PRIVATE_ARBITRARY_UPPERCASE_SECRET', stdout: 'PRIVATE_STDOUT', stderr: 'PRIVATE_STDERR' },
@@ -926,6 +946,30 @@ test('classifies docs and tests as no-runtime changes', () => {
   assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
   assert.deepEqual(plan.targetIds, []);
   assert.equal(plan.noRuntimePathCount, 2);
+});
+
+test('Button Five Xbox launcher test is offline while exact launchers remain fresh-invocation only', () => {
+  const fixture = 'scripts/windows/test-starfield-vr-xbox-steam-profile.ps1';
+  const plan = classifyPostSyncRefresh([fixture]);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(plan.internal.noRuntimePaths, [fixture]);
+  assert.deepEqual(plan.targetIds, []);
+  const launchers = [
+    'scripts/windows/launch-starfield-vr-with-splash.ps1',
+    'scripts/windows/launch-starfield-vr.ps1',
+  ];
+  const delta = classifyPostSyncRefresh([...launchers, fixture]);
+  assert.equal(delta.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(delta.targetIds, [POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  assert.equal(delta.unknownPathCount, 0);
+  const sibling = fixture.replace('.ps1', '-v2.ps1');
+  const unknown = classifyPostSyncRefresh([...launchers, fixture, sibling]);
+  assert.equal(unknown.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  assert.deepEqual(unknown.internal.unknownPaths, [sibling]);
+  assert.equal(unknown.automaticExecutionAllowed, false);
+  const unsafe = classifyPostSyncRefresh([fixture, '../' + fixture]);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed, false);
 });
 
 test('one-shot PR estate source is no-runtime, but unregistered sibling scripts stay blocked', () => {
