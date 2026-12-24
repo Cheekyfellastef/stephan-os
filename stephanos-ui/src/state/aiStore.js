@@ -224,6 +224,7 @@ const DEFAULT_UI_LAYOUT = {
   skillForgePanel: true,
   worldWorkspacePanel: true,
   capabilityRadarPanel: true,
+  autonomousAgentsPanel: true,
   arrangeMode: false,
   debugConsole: false,
 };
@@ -1295,7 +1296,7 @@ export function AIStoreProvider({ children }) {
     strategy: initialSnapshot.initialApiRuntimeContext?.strategy || 'default:local-stephanos-backend',
     backendTargetEndpoint: initialSnapshot.initialApiRuntimeContext?.backendTargetEndpoint || '',
     healthEndpoint: initialSnapshot.initialApiRuntimeContext?.healthEndpoint || '',
-    backendReachable: false,
+    backendReachable: null,
     backendDefaultProvider: DEFAULT_PROVIDER_KEY,
     runtimeContext: initialSnapshot.initialApiRuntimeContext || null,
     lastCheckedAt: null,

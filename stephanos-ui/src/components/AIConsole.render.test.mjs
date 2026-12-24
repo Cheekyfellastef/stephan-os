@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { importBundledModule, srcRoot } from '../test/renderHarness.mjs';
+import { createRuntimeStatusModel } from '../../../shared/runtime/runtimeStatusModel.mjs';
 
 function createBaseStore(overrides = {}) {
   return {
@@ -145,6 +146,61 @@ test('AIConsole renders copy buttons for historical and new assistant answer pan
   assert.match(rendered, /assistant-answer-text/);
 });
 
+
+const startupHealthCases = [
+  { state: 'SEARCHING', ok: false, title: 'Looking for Ollama', detail: 'TEST_ONLY discovery is in progress.' },
+  { state: 'UNKNOWN_ERROR', ok: false, title: 'Ollama connection failed', detail: 'TEST_ONLY endpoint found; provider health is unverified.' },
+  { state: 'OFFLINE', ok: false, title: 'Cannot connect to Ollama', detail: 'TEST_ONLY discovery found no reachable endpoint.' },
+  { state: 'CONNECTED', ok: true, title: null, detail: 'TEST_ONLY provider health succeeded.' },
+];
+
+for (const health of startupHealthCases) {
+  test(`Command Deck retains final answers and protected controls through startup health ${health.state}`, async () => {
+    const { renderAIConsole } = await importBundledModule(
+      path.join(srcRoot, 'test/renderAIConsoleEntry.jsx'),
+      aliases,
+      `ai-console-startup-health-${health.state.toLowerCase()}`,
+    );
+    // Controlled store/API evidence only: SSR does not run discovery, submit a
+    // command, exercise the clipboard, or prove browser visibility/scrolling.
+    const providerHealth = { ollama: { ...health, provider: 'ollama', models: ['llama3'] } };
+    const runtimeStatusModel = createRuntimeStatusModel({
+      selectedProvider: 'ollama', routeMode: 'local-first', fallbackEnabled: false,
+      fallbackOrder: [], providerHealth, backendAvailable: true,
+      runtimeContext: { frontendOrigin: 'http://localhost:5173', apiBaseUrl: 'http://localhost:8787' },
+    });
+    globalThis.__STEPHANOS_TEST_AI_STORE__ = createBaseStore({
+      providerHealth, runtimeStatusModel,
+      getActiveProviderConfig: () => ({ baseURL: 'http://localhost:11434', model: 'llama3' }),
+      lastExecutionMetadata: { answer_delivery_status: 'delivered', final_assistant_message_id: 'startup-retained-final' },
+    });
+    const rendered = renderAIConsole({ commandHistory: [
+      { id: 'startup-older-final', role: 'assistant', route: 'assistant', stream_finalized: true, output_text: 'Older retained answer.', response: { type: 'assistant_response', route: 'assistant', success: true, debug: { selected_subsystem: 'assistant' } } },
+      { id: 'startup-retained-final', role: 'assistant', route: 'assistant', stream_finalized: true, output_text: 'Final answer retained across startup health transitions.', response: { type: 'assistant_response', route: 'assistant', success: true, debug: { selected_subsystem: 'assistant' } } },
+      { id: 'startup-later-status', route: 'status', raw_input: '/status', response: { type: 'tool_result' }, output_text: 'Later diagnostic entry.' },
+    ] });
+    for (const id of ['command-deck-root', 'command-deck-body', 'command-deck-answer-history', 'command-deck-composer', 'command-deck-input', 'command-deck-execute']) {
+      assert.ok(rendered.includes(`data-testid="${id}"`), `${health.state}: missing ${id}`);
+    }
+    assert.match(rendered, /Older retained answer\./);
+    assert.match(rendered, /Final answer retained across startup health transitions\./);
+    assert.match(rendered, /data-testid="latest-assistant-answer-pane" data-assistant-answer-id="startup-retained-final" data-answer-final="true" data-answer-role="assistant"/);
+    assert.equal((rendered.match(/data-testid="latest-assistant-answer-pane"/g) || []).length, 1);
+    assert.equal((rendered.match(/aria-label="Copy answer"/g) || []).length, 2);
+    assert.equal((rendered.match(/aria-label="Copy debug payload"/g) || []).length, 2);
+    assert.match(rendered, /<form[^>]*data-testid="command-deck-composer"/);
+    assert.match(rendered, /<textarea[^>]*data-testid="command-deck-input"/);
+    assert.match(rendered, /<button type="submit" data-testid="command-deck-execute">Execute<\/button>/);
+    assert.doesNotMatch(rendered, /Awaiting assistant answer|composer missing — protected canon failure/);
+    assert.equal(runtimeStatusModel.localAvailable, health.ok);
+    if (health.title) {
+      assert.ok(rendered.includes(health.title));
+      assert.doesNotMatch(rendered, /Executed: ollama/);
+    } else {
+      assert.doesNotMatch(rendered, /Looking for Ollama|Ollama connection failed|Cannot connect to Ollama/);
+    }
+  });
+}
 
 test('AIConsole exposes Copy Perf Diagnostics control for AI core surface instrumentation', async () => {
   const source = await fs.readFile(path.join(srcRoot, 'components/AIConsole.jsx'), 'utf8');

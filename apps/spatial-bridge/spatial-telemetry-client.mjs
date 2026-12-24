@@ -159,14 +159,16 @@ export async function createSpatialWorkspaceTelemetryRecorderV1({
     previousPoseAvailable = Boolean(poseAvailable);
     maxViewCount = Math.max(maxViewCount, Number(viewCount) || 0);
 
-    const frameTime = Number(time);
-    if (Number.isFinite(frameTime) && Number.isFinite(previousFrameTime)) {
-      const delta = Math.max(0, frameTime - previousFrameTime);
-      totalFrameIntervalMs += delta;
-      frameIntervalCount += 1;
-      maxFrameMs = Math.max(maxFrameMs, delta);
+    // XR callback pacing uses strictly increasing, numeric timestamps only.
+    if (Number.isFinite(time) && (!Number.isFinite(previousFrameTime) || time > previousFrameTime)) {
+      if (Number.isFinite(previousFrameTime)) {
+        const delta = time - previousFrameTime;
+        totalFrameIntervalMs += delta;
+        frameIntervalCount += 1;
+        maxFrameMs = Math.max(maxFrameMs, delta);
+      }
+      previousFrameTime = time;
     }
-    if (Number.isFinite(frameTime)) previousFrameTime = frameTime;
 
     const current = now();
     if (!ended && current - lastSampleMs >= sampleIntervalMs) {

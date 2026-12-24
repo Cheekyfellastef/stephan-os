@@ -1,3 +1,4 @@
+import { resolveStephanosNativeFocusedSourceFile } from '../../shared/agents/stephanosNativeFocusedTaskV1.mjs';
 import { readFile, readdir } from 'node:fs/promises';
 
 import { MAXIMUM_BUILD_LANES } from '../../shared/agents/elasticBuildCapacityV1.mjs';
@@ -11,15 +12,18 @@ import {
   routeMissionControllerCapacity,
 } from '../../shared/agents/missionControllerCapacityRouterV1.mjs';
 import {
+  isProviderIndependentSourceCapacityCandidateV1,
+  providerIndependentSourceCapacityInputV1,
+} from '../../shared/agents/providerIndependentMissionCapacityRouteV1.mjs';
+import {
   OPENCLAW_PROVIDER_ROUTE,
   routeWithQualifiedOpenClawProvider,
 } from '../../shared/agents/openClawProviderPoolQualificationV1.mjs';
 import {
   resolveSharedWorkspacePath,
-  validateSharedWorkspaceRecord,
 } from '../../shared/agents/sharedAgentWorkspaceStore.mjs';
 import { readVerifiedStephanosNativeRoutingCandidate } from '../../shared/agents/stephanosNativeCapacityRoutingAdmissionV1.mjs';
-import { readMissionControllerCapacityRoutingInput } from './programmeAuthorityService.js';
+import { currentReadyBuildLaneCapacityReceipt, readMissionControllerCapacityRoutingInput } from './programmeAuthorityService.js';
 
 export const OPENCLAW_ELASTIC_PROVIDER_POOL_SCHEMA = 'stephanos.openclaw-elastic-provider-pool.v1';
 export const OPENCLAW_ELASTIC_PROVIDER_POOL_STATUS_FILE = 'openclaw-provider-pool-current.json';
@@ -164,15 +168,12 @@ async function readForgeWorkerCapacityReceipts({
     if (receipts.length >= MAXIMUM_BUILD_LANES) break;
     try {
       const record = JSON.parse(await readFileImpl(`${resolved.path}/${name}`, 'utf8'));
-      const validation = validateSharedWorkspaceRecord(record, { nowMs });
-      const receipt = record?.capacityReceipt;
-      const expectedStatusId = foundryForgeWorkerCapacityStatusId(receipt?.workerId);
-      if (!validation.valid || validation.stale) continue;
-      if (record.workerScopedCapacity !== true) continue;
-      if (record.statusId !== name.slice(0, -5) || record.statusId !== expectedStatusId) continue;
-      if (record.participantId !== receipt?.workerId) continue;
-      if (text(receipt?.route).toUpperCase() !== MISSION_CONTROLLER_ROUTE.FOUNDRY_FORGE) continue;
-      receipts.push(receipt);
+      const statusId = foundryForgeWorkerCapacityStatusId(record?.capacityReceipt?.workerId);
+      if (record?.workerScopedCapacity !== true || statusId !== name.slice(0, -5)) continue;
+      const receipt = currentReadyBuildLaneCapacityReceipt(record, {
+        statusId, route: MISSION_CONTROLLER_ROUTE.FOUNDRY_FORGE, nowUtc,
+      });
+      if (receipt) receipts.push(receipt);
     } catch {}
   }
   return receipts;
@@ -286,8 +287,9 @@ export function resolveElasticExternalCapacityCandidates(
   const routeOpenClaw = dependencies.routeOpenClaw ?? routeWithQualifiedOpenClawProvider;
   const openAiBlackout = capacityRouting.openAiBlackout === true;
   const baseInput = {
-    ...capacityRouting,
-    githubLaneReceipt: openAiBlackout ? null : capacityRouting.githubLaneReceipt,
+    ...(openAiBlackout
+      ? providerIndependentSourceCapacityInputV1(capacityRouting)
+      : capacityRouting),
     nowUtc,
     sourceHead: text(sourceRevision).toLowerCase(),
     mission,
@@ -295,9 +297,7 @@ export function resolveElasticExternalCapacityCandidates(
   const probe = routeCapacity({ ...baseInput, codexStatus: null, nativeRoutingCandidate: null });
   const taskClass = text(probe?.task?.taskClass).toUpperCase();
   const singleFileNativeMission = taskClass === STEPHANOS_NATIVE_SOURCE_TASK_CLASS
-    && Array.isArray(mission?.allowedFiles)
-    && mission.allowedFiles.length === 1
-    && text(mission.allowedFiles[0]);
+    && Boolean(resolveStephanosNativeFocusedSourceFile(mission?.allowedFiles));
   const nativeRoutingCandidate = singleFileNativeMission
     ? capacityRouting.nativeRoutingCandidatesByTaskClass?.[STEPHANOS_NATIVE_SOURCE_TASK_CLASS] ?? null
     : null;
@@ -334,8 +334,11 @@ export function resolveElasticExternalCapacityCandidates(
     if (standalone && !blocked.has(standalone.adapter)) candidates.push(standalone);
   }
 
-  const deduped = dedupeCandidates(candidates);
-  return Object.freeze(openAiBlackout
-    ? deduped.filter((candidate) => text(candidate?.route).toUpperCase() !== MISSION_CONTROLLER_ROUTE.CHATGPT_GITHUB)
-    : deduped);
+  // Snapshot before admission so mutable dependency results cannot change the
+  // route/adapter pair after the blackout filter. Filter before deduplication so
+  // a faster mismatched candidate cannot conceal an already-qualified worker.
+  const admittedCandidates = openAiBlackout
+    ? candidates.map(normalizedCandidate).filter(Boolean).filter(isProviderIndependentSourceCapacityCandidateV1)
+    : candidates;
+  return Object.freeze(dedupeCandidates(admittedCandidates));
 }

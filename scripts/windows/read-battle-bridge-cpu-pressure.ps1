@@ -22,12 +22,25 @@ $scriptNames = @(
     'serve-stephanos-dist.mjs',
     'battle-bridge-sovereign-relay-daemon.mjs'
 )
+function Get-MatchedCpuPercent {
+    param($BeforeCpu, $AfterCpu, [double]$SampleSeconds, [int]$ProcessorCount)
+    if ($null -eq $BeforeCpu -or $null -eq $AfterCpu -or $ProcessorCount -le 0 -or
+        [double]::IsNaN($SampleSeconds) -or [double]::IsInfinity($SampleSeconds) -or $SampleSeconds -le 0) { return $null }
+    $beforeValue = [double]$BeforeCpu
+    $afterValue = [double]$AfterCpu
+    if ([double]::IsNaN($beforeValue) -or [double]::IsInfinity($beforeValue) -or
+        [double]::IsNaN($afterValue) -or [double]::IsInfinity($afterValue) -or
+        $beforeValue -lt 0 -or $afterValue -lt $beforeValue) { return $null }
+    $percent = ($afterValue - $beforeValue) * 100 / $SampleSeconds / $ProcessorCount
+    if ([double]::IsNaN($percent) -or [double]::IsInfinity($percent) -or $percent -lt 0 -or $percent -gt 100) { return $null }
+    return [math]::Round($percent, 2)
+}
 $start = [Diagnostics.Stopwatch]::StartNew()
 $before = @{}
 foreach ($p in @(Get-Process -Name $processNames -ErrorAction SilentlyContinue)) {
     try {
         $before[[int]$p.Id] = @{
-            Cpu = [double]$p.CPU
+            Cpu = $p.CPU
             StartedTicks = $p.StartTime.Ticks
         }
     } catch {}
@@ -53,8 +66,8 @@ $rows = @(
             $startTime = $p.StartTime
             $started = $startTime.ToUniversalTime().ToString('o')
             if ($old -and $old.StartedTicks -eq $startTime.Ticks) {
-                $cpu = [math]::Round([math]::Max(0, ([double]$p.CPU - $old.Cpu) * 100 / $sampleSeconds / [Environment]::ProcessorCount), 2)
-                $matched = $true
+                $cpu = Get-MatchedCpuPercent -BeforeCpu $old.Cpu -AfterCpu $p.CPU -SampleSeconds $sampleSeconds -ProcessorCount ([Environment]::ProcessorCount)
+                $matched = ($null -ne $cpu)
             }
         } catch {}
         $meta = $byPid[$processId]

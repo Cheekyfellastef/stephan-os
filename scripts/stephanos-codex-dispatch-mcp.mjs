@@ -12,7 +12,7 @@ import {
   transitionCodexQueueRecord,
 } from '../shared/agents/codexDispatchQueue.mjs';
 import { dispatchQueuedCodexJob } from '../shared/agents/automatedCodexDispatcher.mjs';
-import { createMeterAwareDispatchDecision } from '../shared/agents/meterAwareCodexDispatcher.mjs';
+import { createMeterAwareDispatchDecision, provenCapacityFailure } from '../shared/agents/meterAwareCodexDispatcher.mjs';
 import { CODEX_TASK_CLASS } from '../shared/agents/codexCapacityGovernorV1.mjs';
 import { classifyCodexCapacityOutageV1 } from '../shared/agents/codexCapacityContinuityV1.mjs';
 import { routeMissionControllerCapacity } from '../shared/agents/missionControllerCapacityRouterV1.mjs';
@@ -28,10 +28,9 @@ import {
 } from '../shared/agents/localCodexExecIntegration.mjs';
 import {
   runBattleBridgeDiagnostics,
-  syncCodexDispatchBridge,
 } from '../shared/agents/codexDispatchHostOps.mjs';
 import { BATTLE_BRIDGE_RUNTIME_DATA_PRESERVATION_PROFILE } from '../shared/agents/battleBridgeDirtyDataPreservationV1.mjs';
-import { updateStephanosFromChat } from '../shared/agents/stephanosChatUpdate.mjs';
+import { runFreshCanonicalHostOperation } from './stephanos-codex-dispatch-host-operation-v1.mjs';
 import {
   validateRemoteCodexBattleBridgeAttachment,
   validateRemoteCodexBattleBridgeHandoff,
@@ -561,7 +560,8 @@ export async function dispatchApprovedCodexHandoffOnBattleBridge(handoff, {
 
   let dispatched = null;
   const meterBlocked = liveCapacityProjection?.dispatchAllowed === false
-    && liveCapacityProjection?.decision === 'CODEX_BLOCKED_BY_METER';
+    && (liveCapacityProjection?.decision === 'CODEX_BLOCKED_BY_METER'
+      || provenCapacityFailure(liveCapacityProjection));
   const capacityUnknown = liveCapacityProjection?.dispatchAllowed === false
     && liveCapacityProjection?.decision === 'CODEX_CAPACITY_UNKNOWN';
   if (meterBlocked || capacityUnknown) {
@@ -779,7 +779,11 @@ export async function dispatchApprovedCodexHandoffOnBattleBridge(handoff, {
 
 export function createCodexDispatchMcpHandler({
   integration = createLocalCodexExecIntegration(),
-  hostOps = { syncCodexDispatchBridge, updateStephanosFromChat, runBattleBridgeDiagnostics },
+  hostOps = {
+    syncCodexDispatchBridge: args => runFreshCanonicalHostOperation('sync',args),
+    updateStephanosFromChat: args => runFreshCanonicalHostOperation('update',args),
+    runBattleBridgeDiagnostics,
+  },
   now = () => new Date().toISOString(),
   attachmentProofPublisher = publishCodexDispatchAttachmentProof,
   attachmentIdentity = {},
@@ -953,7 +957,8 @@ export function createCodexDispatchMcpHandler({
       }
       if (name === 'run_battle_bridge_diagnostics') {
         const result = await hostOps.runBattleBridgeDiagnostics();
-        return asTextResult(result, !result.ok);
+        return asTextResult({ ...result, sourceOperationsUseFreshProcess: true,
+          mcpProcessServerSourceSha256: processAttachmentIdentity.serverSourceSha256 }, !result.ok);
       }
       return asTextResult({ ok: false, blocker: 'UNKNOWN_TOOL', tool: name }, true);
     }

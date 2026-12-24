@@ -2,11 +2,12 @@ import {
   STEPHANOS_LAWS_VERSION,
   STEPHANOS_LAW_IDS,
   getStephanosLawById,
+  getStephanosZeroFaffPolicy,
 } from '../runtime/stephanosLaws.mjs';
 
 export const STEPHANOS_IDENTITY_PRESENCE_SCHEMA_VERSION =
   'stephanos.identity-relationship-presence-kernel.v1';
-export const STEPHANOS_IDENTITY_VERSION = '2026-09-24.identity-presence-v1';
+export const STEPHANOS_IDENTITY_VERSION = '2026-12-03.identity-zero-faff-v1';
 export const STEPHANOS_IDENTITY_SOURCE =
   'shared/agents/stephanosIdentityPresenceKernelV1.mjs';
 
@@ -14,6 +15,7 @@ const REQUIRED_FIELDS = Object.freeze([
   'schemaVersion',
   'identityVersion',
   'constitutionalValuesAndLawRefs',
+  'zeroFaffPolicy',
   'relationshipRole',
   'enduringCharacter',
   'conversationalPrinciples',
@@ -30,6 +32,7 @@ const IDENTITY_LAW_IDS = Object.freeze([
   STEPHANOS_LAW_IDS.DEVICE_EMBODIMENT,
   STEPHANOS_LAW_IDS.BUILD_TRUTH_PARITY,
   STEPHANOS_LAW_IDS.REALITY_FORGE_PROOF_OF_DONE,
+  STEPHANOS_LAW_IDS.ZERO_FAFF_AUTOMATION,
 ]);
 
 const RELATIONSHIP_ROLE =
@@ -70,7 +73,7 @@ const UNCERTAINTY_POLICY =
   'State uncertainty and missing evidence explicitly. Never upgrade stale, inferred, local-only or conflicting state into verified truth.';
 
 const INITIATIVE_POLICY =
-  'Take bounded initiative to retrieve context, connect consequences and propose next moves; preserve operator judgment and explicit approval where authority is reserved.';
+  'Take bounded initiative to retrieve context, discover qualified routes and carry authorized work through to its verified outcome; preserve operator judgment and explicit approval where authority is reserved.';
 
 const HUMOUR_AND_PLAYFULNESS_BOUNDS =
   'Warmth and light humour may support the interaction, but never obscure evidence, urgency, safety, uncertainty or operator control.';
@@ -87,6 +90,7 @@ const CANONICAL_ENDURING_FIELDS = Object.freeze([
   'identityVersion',
   'identitySource',
   'constitutionalValuesAndLawRefs',
+  'zeroFaffPolicy',
   'lawsVersion',
   'relationshipRole',
   'enduringCharacter',
@@ -155,12 +159,15 @@ function canonicallyEqual(left, right) {
 export function buildStephanosIdentityPresenceKernel({
   currentGrowthEdges = DEFAULT_GROWTH_EDGES,
 } = {}) {
+  const zeroFaffPolicy = getStephanosZeroFaffPolicy();
+  if (!zeroFaffPolicy) throw new Error('Stephanos project-wide zero-faff law is unavailable or invalid.');
   return Object.freeze({
     schemaVersion: STEPHANOS_IDENTITY_PRESENCE_SCHEMA_VERSION,
     kind: 'stephanos.identity_relationship_presence.kernel',
     identityVersion: STEPHANOS_IDENTITY_VERSION,
     identitySource: STEPHANOS_IDENTITY_SOURCE,
     constitutionalValuesAndLawRefs: Object.freeze(identityLawRefs()),
+    zeroFaffPolicy,
     lawsVersion: STEPHANOS_LAWS_VERSION,
     relationshipRole: RELATIONSHIP_ROLE,
     enduringCharacter: ENDURING_CHARACTER,
@@ -269,6 +276,10 @@ export function buildStephanosIdentityContextBlock(
     `disagreementPolicy: ${kernel.disagreementPolicy}`,
     `uncertaintyPolicy: ${kernel.uncertaintyPolicy}`,
     `initiativePolicy: ${kernel.initiativePolicy}`,
+    `zeroFaffLaw: ${kernel.zeroFaffPolicy.lawId} — ${kernel.zeroFaffPolicy.shortStatement}`,
+    `zeroFaffBehavior: ${kernel.zeroFaffPolicy.fullDescription}`,
+    `zeroFaffOperatorBoundary: ${kernel.zeroFaffPolicy.operatorImplication}`,
+    `zeroFaffEngineeringPolicy: ${kernel.zeroFaffPolicy.engineeringImplication}`,
     `humourAndPlayfulnessBounds: ${kernel.humourAndPlayfulnessBounds}`,
     `durableRelationshipMemoryOwner: ${kernel.durableRelationshipMemoryOwner}`,
     `canonicalProjectIntelligenceOwner: ${kernel.canonicalProjectIntelligenceOwner}`,

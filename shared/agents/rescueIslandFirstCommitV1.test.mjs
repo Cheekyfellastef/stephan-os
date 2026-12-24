@@ -1,18 +1,41 @@
-import test from 'node:test';
+import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import {
-  constructIsolatedRescueIslandPilotV1 as build,
+  constructIsolatedRescueIslandPilotV1 as productionBuild,
   validateRescueIslandPilotTaskV1 as validate,
 } from './rescueIslandFirstCommitV1.mjs';
+
+// The installed export is ALWAYS held. Construction regressions exercise only
+// an in-memory test copy with the single missing-custody guard removed. There
+// is no production option/export/environment flag to activate that copy.
+const sourceUrl = new URL('./rescueIslandFirstCommitV1.mjs', import.meta.url);
+const guard = "  fail('RESCUE_ISLAND_EXECUTION_CUSTODY_UNIMPLEMENTED');";
+const installedSource = await readFile(sourceUrl, 'utf8');
+assert.equal(installedSource.split(guard).length, 2);
+let fixtureSource = installedSource.replace(guard,
+  '// UNCOMMISSIONED DISPOSABLE FIXTURE ONLY: native custody is not provided.');
+for (const dependency of ['./rescueIslandPreflightV1.mjs', './battleBridgeExecutionBoundaryV1.mjs']) {
+  fixtureSource = fixtureSource.replace("from '" + dependency + "'",
+    "from '" + new URL(dependency, sourceUrl).href + "'");
+}
+fixtureSource = fixtureSource.replace('sourceBuildProposalOnly: true,',
+  'sourceBuildProposalOnly: true, fixtureOnly: true,');
+const { constructIsolatedRescueIslandPilotV1: build } = await import(
+  'data:text/javascript;base64,' + Buffer.from(fixtureSource).toString('base64'));
+const test = (name, fn) => nodeTest('uncommissioned disposable fixture: ' + name, fn);
 
 const NOW = '2026-10-13T23:10:00.000Z';
 const ISSUE_TITLE = 'Rescue Island: two independent proof-gated builders outside Goal Conveyor';
 const CONTENT = '# Rescue Island pilot\n\nA scoped, verified first source proposal.\n';
+const FIXTURE_ATTRIBUTES = [
+  'shared/agents/rescueIslandPreflightV1.mjs -text',
+  'shared/agents/rescueIslandPreflightV1.test.mjs -text',
+].join('\n') + '\n';
 const status = (command, args, cwd) => {
   const x = spawnSync(command, args, { cwd, shell: false, encoding: 'utf8' });
   assert.equal(x.status, 0, command + ' ' + args.join(' ') + ': ' + x.stderr);
@@ -31,11 +54,16 @@ async function fixture() {
     const source = await readFile(new URL('./' + target, import.meta.url), 'utf8');
     await writeFile(join(repoRoot, 'shared', 'agents', target), source);
   }
+  // The guarded Git wrapper pins core.autocrlf=true on Windows. Force these
+  // exact copied test dependencies to remain binary-identical in the fixture
+  // commit and subsequent isolated checkout; never weaken the source guard.
+  await writeFile(join(repoRoot, '.gitattributes'), FIXTURE_ATTRIBUTES);
   git(repoRoot, 'init', '-b', 'main');
   git(repoRoot, 'config', 'user.name', 'Island Test');
   git(repoRoot, 'config', 'user.email', 'island-test@example.invalid');
   git(repoRoot, 'remote', 'add', 'origin', 'https://github.com/Cheekyfellastef/stephan-os.git');
-  git(repoRoot, 'add', '--', 'shared/agents/rescueIslandPreflightV1.mjs',
+  git(repoRoot, 'add', '--', '.gitattributes',
+    'shared/agents/rescueIslandPreflightV1.mjs',
     'shared/agents/rescueIslandPreflightV1.test.mjs');
   git(repoRoot, '-c', 'core.hooksPath=/dev/null', 'commit', '-m', 'preflight baseline');
   const head = git(repoRoot, 'rev-parse', 'HEAD');
@@ -81,6 +109,7 @@ test('isolated real Git source build proves physical pickup, actual Node tests, 
   const ctx = await fixture();
   const result = await build(ctx);
   assert.equal(result.ok, true);
+  assert.ok(result.receipts.every(receipt => receipt.fixtureOnly === true));
   assert.equal(result.workerId, 'rescue-island-01');
   assert.equal(result.reviewRequired, true);
   assert.equal(result.merged, false);
@@ -132,7 +161,7 @@ test('untrusted manifest, scope, gaming and approval paths remain held', async (
   for (const bad of [
     { content: '# unrelated\n' },
     { targetPath: '../bad.md' },
-    { workerId: 'rescue-island-02' },
+    { workerId: 'rescue-island-03' },
     { approvalSource: 'self-approved' },
     { issueTitle: '' },
     { expiresAtUtc: '2026-10-13T23:00:00.000Z' },
@@ -178,6 +207,7 @@ test('same-task transient test failure is recoverable by explicitly authorised s
   await assert.rejects(() => build(ctx), /RESCUE_ISLAND_DUPLICATE_CLAIM/);
   const result = await build({ ...ctx, sameOwnerRecoveryAuthenticated: true });
   assert.equal(result.ok, true);
+  assert.ok(result.receipts.every(receipt => receipt.fixtureOnly === true));
   assert.deepEqual(result.receipts.map(r => r.stage), [
     'SELECTED', 'CLAIMED', 'BRANCH_RESERVED', 'PHYSICAL_PICKUP', 'EDITED', 'TESTED', 'ISOLATED_COMMIT',
   ]);
@@ -233,6 +263,7 @@ test('branch retained after interrupted Git worktree add can resume under same i
   assert.equal(git(ctx.repoRoot, 'rev-parse', 'refs/heads/' + branch), ctx.task.baseHead);
   const result = await build({ ...ctx, sameOwnerRecoveryAuthenticated: true });
   assert.equal(result.ok, true);
+  assert.ok(result.receipts.every(receipt => receipt.fixtureOnly === true));
   assert.equal(result.parent, ctx.task.baseHead);
   assert.equal(git(ctx.repoRoot, 'rev-parse', 'HEAD'), ctx.task.baseHead);
   assert.equal(git(join(ctx.worktreeRoot, ctx.task.taskId), 'rev-parse', 'HEAD'), result.head);
@@ -284,6 +315,18 @@ test('config-driven SSH signing cannot invoke another executable', async () => {
 test('Git CRLF normalization cannot replace the exact approved committed bytes', async () => {
   const ctx = await fixture();
   ctx.task.content = '# Rescue Island pilot\n\nExact approved CRLF bytes.\r\nSecond line.\r\n';
+  // Preserve the trusted dependency identities while forcing LF conversion
+  // ONLY for the target pilot document. The blob guard must still refuse it.
+  await writeFile(join(ctx.repoRoot, '.gitattributes'),
+    FIXTURE_ATTRIBUTES + 'docs/architecture/rescue-island-pilot-*.md text eol=lf\n');
+  git(ctx.repoRoot, 'add', '--', '.gitattributes');
+  git(ctx.repoRoot, '-c', 'core.hooksPath=/dev/null', 'commit',
+    '-m', 'test fixture: track forced LF normalization');
+  const newBase = git(ctx.repoRoot, 'rev-parse', 'HEAD');
+  git(ctx.repoRoot, 'update-ref', 'refs/remotes/origin/main', newBase);
+  ctx.task.baseHead = newBase;
+  ctx.observed.mainHead = newBase;
+  ctx.observed.worktreeHead = newBase;
   git(ctx.repoRoot, 'config', 'core.autocrlf', 'input');
   await assert.rejects(() => build(ctx), /RESCUE_ISLAND_COMMIT_BLOB_UNPROVEN/);
   assert.equal(git(ctx.repoRoot, 'rev-parse', 'HEAD'), ctx.task.baseHead);
@@ -397,6 +440,7 @@ test('selected child issue #3109 physically constructs one scoped isolated sourc
   assert.equal(validate(ctx.task, ctx.nowUtc), true);
   const result = await build(ctx);
   assert.equal(result.ok, true);
+  assert.ok(result.receipts.every(receipt => receipt.fixtureOnly === true));
   assert.equal(result.reviewRequired, true);
   assert.equal(result.merged, false);
   assert.equal(git(ctx.repoRoot, 'rev-parse', 'HEAD'), ctx.task.baseHead);
@@ -412,4 +456,70 @@ test('pilot issue expansion remains exact-id-and-title and rejects unrelated iss
     ...ctx.task, issueNumber: 3110,
     issueTitle: 'Rescue Island 01: authenticated one-shot intake and first physical source pickup (#3103)',
   }, ctx.nowUtc), false);
+});
+
+
+nodeTest('installed admission denies forged custody and recovery before claims, Git or Node on a real checkout', async () => {
+  const ctx = await fixture();
+  const before = git(ctx.repoRoot, 'status', '--porcelain');
+  const branches = git(ctx.repoRoot, 'for-each-ref', '--format=%(refname):%(objectname)');
+  let gitCalls = 0, testCalls = 0;
+  for (const variant of [
+    {},
+    { sameOwnerRecoveryAuthenticated: true },
+    { executionCustodyAuthenticated: true, originalWriterExcluded: true,
+      targetWriteCustodyAuthenticated: true, nativeCustodyQualified: true },
+  ]) {
+    await assert.rejects(() => productionBuild({ ...ctx, ...variant,
+      runGit: () => { gitCalls++; throw new Error('GIT_MUST_NOT_RUN'); },
+      runTest: () => { testCalls++; throw new Error('NODE_MUST_NOT_RUN'); },
+    }), { code: 'RESCUE_ISLAND_EXECUTION_CUSTODY_UNIMPLEMENTED' });
+  }
+  assert.equal(gitCalls, 0);
+  assert.equal(testCalls, 0);
+  assert.equal(git(ctx.repoRoot, 'rev-parse', 'HEAD'), ctx.task.baseHead);
+  assert.equal(git(ctx.repoRoot, 'status', '--porcelain'), before);
+  assert.equal(git(ctx.repoRoot, 'for-each-ref', '--format=%(refname):%(objectname)'), branches);
+  for (const path of [ctx.receiptRoot, ctx.worktreeRoot]) {
+    await assert.rejects(access(path), { code: 'ENOENT' });
+  }
+});
+
+nodeTest('installed custody hold cannot be bypassed by omitted or redirected roots', async () => {
+  const ctx = await fixture();
+  for (const roots of [
+    { repoRoot: undefined, worktreeRoot: undefined, receiptRoot: undefined },
+    { worktreeRoot: ctx.repoRoot, receiptRoot: ctx.repoRoot },
+  ]) await assert.rejects(() => productionBuild({ ...ctx, ...roots }),
+    { code: 'RESCUE_ISLAND_EXECUTION_CUSTODY_UNIMPLEMENTED' });
+  assert.equal(git(ctx.repoRoot, 'status', '--porcelain'), '');
+});
+
+nodeTest('installed same-owner recovery preserves previous claims and blocked evidence without executing', async () => {
+  const ctx = await fixture();
+  const claims = join(ctx.receiptRoot, 'claims');
+  await mkdir(claims, { recursive: true });
+  const claim = join(claims, ctx.task.taskId + '.json');
+  const blocked = join(claims, ctx.task.taskId + '.BLOCKED.json');
+  const bytes = '{"historicalOwner":"preserve-exactly"}\n';
+  await writeFile(claim, bytes);
+  await writeFile(blocked, bytes);
+  await assert.rejects(() => productionBuild({ ...ctx,
+    sameOwnerRecoveryAuthenticated: true,
+    runGit: () => { throw new Error('RECOVERY_GIT_MUST_NOT_RUN'); },
+    runTest: () => { throw new Error('RECOVERY_NODE_MUST_NOT_RUN'); },
+  }), { code: 'RESCUE_ISLAND_EXECUTION_CUSTODY_UNIMPLEMENTED' });
+  assert.equal(await readFile(claim, 'utf8'), bytes);
+  assert.equal(await readFile(blocked, 'utf8'), bytes);
+  await assert.rejects(access(join(claims, ctx.task.taskId + '.recovery.lock')), { code: 'ENOENT' });
+  await assert.rejects(access(ctx.worktreeRoot), { code: 'ENOENT' });
+  assert.equal(git(ctx.repoRoot, 'status', '--porcelain'), '');
+});
+
+nodeTest('production worker02 document validation binds the parent owner and keeps strict custody refused',async()=>{
+  const ctx=await fixture(),task={...ctx.task,workerId:'rescue-island-02'};
+  assert.equal(validate(task,ctx.nowUtc),true);
+  assert.equal(validate({...task,issueNumber:3109,issueTitle:'Rescue Island 01: authenticated one-shot intake and first physical source pickup (#3103)'},ctx.nowUtc),false);
+  await assert.rejects(productionBuild({...ctx,task,observed:{...ctx.observed,firstWorkerMaterialProof:true}}),/RESCUE_ISLAND_EXECUTION_CUSTODY_UNIMPLEMENTED/);
+  await assert.rejects(access(join(ctx.receiptRoot,'claims')));
 });

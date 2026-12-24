@@ -1,8 +1,11 @@
+import { missionWorkerActionGrantsMatchV1 } from '../../shared/agents/missionOrchestratorWorker.mjs';
 import { execFile } from 'node:child_process';
+import { projectPrimaryOwnerCommentReadRequirementV1, goalEstateCoversPrimaryOwnerCommentReadV1, projectRequestedPrimaryOwnerEvidenceV1 } from '../../shared/agents/goalAdmissionRequiredTestsV1.mjs';
 import { createHash } from 'node:crypto';
 import { assertOriginalSourceAttemptNotFenced } from './originalSourceAttemptFenceService.js';
 import { readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { createBoundedParallelConstructionAuthority } from '../../shared/agents/boundedParallelConstructionLanesV1.mjs';
 import { fixedBackendExecutable } from './fixedBackendExecutable.js';
 
 import {
@@ -43,6 +46,9 @@ import {
 import { readSharedWorkspaceDashboardFeed } from '../../shared/agents/shared-workspace-dashboard-feed.mjs';
 import { validateSeedGrowthWorkV1 } from '../../shared/runtime/seedGrowthWorkV1.mjs';
 import {
+  appendExecutionReceipt,
+  readExecutionReceiptHistory,
+  createExecutionReceipt,
   acquireSharedWorkspaceOperationLock,
   readCurrentExecutionReceipt,
 } from '../../shared/agents/executionReceiptV1.mjs';
@@ -77,6 +83,8 @@ import {
   projectLogicalGoalControllerFabric,
 } from '../../shared/agents/logicalGoalControllerFabricV1.mjs';
 import { getSharedWorkspaceSpecializedStatusRecord } from '../../shared/agents/sharedWorkspaceSpecializedStatusRegistryV1.mjs';
+
+import { projectGoalAdmissionRequiredTestsV1 } from '../../shared/agents/goalAdmissionRequiredTestsV1.mjs';
 
 export const PROGRAMME_AUTHORITY_SERVICE_SCHEMA = 'stephanos.programme-authority-service.v1';
 export const SOURCE_MUTATION_LEASE_FILE = `${SOURCE_MUTATION_LEASE_STATUS_ID}.json`;
@@ -177,6 +185,14 @@ function dependencies(options = {}) {
     writeAtomicJson,
     readRepositoryHead: ({ repositoryRoot }) => readCanonicalRepositoryHead({
       repositoryRoot,
+      execFileImpl: options.testOnly === true && options.execFile
+        ? options.execFile
+        : execFileAsync,
+    }),
+    proveCommitAncestor: ({ repositoryRoot, ancestor, descendant }) => proveCanonicalCommitAncestor({
+      repositoryRoot,
+      ancestor,
+      descendant,
       execFileImpl: options.testOnly === true && options.execFile
         ? options.execFile
         : execFileAsync,
@@ -315,7 +331,8 @@ function validGithubGoalEstateSnapshotIssue(issue = {}) {
     || admission.arbitraryShellAllowed !== false
     || resourceIds === null
     || resourceIds.some((value) => !value || value.includes('..') || !value.toLowerCase().startsWith(resourcePrefix))
-    || new Set(resourceIds).size !== resourceIds.length) return false;
+    || new Set(resourceIds).size !== resourceIds.length
+    || !projectGoalAdmissionRequiredTestsV1(admission.requiredTests).valid) return false;
 
   return true;
 }
@@ -364,6 +381,8 @@ export async function readGithubGoalEstateSharedSnapshot(options = {}) {
   const cachedAtUtc = safeNow(document.cachedAtUtc);
   const nowUtc = safeNow(options.nowUtc) || new Date().toISOString();
   const ageMs = cachedAtUtc ? Date.parse(nowUtc) - Date.parse(cachedAtUtc) : Number.POSITIVE_INFINITY;
+  const requirement = projectPrimaryOwnerCommentReadRequirementV1(options.requiredPrimaryOwnerCommentIssueNumbers);
+  if (!goalEstateCoversPrimaryOwnerCommentReadV1(document.goalEstateRead, requirement, nowUtc)) return null;
   const maxAgeMs = options.allowStale === true
     ? GITHUB_GOAL_ESTATE_SHARED_SNAPSHOT_MAX_STALE_MS
     : GITHUB_GOAL_ESTATE_SHARED_SNAPSHOT_TTL_MS;
@@ -466,6 +485,7 @@ async function observeGithubGoalEstate(options, deps, nowUtc, authOverride) {
       ghTokenProvider: options.ghTokenProvider,
       fetchImpl: options.testOnly === true ? options.fetchImpl : undefined,
       priorGoalRecords: Array.isArray(options.priorGoalRecords) ? options.priorGoalRecords : [],
+      requiredPrimaryOwnerCommentIssueNumbers: options.requiredPrimaryOwnerCommentIssueNumbers,
     });
     if (observation?.status !== 'fetched' || !Array.isArray(observation.issues)) {
       const staleSnapshot = sharedSnapshotEnabled
@@ -476,6 +496,7 @@ async function observeGithubGoalEstate(options, deps, nowUtc, authOverride) {
     const result = Object.freeze({
       ok: true,
       reason: 'GITHUB_GOAL_ESTATE_FETCHED',
+      ...(observation.primaryOwnerCommentRequestIssueNumbers ? { primaryOwnerCommentRequestIssueNumbers: observation.primaryOwnerCommentRequestIssueNumbers } : {}),
       issues: observation.issues,
       discoveredIssues: Array.isArray(observation.discoveredIssues) ? observation.discoveredIssues : observation.issues,
       retrievedAt: safeNow(observation.retrievedAt) || nowUtc,
@@ -602,7 +623,10 @@ export function mergeGithubGoalEstate(workspaceGoalRecords, goalEstateRead, nowU
     const existingIndex = issueIndex.get(issueNumber);
 
     if (existingIndex !== undefined) {
-      const existing = observedRecords[existingIndex];
+      const { requiredTests: _previousTests, ...existingWithoutTests } = observedRecords[existingIndex];
+      const existing = Object.freeze({ ...existingWithoutTests,
+        ...(issue.admission?.requiredTests === undefined ? {} : { requiredTests: issue.admission.requiredTests }) });
+      observedRecords[existingIndex] = existing;
       const existingResourceIds = Array.isArray(existing?.resourceIds)
         ? existing.resourceIds.map((value) => text(value)).filter(Boolean)
         : [];
@@ -703,8 +727,18 @@ export function mergeGithubGoalEstate(workspaceGoalRecords, goalEstateRead, nowU
       status: contained ? 'WAITING_FOR_EXTERNAL_CONDITION' : 'READY',
       state: contained ? 'WAITING_FOR_EXTERNAL_CONDITION' : 'READY',
       prerequisites: [],
+      priority: Number.isFinite(issue.priority) ? issue.priority : 0,
+      criticalPathWeight: 0,
+      goalClass: text(issue.goalClass, 'DURABLE_GOAL').toUpperCase(),
+      automationDebtWeight: Number.isFinite(issue.automationDebtWeight) ? issue.automationDebtWeight : 0,
+      recurrenceCount: Number.isFinite(issue.recurrenceCount) ? issue.recurrenceCount : 0,
+      operatorToilWeight: Number.isFinite(issue.operatorToilWeight) ? issue.operatorToilWeight : 0,
+      blastRadiusWeight: Number.isFinite(issue.blastRadiusWeight) ? issue.blastRadiusWeight : 0,
+      effortWeight: Number.isFinite(issue.effortWeight) ? issue.effortWeight : 0,
+      createdAt: safeNow(issue.createdAt) || null,
       route: contained ? 'WAITING_FOR_EXTERNAL_CONDITION' : 'OPENCLAW_LOCAL',
       resourceIds: Object.freeze(admittedResourceIds),
+      ...(issue.admission?.requiredTests === undefined ? {} : { requiredTests: issue.admission.requiredTests }),
       evidenceAt: observedAt,
       source: 'github-goal-estate',
       sourceUrl: text(issue.htmlUrl),
@@ -868,6 +902,7 @@ export function buildGithubGoalMirrorEstate(workspaceGoalRecords, goalEstateRead
         title: text(live.title, text(record.title, `Goal #${issueNumber}`)),
         sourceUrl: text(live.htmlUrl, text(record.sourceUrl)),
         operatorLaneContainment: live.operatorLaneContainment ?? record.operatorLaneContainment ?? null,
+        requiredTests: live.admission?.requiredTests,
       }, {
         issueNumber,
         observedAtUtc,
@@ -1295,6 +1330,43 @@ async function readCanonicalRepositoryHead({ repositoryRoot, execFileImpl = exec
   }
 }
 
+async function proveCanonicalCommitAncestor({
+  repositoryRoot, ancestor, descendant, execFileImpl = execFileAsync,
+} = {}) {
+  const root = text(repositoryRoot);
+  const before = text(ancestor).toLowerCase();
+  const after = text(descendant).toLowerCase();
+  if (!root || !SHA_40.test(before) || !SHA_40.test(after) || before === after) {
+    return Object.freeze({
+      ok: false,
+      reason: 'TERMINAL_FINALIZATION_ANCESTRY_IDENTITY_INVALID',
+      ancestor: before,
+      descendant: after,
+    });
+  }
+  try {
+    await execFileImpl(fixedBackendExecutable('git'), [
+      '-C', root, 'merge-base', '--is-ancestor', before, after,
+    ], { encoding: 'utf8', windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 });
+    return Object.freeze({
+      ok: true,
+      reason: 'TERMINAL_FINALIZATION_LEASE_HEAD_ANCESTOR_PROVEN',
+      ancestor: before,
+      descendant: after,
+    });
+  } catch (error) {
+    return Object.freeze({
+      ok: false,
+      reason: Number(error?.code) === 1
+        ? 'TERMINAL_FINALIZATION_LEASE_HEAD_NOT_ANCESTOR'
+        : 'TERMINAL_FINALIZATION_ANCESTRY_PROOF_FAILED',
+      ancestor: before,
+      descendant: after,
+      errorCode: String(error?.code || '').slice(0, 80),
+    });
+  }
+}
+
 function blockedRead(reason, additions = {}) {
   return Object.freeze({
     ok: false,
@@ -1365,7 +1437,10 @@ async function withSourceMutationLeaseOperationGuard({
     return Object.freeze({
       ...failure,
       reason: 'SOURCE_MUTATION_LEASE_OPERATION_GUARD_RELEASE_FAILED',
-      operationCommitted: result?.ok === true,
+      operationCommitted: result?.ok === true || result?.accepted === true
+        || (result?.duplicate === false && result?.preconditionFailed !== true
+          && typeof result?.eventId === 'string' && result.eventId.length > 0
+          && result.state?.storeMetadata?.lastEventId === result.eventId),
       operationResult: result,
       guard,
       leaseOperationGuardIsAuthority: false,
@@ -1426,29 +1501,22 @@ function codexBuildCapacityProven(status, nowUtc) {
   );
 }
 
-function chatgptGithubBuildCapacityProven(record, nowUtc) {
-  if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
+// The current canonical status can retire an otherwise unexpired receipt.
+// Do not detach nested positive evidence from its current worker or slot.
+export function currentReadyBuildLaneCapacityReceipt(record, { statusId, route, nowUtc, staleAfterMs } = {}) {
+  if (!record || record.kind !== SHARED_WORKSPACE_RECORD_KINDS.STATUS
+      || !statusId || record.statusId !== statusId || record.status !== 'READY') return null;
   const receipt = record.capacityReceipt;
-  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return false;
-  const firstTaskClass = list(receipt.supportedTaskClasses)[0];
-  if (!firstTaskClass) return false;
-  const recordValidation = validateSharedWorkspaceRecord(record, {
-    nowMs: Date.parse(nowUtc),
-    staleAfterMs: OPENAI_CAPACITY_MAX_AGE_MS,
+  if (!receipt || receipt.route !== route || receipt.workerId !== record.participantId
+      || Date.parse(record.timestampUtc) !== Date.parse(receipt.observedAtUtc)) return null;
+  const recordProof = validateSharedWorkspaceRecord(record, { nowMs: Date.parse(nowUtc), staleAfterMs });
+  const receiptProof = validateBuildLaneCapacityReceipt(receipt, {
+    repository: receipt.repository, taskClass: list(receipt.supportedTaskClasses)[0],
+    nowUtc, sourceHead: receipt.sourceHead,
   });
-  const receiptValidation = validateBuildLaneCapacityReceipt(receipt, {
-    repository: receipt?.repository,
-    taskClass: firstTaskClass,
-    nowUtc,
-    sourceHead: '',
-  });
-  return Boolean(
-    recordValidation.valid
-    && recordValidation.stale !== true
-    && record?.statusId === 'chatgpt-github-build-capacity-current'
-    && text(record?.status).toUpperCase() === 'READY'
-    && receiptValidation.valid
-  );
+  // This is a typed liveness prefilter, not source/operation authority. The
+  // router still checks exact target, provenance and mission compatibility.
+  return recordProof.valid && !recordProof.stale && receiptProof.valid ? receipt : null;
 }
 
 export async function readMissionControllerCapacityRoutingInput({
@@ -1476,17 +1544,27 @@ export async function readMissionControllerCapacityRoutingInput({
     return [key, result.present && !result.error ? result.value : null];
   })));
   const codexOpenAiCapacityProven = codexBuildCapacityProven(loaded.codexStatus, nowUtc);
-  const chatgptGithubOpenAiCapacityProven = chatgptGithubBuildCapacityProven(loaded.github, nowUtc);
+  const githubLaneReceipt = currentReadyBuildLaneCapacityReceipt(loaded.github, {
+    statusId: 'chatgpt-github-build-capacity-current', route: 'CHATGPT_GITHUB',
+    nowUtc, staleAfterMs: OPENAI_CAPACITY_MAX_AGE_MS,
+  });
+  const chatgptGithubOpenAiCapacityProven = githubLaneReceipt !== null;
   const forcedOpenAiBlackout = environmentFlag(env?.STEPHANOS_OPENAI_BLACKOUT);
   const openAiBlackout = forcedOpenAiBlackout
     || (!codexOpenAiCapacityProven && !chatgptGithubOpenAiCapacityProven);
   return Object.freeze({
     nowUtc,
     codexStatus: loaded.codexStatus,
-    githubLaneReceipt: loaded.github?.capacityReceipt ?? loaded.github,
-    desktopCommanderLaneReceipt: loaded.commander?.capacityReceipt ?? loaded.commander,
-    sovereignCommanderLaneReceipt: loaded.sovereign?.capacityReceipt ?? loaded.sovereign,
-    forgeLaneReceipt: loaded.forge?.capacityReceipt ?? loaded.forge,
+    githubLaneReceipt,
+    desktopCommanderLaneReceipt: currentReadyBuildLaneCapacityReceipt(loaded.commander, {
+      statusId: 'desktop-commander-build-capacity-current', route: 'DESKTOP_COMMANDER', nowUtc,
+    }),
+    sovereignCommanderLaneReceipt: currentReadyBuildLaneCapacityReceipt(loaded.sovereign, {
+      statusId: 'sovereign-commander-build-capacity-current', route: 'SOVEREIGN_COMMANDER', nowUtc,
+    }),
+    forgeLaneReceipt: currentReadyBuildLaneCapacityReceipt(loaded.forge, {
+      statusId: 'foundry-forge-build-capacity-current', route: 'FOUNDRY_FORGE', nowUtc,
+    }),
     forgeSidecar: loaded.forgeSidecar?.forgeSidecar ?? loaded.forgeSidecar,
     preferNonOpenAi: true,
     openAiBlackout,
@@ -1570,7 +1648,234 @@ export async function readSourceMutationLease({
   });
 }
 
+// The host resolves the assignment from its authenticated owner record and performs
+// the existing cross-writer compare-and-reserve operation. A queued receipt
+// records intent only. No public handler accepts an assignment or an issuer.
+export function createProgrammeConstructionAuthority({
+  root, repoRoot, readAuthenticatedAssignment, reserveConstructionLane,
+  resolveConstructionLaneReservation, resolveVerifierEvidence, resolveReadinessAuthoritySnapshot, nowMs,
+}) {
+  if (!root || typeof readAuthenticatedAssignment !== 'function' || typeof reserveConstructionLane !== 'function')
+    throw new TypeError('A trusted Programme Authority host is required');
+
+  const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const attemptId = (missionId, revision) => 'prepr-' + digest(['Cheekyfellastef/stephan-os', missionId, revision]);
+  const hold = (code, reservationId) => Object.assign(new Error(code), {code, reservationId});
+
+  const bindingDigest = (assignment, lane, issuedAt, expiresAt, inventoryFingerprint) =>
+    digest([assignment.repository, assignment.issueNumber, assignment.missionId, assignment.revision,
+      assignment.decisionSha256, assignment.proofRef, lane, issuedAt, expiresAt, inventoryFingerprint]);
+
+  // Scope survives a lost acknowledgement. Only an authenticated host may
+  // attest an effect. Expiry never proves that a writer actually stopped.
+  async function observeAttempt(missionId, revision, prior) {
+    if (typeof missionId !== 'string' || !missionId || !Number.isSafeInteger(revision) || revision < 1)
+      throw new TypeError('Mission identity and revision are required');
+    const reservationId = attemptId(missionId, revision);
+    const unknown = {reservationId, effect:'UNPROVEN'};
+    const history = prior ? null : await readCurrentExecutionReceipt(root, {leaseKey:reservationId}, {repoRoot});
+    const record = prior || (history.ok && history.receipt);
+    if (!record || record.phase !== intentPhase(missionId, revision)
+        || record.workerId !== 'programme-authority' || record.sequence !== 1
+        || record.repository !== 'Cheekyfellastef/stephan-os' || record.state !== 'queued'
+        || record.executionId !== reservationId || record.leaseKey !== reservationId) return unknown;
+    let assignment;
+    try { assignment = structuredClone(await readAuthenticatedAssignment(missionId, revision)); }
+    catch { return unknown; }
+    const lane = assignment?.lane;
+    const inventoryHash = record.proofRefs[1]?.match(/^inventory-([a-f0-9]{64})$/)?.[1];
+    if (!inventoryHash || !lane || assignment.missionId !== missionId || assignment.revision !== revision
+        || assignment.repository !== record.repository || assignment.issueNumber !== record.issueNumber
+        || lane.id !== missionId || lane.branch !== record.branch || lane.headSha !== record.sourceHead
+        || assignment.issuedAt !== record.timestampUtc || assignment.proofRef !== record.proofRefs[0]
+        || record.proofRefs.length !== 2) return unknown;
+    const binding = bindingDigest(assignment, lane, assignment.issuedAt, assignment.expiresAt, inventoryHash);
+    if (record.receiptId !== 'intent-' + binding) return unknown;
+    // A failed host lookup cannot erase an independently authenticated scope.
+    // Until that binding is proven, no narrower exclusion would be safe.
+    let observed;
+    try { observed = await resolveConstructionLaneReservation({reservationId}); }
+    catch { return {...unknown, lane}; }
+    const bound = observed?.authenticated === true && observed.immutable === true
+      && observed.reservationId === reservationId && isDeepStrictEqual(lane, observed.lane)
+      && assignment.expiresAt === observed.expiresAt && assignment.issuedAt === observed.issuedAt
+      && digest(observed.inventoryFingerprint ?? null) === inventoryHash && observed.bindingSha256 === binding;
+    if (!bound) return {...unknown, lane};
+    const now = nowMs();
+    if (!Number.isFinite(now) || now < Date.parse(observed.issuedAt)) return {...unknown, lane};
+    let effect = 'UNPROVEN';
+    if (observed.active === true && (observed.disposition === undefined || observed.disposition === 'ACTIVE')
+        && now < Date.parse(observed.expiresAt)) effect = 'ACTIVE_RESERVATION_OBSERVED';
+    if (observed.active === false && observed.disposition === 'REFUSED') effect = 'REFUSAL_OBSERVED';
+    if (observed.active === false && observed.disposition === 'RELEASED') effect = 'RELEASE_OBSERVED';
+    return {reservationId, effect, lane, assignment, workerActionGrant:observed.workerActionGrant};
+  }
+
+
+  async function inspectReservationAttempt(id, revision) {
+    const {reservationId, effect} = await observeAttempt(id, revision);
+    return Object.freeze({reservationId, effect,
+      sourceMutationAllowed:false, leaseIssued:false});
+  }
+
+  // Observation only: a live host must return the complete action grant in
+  // its authenticated immutable reservation readback. The queue and intent
+  // journal are never worker-affinity authorities. This is not execution or
+  // pickup authorisation; the existing worker still owns those boundaries.
+  async function inspectPrePrWorkerAdmission(input) {
+    const verdict = (admissionProven, reason) => Object.freeze({
+      admissionProven, reason, sourceMutationAllowed:false, leaseIssued:false, pickupProven:false,
+    });
+    if (!missionWorkerActionGrantsMatchV1(input, input))
+      return verdict(false, 'PRE_PR_WORKER_GRANT_INVALID');
+    try {
+      const grant=structuredClone(input);
+      if (grant.actionKind !== 'agent-handoff' || grant.prNumber !== null || grant.headSha !== null
+          || grant.laneId !== grant.missionId || !grant.workerId || !grant.capacityReceiptId)
+        return verdict(false, 'PRE_PR_WORKER_GRANT_INVALID');
+      const observed = await observeAttempt(grant.missionId, grant.missionRevision);
+      if (observed.effect !== 'ACTIVE_RESERVATION_OBSERVED')
+        return verdict(false, 'PRE_PR_NATIVE_RESERVATION_UNPROVEN');
+      if (observed.assignment.repository !== grant.repository || observed.assignment.issueNumber !== grant.issueNumber
+          || observed.lane.branch !== grant.branch || observed.lane.baseSha !== grant.sourceRevision
+          || !missionWorkerActionGrantsMatchV1(observed.workerActionGrant, grant))
+        return verdict(false, 'PRE_PR_NATIVE_WORKER_AFFINITY_UNPROVEN');
+      const current = structuredClone(await readAuthenticatedAssignment(grant.missionId));
+      const now = nowMs();
+      if (!isDeepStrictEqual(current, observed.assignment) || !Number.isFinite(now)
+          || now < Date.parse(current.issuedAt) || now >= Date.parse(current.expiresAt))
+        return verdict(false, 'PRE_PR_NATIVE_ASSIGNMENT_NOT_CURRENT');
+      return verdict(true, 'PRE_PR_NATIVE_WORKER_AFFINITY_OBSERVED');
+    } catch {
+      return verdict(false, 'PRE_PR_NATIVE_RESERVATION_UNPROVEN');
+    }
+  }
+
+  const intentPhase = (id, revision) => 'PRE_PR_RESERVATION_INTENT/' + id + '/' + revision;
+  const reconcile = id => hold('CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL', id);
+
+  // Serialize the check, durable intent, host CAS and readback with other
+  // Programme Authority operations. The host must also fence external writers.
+  async function reserveOnce(request) {
+    const guarded = await withOriginalSourceLeaseFenceGuard(() => reserveUnderGuard(request), {root, repoRoot});
+    if (!guarded?.accepted) {
+      const original = guarded?.operationResult?.reservationId;
+      if (original) throw reconcile(original);
+      throw hold(guarded?.reason || 'CONSTRUCTION_RESERVATION_LOCK_UNPROVEN', null);
+    }
+    return guarded;
+  }
+
+  async function reserveUnderGuard(request) {
+
+    const {lane, lease, expectedInventoryFingerprint} = request;
+    const current = structuredClone(await readAuthenticatedAssignment(lane.id));
+    if (!Number.isSafeInteger(current?.revision) || current.revision < 1)
+      throw hold('CONSTRUCTION_RESERVATION_INITIAL_ASSIGNMENT_INVALID', null);
+    const assignment = structuredClone(await readAuthenticatedAssignment(lane.id, current.revision));
+    if (!isDeepStrictEqual(current, assignment)) throw hold('CONSTRUCTION_RESERVATION_ASSIGNMENT_UNPROVEN', null);
+    if (!assignment || assignment.repository !== 'Cheekyfellastef/stephan-os'
+        || !Number.isSafeInteger(assignment.issueNumber) || assignment.issueNumber < 1
+        || String(assignment.issueNumber) !== lane.goalId || assignment.missionId !== lane.id
+        || !Number.isSafeInteger(assignment.revision) || assignment.revision < 1
+        || !/^[a-f0-9]{64}$/.test(assignment.decisionSha256)
+        || typeof assignment.proofRef !== 'string' || !assignment.proofRef
+        || !isDeepStrictEqual(assignment.lane, lane)
+        || assignment.issuedAt !== lease.issuedAt || assignment.expiresAt !== lease.expiresAt)
+      throw new Error('CONSTRUCTION_RESERVATION_ASSIGNMENT_UNPROVEN');
+
+    // Changing approval bytes or paths at the same revision must conflict
+    // with the first receipt, never allocate a new attempt.
+    const receiptRevision = assignment.revision;
+    const reservationId = attemptId(lane.id, receiptRevision);
+    const bindingSha256 = bindingDigest(assignment, lane, lease.issuedAt, lease.expiresAt, digest(expectedInventoryFingerprint));
+    const receipt = createExecutionReceipt({
+      repository:assignment.repository, issueNumber:assignment.issueNumber, prNumber:0,
+      branch:lane.branch, sourceHead:lane.headSha, workerId:'programme-authority',
+      workerType:'orchestration-engine', executionId:reservationId, leaseKey:reservationId,
+      receiptId:'intent-' + bindingSha256, sequence:1, state:'queued', phase:intentPhase(lane.id, receiptRevision),
+      timestampUtc:assignment.issuedAt, proofRefs:[assignment.proofRef, 'inventory-' + digest(expectedInventoryFingerprint)],
+      expectedNextAction:'Reconcile the original reservation before any further source action.',
+    });
+    const existing = await readSourceMutationLease({root, repoRoot, nowUtc:new Date(nowMs()).toISOString()});
+    if (!existing.ok || existing.present) throw hold('CONSTRUCTION_SOURCE_LEASE_NOT_CLEAR', reservationId);
+
+    // A prior unknown write cannot be forgotten just because its revision
+    // changed, its heartbeat expired or a caller supplied an empty inventory.
+    const history = await readExecutionReceiptHistory(root, {}, {repoRoot});
+    if (!history.ok) throw hold('CONSTRUCTION_RESERVATION_HISTORY_UNPROVEN', reservationId);
+    const occupied = [];
+    for (const prior of history.receipts) {
+      if (!prior.phase.startsWith('PRE_PR_RESERVATION_INTENT')) continue;
+      if (prior.executionId === reservationId) {
+        if (prior.receiptId !== receipt.receiptId)
+          throw hold('CONSTRUCTION_RESERVATION_INTENT_UNPROVEN', reservationId);
+        throw reconcile(reservationId);
+      }
+      const [, id, rev] = prior.phase.split('/');
+      if (!id || !Number.isSafeInteger(Number(rev)) || Number(rev) < 1
+          || attemptId(id, Number(rev)) !== prior.executionId) throw reconcile(prior.executionId);
+      const seen = await observeAttempt(id, Number(rev), prior);
+      if (['REFUSAL_OBSERVED', 'RELEASE_OBSERVED'].includes(seen.effect)) continue;
+      if (!seen.lane) throw reconcile(prior.executionId);
+      occupied.push(seen.lane);
+      const decision = authority.evaluateAdmission(lane, {
+        constructionLanes:occupied, integrationLane:null,
+        completedGoalIds:JSON.parse(expectedInventoryFingerprint).completedGoalIds,
+      }, {maxLanes:request.maxLanes});
+      if (decision.status !== 'ADMITTED') throw reconcile(prior.executionId);
+    }
+    const stillCurrent = async () => {
+      try {
+        const latest = await readAuthenticatedAssignment(lane.id);
+        const now = nowMs();
+        return isDeepStrictEqual(latest, assignment) && Number.isFinite(now)
+          && now >= Date.parse(lease.issuedAt) && now < Date.parse(lease.expiresAt);
+      } catch { return false; }
+    };
+    if (!await stillCurrent()) throw hold('CONSTRUCTION_RESERVATION_ASSIGNMENT_UNPROVEN', reservationId);
+    const saved = await appendExecutionReceipt(root, receipt, {repoRoot});
+    if (!saved.ok || !['EXECUTION_RECEIPT_APPENDED', 'EXECUTION_RECEIPT_ALREADY_APPENDED'].includes(saved.reason))
+      throw new Error('CONSTRUCTION_RESERVATION_INTENT_UNPROVEN');
+
+    if (saved.reason === 'EXECUTION_RECEIPT_ALREADY_APPENDED')
+      throw hold('CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL', reservationId);
+    // Only the first durable appender may enter the host. A lost reply is
+    // ambiguous, so reconciliation below uses independent read-back.
+    if (!await stillCurrent()) throw reconcile(reservationId);
+    let response;
+    try {
+      response = await reserveConstructionLane({...request, reservationId, bindingSha256,
+        assignmentRef:assignment.proofRef, missionRevision:assignment.revision});
+    } catch { /* Resolve only this attempt. */ }
+    const observation = await inspectReservationAttempt(lane.id, receiptRevision);
+    if (observation.effect === 'REFUSAL_OBSERVED')
+      throw hold('CONSTRUCTION_RESERVATION_HOST_REFUSED', reservationId);
+    if (!await stillCurrent() || response?.accepted === false || observation.effect !== 'ACTIVE_RESERVATION_OBSERVED')
+      throw hold('CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN', reservationId);
+    return {accepted:true, reservationId, inventoryFingerprint:expectedInventoryFingerprint};
+  }
+
+  const authority = createBoundedParallelConstructionAuthority({reserveConstructionLane:reserveOnce,
+    resolveConstructionLaneReservation, resolveVerifierEvidence, resolveReadinessAuthoritySnapshot, nowMs});
+  // A PR lease is workspace-wide. Use the same authenticated historical reader
+  // as pre-PR admission and never acquire the operation guard recursively.
+  const claim = (input, options = {}) => claimUnderProgrammeAuthority(input,
+    {...options, root, repoRoot}, async prior => {
+      const [, id, rev] = prior.phase.split('/');
+      if (!id || !Number.isSafeInteger(Number(rev)) || Number(rev) < 1
+          || attemptId(id, Number(rev)) !== prior.executionId) return false;
+      const seen = await observeAttempt(id, Number(rev), prior);
+      return ['REFUSAL_OBSERVED', 'RELEASE_OBSERVED'].includes(seen.effect);
+    });
+  return Object.freeze({...authority, inspectReservationAttempt, inspectPrePrWorkerAdmission, claimSourceMutationLease:claim});
+}
+
 export async function claimSourceMutationLease(input = {}, options = {}) {
+  return claimUnderProgrammeAuthority(input, options, null);
+}
+
+async function claimUnderProgrammeAuthority(input = {}, options, confirmTerminal) {
   const nowUtc = safeNow(input.nowUtc ?? input.acquiredAtUtc);
   const requestedRepository = text(input.repository);
   const requestedPrNumber = positiveInteger(input.prNumber);
@@ -1656,6 +1961,22 @@ export async function claimSourceMutationLease(input = {}, options = {}) {
     }
     try { await assertOriginalSourceAttemptNotFenced(record.laneId, { env: options.env }); }
     catch { return Object.freeze({ ok: false, claimed: false, reason: 'ORIGINAL_SOURCE_ATTEMPT_FENCED_OR_UNOBSERVABLE' }); }
+    // Both admission directions inspect durable intent while holding the same
+    // source guard. An absent host, expiry or a missing reply cannot free it.
+    const history = await readExecutionReceiptHistory(layout.root, {}, {repoRoot:options.repoRoot});
+    if (!history.ok) return Object.freeze({
+      ok:false, claimed:false, reason:'CONSTRUCTION_RESERVATION_HISTORY_UNPROVEN', record:null,
+    });
+    for (const prior of history.receipts) {
+      if (!prior.phase.startsWith('PRE_PR_RESERVATION_INTENT')) continue;
+      let terminal = false;
+      try { terminal = await confirmTerminal?.(prior); }
+      catch { /* Unavailable independent readback retains the original reservation. */ }
+      if (terminal !== true) return Object.freeze({
+        ok:false, claimed:false, reason:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL',
+        reservationId:prior.executionId, record:null,
+      });
+    }
     const releaseMarker = createSourceMutationLeaseReleaseRecord(record, { timestampUtc: nowUtc });
     const releaseMarkerPath = authorityPath(
       layout.root,
@@ -1890,6 +2211,11 @@ export async function releaseSourceMutationLease(expected = {}, options = {}) {
       nowUtc,
       readFileImpl: deps.readFile,
     });
+    if (expected.originalLeaseDigest !== undefined
+        && ((current.present && createHash('sha256').update(JSON.stringify(current.record)).digest('hex') !== expected.originalLeaseDigest)
+          || (existingRelease.present && existingRelease.value.originalLeaseDigest !== expected.originalLeaseDigest))) {
+      return Object.freeze({ ok: false, released: false, reason: 'SOURCE_MUTATION_LEASE_RELEASE_RECORD_CHANGED' });
+    }
     if (
       current.present
       && current.reason === 'SOURCE_MUTATION_LEASE_RELEASE_MARKER_PRESENT'
@@ -1965,7 +2291,8 @@ export async function releaseSourceMutationLease(expected = {}, options = {}) {
         releaseOnlyExactLease: true,
       });
     }
-    const releaseRecord = createSourceMutationLeaseReleaseRecord(current.record, { timestampUtc: nowUtc });
+    const releaseRecord = { ...createSourceMutationLeaseReleaseRecord(current.record, { timestampUtc: nowUtc }),
+      ...(expected.originalLeaseDigest !== undefined ? { originalLeaseDigest: expected.originalLeaseDigest } : {}) };
     let releasePublication;
     if (existingRelease.present) {
       if (!exactSourceMutationLeaseRelease(existingRelease.value, current.record, nowUtc)) {
@@ -1987,7 +2314,8 @@ export async function releaseSourceMutationLease(expected = {}, options = {}) {
         layout.root,
         ['status', `${releaseRecord.statusId}.json`],
         releaseRecord,
-        { repoRoot: options.repoRoot, nowMs: Date.parse(nowUtc) },
+        { repoRoot: options.repoRoot, nowMs: Date.parse(nowUtc),
+          durable: expected.originalLeaseDigest !== undefined },
       );
       if (!releasePublication.ok) {
         return Object.freeze({
@@ -2050,7 +2378,7 @@ export async function readProgrammeControllerHeartbeat({
   if (loaded.error) return blockedRead('PROGRAMME_CONTROLLER_HEARTBEAT_READ_FAILED', { errorCode: loaded.error.code || '' });
   if (!loaded.present) return blockedRead('PROGRAMME_CONTROLLER_HEARTBEAT_MISSING', { path: resolved.path });
   const projection = projectProgrammeControllerHeartbeat(loaded.value, {
-    nowUtc,
+    nowUtc: nowUtc === undefined ? new Date().toISOString() : nowUtc,
     maxAgeMs,
     expectedSourceRevision,
   });
@@ -2111,7 +2439,7 @@ async function readMissionWorkerHeartbeat(options, deps, nowUtc, expectedHeadSha
     ok: true,
     record: loaded.value,
     projection: projectMissionWorkerHeartbeat(loaded.value, {
-      nowUtc,
+      nowUtc: options.nowUtc === undefined ? new Date().toISOString() : nowUtc,
       maxAgeMs: options.workerHeartbeatMaxAgeMs,
       expectedRepositoryRoot: paths.repositoryRoot,
       expectedHeadSha,
@@ -2270,7 +2598,9 @@ function holdProjection(nowUtc, reason, additions = {}) {
 export async function readAuthoritativeProgrammeProjection(options = {}) {
   const deps = dependencies(options);
   const suppliedNow = options.nowUtc === undefined ? '' : safeNow(options.nowUtc);
-  const nowUtc = suppliedNow || new Date().toISOString();
+  let nowUtc = suppliedNow || new Date().toISOString();
+  const primaryRequirement = projectPrimaryOwnerCommentReadRequirementV1(options.requiredPrimaryOwnerCommentIssueNumbers);
+  if (!primaryRequirement.valid) return holdProjection(nowUtc, 'PRIMARY_OWNER_READ_REQUIREMENT_INVALID');
   if (options.nowUtc !== undefined && !suppliedNow) {
     const projection = holdProjection(nowUtc, 'PROGRAMME_OBSERVATION_TIME_INVALID');
     return Object.freeze({
@@ -2317,7 +2647,7 @@ export async function readAuthoritativeProgrammeProjection(options = {}) {
     readProgrammeControllerHeartbeat({
       root,
       repoRoot: options.repoRoot,
-      nowUtc,
+      nowUtc: suppliedNow ? nowUtc : undefined,
       maxAgeMs: options.controllerHeartbeatMaxAgeMs,
       expectedSourceRevision,
       readFileImpl: deps.readFile,
@@ -2325,7 +2655,7 @@ export async function readAuthoritativeProgrammeProjection(options = {}) {
     deps.readWorkspaceFeed({
       root,
       repoRoot: options.repoRoot,
-      nowMs: Date.parse(nowUtc),
+      nowMs: suppliedNow ? Date.parse(nowUtc) : undefined,
       staleAfterMs: options.workspaceStaleAfterMs,
     }),
     deps.listMissionRecords({
@@ -2367,7 +2697,7 @@ export async function readAuthoritativeProgrammeProjection(options = {}) {
     ? await deps.readWorkspaceFeed({
       root,
       repoRoot: options.repoRoot,
-      nowMs: Date.parse(nowUtc),
+      nowMs: suppliedNow ? Date.parse(nowUtc) : undefined,
       staleAfterMs: options.workspaceStaleAfterMs,
     })
     : workspaceFeed;
@@ -2407,6 +2737,7 @@ export async function readAuthoritativeProgrammeProjection(options = {}) {
     }, { repoRoot: options.repoRoot, nowMs: Date.parse(nowUtc) })
     : null;
   const executionReceipt = executionRead?.receipt ?? null;
+  if (!suppliedNow) nowUtc = new Date().toISOString();
   const proof = buildAffirmativeSchedulerProofSources(effectiveWorkspaceFeed, executionReceipt, {
     nowUtc,
     maxProofAgeMs: options.workspaceStaleAfterMs,
@@ -2507,14 +2838,24 @@ export async function readAuthoritativeProgrammeProjection(options = {}) {
         ? [`source:${executionRead.reason}`] : []
     ),
   ];
+  if (!suppliedNow) nowUtc = new Date().toISOString();
+  const observedControllerHeartbeat = controllerHeartbeatRead.record
+    ? projectProgrammeControllerHeartbeat(controllerHeartbeatRead.record, {
+      nowUtc, maxAgeMs: options.controllerHeartbeatMaxAgeMs, expectedSourceRevision,
+    }) : controllerHeartbeatRead.projection;
+  const observedWorkerHeartbeat = workerHeartbeatRead.record
+    ? projectMissionWorkerHeartbeat(workerHeartbeatRead.record, {
+      nowUtc, maxAgeMs: options.workerHeartbeatMaxAgeMs, expectedHeadSha: expectedSourceRevision,
+      expectedRepositoryRoot: missionWorkerPaths.repositoryRoot,
+    }) : workerHeartbeatRead.projection;
   const projection = buildAuthoritativeProgrammeProjection({
     nowUtc,
     workspaceFeed: effectiveWorkspaceFeed,
     goalMirrorFallback,
     lane,
     mutationLease: lease,
-    controllerHeartbeatProjection: controllerHeartbeatRead.projection,
-    workerHeartbeatProjection: workerHeartbeatRead.projection,
+    controllerHeartbeatProjection: observedControllerHeartbeat,
+    workerHeartbeatProjection: observedWorkerHeartbeat,
     executionReceipt,
     battleBridgeProofs: proof.records,
     runtimeHealthRecords: effectiveWorkspaceFeed?.records?.statusRecords,
@@ -2529,6 +2870,7 @@ export async function readAuthoritativeProgrammeProjection(options = {}) {
   return Object.freeze({
     ...projection,
     schema: PROGRAMME_AUTHORITY_SERVICE_SCHEMA,
+    ...(primaryRequirement.requested ? { githubGoalEstateRead: projectRequestedPrimaryOwnerEvidenceV1(githubGoalEstateRead, primaryRequirement) } : {}),
     productionSourcesConstructed: true,
     dependencyInjectionUsed: options.dependencies ? true : false,
     goalClosurePlan,
@@ -2545,7 +2887,7 @@ export async function readAuthoritativeProgrammeProjection(options = {}) {
         ? 'SOURCE_MUTATION_LEASE_RELEASED_INACTIVE'
         : leaseRead.reason,
       controllerHeartbeat: controllerHeartbeatRead.reason,
-        workerHeartbeat: workerHeartbeatRead.projection.finalVerdict,
+        workerHeartbeat: observedWorkerHeartbeat.finalVerdict,
         github: github?.status ?? 'not-required',
         githubGoalEstate: githubGoalEstateRead.reason,
         githubGoalMirror: goalMirrorPublication.classification,
@@ -2742,9 +3084,18 @@ function exactTerminalReceiptForIdentity(record, identity) {
 
 function exactTerminalProofForIdentity(record, identity, expectedProof = null) {
   const proofRef = `proof/${identity.evidenceId}.json`;
+  const leaseHeadSha = text(record?.leaseHeadSha || record?.headSha).toLowerCase();
+  const mergedHeadSha = text(record?.mergedHeadSha || record?.headSha).toLowerCase();
+  const advanced = record?.leaseHeadIsAncestor === true;
+  const headFactsValid = leaseHeadSha === identity.headSha
+    && SHA_40.test(mergedHeadSha)
+    && (advanced ? mergedHeadSha !== leaseHeadSha : mergedHeadSha === leaseHeadSha);
   const mergeFactsMatch = !expectedProof || (
     text(record?.mergeCommitSha).toLowerCase() === text(expectedProof.mergeCommitSha).toLowerCase()
     && safeNow(record?.mergedAtUtc) === safeNow(expectedProof.mergedAtUtc)
+    && mergedHeadSha === text(expectedProof.mergedHeadSha || expectedProof.headSha).toLowerCase()
+    && leaseHeadSha === text(expectedProof.leaseHeadSha || expectedProof.headSha).toLowerCase()
+    && advanced === (expectedProof.leaseHeadIsAncestor === true)
   );
   return Boolean(
     record
@@ -2768,6 +3119,7 @@ function exactTerminalProofForIdentity(record, identity, expectedProof = null) {
     && record.prNumber === identity.prNumber
     && record.branch === identity.branch
     && record.headSha === identity.headSha
+    && headFactsValid
     && record.leaseId === identity.leaseId
     && record.ownerId === identity.ownerId
     && record.status === 'MERGED'
@@ -2873,15 +3225,51 @@ export async function finalizeTerminalImplementationLane(input = {}, options = {
     });
   }
   const github = await githubEvidenceForLaneIdentity(lease, options, deps);
+  const githubHead = text(github?.headSha ?? github?.head?.sha).toLowerCase();
+  let terminalHeadAdvance = null;
+  if (SHA_40.test(githubHead) && githubHead !== lease.headSha) {
+    const sameIdentity = Number(github?.prNumber ?? github?.number) === lease.prNumber
+      && text(github?.repository).toLowerCase() === text(lease.repository).toLowerCase()
+      && text(github?.headBranch) === lease.branch
+      && github?.merged === true;
+    if (!sameIdentity) {
+      return Object.freeze({
+        ok: false,
+        finalized: false,
+        reason: 'TERMINAL_FINALIZATION_HEAD_ADVANCE_IDENTITY_MISMATCH',
+        github,
+      });
+    }
+    const ancestry = await deps.proveCommitAncestor({
+      repositoryRoot: options.repoRoot,
+      ancestor: lease.headSha,
+      descendant: githubHead,
+    });
+    if (!ancestry?.ok) {
+      return Object.freeze({
+        ok: false,
+        finalized: false,
+        reason: ancestry?.reason || 'TERMINAL_FINALIZATION_ANCESTRY_PROOF_FAILED',
+        ancestry,
+        github,
+      });
+    }
+    terminalHeadAdvance = Object.freeze({
+      leaseHeadSha: lease.headSha,
+      mergedHeadSha: githubHead,
+      leaseHeadIsAncestor: true,
+    });
+  }
   const lane = buildCanonicalImplementationLaneProjection({
     laneId: lease.laneId,
     issueNumber: lease.issueNumber,
     prNumber: lease.prNumber,
-    headSha: lease.headSha,
+    headSha: terminalHeadAdvance ? githubHead : lease.headSha,
     branch: lease.branch,
     repository: lease.repository,
     github,
     mutationLease: lease,
+    terminalHeadAdvance,
     nowUtc,
   });
   const plan = buildTerminalLaneFinalizationPlan({
@@ -2975,7 +3363,7 @@ export async function finalizeTerminalImplementationLane(input = {}, options = {
     issueNumber: lane.issueNumber,
     prNumber: lane.prNumber,
     branch: lane.branch,
-    headSha: lane.headSha,
+    headSha: lease.headSha,
     ownerId: lease.ownerId,
   }, {
     ...options,

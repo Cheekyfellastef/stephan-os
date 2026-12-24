@@ -12,6 +12,7 @@ import CockpitDetailView from './CockpitDetailView.jsx';
 import { RECENT_ACTIVITY_WINDOW_MS } from '../state/continuityLoopSnapshot.js';
 import CollapsiblePanel from './CollapsiblePanel';
 import { CockpitCard, CockpitField, CockpitSafetyLockStrip } from './CockpitVisualLanguage.jsx';
+import { installCockpitRegressionMonitor, projectCockpitServices } from '../../../shared/runtime/cockpitRegression.mjs';
 
 
 export function resolveOperatorProofConciergeRenderState(operatorProofConcierge = {}) {
@@ -53,6 +54,9 @@ export default function CockpitPanel({ forceOpen = false, standalone = false, te
   const [detailId, setDetailId] = useState('backend');
   const [isPageVisible, setIsPageVisible] = useState(() => (typeof document === 'undefined' ? true : document.visibilityState === 'visible'));
   const [activityExpiryTick, setActivityExpiryTick] = useState(0);
+  const [backendHealthExpiryTick, setBackendHealthExpiryTick] = useState(0);
+  const [regressionEvidence, setRegressionEvidence] = useState(null);
+  const regressionExpected = useRef({});
   const { copyState: conciergeCopyState, setCopyState: setConciergeCopyState } = useClipboardButtonState();
   const { copyState: plannerCopyState, setCopyState: setPlannerCopyState } = useClipboardButtonState();
   const { copyState: missionCopyState, setCopyState: setMissionCopyState } = useClipboardButtonState();
@@ -96,7 +100,7 @@ export default function CockpitPanel({ forceOpen = false, standalone = false, te
       commandHistory,
       telemetryEntries,
     });
-  }, [shouldRenderCockpit, runtimeStatus, routeTruthView, finalAgentView, apiStatus, providerHealth, workingMemory, projectMemory, commandHistory, telemetryEntries, activityExpiryTick]);
+  }, [shouldRenderCockpit, runtimeStatus, routeTruthView, finalAgentView, apiStatus, providerHealth, workingMemory, projectMemory, commandHistory, telemetryEntries, activityExpiryTick, backendHealthExpiryTick]);
 
   useEffect(() => {
     if (typeof document === 'undefined') {
@@ -131,6 +135,21 @@ export default function CockpitPanel({ forceOpen = false, standalone = false, te
     }, expiresInMs);
     return () => window.clearTimeout(timeoutId);
   }, [shouldRenderCockpit, cockpitModel?.continuitySnapshot?.lastContinuityEventAt]);
+
+  // Positive and negative health proof expires even when the browser governor suspends
+  // polling. A single deadline-based tick invalidates the memoized Cockpit
+  // model; no background polling loop or additional backend request is added.
+  useEffect(() => {
+    if (!shouldRenderCockpit || typeof window === 'undefined') return undefined;
+    const checkedAt = Date.parse(String(apiStatus?.runtimeContext?.healthProbeTruth?.lastBackendHealthProbeAt || ''));
+    if (!Number.isFinite(checkedAt) || typeof apiStatus?.backendReachable !== 'boolean') return undefined;
+    const expiresInMs = (checkedAt + 120_000 + 50) - Date.now();
+    if (expiresInMs <= 0) return undefined;
+    const timeoutId = window.setTimeout(() => {
+      setBackendHealthExpiryTick(value => value + 1);
+    }, expiresInMs);
+    return () => window.clearTimeout(timeoutId);
+  }, [shouldRenderCockpit, apiStatus?.backendReachable, apiStatus?.runtimeContext?.healthProbeTruth?.lastBackendHealthProbeAt]);
 
   const detail = useMemo(() => {
     if (!cockpitModel) {
@@ -423,6 +442,21 @@ export default function CockpitPanel({ forceOpen = false, standalone = false, te
     ));
   }, [operatorProofConcierge.nextProof, primaryProofCopyPacket?.label, conciergeCopyState]);
 
+  const services = projectCockpitServices({ apiStatus, mission: cockpitProjection, telemetryEntries });
+  regressionExpected.current = { standalone, expectedBackendState: cockpitModel?.nodeStates.backend || 'unknown', services };
+  useEffect(() => {
+    if (!shouldRenderCockpit) return undefined;
+    return installCockpitRegressionMonitor({
+      documentRef: document, windowRef: window,
+      readExpected: () => regressionExpected.current,
+      publish: (evidence) => {
+        window.__STEPHANOS_UI_REALITY__ = { ...(window.__STEPHANOS_UI_REALITY__ || {}), cockpitRegression: evidence };
+        setRegressionEvidence(previous => previous?.verdict === evidence.verdict
+          && JSON.stringify(previous.failures) === JSON.stringify(evidence.failures) ? previous : evidence);
+      },
+    });
+  }, [shouldRenderCockpit, standalone]);
+
   return (
     <CollapsiblePanel
       as="aside"
@@ -436,6 +470,74 @@ export default function CockpitPanel({ forceOpen = false, standalone = false, te
       {!shouldRenderCockpit ? <p className="muted">Cockpit rendering pauses when the panel or page is hidden.</p> : null}
       {shouldRenderCockpit ? (
         <div className="cockpit-shell">
+        <section className="cockpit-service-summary" aria-label="Live service status" data-testid="cockpit-service-summary">
+          <div><span>Front end</span><strong>serving this page</strong></div>
+          <div><span>Backend connection</span><strong data-testid="cockpit-backend-reachability">{services.reachable}</strong></div>
+          <div><span>Backend health</span><strong data-testid="cockpit-backend-health">{services.backendHealth}</strong></div>
+          <div><span>Health endpoint</span><strong>{services.healthEndpoint}</strong></div>
+          <div><span>Mission proof</span><strong>{services.missionProof}{services.missionProof === 'missing' ? ` · ${services.missingProofCount} items` : ''}</strong></div>
+          <div><span>Last health check · {services.freshness}</span><strong>{services.checkedAt}</strong></div>
+          <div><span>Last telemetry received</span><strong>{services.lastTelemetry}</strong></div>
+          <p className="muted">Mission proof and merge readiness are separate from service health.</p>
+          <p role="status" data-testid="cockpit-ui-monitor">UI regression checks: {regressionEvidence?.verdict || 'checking'}{regressionEvidence?.failures.length ? ` · ${regressionEvidence.failures.join(', ')}` : ''}</p>
+        </section>
+
+        {/* Route Topology - moved to top for immediate visibility */}
+        <section className="cockpit-route-topology" data-cockpit-block="route-topology" data-cockpit-kind="routing" data-cockpit-surface="expanded-pane" data-cockpit-projection-source="canonical cockpit projection" data-cockpit-render-signature={cockpitProjection ? cockpitProjection.currentStatus : 'unknown'} aria-label="Route Topology">
+          <h3>Route Topology</h3>
+          <p className="muted">Routing flow only; mission proof and merge truth remain bound to the canonical cockpit projection above.</p>
+          <svg className="cockpit-grid" viewBox={COCKPIT_VIEWBOX} role="img" aria-label="Stephanos route topology">
+            {CONNECTIONS.map((connection) => {
+              const from = NODE_LAYOUT[connection.from];
+              const to = NODE_LAYOUT[connection.to];
+              const state = cockpitModel.connectionStates[connection.id] || 'unknown';
+              return (
+                <g
+                  key={connection.id}
+                  className={`cockpit-connection ${stateClassName(state)} ${cockpitModel.animatedConnectionIds.includes(connection.id) ? 'cockpit-trace-animated' : ''} ${detailId === connection.id ? 'selected' : ''}`}
+                  onClick={() => setDetailId(connection.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      setDetailId(connection.id);
+                    }
+                  }}
+                  role="button"
+                  tabIndex={0}
+                >
+                  <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} className="wire-base" />
+                  <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} className="wire-energy" />
+                </g>
+              );
+            })}
+            {Object.entries(NODE_LAYOUT).map(([nodeId, node]) => {
+              const state = cockpitModel.nodeStates[nodeId] || 'unknown';
+              return (
+                <g
+                  key={nodeId}
+                  data-cockpit-node={nodeId}
+                  data-service-state={state}
+                  className={`cockpit-node ${stateClassName(state)} ${cockpitModel.animatedNodeIds.includes(nodeId) ? 'cockpit-trace-animated' : ''} ${detailId === nodeId ? 'selected' : ''}`}
+                  transform={`translate(${node.x}, ${node.y})`}
+                  onClick={() => setDetailId(nodeId)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      setDetailId(nodeId);
+                    }
+                  }}
+                  role="button"
+                  tabIndex={0}
+                >
+                  <circle r="42" className="node-ring" />
+                  <circle r="25" className="node-core" />
+                  <text y="66" textAnchor="middle" className="node-label">{node.label}</text>
+                </g>
+              );
+            })}
+          </svg>
+        </section>
+
         <CockpitDetailView projection={cockpitProjection} onPrimaryAction={routeCockpitPrimaryAction} />
 
         <div className="cockpit-mission-stack" data-cockpit-block="mission-stack" data-cockpit-kind="visual-language-v1" data-cockpit-layout-density="compact" data-cockpit-debug-collapsed-default="yes">
@@ -503,59 +605,6 @@ export default function CockpitPanel({ forceOpen = false, standalone = false, te
             {primaryProofCopyPacket ? <details className="cockpit-debug-drilldown" data-cockpit-debug-collapsed-default="yes"><summary>Packet text</summary><textarea readOnly value={primaryProofCopyPacket.payload} aria-label="Operator Proof Concierge packet text expanded" /></details> : <p className="muted" data-testid="operator-proof-concierge-no-packet">No proof packet is available.</p>}
           </CockpitCard>
         </div>
-
-        <section className="cockpit-route-topology" data-cockpit-block="route-topology" data-cockpit-kind="routing" data-cockpit-surface="expanded-pane" data-cockpit-projection-source="canonical cockpit projection" data-cockpit-render-signature={cockpitProjection ? cockpitProjection.currentStatus : 'unknown'} aria-label="Route Topology"><h3>Route Topology</h3><p className="muted">Routing flow only; mission proof and merge truth remain bound to the canonical cockpit projection above.</p><svg className="cockpit-grid" viewBox={COCKPIT_VIEWBOX} role="img" aria-label="Stephanos route topology">
-          {CONNECTIONS.map((connection) => {
-            const from = NODE_LAYOUT[connection.from];
-            const to = NODE_LAYOUT[connection.to];
-            const state = cockpitModel.connectionStates[connection.id] || 'unknown';
-
-            return (
-              <g
-                key={connection.id}
-                className={`cockpit-connection ${stateClassName(state)} ${cockpitModel.animatedConnectionIds.includes(connection.id) ? 'cockpit-trace-animated' : ''} ${detailId === connection.id ? 'selected' : ''}`}
-                onClick={() => setDetailId(connection.id)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    setDetailId(connection.id);
-                  }
-                }}
-                role="button"
-                tabIndex={0}
-              >
-                <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} className="wire-base" />
-                <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} className="wire-energy" />
-              </g>
-            );
-          })}
-
-          {Object.entries(NODE_LAYOUT).map(([nodeId, node]) => {
-            const state = cockpitModel.nodeStates[nodeId] || 'unknown';
-            return (
-              <g
-                key={nodeId}
-                className={`cockpit-node ${stateClassName(state)} ${cockpitModel.animatedNodeIds.includes(nodeId) ? 'cockpit-trace-animated' : ''} ${detailId === nodeId ? 'selected' : ''}`}
-                transform={`translate(${node.x}, ${node.y})`}
-                onClick={() => setDetailId(nodeId)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    setDetailId(nodeId);
-                  }
-                }}
-                role="button"
-                tabIndex={0}
-              >
-                <circle r="42" className="node-ring" />
-                <circle r="25" className="node-core" />
-                <text y="66" textAnchor="middle" className="node-label">{node.label}</text>
-              </g>
-            );
-          })}
-        </svg>
-
-        </section>
         <section className={`cockpit-detail ${stateClassName(detail.state)}`} data-cockpit-block="detail-text" aria-live="polite">
           <h3>{detail.title}</h3>
           <p>State: <strong>{detail.state}</strong></p>

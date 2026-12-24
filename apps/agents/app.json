@@ -1,7 +1,9 @@
 {
-  "name": "Agents",
-  "icon": "🧬",
+  "name": "Autonomous Agents",
+  "icon": "🤖",
   "entry": "index.html",
   "type": "system",
-  "packaging": "classic-static"
+  "packaging": "classic-static",
+  "description": "Mission runner with autonomous agents. Entry tile for agent workflows and multi-agent orchestration.",
+  "launcherActionLabel": "Open Agent Workspace"
 }

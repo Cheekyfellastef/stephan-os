@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenClaw Learning Engine · Browser view</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0b1220; color: #e6edf6; }
+    body { margin: 0; padding: clamp(1rem, 3vw, 1.5rem); }
+    h1 { margin: 0 0 .5rem; font-size: 1.35rem; }
+    p, li { line-height: 1.5; overflow-wrap: anywhere; }
+    p { color: #bdcbe1; }
+    section { border: 1px solid #345072; border-radius: .75rem; padding: .75rem 1rem; margin-top: .75rem; }
+    h2 { font-size: 1rem; margin: 0; }
+    ul { padding-left: 1.35rem; margin-bottom: 0; }
+    [hidden] { display: none !important; }
+  </style>
+  <script type="module" src="./learning-panel-v1.mjs"></script>
+</head>
+<body>
+  <main>
+    <h1>OpenClaw browser learning</h1>
+    <p>Read-only view of learning already saved in this browser. Canonical mission evidence is shown separately in the Flywheel workspace below.</p>
+    <p id="learning-state" role="status">Browser learning could not be read. This panel does not modify evidence.</p>
+    <div id="learning-results" hidden>
+      <p id="learning-summary"></p>
+      <section>
+        <h2>Saved patterns</h2>
+        <ul id="learning-patterns"></ul>
+      </section>
+      <section>
+        <h2>Saved suggestions</h2>
+        <ul id="learning-suggestions"></ul>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

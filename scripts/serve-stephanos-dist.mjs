@@ -1,4 +1,7 @@
+import { evaluateServedBuildIdentity } from '../shared/runtime/buildParity.mjs';
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { resolveBattleBridgeGitExecution } from '../shared/agents/battleBridgeExecutionBoundaryV1.mjs';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import net from 'node:net';
@@ -8,7 +11,9 @@ import {
   repoRoot,
   stephanosDistIndexPath,
   readDistMetadataJson,
+  extractEmbeddedHtmlMetadata,
   stephanosDistMetadataPath,
+  resolveSpatialBridgeDistIconPath,
 } from './stephanos-build-utils.mjs';
 import { createStephanosLocalUrls } from '../shared/runtime/stephanosLocalUrls.mjs';
 import { getSystemPanelToggleDefinitions } from '../shared/runtime/systemPanelToggleRegistry.mjs';
@@ -149,9 +154,9 @@ function readRuntimeStatus() {
   }
 }
 
-function buildRuntimeStatusPayload() {
+function buildRuntimeStatusPayload(snapshot) {
   const launcherStatus = readRuntimeStatus();
-  const buildMetadata = existsSync(stephanosDistMetadataPath) ? readDistMetadataJson() : null;
+  const buildMetadata = snapshot ? snapshot.metadata || null : (existsSync(stephanosDistMetadataPath) ? readDistMetadataJson() : null);
   const toggleRegistry = getSystemPanelToggleDefinitions();
 
   return {
@@ -169,10 +174,10 @@ function buildRuntimeStatusPayload() {
   };
 }
 
-function buildHealthPayload() {
+function buildHealthPayload(snapshot) {
   const distEntryExists = existsSync(stephanosDistIndexPath);
   const distMetadataExists = existsSync(stephanosDistMetadataPath);
-  const buildMetadata = distMetadataExists ? readDistMetadataJson() : null;
+  const buildMetadata = snapshot ? snapshot.metadata || null : (distMetadataExists ? readDistMetadataJson() : null);
 
   return {
     ok: distEntryExists,
@@ -394,6 +399,43 @@ async function requestExistingServerRestart({
   }
 }
 
+// The new unavailable-listener path consumes untrusted bytes before it can
+// establish canonical identity. Bound actual decoded bytes and the entire body
+// read; Content-Length and a complete JSON prefix are not completion evidence.
+const UNAVAILABLE_HEALTH_MAX_BYTES = 64 * 1024;
+const UNAVAILABLE_HEALTH_READ_MS = 4_000;
+async function readUnavailableHealthPayload(response) {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const deadline = performance.now() + UNAVAILABLE_HEALTH_READ_MS;
+  let timer;
+  const expired = new Promise(resolve => {
+    timer = setTimeout(() => resolve(null), UNAVAILABLE_HEALTH_READ_MS);
+  });
+  const chunks = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      if (performance.now() >= deadline) return null;
+      const part = await Promise.race([reader.read(), expired]);
+      if (!part || performance.now() >= deadline) return null;
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes > UNAVAILABLE_HEALTH_MAX_BYTES) return null;
+      chunks.push(Buffer.from(part.value));
+    }
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, bytes));
+    if (performance.now() >= deadline) return null;
+    const payload = JSON.parse(text);
+    return performance.now() < deadline ? payload : null;
+  } finally {
+    clearTimeout(timer);
+    // Cancellation itself must not become another unbounded wait on failure.
+    try { void reader.cancel().catch(() => {}); } catch {}
+    reader.releaseLock();
+  }
+}
+
 async function probeExistingStephanosServer(expectedRuntimeMarker) {
   try {
     const probeOrigin = new URL(healthUrl).origin;
@@ -413,7 +455,19 @@ async function probeExistingStephanosServer(expectedRuntimeMarker) {
     ]);
 
     if (!healthResponse.ok) {
-      return { reusable: false };
+      // A canonical not-current response can identify a listener for the
+      // existing guarded restart, but can never qualify healthy process reuse.
+      // Do not follow its runtimeUrl or retain arbitrary response fields.
+      if (healthResponse.status !== 503) return { reusable: false };
+      const payload = await readUnavailableHealthPayload(healthResponse);
+      const knownFreshnessFailure =
+        (payload?.buildFreshness === 'UNKNOWN' && ['SERVED_SOURCE_HEAD_UNPROVEN', 'SERVED_BUILD_IDENTITY_UNPROVEN'].includes(payload?.blocker)) ||
+        (payload?.buildFreshness === 'STALE' && payload?.blocker === 'SERVED_BUILD_SOURCE_MISMATCH');
+      if (payload?.service !== 'stephanos-dist-server' || payload?.staticRootPath !== staticRootPath ||
+        payload?.distMountPath !== distMountPath || payload?.ok !== false || payload?.runtimeBuildCurrent !== false ||
+        payload?.ignitionRestart?.supported !== true || !knownFreshnessFailure) return { reusable: false };
+      return { reusable: false, healthStatusCode: healthResponse.status,
+        payload: { service: payload.service, staticRootPath: payload.staticRootPath, distMountPath: payload.distMountPath } };
     }
 
     const payload = await healthResponse.json();
@@ -551,6 +605,9 @@ async function probeLauncherCriticalSourceTruth(origin) {
 }
 
 function resolveRequestFile(requestPath) {
+  const generatedIconPath = resolveSpatialBridgeDistIconPath(requestPath);
+  if (generatedIconPath) return { filePath: generatedIconPath };
+
   if (requestPath === '/apps/stephanos/dist') {
     return { redirectTo: distMountPath };
   }
@@ -636,23 +693,83 @@ export async function shutdownServerForRestart(server, {
   return { closed: true, exited: true };
 }
 
+// No authority cache: overlapping requests share only an in-flight capture.
+// A wedged Git reader cannot block the event loop, restart route or health
+// response indefinitely. The fixed Git boundary cannot launch repo helpers.
+export function readServedRuntimeHead({ execFileImpl = execFile } = {}) {
+  return new Promise(resolveHead => {
+    let child, settled = false;
+    const finish = value => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      resolveHead(value);
+    };
+    const deadline = setTimeout(() => {
+      finish('');
+      try { child?.kill(); child?.unref(); } catch { /* identity stays unknown */ }
+    }, 1000);
+    try {
+      const git = resolveBattleBridgeGitExecution();
+      child = execFileImpl(git.executable, [...git.fixedConfigArgs, 'rev-parse', 'HEAD'], {
+        cwd: repoRoot, env: git.environment, shell: false, windowsHide: true,
+        encoding: 'utf8', timeout: 1000, maxBuffer: 4096,
+      }, (error, stdout) => {
+        const value = String(stdout || '').trim();
+        finish(!error && /^[a-f0-9]{40}$/.test(value) ? value : '');
+      });
+    } catch { finish(''); }
+  });
+}
+
+export async function readServedRuntimeBuildSnapshot({
+  readHead = readServedRuntimeHead,
+  readMetadata = readDistMetadataJson,
+  readIndex = () => readFileSync(stephanosDistIndexPath),
+} = {}) {
+  try {
+    const expectedHead=await readHead();
+    if (!/^[a-f0-9]{40}$/.test(expectedHead || '')) return {};
+    const metadata=readMetadata();
+    const indexBytes=readIndex();
+    const embeddedMetadata=extractEmbeddedHtmlMetadata(indexBytes.toString('utf8'));
+    return {expectedHead, observedHead:await readHead(), metadata, embeddedMetadata, indexBytes};
+  } catch { return {}; }
+}
+
 export function createStephanosDistServer({
   shutdownForRestart = shutdownServerForRestart,
+  visibilitySnapshot = null,
+  readRuntimeSnapshot = readServedRuntimeBuildSnapshot,
 } = {}) {
   let server;
-  server = createServer((request, response) => {
+  let captureInFlight = null;
+  server = createServer(async (request, response) => {
+    if (visibilitySnapshot) {
+      return serveVisibilitySnapshot(request, response, visibilitySnapshot);
+    }
     if (request.method === 'OPTIONS') {
       response.writeHead(204, baseHeaders);
       response.end();
       return;
     }
 
+    const runtimeSnapshot = () => {
+      if (!captureInFlight) {
+        captureInFlight = Promise.resolve().then(readRuntimeSnapshot)
+          .then(snapshot => ({ ...snapshot, freshness: evaluateServedBuildIdentity(snapshot) }))
+          .catch(() => ({ freshness: { current: false, state: 'UNKNOWN', blocker: 'SERVED_BUILD_IDENTITY_UNPROVEN' } }))
+          .finally(() => { captureInFlight = null; });
+      }
+      return captureInFlight;
+    };
     if ((request.url || '').startsWith('/__stephanos/health')) {
-      response.writeHead(200, {
+      const snapshot=await runtimeSnapshot();
+      response.writeHead(snapshot.freshness.current ? 200 : 503, {
         ...baseHeaders,
         'Content-Type': 'application/json; charset=utf-8',
       });
-      response.end(`${JSON.stringify(buildHealthPayload(), null, 2)}\n`);
+      response.end(`${JSON.stringify({...buildHealthPayload(snapshot), ok:snapshot.freshness.current, runtimeBuildCurrent:snapshot.freshness.current, buildFreshness:snapshot.freshness.state, blocker:snapshot.freshness.blocker}, null, 2)}\n`);
       return;
     }
     if ((request.url || '').startsWith('/__stephanos/restart')) {
@@ -704,17 +821,20 @@ export function createStephanosDistServer({
       return;
     }
     if ((request.url || '').startsWith('/__stephanos/source-truth')) {
+      const sourceSnapshot=await runtimeSnapshot();
       response.writeHead(200, {
         ...baseHeaders,
         'Content-Type': 'application/json; charset=utf-8',
       });
-      const healthPayload = buildHealthPayload();
+      const healthPayload = buildHealthPayload(sourceSnapshot);
       const launcherCriticalSourceTruth = getLauncherCriticalSourceTruth();
       response.end(`${JSON.stringify({
         runtimeMarker: healthPayload.runtimeMarker || null,
         buildTimestamp: healthPayload.buildTimestamp || null,
-        sourceTruthAvailable: launcherCriticalSourceTruth.every((entry) => entry.exists === true),
-        sourceDistParityOk: null,
+        sourceTruthAvailable: sourceSnapshot.freshness.current && launcherCriticalSourceTruth.every((entry) => entry.exists === true),
+        sourceDistParityOk: sourceSnapshot.freshness.current ? null : false,
+        buildFreshness:sourceSnapshot.freshness.state,
+        blocker:sourceSnapshot.freshness.blocker,
         launcherCriticalSourceTruth,
         checkedAt: new Date().toISOString(),
       }, null, 2)}\n`);
@@ -766,16 +886,39 @@ export function createStephanosDistServer({
     const requestUrl = new URL(request.url || '/', `http://${host}:${port}`);
 
     if (requestUrl.pathname === '/apps/stephanos/runtime-status.json') {
-      response.writeHead(200, {
+      const snapshot=await runtimeSnapshot();
+      response.writeHead(snapshot.freshness.current ? 200 : 503, {
         ...baseHeaders,
         'Content-Type': 'application/json; charset=utf-8',
       });
-      response.end(`${JSON.stringify(buildRuntimeStatusPayload(), null, 2)}
+      const runtimeStatus = buildRuntimeStatusPayload(snapshot);
+      response.end(`${JSON.stringify({...runtimeStatus, state:snapshot.freshness.current ? (runtimeStatus.state || 'ready') : 'stale', runtimeMarker:snapshot.metadata?.runtimeMarker || null, gitCommit:snapshot.metadata?.gitCommit || null, runtimeBuildCurrent:snapshot.freshness.current, blocker:snapshot.freshness.blocker}, null, 2)}
 `);
       return;
     }
 
+    // A slash on the legacy launcher filename breaks its relative module URL.
+    if (requestUrl.pathname === '/index.html/') {
+      sendRedirect(response, '/index.html' + requestUrl.search);
+      return;
+    }
+
     const { redirectTo, filePath } = resolveRequestFile(requestUrl.pathname);
+    if (filePath && (filePath.toLowerCase() === stephanosDistIndexPath.toLowerCase() || filePath.toLowerCase().startsWith(resolve(repoRoot, 'apps', 'stephanos', 'dist').toLowerCase() + normalize('/')))) {
+      const snapshot=await runtimeSnapshot();
+      if(!snapshot.freshness.current) {
+        response.writeHead(503,{...baseHeaders,'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'});
+        response.end('Stephanos UI rebuild required: '+snapshot.freshness.blocker+'. Use the existing guarded Ignition repair.');
+        return;
+      }
+      if(filePath.toLowerCase()===stephanosDistIndexPath.toLowerCase() && snapshot.indexBytes) {
+        response.writeHead(200,{...baseHeaders,'Content-Type':'text/html; charset=utf-8','Content-Length':snapshot.indexBytes.length});
+        response.end(snapshot.indexBytes);
+        return;
+      }
+    }
+
+
 
     if (redirectTo) {
       sendRedirect(response, redirectTo);
@@ -813,6 +956,48 @@ export function createStephanosDistServer({
     createReadStream(filePath).pipe(response);
   });
   return server;
+}
+
+// A separately admitted start-only profile of this existing server. It has no
+// filesystem fallback, proxy, restart endpoint or network-probe/control route.
+// Bytes are captured and verified before binding, so later disk edits cannot
+// silently change the approved static surface.
+export function serveVisibilitySnapshot(request, response, snapshot) {
+  const headers = {
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  };
+  const reply = (status, type, bytes) => {
+    response.writeHead(status, { ...headers, 'Content-Type': type, 'Content-Length': Buffer.byteLength(bytes) });
+    response.end(request.method === 'HEAD' ? undefined : bytes);
+  };
+  if (!['GET', 'HEAD'].includes(request.method))
+    return reply(405, 'application/json', JSON.stringify({ ok: false, blocker: 'FRONTEND_VISIBILITY_CONTROLS_DISABLED' }));
+  let pathname;
+  try { pathname = new URL(request.url, 'http://127.0.0.1:4173').pathname; }
+  catch { return reply(400, 'text/plain', 'Invalid path'); }
+  if (pathname === '/__stephanos/health')
+    return reply(200, 'application/json', JSON.stringify(snapshot.receipt));
+  if (pathname === '/__stephanos/source-truth')
+    return reply(200, 'application/json', JSON.stringify({
+      sourceTruthAvailable: snapshot.receipt.launcherCriticalSourceTruth?.length === 4
+        && snapshot.receipt.launcherCriticalSourceTruth.every(entry => entry.exists === true), sourceDistParityOk: null,
+      launcherCriticalSourceTruth: snapshot.receipt.launcherCriticalSourceTruth,
+      mode: 'visibility-only',
+    }));
+  if (pathname === '/apps/stephanos/runtime-status.json')
+    return reply(200, 'application/json', JSON.stringify({
+      state: 'degraded', mode: 'visibility-only',
+      runtimeMarker: snapshot.receipt.runtimeMarker, gitCommit: snapshot.receipt.existingBuildHead,
+      buildTimestamp: snapshot.receipt.buildTimestamp,
+      message: 'Static visibility only. Controls disabled; repair custody and service health remain unverified.',
+    }));
+  const key = pathname === '/' ? 'index.html' : pathname.slice(1);
+  const bytes = snapshot.files.get(key) || (pathname.endsWith('/') ? snapshot.files.get(key + 'index.html') : null);
+  if (!bytes) return reply(404, 'text/plain', 'Not found');
+  return reply(200, resolveContentType(key), bytes);
 }
 
 export async function startFreshServerAfterPortClose({
@@ -1026,3 +1211,5 @@ if (isMainModule) {
     }
   });
 }
+
+// Fixed frontend source admission requires canonical LF deployment bytes.

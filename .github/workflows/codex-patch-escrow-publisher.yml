@@ -145,6 +145,28 @@ jobs:
           mkdir -p "${{ runner.temp }}/patch-escrow-isolated-workspace" "${{ runner.temp }}/patch-escrow-validation-report" "${{ runner.temp }}/patch-escrow-validated"
           cp -a "$GITHUB_WORKSPACE/." "${{ runner.temp }}/patch-escrow-isolated-workspace/"
 
+      - name: Build the credential-free validator image with pinned PowerShell
+        shell: bash
+        run: |
+          context="$(mktemp -d "${{ runner.temp }}/patch-escrow-image.XXXXXX")"
+          trap 'rm -rf -- "$context"' EXIT
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            'https://github.com/PowerShell/PowerShell/releases/download/v7.4.22/powershell-7.4.22-linux-x64.tar.gz' \
+            --output "$context/powershell.tar.gz"
+          (cd "$context" && printf '%s  %s\n' '9de443bef974f219c98a33b0f4096aace7f30b42188f37a1b14c5da7e82c8a6a'             powershell.tar.gz | sha256sum --check --strict)
+          docker build --tag stephanos-patch-escrow-validator:local --file - "$context" <<'DOCKERFILE'
+          FROM node:22-bookworm@sha256:8a34c4ab3ea2c5cd194f07e317b2a8f09461d3c8b05c4e34c8ccd56d56024c4d
+          RUN apt-get update && apt-get install --yes --no-install-recommends libicu72 libssl3 libgssapi-krb5-2 zlib1g && rm -rf /var/lib/apt/lists/*
+          COPY powershell.tar.gz /tmp/powershell.tar.gz
+          RUN mkdir -p /opt/powershell && tar -xzf /tmp/powershell.tar.gz -C /opt/powershell --no-same-owner && rm /tmp/powershell.tar.gz && ln -s /opt/powershell/pwsh /usr/local/bin/pwsh
+          ENV POWERSHELL_TELEMETRY_OPTOUT=1
+          DOCKERFILE
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,size=32m \
+            --env HOME=/tmp --env XDG_CACHE_HOME=/tmp --env XDG_CONFIG_HOME=/tmp --env XDG_DATA_HOME=/tmp \
+            stephanos-patch-escrow-validator:local pwsh -NoLogo -NoProfile -NonInteractive \
+              -Command 'if ($PSVersionTable.PSVersion.ToString() -ne "7.4.22") { exit 1 }'
+
       - name: Revalidate and test inside a credential-free PID namespace
         run: |
           docker run --rm \
@@ -163,7 +185,9 @@ jobs:
             --env GIT_CONFIG_VALUE_0=/workspace \
             --mount type=bind,src="${{ runner.temp }}/patch-escrow-isolated-workspace",dst=/workspace \
             --mount type=bind,src="${{ runner.temp }}/patch-escrow-prepared",dst=/input,readonly \
-            node:22-bookworm@sha256:8a34c4ab3ea2c5cd194f07e317b2a8f09461d3c8b05c4e34c8ccd56d56024c4d \
+            --env XDG_CACHE_HOME=/tmp/patch-escrow-pwsh-cache \
+            --env XDG_DATA_HOME=/tmp/patch-escrow-pwsh-data \
+            stephanos-patch-escrow-validator:local \
             node scripts/codex-patch-escrow-validate-prepared.mjs \
               /input/patch-escrow-prepared.json \
             > "${{ runner.temp }}/patch-escrow-validation-report/validation-report.json"

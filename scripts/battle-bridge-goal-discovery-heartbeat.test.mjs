@@ -1,8 +1,229 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { refreshForgeLifeboatCapacity } from '../stephanos-server/services/forgeLifeboatCapacityService.js';
 
-import { runBattleBridgeGoalDiscoveryHeartbeat } from './battle-bridge-goal-discovery-heartbeat.mjs';
+import { runBattleBridgeCapacityObservationHeartbeat, runBattleBridgeGoalDiscoveryHeartbeat as runActualHeartbeat } from './battle-bridge-goal-discovery-heartbeat.mjs';
+const runBattleBridgeGoalDiscoveryHeartbeat = options => runActualHeartbeat({ readWorkerHeartbeatAgeMs: () => 0, ...options });
+
+const CAPACITY_HEAD = 'a'.repeat(40);
+const capacityEvidence = () => ({ capacityObservationAllowed: true, observationOnly: true,
+  workAuthorized: false, sourceHead: CAPACITY_HEAD, pid: 123,
+  launchIdentityId: 'b'.repeat(64), workerStartedAtUtc: '2026-11-17T17:00:00Z' });
+
+test('closed capacity phase invokes only the existing Forge producer and retains a governor hold', async () => {
+  const calls = [];
+  const forbidden = () => assert.fail('capacity phase reached an execution capability');
+  const result = await runBattleBridgeCapacityObservationHeartbeat({ expectedSourceHead: CAPACITY_HEAD,
+    readWorkerObservation: async options => { assert.equal(options.expectedSourceHead, CAPACITY_HEAD); calls.push('observe'); return capacityEvidence(); },
+    refreshLifeboatCapacity: async options => {
+      calls.push('forge'); assert.ok(options.probeTimeoutMs > 0 && options.probeTimeoutMs <= 28000);
+      return { ok: false, available: false, reason: 'FORGE_LIFEBOAT_RESOURCE_GOVERNOR_HOLD' };
+    },
+    refreshGithubLifeboat: forbidden, refreshGithubLifeboatClaimAck: forbidden,
+    refreshCommanderCapacity: forbidden, refreshSovereignCapacity: forbidden,
+    refreshOpenClawCapacity: forbidden, conveyor: forbidden, buildClaimedGoal: forbidden,
+  });
+  assert.deepEqual(calls, ['observe', 'forge', 'observe']);
+  assert.equal(result.ok, false);
+  assert.equal(result.blocker, 'FORGE_LIFEBOAT_RESOURCE_GOVERNOR_HOLD');
+  assert.equal(result.admissionAttempted, false);
+  assert.equal(result.sourceBuildAttempted, false);
+  assert.equal(result.idleProven, false);
+  assert.equal(result.physicalExclusionGranted, false);
+  assert.equal(result.workAuthorized, false);
+});
+
+async function simulatedColdCapacityProbe(t, {
+  preflightMs = 1000, sourceMs = 500, coldProbeMs = 15000, afterProbeState = '',
+} = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'capacity-cold-probe-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const paths = { repoRoot: join(root, 'repo'), workspaceRoot: join(root, 'workspace') };
+  const governorPath = join(paths.workspaceRoot, 'vr', 'vr-resource-governor-current.json');
+  await mkdir(join(paths.workspaceRoot, 'vr'), { recursive: true });
+  const governor = { schemaVersion: 'stephanos.vr-resource-governor.v1', governorVersion: 3,
+    updatedAtUtc: new Date().toISOString(), phase: 'NORMAL', active: false,
+    flatGameActive: false, airLinkActive: false, realAirLinkActive: false,
+    virtualAirLinkTestActive: false, prepareLeaseActive: false,
+    nativeProbeCustodyHeld: false, dependencyObservationKnown: true,
+    localModelAllowed: true, heavyModelAllowed: true, evictionHealthy: true };
+  await writeFile(governorPath, JSON.stringify(governor));
+
+  let clock = 0, observations = 0, activeTimer = null;
+  const timeouts = [], observationBudgets = [], proofs = [], publications = [];
+  // Exercise the actual producer and AbortController boundary without sleeping
+  // or contacting Ollama. Only the probe's elapsed time and HTTP response are fixtures.
+  t.mock.method(globalThis, 'setTimeout', (callback, timeoutMs) => {
+    assert.equal(activeTimer, null);
+    timeouts.push(timeoutMs);
+    activeTimer = { callback, deadline: clock + timeoutMs };
+    return activeTimer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', timer => {
+    assert.equal(timer, activeTimer);
+    activeTimer = null;
+  });
+  const result = await runBattleBridgeCapacityObservationHeartbeat({ paths,
+    expectedSourceHead: CAPACITY_HEAD, budgetMs: 60000, nowMs: () => clock,
+    readWorkerObservation: async options => {
+      observationBudgets.push(options.remainingMs());
+      observations++;
+      clock += observations === 1 ? preflightMs : 500;
+      return { ...capacityEvidence(), ...(observations > 1 && afterProbeState === 'identity' ? { pid: 124 } : {}) };
+    },
+    refreshLifeboatCapacity: options => refreshForgeLifeboatCapacity({ ...options,
+      readSourceHead: async () => { await Promise.resolve(); clock += sourceMs; return CAPACITY_HEAD; },
+      fetchImpl: async (_url, request) => {
+        assert.equal(request.signal.aborted, false);
+        assert.ok(activeTimer);
+        if (clock + coldProbeMs >= activeTimer.deadline) {
+          clock = activeTimer.deadline;
+          activeTimer.callback();
+          assert.equal(request.signal.aborted, true);
+          const error = new Error('simulated cold probe exceeded its allocated deadline');
+          error.name = 'AbortError';
+          throw error;
+        }
+        await Promise.resolve();
+        clock += coldProbeMs;
+        if (afterProbeState === 'custody') {
+          await writeFile(governorPath, JSON.stringify({ ...governor, nativeProbeCustodyHeld: true }));
+        }
+        return { ok: true, text: async () => JSON.stringify({ done: true, response: 'LANE6_READY' }) };
+      },
+      readQueue: async () => [],
+      writeProof: async proof => { proofs.push(proof); return { ok: true }; },
+      publishCapacity: async observation => {
+        publications.push(observation);
+        return { finalVerdict: 'GITHUB_CONTINUITY_CAPACITY_PUBLISHED' };
+      },
+    }),
+  });
+  assert.equal(activeTimer, null, 'the actual probe clears its timeout after completion or abort');
+  for (const flag of ['admissionAttempted', 'sourceBuildAttempted', 'idleProven',
+    'physicalExclusionGranted', 'workAuthorized', 'mergeAuthority', 'runtimeMutationAuthority']) {
+    assert.equal(result[flag], false, flag);
+  }
+  return { result, clock, observations, timeouts, observationBudgets, proofs, publications };
+}
+
+test('simulated cold capacity POST can outlast ten seconds inside the unchanged thirty-second stage', async t => {
+  const observed = await simulatedColdCapacityProbe(t);
+  assert.equal(observed.result.ok, true);
+  assert.equal(observed.result.finalVerdict, 'CAPACITY_OBSERVATION_COMPLETE');
+  assert.equal(observed.result.sourceHead, CAPACITY_HEAD);
+  assert.equal(observed.result.workerObservationProven, true);
+  assert.deepEqual(observed.timeouts, [26500], 'source/preflight time and both reserves reduce the actual POST deadline');
+  assert.deepEqual(observed.observationBudgets, [29000, 12500]);
+  assert.equal(observed.clock, 17000);
+  assert.equal(observed.proofs.length, 1);
+  assert.equal(observed.publications.length, 1);
+  assert.ok(30000 - observed.clock >= 1000, 'the caller cannot expand the stage or spend the wrapper cleanup reserve');
+});
+
+test('longer capacity observation preserves shrinking deadlines, native custody and final launch identity', async t => {
+  await t.test('slow preflight reduces the POST allocation below ten seconds', async t => {
+    const observed = await simulatedColdCapacityProbe(t, { preflightMs: 19000, sourceMs: 1500, coldProbeMs: 4000 });
+    assert.equal(observed.result.ok, true);
+    assert.deepEqual(observed.timeouts, [7500]);
+    assert.equal(observed.clock, 25000);
+  });
+  await t.test('expiry aborts the real probe and prevents proof or capacity publication', async t => {
+    const observed = await simulatedColdCapacityProbe(t, { coldProbeMs: 30000 });
+    assert.equal(observed.result.ok, false);
+    assert.equal(observed.result.blocker, 'FORGE_LIFEBOAT_CAPACITY_BUDGET_EXHAUSTED');
+    assert.equal(observed.result.capacityObservationProven, false);
+    assert.equal(observed.proofs.length, 0);
+    assert.equal(observed.publications.length, 0);
+    assert.ok(30000 - observed.clock >= 1000);
+  });
+  await t.test('a native custody hold appearing during the probe prevents READY publication', async t => {
+    const observed = await simulatedColdCapacityProbe(t, { afterProbeState: 'custody' });
+    assert.equal(observed.result.ok, false);
+    assert.equal(observed.result.blocker, 'FORGE_LIFEBOAT_RESOURCE_GOVERNOR_HOLD');
+    assert.equal(observed.result.capacityObservationProven, false);
+    assert.equal(observed.publications.length, 0);
+  });
+  await t.test('changed worker identity retains the independent producer result but cannot complete the stage', async t => {
+    const observed = await simulatedColdCapacityProbe(t, { afterProbeState: 'identity' });
+    assert.equal(observed.result.ok, false);
+    assert.equal(observed.result.blocker, 'CAPACITY_OBSERVATION_WORKER_CHANGED');
+    assert.equal(observed.result.capacityObservationProven, false);
+    assert.equal(observed.result.workerObservationProven, false);
+    assert.equal(observed.result.lifeboatCapacity.available, true);
+    assert.equal(observed.publications.length, 1);
+  });
+});
+
+test('capacity stage checks its whole remaining budget before probe and after awaited production', async () => {
+  for (const expireAt of ['identity', 'producer']) {
+    let clock = 0, probes = 0;
+    const result = await runBattleBridgeCapacityObservationHeartbeat({ expectedSourceHead: CAPACITY_HEAD,
+      budgetMs: 5000, nowMs: () => clock,
+      readWorkerObservation: async () => { if (expireAt === 'identity') clock = 5000; return capacityEvidence(); },
+      refreshLifeboatCapacity: async () => { probes++; clock = 5000; return { ok: true, available: true }; },
+    });
+    assert.equal(result.blocker, 'CAPACITY_OBSERVATION_BUDGET_EXHAUSTED');
+    assert.equal(probes, expireAt === 'identity' ? 0 : 1);
+    assert.equal(result.admissionAttempted, false);
+    assert.equal(result.capacityObservationProven, false);
+    if (expireAt === 'producer') assert.equal(result.lifeboatCapacity.available, true,
+      'an expired caller cannot erase the producer result');
+  }
+});
+
+test('real Forge producer receives a reducing deadline after source await and retains time for final observation and cleanup', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'capacity-observation-deadline-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const paths = { repoRoot: join(root, 'repo'), workspaceRoot: join(root, 'workspace') };
+  await mkdir(join(paths.workspaceRoot, 'vr'), { recursive: true });
+  await writeFile(join(paths.workspaceRoot, 'vr', 'vr-resource-governor-current.json'), JSON.stringify({
+    schemaVersion: 'stephanos.vr-resource-governor.v1', governorVersion: 3,
+    updatedAtUtc: new Date().toISOString(), phase: 'NORMAL', active: false,
+    flatGameActive: false, airLinkActive: false, realAirLinkActive: false,
+    virtualAirLinkTestActive: false, prepareLeaseActive: false,
+    nativeProbeCustodyHeld: false, dependencyObservationKnown: true,
+    localModelAllowed: true, heavyModelAllowed: true, evictionHealthy: true,
+  }));
+  let clock = 0, producerCalls = 0;
+  const observationBudgets = [];
+  const forbidden = () => assert.fail('exhausted source observation reached a model probe or publication');
+  const result = await runBattleBridgeCapacityObservationHeartbeat({ paths,
+    expectedSourceHead: CAPACITY_HEAD, budgetMs: 5000, nowMs: () => clock,
+    readWorkerObservation: async options => { observationBudgets.push(options.remainingMs()); return capacityEvidence(); },
+    refreshLifeboatCapacity: async options => {
+      producerCalls++;
+      assert.equal(options.remainingMs(), 3000);
+      return refreshForgeLifeboatCapacity({ ...options,
+        readSourceHead: async () => { await Promise.resolve(); clock = 3990; return CAPACITY_HEAD; },
+        fetchImpl: forbidden, probeLocalBuilder: undefined,
+        writeProof: forbidden, publishCapacity: forbidden,
+      });
+    },
+  });
+  assert.equal(producerCalls, 1);
+  assert.deepEqual(observationBudgets, [4000, 10]);
+  assert.equal(result.ok, false);
+  assert.equal(result.lifeboatCapacity.reason, 'FORGE_LIFEBOAT_CAPACITY_BUDGET_EXHAUSTED');
+  assert.equal(result.capacityObservationProven, false);
+  assert.equal(result.admissionAttempted, false);
+  assert.ok(5000 - clock >= 1000, 'the stage retains wrapper/debt/cleanup time');
+});
+
+test('invalid or backward stage clocks cannot start a capacity producer', async () => {
+  for (const invalid of [NaN, Infinity, -1]) {
+    let clock = 0;
+    const result = await runBattleBridgeCapacityObservationHeartbeat({
+      expectedSourceHead: CAPACITY_HEAD, budgetMs: 5000, nowMs: () => clock,
+      readWorkerObservation: async () => { clock = invalid; return capacityEvidence(); },
+      refreshLifeboatCapacity: () => assert.fail('invalid clock reached generation'),
+    });
+    assert.equal(result.blocker, 'CAPACITY_OBSERVATION_BUDGET_EXHAUSTED');
+  }
+});
 
 const lifeboatReady = async () => ({
   ok: true,
@@ -948,4 +1169,37 @@ test('configured Shared Workspace is preserved for provider-neutral execution re
   });
   assert.equal(observedBuilderOptions.sharedWorkspaceRoot, configuredWorkspace);
   assert.equal(observedBuilderOptions.env.STEPHANOS_SHARED_AGENT_WORKSPACE, configuredWorkspace);
+});
+
+test('custody expiring inside lifeboat await prevents claim acknowledgement and remaining pre-sweep work', async () => {
+  let fresh = true; const calls = [];
+  const result = await heartbeat({ readWorkerHeartbeatAgeMs: () => fresh ? 119999 : 120001,
+    refreshGithubLifeboat: async options => {
+      assert.equal(options.readWorkerHeartbeatAgeMs(), 119999);
+      await Promise.resolve(); fresh = false; return githubLifeboatReady();
+    },
+    refreshGithubLifeboatClaimAck: async () => { calls.push('ack'); },
+    refreshLifeboatCapacity: async () => { calls.push('capacity'); },
+    conveyor: async () => { calls.push('claim'); },
+  });
+  assert.equal(result.blocker, 'MISSION_WORKER_CUSTODY_UNPROVEN');
+  assert.deepEqual(calls, []);
+});
+
+
+test('production heartbeat retains pending pickup without claiming or executing a source build inline', async()=>{
+ const missionId='critical-1557-elastic-goal';
+ const result=await heartbeat({
+  maxWorkConservingAttempts:1,
+  conveyor:async()=>({ok:true,classification:'ELASTIC_MISSION_ADMITTED',elasticAdmission:{runnableMissions:[{missionId}],selectedMission:{missionId}}}),
+  builderOptions:{claimNext:()=>assert.fail('short heartbeat cannot claim source'),
+    runCommand:()=>assert.fail('short heartbeat cannot execute source'),
+    localModelFetchImpl:()=>assert.fail('short heartbeat cannot invoke model')},
+  publishTrack:async()=>({ok:true}),
+ });
+ assert.equal(result.sourceBuild.processed,false);
+ assert.equal(result.sourceBuild.pickupProven,false);
+ assert.equal(result.sourceBuild.finalVerdict,'CANONICAL_MISSION_WORKER_SOURCE_PICKUP_PENDING');
+ assert.equal(result.materialActionsSucceeded,0);
+ assert.equal(result.noRunnableSourceWorkProven,false);
 });

@@ -6,10 +6,14 @@ import test from 'node:test';
 
 import {
   SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATUS_ID,
+  parityCommandReceipt,
+  SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RESULT_MARKER,
   reconcileSovereignCommanderCapabilityParity,
 } from './sovereign-commander-capability-parity-reconcile.mjs';
 
-test('reconcile proves source construction parity without needing Remote Commander health', async () => {
+import { projectSovereignCapabilityCatalogTruth } from '../shared/agents/sovereignCommanderCapabilityParityV1.mjs';
+
+test('reconcile records source construction mapping without claiming installed parity', async () => {
   const workspaceRoot = await mkdtemp(join(tmpdir(), 'sovereign-parity-'));
   const repoRoot = 'C:/repo';
   const result = await reconcileSovereignCommanderCapabilityParity({
@@ -49,6 +53,9 @@ test('reconcile proves source construction parity without needing Remote Command
   assert.equal(persisted.capabilityParity.duplicateGoalCreationAllowed, false);
   assert.equal(persisted.capabilityCompiler.buildableCapabilityCount, 0);
   assert.equal(persisted.standingGoalMustRemainOpen, true);
+  assert.equal(persisted.capabilityParity.runtimeParityProven, false);
+  assert.equal(persisted.capabilityParity.daemonMayReportGreen, false);
+  assert.doesNotMatch(persisted.summary, /is green|remains green/);
 });
 
 test('canonical parity reconcile persists proposed Skill Forge recipes without starting a builder', async () => {
@@ -84,7 +91,42 @@ test('canonical parity reconcile persists proposed Skill Forge recipes without s
   assert.equal(persisted.mergeAuthority, false);
 });
 
-test('proven parity transition is promoted into Flywheel learning', async () => {
+test('scoped capability metadata publishes through the unchanged secret-field guard without implying acceptance', async () => {
+  const workspaceRoot = await mkdtemp(join(tmpdir(), 'sovereign-scoped-capabilities-'));
+  const operations = ['start-search', 'set-config-value', 'move-file', 'start-process', 'list-devices',
+    'give-feedback-to-desktop-commander', 'write-pdf'];
+  const result = await reconcileSovereignCommanderCapabilityParity({
+    paths: { workspaceRoot, repoRoot: 'C:/repo' },
+    now: new Date('2026-11-06T23:00:00.000Z'),
+    readQueue: async () => operations.map(operation => ({ adapter: 'desktop-commander-direct', item: {
+      missionId: 'critical-2573-scoped-capabilities', actionId: `scope-${operation}`, actionGrant: { operation },
+    } })),
+  });
+  assert.equal(result.ok, true, result.blocker);
+  const persisted = JSON.parse(await readFile(
+    join(workspaceRoot, 'status', `${SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATUS_ID}.json`), 'utf8'));
+  assert.equal(persisted.capabilityParity.parityPresentCount, 3);
+  assert.equal(persisted.capabilityParity.buildableGapCount, 4);
+  assert.equal(persisted.capabilityParity.runtimeParityProven, false);
+  assert.equal(persisted.capabilityParity.daemonMayReportGreen, false);
+  for (const id of ['start-search', 'set-config-value', 'move-file', 'start-process',
+    'give-feedback-to-desktop-commander', 'write-pdf']) {
+    const item = persisted.capabilityParity.capabilities.find(row => row.capabilityId === id);
+    assert.equal(item.privateTransportRequired, true);
+    assert.equal(item.runtimeParityProven, false);
+  }
+  const feedback = persisted.capabilityParity.capabilities.find(row => row.capabilityId === 'give-feedback-to-desktop-commander');
+  assert.equal(feedback.externalVendorDelivery, false);
+  assert.equal(feedback.automaticLearning, false);
+  const pdf = persisted.capabilityParity.capabilities.find(row => row.capabilityId === 'write-pdf');
+  assert.equal(pdf.state, 'BUILDABLE_GAP');
+  assert.equal(pdf.existingPdfEditingSupported, false);
+  assert.equal(pdf.wholeDocumentAtomicityProven, false);
+  assert.equal(persisted.capabilityCompiler.learningCandidates.length, 0);
+  assert.equal(persisted.capabilityCompiler.skillForgeActivationAllowed, false);
+});
+
+test('catalog transition cannot publish a proven-parity Flywheel lesson', async () => {
   const workspaceRoot = await mkdtemp(join(tmpdir(), 'sovereign-parity-learning-'));
   const repoRoot = 'C:/repo';
   const result = await reconcileSovereignCommanderCapabilityParity({
@@ -114,21 +156,13 @@ test('proven parity transition is promoted into Flywheel learning', async () => 
   });
 
   assert.equal(result.ok, true);
-  assert.equal(result.newlyProvenParityCount, 1);
-  assert.equal(result.capabilityCompiler.newlyProvenParityCount, 1);
-  assert.equal(result.flywheelEventPublications.length, 1);
-  assert.equal(result.flywheelEventPublications[0].ok, true);
-  assert.equal(result.flywheelLearning.ok, true);
-
-  const lesson = JSON.parse(await readFile(
-    join(workspaceRoot, 'lessons', 'sovereign-capability-read-file.json'),
-    'utf8',
-  ));
-  assert.equal(lesson.lessonId, 'sovereign-capability-read-file');
-  assert.equal(lesson.engineeringRecord.recordClass, 'REUSABLE_METHOD');
-  assert.match(lesson.engineeringRecord.repairOrMethod, /read_file/);
-  assert.equal(lesson.mergeAuthority, false);
-  assert.equal(lesson.runtimeMutationAllowed, false);
+  assert.equal(result.newlyProvenParityCount, 0);
+  assert.equal(result.ledger.newlyMappedCapabilityCount, 1);
+  assert.equal(result.capabilityCompiler.newlyProvenParityCount, 0);
+  assert.equal(result.flywheelEventPublications.length, 0);
+  assert.equal(result.runtimeParityProven, false);
+  assert.equal(result.daemonMayReportGreen, false);
+  await assert.rejects(readFile(join(workspaceRoot, 'lessons', 'sovereign-capability-read-file.json')), { code: 'ENOENT' });
 });
 
 
@@ -199,6 +233,7 @@ test('retains native gap across aged event and degraded feed using the same stat
     readNativeEvents: async () => ({ records: [], errors: ['EVENT_STORE_UNAVAILABLE'] }),
   });
   assert.equal(degraded.ok, true);
+  assert.equal(parityCommandReceipt(degraded).selectionProgress.sourceHealth, 'DEGRADED');
   assert.equal(degraded.nativeGapSourceHealth, 'DEGRADED');
   assert.equal(degraded.capabilityCompiler.nativeGapCandidateCount, 1);
   assert.equal(degraded.finalVerdict, 'SOVEREIGN_COMMANDER_NATIVE_GAP_INTAKE_DEGRADED');
@@ -286,4 +321,67 @@ test('native inventory overflow survives as an explicit degraded source warning'
   const persisted = JSON.parse(await readFile(join(workspaceRoot, 'status',
     `${SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATUS_ID}.json`), 'utf8'));
   assert.equal(persisted.nativeGapIntake.retentionTruncated, true);
+});
+
+test('mixed backlogs rotate after persisted rounds and retry the same choices after a failed write', async () => {
+  const workspaceRoot = await mkdtemp(join(tmpdir(), 'sovereign-gap-rotation-'));
+  const { createSharedWorkspaceEventRecord } = await import('../shared/agents/sharedAgentWorkspaceStore.mjs');
+  const now = new Date('2026-10-12T11:20:00.000Z');
+  const records = Array.from({ length: 5 }, (_, i) => createSharedWorkspaceEventRecord({
+    eventId: `rotation-gap-${i}`, participantId: 'sovereign-commander',
+    timestampUtc: now.toISOString(), eventKind: 'capability-gap',
+    capabilityFailure: { failureClass: 'CAPABILITY_GAP', genuineCapabilityFailure: true,
+      capabilityId: `native-gap-${i}`, targetRefs: ['goal:#2573'] },
+  }));
+  const options = {
+    paths: { workspaceRoot, repoRoot: 'C:/repo' }, now,
+    readQueue: async () => Array.from({ length: 4 }, (_, i) => ({
+      adapter: 'desktop-commander', item: { operation: `remote-gap-${i}` },
+    })),
+    readNativeEvents: async () => ({ records: [], errors: [] }),
+  };
+  const ids = compiler => compiler.skillForgeCandidates.map(skill => skill.capabilityId);
+  const seen = new Set();
+  let failed;
+  for (let round = 0; round < 5; round++) {
+    if (round === 1) {
+      const failure = await reconcileSovereignCommanderCapabilityParity({
+        ...options, writeStatus: async (_root, _path, record) => {
+          failed = ids(record.capabilityCompiler);
+          return { ok: false, reason: 'simulated-write-failure' };
+        },
+      });
+      assert.equal(failure.ok, false);
+      assert.equal(parityCommandReceipt(failure).ok, false);
+    }
+    const result = await reconcileSovereignCommanderCapabilityParity({
+      ...options, readNativeEvents: async () => ({ records: round ? [] : records, errors: [] }),
+    });
+    assert.equal(result.ok, true, result.blocker);
+    assert.equal(result.nativeGapIntake.retainedCount, 5);
+    assert.equal(result.nativeGapIntake.candidateCount, 2);
+    assert.equal(result.capabilityCompiler.automaticCapabilityConstructionAllowed, false);
+    const marker = SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RESULT_MARKER;
+    const full = JSON.stringify({ ...result, diagnostic: 'x'.repeat(16384) });
+    assert.ok(full.length > 16 * 1024);
+    assert.equal(projectSovereignCapabilityCatalogTruth(result), null);
+    const line = marker + JSON.stringify(parityCommandReceipt(result));
+    assert.ok(Buffer.byteLength(line) < 1024);
+    const parsed = JSON.parse(line.slice(0, 16 * 1024).slice(marker.length));
+    assert.equal(parsed.ok, true);
+    const remote = projectSovereignCapabilityCatalogTruth(parsed);
+    const receipt = projectSovereignCapabilityCatalogTruth(remote);
+    assert.equal(receipt.runtimeParityProven, false);
+    assert.equal(receipt.daemonMayReportGreen, false);
+    assert.deepEqual(receipt.selectionProgress, { nextRound: round + 1,
+      sourceHealth: 'VALIDATED', nativeCandidates: 2, draftCount: 3 });
+    assert.equal(projectSovereignCapabilityCatalogTruth({ ...parsed,
+      selectionProgress: { ...parsed.selectionProgress, draftCount: 4 } }), null);
+    assert.ok(!line.includes('native-gap-'));
+    const selected = ids(result.capabilityCompiler);
+    assert.equal(selected.length, 3);
+    if (round === 1) assert.deepEqual(selected, failed);
+    selected.forEach(id => seen.add(id));
+  }
+  assert.equal(seen.size, 9);
 });

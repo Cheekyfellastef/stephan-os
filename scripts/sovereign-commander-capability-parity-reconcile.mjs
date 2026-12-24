@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   buildSovereignCommanderCapabilityParityLedger,
+  projectSovereignCapabilityCatalogTruth,
 } from '../shared/agents/sovereignCommanderCapabilityParityV1.mjs';
 import {
   compileSovereignCommanderCapabilityPlanV1,
@@ -95,16 +96,19 @@ export async function reconcileSovereignCommanderCapabilityParity({
     }
     const nativeIntakeBlocked = !Array.isArray(nativeEvents?.records)
       || (Array.isArray(nativeEvents?.errors) && nativeEvents.errors.length > 0);
-    const trustedPriorNativeIntake = priorRecord?.schemaVersion === 'shared-agent-workspace-record.v1'
+    const validPriorIntake = priorRecord?.schemaVersion === 'shared-agent-workspace-record.v1'
       && priorRecord?.kind === 'stephanos.shared_workspace.status'
       && priorRecord?.statusId === SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATUS_ID
       && priorRecord?.participantId === 'sovereign-commander'
       && priorRecord?.relatedIssue === '#2573'
-      && priorRecord?.nativeGapIntake?.schemaVersion === SOVEREIGN_NATIVE_GAP_INTAKE_SCHEMA
+      && priorRecord?.nativeGapIntake?.schemaVersion === SOVEREIGN_NATIVE_GAP_INTAKE_SCHEMA;
+    const savedRound = validPriorIntake ? priorRecord.nativeGapIntake.nextSelectionRound : 0;
+    const selectionRound = Number.isSafeInteger(savedRound) && savedRound >= 0 ? savedRound : 0;
+    const trustedPriorNativeIntake = validPriorIntake
       ? (priorRecord.nativeGapIntake.retainedGaps ?? priorRecord.nativeGapIntake.gaps) : [];
     const nativeGapIntake = extractSovereignNativeCapabilityGapsV1(
       nativeIntakeBlocked ? [] : nativeEvents.records,
-      { nowUtc: timestampUtc, priorGaps: trustedPriorNativeIntake },
+      { nowUtc: timestampUtc, priorGaps: trustedPriorNativeIntake, selectionRound },
     );
     // Any already-persisted overflow means we cannot prove the complete
     // outstanding inventory from an aging seven-day event window. Do not
@@ -113,7 +117,7 @@ export async function reconcileSovereignCommanderCapabilityParity({
     const nativeGapInventoryIncomplete = nativeIntakeBlocked
       || nativeGapIntake.retentionTruncated || priorRetentionIncomplete;
     const capabilityCompiler = compileSovereignCommanderCapabilityPlanV1(ledger, {
-      nativeGaps: nativeGapIntake.gaps,
+      nativeGaps: nativeGapIntake.gaps, selectionRound,
     });
     const flywheelEventPublications = [];
     for (const candidate of capabilityCompiler.learningCandidates) {
@@ -173,13 +177,14 @@ export async function reconcileSovereignCommanderCapabilityParity({
         summary: ledger.buildableGapCount > 0
           ? `Sovereign Commander retains ${ledger.buildableGapCount} buildable Remote Commander parity gap(s) under #2573.`
           : nativeGapIntake.candidateCount > 0
-            ? `Sovereign Commander has ${nativeGapIntake.candidateCount} native skill proposals; Remote Commander parity remains green.`
-            : 'Sovereign Commander Remote Commander capability parity is green.',
+            ? `Sovereign Commander has ${nativeGapIntake.candidateCount} native skill proposals; installed Remote Commander parity remains unproven.`
+            : 'Sovereign Commander catalog has no observed buildable gaps; installed capability parity remains unproven.',
         proofRefs: [],
       }),
       capabilityParity: ledger,
       capabilityCompiler,
       nativeGapIntake: Object.freeze({ ...nativeGapIntake,
+        nextSelectionRound: selectionRound === Number.MAX_SAFE_INTEGER ? 0 : selectionRound + 1,
         retentionTruncated: nativeGapInventoryIncomplete && (nativeGapIntake.retentionTruncated || priorRetentionIncomplete),
         sourceHealth: nativeGapInventoryIncomplete ? 'DEGRADED' : 'VALIDATED',
         sourceErrorCount: nativeGapInventoryIncomplete ? Math.max(1, nativeEvents.errors?.length || 0) : 0,
@@ -210,6 +215,7 @@ export async function reconcileSovereignCommanderCapabilityParity({
       ok: true,
       ledger,
       publication,
+      nextSelectionRound: statusRecord.nativeGapIntake.nextSelectionRound,
       canonicalOwnerGoal: ledger.canonicalOwnerGoal,
       retainedCapabilityCount: ledger.retainedCapabilityCount,
       parityPresentCount: ledger.parityPresentCount,
@@ -221,6 +227,7 @@ export async function reconcileSovereignCommanderCapabilityParity({
       flywheelLearning,
       flywheelEventPublications: Object.freeze(flywheelEventPublications),
       boundaryHoldCount: ledger.boundaryHoldCount,
+      ...projectSovereignCapabilityCatalogTruth(ledger),
       ...boundary(),
       finalVerdict: combinedVerdict,
     });
@@ -235,8 +242,27 @@ export async function reconcileSovereignCommanderCapabilityParity({
   }
 }
 
+// The fixed Commander transport clips stdout at 16 KiB. Keep the full
+// inventory in the status file and return only validated, bounded facts.
+export function parityCommandReceipt(result) {
+  if (result?.ok !== true || result.publication?.ok !== true) {
+    return { ok: false, finalVerdict: 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RECONCILE_BLOCKED' };
+  }
+  const catalog = projectSovereignCapabilityCatalogTruth(result.ledger);
+  const receipt = catalog && projectSovereignCapabilityCatalogTruth({
+    ...catalog,
+    selectionProgress: {
+      nextRound: result.nextSelectionRound,
+      sourceHealth: result.nativeGapSourceHealth,
+      nativeCandidates: result.nativeGapIntake?.candidateCount,
+      draftCount: result.capabilityCompiler?.skillForgeCandidates?.length,
+    },
+  });
+  return receipt ? { ok: true, ...receipt } : { ok: false };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const result = await reconcileSovereignCommanderCapabilityParity();
+  const result = parityCommandReceipt(await reconcileSovereignCommanderCapabilityParity());
   process.stdout.write(
     `${SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RESULT_MARKER}${JSON.stringify(result)}\n`,
   );

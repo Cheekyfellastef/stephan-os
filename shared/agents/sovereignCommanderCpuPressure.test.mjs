@@ -1,3 +1,4 @@
+import { CANONICAL_MAILBOX_ISSUE as activeMailboxIssueForTest } from './canonicalMailboxAuthorityV1.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -126,7 +127,7 @@ const CPU_COMMAND = Object.freeze({
   requestId: 'test-fixed-cpu-snapshot',
   operation: 'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION',
   repository: 'Cheekyfellastef/stephan-os',
-  issueNumber: 3149,
+  issueNumber: activeMailboxIssueForTest,
   branch: 'main',
   operatorApproval: 'operator-approved',
   expectedHead: CPU_HEAD,
@@ -204,7 +205,7 @@ function publicCpuReceipt(cpu) {
     requestId: 'cpu-public-proof-test-0001',
     operation: 'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION',
     repository: 'Cheekyfellastef/stephan-os',
-    issueNumber: 3149, branch: 'main',
+    issueNumber: activeMailboxIssueForTest, branch: 'main',
     state: 'DONE',
     expectedHead: CPU_HEAD, processSourceHead: CPU_HEAD,
     proofRefs: [],
@@ -263,4 +264,25 @@ test('public CPU receipt fails closed on untrusted script/path and unknown captu
   assert.equal(missing.result.result.cpuPressure, null);
   const permissionEscalated = JSON.parse(serializeBoundedReceiptJson(publicCpuReceipt(sample({ processTerminationAllowed: true }))));
   assert.equal(permissionEscalated.result.result.cpuPressure, null);
+});
+
+test('CPU snapshot distinguishes measured zero from unmatched, regressed, or missing identity', () => {
+  const projection = (row) => safeCpuPressureSnapshotProjection(envelope(sample({ rows: [{ ...sample().rows[0], ...row }] })), 'cpu-pressure-snapshot');
+  assert.equal(projection({ cpuPercent: 0, sampleMatched: true }).rows[0].cpuPercent, 0);
+  assert.equal(projection({ cpuPercent: null, sampleMatched: false }).rows[0].cpuPercent, null);
+  assert.equal(projection({ cpuPercent: 0, sampleMatched: false }), null);
+  assert.equal(projection({ cpuPercent: 10, sampleMatched: false }), null);
+  assert.equal(projection({ cpuPercent: null, sampleMatched: true }), null);
+  assert.equal(projection({ cpuPercent: 0, sampleMatched: true, startedAtUtc: '' }), null);
+  assert.match(script, /Get-MatchedCpuPercent -BeforeCpu/);
+  assert.match(script, /\$matched = \(\$null -ne \$cpu\)/);
+});
+test('whole-system and browser aggregate CPU cannot coerce unknown evidence into a measured zero', () => {
+  const project = (patch) => safeCpuPressureSnapshotProjection(envelope(sample(patch)), 'cpu-pressure-snapshot');
+  assert.equal(project({ systemCpuMeasured: true, systemCpuPct: 0 }).systemCpuPct, 0);
+  assert.equal(project({ systemCpuMeasured: false, systemCpuPct: null }).systemCpuPct, null);
+  for (const systemCpuPct of ['', '0', false, true, undefined]) assert.equal(project({ systemCpuMeasured: true, systemCpuPct }), null);
+  for (const systemCpuPct of [0, false, undefined]) assert.equal(project({ systemCpuMeasured: false, systemCpuPct }), null);
+  const absent = sample().browserApps.find(a => a.processCount === 0);
+  assert.equal(project({ browserApps: sample().browserApps.map(a => a.app === absent.app ? { ...a, cpuPercent: 1 } : a) }), null);
 });

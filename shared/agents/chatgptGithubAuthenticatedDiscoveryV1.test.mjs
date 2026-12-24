@@ -1,5 +1,9 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { recordBrokeredGithubRateLimitHold } from './githubObservationBrokerV1.mjs';
 import {readChatgptGithubGoalEstateV1 as read, planChatgptGithubAuthenticatedDiscoveryV1 as plan} from './chatgptGithubAuthenticatedDiscoveryV1.mjs';
 const HEAD='a'.repeat(40), OTHER='b'.repeat(40), NOW='2026-10-14T18:00:00.000Z';
 const pr=(number,path,rest={})=>({number,baseRefName:'main',headRefName:`task/${number}`,headRefOid:HEAD,files:{totalCount:1,pageInfo:{hasNextPage:false},nodes:[{path}]},...rest});
@@ -10,7 +14,9 @@ const response=(prs=[],{main=HEAD,title='Provider-neutral build and review conti
   }}}),
 });
 const fake=(...responses)=>{const seen=[];let i=0;return {seen,fetchImpl:async (url,options)=>{seen.push({url,...options});return responses[i++];}}};
-const base={issueNumber:1574,token:'test-only-not-a-real-token',nowUtc:NOW};
+const workspaceRoot=mkdtempSync(join(tmpdir(),'github-discovery-'));
+after(()=>rmSync(workspaceRoot,{recursive:true,force:true}));
+const base={workspaceRoot,issueNumber:1574,token:'test-only-not-a-real-token',nowUtc:NOW};
 test('fixed read-only query reads complete PR estate and real issue metadata',async()=>{
   const f=fake(response([pr(1,'docs/alpha.md'),pr(2,'shared/a.test.mjs')]));
   const r=await read({...base,fetchImpl:f.fetchImpl});
@@ -99,4 +105,27 @@ test('rejects closed issue, malformed candidate set and executable scope disguis
  assert.equal(x.blocker,'TASK_CANDIDATE_SET_INVALID');
  const y=await plan({...base,fetchImpl:fake(response([])).fetchImpl,tasks:[{taskId:'not-low',taskClass:'docs-only',riskTier:'low',paths:['scripts/mutate.ps1']}]});
  assert.ok(y.plan.decisions[0].blockers.includes('SCOPE_INVALID_OR_OVERLAPPING'));
+});
+
+
+test('shared hold blocks authenticated discovery before GraphQL and never claims source truth', async () => {
+ const isolated=mkdtempSync(join(tmpdir(),'github-discovery-hold-'));
+ try {
+  recordBrokeredGithubRateLimitHold({repository:'Cheekyfellastef/stephan-os',workspaceRoot:isolated});
+  let calls=0;
+  const result=await read({...base,workspaceRoot:isolated,fetchImpl:async()=>{calls++;return response();}});
+  assert.equal(result.blocker,'GITHUB_RATE_LIMIT_BACKOFF'); assert.equal(calls,0);
+  assert.equal(result.authenticatedGoalAndPrEvidence,false); assert.equal(result.sourceMutationAllowed,false);
+ } finally {rmSync(isolated,{recursive:true,force:true});}
+});
+
+test('GraphQL quota response records a hold shared by the next discovery call without retries', async () => {
+ const isolated=mkdtempSync(join(tmpdir(),'github-discovery-quota-'));
+ try {
+  let calls=0;
+  const options={...base,workspaceRoot:isolated,fetchImpl:async()=>{calls++;
+   return new Response('{}',{status:429,headers:{'retry-after':'60'}});}};
+  assert.equal((await read(options)).blocker,'GITHUB_READ_QUOTA_OR_PERMISSION_HOLD');
+  assert.equal((await read(options)).blocker,'GITHUB_RATE_LIMIT_BACKOFF'); assert.equal(calls,1);
+ } finally {rmSync(isolated,{recursive:true,force:true});}
 });

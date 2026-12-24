@@ -354,6 +354,30 @@ test('startup loading state does not blank the page', async () => {
   assert.match(rendered, /Checking backend\.\.\./);
 });
 
+test('Flywheel learning panel renders without window and keeps its document-relative route', async () => {
+  const { renderApp } = await importBundledModule(path.join(srcRoot, 'test/renderAppEntry.jsx'), appAliases);
+  assert.equal(typeof window, 'undefined');
+  globalThis.__STEPHANOS_TEST_AI_STORE__ = createBaseStore({
+    uiLayout: {
+      commandDeck: true,
+      statusPanel: true,
+      providerControlsPanel: true,
+      flywheelPanel: true,
+    },
+  });
+
+  const rendered = renderApp();
+
+  const frameSource = /title="OpenClaw Flywheel Learning Panel" src="([^"]+)"/.exec(rendered)?.[1];
+  assert.equal(frameSource, '../../flywheel/learning-panel-v1.html');
+  for (const [documentUrl, expectedPath] of [
+    ['http://127.0.0.1:4173/apps/stephanos/dist/index.html?surface=flywheel', '/apps/flywheel/learning-panel-v1.html'],
+    ['https://example.invalid/stephan-os/apps/stephanos/dist/index.html?surface=flywheel', '/stephan-os/apps/flywheel/learning-panel-v1.html'],
+  ]) assert.equal(new URL(frameSource, documentUrl).pathname, expectedPath);
+  assert.match(rendered, /Browser-local learning observations and suggestions/);
+  assert.match(rendered, /All 23 gates remain unverified until the canonical feed publishes them/);
+});
+
 
 test('StatusPanel renders guardrails diagnostics without crashing on partial runtime data', async () => {
   const { renderStatusPanel } = await importBundledModule(path.join(srcRoot, 'test/renderStatusPanelEntry.jsx'), statusPanelAliases);

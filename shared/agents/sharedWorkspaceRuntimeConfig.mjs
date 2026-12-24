@@ -66,7 +66,7 @@ export function resolveSharedWorkspaceRuntimeConfig(input = {}) {
   }
   const root = resolve(rawRoot);
   if (isWithin(repoRoot, root)) {
-    return { ok: false, configured: !!rawOverride, source, reason: SHARED_WORKSPACE_BLOCKERS.INSIDE_REPO, workspaceRoot: 'UNKNOWN', attemptedRoot: root, safeDisplayPath: 'UNKNOWN', exactNextAction: SHARED_WORKSPACE_NEXT_ACTION };
+    return { ok: false, configured: !!rawOverride, source, reason: SHARED_WORKSPACE_BLOCKERS.INSIDE_REPO, workspaceRoot: 'UNKNOWN', safeDisplayPath: 'UNKNOWN', exactNextAction: SHARED_WORKSPACE_NEXT_ACTION };
   }
   return { ok: true, configured: true, source, reason: 'STEPHANOS_SHARED_AGENT_WORKSPACE_PATH_RESOLVED', root, workspaceRoot: root, safeDisplayPath: displayPath(root), exactNextAction: 'Keep Battle Bridge publisher, backend feed, and dashboard on this resolved Shared Agent Workspace path.' };
 }
@@ -74,13 +74,17 @@ export function resolveSharedWorkspaceRuntimeConfig(input = {}) {
 export async function validateExistingSharedWorkspaceRuntimeConfig(input = {}) {
   const resolved = resolveSharedWorkspaceRuntimeConfig(input);
   if (!resolved.ok) return resolved;
+  const unavailable = (reason, details = {}) => {
+    const { root, ...redacted } = resolved;
+    return { ...redacted, ...details, ok: false, reason, workspaceRoot: 'UNKNOWN', safeDisplayPath: 'UNKNOWN', exactNextAction: SHARED_WORKSPACE_NEXT_ACTION };
+  };
   try {
     const info = await stat(resolved.root);
-    if (!info.isDirectory()) return { ...resolved, ok: false, reason: SHARED_WORKSPACE_BLOCKERS.NOT_DIRECTORY, workspaceRoot: 'UNKNOWN', exactNextAction: SHARED_WORKSPACE_NEXT_ACTION };
+    if (!info.isDirectory()) return unavailable(SHARED_WORKSPACE_BLOCKERS.NOT_DIRECTORY);
     return { ...resolved, reason: 'STEPHANOS_SHARED_AGENT_WORKSPACE_READY' };
   } catch (error) {
     const reason = resolved.source === 'default-documents' ? SHARED_WORKSPACE_BLOCKERS.UNCONFIGURED : SHARED_WORKSPACE_BLOCKERS.MISSING;
-    return { ...resolved, ok: false, reason, missing: true, workspaceRoot: reason === SHARED_WORKSPACE_BLOCKERS.UNCONFIGURED ? 'UNKNOWN' : resolved.root, exactNextAction: SHARED_WORKSPACE_NEXT_ACTION, errorCode: error?.code || 'STAT_FAILED' };
+    return unavailable(reason, { missing: true, errorCode: error?.code || 'STAT_FAILED' });
   }
 }
 

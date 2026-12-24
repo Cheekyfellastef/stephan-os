@@ -2,6 +2,7 @@
 param(
     [string]$ProfilePath = '',
     [switch]$ReadinessOnly,
+    [ValidateSet('Check', 'Launch')][string]$BasicSteamMode,
     [int]$AirLinkWaitSeconds = 60,
     [string]$NodeExecutablePath = '',
     [switch]$SimulateAirLinkForReadiness
@@ -10,6 +11,103 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Test-BasicSteamOrdinaryPath {
+    param([Parameter(Mandatory)][string]$Path)
+    $cursor = [IO.Path]::GetFullPath($Path)
+    while ($cursor) {
+        $item = Get-Item -LiteralPath $cursor -Force -ErrorAction Stop
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        $cursor = [IO.Path]::GetDirectoryName($cursor)
+    }
+    return $true
+}
+
+function Test-Starfield2VrBasicSteamReady {
+    param([Parameter(Mandatory)][string]$SteamExecutable)
+    try {
+        $gameRoot = 'C:\Program Files (x86)\Steam\steamapps\common\Starfield'
+        if (-not (Test-BasicSteamOrdinaryPath -Path $SteamExecutable) -or
+            -not (Test-BasicSteamOrdinaryPath -Path $gameRoot)) { return $false }
+        $steamFile = Get-Item -LiteralPath $SteamExecutable -ErrorAction Stop
+        if ($steamFile.PSIsContainer) { return $false }
+        $steamSignature = Get-AuthenticodeSignature -LiteralPath $SteamExecutable
+        if ($steamSignature.Status -ne 'Valid' -or -not $steamSignature.SignerCertificate -or
+            $steamSignature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne 'Valve Corp.') { return $false }
+        $parent = Get-Item -LiteralPath $gameRoot -ErrorAction Stop
+        if (-not $parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+
+        # Decide from observed bytes, never from the receipt's unchecked profile name.
+        # Old stock consent cannot activate the separately reviewed Xbox-capable build.
+        $stockProxySha256 = '96E712F29F23FFA31EE1611C740D523AE75972C081E1183A2CF39BE53BD00FD5'
+        $xboxProxySha256 = '7C9C04067AAE12B81D2DD2704C5424E3A052927A8765331A801EEEEFB2687720'
+        $proxyPath = Join-Path $gameRoot 'dxgi.dll'
+        $proxyFile = Get-Item -LiteralPath $proxyPath -ErrorAction Stop
+        if ($proxyFile.PSIsContainer -or ($proxyFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        $observedProxySha256 = (Get-FileHash -LiteralPath $proxyPath -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($observedProxySha256 -ieq $stockProxySha256) {
+            $receiptPath = Join-Path $env:USERPROFILE '.stephanos\starfield2vr-temporary-steam-20261219\steam-temporary-switch-verified.json'
+            $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($receipt.state -cne 'active-verified' -or $receipt.release -cne 'official-v1.3.0') { return $false }
+            $profileProxySha256 = $stockProxySha256
+        } elseif ($observedProxySha256 -ieq $xboxProxySha256) {
+            # This local record only enables the exact source-pinned profile after rollout.
+            # It is not independent review, nor evidence that Xbox or stereo is selected.
+            $receiptPath = Join-Path $env:USERPROFILE '.stephanos\starfield2vr-xbox-steam\steam-xbox-launch-profile.json'
+            if (-not (Test-BasicSteamOrdinaryPath -Path $receiptPath)) { return $false }
+            $receiptFile = Get-Item -LiteralPath $receiptPath -Force -ErrorAction Stop
+            if ($receiptFile.PSIsContainer -or $receiptFile.Length -le 0 -or $receiptFile.Length -gt 4096) { return $false }
+            $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $expectedReceipt = [ordered]@{
+                schemaVersion = 'stephanos.starfield2vr-xbox-steam-launch-profile.v1'
+                state = 'enabled'
+                profile = 'kingmemarley-v1.3.0-physical-xbox'
+                steamAppId = '1716740'
+                workflowRun = '50547832952'
+                buildArtifact = '17333952841'
+                proxySha256 = $xboxProxySha256
+                loaderSha256 = '663F021E6ACE3A5624CE1D273D4A2714BF8E42BD595DEE4481190AD2AEA31F60'
+                gameSha256 = '7E9ADB1414A8E1B325E5E1F097B9B17B78DEB7EEBEDA37A333351A43A60F9D28'
+            }
+            if ($receipt -isnot [pscustomobject] -or @($receipt.PSObject.Properties).Count -ne $expectedReceipt.Count) { return $false }
+            foreach ($key in $expectedReceipt.Keys) {
+                $property = $receipt.PSObject.Properties[$key]
+                if ($null -eq $property -or $property.Name -cne $key -or
+                    $property.Value -isnot [string] -or $property.Value -cne $expectedReceipt[$key]) { return $false }
+            }
+            $profileProxySha256 = $xboxProxySha256
+        } else { return $false }
+        $targets = [ordered]@{
+            'dxgi.dll' = $profileProxySha256
+            'openxr_loader.dll' = '663F021E6ACE3A5624CE1D273D4A2714BF8E42BD595DEE4481190AD2AEA31F60'
+            'Starfield.exe' = '7E9ADB1414A8E1B325E5E1F097B9B17B78DEB7EEBEDA37A333351A43A60F9D28'
+        }
+        foreach ($name in $targets.Keys) {
+            $target = Join-Path $gameRoot $name
+            $file = Get-Item -LiteralPath $target -ErrorAction Stop
+            if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+            if ((Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash -ine $targets[$name]) { return $false }
+        }
+        $steamState = Get-Content -LiteralPath 'C:\Program Files (x86)\Steam\steamapps\appmanifest_1716740.acf' -Raw -ErrorAction Stop
+        if ($steamState -notmatch '"StateFlags"\s+"4"' -or $steamState -notmatch '"BytesToDownload"\s+"0"' -or $steamState -notmatch '"BytesToStage"\s+"0"') { return $false }
+        if (@(Get-Process Starfield,sfse_loader,ModOrganizer -ErrorAction SilentlyContinue).Count -gt 0) { return $false }
+        return $true
+    }
+    catch { return $false }
+}
+
+if ($BasicSteamMode) {
+    # ReadinessOnly must never dispatch a launch, even with conflicting arguments.
+    if ($ReadinessOnly -and $BasicSteamMode -ne 'Check') { exit 2 }
+    $basicSteamExecutable = 'C:\Program Files (x86)\Steam\steam.exe'
+    if (-not (Test-Starfield2VrBasicSteamReady -SteamExecutable $basicSteamExecutable)) { exit 2 }
+    if ($BasicSteamMode -eq 'Check') { exit 0 }
+    try {
+        Start-Process -FilePath $basicSteamExecutable -ArgumentList '-applaunch','1716740' -ErrorAction Stop
+        exit 0
+    }
+    catch { exit 3 }
+}
+
 $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $workspaceRoot = Join-Path $env:USERPROFILE 'Documents\Stephanos-openclaw-workspace'
 if (-not $ProfilePath) {
@@ -17,6 +115,7 @@ if (-not $ProfilePath) {
 }
 $receiptRoot = Join-Path $workspaceRoot 'vr\starfield-vr-launch-receipts'
 $latestReceiptPath = Join-Path $workspaceRoot 'vr\starfield-vr-launch-current.json'
+$latestReadinessPath = Join-Path $workspaceRoot 'vr\starfield-vr-readiness-current.json'
 $decisionScript = Join-Path $repositoryRoot 'scripts\starfield-vr-launch-decision.mjs'
 $performanceModeScript = Join-Path $repositoryRoot 'scripts\windows\starfield-vr-performance-mode.ps1'
 $gamingResourceGovernorScript = Join-Path $repositoryRoot 'scripts\windows\run-vr-resource-governor.ps1'
@@ -52,8 +151,10 @@ function Write-LaunchReceipt {
     $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
     $receiptPath = Join-Path $receiptRoot "starfield-vr-launch-$timestamp.json"
     $json = $receipt | ConvertTo-Json -Depth 12
-    $json | Set-Content -LiteralPath $receiptPath -Encoding UTF8
-    $json | Set-Content -LiteralPath $latestReceiptPath -Encoding UTF8
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($receiptPath, $json + [Environment]::NewLine, $utf8NoBom)
+    $latestPath = if ($ReadinessOnly) { $latestReadinessPath } else { $latestReceiptPath }
+    [System.IO.File]::WriteAllText($latestPath, $json + [Environment]::NewLine, $utf8NoBom)
     return $receiptPath
 }
 
@@ -107,6 +208,39 @@ function Get-OptionalProperty {
     return $property.Value
 }
 
+function Get-StarfieldGameObservation {
+    param([Parameter(Mandatory)][string]$GameRoot)
+    $gamePath = Join-Path $GameRoot 'Starfield.exe'
+    $observation = Get-FileObservation -Path $gamePath
+    $observation['version'] = ''
+    if ($observation.exists) {
+        $version = (Get-Item -LiteralPath $gamePath).VersionInfo
+        $observation['version'] = '{0}.{1}.{2}' -f $version.FileMajorPart, $version.FileMinorPart, $version.FileBuildPart
+    }
+    return $observation
+}
+
+function Get-StarfieldDistributionObservation {
+    param([Parameter(Mandatory)][string]$GameRoot)
+    # Steam distribution is observed from its fixed local app manifest. An
+    # arbitrary profile string or a folder called Starfield is not evidence.
+    $commonRoot = Split-Path -Parent $GameRoot
+    if ([System.IO.Path]::GetFileName($commonRoot) -ine 'common') { return 'unknown' }
+    $steamAppsRoot = Split-Path -Parent $commonRoot
+    if ([System.IO.Path]::GetFileName($steamAppsRoot) -ine 'steamapps') { return 'unknown' }
+    $manifestPath = Join-Path $steamAppsRoot 'appmanifest_1716740.acf'
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { return 'unknown' }
+    $manifestItem = Get-Item -LiteralPath $manifestPath
+    if ($manifestItem.Length -gt 1048576 -or ($manifestItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return 'unknown' }
+    $manifestText = Get-Content -LiteralPath $manifestPath -Raw
+    $appIdMatches = [regex]::Matches($manifestText, '(?m)^\s*"appid"\s+"1716740"\s*$')
+    $installMatches = [regex]::Matches($manifestText, '(?m)^\s*"installdir"\s+"([^"\\/]+)"\s*$')
+    if ($appIdMatches.Count -ne 1 -or $installMatches.Count -ne 1) { return 'unknown' }
+    $installDirectory = $installMatches[0].Groups[1].Value
+    if (-not [string]::Equals($installDirectory, [System.IO.Path]::GetFileName($GameRoot), [System.StringComparison]::OrdinalIgnoreCase)) { return 'unknown' }
+    return 'steam'
+}
+
 function Resolve-MetaClient {
     $roots = @($env:ProgramW6432, $env:ProgramFiles, ${env:ProgramFiles(x86)}) |
         Where-Object { $_ } |
@@ -142,31 +276,59 @@ function Get-ActiveOpenXrRuntimePath {
 function Start-StarfieldWithMetaAirLinkIsolation {
     param(
         [Parameter(Mandatory)][string]$ExecutablePath,
-        [Parameter(Mandatory)][string]$WorkingDirectory
+        [Parameter(Mandatory)][string]$WorkingDirectory,
+        $VisualTelemetry = $null
     )
 
-    # Virtual Desktop registers an implicit Oculus-compatibility OpenXR layer
-    # system-wide. Meta Air Link does not need that layer, and crash evidence
-    # shows it loaded alongside Meta's runtime. Use the layer's own supported
-    # disable environment only for the Starfield child process.
-    $previous = [Environment]::GetEnvironmentVariable(
+    # Child-only environment changes keep Virtual Desktop's compatibility layer
+    # out of the Meta route while enabling the pass-through Stephanos OpenXR
+    # telemetry layer for the exact game process when a verified sensor contract exists.
+    $environmentNames = @(
         $virtualDesktopOculusCompatibilityDisableEnvironment,
-        'Process'
+        'XR_API_LAYER_PATH',
+        'XR_ENABLE_API_LAYERS',
+        'STEPHANOS_VR_TELEMETRY_TRACE_PATH',
+        'STEPHANOS_VR_TELEMETRY_TARGET_EXE',
+        'STEPHANOS_VR_TELEMETRY_LAUNCH_SESSION_ID',
+        'STEPHANOS_VR_TELEMETRY_GAME_ID'
     )
+    $previous = @{}
+    foreach ($name in $environmentNames) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    }
     try {
-        [Environment]::SetEnvironmentVariable(
-            $virtualDesktopOculusCompatibilityDisableEnvironment,
-            '1',
-            'Process'
-        )
+        [Environment]::SetEnvironmentVariable($virtualDesktopOculusCompatibilityDisableEnvironment, '1', 'Process')
+        if ($VisualTelemetry) {
+            if ([bool]$VisualTelemetry.capabilities.modifiesFrameData -ne $false) { throw 'VR telemetry layer must be pass-through.' }
+            $layerDirectory = [string]$VisualTelemetry.layerDirectory
+            $tracePath = [string]$VisualTelemetry.tracePath
+            $targetExecutable = [string]$VisualTelemetry.targetExecutable
+            $launchIdentity = [string]$VisualTelemetry.launchSessionId
+            $gameId = [string]$VisualTelemetry.gameId
+            if (-not (Test-Path -LiteralPath $layerDirectory -PathType Container) -or
+                [string]::IsNullOrWhiteSpace($tracePath) -or
+                $targetExecutable -notmatch '^[A-Za-z0-9._-]{1,160}$' -or
+                $launchIdentity -notmatch '^[A-Za-z0-9._-]{1,160}$' -or
+                $gameId -notmatch '^[A-Za-z0-9._-]{1,120}$') {
+                throw 'VR telemetry child environment contract is invalid.'
+            }
+            $priorLayerPath = [string]$previous['XR_API_LAYER_PATH']
+            $priorLayers = [string]$previous['XR_ENABLE_API_LAYERS']
+            $layerPath = if ($priorLayerPath) { $layerDirectory + ';' + $priorLayerPath } else { $layerDirectory }
+            $enabledLayers = if ($priorLayers) { $priorLayers + ';XR_APILAYER_STEPHANOS_telemetry_v1' } else { 'XR_APILAYER_STEPHANOS_telemetry_v1' }
+            [Environment]::SetEnvironmentVariable('XR_API_LAYER_PATH', $layerPath, 'Process')
+            [Environment]::SetEnvironmentVariable('XR_ENABLE_API_LAYERS', $enabledLayers, 'Process')
+            [Environment]::SetEnvironmentVariable('STEPHANOS_VR_TELEMETRY_TRACE_PATH', $tracePath, 'Process')
+            [Environment]::SetEnvironmentVariable('STEPHANOS_VR_TELEMETRY_TARGET_EXE', $targetExecutable, 'Process')
+            [Environment]::SetEnvironmentVariable('STEPHANOS_VR_TELEMETRY_LAUNCH_SESSION_ID', $launchIdentity, 'Process')
+            [Environment]::SetEnvironmentVariable('STEPHANOS_VR_TELEMETRY_GAME_ID', $gameId, 'Process')
+        }
         return Start-Process -FilePath $ExecutablePath -WorkingDirectory $WorkingDirectory -PassThru
     }
     finally {
-        [Environment]::SetEnvironmentVariable(
-            $virtualDesktopOculusCompatibilityDisableEnvironment,
-            $previous,
-            'Process'
-        )
+        foreach ($name in $environmentNames) {
+            [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
+        }
     }
 }
 
@@ -270,7 +432,7 @@ if ((Get-OptionalProperty -Object $profile -Name 'transport') -ne 'meta-air-link
     $profileBlockers += 'transport-not-meta-air-link'
 }
 $selectedProvider = [string](Get-OptionalProperty -Object $profile -Name 'selectedProvider')
-if ($selectedProvider -notin @('mutar-openxr', 'vorpx')) {
+if ($selectedProvider -notin @('mutar-openxr', 'vorpx', 'starfield2vr')) {
     $profileBlockers += 'provider-not-allowlisted'
 }
 $gameProfile = Get-OptionalProperty -Object $profile -Name 'game'
@@ -326,15 +488,33 @@ if ($declaredProviderFiles) {
 
 $profileObservation = Get-FileObservation -Path $ProfilePath
 $gameLauncherObservation = Get-FileObservation -Path $gameLaunchPath
+$gameExecutableObservation = $null
+$gameDistributionObservation = 'unknown'
+if ($selectedProvider -eq 'starfield2vr') {
+    $gameExecutableObservation = Get-StarfieldGameObservation -GameRoot $gameInstallationRoot
+    $gameDistributionObservation = Get-StarfieldDistributionObservation -GameRoot $gameInstallationRoot
+}
 $companionObservation = Get-FileObservation -Path $companionExecutablePath
 $activeOpenXrRuntimePath = Get-ActiveOpenXrRuntimePath
 $sourceHead = if ([string]$env:STEPHANOS_SOURCE_HEAD -match '^[a-fA-F0-9]{40}$') {
     ([string]$env:STEPHANOS_SOURCE_HEAD).ToLowerInvariant()
-} else { '' }
+} else {
+    $gitCommand = Get-Command -Name 'git.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($gitCommand) {
+        try {
+            $candidateHead = (& $gitCommand.Source -C $repositoryRoot rev-parse HEAD 2>$null | Select-Object -First 1).Trim().ToLowerInvariant()
+            if ($candidateHead -match '^[a-f0-9]{40}$') { $candidateHead } else { '' }
+        }
+        catch { '' }
+    }
+    else { '' }
+}
 $observations = [ordered]@{
     platform = 'win32'
     observedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
     gameLauncher = $gameLauncherObservation
+    gameExecutable = $gameExecutableObservation
+    gameDistribution = $gameDistributionObservation
     providerFiles = @($providerFiles)
     companionExecutable = $companionObservation
     metaClient = [ordered]@{
@@ -368,6 +548,15 @@ catch {
 }
 finally {
     Remove-Item -LiteralPath $observationsPath -Force -ErrorAction SilentlyContinue
+}
+
+$expectedAction = switch ($selectedProvider) {
+    'mutar-openxr' { 'LAUNCH_MUTAR_OPENXR' }
+    'vorpx' { 'LAUNCH_VORPX' }
+    'starfield2vr' { 'LAUNCH_STARFIELD2VR' }
+}
+if ($decision.ok -and [string]$decision.action -ne $expectedAction) {
+    Complete-BlockedLaunch -Blockers @('launch-decision-provider-action-mismatch')
 }
 
 if ($ReadinessOnly) {
@@ -469,7 +658,7 @@ if ($decision.action -eq 'LAUNCH_VORPX') {
 }
 
 try {
-    $gameProcess = Start-StarfieldWithMetaAirLinkIsolation -ExecutablePath $launchExecutable -WorkingDirectory $workingDirectory
+    $gameProcess = Start-StarfieldWithMetaAirLinkIsolation -ExecutablePath $launchExecutable -WorkingDirectory $workingDirectory -VisualTelemetry $(if ($performanceMode) { $performanceMode.visualTelemetry } else { $null })
 }
 catch {
     if ($performanceMode -and $performanceMode.sessionPath) {
