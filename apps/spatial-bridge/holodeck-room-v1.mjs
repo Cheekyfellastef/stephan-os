@@ -467,6 +467,52 @@ export function frameRateCubeSegments(fps,size) {
   return result;
 }
 
+// Low-poly rounded bare-hand visual proxy in controller-grip metres.
+// The grip button selects two authored poses; it does not infer finger joints.
+const HAND_SKIN=[.73,.49,.33];
+function handPart(g,a,b,rx,ry,color=HAND_SKIN) {
+  const delta=b.map((v,i)=>v-a[i]),length=Math.hypot(...delta),axis=delta.map(v=>v/length);
+  const cross=(u,v)=>[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+  const right=normalize3(cross(Math.abs(axis[1])<.9?[0,1,0]:[1,0,0],axis)),up=cross(axis,right),center=a.map((v,i)=>(v+b[i])/2);
+  const n=8,rings=[-.866,0,.866].map(z=>Array.from({length:n},(_,i)=>{
+    const t=i*2*Math.PI/n,k=Math.sqrt(1-z*z);
+    return center.map((v,j)=>v+axis[j]*z*length/2+right[j]*Math.cos(t)*k*rx+up[j]*Math.sin(t)*k*ry);
+  }));
+  for(let i=0;i<n;i++){
+    const j=(i+1)%n;
+    triangle(g,a,rings[0][j],rings[0][i],color);
+    for(let k=0;k<rings.length-1;k++)quad(g,rings[k][i],rings[k][j],rings[k+1][j],rings[k+1][i],color);
+    triangle(g,rings.at(-1)[i],rings.at(-1)[j],b,color);
+  }
+}
+export function createControllerVisualHandGeometry(side,grip=false) {
+  if(!['left','right'].includes(side))throw Error('Visual hand must have tracked handedness');
+  const g={solidPositions:[],solidColors:[],normals:[],emissions:[]};
+  handPart(g,[0,-.041,.085],[0,-.041,-.027],.039,.018);
+  handPart(g,[0,-.041,.112],[0,-.041,.057],.026,.016,[.69,.45,.30]);
+  for(const [i,x] of [-.027,-.009,.009,.027].entries()){
+    const length=[.060,.077,.083,.066][i],start=[x,-.041,-.012];
+    const middle=grip?[x,-.037,-.045]:[x,-.041,-.012-length*.58];
+    const tip=grip?[x,-.018,-.032]:[x,-.042,-.012-length];
+    handPart(g,start,[middle[0],middle[1],middle[2]-.004],.0085,.009);
+    handPart(g,[middle[0],middle[1],middle[2]+.004],tip,.0075,.008,[.75,.51,.35]);
+  }
+  const thumb=1;
+  handPart(g,[thumb*.026,-.042,.014],[thumb*.052,-.036,-.015],.012,.010);
+  handPart(g,[thumb*.050,-.036,-.011],grip?[thumb*.035,-.016,-.028]:[thumb*.064,-.040,-.041],.010,.009,[.75,.51,.35]);
+  // Reflect the complete left anatomy, not just thumb/finger roots. Reflection
+  // reverses orientation, so reverse each triangle AND reflect its normals;
+  // vertex colors/emissions follow the same corrected winding.
+  if(side==='right'){
+    for(const key of ['solidPositions','normals'])for(let i=0;i<g[key].length;i+=3)g[key][i]*=-1;
+    for(const [key,stride] of [['solidPositions',3],['normals',3],['solidColors',3],['emissions',1]])
+      for(let i=0;i<g[key].length;i+=3*stride)for(let j=0;j<stride;j++){
+        const a=i+stride+j,b=i+2*stride+j,tmp=g[key][a];g[key][a]=g[key][b];g[key][b]=tmp;
+      }
+  }
+  return Object.fromEntries(Object.entries(g).map(([k,v])=>[k,new Float32Array(v)]));
+}
+
 export function createHolodeckCubeGeometry(state={}) {
   const g={positions:[],colors:[],solidPositions:[],solidColors:[],normals:[],emissions:[]};
   const position=state.position??HOLODECK_CUBE.center,orientation=state.orientation??[0,0,0,1];
@@ -773,6 +819,36 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     }
     return g;
   }
+  // Four local authored meshes, two stable GPU slots, one upload per XR frame,
+  // then the same opaque depth-tested batch is drawn in both actual eye passes.
+  let visualHandBatch=null;
+  function updateVisualHands(hands) {
+    const valid=[];
+    for(const side of ['left','right']){
+      const found=(hands??[]).filter(h=>h?.side===side&&h.position?.length===3&&h.orientation?.length===4&&[...h.position,...h.orientation].every(Number.isFinite)&&Math.abs(Math.hypot(...h.orientation)-1)<1e-3);
+      if(found.length===1)valid.push(found[0]);
+    }
+    if(!valid.length)return null;
+    if(!visualHandBatch){
+      const meshes=Object.fromEntries(['left','right'].flatMap(side=>[false,true].map(grip=>[side+grip,createControllerVisualHandGeometry(side,grip)])));
+      const first=meshes.leftfalse,n=first.solidPositions.length,positions=new Float32Array(n*2),normals=new Float32Array(n*2);
+      const twice=data=>{const result=new Float32Array(data.length*2);result.set(data);result.set(data,data.length);return result;};
+      const dynamic=data=>{const handle=gl.createBuffer();buffers.push(handle);gl.bindBuffer(gl.ARRAY_BUFFER,handle);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);return handle;};
+      visualHandBatch={meshes,n,positions,normals,Position:dynamic(positions),Normal:dynamic(normals),Color:buffer(twice(first.solidColors)),Emission:buffer(twice(first.emissions)),count:0};
+    }
+    const batch=visualHandBatch;
+    for(const [slot,h] of valid.entries()){
+      const mesh=batch.meshes[h.side+(h.grip===true)], [x,y,z,w]=h.orientation, [px,py,pz]=h.position;
+      const rotateInto=(source,dest,translate)=>{for(let i=0;i<source.length;i+=3){
+        const a=source[i],b=source[i+1],c=source[i+2],u=2*(y*c-z*b),v=2*(z*a-x*c),t=2*(x*b-y*a),j=slot*batch.n+i;
+        dest[j]=a+w*u+y*t-z*v+(translate?px:0);dest[j+1]=b+w*v+z*u-x*t+(translate?py:0);dest[j+2]=c+w*t+x*v-y*u+(translate?pz:0);
+      }};
+      rotateInto(mesh.solidPositions,batch.positions,true);rotateInto(mesh.normals,batch.normals,false);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER,batch.Position);gl.bufferSubData(gl.ARRAY_BUFFER,0,batch.positions);
+    gl.bindBuffer(gl.ARRAY_BUFFER,batch.Normal);gl.bufferSubData(gl.ARRAY_BUFFER,0,batch.normals);
+    batch.count=valid.length*batch.n/3;return batch;
+  }
   function bind(batch) {
     for (const [name,location] of Object.entries(attributes)) {
       if (batch[name]) {
@@ -799,7 +875,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0.06,0.10,0.14,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT); gl.useProgram(program);
   }
-  function draw(projection,view,cube) {
+  function draw(projection,view,cube,hands=null) {
     gl.uniformMatrix4fv(projectionLocation,false,projection); gl.uniformMatrix4fv(viewLocation,false,view);
     const eye=[-view[0]*view[12]-view[1]*view[13]-view[2]*view[14],
       -view[4]*view[12]-view[5]*view[13]-view[6]*view[14],-view[8]*view[12]-view[9]*view[13]-view[10]*view[14]];
@@ -834,6 +910,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     display?.draw(projection,view);
     gl.useProgram(program);
 
+    if(hands){bind(hands);gl.drawArrays(gl.TRIANGLES,0,hands.count);}
     gl.uniform1f(glassLocation,1);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);gl.enable(gl.CULL_FACE);bind(cubeSolid);
     // Sort transparent bodies for each eye, drawing each one's back faces first.
@@ -858,7 +935,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     }
   }
   const locomotionView=new Float32Array(16);
-  function drawFrame(frame,referenceSpace,{pose,navigation,cube:state}={}) {
+  function drawFrame(frame,referenceSpace,{pose,navigation,cube:state,hands}={}) {
     if(previewOnly)throw new Error('Living deck geometry is restricted to static preview');
     if(worldMode)throw new Error('Living deck world is restricted to desktop walking');
     if(pose===undefined)pose=frame.getViewerPose(referenceSpace);
@@ -866,10 +943,10 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     display?.update();
     const layer=frame.session.renderState.baseLayer; begin(layer.framebuffer);
     if (!pose) return {poseAvailable:false,viewCount:0};
-    const cube=updateCube(state);
+    const cube=updateCube(state), handBatch=updateVisualHands(hands);
     for (const view of pose.views) {
       const viewport=layer.getViewport(view); gl.viewport(viewport.x,viewport.y,viewport.width,viewport.height);
-      draw(view.projectionMatrix,navigation?applyHolodeckLocomotionToView(view.transform.inverse.matrix,navigation,locomotionView):view.transform.inverse.matrix,cube);
+      draw(view.projectionMatrix,navigation?applyHolodeckLocomotionToView(view.transform.inverse.matrix,navigation,locomotionView):view.transform.inverse.matrix,cube,handBatch);
     }
     return {poseAvailable:true,viewCount:pose.views.length};
   }

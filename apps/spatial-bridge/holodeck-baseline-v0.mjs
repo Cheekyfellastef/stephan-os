@@ -1,7 +1,7 @@
 import { createHolodeckRoomRenderer, createFrameRateCubeMeter } from './holodeck-room-v1.mjs';
 import { createHolodeckLocomotion, sampleHolodeckControls } from './holodeck-locomotion-v1.mjs';
 import { createHolodeckCubeScene } from './holodeck-cube-scene-v1.mjs';
-import { createHolodeckCubeInteraction } from './holodeck-cube-interaction-v1.mjs';
+import { createHolodeckCubeInteraction, sampleControllerVisualHands } from './holodeck-cube-interaction-v1.mjs';
 import { createHolodeckScreenInput } from './holodeck-screen-input-v1.mjs';
 import { createHolodeckFurnitureInteraction } from './holodeck-furniture-v1.mjs';
 import { createHolodeckComfortSolids } from './holodeck-comfort-v1.mjs';
@@ -320,7 +320,8 @@ export async function enterHolodeckBaseline({
       }
       if (!active) return;
       cube.frameRateSample=pose&&session.visibilityState==='visible'?frameRateMeter.read(time):null;
-      const frameTruth = renderer.drawFrame(frame, referenceSpace, { pose, navigation, cube })
+      const hands=sampleControllerVisualHands({frame,referenceSpace,navigation,pose,visible:session.visibilityState==='visible'});
+      const frameTruth = renderer.drawFrame(frame, referenceSpace, { pose, navigation, cube, hands })
         || { poseAvailable: false, viewCount: 0 };
       frameRateMeter.observe(time,session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0);
       if (!active) return;
