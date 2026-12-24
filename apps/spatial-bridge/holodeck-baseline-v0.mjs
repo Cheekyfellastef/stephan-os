@@ -171,7 +171,7 @@ export async function enterHolodeckBaseline({
   const sessionClosed = new Promise(resolve => { resolveClosed = resolve; });
   let renderer, cubeInteraction, screenInput, furnitureInput;
   const frameRateMeter=createFrameRateCubeMeter();
-  let entryStage='session-granted',firstVisibleViewReturned=false;
+  let entryStage='session-granted',firstVisibleViewReturned=false,frameFailureDetail=null;
   const reportEntry=(stage,state,detail)=>{try{onEntryProgress({stage,state,detail});}catch{}};
   function releaseResources() {
     frameRateMeter.reset();
@@ -185,7 +185,9 @@ export async function enterHolodeckBaseline({
     sharedStateStopped = true;
     for (const value of [furniture, comfort]) try { value?.flush(); } catch {}
     try { cubeScene.stop(); } catch {}
-    try { onLocomotionStatus({ controller: 'No active VR session', state: 'ended' }); } catch {}
+    try { onLocomotionStatus(frameFailureDetail&&!ended
+      ? {controller:'VR rendering stopped',state:'paused'}
+      : {controller:'No active VR session',state:'ended'}); } catch {}
   }
   function sessionEnded() {
     if (ended) return;
@@ -193,14 +195,22 @@ export async function enterHolodeckBaseline({
     resolveClosed();
     signal?.removeEventListener('abort', abortEntry);
     session.removeEventListener?.('end', sessionEnded);
+    const resourcesAlreadyStopped=sharedStateStopped;
     releaseResources();
+    if(frameFailureDetail){
+      reportEntry('frame-render','failed',`${frameFailureDetail} XR session closed.`);
+      if(resourcesAlreadyStopped)try { onLocomotionStatus({controller:'No active VR session',state:'ended'}); } catch {}
+    }
     try { onSessionEnd(session); } catch {}
   }
   function endSession() {
     releaseResources();
     if (ended) return Promise.resolve();
     endPromise ??= (async () => {
-      try { await Promise.race([session.end(), sessionClosed]); sessionEnded(); } catch {}
+      try { await Promise.race([session.end(), sessionClosed]); sessionEnded(); }
+      catch(error){
+        if(frameFailureDetail&&!ended)reportEntry('frame-render','failed',`${frameFailureDetail} XR session close was rejected: ${String(error?.message||'unknown error').slice(0,200)}. Waiting for the browser to end the owned session.`);
+      }
     })();
     return endPromise;
   }
@@ -341,8 +351,11 @@ export async function enterHolodeckBaseline({
     };
     const draw=(time,frame)=>{
       try{drawFrameBody(time,frame);}catch(error){
-        reportEntry('frame-render','failed',`Immersive frame failed: ${String(error?.message||'unknown error').slice(0,200)}`);
-        throw error;
+        if(!active)return;
+        active=false;
+        frameFailureDetail=`Immersive frame failed: ${String(error?.message||'unknown error').slice(0,200)}.`;
+        reportEntry('frame-render','failed',`${frameFailureDetail} Rendering stopped; requesting closure of the owned XR session.`);
+        void endSession();
       }
     };
     entryStage='first-frame';
@@ -410,7 +423,7 @@ export function createHolodeckEntryLifecycle({
         ...roomOptions, signal: run.controller.signal,
         onSession: session => { run.session = session; },
         onSessionEnd: session => { if (session === run.session) onEnded(run); },
-        onEntryProgress: progress => { if(owns(run)) notify(roomOptions.onEntryProgress,progress); },
+        onEntryProgress: progress => { if(owns(run)||(current===run&&!run.sessionEnded&&progress.stage==='frame-render')) notify(roomOptions.onEntryProgress,progress); },
         onFrame: frame => {
           if (!owns(run)) return;
           try { if (run.telemetryAttached && !run.telemetryClosed) run.telemetry?.recordFrame(frame); } catch (error) { telemetryFailure(run, error); }

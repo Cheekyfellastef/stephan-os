@@ -834,16 +834,26 @@ test('XR frame failure reports actual error without rearming or retrying, then g
   const h=fixture({session:first,request:()=>Promise.resolve(selected)}),one=[],two=[];
   assert.equal((await h.entry.enter({onEntryProgress:p=>one.push(p)})).ok,true);
   h.renderers[0].drawFrame=()=>{throw Error('fixture frame draw failure');};
-  const oldFrame=first.frame,before=first.frameRequests;
-  assert.throws(()=>oldFrame(0,frame(first)),/fixture frame draw failure/);
+  const oldFrame=first.frame,before=first.frameRequests,closing=deferred();
+  first.end=()=>{first.endCalls++;return closing.promise;};
+  const requestsBefore=h.events.filter(e=>e==='request').length;
+  assert.doesNotThrow(()=>oldFrame(0,frame(first)));
   assert.equal(first.frameRequests,before);
   assert.equal(one.at(-1).stage,'frame-render');
   assert.equal(one.at(-1).state,'failed');
   assert.match(one.at(-1).detail,/fixture frame draw failure/);
-  assert.equal(first.endCalls,0,'diagnostic does not force a session end');
+  assert.equal(first.endCalls,1,'request closure of exactly the owned session');
   assert.equal(h.entry.isBusy(),true);
-  await first.end();
+  oldFrame(8,frame(first));
+  assert.equal(first.frameRequests,before);assert.equal(first.endCalls,1);
+  assert.equal(h.renderers[0].disposed,1);
+  assert.equal((await h.entry.enter()).busy,true);
+  assert.equal(h.events.filter(e=>e==='request').length,requestsBefore);
+  assert.notEqual(h.states.at(-1).state,'ended');
+  closing.resolve();await flush();
   assert.equal(h.entry.isBusy(),false);
+  assert.equal(h.states.at(-1).state,'ended');
+  assert.match(one.at(-1).detail,/fixture frame draw failure.*XR session closed/);
   selected=second;
   assert.equal((await h.entry.enter({onEntryProgress:p=>two.push(p)})).ok,true);
   const oldCount=one.length;
@@ -855,8 +865,26 @@ test('XR frame failure reports actual error without rearming or retrying, then g
   await second.end();
 });
 
+test('XR rejected frame-close remains owner-held until native end, with no retry',async()=>{
+  const session=sessionFixture({endError:new Error('fixture close rejection')}),events=[];
+  const h=fixture({session});
+  assert.equal((await h.entry.enter({onEntryProgress:p=>events.push(p)})).ok,true);
+  h.renderers[0].drawFrame=()=>{throw Error('fixture draw failed');};
+  const frameCallback=session.frame,before=session.frameRequests;
+  frameCallback(0,frame(session));await flush();
+  assert.equal(session.endCalls,1);assert.equal(h.entry.isBusy(),true);
+  assert.match(events.at(-1).detail,/fixture draw failed.*fixture close rejection.*Waiting/);
+  h.entry.stop();frameCallback(16,frame(session));await flush();
+  assert.equal(session.endCalls,1);assert.equal(session.frameRequests,before);
+  assert.equal((await h.entry.enter()).busy,true);
+  assert.notEqual(h.states.at(-1).state,'ended');
+  session.dispatchEvent(new Event('end'));await flush();
+  assert.equal(h.entry.isBusy(),false);assert.equal(h.states.at(-1).state,'ended');
+  assert.match(events.at(-1).detail,/fixture draw failed.*XR session closed/);
+});
+
 test('page retains actual frame diagnostic after ending and only reports returned views',()=>{
-  assert.match(html,/onEntryProgress: progress=>\{entryDiagnostic=progress;sessionReason\.textContent=progress\.detail;\}/);
+  assert.match(html,/onEntryProgress: progress=>\{entryDiagnostic=progress;sessionReason\.textContent=progress\.detail;\s*if\(progress\.stage==='frame-render'&&progress\.state==='failed'\)sessionStatus\.textContent='stopping';\}/);
   assert.match(html,/entryDiagnostic\?\.stage==='frame-render'&&entryDiagnostic\.state==='failed'\?entryDiagnostic\.detail/);
 });
 
