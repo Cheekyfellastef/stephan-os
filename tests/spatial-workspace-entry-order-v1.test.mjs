@@ -9,6 +9,8 @@ import { getCorridorGuidance, resolveHolodeckMultiRegionMovement } from '../apps
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { createLivingDeckWorld, livingDeckDesktopAllowed } from '../apps/spatial-bridge/living-deck-world-v1.mjs';
+import { createClosedFreightDemo } from '../apps/spatial-bridge/living-deck-closed-freight-demo-v1.mjs';
 import { attachPreviewCameraControls } from '../apps/spatial-bridge/preview-camera-controls.mjs';
 import { attachGateSoundPreview, createGateLocalSoundPilot, GATE_SOUND_ANCHOR } from '../apps/spatial-bridge/gate-local-sound-pilot.mjs';
 import {
@@ -107,6 +109,9 @@ function previewFixture() {
   const start = html.indexOf('    const selectedCube = ');
   const end = html.indexOf("    document.getElementById('preview-cube').addEventListener", start);
   assert.ok(start > 0 && end > start);
+  const companionStart=html.indexOf('    let companionGeneration=');
+  const companionEnd=html.indexOf('    let previewReady = false;',companionStart);
+  assert.ok(companionStart>0&&companionEnd>companionStart);
   const walkStart = html.indexOf('    let walkPosition = null;');
   const walkEnd = html.indexOf('    function refreshComfortUI(', walkStart);
   assert.ok(walkStart > 0 && walkEnd > walkStart);
@@ -119,7 +124,8 @@ function previewFixture() {
     { id: 'large', position: [1, 1, 0], sleeping: true },
   ];
   const makeRenderer = () => {
-    const renderer = { disposed: 0, draws: 0,
+    const renderer = { disposed: 0, draws: 0, companionClears:0,
+      setStaticCompanions(geometry){assert.equal(geometry,null,'ordinary preview fixture never opts in to private files');this.companionClears++;},
       drawPreview(camera) { this.draws++; this.camera=camera; calls.draws++; onDraw(); },
       dispose() { this.disposed++; } };
     renderers.push(renderer);
@@ -139,10 +145,12 @@ function previewFixture() {
   const walkButtons = ['forward','back','left','right'].map(step=>Object.assign(new EventTarget(),{dataset:{step}}));
   Object.assign(document, { hidden: false, querySelectorAll: selector => selector==='[data-step]'?walkButtons:[],
     getElementById: id => {
-      if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), { value: 'small', disabled: false, setAttribute(name,value){this[name]=value;} }));
+      if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), { value: 'small', disabled: false, files: [], setAttribute(name,value){this[name]=value;} }));
       return elements.get(id);
     } });
   const window = new EventTarget(); window.devicePixelRatio = 1;
+  const pointerMedia=Object.assign(new EventTarget(),{matches:true});
+  window.matchMedia=query=>{assert.equal(query,'(hover: hover) and (pointer: fine)');return pointerMedia;};
   document.defaultView = window;
   canvas.ownerDocument = document;
   canvas.focus = () => { document.activeElement = canvas; };
@@ -158,7 +166,9 @@ function previewFixture() {
   const client = { pagehide() { calls.pagehides++; } };
   const sound = gateSoundFixture(document);
   const context = vm.createContext({ canvas, document, window, comfort, furniture,
-    cubeScene, workspaceEntry, client, gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
+    cubeScene, workspaceEntry, client, navigator:{userAgent:'desktop fixture',platform:'Win32',maxTouchPoints:0},
+    enterButton:document.getElementById('enter-holodeck'), lastCapability:{immersiveSupported:true},
+    createLivingDeckWorld,livingDeckDesktopAllowed,createClosedFreightDemo,gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
     attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles,
     previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
     screen: { render() {} }, stopMicTest() { calls.micStops++; },
@@ -168,7 +178,7 @@ function previewFixture() {
     cancelAnimationFrame(id) { scheduled.delete(id); },
     console: { warn() {}, error(...args) { errors.push(args); } },
   });
-  vm.runInContext(html.slice(walkStart,walkEnd) + '\n' + html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
+  vm.runInContext(html.slice(companionStart,companionEnd) + '\n' + html.slice(walkStart,walkEnd) + '\n' + html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
     ' draw: drawPreview, play: playPreview, renderer: () => previewRenderer\n};', context);
   const event = (target, type, fields = {}) => {
     const value = new Event(type, { cancelable: type === 'webglcontextlost' });
@@ -346,13 +356,15 @@ test('the actual Enter handler requests XR in the click before any telemetry wor
   const start = html.indexOf("    enterButton.addEventListener('click'");
   const end = html.indexOf("    pingButton.addEventListener('click'", start);
   assert.ok(start > 0 && end > start);
-  vm.runInNewContext(html.slice(start, end), {
-    workspaceEntry: h.entry, canvas: h.canvas,
+  const pageContext={
+    workspaceEntry: h.entry, canvas: h.canvas, livingWorld:null,
     cubeScene: undefined, screen: undefined, comfort: undefined, furniture: undefined,
     lastCapability: { device: 'Quest/browser' }, controllerStatus: {}, viewportTextureImage,
     document: { getElementById: () => ({}) },
     enterButton: { addEventListener: (_name, callback) => { click = callback; } },
-  });
+  };
+  vm.runInNewContext(html.slice(start,end),pageContext);
+  pageContext.livingWorld={};click();assert.deepEqual(h.events,[],'upper mode must not request XR');pageContext.livingWorld=null;
   activated = true;
   click();
   activated = false;
@@ -382,7 +394,7 @@ test('pending and active entries reject overlapping clicks, including a late cap
   assert.equal((await h.entry.enter()).busy, true);
   const enterButton = { disabled: false };
   const source = html.slice(html.indexOf('    function applyCapabilities('), html.indexOf('    async function refreshCapabilities('));
-  const context = vm.createContext({ workspaceEntry: h.entry, enterButton, lastCapability: null,
+  const context = vm.createContext({ workspaceEntry: h.entry, enterButton, lastCapability: null, livingWorld:null,
     webxrStatus: {}, deviceStatus: {}, sessionReason: {} });
   vm.runInContext(source + '\napply = applyCapabilities;', context);
   const observer = createHolodeckCapabilityObserver({
@@ -412,13 +424,16 @@ test('actual pagehide invalidates a pending request and closes a late grant with
   const sound = gateSoundFixture();
   assert.equal(sound.control.updateFrame(inGateCamera(), true), true);
   assert.equal(sound.button.disabled, false);
+  const cleanup=[];
   vm.runInNewContext(source, {
     previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control,
+    hideCompanions(){cleanup.push('hide');},leaveLivingDeck(){cleanup.push('leave');},
     workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
     stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
     window: { addEventListener: (_name, callback) => { pagehide = callback; } },
   });
   pagehide({ persisted: true });
+  assert.deepEqual(cleanup,['hide','leave']);
   assert.equal(sound.button.disabled, true);
   assert.equal(sound.contextRequests(), 0);
   assert.equal(h.entry.isBusy(), true);
@@ -675,13 +690,16 @@ test('stop, actual pagehide and external end cancel delayed texture decode witho
       assert.ok(source);
       const sound = gateSoundFixture();
       assert.equal(sound.control.updateFrame(inGateCamera(), true), true);
+      const cleanup=[];
       vm.runInNewContext(source, {
         previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control,
+        hideCompanions(){cleanup.push('hide');},leaveLivingDeck(){cleanup.push('leave');},
         workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
         stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
         window: { addEventListener: (_name, callback) => { pagehide = callback; } },
       });
       pagehide({ persisted: true });
+      assert.deepEqual(cleanup,['hide','leave']);
       assert.equal(sound.button.disabled, true);
       assert.equal(sound.contextRequests(), 0);
     }
