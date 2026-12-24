@@ -171,7 +171,7 @@ export function sharedCylinderViewportGeometry() {
       quad(p[i],p[j],p[k],p[n],c.map(v=>v*f));
   };
   const startZ=gateRoomPointToWorld(0,0,HABITAT_ENDCAP_VIEW.nearZ)[2];
-  const firstSection=Math.min(-15,Math.floor((HOLODECK_ROOM.frontZ-2-startZ)/HABITAT_ENDCAP_VIEW.axialStep));
+  const firstSection=Math.min(-15,Math.floor((HOLODECK_ROOM.frontZ-30-startZ)/HABITAT_ENDCAP_VIEW.axialStep));
   drawCylinderInterior({quad,tri,box},firstSection);
   return {positions,colors};
 }

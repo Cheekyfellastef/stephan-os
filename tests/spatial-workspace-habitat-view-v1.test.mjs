@@ -37,6 +37,29 @@ for(const key of ['left','right']){
   assert(n<9500,'bounded per-window upload');
   counts[key]={visibleCanalVertices:canal,windowVertices:n};
 }
+// Axial window must sample real world vertices beyond its front plane.
+const front=ONEILL_CYLINDER_VIEWPORTS.center;
+const [cx,cy,cz]=front.position,[,fh,fw]=front.size;
+assert.equal(fw,1.6*HOLODECK_ROOM.halfWidth);
+const frontClip=(eye,point)=>{
+  const dir=point[2]-eye[2]; if(dir>=0)return false;
+  const t=(cz-eye[2])/dir;
+  return t>0&&t<1&&Math.abs(eye[1]+t*(point[1]-eye[1])-cy)<=fh/2&&
+    Math.abs(eye[0]+t*(point[0]-eye[0])-cx)<=fw/2;
+};
+for(const eye of [[-.032,1.6,-2],[.032,1.6,-2],[3,1.3,-7]]){
+  const p=[eye[0],eye[1],cz-30];
+  assert(frontClip(eye,p)); assert(!frontClip(eye,[eye[0],eye[1],cz+1]));
+  const t=(cz-eye[2])/(p[2]-eye[2]);
+  for(const sign of [-1,1]) assert(!frontClip(eye,[eye[0]+(cx+sign*(fw/2+.15)-eye[0])/t,p[1],p[2]]));
+  let visible=0,near=0,far=0,maxDepth=0;
+  for(let i=0;i<positions.length;i+=3)if(frontClip(eye,positions.slice(i,i+3))){
+    const depth=cz-positions[i+2]; visible++; maxDepth=Math.max(maxDepth,depth);
+    if(depth<5)near++; if(depth>20)far++;
+  }
+  assert(visible>100,'actual shared habitat geometry is visible from the axial window');
+  assert(near>0 && far>0 && maxDepth>=30,'axial window exposes both nearby terrain and cylinder geometry at meaningful depth');
+}
 console.log({common,combinedVertices:positions.length/3,counts});
 
 // Test the rendered sphere's actual triangles against the pressure aperture
