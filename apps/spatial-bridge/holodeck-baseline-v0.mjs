@@ -1,4 +1,4 @@
-import { createHolodeckRoomRenderer } from './holodeck-room-v1.mjs';
+import { createHolodeckRoomRenderer, createFrameRateCubeMeter } from './holodeck-room-v1.mjs';
 import { createHolodeckLocomotion, sampleHolodeckControls } from './holodeck-locomotion-v1.mjs';
 import { createHolodeckCubeScene } from './holodeck-cube-scene-v1.mjs';
 import { createHolodeckCubeInteraction } from './holodeck-cube-interaction-v1.mjs';
@@ -169,7 +169,10 @@ export async function enterHolodeckBaseline({
   let resolveClosed;
   const sessionClosed = new Promise(resolve => { resolveClosed = resolve; });
   let renderer, cubeInteraction, screenInput, furnitureInput;
+  const frameRateMeter=createFrameRateCubeMeter();
   function releaseResources() {
+    frameRateMeter.reset();
+    session.removeEventListener?.('visibilitychange',frameRateMeter.reset);
     active = false;
     for (const value of [renderer, cubeInteraction, screenInput, furnitureInput]) {
       try { if (value === renderer) value?.dispose(); else value?.stop(); } catch {}
@@ -207,6 +210,7 @@ export async function enterHolodeckBaseline({
     // Observe cancellation/end before any asynchronous graphics setup. A grant
     // received after pagehide belongs to this attempt and must only be ended.
     session.addEventListener('end', sessionEnded, { once: true });
+    session.addEventListener?.('visibilitychange',frameRateMeter.reset);
     signal?.addEventListener('abort', abortEntry, { once: true });
     onSession(session);
     requireActive();
@@ -300,8 +304,10 @@ export async function enterHolodeckBaseline({
         try { onCubeStatus({ state: cubeStatus, controller: held?.heldBy }); } catch {}
       }
       if (!active) return;
+      cube.frameRateSample=pose&&session.visibilityState==='visible'?frameRateMeter.read(time):null;
       const frameTruth = renderer.drawFrame(frame, referenceSpace, { pose, navigation, cube })
         || { poseAvailable: false, viewCount: 0 };
+      frameRateMeter.observe(time,session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0);
       if (!active) return;
       try {
         onFrame({
