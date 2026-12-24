@@ -61,13 +61,13 @@ function createTrackedGl() {
     }
     const aperture=uniforms.get('uSideAperture');
     if(aperture?.[3]){
-      const v=Object.values(ONEILL_CYLINDER_VIEWPORTS).find(v=>v.position[0]===aperture[0]);
+      const v=Object.values(ONEILL_CYLINDER_VIEWPORTS).find(v=>v.position.every((n,i)=>n===aperture[i]));
       assert.ok(v,'side aperture must identify an existing, physical window');
-      assert.deepEqual(aperture,[...v.position,Math.sign(v.position[0])]);
+      assert.deepEqual(aperture,[...v.position,v.id==='oneill-center'?-2:Math.sign(v.position[0])]);
       assert.deepEqual(uniforms.get('uSideHalfSize'),[v.size[1]/2,v.size[2]/2]);
       assert.equal(primitive,gl.TRIANGLES);
       assert.ok(count>0,'a side aperture must draw real geometry');
-      assert.equal(useTexture,0,'side aperture draws must not sample the retained center texture');
+      assert.equal(useTexture,0,'cylinder aperture draws must not sample the decorative texture');
       record('apertureDraw',[...aperture]);
     }
     if(primitive===gl.LINES) {
@@ -98,27 +98,31 @@ test('solid furniture, lighting and collisions share the same scene dimensions',
   assert.ok(HOLODECK_CUBE.center[1]-HOLODECK_CUBE.size/2>HOLODECK_TABLE.top);
 });
 
-test('viewport UVs align with their own solid vertices while furniture and lights receive neutral UVs', () => {
+test('all three cylinder windows use live geometry rather than a textured picture', () => {
   for(const keyboardTilt of [0,Math.PI/2]) {
-    const geometry=createHolodeckRoomGeometry({keyboardTilt});
-    assert.equal(geometry.texCoords.length,geometry.solidVertexCount*2);
-    assert.ok(geometry.texCoords.every(Number.isFinite));
-    const viewportUvs=[], viewportPositions=[];
-    for(let vertex=0;vertex<geometry.solidVertexCount;vertex++) {
-      const uv=Array.from(geometry.texCoords.slice(vertex*2,vertex*2+2));
-      if(Math.abs(geometry.emissions[vertex]-0.4)<0.00001) {
-        viewportUvs.push(uv);
-        viewportPositions.push(Array.from(geometry.solidPositions.slice(vertex*3,vertex*3+3)));
-      }
-      else assert.deepEqual(uv,[0,0],`non-viewport vertex ${vertex}`);
-    }
-    assert.deepEqual(viewportUvs,[[0,1],[1,0],[0,0],[0,1],[1,1],[1,0]],
-      'precisely the retained center window contributes two textured triangles');
+    const g=createHolodeckRoomGeometry({keyboardTilt});
+    assert.equal(g.texCoords.length,g.solidVertexCount*2);
+    assert.ok(g.texCoords.every(v=>v===0));
+    assert.ok(!g.emissions.some(v=>Math.abs(v-.4)<.00001));
     const {position:[x,y,z],size:[,height,width]}=ONEILL_CYLINDER_VIEWPORTS.center;
-    for (const [vx,vy,vz] of viewportPositions) {
-      close(Math.abs(vx-x),width/2);
-      close(Math.abs(vy-y),height/2);
-      close(vz,z+0.10);
+    assert.equal(width,1.6*HOLODECK_ROOM.halfWidth);
+    assert.equal(x,0); assert.equal(height,2.8);
+    const f=HOLODECK_ROOM.frontZ;
+    // Every actual opaque wall triangle on the front plane must remain outside
+    // the interior of the opening. Frame faces at other depths are allowed.
+    for(let i=0;i<g.solidPositions.length;i+=9){
+      const t=Array.from(g.solidPositions.slice(i,i+9));
+      if(![t[2],t[5],t[8]].every(v=>Math.abs(v-f)<1e-5))continue;
+      const left=Math.min(t[0],t[3],t[6]),right=Math.max(t[0],t[3],t[6]);
+      const bottom=Math.min(t[1],t[4],t[7]),top=Math.max(t[1],t[4],t[7]);
+      assert.ok(right<=x-width/2+1e-5 || left>=x+width/2-1e-5 ||
+        top<=y-height/2+1e-5 || bottom>=y+height/2-1e-5);
+    }
+    for(let i=0;i<g.positions.length;i+=6){
+      const a=Array.from(g.positions.slice(i,i+6));
+      if(![a[2],a[5]].every(v=>Math.abs(v-(f+.008))<1e-5)) continue;
+      assert.ok(Math.max(a[0],a[3])<=x-width/2+1e-5 || Math.min(a[0],a[3])>=x+width/2-1e-5 ||
+        Math.max(a[1],a[4])<=y-height/2+1e-5 || Math.min(a[1],a[4])>=y+height/2-1e-5);
     }
   }
 });
@@ -139,7 +143,7 @@ test('floor, ceiling and every wall have grid lines in both directions', () => {
   const segments=[];
   for (let i=0;i<g.positions.length;i+=6) segments.push(Array.from(g.positions.slice(i,i+6)));
   for (const [axis,plane,axes] of [[1,0.008,[0,2]],[1,3.192,[0,2]],
-    [2,HOLODECK_ROOM.frontZ+0.008,[0,1]],[2,HOLODECK_ROOM.backZ-0.008,[0,1]]]) {
+    [2,HOLODECK_ROOM.backZ-0.008,[0,1]]]) {
     for (const direction of axes) assert.ok(segments.filter(s=>Math.abs(s[axis]-plane)<0.0001
       && Math.abs(s[axis+3]-plane)<0.0001 && Math.abs(s[direction]-s[direction+3])>2).length>=6,
     `missing grid axis ${direction} on plane ${axis}:${plane}`);
@@ -262,9 +266,9 @@ test('lit renderer draws both eyes with distinct tracked matrices and releases G
   assert.deepEqual(renderer.drawFrame(frame,{}, {pose:{views},navigation:{x:0.4,z:-1,yaw:0.2}}),{poseAvailable:true,viewCount:2});
   assert.deepEqual(calls.filter(c=>c[0]==='viewport').map(c=>c.slice(1)),[[0,0,400,400],[400,0,400,400]]);
   assert.deepEqual(calls.filter(c=>c[0]==='drawArrays').map(c=>c[1]),
-    Array(2).fill(['TRIANGLES','TRIANGLES','TRIANGLES','LINES','TRIANGLES','TRIANGLES','TRIANGLES','TRIANGLES','LINES']).flat());
-  const expectedApertures=[ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right]
-    .map(({position})=>[...position,Math.sign(position[0])]);
+    Array(2).fill(['TRIANGLES','TRIANGLES','TRIANGLES','TRIANGLES','LINES','TRIANGLES','TRIANGLES','TRIANGLES','TRIANGLES','LINES']).flat());
+  const expectedApertures=[ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right,ONEILL_CYLINDER_VIEWPORTS.center]
+    .map(({position,id})=>[...position,id==='oneill-center'?-2:Math.sign(position[0])]);
   assert.deepEqual(calls.filter(c=>c[0]==='apertureDraw').map(c=>c.slice(1)),
     [...expectedApertures,...expectedApertures]);
   const eyes=calls.filter(c=>c[0]==='uniform3f'&&c[1]==='uEyePosition').map(c=>c.slice(2));
@@ -284,20 +288,20 @@ test('lit renderer draws both eyes with distinct tracked matrices and releases G
   assert.equal(calls.filter(c=>c[0]==='deleteProgram').length,1);
 });
 
-test('corridor stereo poses submit both window apertures before entering the Holodeck', () => {
+test('corridor stereo poses submit all three window apertures before entering the Holodeck', () => {
   const {gl,calls}=createTrackedGl();
   const renderer=createHolodeckRoomRenderer({gl});
   const matrix=(x=0,z=0)=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,0,z,1]);
   const cameras=[{x:-0.032,z:HOLODECK_ROOM.backZ+0.32},{x:0.032,z:HOLODECK_ROOM.backZ+0.36}];
   const views=cameras.map(({x,z},eye)=>({eye,projectionMatrix:matrix(),transform:{inverse:{matrix:matrix(-x,-z)}}}));
   const frame={session:{renderState:{baseLayer:{framebuffer:{},getViewport:view=>({x:view.eye*400,y:0,width:400,height:400})}}}};
-  const apertures=[ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right]
-    .map(({position})=>[...position,Math.sign(position[0])]);
+  const apertures=[ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right,ONEILL_CYLINDER_VIEWPORTS.center]
+    .map(({position,id})=>[...position,id==='oneill-center'?-2:Math.sign(position[0])]);
   calls.length=0;
   try {
     renderer.drawFrame(frame,{}, {pose:{views}});
     assert.deepEqual(calls.filter(c=>c[0]==='apertureDraw').map(c=>c.slice(1)),[...apertures,...apertures]);
-    assert.deepEqual(calls.filter(c=>c[0]==='uniform2f'&&c[1]==='uSideHalfSize').map(c=>c.slice(2)), [[1.4,6],[1.4,6],[1.4,6],[1.4,6]]);
+    assert.deepEqual(calls.filter(c=>c[0]==='uniform2f'&&c[1]==='uSideHalfSize').map(c=>c.slice(2)), [[1.4,6],[1.4,6],[1.4,8],[1.4,6],[1.4,6],[1.4,8]]);
     const eyeUniforms=calls.filter(c=>c[0]==='uniform3f'&&c[1]==='uEyePosition');
     assert.equal(eyeUniforms.length,2);
     for(const [i,u] of eyeUniforms.entries()){
