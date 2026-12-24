@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import CollapsiblePanel from './CollapsiblePanel';
 import { MissionActionControls } from './MissionOperationsControls';
 import { fetchMissionOperations } from '../state/missionOperationsClient';
+import { getApiRuntimeConfig } from '../ai/apiConfig';
+import { createMissionOperationsPoller } from './missionOperationsPolling.mjs';
 import { buildConciergeRoadmap } from '../../../shared/agents/battleBridgeBuildConciergeV2.mjs';
 import './MissionOperationsPanel.css';
 
@@ -346,48 +348,61 @@ export function MissionSummary({ mission, onChanged }) {
 }
 
 export default function MissionOperationsPanel({ isOpen, onToggle, missionId = '' }) {
-  const [feed, setFeed] = useState({ status: 'loading', missions: [], errors: [], generatedAt: '' });
-  const [loading, setLoading] = useState(false);
-  const [transportError, setTransportError] = useState('');
-  const requestSequenceRef = useRef(0);
-  const requestControllerRef = useRef(null);
-
-  const refresh = useCallback(async () => {
-    requestControllerRef.current?.abort();
-    const controller = new AbortController();
-    requestControllerRef.current = controller;
-    const sequence = requestSequenceRef.current + 1;
-    requestSequenceRef.current = sequence;
-    setLoading(true);
-    setTransportError('');
-    try {
-      const nextFeed = await fetchMissionOperations({ missionId, signal: controller.signal });
-      if (requestSequenceRef.current === sequence) setFeed(nextFeed);
-    } catch (error) {
-      if (error?.name !== 'AbortError' && requestSequenceRef.current === sequence) {
-        setTransportError(error?.message || 'Mission Operations refresh failed.');
-      }
-    } finally {
-      if (requestSequenceRef.current === sequence) setLoading(false);
-    }
-  }, [missionId]);
-
+  const emptyFeed = { status: 'loading', missions: [], errors: [], generatedAt: '' };
+  const renderedConfig = getApiRuntimeConfig();
+  const scopeKey = JSON.stringify([missionId, renderedConfig.baseUrl]);
+  const [observation, setObservation] = useState(null);
+  const contextRef = useRef(null);
+  contextRef.current = { missionId, isOpen };
+  const pollerRef = useRef(null);
+  if (!pollerRef.current) {
+    pollerRef.current = createMissionOperationsPoller({
+      intervalMs: REFRESH_INTERVAL_MS,
+      getContext: () => {
+        const runtimeConfig = getApiRuntimeConfig();
+        const { missionId: currentMissionId, isOpen: open } = contextRef.current;
+        return { key: JSON.stringify([currentMissionId, runtimeConfig.baseUrl]), missionId: currentMissionId,
+          runtimeConfig, open: Boolean(open), visible: document.visibilityState !== 'hidden' };
+      },
+      read: ({ missionId: selectedMissionId, runtimeConfig }, signal) => fetchMissionOperations({ missionId: selectedMissionId, runtimeConfig, signal }),
+      onState: ({ type, key, result, error, active, waiting }) => setObservation(previous => {
+        if (type === 'hold') return { key, loading: false, waiting, feed: null,
+          error: waiting ? 'Observation timed out. Backend work is unknown; waiting for browser settlement before another read.'
+            : 'Observation timed out. Backend work is unknown; automatic polling paused. Refresh deliberately to request a new observation.' };
+        if (type === 'scope') return { key, loading: active, feed: null, error: '' };
+        if (type === 'start') return { key, loading: true, feed: previous?.key === key ? previous.feed : null, error: '' };
+        if (type === 'result') return { key, loading: false, feed: result, error: '' };
+        return { key, loading: false, feed: null, error: error?.message || 'Mission Operations refresh failed.' };
+      }),
+    });
+  }
+  const poller = pollerRef.current;
+  const currentObservation = observation?.key === scopeKey ? observation : null;
+  const feed = currentObservation?.feed || emptyFeed;
+  const loading = !currentObservation || currentObservation.loading;
+  const transportError = currentObservation?.error || '';
+  const refresh = useCallback(() => poller.refresh({ expectedKey: scopeKey }), [poller, scopeKey]);
+  const afterAction = useCallback(() => poller.refresh({ afterCurrent: true, expectedKey: scopeKey }), [poller, scopeKey]);
   useEffect(() => {
-    if (!isOpen) return undefined;
-    refresh();
-    const intervalId = window.setInterval(refresh, REFRESH_INTERVAL_MS);
+    poller.resume();
+    const sync = () => poller.sync();
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('focus', sync);
+    window.addEventListener('storage', sync);
     return () => {
-      window.clearInterval(intervalId);
-      requestControllerRef.current?.abort();
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('storage', sync);
+      poller.suspend();
     };
-  }, [isOpen, refresh]);
-
+  }, [poller]);
+  useEffect(() => poller.sync(), [poller, scopeKey, isOpen]);
   const actions = (
     <button
       type="button"
       className="icon-button"
       onClick={refresh}
-      disabled={loading}
+      disabled={loading || Boolean(currentObservation?.waiting)}
       title="Refresh Mission Operations"
       aria-label="Refresh Mission Operations"
       data-no-drag="true"
@@ -407,8 +422,8 @@ export default function MissionOperationsPanel({ isOpen, onToggle, missionId = '
       className="mission-operations-panel"
       testIdBase="mission-operations-panel"
     >
-      <div className="mission-operations-status" data-testid="mission-operations-status" data-feed-status={feed.status}>
-        <span><strong>Feed:</strong> {feed.status}</span>
+      <div className="mission-operations-status" data-testid="mission-operations-status" data-feed-status={loading ? 'refreshing' : transportError ? 'unknown' : feed.status}>
+        <span><strong>Feed:</strong> {loading ? (currentObservation?.feed ? 'Refreshing (last observation below)' : 'Loading first observation') : transportError ? 'unknown' : feed.status}</span>
         <span><strong>Source:</strong> {feed.source || 'none'}</span>
         <span><strong>Last refresh:</strong> {displayTime(feed.generatedAt)}</span>
       </div>
@@ -443,7 +458,7 @@ export default function MissionOperationsPanel({ isOpen, onToggle, missionId = '
       {feed.missions?.length ? (
         <div className="mission-operations-list">
           {feed.missions.map((mission) => (
-            <MissionSummary key={mission.mission.missionId} mission={mission} onChanged={refresh} />
+            <MissionSummary key={mission.mission.missionId} mission={mission} onChanged={afterAction} />
           ))}
         </div>
       ) : (
