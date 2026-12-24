@@ -359,7 +359,7 @@ test('the actual Enter handler requests XR in the click before any telemetry wor
   const pageContext={
     workspaceEntry: h.entry, canvas: h.canvas, livingWorld:null,
     cubeScene: undefined, screen: undefined, comfort: undefined, furniture: undefined,
-    lastCapability: { device: 'Quest/browser' }, controllerStatus: {}, viewportTextureImage,
+    lastCapability: { device: 'Quest/browser' }, controllerStatus: {}, viewportTextureImage, entryDiagnostic:null,sessionReason:{},
     document: { getElementById: () => ({}) },
     enterButton: { addEventListener: (_name, callback) => { click = callback; } },
   };
@@ -805,4 +805,79 @@ test('corridor side has two non-degenerate triangles and the roof stays out of t
   assert.equal(roofs.length,2);
   assert(roofs.every(a=>close(a,right*CORRIDOR_PASSAGE.length)));
   assert.deepEqual(overlaps,[],'no other triangles should share the roof depth before the exit');
+});
+
+test('XR entry diagnostics wait for a visible returned view, then report it once', async () => {
+  const h=fixture(), progress=[];
+  const pending=h.entry.enter({onEntryProgress: value=>progress.push(value)});
+  assert.deepEqual(h.events,['request'],'diagnostic never precedes the trusted immersive request');
+  assert.equal((await pending).ok,true);
+  assert.deepEqual(progress.map(p=>p.stage),['session-granted','graphics-layer','reference-space','first-frame']);
+  assert.equal(progress.at(-1).state,'waiting');
+  h.renderers[0].drawFrame=()=>({poseAvailable:false,viewCount:0});
+  h.session.frame(0,{session:h.session,getViewerPose:()=>null});
+  assert.equal(progress.at(-1).stage,'first-frame');
+  h.renderers[0].drawFrame=()=>({poseAvailable:true,viewCount:2});
+  h.session.visibilityState='hidden';
+  h.session.frame(16,frame(h.session));
+  assert.equal(progress.at(-1).stage,'first-frame');
+  h.session.visibilityState='visible';
+  h.session.frame(32,frame(h.session));
+  h.session.frame(48,frame(h.session));
+  assert.equal(progress.filter(p=>p.stage==='first-view').length,1);
+  assert.match(progress.at(-1).detail,/2 views.*physical display remains unverified/);
+  await h.session.end();
+});
+
+test('XR frame failure reports actual error without rearming or retrying, then genuine end allows re-entry',async()=>{
+  const first=sessionFixture(),second=sessionFixture();let selected=first;
+  const h=fixture({session:first,request:()=>Promise.resolve(selected)}),one=[],two=[];
+  assert.equal((await h.entry.enter({onEntryProgress:p=>one.push(p)})).ok,true);
+  h.renderers[0].drawFrame=()=>{throw Error('fixture frame draw failure');};
+  const oldFrame=first.frame,before=first.frameRequests;
+  assert.throws(()=>oldFrame(0,frame(first)),/fixture frame draw failure/);
+  assert.equal(first.frameRequests,before);
+  assert.equal(one.at(-1).stage,'frame-render');
+  assert.equal(one.at(-1).state,'failed');
+  assert.match(one.at(-1).detail,/fixture frame draw failure/);
+  assert.equal(first.endCalls,0,'diagnostic does not force a session end');
+  assert.equal(h.entry.isBusy(),true);
+  await first.end();
+  assert.equal(h.entry.isBusy(),false);
+  selected=second;
+  assert.equal((await h.entry.enter({onEntryProgress:p=>two.push(p)})).ok,true);
+  const oldCount=one.length;
+  oldFrame(16,frame(first));
+  assert.equal(one.length,oldCount,'obsolete callback cannot report against new entry');
+  assert.equal(two.at(-1).stage,'first-frame');
+  second.frame(0,frame(second));
+  assert.equal(two.at(-1).stage,'first-view');
+  await second.end();
+});
+
+test('page retains actual frame diagnostic after ending and only reports returned views',()=>{
+  assert.match(html,/onEntryProgress: progress=>\{entryDiagnostic=progress;sessionReason\.textContent=progress\.detail;\}/);
+  assert.match(html,/entryDiagnostic\?\.stage==='frame-render'&&entryDiagnostic\.state==='failed'\?entryDiagnostic\.detail/);
+});
+
+
+test('first-open entry remains visibly disabled until bound capability is ready',()=>{
+  assert.match(html,/<button type="button" id="enter-holodeck" disabled aria-describedby="session-reason">Preparing Spatial Workspace…<\/button>/);
+  const listener=html.indexOf("    enterButton.addEventListener('click'"), start=html.indexOf('    void capabilityObserver.start();');
+  assert.ok(listener>0&&start>listener,'capability admission must follow actual click binding');
+  let busy=false;
+  const enterButton={disabled:true,textContent:'Preparing Spatial Workspace…'}, sessionReason={};
+  const source=html.slice(html.indexOf('    function applyCapabilities('),html.indexOf('    async function refreshCapabilities('));
+  const context=vm.createContext({workspaceEntry:{isBusy:()=>busy},enterButton,lastCapability:null,livingWorld:null,
+    webxrStatus:{},deviceStatus:{},sessionReason});
+  vm.runInContext(source+'\napply=applyCapabilities;',context);
+  context.apply({immersiveSupported:false,webxrAvailable:true,device:'Quest/browser',reason:'waiting for headset'});
+  assert.equal(enterButton.disabled,true);
+  assert.equal(sessionReason.textContent,'waiting for headset');
+  context.apply({immersiveSupported:true,webxrAvailable:true,device:'Quest/browser',reason:'supported'});
+  assert.equal(enterButton.disabled,false);
+  assert.equal(enterButton.textContent,'Enter Spatial Workspace');
+  busy=true;
+  context.apply({immersiveSupported:true,webxrAvailable:true,device:'Quest/browser',reason:'supported'});
+  assert.equal(enterButton.disabled,true);
 });

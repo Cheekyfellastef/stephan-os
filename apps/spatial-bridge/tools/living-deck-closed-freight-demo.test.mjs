@@ -35,7 +35,7 @@ test('isolated dynamic platform exactly replaces parked solid mesh; default/stat
 test('desktop opt-in only, current closed simulation, no XR/cargo changes and audited offline dependencies',()=>{
  const q=fs.readFileSync(new URL('../quest-entry.html',import.meta.url),'utf8'),r=fs.readFileSync(new URL('../holodeck-room-v1.mjs',import.meta.url),'utf8'),w=fs.readFileSync(new URL('../service-worker.js',import.meta.url),'utf8');
  for(const token of ['if(!event.isTrusted||!livingWorld||!desktopDeckAllowed()||!canDrawPreview())return;','livingWorld=null;freightDemo=null;walkPosition=null;','freightControls.hidden=!livingWorld;','freightHeight:freightDemo?.snapshot().height??0','if(worldMode)throw new Error','freightCarDynamic:worldMode','if(height===freightBatch.height)return;'])assert.ok((q+r).includes(token),token);
- assert.match(w,/preview-camera-v33/);for(const path of ['living-deck-closed-freight-demo-v1.mjs','tools/freight-lift-offline-preview/model.mjs'])assert.ok(w.includes("'./"+path+"'"));
+ assert.match(w,/preview-camera-v34/);for(const path of ['living-deck-closed-freight-demo-v1.mjs','tools/freight-lift-offline-preview/model.mjs'])assert.ok(w.includes("'./"+path+"'"));
 });
 
 test('actual renderer allocates car Position storage once and only updates fixed size subrange on changed heights',()=>{

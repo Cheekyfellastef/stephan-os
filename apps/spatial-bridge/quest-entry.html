@@ -48,8 +48,8 @@
       <span class="eyebrow">Stephanos spatial surface</span>
       <h1>Stephanos Spatial Workspace</h1>
       <p class="muted">Starting Simulation · Holodeck Chamber</p>
-      <button type="button" id="enter-holodeck">Enter Spatial Workspace</button>
-      <p id="session-reason" aria-live="polite">Inspecting WebXR capability.</p>
+      <button type="button" id="enter-holodeck" disabled aria-describedby="session-reason">Preparing Spatial Workspace…</button>
+      <p id="session-reason" aria-live="polite">Preparing room controls and checking immersive VR capability. Enter becomes available when ready.</p>
       <p class="muted">Xbox or Quest controllers: left stick to walk and strafe; right stick for smooth turning. Press the right stick to return to the entrance.</p>
       <p class="muted">Quest: point at either glass cube or reach for it, hold grip to pick it up, and release to drop or throw. Xbox: look at either cube and hold RT to carry it; release RT to drop, or press RB to throw. D-pad up/down adjusts reach, left/right rotates it, and X returns the held or aimed-at cube to the table (or your last selected cube).</p>
       <p id="cube-status" class="muted" aria-live="polite">Glass cubes · 5.7 cm and 11.4 cm · gravity and room collisions</p>
@@ -781,12 +781,13 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       vrLabStatus.textContent = routeTruth;
       commandDeckStatus.textContent = routeTruth;
     }
-    let capabilityObserver;
+    let capabilityObserver,entryDiagnostic=null;
     function applyCapabilities(capability, { preserveReason = false } = {}) {
       lastCapability = capability;
       webxrStatus.textContent = capability.immersiveSupported ? 'yes · immersive-vr' : capability.webxrAvailable ? 'yes · immersive unavailable' : 'no';
       deviceStatus.textContent = capability.device;
       if (!preserveReason && !workspaceEntry.isBusy()) sessionReason.textContent = capability.reason;
+      enterButton.textContent = 'Enter Spatial Workspace';
       enterButton.disabled = !!livingWorld || workspaceEntry.isBusy() || !capability.immersiveSupported;
     }
     async function refreshCapabilities(options) {
@@ -800,8 +801,9 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       },
       onState: ({ state, result }) => {
         if (state === 'requesting') {
+          entryDiagnostic=null;
           enterButton.disabled = true;
-          sessionReason.textContent = 'Requesting bounded immersive-vr session.';
+          sessionReason.textContent = 'Enter pressed · Requesting bounded immersive-vr session.';
           hideCompanions();
           immersiveActive = true;
           gatePreviewSound.pause();
@@ -813,7 +815,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         }
         if (state === 'active') {
           sessionStatus.textContent = 'immersive-vr';
-          sessionReason.textContent = result.reason;
+          if(!entryDiagnostic)sessionReason.textContent = result.reason;
           return;
         }
         immersiveActive = false;
@@ -822,7 +824,8 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         sessionStatus.textContent = state === 'stopping' ? 'stopping' : 'fallback';
         sessionReason.textContent = state === 'failed' ? result.reason
           : state === 'stopping' ? `${result?.ok === false ? result.reason + ' ' : ''}Waiting for the previous VR session to close before another entry.`
-            : 'Immersive session ended. Physical acceptance remains unproven.';
+            : entryDiagnostic?.stage==='frame-render'&&entryDiagnostic.state==='failed'?entryDiagnostic.detail
+              : 'Immersive session ended. Physical acceptance remains unproven.';
         void refreshCapabilities({ preserveReason: true });
       },
     });
@@ -833,6 +836,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       // and its timeouts never precede or delay the browser's user-activation gate.
       void workspaceEntry.enter({
         canvas, cubeScene,screen,comfort,furniture, textureImage: viewportTextureImage, gateRoomPreview: true,
+        onEntryProgress: progress=>{entryDiagnostic=progress;sessionReason.textContent=progress.detail;},
         onCubeStatus: ({ state }) => {
           document.getElementById('cube-status').textContent = `Glass cubes · ${state === 'held' ? 'held — release to drop or throw' : state}`;
         },

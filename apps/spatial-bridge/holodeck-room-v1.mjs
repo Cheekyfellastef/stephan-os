@@ -439,19 +439,31 @@ export function createFrameRateCubeMeter() {
   };
 }
 
+// Centre visible stroke bounds, not character cells. Idea Cube markings
+// share the object's local origin before applying its world transform.
+function centerCubeStrokes(strokes,axis) {
+  let min=Infinity,max=-Infinity;
+  for(const stroke of strokes)for(const p of stroke){min=Math.min(min,p[axis]);max=Math.max(max,p[axis]);}
+  const center=(min+max)/2;
+  for(const stroke of strokes)for(const p of stroke)p[axis]-=center;
+}
+
 export function frameRateCubeSegments(fps,size) {
-  const text=Number.isInteger(fps)&&fps>0&&fps<=999?String(fps).padStart(3,' '):'---';
+  const text=Number.isInteger(fps)&&fps>0&&fps<=999?String(fps):'---';
   const digits=['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
   const segments={a:[[-1,2],[1,2]],b:[[1,2],[1,0]],c:[[1,0],[1,-2]],d:[[-1,-2],[1,-2]],e:[[-1,0],[-1,-2]],f:[[-1,2],[-1,0]],g:[[-1,0],[1,0]]};
-  const result=[],scale=size*.105,z=size*.32;
-  for(let i=0;i<3;i++){
-    const chars=text[i]==='-'?'g':text[i]===' '?'':digits[Number(text[i])];
+  const result=[],scale=size*.105,z=0;
+  for(let i=0;i<text.length;i++){
+    const chars=text[i]==='-'?'g':digits[Number(text[i])];
     for(const name of chars)result.push(segments[name].map(([x,y])=>[(x+(i-1)*3)*scale,y*scale-size*.10,z]));
   }
+  centerCubeStrokes(result,0);
   // Fixed literal FPS glyph; lines are geometry, never a DOM overlay.
   const glyphs=[[[0,0],[0,2],[1,2]],[[0,1],[.8,1]],[[1.5,0],[1.5,2],[2.5,2],[2.5,1],[1.5,1]],[[4,2],[3,2],[3,1],[4,1],[4,0],[3,0]]];
   const gs=size*.098;
   for(const points of glyphs)for(let i=1;i<points.length;i++)result.push([points[i-1],points[i]].map(([x,y])=>[(x-2)*gs,y*gs+size*.15,z]));
+  centerCubeStrokes(result,0);
+  centerCubeStrokes(result,1);
   return result;
 }
 
