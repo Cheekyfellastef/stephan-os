@@ -818,6 +818,11 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           if(!entryDiagnostic)sessionReason.textContent = result.reason;
           return;
         }
+        if(state==='stopping'&&entryDiagnostic?.stage==='frame-render'&&entryDiagnostic.state==='failed'){
+          sessionStatus.textContent='stopping';
+          sessionReason.textContent=entryDiagnostic.detail;
+          return;
+        }
         immersiveActive = false;
         for (const id of ['cube-drop','cube-throw','cube-reset','cube-inspect','preview-cube']) document.getElementById(id).disabled = false;
         playPreview();
@@ -836,7 +841,8 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       // and its timeouts never precede or delay the browser's user-activation gate.
       void workspaceEntry.enter({
         canvas, cubeScene,screen,comfort,furniture, textureImage: viewportTextureImage, gateRoomPreview: true,
-        onEntryProgress: progress=>{entryDiagnostic=progress;sessionReason.textContent=progress.detail;},
+        onEntryProgress: progress=>{entryDiagnostic=progress;sessionReason.textContent=progress.detail;
+          if(progress.stage==='frame-render'&&progress.state==='failed')sessionStatus.textContent='stopping';},
         onCubeStatus: ({ state }) => {
           document.getElementById('cube-status').textContent = `Glass cubes · ${state === 'held' ? 'held — release to drop or throw' : state}`;
         },
