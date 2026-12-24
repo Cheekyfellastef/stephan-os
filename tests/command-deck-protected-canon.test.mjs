@@ -436,7 +436,12 @@ test('Flywheel and Agents uplift workspaces preserve protected Command Deck trut
   ]);
   assert.match(flywheelPanel, /requestWorkspaceHydration/);
   assert.match(flywheelPanel, /workspaceId: 'flywheel'/);
-  assert.match(agentsTile, /dashboard-feed\?scope=full-history/);
+  assert.match(agentsTile, /import \{ useSharedWorkspaceDashboardFeed \} from '\.\.\/hooks\/useSharedWorkspaceDashboardFeed\.js'/);
+  assert.match(agentsTile, /useSharedWorkspaceDashboardFeed\(workspaceRuntimeContext, \{ scope: 'full-history',/);
+  const feedHook = await read(new URL('../stephanos-ui/src/hooks/useSharedWorkspaceDashboardFeed.js', import.meta.url));
+  assert.match(feedHook, /scope === 'full-history'\s*\? '\/api\/shared-workspace\/dashboard-feed\?scope=full-history'\s*:\s*'\/api\/shared-workspace\/dashboard-feed'/);
+  assert.match(feedHook, /requestStephanosBackend\(\{\s*path: generation\.path,/);
+  assert.match(feedHook, /requireExactResponseUrl: true/);
   assert.match(flywheelPanel, /The observatory remains visible/);
   assert.match(flywheelPanel, /<FlywheelWorkspaceCanvas[\s\S]*\{view\.valid \? \(/);
   assert.match(flywheelCanvas, /Missing evidence stays UNKNOWN/);
@@ -480,7 +485,12 @@ test('protected canon: Agents Intelligence Observatory deepens the existing Agen
   assert.match(agentsCanvas, /FLYWHEEL DIAGNOSIS/);
   assert.match(agentsCanvas, /GROWTH FRONTIER/);
   assert.match(agentsCanvas, /The frontier describes the next evidence-backed capability to teach or prove\. It never grants new authority by itself\./);
-  assert.match(agentsTile, /dashboard-feed\?scope=full-history/);
+  assert.match(agentsTile, /import \{ useSharedWorkspaceDashboardFeed \} from '\.\.\/hooks\/useSharedWorkspaceDashboardFeed\.js'/);
+  assert.match(agentsTile, /useSharedWorkspaceDashboardFeed\(workspaceRuntimeContext, \{ scope: 'full-history',/);
+  const feedHook = await read(new URL('../stephanos-ui/src/hooks/useSharedWorkspaceDashboardFeed.js', import.meta.url));
+  assert.match(feedHook, /scope === 'full-history'\s*\? '\/api\/shared-workspace\/dashboard-feed\?scope=full-history'\s*:\s*'\/api\/shared-workspace\/dashboard-feed'/);
+  assert.match(feedHook, /requestStephanosBackend\(\{\s*path: generation\.path,/);
+  assert.match(feedHook, /requireExactResponseUrl: true/);
   assert.match(styles, /\.agents-intelligence-observatory/);
   assert.match(styles, /\.agent-uplift-queue-card/);
   assert.doesNotMatch(agentsCanvas, /<AIConsole\b/);
