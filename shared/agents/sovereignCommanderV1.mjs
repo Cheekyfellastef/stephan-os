@@ -551,6 +551,11 @@ function fixedRegistry(repoRoot) {
       args: frozen(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psFile('repair-openclaw-agent.ps1'), '-Target', 'Standalone']),
       timeoutMs: 180_000,
     }),
+    'repair-openclaw-chat-tunnel': frozen({
+      executable: powershell,
+      args: frozen(['-NoProfile', '-NonInteractive', '-File', psFile('repair-openclaw-chat-tunnel.ps1')]),
+      timeoutMs: 120_000,
+    }),
     'repair-openclaw-local': frozen({
       executable: powershell,
       args: frozen(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psFile('repair-openclaw-agent.ps1'), '-Target', 'Local']),
@@ -797,7 +802,14 @@ export function buildSovereignCommanderCommandV1(envelope = {}, options = {}) {
     if (!fixed) blockers.push('sovereign-commander-process-not-registered');
     else {
       let args = [...fixed.args];
-      if (processId === 'reviewer-install-preflight') {
+      if (processId === 'repair-openclaw-chat-tunnel') {
+        if (operation !== SOVEREIGN_COMMANDER_OPERATION.MAINTENANCE_ACTION
+            || payload.actionId !== processId || typeof payload.expectedMain !== 'string'
+            || !/^[a-f0-9]{40}$/.test(payload.expectedMain)
+            || Object.keys(payload).some(key => !['actionId', 'expectedMain'].includes(key))) {
+          blockers.push('chat-tunnel-fixed-scope-required');
+        } else args = [...args, '-ExpectedMain', payload.expectedMain];
+      } else if (processId === 'reviewer-install-preflight') {
         if (operation !== SOVEREIGN_COMMANDER_OPERATION.MAINTENANCE_ACTION
             || typeof payload.expectedMain !== 'string' || !/^[a-f0-9]{40}$/.test(payload.expectedMain)
             || Object.keys(payload).some(key => !['actionId', 'expectedMain'].includes(key))) {
@@ -880,7 +892,7 @@ export function buildSovereignCommanderCommandV1(envelope = {}, options = {}) {
         if (blockers.length === 0) plan = frozen({ kind: 'core-publication-repair', processId, expectedMain: payload.expectedMain });
       } else if (blockers.length === 0) plan = frozen({
         kind: 'fixed-process', processId, ...fixed, args: frozen(args),
-        ...([SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight'].includes(processId) ? { expectedMain: payload.expectedMain } : {}),
+        ...([SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight', 'repair-openclaw-chat-tunnel'].includes(processId) ? { expectedMain: payload.expectedMain } : {}),
         ...(processId === 'sovereign-windows-reviewer-calibration'
           ? { reviewIdentity: validateSovereignWindowsReviewIdentityV1(payload.reviewIdentity) }
           : {}),

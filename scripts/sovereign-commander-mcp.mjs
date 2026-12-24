@@ -477,6 +477,7 @@ const TOOLS = Object.freeze([
             'repair-openclaw-stack',
             'repair-openclaw-standalone',
             'repair-openclaw-local',
+            'repair-openclaw-chat-tunnel',
             'repair-goal-builder-flow',
             'repair-stephanos',
             'prove-vr-atlas-runtime',
@@ -579,6 +580,12 @@ function payloadForTool(name, args = {}) {
     return { actionId: 'starfield-vr-telemetry-archive', offset: args.offset, limit: args.limit };
   }
   if (name === 'maintenance_action') {
+    if (args.actionId === 'repair-openclaw-chat-tunnel') {
+      if (typeof args.expectedMain !== 'string' || !/^[a-f0-9]{40}$/.test(args.expectedMain)
+          || Object.keys(args).some(key => !['actionId', 'expectedMain'].includes(key)))
+        throw new Error('CHAT_TUNNEL_FIXED_SCOPE_REQUIRED');
+      return { actionId: args.actionId, expectedMain: args.expectedMain };
+    }
     if (args.actionId === 'reviewer-install-preflight') {
       if (typeof args.expectedMain !== 'string' || !/^[a-f0-9]{40}$/.test(args.expectedMain)
           || Object.keys(args).some(key => !['actionId', 'expectedMain'].includes(key)))

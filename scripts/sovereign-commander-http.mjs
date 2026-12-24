@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { readFile, open, lstat, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
@@ -44,6 +46,27 @@ function text(value) {
 
 export { projectGoalBuilderChildBlockerV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
 
+const CHAT_RECOVERY_ID = 'repair-openclaw-chat-tunnel';
+const CHAT_RECOVERY_PIN = '41e835f2ea9583375739e22aa22092a94f84e2ccc30022e7efd8f79cece3a876';
+
+// The installed alias owner controls the persistent client. Only the
+// fixed, pinned helper runs as a child of the maintenance guardian.
+export function chatRecoveryPlanMatchesV1(plan, repoRoot, current) {
+  try {
+    if (typeof current !== 'string' || !/^[a-f0-9]{40}$/.test(current)
+        || plan?.processId !== CHAT_RECOVERY_ID || plan.expectedMain !== current
+        || plan.kind !== 'fixed-process' || plan.timeoutMs !== 120000
+        || plan.executable !== 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe') return false;
+    const file = resolve(repoRoot, 'scripts', 'windows', 'repair-openclaw-chat-tunnel.ps1');
+    const args = ['-NoProfile', '-NonInteractive', '-File', file, '-ExpectedMain', current];
+    if (!Array.isArray(plan.args) || plan.args.length !== args.length
+        || args.some((value, i) => plan.args[i] !== value)) return false;
+    const info = lstatSync(file);
+    return info.isFile() && info.size <= 32768 && realpathSync.native(file) === file
+      && createHash('sha256').update(readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).digest('hex') === CHAT_RECOVERY_PIN;
+  } catch { return false; }
+}
+
 export function reviewerProbePlanMatchesV1(plan, repoRoot, current) {
   return typeof current === 'string' && /^[a-f0-9]{40}$/.test(current)
     && plan?.processId === 'reviewer-install-preflight' && plan.expectedMain === current
@@ -60,6 +83,7 @@ export function classifySovereignMaintenanceExecutionRouteV1(
   const actionId = text(processId);
   if (!nativeWindows) return 'DIRECT_CHILD';
   if (fixedRuntimeMaintenanceActionQualifiedV1(actionId)) return 'FIXED_RUNTIME';
+  if (actionId === CHAT_RECOVERY_ID) return 'OWNED_CHAT_RECOVERY';
   if (actionId === 'reviewer-install-preflight') return 'OWNED_REVIEWER_SOURCE_PROBE';
   if (actionId === 'sovereign-windows-reviewer-calibration') return 'DIRECT_CHILD_REVIEWER';
   return 'BLOCKED_UNQUALIFIED';
@@ -258,6 +282,14 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
       if (!custodyStore || !reviewerProbePlanMatchesV1(command.plan, repoRoot, continuationSource()))
         return prelaunchBlocked('REVIEWER_PREFLIGHT_CUSTODY_UNPROVEN');
     }
+    const chatRecovery = maintenanceRoute === 'OWNED_CHAT_RECOVERY';
+    if (chatRecovery) {
+      if (!custodyStore || !chatRecoveryPlanMatchesV1(command.plan, repoRoot, continuationSource()))
+        return prelaunchBlocked('CHAT_TUNNEL_CUSTODY_UNPROVEN');
+      const fixed = inspectFixedRuntimeQualificationV1();
+      if (fixed?.ok !== true || fixed.sourceHead !== command.plan.expectedMain)
+        return prelaunchBlocked('CHAT_TUNNEL_RUNTIME_UNQUALIFIED');
+    }
     const nativeGoal = maintenanceRoute === 'FIXED_RUNTIME';
     const qualification = nativeGoal ? inspectFixedRuntimeQualificationV1() : null;
     if (nativeGoal && (!custodyStore || qualification?.ok !== true))
@@ -331,7 +363,13 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
       // descendant custody. No caller retry or timer clears this hold.
       const execution = result?.structuredContent;
       const provenPreExecutionDenial = isProvenSovereignWindowsReviewerPreExecutionDenialV1(command, result);
-      if (!provenPreExecutionDenial
+      const chatUnknown = chatRecovery && !(
+        (execution?.status === 0 && result?.ok === true
+          && /^OPENCLAW_CHAT_TUNNEL_V1=LOCAL_(ALREADY_READY|RECOVERED)$/.test(execution.stdout?.trim()))
+        || (Number.isInteger(execution?.status) && execution.status !== 0
+          && /^OPENCLAW_CHAT_TUNNEL_V1=(OWNER_OR_ALIAS_UNPROVEN|PROCESS_VISIBILITY_UNPROVEN|EXISTING_PROCESS_HELD|CUSTODY_BUSY|PROFILE_UNVERIFIED|PATH_UNVERIFIED|HOST_VERSION_UNVERIFIED|SOURCE_CHANGED)$/.test(execution.stdout?.trim()))
+      );
+      if (chatUnknown || !provenPreExecutionDenial
           && sovereignMaintenanceCustodyUnprovenV1(execution,
             readSovereignMaintenanceTerminalReceiptV1(execution?.stdout, command?.plan?.processId), command?.plan?.processId)) {
         state.timeoutCustodyHeld = true;
@@ -686,6 +724,18 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
     withMaintenanceOwner,
     readMaintenanceRequestStatus,
     prepareMaintenanceRequest,
+    freezeIdleOwner: () => {
+      // No await between checking custody and closing admission to both paths.
+      if (stopped || custodyClosed || child || killTimer || nativeCyclePromise
+        || activeMaintenanceController || nativeCycleController || state.running
+        || state.maintenanceInFlight || state.timeoutCustodyHeld
+        || custodyStore?.status()?.held !== false) return false;
+      stopped = true;
+      if (scheduledTimer) clearTimeoutImpl(scheduledTimer);
+      scheduledTimer = null;
+      state.scheduled = false;
+      return true;
+    },
     stop: () => {
       stopped = true;
       state.enabled = false;
@@ -1026,9 +1076,73 @@ export async function createSovereignCommanderHttpServer(options = {}) {
     nowMs,
   });
 
+  const installed = options.mobileInstallationExpectedMain;
+  const handoff = host === '127.0.0.1' && /^[a-f0-9]{40}$/.test(installed ?? '')
+    && options.readHandoffSource && options.custodyStore
+    ? { version: 1, pid: process.pid, installed, instance: randomUUID() } : null;
+  let retiring = false;
+  let handoffSourceInFlight = false;
+  const readBoundedHandoffSource = async (res, expires) => {
+    if (handoffSourceInFlight) return '';
+    const budget = Math.min(8000, expires - Date.now());
+    if (budget <= 0 || res.destroyed) return '';
+    handoffSourceInFlight = true;
+    const proof = Promise.resolve().then(() => options.readHandoffSource())
+      .catch(() => '').finally(() => { handoffSourceInFlight = false; });
+    let timer;
+    let onClose;
+    try {
+      return await Promise.race([proof, new Promise(resolve => {
+        onClose = () => resolve('');
+        res.once('close', onClose);
+        timer = setTimeout(onClose, budget);
+      })]);
+    } finally {
+      clearTimeout(timer);
+      res.removeListener('close', onClose);
+    }
+  };
+  let handlers = 0;
+  const sockets = new Set();
+  const pendingResponses = new Set();
   const server = createServer(async (req, res) => {
+    if (retiring) return sendJson(res, 503, { ok: false });
+    pendingResponses.add(res);
+    const finished = () => pendingResponses.delete(res);
+    res.once('finish', finished);
+    res.once('close', finished);
+    handlers++;
     try {
       const url = new URL(req.url || '/', 'http://localhost');
+      if (handoff && req.method === 'POST' && url.pathname === '/watchdog/retire-idle') {
+        const { target, mac, expires } = await readJsonBody(req, 1024);
+        const message = ['commander-retire-v1', process.pid, handoff.instance, installed, target, expires].join('|');
+        if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.origin
+          || typeof target !== 'string' || !/^[a-f0-9]{40}$/.test(target) || target === installed
+          || !Number.isSafeInteger(expires) || expires <= Date.now() || expires > Date.now() + 30000
+          || typeof mac !== 'string' || !safeTokenEqual(mac, createHmac('sha256', token).update(message).digest('hex')))
+          return sendJson(res, 403, { ok: false });
+        const idleForThisResponse = () => handlers === 1 && pendingResponses.size === 1
+          && pendingResponses.has(res) && !retiring && server.listening
+          && !sessions.size && !initializingSessions && !res.destroyed && Date.now() < expires;
+        if (handlers === 1) await reapIdleSessions();
+        if (!idleForThisResponse()) return sendJson(res, 409, { ok: false });
+        const observedTarget = await readBoundedHandoffSource(res, expires);
+        // New handlers or custody may have arrived while source was checked.
+        // Check again immediately before the synchronous admission fence.
+        if (res.destroyed) return;
+        if (observedTarget !== target || !idleForThisResponse()
+          || !continuousRepairGuardian.freezeIdleOwner()) return sendJson(res, 409, { ok: false });
+        retiring = true;
+        server.close();
+        // No other admitted handler or outstanding response remains. Partial
+        // headers never reached the request event and can outlive server.close.
+        for (const socket of sockets) if (socket !== req.socket) socket.destroy();
+        const deadline = setTimeout(() => req.socket.destroy(), 3000);
+        deadline.unref();
+        req.socket.once('close', () => clearTimeout(deadline));
+        return sendJson(res, 200, { frozen: true, ...handoff, target }, { connection: 'close' });
+      }
       if (await caravanHandler(req, res, url)) return;
       if (req.method === 'GET' && url.pathname === '/health') {
         // Delegation needs protocol identity, not a native journal read. The
@@ -1048,6 +1162,7 @@ export async function createSovereignCommanderHttpServer(options = {}) {
           ok: true,
           service: 'stephanos-sovereign-commander',
           capabilityVersion: SOVEREIGN_COMMANDER_HTTP_CAPABILITY_VERSION,
+          ...(handoff ? { handoff } : {}),
           maintenanceOwnerAdmissionVersion: SOVEREIGN_MAINTENANCE_OWNER_VERSION,
           maintenanceCustodyRecoveryVersion: options.custodyStore ? '2026-10-25-durable-boot-recovery-v1' : '',
           transport: 'authenticated-http-jsonrpc',
@@ -1210,9 +1325,16 @@ export async function createSovereignCommanderHttpServer(options = {}) {
     } catch (error) {
       const statusCode = Number(error?.statusCode) || 500;
       return sendJson(res, statusCode, rpcError(null, -32603, String(error?.message || error)));
+    } finally {
+      handlers--;
     }
   });
 
+  server.on('connection', socket => {
+    if (retiring) return socket.destroy();
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
   server.once('close', () => {
     continuousRepairGuardian?.stop();
     for (const handler of sessions.values()) void handler.close?.();
@@ -1228,6 +1350,28 @@ export async function createSovereignCommanderHttpServer(options = {}) {
     sessionCount: () => sessions.size,
     ignitionNonceCount: () => ignitionNonces.size,
     continuousRepairStatus: () => continuousRepairGuardian?.status() || Object.freeze({ enabled: false }),
+  });
+}
+
+function readHandoffSourceOffThread() {
+  return new Promise(resolve => {
+    // This solely runs the pre-existing canonical source reader. No token,
+    // action or caller-supplied arguments are passed to the source worker.
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: 'stephanos-commander-handoff-source-v1',
+      execArgv: [],
+    });
+    let observed = '';
+    let messages = 0;
+    let failed = false;
+    worker.on('message', head => {
+      messages++;
+      if (typeof head === 'string' && /^[a-f0-9]{40}$/.test(head)) observed = head;
+    });
+    worker.once('error', () => { failed = true; });
+    // Keep the single proof slot occupied until the worker actually exits,
+    // even when its HTTP request expired or disconnected.
+    worker.once('exit', code => resolve(!failed && code === 0 && messages === 1 ? observed : ''));
   });
 }
 
@@ -1293,6 +1437,7 @@ export async function runSovereignCommanderHttpServer(options = {}) {
     token,
     custodyStore,
     mobileInstallationExpectedMain: installedSourceHead,
+    readHandoffSource: options.readHandoffSource || readHandoffSourceOffThread,
     readContinuationSourceHead: () => {
       if (!installedSourceHead) return '';
       try { return readRecoverySource() === installedSourceHead ? installedSourceHead : ''; } catch { return ''; }
@@ -1322,6 +1467,10 @@ export async function runSovereignCommanderHttpServer(options = {}) {
   return created;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (!isMainThread && workerData === 'stephanos-commander-handoff-source-v1') {
+  // The proof is never cached or reused, and it is not a retirement receipt.
+  try { parentPort.postMessage(readMaintenanceRecoverySourceV1()); }
+  catch { parentPort.postMessage(''); }
+} else if (isMainThread && process.argv[1] === fileURLToPath(import.meta.url)) {
   await runSovereignCommanderHttpServer();
 }

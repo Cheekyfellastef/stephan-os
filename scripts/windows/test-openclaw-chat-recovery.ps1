@@ -1,0 +1,46 @@
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'repair-openclaw-chat-tunnel.ps1') -ExpectedMain ('a' * 40)
+function Test-Checkout { return $true }
+function Assert-WithinRoot {}
+function Enter-NativeStateGate { return [pscustomobject]@{Active=$false} }
+function Get-NativeRecoverySnapshot { return 1 }
+function Assert-NativeRecoverySnapshot {}
+function Assert-NativeOwnerAbsent {
+    if ($script:scenario -eq 'opaque') { throw 'RUNTIME_PROCESS_REOBSERVATION_EXHAUSTED' }
+}
+function Invoke-Status {
+    $ready = $script:scenario -eq 'ready' -or ($script:scenario -eq 'restore' -and $script:calls -gt 0)
+    $running = $ready -or $script:scenario -eq 'running'
+    $state = if ($ready) {'LOCAL_READY'} elseif ($script:scenario -eq 'absent') {'NOT_CONNECTED'} else {'LOCAL_NOT_READY'}
+    return @{ok=$ready; state=$state; runtime=@{processRunning=$running; healthy=$ready; ready=$ready}}
+}
+function Invoke-Connect {
+    $script:calls++
+    if ($script:scenario -eq 'unknown') { return @{state='UNKNOWN'} }
+    return @{state='READY';ok=$true;reason='NATIVE_EXISTING_ALIAS_RECOVERED'}
+}
+foreach ($case in @(
+    @('ready','LOCAL_ALREADY_READY',0), @('running','OWNER_OR_ALIAS_UNPROVEN',0),
+    @('absent','OWNER_OR_ALIAS_UNPROVEN',0), @('opaque','RUNTIME_PROCESS_REOBSERVATION_EXHAUSTED',0),
+    @('busy','CUSTODY_BUSY',0), @('unknown','OUTCOME_UNKNOWN_NO_REPLAY',1),
+    @('bad-readback','RECOVERY_UNVERIFIED',1), @('restore','LOCAL_RECOVERED',1)
+)) {
+    $script:scenario = $case[0]
+    $script:calls = 0
+    $folder = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+    [void][IO.Directory]::CreateDirectory($folder)
+    $fixture = @{Root=$folder}
+    $marker = Join-Path $folder '.connect.lock'
+    try {
+        if ($script:scenario -eq 'busy') { [IO.File]::WriteAllText($marker,'owned') }
+        try { $actual = Invoke-ChatRecovery $fixture } catch { $actual = $_.Exception.Message }
+        if ($actual -cne $case[1] -or $script:calls -ne $case[2]) { throw "Failed $script:scenario ($actual)" }
+        if ($script:scenario -in @('unknown','bad-readback')) {
+            if ((Invoke-ChatRecovery $fixture) -cne 'CUSTODY_BUSY' -or $script:calls -ne 1) { throw 'duplicate' }
+        }
+    } finally {
+        [IO.File]::Delete($marker)
+        [IO.Directory]::Delete($folder)
+    }
+}
+'CHAT_RECOVERY_FIXTURES_PASS'
