@@ -2,6 +2,7 @@ const REQUIRED_MANIFEST_FIELDS = ["name", "entry"];
 const VALID_DISCOVERY_ID = /^[a-z0-9][a-z0-9-_]*$/i;
 const VALID_PACKAGING_MODES = new Set(["classic", "classic-static", "vite", "document"]);
 const STEPHANOS_APP_ID = "stephanos";
+const DISCOVERY_REGISTRATION_CONCURRENCY = 4;
 
 function ensureStephanosEntry(apps) {
   const stephanosIndex = apps.findIndex((app) => isStephanosFolder(app?.folder || app?.id || app?.name));
@@ -197,7 +198,7 @@ async function fileExists(path) {
   }
 }
 
-async function validateAppRegistration(folder, context = {}) {
+async function validateAppRegistration(folder, onLiveDiscoveryLog) {
   const issues = [];
   const appRoot = `./apps/${folder}`;
   const manifestPath = `${appRoot}/app.json`;
@@ -272,7 +273,7 @@ async function validateAppRegistration(folder, context = {}) {
   const entryExists = entryPath ? await fileExists(`./${entryPath}`) : false;
 
   if (isStephanosFolder(folder)) {
-    emitLiveDiscoveryLog(context, {
+    onLiveDiscoveryLog({
       appId: folder,
       manifestEntry: String(manifest?.entry || "").trim(),
       resolvedEntryPath: entryPath,
@@ -285,7 +286,7 @@ async function validateAppRegistration(folder, context = {}) {
 
   if (typeof manifest?.entry === "string" && manifest.entry.trim().length > 0 && !entryExists) {
     if (isStephanosFolder(folder)) {
-      emitLiveDiscoveryLog(context, {
+      onLiveDiscoveryLog({
         appId: folder,
         manifestEntry: String(manifest?.entry || "").trim(),
         resolvedEntryPath: entryPath,
@@ -359,33 +360,49 @@ export async function discoverApps(context = {}) {
     };
   }
 
-  for (const folder of indexResult.json) {
-    if (!isValidDiscoveryFolderName(folder)) {
-      const issue = `${String(folder).toLowerCase()}: skipped, not an app folder`;
-      discoveryIssues.push(issue);
-      context?.eventBus?.emit("app:discovery_issue", { issue });
-      emitDiagnostic(context, issue);
-      continue;
-    }
-
-    const validation = await validateAppRegistration(folder, context);
-
-    discoveredApps.push(validation.app);
-
-    if (!validation.valid) {
-      discoveryIssues.push(...validation.issues);
-
-      for (const issue of validation.issues) {
+  // Registration reads are independent. Retain exact index order and replay
+  // diagnostic events only after the corresponding registration has settled.
+  // At most four registrations (each sequential manifest/entry/icon probes)
+  // run at once; the full shared validator remains unchanged and sequential.
+  for (let offset = 0; offset < indexResult.json.length; offset += DISCOVERY_REGISTRATION_CONCURRENCY) {
+    const batch = indexResult.json.slice(offset, offset + DISCOVERY_REGISTRATION_CONCURRENCY)
+      .map(folder => ({ folder, liveLogs: [] }));
+    // Attach rejection handlers immediately, but consume results in index order.
+    // An earlier known failure must not wait for an unrelated later read.
+    const outcomes = batch.map(({ folder, liveLogs }) => Promise.resolve(
+      isValidDiscoveryFolderName(folder) ? validateAppRegistration(folder, details => liveLogs.push(details)) : null
+    ).then(value => ({ status: 'fulfilled', value }), reason => ({ status: 'rejected', reason })));
+    for (const [index, { folder, liveLogs }] of batch.entries()) {
+      if (!isValidDiscoveryFolderName(folder)) {
+        const issue = `${String(folder).toLowerCase()}: skipped, not an app folder`;
+        discoveryIssues.push(issue);
+        context?.eventBus?.emit("app:discovery_issue", { issue });
         emitDiagnostic(context, issue);
+        continue;
       }
 
-      context?.eventBus?.emit("app:validation_failed", {
-        name: validation.app?.name || folder,
-        folder,
-        entry: validation.app?.entry,
-        issues: validation.issues,
-        phase: "discovery"
-      });
+      const outcome = await outcomes[index];
+      for (const details of liveLogs) emitLiveDiscoveryLog(context, details);
+      if (outcome.status === 'rejected') throw outcome.reason;
+      const validation = outcome.value;
+
+      discoveredApps.push(validation.app);
+
+      if (!validation.valid) {
+        discoveryIssues.push(...validation.issues);
+
+        for (const issue of validation.issues) {
+          emitDiagnostic(context, issue);
+        }
+
+        context?.eventBus?.emit("app:validation_failed", {
+          name: validation.app?.name || folder,
+          folder,
+          entry: validation.app?.entry,
+          issues: validation.issues,
+          phase: "discovery"
+        });
+      }
     }
   }
 
