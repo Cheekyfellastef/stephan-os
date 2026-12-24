@@ -170,6 +170,17 @@ test('launcher exposes persistent furniture and real device testing without inve
   for(const asset of GATE_CACHE_MODULES) {
     assert.throws(()=>assertGateCacheContract(worker.replace("'"+asset+"',",'')),/mandatory Gate cache member/);
   }
+  for(const asset of NESTED_RUNTIME_CACHE_MODULES) {
+    assert.throws(()=>assertGateCacheContract(worker.replace("'"+asset+"',",'')),/mandatory nested runtime cache member/);
+  }
+  // The nested exception is only the audited runtime closure. A nearby tool,
+  // private model, API route, or traversal must still fail the original guard.
+  for(const asset of ['./tools/companion-offline-preview/preview-entry.mjs',
+    './tools/companion-offline-preview/unapproved.glb','./tools/freight-lift-offline-preview/preview.mjs',
+    './tools/freight-lift-offline-preview/model.mjs?private=1','./tools/private.mjs',
+    './private.glb','./private.gltf','./private.glb/secret','../../shared/runtime/../secret.mjs','/api/session']) {
+    assert.throws(()=>assertGateCacheContract(worker.replace('const CORE_ASSETS = [',"const CORE_ASSETS = [\n  '"+asset+"',")),/bounded public shell asset paths/);
+  }
 });
 
 const GATE_CACHE_MODULES = [
@@ -177,6 +188,18 @@ const GATE_CACHE_MODULES = [
   './holodeck-gate-room-v1.mjs',
   './holodeck-corridor-integration-v1.mjs',
   './holodeck-multi-region-collision-v1.mjs',
+];
+
+// Exact public runtime dependencies from #1717 v31, not a generic tools path
+// exception. All remain required so a cache install cannot omit a dependency.
+const NESTED_RUNTIME_CACHE_MODULES = [
+  './tools/companion-offline-preview/holodeck-companions-3d-v1.mjs',
+  './tools/companion-offline-preview/model-admission.mjs',
+  './tools/companion-offline-preview/glb-loader-v1.mjs',
+  './tools/companion-offline-preview/lobster-room-geometry.mjs',
+  './tools/companion-offline-preview/lobster-sample-adapter.mjs',
+  './tools/companion-offline-preview/lobster-clip-selector.mjs',
+  './tools/freight-lift-offline-preview/model.mjs',
 ];
 
 function assertGateCacheContract(worker) {
@@ -189,10 +212,11 @@ function assertGateCacheContract(worker) {
   const array=/^const CORE_ASSETS = \[([\s\S]*?)^\];$/m.exec(worker)?.[1];
   assert.ok(array,'missing authoritative precache array');
   const assets=array.trim().split('\n').filter(line=>line.trim()).map(line=>/^\s*'([^']+)'[,]?\s*$/.exec(line)?.[1]);
-  assert.ok(assets.every(asset=>asset==='./'||/^(?:\.\/|\.{2}\/\.{2}\/shared\/(?:runtime|vr)\/)[a-z0-9._-]+$/i.test(asset)),
+  assert.ok(assets.every(asset=>typeof asset==='string'&&!/\.(?:glb|gltf)$/i.test(asset)&&(asset==='./'||/^(?:\.\/|\.{2}\/\.{2}\/shared\/(?:runtime|vr)\/)[a-z0-9._-]+$/i.test(asset)||NESTED_RUNTIME_CACHE_MODULES.includes(asset))),
     'precache must contain only bounded public shell asset paths');
   assert.equal(new Set(assets).size,assets.length,'duplicate mandatory cache asset');
   for(const asset of GATE_CACHE_MODULES) assert.ok(assets.includes(asset),'mandatory Gate cache member: '+asset);
+  for(const asset of NESTED_RUNTIME_CACHE_MODULES) assert.ok(assets.includes(asset),'mandatory nested runtime cache member: '+asset);
   assert.match(worker,/event\.request\.headers\?\.has\?\.\('authorization'\)/);
   assert.match(worker,/url\.origin!==self\.location\.origin \|\| url\.search \|\| !STATIC_PATHS\.has\(url\.pathname\)/);
 }

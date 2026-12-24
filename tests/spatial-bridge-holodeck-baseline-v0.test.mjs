@@ -223,7 +223,7 @@ test('actual page projection cannot enable Enter or replace session reason while
   const end = html.indexOf('    async function refreshCapabilities(', start);
   assert.ok(start > 0 && end > start);
   let busy = true;
-  const context = vm.createContext({ lastCapability: null,
+  const context = vm.createContext({ lastCapability: null, livingWorld: null,
     workspaceEntry: { isBusy: () => busy }, enterButton: { disabled: true },
     webxrStatus: {}, deviceStatus: {}, sessionReason: { textContent: 'active session' },
   });
@@ -233,4 +233,10 @@ test('actual page projection cannot enable Enter or replace session reason while
   busy = false;
   context.apply({ immersiveSupported: true, device: 'browser', reason: 'available' });
   assert.equal(context.enterButton.disabled, false); assert.equal(context.sessionReason.textContent, 'available');
+  context.livingWorld = {};
+  context.apply({ immersiveSupported: true, device: 'browser', reason: 'available' });
+  assert.equal(context.enterButton.disabled, true, 'upper living deck owns the desktop canvas');
+  context.livingWorld = null;
+  context.apply({ immersiveSupported: true, device: 'browser', reason: 'available' });
+  assert.equal(context.enterButton.disabled, false);
 });
