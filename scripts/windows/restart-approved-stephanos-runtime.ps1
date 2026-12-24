@@ -140,14 +140,10 @@ function New-CryptographicInvocationId {
 function Wait-MissionWorkerSelfCleanupObservation {
     param([Parameter(Mandatory = $true)][string]$ExpectedRepoRoot)
 
-    # Observation only: never extend the restart/mutation deadline. The nominal
-    # window remains the full cleanup budget, but a new task/CIM iteration may
-    # start only while bounded operation slack remains before that deadline.
+    # Observation only: this fresh read-only window begins after restart
+    # authority is spent. It never authorizes more mutation and remains bounded
+    # by the fixed Mission Worker cleanup timeout.
     $observationDeadlineUtc = [datetime]::UtcNow.AddSeconds($missionWorkerCleanupTimeoutSeconds)
-    $reserveDeadlineUtc = $script:operationDeadlineUtc.AddSeconds($missionWorkerCleanupTimeoutSeconds)
-    if ($observationDeadlineUtc -gt $reserveDeadlineUtc) {
-        $observationDeadlineUtc = $reserveDeadlineUtc
-    }
     $observationOperationReserveSeconds = 2
     while ([datetime]::UtcNow.AddSeconds($observationOperationReserveSeconds) -lt $observationDeadlineUtc) {
         try {
@@ -1438,24 +1434,29 @@ try {
                     if ($cleanupBlocker -notmatch '^[A-Z0-9_:-]{3,120}$') {
                         $cleanupBlocker = 'MISSION_WORKER_POST_START_CLEANUP_FAILED'
                     }
-                    if (-not (Wait-MissionWorkerSelfCleanupObservation -ExpectedRepoRoot $repoRoot)) {
+                    # Perform request cleanup BEFORE entering post-deadline read-only observation window.
+                    # This ensures no filesystem mutation occurs after authority expires (AGENTS.md L29-L30).
+                    try {
+                        Remove-ExactOwnedMissionWorkerRestartRequest `
+                            -Path $script:restartRequestPath `
+                            -ExpectedInvocationId $script:invocationId `
+                            -ExpectedTaskName $plan.TaskName `
+                            -ExpectedRepoRoot $repoRoot `
+                            -ExpectedHead $ExpectedHead `
+                            -ExpectedDeadlineUtc $script:operationDeadlineUtc
+                    }
+                    catch {
+                        if (-not $cleanupBlocker) {
+                            $cleanupBlocker = [string]$_.Exception.Message
+                            if ($cleanupBlocker -notmatch '^[A-Z0-9_:-]{3,120}$') {
+                                $cleanupBlocker = 'MISSION_WORKER_RESTART_REQUEST_CLEANUP_FAILED'
+                            }
+                        }
+                    }
+                    # Only enter post-deadline observation after cleanup is attempted; observer remains read-only.
+                    if (-not $cleanupBlocker -and -not (Wait-MissionWorkerSelfCleanupObservation -ExpectedRepoRoot $repoRoot)) {
                         $cleanupBlocker = 'MISSION_WORKER_DEADLINE_SELF_CLEANUP_NOT_PROVEN'
                     }
-                }
-            }
-            try {
-                Remove-ExactOwnedMissionWorkerRestartRequest `
-                    -Path $script:restartRequestPath `
-                    -ExpectedInvocationId $script:invocationId `
-                    -ExpectedTaskName $plan.TaskName `
-                    -ExpectedRepoRoot $repoRoot `
-                    -ExpectedHead $ExpectedHead `
-                    -ExpectedDeadlineUtc $script:operationDeadlineUtc
-            }
-            catch {
-                $cleanupBlocker = [string]$_.Exception.Message
-                if ($cleanupBlocker -notmatch '^[A-Z0-9_:-]{3,120}$') {
-                    $cleanupBlocker = 'MISSION_WORKER_RESTART_REQUEST_CLEANUP_FAILED'
                 }
             }
             if ($cleanupBlocker) { Stop-WithBlocker $cleanupBlocker }
