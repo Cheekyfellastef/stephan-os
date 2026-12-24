@@ -62,9 +62,9 @@ function createTrackedGl() {
     }
     const aperture=uniforms.get('uSideAperture');
     if(aperture?.[3]){
-      const v=Object.values(ONEILL_CYLINDER_VIEWPORTS).find(v=>v.position[0]===aperture[0]);
-      assert.ok(v,'side aperture must identify an existing, physical window');
-      assert.deepEqual(aperture,[...v.position,Math.sign(v.position[0])]);
+      const v=Object.values(ONEILL_CYLINDER_VIEWPORTS).find(v=>v.position.every((x,i)=>Object.is(x,aperture[i])));
+      assert.ok(v,'aperture must identify an existing, physical window');
+      assert.deepEqual(aperture,[...v.position,v.id==='oneill-center'?-2:Math.sign(v.position[0])]);
       assert.deepEqual(uniforms.get('uSideHalfSize'),[v.size[1]/2,v.size[2]/2]);
       assert.equal(primitive,gl.TRIANGLES);
       assert.ok(count>0,'a side aperture must draw real geometry');
@@ -146,6 +146,19 @@ test('actual normal-room renderer creates the Gate buffer once then draws all th
   calls.length=0;
   assert.deepEqual(renderer.drawFrame(frame,{}, {pose:{views}}),{poseAvailable:true,viewCount:2});
   assert.deepEqual(calls.filter(c=>c[0]==='viewport').map(c=>c.slice(1)),[[0,0,400,400],[400,0,400,400]]);
+  const expectedApertures=['left','right','center'].map(key=>{
+    const v=ONEILL_CYLINDER_VIEWPORTS[key];
+    return [...v.position,v.id==='oneill-center'?-2:Math.sign(v.position[0])];
+  });
+  const eyeApertures=[];
+  for(const c of calls){
+    if(c[0]==='viewport')eyeApertures.push([]);
+    if(c[0]==='apertureDraw'){
+      assert.ok(eyeApertures.length,'aperture draw must belong to an eye');
+      eyeApertures.at(-1).push(c.slice(1));
+    }
+  }
+  assert.deepEqual(eyeApertures,[expectedApertures,expectedApertures],'both eye passes must draw ordered left, right and center apertures');
   assert.equal(calls.filter(c=>c[0]==='drawArrays'&&c[1]===gl.TRIANGLES&&c[3]===count).length,2);
   renderer.dispose();
   assert.deepEqual(new Set(calls.filter(c=>c[0]==='deleteBuffer').map(c=>c[1])),new Set(resources.buffers));

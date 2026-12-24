@@ -20,14 +20,14 @@ export const ONEILL_CYLINDER_VIEWPORTS = Object.freeze({
     sceneDescription: 'Curved agricultural landscape showing farmland zones, settlements, forests at ~7km cylinder radius'
   }),
 
-  // Center viewport: twin counter-rotating cylinders across the axis
+  // Center viewport: forward view into the shared cylinder along its axis
   center: Object.freeze({
     id: 'oneill-center',
     position: [0, 1.6, HOLODECK_ROOM.frontZ + 0.08],  // Front wall, centered horizontally
-    size: [0.08, 2.8, 6.0],      // Match original 6m decorative image aperture × 2.8m tall × 8cm thick
+    size: [0.08, 2.8, 1.6 * HOLODECK_ROOM.halfWidth], // Match Gate Room's 80% wall-width aperture
     rotation: [0, 0, 0],         // Face backward (toward +Z)
-    viewportType: 'twin-cylinders',
-    sceneDescription: 'Twin O\'Neill cylinders rotating in opposite directions across central axis, separated ~14km'
+    viewportType: 'curved-interior',
+    sceneDescription: 'Forward axial view of the shared O\'Neill cylinder interior'
   }),
 
   // Right viewport: curved cylinder interior landscape

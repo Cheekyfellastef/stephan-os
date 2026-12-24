@@ -9,6 +9,8 @@ import { renderProjectRegistry as renderLauncherProjectRegistry, launchProject a
 import { prepareLauncherTileLayout } from "./shared/runtime/launcherTileLayout.mjs";
 import { startLearningStatusUpdates } from "./shared/runtime/learningStatusIndicator.mjs";
 import { startMemoryUpdates } from "./shared/runtime/memoryInsightsDisplay.mjs";
+// DELUXE EDITION - Unified Intelligence (2026-12-23)
+import { configureIntelligenceTile, startUnifiedIntelligenceUpdates } from "./shared/runtime/unifiedIntelligenceDashboard.mjs";
 import { createEventBus } from "./system/core/event_bus.js";
 import { createSelfHealingService } from "./system/self_healing/self_healing_service.js";
 import { resolveLauncherRuntimeMode } from "./shared/runtime/launcherRuntimeMode.mjs";
@@ -1104,13 +1106,20 @@ function renderProjectRegistryLocalFallback(projects, context) {
     return false;
   }
 
-  const layout = prepareLauncherTileLayout(container, projects, () => renderProjectRegistryLocalFallback(projects, context));
+  const intelligence = configureIntelligenceTile(container);
+  const layout = prepareLauncherTileLayout(container, intelligence.withProjects(projects), () => renderProjectRegistryLocalFallback(projects, context));
   if (layout.deferred) return container.querySelectorAll(".app-tile").length > 0;
   layout.beforeRender();
   container.innerHTML = "";
   layout.projects.forEach((project) => {
     const tile = document.createElement("div");
     tile.className = "app-tile";
+    if (project === intelligence.project) {
+      container.appendChild(tile);
+      intelligence.mount(tile);
+      layout.decorateTile(tile, project, () => intelligence.open(tile));
+      return;
+    }
     const icon = project?.icon || "🧩";
     const name = project?.name || "Unnamed Project";
     tile.innerHTML = `<div style="font-size:36px;">${icon}</div><div style="margin-top:8px;">${name}</div>`;
@@ -1163,6 +1172,7 @@ function hardenProjectRegistryHitTargets(container = document.getElementById("pr
 }
 
 function renderTileFirstLauncher(projects, context) {
+  configureIntelligenceTile(document.getElementById("project-registry"));
   renderLauncherProjectRegistry(projects, context, { enableSecondaryStatusSurfaces: false });
 
   const container = document.getElementById("project-registry");
@@ -1174,6 +1184,11 @@ function renderTileFirstLauncher(projects, context) {
   }
   if (typeof startMemoryUpdates === 'function') {
     startMemoryUpdates();
+  }
+
+  // DELUXE EDITION: Unified Intelligence Dashboard
+  if (typeof startUnifiedIntelligenceUpdates === 'function') {
+    startUnifiedIntelligenceUpdates();
   }
 
   const tileCount = container?.querySelectorAll(".app-tile").length || 0;

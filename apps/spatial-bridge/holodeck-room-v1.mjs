@@ -248,10 +248,9 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
   viewportWindow(g, leftViewport);
 
 
-  // Center/front viewport: twin counter-rotating cylinders
+  // Center/front aperture: same live cylinder geometry as the side apertures
   const centerViewport = ONEILL_CYLINDER_VIEWPORTS.center;
   viewportWindow(g, centerViewport);
-  renderViewportScene(g, centerViewport);
 
   // Right viewport: curved cylinder interior landscape
   const rightViewport = ONEILL_CYLINDER_VIEWPORTS.right;
@@ -275,15 +274,28 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
       [centre+halfWidth,h,b],[centre+halfWidth,top,b],rearColor);
   }else rearWall(-w,w);
 
-  // Front wall remains solid (facing the operator)
-  quad(g,[-w,0,f],[w,0,f],[w,h,f],[-w,h,f],[0.16,0.23,0.29]);
+  // Preserve the wall and collision boundary around the real forward aperture.
+  const {position:[frontViewX,frontViewY,frontViewZ],size:[,frontViewH,frontViewW]}=centerViewport;
+  const frontWindowX0=frontViewX-frontViewW/2,frontWindowX1=frontViewX+frontViewW/2,frontWindowY0=frontViewY-frontViewH/2,frontWindowY1=frontViewY+frontViewH/2;
+  const frontWall=(left,right,bottom,top)=>quad(g,[left,bottom,f],[right,bottom,f],
+    [right,top,f],[left,top,f],[.16,.23,.29]);
+  frontWall(-w,frontWindowX0,0,h);frontWall(frontWindowX1,w,0,h);
+  frontWall(frontWindowX0,frontWindowX1,0,frontWindowY0);frontWall(frontWindowX0,frontWindowX1,frontWindowY1,h);
   for (const y of [0.008,h-0.008]) {
     for (let x=-w;x<=w;x+=0.5) line(g,[x,y,f],[x,y,b], x%1===0?GRID:GRID_SOFT);
     for (let z=f;z<=b;z+=0.5) line(g,[-w,y,z],[w,y,z], z%1===0?GRID:GRID_SOFT);
   }
-  for (const z of [f+0.008,b-0.008]) {
-    for (let x=-w;x<=w;x+=0.5) line(g,[x,0,z],[x,h,z],x%1===0?GRID:GRID_SOFT);
-    for (let y=0;y<h;y+=0.5) line(g,[-w,y,z],[w,y,z],y%1===0?GRID:GRID_SOFT);
+  for (let x=-w;x<=w;x+=0.5) {
+    const color=x%1===0?GRID:GRID_SOFT;
+    line(g,[x,0,b-.008],[x,h,b-.008],color);
+    if(x<=frontWindowX0||x>=frontWindowX1)line(g,[x,0,f+.008],[x,h,f+.008],color);
+    else{line(g,[x,0,f+.008],[x,frontWindowY0,f+.008],color);line(g,[x,frontWindowY1,f+.008],[x,h,f+.008],color);}
+  }
+  for(let y=0;y<h;y+=.5){
+    const color=y%1===0?GRID:GRID_SOFT;
+    line(g,[-w,y,b-.008],[w,y,b-.008],color);
+    if(y<=frontWindowY0||y>=frontWindowY1)line(g,[-w,y,f+.008],[w,y,f+.008],color);
+    else{line(g,[-w,y,f+.008],[frontWindowX0,y,f+.008],color);line(g,[frontWindowX1,y,f+.008],[w,y,f+.008],color);}
   }
   for(const {position:[x,y,z],size:[,windowHeight,windowWidth]} of [leftViewport,rightViewport]){
     const loY=y-windowHeight/2,hiY=y+windowHeight/2;
@@ -493,13 +505,16 @@ function createProgram(gl) {
     void main() {
       // Clip from the actual per-eye camera to the exact fixed window opening.
       if (abs(uSideAperture.w)>0.5) {
-            float direction=vWorld.x-uEyePosition.x;
+        bool axial=abs(uSideAperture.w)>1.5;
+        float direction=axial?vWorld.z-uEyePosition.z:vWorld.x-uEyePosition.x;
         if(direction*uSideAperture.w<=0.0)discard;
-        float toward=(uSideAperture.x-uEyePosition.x)/direction;
+        float planeDelta=axial?uSideAperture.z-uEyePosition.z:uSideAperture.x-uEyePosition.x;
+        float toward=planeDelta/direction;
         if(toward<=0.0||toward>=1.0)discard;
         vec3 apertureHit=mix(uEyePosition,vWorld,toward);
+        float lateral=axial?apertureHit.x-uSideAperture.x:apertureHit.z-uSideAperture.z;
         if(abs(apertureHit.y-uSideAperture.y)>uSideHalfSize.x ||
-           abs(apertureHit.z-uSideAperture.z)>uSideHalfSize.y)discard;
+           abs(lateral)>uSideHalfSize.y)discard;
       }
       // Only viewport surfaces carry emission 0.4. Lights use 1.0 and keep
       // their original emissive colors instead of sampling the viewport image.
@@ -660,10 +675,11 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     const make=data=>buffer(new Float32Array(data));
     // Only upload triangles which can cross the corresponding wall plane.
     // The shader still clips the intersection to the actual window.
-    return [ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right].map(viewport=>{
-      const x=viewport.position[0],sign=Math.sign(x),p=[],c=[];
+    return [ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right,ONEILL_CYLINDER_VIEWPORTS.center].map(viewport=>{
+      const axis=viewport.id==='oneill-center'?2:0,plane=viewport.position[axis];
+      const sign=axis===2?-1:Math.sign(plane),p=[],c=[];
       for(let i=0;i<positions.length;i+=9){
-        if(![positions[i],positions[i+3],positions[i+6]].some(v=>(v-x)*sign>0))continue;
+        if(![positions[i+axis],positions[i+3+axis],positions[i+6+axis]].some(v=>(v-plane)*sign>0))continue;
         p.push(...positions.slice(i,i+9));c.push(...colors.slice(i,i+9));
       }
       return {viewport,Position:make(p),Color:make(c),count:p.length/3};
@@ -735,7 +751,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     // Visibility follows the eye ray and opaque scene depth, not room membership.
     for(const batch of sideCylinder){
       const {position:[x,y,z],size:[,height,width]}=batch.viewport;
-      gl.uniform4f(sideApertureLocation,x,y,z,Math.sign(x));
+      gl.uniform4f(sideApertureLocation,x,y,z,batch.viewport.id==='oneill-center'?-2:Math.sign(x));
       gl.uniform2f(sideHalfSizeLocation,height/2,width/2);
       bind(batch);gl.drawArrays(gl.TRIANGLES,0,batch.count);
     }
