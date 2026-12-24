@@ -1,4 +1,6 @@
-import { useEffect, useReducer } from 'react';
+import { useEffect, useReducer, useState } from 'react';
+import AgentRoleAvatar from './AgentRoleAvatar';
+import { AVATAR_ROLES, avatarRole, avatarIdentity, selectedAvatarDesign, readAvatarPreferences, saveAvatarPreferences, normalizeAvatarPreferences } from './agentAvatarPreferences.mjs';
 
 // Core dimension labels for capability vector
 const DIMENSION_LABELS = Object.freeze({
@@ -25,8 +27,7 @@ const countLabel = value => Number.isInteger(value) && value >= 0 ? value : 'UNK
 const evidenceCountLabel = (value, truth) => !Number.isInteger(value) || (value === 0 && !['CURRENT','EVIDENCED'].includes(truth)) ? 'UNKNOWN' : countLabel(value);
 
 // Animated constellation node component
-function AgentConstellationNode({ agent, isSelected, isActing, onClick, index }) {
-  const avatar = String(agent.displayName || agent.agentId).slice(0, 2).toUpperCase();
+function AgentConstellationNode({ agent, isSelected, isActing, onClick, index, design }) {
 
   return (
     <button
@@ -37,7 +38,7 @@ function AgentConstellationNode({ agent, isSelected, isActing, onClick, index })
       data-agent-id={agent.agentId}
       aria-pressed={isSelected}
     >
-      <span className="agent-deluxe-node__core">{avatar}</span>
+      <span className="agent-deluxe-node__core"><AgentRoleAvatar agent={agent} design={design} /></span>
       {isActing && <span className="agent-deluxe-node__pulse" />}
       <span className="agent-deluxe-node__label">{agent.displayName}</span>
       <span className={`agent-deluxe-node__badge ${truthClass(agent.sharedWorkspaceTruth)}`}>
@@ -48,7 +49,7 @@ function AgentConstellationNode({ agent, isSelected, isActing, onClick, index })
 }
 
 // Agent card component for detailed view
-function AgentCard({ agent, isSelected, onClick }) {
+function AgentCard({ agent, isSelected, onClick, design, motion }) {
   return (
     <article
       className={`agent-deluxe-card ${isSelected ? 'selected' : ''} ${truthClass(agent.sharedWorkspaceTruth)}`}
@@ -65,7 +66,7 @@ function AgentCard({ agent, isSelected, onClick }) {
     >
       <header className="agent-deluxe-card__header">
         <div className="agent-deluxe-card__avatar">
-          {String(agent.displayName || agent.agentId).slice(0, 2).toUpperCase()}
+          <AgentRoleAvatar agent={agent} design={design} animated={isSelected && motion} />
         </div>
         <div className="agent-deluxe-card__identity">
           <h4>{agent.displayName}</h4>
@@ -446,6 +447,34 @@ function ExecutiveOverview({ stats, summary, programmeEvidence }) {
   );
 }
 
+// User-selected decorative design, retained locally by projected stable agent ID.
+function avatarStorage() {
+  try { return typeof window !== 'undefined' ? window.localStorage : null; }
+  catch { return null; }
+}
+function AgentAppearance({ agent, identity, preferences, onChange, saved }) {
+  const role = avatarRole(agent);
+  const selectedDesign = selectedAvatarDesign(agent, identity, preferences);
+  return <section className="agent-appearance" aria-label="Avatar appearance">
+    <h5>Avatar design</h5>
+    <p>Decorative {AVATAR_ROLES[role].label.toLowerCase()} concept only. Motion is not an activity signal; no 3D model is assigned.</p>
+    {!identity && <p>Unknown or ambiguous identity: designs are previews only.</p>}
+    <div className="agent-appearance__choices">
+      {AVATAR_ROLES[role].choices.map(design => <button key={design.id} type="button"
+        className="agent-appearance__choice" aria-pressed={design.id === selectedDesign.id}
+        disabled={!identity} onClick={() => onChange({ ...preferences, selections: { [identity]: design.id,
+          ...Object.fromEntries(Object.entries(preferences.selections).filter(([id]) => id !== identity)) } })}>
+        <AgentRoleAvatar agent={agent} design={design} animated={preferences.motion && design.id === selectedDesign.id} />
+        <strong>{design.label}</strong><small>{design.silhouette} · {design.material}</small>
+      </button>)}
+    </div>
+    <label className="agent-appearance__motion"><input type="checkbox" checked={preferences.motion}
+      onChange={event => onChange({ ...preferences, motion: event.target.checked })} /> Animate avatar appearance</label>
+    <small>System reduced-motion preference always wins. Selection is local to this browser.</small>
+    {saved === false && <p role="status">Browser storage unavailable; this choice is temporary.</p>}
+  </section>;
+}
+
 // Main component with deluxe animated interface
 export default function AgentsWorkspaceCanvas({
   view,
@@ -459,6 +488,15 @@ export default function AgentsWorkspaceCanvas({
     || agents[0]
     || null;
   const stats = view?.stats || {};
+  const [avatarPreferences, setAvatarPreferences] = useState(() => readAvatarPreferences(avatarStorage()));
+  const [avatarSaved, setAvatarSaved] = useState(null);
+  const designFor = agent => selectedAvatarDesign(agent, avatarIdentity(agent, agents), avatarPreferences);
+  const changeAppearance = value => {
+    const next = normalizeAvatarPreferences(value);
+    setAvatarPreferences(next);
+    setAvatarSaved(saveAvatarPreferences(avatarStorage(), next));
+  };
+
 
   // Extract deluxe data from view
   const programmeNow = useProgrammeEvidenceRefresh(dashboardFeed);
@@ -479,6 +517,7 @@ export default function AgentsWorkspaceCanvas({
             isActing={agent.acting === true}
             onClick={() => onSelectAgent?.(agent.agentId)}
             index={i}
+            design={designFor(agent)}
           />
         ))}
       </div>
@@ -518,6 +557,8 @@ export default function AgentsWorkspaceCanvas({
                 agent={agent}
                 isSelected={selected?.agentId === agent.agentId}
                 onClick={() => onSelectAgent?.(agent.agentId)}
+                  design={designFor(agent)}
+                  motion={avatarPreferences.motion}
               />
             ))}
           </div>
@@ -595,6 +636,9 @@ export default function AgentsWorkspaceCanvas({
               {selected.sharedWorkspaceTruth}
             </span>
           </header>
+
+            <AgentAppearance agent={selected} identity={avatarIdentity(selected, agents)} preferences={avatarPreferences}
+              onChange={changeAppearance} saved={avatarSaved} />
 
           <div className="agent-detail-grid">
             <dl className="agent-detail-info">
