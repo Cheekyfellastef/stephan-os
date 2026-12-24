@@ -424,6 +424,37 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
   });
 }
 
+export function createFrameRateCubeMeter() {
+  let last=null, intervalMs=0, count=0, fps=null;
+  function reset(){last=null;intervalMs=0;count=0;fps=null;}
+  return {
+    reset,
+    read(time){return Number.isFinite(time)&&Number.isFinite(last)&&time>=last&&time-last<=250?fps:null;},
+    observe(time,rendered){
+      if(!rendered||!Number.isFinite(time)){reset();return;}
+      if(last===null||time<=last||time-last>250){reset();last=time;return;}
+      intervalMs+=time-last;count++;last=time;
+      if(intervalMs>=250&&count>=3){const measured=Math.round(1000*count/intervalMs);fps=measured>0&&measured<=999?measured:null;intervalMs=0;count=0;}
+    }
+  };
+}
+
+export function frameRateCubeSegments(fps,size) {
+  const text=Number.isInteger(fps)&&fps>0&&fps<=999?String(fps).padStart(3,' '):'---';
+  const digits=['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
+  const segments={a:[[-1,2],[1,2]],b:[[1,2],[1,0]],c:[[1,0],[1,-2]],d:[[-1,-2],[1,-2]],e:[[-1,0],[-1,-2]],f:[[-1,2],[-1,0]],g:[[-1,0],[1,0]]};
+  const result=[],scale=size*.105,z=size*.32;
+  for(let i=0;i<3;i++){
+    const chars=text[i]==='-'?'g':text[i]===' '?'':digits[Number(text[i])];
+    for(const name of chars)result.push(segments[name].map(([x,y])=>[(x+(i-1)*3)*scale,y*scale-size*.10,z]));
+  }
+  // Fixed literal FPS glyph; lines are geometry, never a DOM overlay.
+  const glyphs=[[[0,0],[0,2],[1,2]],[[0,1],[.8,1]],[[1.5,0],[1.5,2],[2.5,2],[2.5,1],[1.5,1]],[[4,2],[3,2],[3,1],[4,1],[4,0],[3,0]]];
+  const gs=size*.098;
+  for(const points of glyphs)for(let i=1;i<points.length;i++)result.push([points[i-1],points[i]].map(([x,y])=>[(x-2)*gs,y*gs+size*.15,z]));
+  return result;
+}
+
 export function createHolodeckCubeGeometry(state={}) {
   const g={positions:[],colors:[],solidPositions:[],solidColors:[],normals:[],emissions:[]};
   const position=state.position??HOLODECK_CUBE.center,orientation=state.orientation??[0,0,0,1];
@@ -440,6 +471,8 @@ export function createHolodeckCubeGeometry(state={}) {
   const world=corners.map(p=>add3(position,rotate3(p,orientation)));
   for(const [a,b] of [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]])
     line(g,world[a],world[b],state.targeted||state.heldBy?ICE:[0.29,0.53,0.61]);
+  if(state.id==='large')for(const [a,b] of frameRateCubeSegments(state.frameRateSample,size))
+    line(g,add3(position,rotate3(a,orientation)),add3(position,rotate3(b,orientation)),ICE);
   for(const pointer of state.pointers??[]) {
     const distance=pointer.targeted?pointer.distance:Math.min(pointer.distance,1.5);
     const end=add3(pointer.origin,scale3(pointer.direction,distance));
@@ -717,7 +750,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   const cubeLines={Position:buffer(new Float32Array()),Color:buffer(new Float32Array())};
   function updateCube(state) {
     const states=state?.cubes??(state?[state]:HOLODECK_CUBES.map(c=>({...c,position:c.center})));
-    const parts=states.map((cube,i)=>createHolodeckCubeGeometry({...cube,pointers:i===0?state?.pointers:[]}));
+    const parts=states.map((cube,i)=>createHolodeckCubeGeometry({...cube,frameRateSample:state?.frameRateSample,pointers:i===0?state?.pointers:[]}));
     const g=Object.fromEntries(['positions','colors','solidPositions','solidColors','normals','emissions']
       .map(key=>[key,new Float32Array(parts.flatMap(part=>Array.from(part[key])))]));
     g.vertexCount=g.positions.length/3;

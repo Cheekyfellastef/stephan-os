@@ -1,5 +1,5 @@
 import { appendGateRoomToHolodeckGeometry } from '../apps/spatial-bridge/gate-room-geometry-v1.mjs';
-import { createHolodeckRoomGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
+import { createHolodeckRoomGeometry, createFrameRateCubeMeter } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
 import { addCorridorEntrance, CORRIDOR_ENTRANCE, CORRIDOR_PASSAGE } from '../apps/spatial-bridge/holodeck-corridor-integration-v1.mjs';
 import { TRANSFORMED_GATE_ROOM } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
 import { HOLODECK_ROOM } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
@@ -169,7 +169,7 @@ function previewFixture() {
     cubeScene, workspaceEntry, client, navigator:{userAgent:'desktop fixture',platform:'Win32',maxTouchPoints:0},
     enterButton:document.getElementById('enter-holodeck'), lastCapability:{immersiveSupported:true},
     createLivingDeckWorld,livingDeckDesktopAllowed,createClosedFreightDemo,gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
-    attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles,
+    attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles, createFrameRateCubeMeter,
     previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
     screen: { render() {} }, stopMicTest() { calls.micStops++; },
     refreshCapabilities() { calls.capabilities++; return onCapabilityRefresh(); },
