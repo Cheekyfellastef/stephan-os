@@ -416,6 +416,10 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // #3693 mock-only Xbox fixture and #3732 passive CLI entry checks.
+  // Neither is imported by a resident runtime; do not classify their neighbors.
+  'scripts/windows/test-starfield-vr-xbox-steam-profile.ps1',
+  'scripts/workspace-entry-smoke.mjs',
   // Imported or forked only by the automatic-reply test/fixture chain.
   'shared/agents/fixtures/openclawAutoReplyCrashWorkerV1.mjs',
   'shared/agents/fixtures/openclawAutoReplyTestFixturesV1.mjs',
