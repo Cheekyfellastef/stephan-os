@@ -91,3 +91,20 @@ test('result is bounded and newest proof records appear first', () => {
   assert.equal(result.entries[0].proofId, 'proof-0');
   assert.equal(result.entries.at(-1).proofId, 'proof-23');
 });
+
+test('all bounded records retain validation/counts while only visible rows materialize display metadata',()=>{
+  let summaryReads=0;
+  const records=Array.from({length:5000},(_,i)=>{
+    const row=proof({proofId:`proof-${String(i).padStart(4,'0')}`,correlationId:`corr-${i}`,timestampUtc:new Date(NOW-i*100).toISOString()});
+    Object.defineProperty(row,'summary',{enumerable:true,get(){summaryReads++;return `Fixture ${i}`;}});
+    if(i===4999)row.password='fixture-forbidden-field'; // synthetic invalid schema metadata, no real secret
+    return row;
+  });
+  const result=index(records,{maxItems:24});
+  assert.equal(result.totalValidRecords,4999);assert.equal(result.rejectedRecordCount,1);
+  assert.equal(result.currentRecordCount,601);assert.equal(result.staleRecordCount,4398);
+  assert.equal(result.visibleCount,24);assert.equal(result.omittedCount,4975);
+  assert.equal(summaryReads,5000+24); // full validator visits each, display only selected
+  assert.equal(result.entries[0].summary,'Fixture 0');assert.equal(result.entries.at(-1).summary,'Fixture 23');
+  assert.equal(result.grantsExecutionOrMergeAuthority,false);assert.equal(result.independentVerificationPerformed,false);
+});
