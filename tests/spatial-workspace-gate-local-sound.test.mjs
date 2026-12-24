@@ -228,12 +228,12 @@ test('normal source retains preview renderer/controls; sound tracks one draw cam
   assert.match(entry,/import \{ createHolodeckAudioControls \} from '\.\/holodeck-audio-v1\.mjs';/);
   assert.match(entry,/id="preview-walk-mode" aria-pressed="false" disabled/);
   assert.match(entry,/id="audio-test-speakers"/);
-  assert.match(entry,/const frameCamera = previewControls\.getCamera[^;]+;\s*previewRenderer\.drawPreview\(\{ cube:\{cubes\}, \.\.\.frameCamera \}\)/);
+  assert.match(entry,/const frameCamera = previewControls\.getCamera[^;]+;\s*previewRenderer\.drawPreview\(\{ cube:\{cubes\}, \.\.\.frameCamera,freightHeight:freightDemo\?\.snapshot\(\)\.height\?\?0 \}\)/);
   assert.equal((entry.match(/gatePreviewSound\.updateFrame/g)||[]).length,1);
   assert.match(entry,/if \(document.hidden\) \{ gatePreviewSound\.pause\(\)/);
   assert.match(entry,/if\(event.persisted\)gatePreviewSound\.pause\(\);else gatePreviewSound\.dispose\(\)/);
   assert.match(entry,/immersiveActive = true;\s*gatePreviewSound\.pause\(\)/);
-  assert.match(cache,/const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v28';/);
+  assert.match(cache,/const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v31';/);
   assert.match(cache,/'\.\/gate-local-sound-pilot\.mjs'/);
   assert.doesNotMatch(source,/getUserMedia|enumerateDevices|MediaRecorder|getDisplayMedia|\bfetch\(|getViewerPose|requestAnimationFrame/);
 });
@@ -263,6 +263,7 @@ test('render error branch pauses audio rather than publishing its pose, without 
   const branch=html.match(/if \(renderError !== gl\.NO_ERROR\) \{([\s\S]*?)\} else \{([\s\S]*?)\n        \}\n        canvas\.style\.border = '';\n        return true;/);
   assert.ok(branch,'preview still leaves legacy return outside the audio-only branch');
   assert.match(branch[1],/gatePreviewSound\.pause\(\)/);
-  assert.doesNotMatch(branch[1],/gatePreviewSound\.updateFrame|return false/);
+  assert.match(branch[1],/if\(requireClean===true\)return false;/);
+  assert.doesNotMatch(branch[1].replace('if(requireClean===true)return false;',''),/gatePreviewSound\.updateFrame|return false/);
   assert.match(branch[2],/gatePreviewSound\.updateFrame\(frameCamera,cameraInGateRoom\)/);
 });

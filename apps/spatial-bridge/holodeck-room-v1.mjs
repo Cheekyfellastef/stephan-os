@@ -1,4 +1,6 @@
 import { appendGateRoomToHolodeckGeometry, sharedCylinderViewportGeometry } from './gate-room-geometry-v1.mjs';
+import { appendVirtualPrinterScenery } from './spatial-virtual-printer-placed-v1.mjs';
+import { closedFreightPlatformBounds } from './living-deck-closed-freight-demo-v1.mjs';
 import { buildFreightGeometry } from './living-deck-freight-shaft-prototype.mjs';
 import { gateRoomPointToWorld, TRANSFORMED_GATE_ROOM } from './holodeck-multi-region-collision-v1.mjs';
 import { addCorridorEntrance, CORRIDOR_ENTRANCE, CORRIDOR_PASSAGE, mergeCorridorObstacles } from './holodeck-corridor-integration-v1.mjs';
@@ -235,7 +237,7 @@ function renderViewportScene(g, viewport, time = 0) {
   }
 }
 
-export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false,livingDeckVisualPreview=false}={}) {
+export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false,livingDeckVisualPreview=false,livingDeckWorld=false,freightCarDynamic=false}={}) {
   const g = { positions: [], colors: [], solidPositions: [], solidColors: [], normals: [], emissions: [], texCoords: [] };
   const { halfWidth:w, frontZ:f, backZ:b, height:h } = HOLODECK_ROOM;
   const furnitureRanges={};
@@ -388,20 +390,22 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
     line(g,[side*1.3,0.08,-4.734],[side*1.3,0.82,-4.734],CYAN);
   }
   endFurniture('keyboard');
-  const livingDeck=gateRoomPreview===true&&livingDeckVisualPreview===true?createExpandedLivingDomePreview():null;
+  const livingDeck=gateRoomPreview===true&&(livingDeckVisualPreview===true||livingDeckWorld===true)?createExpandedLivingDomePreview():null;
   const landing=livingDeck?.landings[0].bounds;
   if (gateRoomPreview===true) addCorridorEntrance(g, HOLODECK_ROOM, landing?{
     z0:landing[2],z1:landing[5],landingX:landing[0],top:2.25
   }:null);
   const domeGlass={solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]};
+  const freightCar={solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[],positions:[],colors:[]};
   if(livingDeck){
     const freight=buildFreightGeometry(livingDeck,TRANSFORMED_GATE_ROOM);
     const parked=freight.levelState({level:0,carY:0,speed:0,present:true,portalOpen:false,thresholdCovered:false});
     for(const part of [...freight.meshParts(parked),...livingDeck.walls]){
       const [x,y,z,X,Y,Z]=part.bounds;
+      const target=freightCarDynamic===true&&livingDeckWorld===true&&part.kind==='static-car-platform'?freightCar:g;
       const color=part.kind==='upper-floor'?[.23,.29,.34]:part.kind.includes('guard')||part.kind.includes('rail')
         ?[.44,.30,.13]:part.kind.endsWith('wall')?[.21,.27,.29]:[.35,.36,.37];
-      box(g,[(x+X)/2,(y+Y)/2,(z+Z)/2],[X-x,Y-y,Z-z],color);
+      box(target,[(x+X)/2,(y+Y)/2,(z+Z)/2],[X-x,Y-y,Z-z],color);
     }
     for(let index=0;index<livingDeck.roof.length;index++){
       const [a,b,c]=livingDeck.roof[index];
@@ -413,6 +417,7 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
   if(keyboardTilt!==0)tiltKeyboardArrays(arrays,arrays,keyboardRanges,keyboardTilt);
   return Object.freeze({
     ...arrays,keyboardRanges,furnitureRanges,
+    ...(freightCar.solidPositions.length?{freightCar:Object.fromEntries(Object.entries(freightCar).map(([k,v])=>[k,new Float32Array(v)]))}:{}),
     ...(livingDeck?{domeGlass:Object.fromEntries(Object.entries(domeGlass).map(([k,v])=>[k,new Float32Array(v)]))}:{}),
     vertexCount:g.positions.length/3, solidVertexCount:g.solidPositions.length/3,
     primitive:'LINES', room:HOLODECK_ROOM, table:t, ideaCube:HOLODECK_CUBE, obstacles:gateRoomPreview===true?mergeCorridorObstacles(HOLODECK_OBSTACLES):HOLODECK_OBSTACLES,
@@ -585,10 +590,11 @@ function previewMatrices(width,height,eye,target) {
   return {view,projection};
 }
 
-export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null,gateRoomPreview=false,livingDeckVisualPreview=false}={}) {
+export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null,gateRoomPreview=false,livingDeckVisualPreview=false,livingDeckWorld=false}={}) {
   if (!gl) throw new Error('WebGL context required');
   const previewOnly=gateRoomPreview===true&&livingDeckVisualPreview===true;
-  const geometry=createHolodeckRoomGeometry({gateRoomPreview,livingDeckVisualPreview:previewOnly}),program=createProgram(gl),buffers=[];
+  const worldMode=gateRoomPreview===true&&livingDeckWorld===true&&!previewOnly;
+  const geometry=createHolodeckRoomGeometry({gateRoomPreview,livingDeckVisualPreview:previewOnly,livingDeckWorld:worldMode,freightCarDynamic:worldMode}),program=createProgram(gl),buffers=[];
   const display=screen?createHolodeckDisplayRenderer({gl,screen,comfort,furniture}):null;
   const attributes=Object.fromEntries(['Position','Color','Normal','Emission'].map(name=>[name,gl.getAttribLocation(program,`a${name}`)]));
   const texCoordLocation = gl.getAttribLocation(program, 'aTexCoord'); // UV coordinate attribute
@@ -623,6 +629,16 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     const handle=gl.createBuffer(); buffers.push(handle); gl.bindBuffer(gl.ARRAY_BUFFER,handle);
     gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW); return handle;
   }
+  let companionBatch=null;
+  function clearStaticCompanions(){const old=companionBatch;companionBatch=null;if(old)for(const handle of old.handles)gl.deleteBuffer(handle);}
+  function setStaticCompanions(geometry){
+    if(geometry==null){clearStaticCompanions();return true;}
+    const n=geometry.solidPositions?.length/3;
+    const fields=[['Position','solidPositions',3],['Color','solidColors',3],['Normal','normals',3],['Emission','emissions',1],['TexCoord','texCoords',2]];
+    if(!Number.isInteger(n)||n<3||n%3||n>180000||fields.some(([,k,stride])=>!(geometry[k] instanceof Float32Array)||geometry[k].length!==n*stride||!geometry[k].every(Number.isFinite)))throw Error('Invalid static companion geometry');
+    const staged={count:n,handles:[]};try{for(const [key,k] of fields){const handle=gl.createBuffer();if(!handle)throw Error('Companion GPU allocation');staged.handles.push(handle);gl.bindBuffer(gl.ARRAY_BUFFER,handle);gl.bufferData(gl.ARRAY_BUFFER,geometry[k],gl.STATIC_DRAW);if(gl.getError()!=gl.NO_ERROR)throw Error('Companion GPU upload');staged[key]=handle;}}catch(error){for(const handle of staged.handles)gl.deleteBuffer(handle);throw error;}
+    clearStaticCompanions();companionBatch=staged;return true;
+  }
   const solid={Position:buffer(geometry.solidPositions),Color:buffer(geometry.solidColors),
     Normal:buffer(geometry.normals),Emission:buffer(geometry.emissions)};
   // Each solid vertex owns a UV pair; non-viewport surfaces use (0,0).
@@ -630,6 +646,16 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   const lines={Position:buffer(geometry.positions),Color:buffer(geometry.colors)};
   // Line vertices have a separate layout and never consume the solid UV buffer.
   if (texCoords) solid.TexCoord = texCoords;
+  const freightBatch=geometry.freightCar?(()=>{const g=geometry.freightCar,position=gl.createBuffer();buffers.push(position);gl.bindBuffer(gl.ARRAY_BUFFER,position);gl.bufferData(gl.ARRAY_BUFFER,g.solidPositions,gl.DYNAMIC_DRAW);return {Position:position,Color:buffer(g.solidColors),Normal:buffer(g.normals),Emission:buffer(g.emissions),TexCoord:buffer(g.texCoords),count:g.solidPositions.length/3,base:g.solidPositions,updated:g.solidPositions.slice(),height:0};})():null;
+  function updateFreightCar(height){
+    if(!freightBatch)return;
+    closedFreightPlatformBounds(height);
+    if(height===freightBatch.height)return;
+    freightBatch.updated.set(freightBatch.base);
+    for(let i=1;i<freightBatch.updated.length;i+=3)freightBatch.updated[i]+=height;
+    gl.bindBuffer(gl.ARRAY_BUFFER,freightBatch.Position);gl.bufferSubData(gl.ARRAY_BUFFER,0,freightBatch.updated);
+    freightBatch.height=height;
+  }
   const roomArrays=Object.fromEntries(['positions','solidPositions','normals']
     .map(key=>[key,geometry[key].slice()]));
   let roomVersion='';
@@ -653,7 +679,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
       gl.bindBuffer(gl.ARRAY_BUFFER,handle);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);
     }
   }
-  const canopy=previewOnly?(()=>{
+  const canopy=(previewOnly||worldMode)?(()=>{
     const g=geometry.domeGlass,centres=[];
     const index=gl.createBuffer(); buffers.push(index);
     for(let i=0;i<g.solidPositions.length;i+=9){
@@ -665,7 +691,8 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
       Emission:buffer(g.emissions),TexCoord:buffer(g.texCoords),centres,index};
   })():null;
   const gatePreview=gateRoomPreview===true ? (()=>{
-    const g=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle',previewOnly);
+    const g=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle',previewOnly||worldMode);
+    if(worldMode)appendVirtualPrinterScenery(g);
     const make=data=>buffer(new Float32Array(data));
     return {Position:make(g.solidPositions),Color:make(g.solidColors),Normal:make(g.normals),
       Emission:make(g.emissions),TexCoord:make(g.texCoords),count:g.solidPositions.length/3};
@@ -748,6 +775,8 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
       bind(gatePreview);gl.drawArrays(gl.TRIANGLES,0,gatePreview.count);
       gl.uniform1i(gateLightingLocation,0);
     }
+    if(freightBatch){bind(freightBatch);gl.drawArrays(gl.TRIANGLES,0,freightBatch.count);}
+    if(companionBatch){bind(companionBatch);gl.drawArrays(gl.TRIANGLES,0,companionBatch.count);}
     // Visibility follows the eye ray and opaque scene depth, not room membership.
     for(const batch of sideCylinder){
       const {position:[x,y,z],size:[,height,width]}=batch.viewport;
@@ -786,6 +815,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   const locomotionView=new Float32Array(16);
   function drawFrame(frame,referenceSpace,{pose,navigation,cube:state}={}) {
     if(previewOnly)throw new Error('Living deck geometry is restricted to static preview');
+    if(worldMode)throw new Error('Living deck world is restricted to desktop walking');
     if(pose===undefined)pose=frame.getViewerPose(referenceSpace);
     updateRoom();
     display?.update();
@@ -798,16 +828,16 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     }
     return {poseAvailable:true,viewCount:pose.views.length};
   }
-  function drawPreview({width=gl.drawingBufferWidth,height=gl.drawingBufferHeight,eye=[3.4,2.35,2.1],target=[0,1.15,-2.2],cube:state}={}) {
-    updateRoom();
+  function drawPreview({width=gl.drawingBufferWidth,height=gl.drawingBufferHeight,eye=[3.4,2.35,2.1],target=[0,1.15,-2.2],cube:state,freightHeight=0}={}) {
+    updateRoom();updateFreightCar(freightHeight);
     display?.update();
     const {projection,view}=previewMatrices(Math.max(1,width),Math.max(1,height),eye,target);
     begin(null); gl.viewport(0,0,width,height); draw(projection,view,updateCube(state));
   }
   function dispose() {
-    display?.dispose();buffers.forEach(handle=>gl.deleteBuffer(handle));
+    clearStaticCompanions();display?.dispose();buffers.forEach(handle=>gl.deleteBuffer(handle));
     if (viewportTexture) gl.deleteTexture(viewportTexture);
     gl.deleteProgram(program);
   }
-  return Object.freeze({geometry,drawFrame,drawPreview,dispose});
+  return Object.freeze({geometry,drawFrame,drawPreview,setStaticCompanions,dispose});
 }
