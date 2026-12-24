@@ -118,7 +118,7 @@ test('v32 warm install precaches real shared room modules before v24, v29, v30 a
   const waitEvent=name=>new Promise(resolve=>handler[name]({waitUntil:resolve}));
   await waitEvent('install'); await waitEvent('activate');
   const [name,assets]=calls[0];
-  assert.equal(name,'stephanos-spatial-workspace-v1-frame-rate-cube-v32');
+  assert.equal(name,'stephanos-spatial-workspace-v1-preview-camera-v32');
   for(const path of ['quest-entry.html','holodeck-room-v1.mjs','holodeck-layout-v1.mjs','holodeck-cube-store-v1.mjs','gate-room-geometry-v1.mjs']) assert.ok(assets.includes('./'+path));
   assert.deepEqual(calls.slice(1),['skip',['delete','stephanos-spatial-workspace-v1-preview-camera-v24'],['delete','stephanos-spatial-workspace-v1-preview-camera-v29'],['delete','stephanos-spatial-workspace-v1-preview-camera-v30'],['delete','stephanos-spatial-workspace-v1-preview-camera-v31'],'claim']);
 });

@@ -19,13 +19,13 @@ const sandbox={URL,Response,caches:{open:async n=>cacheFor(n),keys:async()=>[...
  self:{location:new URL(base+'service-worker.js'),addEventListener:(n,h)=>handlers[n]=h,skipWaiting:()=>{skip++;},clients:{claim:()=>{claims++;}}},
  fetch:async req=>{if(offline)throw Error('offline');return new Response(forcePrivate?'SENSITIVE_NO_STORE':'WARM:'+path(req),{headers:forcePrivate?{'cache-control':'private, no-store'}:{}});}};
 vm.runInNewContext(script,sandbox);
-assert.match(script,/frame-rate-cube-v32/);
+assert.match(script,/preview-camera-v32/);
 const lifecycle=async name=>{let p;handlers[name]({waitUntil(x){p=x;}});await p;};
 for(const key of [...[...modules,...companionModules,...freightModules].map(name=>'./'+name),'./gate-local-sound-pilot.mjs']){missing=key;await assert.rejects(lifecycle('install'),/required module missing/);}
 assert.equal(skip,0);assert.ok(maps.has('stephanos-spatial-workspace-v1-preview-camera-v30')&&maps.has('stephanos-spatial-workspace-v1-preview-camera-v31'));
 missing=null;await lifecycle('install');assert.equal(skip,1);await lifecycle('activate');assert.equal(claims,1);
 assert.ok(!maps.has('stephanos-spatial-workspace-v1-preview-camera-v30')&&!maps.has('stephanos-spatial-workspace-v1-preview-camera-v31')&&maps.has('unrelated-cache'));
-const newName=[...maps.keys()].find(x=>x==='stephanos-spatial-workspace-v1-frame-rate-cube-v32');
+const newName=[...maps.keys()].find(x=>x==='stephanos-spatial-workspace-v1-preview-camera-v32');
 function intercepted(url,opts={}){
  let response;const pending=[];
  handlers.fetch({request:new Request(path(url),opts),respondWith(p){response=p;},waitUntil(p){pending.push(p);}});
