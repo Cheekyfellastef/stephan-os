@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { buildProviderStatusSummary, resolveProviderEndpointForDisplay } from '../ai/providerConfig';
 import { useAIStore } from '../state/aiStore';
 import { ensureRuntimeStatusModel } from '../state/runtimeStatusDefaults';
@@ -33,7 +33,7 @@ import { COPY_STATE, useClipboardButtonState } from '../hooks/useClipboardButton
 import { writeTextToClipboard } from '../utils/clipboardCopy';
 import { recordCopyFeedbackEvent } from '../utils/copyFeedbackRecorder';
 import UIRealityStatusPanel from './UIRealityStatusPanel';
-import { requestStephanosBackend } from '../../../shared/runtime/backendClient.mjs';
+import { requestStephanosBackend, resolveStephanosBackendClientTarget } from '../../../shared/runtime/backendClient.mjs';
 
 function nodeVisibleInDom(node) {
   if (!node || typeof window === 'undefined') return false;
@@ -92,12 +92,6 @@ export default function StatusPanel({ finalAgentView = null, intentToBuildTruth 
   const { copyState: supportSnapshotCopyState, setCopyState: setSupportSnapshotCopyState } = useClipboardButtonState();
   const { copyState: codexHandoffCopyState, setCopyState: setCodexHandoffCopyState } = useClipboardButtonState();
   const [frictionText, setFrictionText] = useState('');
-  const [sharedWorkspaceLearning, setSharedWorkspaceLearning] = useState({
-    state: 'unknown',
-    lessonCount: 0,
-    latestLessonId: 'none',
-    latestLessonSummary: 'No Shared Lesson loaded.',
-  });
   const {
     status,
     isBusy,
@@ -279,18 +273,70 @@ export default function StatusPanel({ finalAgentView = null, intentToBuildTruth 
     homeNodeBridge: runtimeContext?.homeNodeBridge || null,
   };
 
+  const resolveWorkspaceTarget = context => {
+    try { return resolveStephanosBackendClientTarget(context).resolvedBaseUrl || ''; }
+    catch { return ''; }
+  };
+  const displayWorkspaceTarget = resolveWorkspaceTarget(workspaceBackendRuntimeContext);
+  const latestWorkspaceContext = useRef(workspaceBackendRuntimeContext);
+  const workspaceRoute = useRef({ target: displayWorkspaceTarget, revision: 0 });
+  const [workspaceLearningObservation, setWorkspaceLearningObservation] = useState(null);
+  const unknownWorkspaceLearning = { state: 'unknown', lessonCount: 0, latestLessonId: 'none',
+    latestLessonSummary: 'No Shared Lesson loaded.' };
+  const sharedWorkspaceLearning = workspaceLearningObservation?.target === displayWorkspaceTarget
+    && workspaceLearningObservation?.revision === workspaceRoute.current.revision
+    ? workspaceLearningObservation.learning : unknownWorkspaceLearning;
+  const observeWorkspaceTarget = target => {
+    if (workspaceRoute.current.target !== target) {
+      workspaceRoute.current = { target, revision: workspaceRoute.current.revision + 1 };
+      setWorkspaceLearningObservation(null);
+    }
+    return workspaceRoute.current.revision;
+  };
+  // Display invalidation follows effective routing without adding read/write polls.
+  useEffect(() => {
+    latestWorkspaceContext.current = workspaceBackendRuntimeContext;
+    observeWorkspaceTarget(displayWorkspaceTarget);
+  }, [workspaceBackendRuntimeContext, displayWorkspaceTarget]);
+
   useEffect(() => {
     let cancelled = false;
     let timer = null;
+    // Cancel only superseded reads; the existing advisory POST is independent.
+    const readLifetime = new AbortController();
+    const observeCurrentTarget = () => {
+      if (!cancelled) observeWorkspaceTarget(resolveWorkspaceTarget(latestWorkspaceContext.current));
+    };
 
     const refreshSharedWorkspaceBridge = async () => {
+      const readTarget = resolveWorkspaceTarget(latestWorkspaceContext.current);
+      const readRevision = observeWorkspaceTarget(readTarget);
       try {
+        if (!readTarget) throw new Error('Shared Workspace observation route unavailable.');
+        const readUrl = new URL('/api/shared-workspace/dashboard-feed', readTarget).href;
+        const observationUrl = new URL('/api/shared-workspace/support-observation', readTarget).href;
+        // Bind this advisory read/write pair to the same incumbent route; never
+        // accept redirected lesson evidence or dispatch observations elsewhere.
+        const fetchExact = (expectedUrl, expectedMethod) => async (url, options) => {
+          if (new URL(url).href !== expectedUrl || options.method !== expectedMethod) {
+            throw new Error('Shared Workspace observation route changed.');
+          }
+          const response = await globalThis.fetch(url, { ...options, redirect: 'error' });
+          if (response.redirected !== false || new URL(response.url).href !== expectedUrl) {
+            throw new Error('Shared Workspace observation response route unverified.');
+          }
+          return response;
+        };
         const feedResult = await requestStephanosBackend({
           path: '/api/shared-workspace/dashboard-feed',
-          runtimeContext: workspaceBackendRuntimeContext,
+          fetchImpl: fetchExact(readUrl, 'GET'),
+          runtimeContext: latestWorkspaceContext.current,
           timeoutMs: 10000,
+          signal: readLifetime.signal,
         });
-        if (cancelled) return;
+        observeCurrentTarget();
+        if (cancelled || feedResult.transport?.successfulBaseUrl !== readTarget
+          || workspaceRoute.current.target !== readTarget || workspaceRoute.current.revision !== readRevision) return;
         const lessons = Array.isArray(feedResult.json?.records?.lessonRecords)
           ? feedResult.json.records.lessonRecords
           : [];
@@ -301,13 +347,14 @@ export default function StatusPanel({ finalAgentView = null, intentToBuildTruth 
           latestLessonId: latestLesson?.lessonId || 'none',
           latestLessonSummary: latestLesson?.summary || 'No Shared Lesson loaded.',
         };
-        setSharedWorkspaceLearning(learning);
+        setWorkspaceLearningObservation({ target: readTarget, revision: readRevision, learning });
 
         try {
           await requestStephanosBackend({
             path: '/api/shared-workspace/support-observation',
             method: 'POST',
-            runtimeContext: workspaceBackendRuntimeContext,
+            fetchImpl: fetchExact(observationUrl, 'POST'),
+            runtimeContext: latestWorkspaceContext.current,
             timeoutMs: 10000,
             body: {
               backendState: workspaceBackendState,
@@ -323,11 +370,11 @@ export default function StatusPanel({ finalAgentView = null, intentToBuildTruth 
           // Preserve the successfully read Shared Workspace learning truth.
         }
       } catch {
-        if (!cancelled) {
-          setSharedWorkspaceLearning((previous) => ({
-            ...previous,
-            state: 'unreachable',
-          }));
+        observeCurrentTarget();
+        if (!cancelled && workspaceRoute.current.target === readTarget && workspaceRoute.current.revision === readRevision) {
+          setWorkspaceLearningObservation(previous => ({ target: readTarget, revision: readRevision,
+            learning: { ...(previous?.target === readTarget && previous?.revision === readRevision
+              ? previous.learning : unknownWorkspaceLearning), state: 'unreachable' } }));
         }
       } finally {
         if (!cancelled && typeof window !== 'undefined') {
@@ -337,8 +384,17 @@ export default function StatusPanel({ finalAgentView = null, intentToBuildTruth 
     };
 
     void refreshSharedWorkspaceBridge();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', observeCurrentTarget);
+      window.addEventListener('storage', observeCurrentTarget);
+    }
     return () => {
       cancelled = true;
+      readLifetime.abort();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', observeCurrentTarget);
+        window.removeEventListener('storage', observeCurrentTarget);
+      }
       if (timer !== null && typeof window !== 'undefined') window.clearTimeout(timer);
     };
   }, [

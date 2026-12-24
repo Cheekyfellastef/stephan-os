@@ -391,3 +391,42 @@ test('landing dashboard turns stale Sovereign build truth grey instead of green'
   assert.equal(projection.stephanosBuildTruth.trafficLight, 'GREY');
   assert.equal(projection.stephanosBuildTruth.blockers.includes('STEPHANOS_BUILD_TRUTH_STALE'), true);
 });
+
+test('landing fixed goal cards visit each proof alias once rather than once per card',()=>{
+  const nowMs=Date.parse('2026-07-07T00:00:00Z'),timestampUtc=new Date(nowMs).toISOString();let visits=0;
+  const proofRecords=Array.from({length:5000},(_,i)=>({
+    proofId:`syntheticproof${i}`,get currentClaim(){visits++;return i%2?'goal/#1287':'claim:G11';},timestampUtc,status:'PASS',refs:[`fixture-${i}`],
+  }));
+  const projection=buildLandingGoalDashboardProjection({nowMs,proofRecords});
+  assert.equal(projection.goals.length,17);assert.equal(visits,5000);
+  assert.deepEqual(projection.goals.find(g=>g.issue==='#1287').proofRefs,['fixture-1']);
+  assert.deepEqual(projection.goals.find(g=>g.issue==='G11').proofRefs,['fixture-0']);
+  assert.equal(projection.goals.find(g=>g.issue==='#1290').proofTruth,'UNKNOWN');
+  assert.equal(projection.fakeLiveProofAllowed,false);
+});
+
+test('landing issue token index preserves all aliases, old time key and stable ties, including malformed fallback',()=>{
+  const nowMs=Date.parse('2026-07-07T00:00:00Z'),timestampUtc=new Date(nowMs).toISOString();
+  const proofRecords=[
+    {relatedIssue:'#1290',relatedGoal:'goal/1287',issue:'1291',issueNumber:1292,goalId:'goal-1293',currentClaim:'CLAIM G10',correlationId:'corr-G11',statusId:'status-G12',proofId:'proof-G13',checkedAtUtc:timestampUtc,refs:['all-aliases']},
+    {relatedIssue:'#1290',createdAt:timestampUtc,refs:['same-time-loses']},
+    {relatedIssue:'prefix1290',timestampUtc,refs:['substring-does-not-match']},
+    {relatedIssue:'G14',timestampUtc:'1969-12-31T23:59:59Z',refs:['negative-time']},
+    {relatedIssue:'G14',timestampUtc:'invalid',checkedAtUtc:timestampUtc,refs:['invalid-zero-sort']},
+    {relatedIssue:'G15',publishedAtUtc:timestampUtc,refs:['old-sort-no-published-fallback']},
+    {relatedIssue:'G15',createdAt:'2026-07-06T23:59:59Z',refs:['created-sort-wins']},
+  ];
+  const projection=buildLandingGoalDashboardProjection({nowMs,proofRecords});
+  const cards=new Map(projection.goals.map(x=>[x.issue,x]));
+  for(const issue of ['#1290','#1287','#1291','#1292','#1293','G10','G11','G12','G13'])assert.deepEqual(cards.get(issue).proofRefs,['all-aliases']);
+  assert.equal(cards.get('G14').proofTruth,'UNKNOWN');assert.deepEqual(cards.get('G14').proofRefs,['invalid-zero-sort']);
+  assert.deepEqual(cards.get('G15').proofRefs,['created-sort-wins']);
+  assert.equal(cards.get('G16').proofTruth,'UNKNOWN');
+  // This record matches every fixed issue before the non-coercible later alias.
+  // Legacy short-circuits on the first alias per issue; eager indexing must not throw.
+  const all='1290 1287 1291 1292 1293 1284 1286 G10 G11 G12 G13 G14 G15 G16 G17 G18 G19';
+  const malformed={relatedIssue:all,currentClaim:{toString:1},timestampUtc,refs:['legacy-short-circuit']};
+  const fallback=buildLandingGoalDashboardProjection({nowMs,proofRecords:[malformed]});
+  assert.ok(fallback.goals.every(card=>card.proofRefs[0]==='legacy-short-circuit'));
+  assert.throws(()=>buildLandingGoalDashboardProjection({nowMs,proofRecords:[{...malformed,relatedIssue:'#1290'}]}),TypeError);
+});

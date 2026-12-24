@@ -505,3 +505,51 @@ test('source-bound workspace handoff proof rejects mismatched or missing receive
   assert.equal(project(headA, headA, 'FAIL').card.proofTruth, 'UNKNOWN',
     'correct SHA must not rescue a failing receipt');
 });
+
+test('visible workspace portfolio visits each proof record once, not once per goal', () => {
+  const goalRecords = Array.from({ length: 24 }, (_, i) => ({ relatedIssue: i + 1, title: `Fixture ${i + 1}`, status: 'OPEN', timestampUtc: '2026-08-14T11:29:00Z' }));
+  let visits = 0;
+  const proofRecords = Array.from({ length: 5000 }, (_, i) => ({
+    get relatedGoal() { visits += 1; return (i % 24) + 1; },
+    timestampUtc: '2026-08-14T11:29:10Z', status: 'PASS', refs: [`fixture-${i}`],
+  }));
+  const result = overlayGoalDashboardWithLivePortfolio({ goalRecords, proofRecords, nowMs: NOW });
+  assert.equal(result.goals.length,24);
+  assert.equal(visits,5000);
+  for (const card of result.goals) {
+    const n=Number(card.issue.slice(1));assert.equal(card.proofTruth,'CURRENT');assert.deepEqual(card.proofRefs,[`fixture-${n-1}`]);
+  }
+  visits=0;
+  overlayGoalDashboardWithLivePortfolio({goalRecords:[],proofRecords,nowMs:NOW});
+  assert.equal(visits,0);
+});
+
+test('single proof selection keeps aliases, stable ties, timestamp fallbacks and exact-head uncertainty', () => {
+  const goalRecords=['#1','#2','#3','#4','#5','#6','goal-1','case-id','#8','#9'].map(issue=>({issue,status:'OPEN',timestampUtc:'2026-08-14T11:29:00Z',sourceHead:HEAD}));
+  const proofRecords=[
+    {relatedGoal:1,relatedIssue:'#2',issue:3,issueNumber:'4',goalId:'5',correlationId:'#6',checkedAtUtc:'2026-08-14T11:29:10Z',status:'PASS',refs:['first'],sourceHead:HEAD},
+    {issue:1,publishedAtUtc:'2026-08-14T11:29:10Z',status:'PASS',refs:['equal-tie-loses'],sourceHead:HEAD},
+    {issue:'GOAL-1',createdAt:'2026-08-14T11:29:11Z',status:'PASS',refs:['literal-goal-1'],sourceHead:HEAD},
+    {correlationId:'CASE-ID',timestampUtc:'2026-08-14T11:29:13Z',status:'PASS',refs:['wrong-head'],sourceHead:'b'.repeat(40)},
+    {issue:8,timestampUtc:'1969-12-31T23:59:59Z',status:'PASS',refs:['older-negative'],sourceHead:HEAD},
+    {issue:8,timestampUtc:'invalid',checkedAtUtc:'2026-08-14T11:29:00Z',status:'PASS',refs:['invalid-wins-sort-tie-zero'],sourceHead:HEAD},
+    {issue:9,createdAt:'2026-08-14T11:29:00Z',status:'FAIL',refs:['failed-newer'],sourceHead:HEAD},
+    {issue:9,createdAt:'2026-08-14T11:28:00Z',status:'PASS',refs:['older-passing'],sourceHead:HEAD},
+    null,false,
+  ];
+  const result=overlayGoalDashboardWithLivePortfolio({goalRecords,proofRecords,nowMs:NOW});
+  const cards=new Map(result.goals.map(card=>[card.issue,card]));
+  for(const issue of ['#1','#2','#3','#4','#5','#6']){assert.equal(cards.get(issue).proofTruth,'CURRENT');assert.deepEqual(cards.get(issue).proofRefs,['first']);}
+  assert.deepEqual(cards.get('goal-1').proofRefs,['literal-goal-1']);
+  assert.equal(cards.get('case-id').proofTruth,'UNKNOWN');assert.ok(cards.get('case-id').blockers.includes('PROOF_SOURCE_HEAD_UNBOUND'));
+  assert.equal(cards.get('#8').proofTruth,'UNKNOWN');assert.deepEqual(cards.get('#8').proofRefs,['invalid-wins-sort-tie-zero']);
+  assert.equal(cards.get('#9').proofTruth,'UNKNOWN');assert.deepEqual(cards.get('#9').proofRefs,['failed-newer']);
+});
+test('malformed aliases preserve original per-card short-circuit and error semantics',()=>{
+  const goalRecords=[{issue:1,status:'OPEN',timestampUtc:'2026-08-14T11:29:00Z'}];
+  const proofRecords=[{relatedGoal:1,correlationId:{toString:1},timestampUtc:'2026-08-14T11:29:00Z',status:'PASS',refs:['fixture']}];
+  const result=overlayGoalDashboardWithLivePortfolio({goalRecords,proofRecords,nowMs:NOW});
+  assert.equal(result.goals[0].proofTruth,'CURRENT');assert.deepEqual(result.goals[0].proofRefs,['fixture']);
+  // A later alias that the legacy selector actually must inspect still throws.
+  assert.throws(()=>overlayGoalDashboardWithLivePortfolio({goalRecords:[{...goalRecords[0],issue:2}],proofRecords,nowMs:NOW}),TypeError);
+});

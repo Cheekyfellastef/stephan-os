@@ -98,12 +98,45 @@ function latestForIssue(records, issue) {
     .sort((a, b) => (ms(b.timestampUtc || b.checkedAtUtc || b.createdAt) || 0) - (ms(a.timestampUtc || a.checkedAtUtc || a.createdAt) || 0))[0] || null;
 }
 
-function cardFor(issue, title, input, options) {
+// Index only the fixed visible issue tokens, using the same nine aliases as
+// the legacy per-card matcher. No cache or evidence is shared between reads.
+function indexLatestForIssues(records, wanted) {
+  const latest = new Map();
+  if (!wanted.size) return latest;
+  try {
+    for (const record of list(records)) {
+      const aliases = [record.relatedIssue, record.relatedGoal, record.issue, record.issueNumber, record.goalId, record.currentClaim, record.correlationId, record.statusId, record.proofId];
+      const matched = new Set();
+      for (const alias of aliases) {
+        for (const token of String(alias || '').toLowerCase().split(/[^a-z0-9]+/)) {
+          if (token && wanted.has(token)) matched.add(token);
+        }
+      }
+      if (!matched.size) continue;
+      const time = ms(record.timestampUtc || record.checkedAtUtc || record.createdAt) || 0;
+      for (const token of matched) {
+        const prior = latest.get(token);
+        // Stable sort previously kept the first matching row when times tied.
+        if (!prior || time > prior.time) latest.set(token, { record, time });
+      }
+    }
+  } catch {
+    // Preserve legacy short-circuit/error ordering on exceptional aliases.
+    return null;
+  }
+  return latest;
+}
+function latestIndexedForIssue(index, records, issue) {
+  const token = String(issue).replace(/^#/, '').toLowerCase();
+  return index ? index.get(token)?.record || null : latestForIssue(records, issue);
+}
+
+function cardFor(issue, title, input, options, indexes) {
   // Per-goal truth must be issue-bound. A workspace-wide latest record proves that
   // the feed is fresh, but it cannot prove the status or proof state of every goal.
-  const statusRecord = latestForIssue(input.statusRecords, issue);
-  const proofRecord = latestForIssue(input.proofRecords, issue);
-  const capabilityRecord = latestForIssue(input.capabilityRecords, issue) || (/#1284|#1286/.test(issue) ? input.latest?.capability : null);
+  const statusRecord = latestIndexedForIssue(indexes.status, input.statusRecords, issue);
+  const proofRecord = latestIndexedForIssue(indexes.proof, input.proofRecords, issue);
+  const capabilityRecord = latestIndexedForIssue(indexes.capability, input.capabilityRecords, issue) || (/#1284|#1286/.test(issue) ? input.latest?.capability : null);
   const statusFreshness = freshness(statusRecord, options.nowMs, options.staleAfterMs);
   const proofFreshness = freshness(proofRecord, options.nowMs, options.staleAfterMs);
   const capabilityFreshness = freshness(capabilityRecord, options.nowMs, options.staleAfterMs);
@@ -267,7 +300,13 @@ export function buildLandingGoalDashboardProjection(input = {}) {
           : 'Continue through the canonical logical controller and publish fresh mission-specific execution evidence.',
       })))
     : Object.freeze([]);
-  const goals = LANDING_DASHBOARD_GOALS.map(([issue, title]) => cardFor(issue, title, { ...input, latest }, { nowMs, staleAfterMs }));
+  const wantedIssueTokens = new Set(LANDING_DASHBOARD_GOALS.map(([issue]) => String(issue).replace(/^#/, '').toLowerCase()));
+  const indexes = {
+    status: indexLatestForIssues(input.statusRecords, wantedIssueTokens),
+    proof: indexLatestForIssues(input.proofRecords, wantedIssueTokens),
+    capability: indexLatestForIssues(input.capabilityRecords, wantedIssueTokens),
+  };
+  const goals = LANDING_DASHBOARD_GOALS.map(([issue, title]) => cardFor(issue, title, { ...input, latest }, { nowMs, staleAfterMs }, indexes));
   const buildOrchestration = projectCaptainsBridgeBuildOrchestrator({ ...input, dispatcherDashboard: dispatcher, battleBridgeSupervisor: { overallState: supervisorHealth.some((s) => ['STALE', 'UNKNOWN', 'FAILED', 'DEGRADED'].includes(s.state)) ? 'ATTENTION_REQUIRED' : 'CURRENT' } });
   const mergePipeline = projectCaptainsBridgeMergePipeline(input.mergePipeline || input);
   const runtimeHealth = projectCaptainsBridgeRuntimeHealth({ ...input, nowMs, staleAfterMs, supervisorHealthRecords: supervisorRecords });
