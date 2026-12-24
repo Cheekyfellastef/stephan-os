@@ -371,10 +371,10 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
       line(g,[side*4.02,0.76,z-0.1],[side*4.02,2.92,z-0.1],GRID);
     }
   }
-  endFurniture('display');
   for(const x of [-3.6,-2.4,2.4,3.6]) {
     quad(g,[x-0.04,0.40,display.z-.24],[x+0.04,0.40,display.z-.24],[x+0.04,0.58,display.z],[x-0.04,0.58,display.z],CYAN,1);
   }
+  endFurniture('display');
   startFurniture('keyboard');
   slab(g,{cz:c.center[2],w:c.halfWidth,d:c.halfDepth,bevel:c.bevel,bottom:c.bottom,top:c.top,color:CERAMIC});
   slab(g,{cz:c.center[2],w:c.halfWidth+0.012,d:c.halfDepth+0.012,bevel:c.bevel,bottom:0.88,top:0.90,color:CYAN,emissive:1});
