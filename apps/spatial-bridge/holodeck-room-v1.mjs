@@ -403,10 +403,10 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
       line(g,[side*4.02,0.76,z-0.1],[side*4.02,2.92,z-0.1],GRID);
     }
   }
-  endFurniture('display');
   for(const x of [-3.6,-2.4,2.4,3.6]) {
     quad(g,[x-0.04,0.40,display.z-.24],[x+0.04,0.40,display.z-.24],[x+0.04,0.58,display.z],[x-0.04,0.58,display.z],CYAN,1);
   }
+  endFurniture('display');
   startFurniture('keyboard');
   slab(g,{cz:c.center[2],w:c.halfWidth,d:c.halfDepth,bevel:c.bevel,bottom:c.bottom,top:c.top,color:CERAMIC});
   slab(g,{cz:c.center[2],w:c.halfWidth+0.012,d:c.halfDepth+0.012,bevel:c.bevel,bottom:0.88,top:0.90,color:CYAN,emissive:1});
@@ -495,20 +495,78 @@ export function createFrameRateCubeMeter() {
   };
 }
 
+// Centre visible stroke bounds, not character cells. Idea Cube markings
+// share the object's local origin before applying its world transform.
+function centerCubeStrokes(strokes,axis) {
+  let min=Infinity,max=-Infinity;
+  for(const stroke of strokes)for(const p of stroke){min=Math.min(min,p[axis]);max=Math.max(max,p[axis]);}
+  const center=(min+max)/2;
+  for(const stroke of strokes)for(const p of stroke)p[axis]-=center;
+}
+
 export function frameRateCubeSegments(fps,size) {
-  const text=Number.isInteger(fps)&&fps>0&&fps<=999?String(fps).padStart(3,' '):'---';
+  const text=Number.isInteger(fps)&&fps>0&&fps<=999?String(fps):'---';
   const digits=['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
   const segments={a:[[-1,2],[1,2]],b:[[1,2],[1,0]],c:[[1,0],[1,-2]],d:[[-1,-2],[1,-2]],e:[[-1,0],[-1,-2]],f:[[-1,2],[-1,0]],g:[[-1,0],[1,0]]};
-  const result=[],scale=size*.105,z=size*.32;
-  for(let i=0;i<3;i++){
-    const chars=text[i]==='-'?'g':text[i]===' '?'':digits[Number(text[i])];
+  const result=[],scale=size*.105,z=0;
+  for(let i=0;i<text.length;i++){
+    const chars=text[i]==='-'?'g':digits[Number(text[i])];
     for(const name of chars)result.push(segments[name].map(([x,y])=>[(x+(i-1)*3)*scale,y*scale-size*.10,z]));
   }
+  centerCubeStrokes(result,0);
   // Fixed literal FPS glyph; lines are geometry, never a DOM overlay.
   const glyphs=[[[0,0],[0,2],[1,2]],[[0,1],[.8,1]],[[1.5,0],[1.5,2],[2.5,2],[2.5,1],[1.5,1]],[[4,2],[3,2],[3,1],[4,1],[4,0],[3,0]]];
   const gs=size*.098;
   for(const points of glyphs)for(let i=1;i<points.length;i++)result.push([points[i-1],points[i]].map(([x,y])=>[(x-2)*gs,y*gs+size*.15,z]));
+  centerCubeStrokes(result,0);
+  centerCubeStrokes(result,1);
   return result;
+}
+
+// Low-poly rounded bare-hand visual proxy in controller-grip metres.
+// The grip button selects two authored poses; it does not infer finger joints.
+const HAND_SKIN=[.73,.49,.33];
+function handPart(g,a,b,rx,ry,color=HAND_SKIN) {
+  const delta=b.map((v,i)=>v-a[i]),length=Math.hypot(...delta),axis=delta.map(v=>v/length);
+  const cross=(u,v)=>[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+  const right=normalize3(cross(Math.abs(axis[1])<.9?[0,1,0]:[1,0,0],axis)),up=cross(axis,right),center=a.map((v,i)=>(v+b[i])/2);
+  const n=8,rings=[-.866,0,.866].map(z=>Array.from({length:n},(_,i)=>{
+    const t=i*2*Math.PI/n,k=Math.sqrt(1-z*z);
+    return center.map((v,j)=>v+axis[j]*z*length/2+right[j]*Math.cos(t)*k*rx+up[j]*Math.sin(t)*k*ry);
+  }));
+  for(let i=0;i<n;i++){
+    const j=(i+1)%n;
+    triangle(g,a,rings[0][j],rings[0][i],color);
+    for(let k=0;k<rings.length-1;k++)quad(g,rings[k][i],rings[k][j],rings[k+1][j],rings[k+1][i],color);
+    triangle(g,rings.at(-1)[i],rings.at(-1)[j],b,color);
+  }
+}
+export function createControllerVisualHandGeometry(side,grip=false) {
+  if(!['left','right'].includes(side))throw Error('Visual hand must have tracked handedness');
+  const g={solidPositions:[],solidColors:[],normals:[],emissions:[]};
+  handPart(g,[0,-.041,.085],[0,-.041,-.027],.039,.018);
+  handPart(g,[0,-.041,.112],[0,-.041,.057],.026,.016,[.69,.45,.30]);
+  for(const [i,x] of [-.027,-.009,.009,.027].entries()){
+    const length=[.060,.077,.083,.066][i],start=[x,-.041,-.012];
+    const middle=grip?[x,-.037,-.045]:[x,-.041,-.012-length*.58];
+    const tip=grip?[x,-.018,-.032]:[x,-.042,-.012-length];
+    handPart(g,start,[middle[0],middle[1],middle[2]-.004],.0085,.009);
+    handPart(g,[middle[0],middle[1],middle[2]+.004],tip,.0075,.008,[.75,.51,.35]);
+  }
+  const thumb=1;
+  handPart(g,[thumb*.026,-.042,.014],[thumb*.052,-.036,-.015],.012,.010);
+  handPart(g,[thumb*.050,-.036,-.011],grip?[thumb*.035,-.016,-.028]:[thumb*.064,-.040,-.041],.010,.009,[.75,.51,.35]);
+  // Reflect the complete left anatomy, not just thumb/finger roots. Reflection
+  // reverses orientation, so reverse each triangle AND reflect its normals;
+  // vertex colors/emissions follow the same corrected winding.
+  if(side==='right'){
+    for(const key of ['solidPositions','normals'])for(let i=0;i<g[key].length;i+=3)g[key][i]*=-1;
+    for(const [key,stride] of [['solidPositions',3],['normals',3],['solidColors',3],['emissions',1]])
+      for(let i=0;i<g[key].length;i+=3*stride)for(let j=0;j<stride;j++){
+        const a=i+stride+j,b=i+2*stride+j,tmp=g[key][a];g[key][a]=g[key][b];g[key][b]=tmp;
+      }
+  }
+  return Object.fromEntries(Object.entries(g).map(([k,v])=>[k,new Float32Array(v)]));
 }
 
 export function createHolodeckCubeGeometry(state={}) {
@@ -679,7 +737,7 @@ function previewMatrices(width,height,eye,target) {
   return {view,projection};
 }
 
-export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null,gateRoomPreview=false,livingDeckVisualPreview=false,livingDeckWorld=false,manufacturingUnifiedSourcePreview=false}={}) {
+export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null,gateRoomPreview=false,livingDeckVisualPreview=false,livingDeckWorld=false,manufacturingUnifiedSourcePreview=false,allowUnifiedXr=false}={}) {
   if (!gl) throw new Error('WebGL context required');
   const previewOnly=gateRoomPreview===true&&livingDeckVisualPreview===true;
   const worldMode=gateRoomPreview===true&&livingDeckWorld===true&&!previewOnly;
@@ -818,6 +876,36 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     }
     return g;
   }
+  // Four local authored meshes, two stable GPU slots, one upload per XR frame,
+  // then the same opaque depth-tested batch is drawn in both actual eye passes.
+  let visualHandBatch=null;
+  function updateVisualHands(hands) {
+    const valid=[];
+    for(const side of ['left','right']){
+      const found=(hands??[]).filter(h=>h?.side===side&&h.position?.length===3&&h.orientation?.length===4&&[...h.position,...h.orientation].every(Number.isFinite)&&Math.abs(Math.hypot(...h.orientation)-1)<1e-3);
+      if(found.length===1)valid.push(found[0]);
+    }
+    if(!valid.length)return null;
+    if(!visualHandBatch){
+      const meshes=Object.fromEntries(['left','right'].flatMap(side=>[false,true].map(grip=>[side+grip,createControllerVisualHandGeometry(side,grip)])));
+      const first=meshes.leftfalse,n=first.solidPositions.length,positions=new Float32Array(n*2),normals=new Float32Array(n*2);
+      const twice=data=>{const result=new Float32Array(data.length*2);result.set(data);result.set(data,data.length);return result;};
+      const dynamic=data=>{const handle=gl.createBuffer();buffers.push(handle);gl.bindBuffer(gl.ARRAY_BUFFER,handle);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);return handle;};
+      visualHandBatch={meshes,n,positions,normals,Position:dynamic(positions),Normal:dynamic(normals),Color:buffer(twice(first.solidColors)),Emission:buffer(twice(first.emissions)),count:0};
+    }
+    const batch=visualHandBatch;
+    for(const [slot,h] of valid.entries()){
+      const mesh=batch.meshes[h.side+(h.grip===true)], [x,y,z,w]=h.orientation, [px,py,pz]=h.position;
+      const rotateInto=(source,dest,translate)=>{for(let i=0;i<source.length;i+=3){
+        const a=source[i],b=source[i+1],c=source[i+2],u=2*(y*c-z*b),v=2*(z*a-x*c),t=2*(x*b-y*a),j=slot*batch.n+i;
+        dest[j]=a+w*u+y*t-z*v+(translate?px:0);dest[j+1]=b+w*v+z*u-x*t+(translate?py:0);dest[j+2]=c+w*t+x*v-y*u+(translate?pz:0);
+      }};
+      rotateInto(mesh.solidPositions,batch.positions,true);rotateInto(mesh.normals,batch.normals,false);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER,batch.Position);gl.bufferSubData(gl.ARRAY_BUFFER,0,batch.positions);
+    gl.bindBuffer(gl.ARRAY_BUFFER,batch.Normal);gl.bufferSubData(gl.ARRAY_BUFFER,0,batch.normals);
+    batch.count=valid.length*batch.n/3;return batch;
+  }
   function bind(batch) {
     for (const [name,location] of Object.entries(attributes)) {
       if (batch[name]) {
@@ -844,7 +932,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0.06,0.10,0.14,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT); gl.useProgram(program);
   }
-  function draw(projection,view,cube) {
+  function draw(projection,view,cube,hands=null) {
     gl.uniformMatrix4fv(projectionLocation,false,projection); gl.uniformMatrix4fv(viewLocation,false,view);
     const eye=[-view[0]*view[12]-view[1]*view[13]-view[2]*view[14],
       -view[4]*view[12]-view[5]*view[13]-view[6]*view[14],-view[8]*view[12]-view[9]*view[13]-view[10]*view[14]];
@@ -879,6 +967,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     display?.draw(projection,view);
     gl.useProgram(program);
 
+    if(hands){bind(hands);gl.drawArrays(gl.TRIANGLES,0,hands.count);}
     gl.uniform1f(glassLocation,1);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);gl.enable(gl.CULL_FACE);bind(cubeSolid);
     // Sort transparent bodies for each eye, drawing each one's back faces first.
@@ -903,19 +992,20 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     }
   }
   const locomotionView=new Float32Array(16);
-  function drawFrame(frame,referenceSpace,{pose,navigation,cube:state}={}) {
+  function drawFrame(frame,referenceSpace,{pose,navigation,cube:state,hands}={}) {
     if(previewOnly)throw new Error('Living deck geometry is restricted to static preview');
     if(worldMode)throw new Error('Living deck world is restricted to desktop walking');
-    if(unifiedMode)throw new Error('Manufacturing source preview is restricted to desktop qualification');
+    if(unifiedMode&&!allowUnifiedXr)throw new Error('Manufacturing source preview is restricted to desktop qualification');
+    if(unifiedMode&&(!navigation||!Number.isFinite(navigation.deckFloorY)||navigation.renderAllowed===false)){begin(frame.session.renderState.baseLayer.framebuffer);return {poseAvailable:false,viewCount:0};}
     if(pose===undefined)pose=frame.getViewerPose(referenceSpace);
     updateRoom();
     display?.update();
     const layer=frame.session.renderState.baseLayer; begin(layer.framebuffer);
     if (!pose) return {poseAvailable:false,viewCount:0};
-    const cube=updateCube(state);
+    const cube=updateCube(state), handBatch=updateVisualHands(hands);
     for (const view of pose.views) {
       const viewport=layer.getViewport(view); gl.viewport(viewport.x,viewport.y,viewport.width,viewport.height);
-      draw(view.projectionMatrix,navigation?applyHolodeckLocomotionToView(view.transform.inverse.matrix,navigation,locomotionView):view.transform.inverse.matrix,cube);
+      draw(view.projectionMatrix,navigation?applyHolodeckLocomotionToView(view.transform.inverse.matrix,navigation,locomotionView):view.transform.inverse.matrix,cube,handBatch);
     }
     return {poseAvailable:true,viewCount:pose.views.length};
   }

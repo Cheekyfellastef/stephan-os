@@ -48,8 +48,8 @@
       <span class="eyebrow">Stephanos spatial surface</span>
       <h1>Stephanos Spatial Workspace</h1>
       <p class="muted">Starting Simulation · Holodeck Chamber</p>
-      <button type="button" id="enter-holodeck">Enter Spatial Workspace</button>
-      <p id="session-reason" aria-live="polite">Inspecting WebXR capability.</p>
+      <button type="button" id="enter-holodeck" disabled aria-describedby="session-reason">Preparing Spatial Workspace…</button>
+      <p id="session-reason" aria-live="polite">Preparing room controls and checking immersive VR capability. Enter becomes available when ready.</p>
       <p class="muted">Xbox or Quest controllers: left stick to walk and strafe; right stick for smooth turning. Press the right stick to return to the entrance.</p>
       <p class="muted">Quest: point at either glass cube or reach for it, hold grip to pick it up, and release to drop or throw. Xbox: look at either cube and hold RT to carry it; release RT to drop, or press RB to throw. D-pad up/down adjusts reach, left/right rotates it, and X returns the held or aimed-at cube to the table (or your last selected cube).</p>
       <p id="cube-status" class="muted" aria-live="polite">Glass cubes · 5.7 cm and 11.4 cm · gravity and room collisions</p>
@@ -148,14 +148,14 @@
         <button type="button" id="preview-view-reset" disabled>Reset view</button>
       </div>
       <div class="controls" aria-label="Walk navigation">
-        <button type="button" id="preview-walk-mode" aria-pressed="false" disabled>Walk through rooms</button>
-        <button type="button" id="living-deck-walk" aria-pressed="false" disabled>Walk spatial decks (desktop)</button>
+        <button type="button" id="preview-walk-mode" aria-pressed="false" disabled hidden>Walk lower rooms (limited preview)</button>
+        <button type="button" id="living-deck-walk" aria-pressed="false" disabled hidden>Walk Spatial Workspace</button>
         <button type="button" data-step="forward" disabled>Step forward</button>
         <button type="button" data-step="back" disabled>Step back</button>
         <button type="button" data-step="left" disabled>Step left</button>
         <button type="button" data-step="right" disabled>Step right</button>
       </div>
-      <p class="muted">In walk mode, drag or use arrows to look, W A S D or buttons to walk, and Home to return to the starting point.</p>
+      <p class="muted">Walk Spatial Workspace starts in the Holodeck and connects rooms, stairs and floors on supported desktop browsers. In walk mode, drag or use arrows to look, W A S D or buttons to walk. Home explicitly returns to the starting point. The limited lower-room preview is shown only when unified desktop walking is unavailable.</p>
       <p id="preview-walk-location" role="status" hidden></p>
       <div id="closed-freight-controls" class="controls" aria-label="Virtual empty freight lift" hidden>
         <button type="button" id="closed-freight-up" disabled>Send empty lift upward</button>
@@ -580,12 +580,16 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       document.getElementById('preview-zoom-in').disabled = !enabled || !!walkPosition || !view?.canZoomIn;
       document.getElementById('preview-zoom-out').disabled = !enabled || !!walkPosition || !view?.canZoomOut;
       document.getElementById('preview-view-reset').disabled = !enabled || (!walkPosition && view?.isDefault);
-      walkToggle.disabled=!enabled||!!livingWorld;
-      livingToggle.disabled=livingWorld?false:!enabled||!desktopDeckAllowed();
+      const limitedWalkActive=!!walkPosition&&!livingWorld;
+      const showUnified=!!livingWorld||(desktopDeckAllowed()&&!limitedWalkActive);
+      walkToggle.hidden=showUnified;
+      livingToggle.hidden=!showUnified;
+      walkToggle.disabled=!enabled||!!livingWorld||(!walkPosition&&desktopDeckAllowed());
+      livingToggle.disabled=livingWorld?false:!enabled||!desktopDeckAllowed()||!!walkPosition;
       livingToggle.setAttribute('aria-pressed',String(!!livingWorld));
-      livingToggle.textContent=livingWorld?'Return to lower rooms':'Walk spatial decks (desktop)';
-      walkToggle.setAttribute('aria-pressed',String(!!walkPosition));
-      walkToggle.textContent=walkPosition?'Stop walking':'Walk through rooms';
+      livingToggle.textContent=livingWorld?'Exit walking to preview':'Walk Spatial Workspace';
+      walkToggle.setAttribute('aria-pressed',String(limitedWalkActive));
+      walkToggle.textContent=limitedWalkActive?'Stop lower-room preview':'Walk lower rooms (limited preview)';
       for (const button of stepButtons) button.disabled=!enabled||!walkPosition;
       document.getElementById('comfort-preview').disabled = !enabled || !!walkPosition;
       document.getElementById('cube-inspect').disabled = !enabled || !!walkPosition;
@@ -598,7 +602,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       ['preview-view-reset', () => {if(walkPosition)walkPosition=startWalk();previewControls.reset();describeWalk();drawPreview();}],
     ]) document.getElementById(id).addEventListener('click', action);
     walkToggle.addEventListener('click', () => {
-      if(!canDrawPreview()||livingWorld)return;
+      if(!canDrawPreview()||livingWorld||(!walkPosition&&desktopDeckAllowed()))return;
       walkPosition=walkPosition?null:startWalk();
       previewControls.reset();describeWalk();refreshPreviewControls();drawPreview();
     });
@@ -617,6 +621,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       if(!event.isTrusted)return;
       if(livingWorld){leaveLivingDeck();if(canDrawPreview())drawPreview();return;}
       if(!canDrawPreview()||!desktopDeckAllowed())return;
+      if(walkPosition)return; // Do not teleport an active limited preview into another world.
       gatePreviewSound.pause();hideCompanions();discardDeckRenderer();
       livingWorld=createManufacturingUnifiedWorld();walkPosition=startWalk();enterButton.disabled=true;
       previewControls.reset();describeWalk();refreshPreviewControls();
@@ -781,12 +786,13 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       vrLabStatus.textContent = routeTruth;
       commandDeckStatus.textContent = routeTruth;
     }
-    let capabilityObserver;
+    let capabilityObserver,entryDiagnostic=null;
     function applyCapabilities(capability, { preserveReason = false } = {}) {
       lastCapability = capability;
       webxrStatus.textContent = capability.immersiveSupported ? 'yes · immersive-vr' : capability.webxrAvailable ? 'yes · immersive unavailable' : 'no';
       deviceStatus.textContent = capability.device;
       if (!preserveReason && !workspaceEntry.isBusy()) sessionReason.textContent = capability.reason;
+      enterButton.textContent = 'Enter Spatial Workspace';
       enterButton.disabled = !!livingWorld || workspaceEntry.isBusy() || !capability.immersiveSupported;
     }
     async function refreshCapabilities(options) {
@@ -800,8 +806,9 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       },
       onState: ({ state, result }) => {
         if (state === 'requesting') {
+          entryDiagnostic=null;
           enterButton.disabled = true;
-          sessionReason.textContent = 'Requesting bounded immersive-vr session.';
+          sessionReason.textContent = 'Enter pressed · Requesting bounded immersive-vr session.';
           hideCompanions();
           immersiveActive = true;
           gatePreviewSound.pause();
@@ -813,7 +820,12 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         }
         if (state === 'active') {
           sessionStatus.textContent = 'immersive-vr';
-          sessionReason.textContent = result.reason;
+          if(!entryDiagnostic)sessionReason.textContent = result.reason;
+          return;
+        }
+        if(state==='stopping'&&entryDiagnostic?.stage==='frame-render'&&entryDiagnostic.state==='failed'){
+          sessionStatus.textContent='stopping';
+          sessionReason.textContent=entryDiagnostic.detail;
           return;
         }
         immersiveActive = false;
@@ -822,7 +834,8 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         sessionStatus.textContent = state === 'stopping' ? 'stopping' : 'fallback';
         sessionReason.textContent = state === 'failed' ? result.reason
           : state === 'stopping' ? `${result?.ok === false ? result.reason + ' ' : ''}Waiting for the previous VR session to close before another entry.`
-            : 'Immersive session ended. Physical acceptance remains unproven.';
+            : entryDiagnostic?.stage==='frame-render'&&entryDiagnostic.state==='failed'?entryDiagnostic.detail
+              : 'Immersive session ended. Physical acceptance remains unproven.';
         void refreshCapabilities({ preserveReason: true });
       },
     });
@@ -832,7 +845,9 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       // The adapter calls requestSession now, within this click. Remote telemetry
       // and its timeouts never precede or delay the browser's user-activation gate.
       void workspaceEntry.enter({
-        canvas, cubeScene,screen,comfort,furniture, textureImage: viewportTextureImage, gateRoomPreview: true,
+        canvas, cubeScene,screen,comfort,furniture, textureImage: viewportTextureImage, gateRoomPreview: true, spatialDecks:true,
+        onEntryProgress: progress=>{entryDiagnostic=progress;sessionReason.textContent=progress.detail;
+          if(progress.stage==='frame-render'&&progress.state==='failed')sessionStatus.textContent='stopping';},
         onCubeStatus: ({ state }) => {
           document.getElementById('cube-status').textContent = `Glass cubes · ${state === 'held' ? 'held — release to drop or throw' : state}`;
         },

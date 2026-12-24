@@ -144,10 +144,15 @@ export function createManufacturingUnifiedGeometry(){
 }
 export function createManufacturingUnifiedWorld(){
  const g=createManufacturingUnifiedGeometry(),a=g.aperture;
+ // Exact numeric obstacle snapshot; unchanged scene uses the same prepared
+ // support solver, with no per-frame geometry reconstruction.
+ let solver=null,priorObstacles=null;
  const start=()=>({x:0,y:0,z:1.4});
  function move(from,delta,dynamicObstacles=[]){
   if(!from||![from.x,from.y,from.z,delta?.x,delta?.z].every(Number.isFinite)||Math.hypot(delta.x,delta.z)>.360001||!Array.isArray(dynamicObstacles)||dynamicObstacles.some(o=>![o?.minX,o?.minZ,o?.maxX,o?.maxZ].every(Number.isFinite)||o.minX>o.maxX||o.minZ>o.maxZ))return {ok:false,position:from,reason:'INVALID_STEP_OR_OBSTACLE'};
-  const solver=createSweptLivingDeckFixture(g.geometry,a,dynamicObstacles.map(o=>[o.minX,0,o.minZ,o.maxX,3.4,o.maxZ]));
+  const obstacleRows=dynamicObstacles.map(o=>[o.minX,0,o.minZ,o.maxX,3.4,o.maxZ]);
+  const obstacleIdentity=JSON.stringify(obstacleRows);
+  if(!solver||obstacleIdentity!==priorObstacles){solver=createSweptLivingDeckFixture(g.geometry,a,obstacleRows);priorObstacles=obstacleIdentity;}
   const n=Math.max(1,Math.ceil(Math.hypot(delta.x,delta.z)/.07));let position=from;
   for(let i=1;i<=n;i++){const r=solver.walk(position,{x:from.x+delta.x*i/n,z:from.z+delta.z*i/n});if(!r.ok)return {ok:false,position,reason:r.reason};position=r.position;}
   return {ok:true,position};

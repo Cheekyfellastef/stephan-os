@@ -9,3 +9,10 @@ test('actual normal freight controls admit only trusted closed empty car and rel
  const a=source.indexOf('    let freightDemo=null;'),b=source.indexOf('    const livingToggle',a);assert.ok(a>=0&&b>a);const api=vm.runInNewContext(source.slice(a,b)+'\n({state:()=>freightDemo?.snapshot(),advance:()=>freightDemo.advance(.02),refresh:refreshFreightControls})',ctx);
  listeners['closed-freight-up']({isTrusted:true});assert.equal(api.state(),undefined);ctx.livingWorld={};listeners['closed-freight-up']({isTrusted:false});assert.equal(api.state(),undefined);listeners['closed-freight-up']({isTrusted:true});assert.equal(api.state().moving,true);assert.equal(scheduled,1);assert.equal(elements['closed-freight-up'].disabled,true);assert.equal(elements['closed-freight-down'].disabled,true);for(let i=0;i<600;i++)api.advance();api.refresh();assert.equal(api.state().height,4.2);assert.equal(elements['closed-freight-down'].disabled,false);assert.equal(api.state().boardingEnabled,false);assert.match(source,/livingWorld=null;freightDemo=null;walkPosition=null;/);
 });
+
+
+test('a limited walk already in progress cannot be silently teleported into unified mode',()=>{
+ const h=setup(),position={x:1,z:3};h.ctx.walkPosition=position;
+ h.listeners.toggle({isTrusted:true});
+ assert.equal(h.ctx.livingWorld,null);assert.equal(h.ctx.walkPosition,position);assert.equal(h.events.length,0);
+});

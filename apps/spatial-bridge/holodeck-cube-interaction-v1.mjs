@@ -12,6 +12,26 @@ export function trackedPose(pose,navigation) {
   return {position:add3(rotate3([p.x,p.y,p.z],yaw),[navigation.x,navigation.y??0,navigation.z]),
     orientation:normalizeQuaternion(multiplyQuaternion(yaw,normalizeQuaternion([q.x,q.y,q.z,q.w])))};
 }
+// Visual hands use real controller grip transforms, not estimated finger tracking.
+// Deliberately separate from interaction capture: hands stay visible on a screen
+// or furniture grip without changing who owns or consumes its input.
+export function sampleControllerVisualHands({frame,referenceSpace,navigation,visible,pose}={}) {
+  if(!visible||!pose||!navigation||![navigation.x,navigation.y??0,navigation.z,navigation.yaw].every(Number.isFinite))return [];
+  const bySide=new Map(),duplicates=new Set();
+  for(const source of frame?.session?.inputSources??[]) {
+    const side=source.handedness,pad=source.gamepad;
+    if(!['left','right'].includes(side)||source.targetRayMode!=='tracked-pointer'||pad?.mapping!=='xr-standard'||pad.connected===false||!source.gripSpace)continue;
+    if(bySide.has(side)){duplicates.add(side);continue;}
+    try {
+      const raw=frame.getPose(source.gripSpace,referenceSpace),q=raw?.transform?.orientation;
+      if(raw?.emulatedPosition===true||!q||!Number.isFinite(Math.hypot(q.x,q.y,q.z,q.w))||Math.hypot(q.x,q.y,q.z,q.w)<.0001)continue;
+      const grip=trackedPose(raw,navigation);
+      if(grip&&[...grip.position,...grip.orientation].every(Number.isFinite))bySide.set(side,{side,...grip,grip:pressed(pad.buttons?.[1])});
+    }catch{}
+  }
+  return ['left','right'].filter(side=>bySide.has(side)&&!duplicates.has(side)).map(side=>bySide.get(side));
+}
+
 export function cubeTargeted(hand,cube) {
   const throughTable = cube.position[1]>=HOLODECK_TABLE.top+0.008
     &&hand.position[1]<HOLODECK_TABLE.top+0.008
