@@ -10,8 +10,8 @@ export function createAgentRuntime(context) {
 
     if (agentDefinition.subscribeEvents) {
       agentDefinition.subscribeEvents.forEach((eventName) => {
-        context.eventBus.on(eventName, (payload) => {
-          agentDefinition.handleEvent(payload, context);
+        context.eventBus.on(eventName, (payload, metadata) => {
+          agentDefinition.handleEvent(payload, context, eventName, metadata);
         });
       });
     }
