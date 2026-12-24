@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { requestStephanosBackend } from '../../../shared/runtime/backendClient.mjs';
+import { useMemo, useState } from 'react';
+import { useSharedWorkspaceDashboardFeed } from '../hooks/useSharedWorkspaceDashboardFeed.js';
 import './StephanosCommandObservatory.css';
 
 const WORKSPACES = Object.freeze([
@@ -25,8 +25,6 @@ export default function StephanosCommandObservatory({
   runtimeStatus = {}, runtimeStatusModel = null, routeTruthView = null,
   finalAgentView = null, runtimeBuildParity = null, safeApiStatus = null, missionBridgeTruth = null,
 }) {
-  const [feed, setFeed] = useState(null);
-  const [feedState, setFeedState] = useState('CONNECTING');
   const [expanded, setExpanded] = useState(true);
   const ctx = runtimeStatusModel?.runtimeContext || {};
   const transport = ctx.bridgeTransportTruth || {};
@@ -37,22 +35,8 @@ export default function StephanosCommandObservatory({
     baseUrl: typeof window !== 'undefined' && window.location.protocol === 'https:' && hosted ? hosted : '',
     bridgeUrl: local, hostedExecutionBridgeUrl: hosted, homeNodeBridge: ctx.homeNodeBridge || null,
   }), [hosted, local, ctx.homeNodeBridge]);
-  useEffect(() => {
-    let stopped = false;
-    let timer = null;
-    async function refresh() {
-      try {
-        const result = await requestStephanosBackend({
-          path: '/api/shared-workspace/dashboard-feed',
-          runtimeContext: target, timeoutMs: 9000,
-        });
-        if (!stopped) { setFeed(result.json || null); setFeedState(result.json?.state || 'NO_RESPONSE'); }
-      } catch { if (!stopped) { setFeed(null); setFeedState('OFFLINE'); } }
-      finally { if (!stopped && typeof window !== 'undefined') timer = window.setTimeout(refresh, 30000); }
-    }
-    void refresh();
-    return () => { stopped = true; if (timer != null && typeof window !== 'undefined') window.clearTimeout(timer); };
-  }, [target]);
+  const { feed, state: transportState } = useSharedWorkspaceDashboardFeed(target, { scope: 'current-state', timeoutMs: 9000, intervalMs: 30000 });
+  const feedState = feed?.state || transportState;
   const liveAgents = Array.isArray(finalAgentView?.visibleAgents) ? finalAgentView.visibleAgents : [];
   const acting = liveAgents.filter(agent => agent.acting === true);
   const runtime = runtimeStatus?.runtimeTruth || {};
