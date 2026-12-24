@@ -309,6 +309,9 @@ test('Governor evidence is closed, inert, strict and source-bound in fresh and r
 function adapterFixture(receipt = {}, status = 0) {
   const { watchdogSucceeded, ...observation } = proof();
   const payload = { schemaVersion: 'stephanos.sovereign-commander-watchdog.v1', taskName: 'Stephanos Sovereign Commander',
+    residentIdentityProven: true, residentPid: 222, residentHead: B, afterProcessCount: 1,
+    beforeProcessCount: 1, startedPid: 0, startRequested: false, previousOwnerRetired: false,
+    handoffTarget: '', handoffCompleted: false, handoffDisposition: 'NO_HANDOFF_PROOF',
     daemonHealthy: true, healthyAfter: true, requiredCapabilityVersion: '2026-10-18-island-action-contract-v6',
     capabilityVersionAfter: '2026-10-18-island-action-contract-v6', vendorMeterRequired: false,
     externalSaasRelayRequired: false, arbitraryShellAllowed: false, pcRestartAllowed: false,
@@ -326,7 +329,7 @@ function adapterFixture(receipt = {}, status = 0) {
 test('actual fixed adapter derives Governor proof only from the successful observed watchdog, independently of relay work', () => {
   const paths = { repoRoot: 'C:/fixture/repo' };
   for (const [receipt, status] of [[{ vrResourceGovernorAdoption: null }, 0], [{ vrResourceGovernorHealthy: false }, 0],
-    [{ vrResourceGovernorHealthy: 'true' }, 0], [{}, 4], [{}, 2],
+    [{ vrResourceGovernorHealthy: 'true' }, 0], [{}, 4],
     [{ vrResourceGovernorAdoption: { ...proof(), sourceHead: A } }, 0]]) {
     const fx = adapterFixture(receipt, status);
     const denied = fx.adapter.refreshSovereignCommander({ afterHead: B, paths, requireGovernorProof: true });
@@ -335,6 +338,16 @@ test('actual fixed adapter derives Governor proof only from the successful obser
     assert.equal(denied.governorProof, null);
     assert.equal(fx.calls.length, 2, 'No new executor: existing watchdog plus exact-head check');
     assert.equal(fx.adapter.refreshSovereignCommander({ afterHead: B, paths }).ok, true);
+  }
+  for (const status of [2, 99, null, '0']) {
+    for (const requireGovernorProof of [false, true]) {
+      const denied = adapterFixture({}, status).adapter.refreshSovereignCommander({ afterHead: B, paths, requireGovernorProof });
+      assert.equal(denied.blocker, 'SOVEREIGN_COMMANDER_REFRESH_PROOF_INVALID');
+      assert.equal(denied.ok, false);
+      assert.equal(denied.exactHeadProofOk, false);
+      assert.equal(denied.freshProcessLoaded, false);
+      assert.equal(denied.governorProof, null);
+    }
   }
   for (const status of [0, 3, 5]) {
     const accepted = adapterFixture({}, status).adapter.refreshSovereignCommander({ afterHead: B, paths, requireGovernorProof: true });
@@ -490,6 +503,11 @@ if($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput($data.source,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'SOURCE_PARSE_FAILED'}
+$helperAst=[Management.Automation.Language.Parser]::ParseInput($data.governorSource,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'GOVERNOR_HELPER_PARSE_FAILED'}
+$deadline=@($helperAst.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Assert-GovernorCensusDeadlineV1'},$false))
+if($deadline.Count -ne 1){throw 'GOVERNOR_DEADLINE_UNPROVEN'}
+. ([ScriptBlock]::Create($deadline[0].Extent.Text))
 $names=@('Get-VrResourceGovernorProcesses','Test-VrResourceGovernorProcessIdentity')
 $functions=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -cin $names},$false))
 if($functions.Count -ne 2){throw 'COLLECTOR_FUNCTIONS_UNPROVEN'}
@@ -505,10 +523,16 @@ function New-FixtureGovernorRow {
   CommandLine=$closedCommand+' ';CreationDate=[DateTime]::UtcNow.AddSeconds(-2)}
 }
 function Get-CimInstance {
- param([string]$ClassName,[string]$Filter,[string]$ErrorAction)
- if($ClassName -cne 'Win32_Process' -or $Filter -cne "Name='powershell.exe'" -or $ErrorAction -cne 'Stop'){throw 'FIXTURE_FIXED_QUERY_CHANGED'}
+ param([string]$ClassName,[string]$Filter,[int]$OperationTimeoutSec,[string]$ErrorAction)
+ if($ClassName -cne 'Win32_Process' -or $Filter -cne "Name='powershell.exe'" -or $OperationTimeoutSec -ne 5 -or $ErrorAction -cne 'Stop'){throw 'FIXTURE_FIXED_QUERY_CHANGED'}
  if($scenario -ceq 'query-failure'){throw 'FIXTURE_QUERY_FAILED'}
  return $fixtureRows
+}
+# Synthetic PID rows must never reach the real native process metadata API.
+function Get-GovernorOpaquePowerShellRowV1 {
+ param($Process,$Observation,[string]$ExpectedImage)
+ Assert-GovernorCensusDeadlineV1 $Observation
+ throw 'FIXTURE_NATIVE_METADATA_DENIED'
 }
 $results=@()
 foreach($scenario in @('zero','one','multiple','opaque-first','opaque-after-match','query-failure','wrong-image','future-birth','invalid-pid','extra-command')){
@@ -534,7 +558,7 @@ foreach($scenario in @('zero','one','multiple','opaque-first','opaque-after-matc
 ConvertTo-Json -InputObject $results -Compress`;
   const result = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(loader, 'utf16le').toString('base64')],
-    { input: JSON.stringify({ source: readSource('scripts/windows/run-sovereign-commander-hidden.ps1') }),
+    { input: JSON.stringify({ source: readSource('scripts/windows/run-sovereign-commander-hidden.ps1'), governorSource: readSource('scripts/windows/run-vr-resource-governor.ps1') }),
       cwd: 'C:\\Windows\\System32', encoding: 'utf8', shell: false, windowsHide: true, timeout: 10_000, maxBuffer: 16_384 });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 0, result.stderr);

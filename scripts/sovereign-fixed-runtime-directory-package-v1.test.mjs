@@ -275,6 +275,14 @@ test('optional HTTP fallback is excluded only for the reviewed Windows profile g
     assert.equal(result.coverage[0].state, 'EXCLUDED_BY_REVIEWED_PROFILE_GATES');
     assert.equal(result.coverage[0].targetPackaged, false);
     assert.equal(result.coverage[0].nonWindowsOrInjectedFallbackQualified, false);
+    const workerEdge = {
+      file: 'scripts/sovereign-commander-http.mjs',
+      target: 'scripts/sovereign-commander-http.mjs',
+      role: 'runtime-worker',
+    };
+    assert.ok(result.edges.some(row => JSON.stringify(row) === JSON.stringify(workerEdge)));
+    assert.equal(result.memberCount, FIXED_RUNTIME_SOURCE_PATHS_V1.length);
+    assert.equal(result.repositoryModulesEvaluated, false);
     const file = join(root, 'scripts/sovereign-commander-http.mjs');
     const source = readFileSync(file, 'utf8');
     assert.ok(source.includes('SOVEREIGN_CONTINUOUS_NATIVE_FALLBACK_FORBIDDEN'));
@@ -282,6 +290,11 @@ test('optional HTTP fallback is excluded only for the reviewed Windows profile g
     const changed = closure(root);
     assert.ok(changed.missing.some(row => row.fixedProfileApplicabilityUnproven));
     assert.equal(changed.coverage[0].state, 'SCOPE_UNPROVEN');
+    assert.ok(!changed.edges.some(row => row.role === 'runtime-worker'));
+    writeFileSync(file, source.replace('new Worker(new URL(import.meta.url)', "new Worker(new URL('./unexpected-worker.mjs', import.meta.url)"));
+    const changedWorker = closure(root);
+    assert.ok(changedWorker.missing.some(row => row.file === workerEdge.file && row.fixedProfileApplicabilityUnproven));
+    assert.ok(!changedWorker.edges.some(row => row.role === 'runtime-worker'));
   } finally { dispose(root); }
 });
 
