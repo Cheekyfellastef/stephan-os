@@ -1,34 +1,40 @@
 // One spatial layout owns visible furniture and the matching walking obstacles.
-export const HOLODECK_ROOM = Object.freeze({ halfWidth: 5, frontZ: -6, backZ: 3, height: 3.2 });
+export const HOLODECK_ROOM = Object.freeze({ halfWidth: 10, frontZ: -15, backZ: 3, height: 3.2 });
 
 // O'Neill Cylinder viewport specifications (replacing 0.3m viewports with panoramic windows)
 // Based on DALL-E concept art: three massive windows revealing twin rotating cylinders
+// Extend the side apertures toward the new front; retain 3 m of solid
+// wall before the front opening and 3 m behind it, including frame clearance.
+const SIDE_OPENING_START_Z=HOLODECK_ROOM.frontZ+3;
+const SIDE_OPENING_END_Z=HOLODECK_ROOM.backZ-3;
+const SIDE_OPENING_CENTER_Z=(SIDE_OPENING_START_Z+SIDE_OPENING_END_Z)/2;
+const SIDE_OPENING_LENGTH=SIDE_OPENING_END_Z-SIDE_OPENING_START_Z;
 export const ONEILL_CYLINDER_VIEWPORTS = Object.freeze({
   // Left viewport: curved cylinder interior landscape
   left: Object.freeze({
     id: 'oneill-left',
-    position: [-4.92, 1.6, -2],  // Left wall, centered vertically
-    size: [0.08, 2.8, 6.0],     // 6m wide × 2.8m tall × 8cm thick
+    position: [-(HOLODECK_ROOM.halfWidth-.08), 1.6, SIDE_OPENING_CENTER_Z],
+    size: [0.08, 2.8, SIDE_OPENING_LENGTH],
     rotation: [0, Math.PI / 2, 0], // Face inward (toward +X)
     viewportType: 'curved-interior',
     sceneDescription: 'Curved agricultural landscape showing farmland zones, settlements, forests at ~7km cylinder radius'
   }),
 
-  // Center viewport: twin counter-rotating cylinders across the axis
+  // Center viewport: forward view into the shared cylinder along its axis
   center: Object.freeze({
     id: 'oneill-center',
-    position: [0, 1.6, -5.92],  // Front wall, centered horizontally
-    size: [0.08, 2.8, 6.0],     // 6m wide × 2.8m tall × 8cm thick
+    position: [0, 1.6, HOLODECK_ROOM.frontZ + 0.08],  // Front wall, centered horizontally
+    size: [0.08, 2.8, 1.6 * HOLODECK_ROOM.halfWidth], // Match Gate Room's 80% wall-width aperture
     rotation: [0, 0, 0],         // Face backward (toward +Z)
-    viewportType: 'twin-cylinders',
-    sceneDescription: 'Twin O\'Neill cylinders rotating in opposite directions across central axis, separated ~14km'
+    viewportType: 'curved-interior',
+    sceneDescription: 'Forward axial view of the shared O\'Neill cylinder interior'
   }),
 
   // Right viewport: curved cylinder interior landscape
   right: Object.freeze({
     id: 'oneill-right',
-    position: [4.92, 1.6, -2],  // Right wall, centered vertically
-    size: [0.08, 2.8, 6.0],     // 6m wide × 2.8m tall × 8cm thick
+    position: [HOLODECK_ROOM.halfWidth-.08, 1.6, SIDE_OPENING_CENTER_Z],
+    size: [0.08, 2.8, SIDE_OPENING_LENGTH],
     rotation: [0, -Math.PI / 2, 0], // Face inward (toward -X)
     viewportType: 'curved-interior',
     sceneDescription: 'Curved agricultural landscape showing farmland zones, settlements, forests at ~7km cylinder radius'
@@ -82,5 +88,7 @@ export const HOLODECK_OBSTACLES = Object.freeze([
     minZ: HOLODECK_TABLE.center[2] - HOLODECK_TABLE.halfDepth,
     maxZ: HOLODECK_TABLE.center[2] + HOLODECK_TABLE.halfDepth }),
   Object.freeze({ id: 'console', minX: -HOLODECK_CONSOLE.halfWidth, maxX: HOLODECK_CONSOLE.halfWidth,
-    minZ: HOLODECK_ROOM.frontZ, maxZ: HOLODECK_CONSOLE.center[2] + HOLODECK_CONSOLE.halfDepth }),
+    // Protection covers the rear display supports, not the enlarged room.
+    minZ: HOLODECK_CONSOLE_SUPPORTS[1].center[2] - HOLODECK_CONSOLE_SUPPORTS[1].size[2] / 2,
+    maxZ: HOLODECK_CONSOLE.center[2] + HOLODECK_CONSOLE.halfDepth }),
 ]);

@@ -49,7 +49,8 @@ export function keyboardDialHit(origin,direction,furnitureOffset=[0,0,0]) {
   return hits.sort((a,b)=>a.distance-b.distance)[0]??null;
 }
 
-export function displayHit(origin,direction) {
+export function displayHit(origin,direction,offset=[0,0,0]) {
+  origin=origin.map((value,i)=>value-offset[i]);
   const d=HOLODECK_DISPLAY;if(direction[2]>=-1e-5||origin[2]<=d.z)return null;
   const distance=(d.z-origin[2])/direction[2];if(distance<=0||distance>12)return null;
   const x=origin[0]+distance*direction[0],y=origin[1]+distance*direction[1];
@@ -103,7 +104,7 @@ export function createHolodeckScreenInput({screen,comfort=screen?.comfort,furnit
       const offset=furniture?.getOffset?.('keyboard')??[0,0,0];
       const keyboard=consoleHit(sample.ray.position,direction,comfort?.getState().keyboardTilt??0,offset);
       const dial=comfort?keyboardDialHit(sample.ray.position,direction,offset):null;
-      const display=displayHit(sample.ray.position,direction);
+      const display=displayHit(sample.ray.position,direction,furniture?.getOffset?.('display'));
       const displayTarget=display&&(screen?.hitTest?screen.hitTest(display.u,display.v):null);
       const displayControl=display&&!screen?.hitTest&&comfort&&screenComfortHit(display.u,display.v);
       let nearDial=null;

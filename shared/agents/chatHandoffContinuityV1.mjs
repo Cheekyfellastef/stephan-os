@@ -3,7 +3,8 @@ export const CHAT_HANDOFF_FAST_RELAY_HEARTBEAT_MAX_AGE_MS = 30_000;
 
 const FAST_RELAY_STATES = new Set(['FAST_ACTIVE', 'FAST_BUSY', 'FAST_RECOVERED', 'FAST_CHECKING']);
 const DIRECT_ACCEPTED = new Set(['ACCEPTED', 'DIRECT_ACCEPTED', 'WORK_ACCEPTED']);
-const DIRECT_FAILED = new Set(['REJECTED', 'DECLINED', 'UNAVAILABLE', 'FAILED', 'BLOCKED']);
+const DIRECT_FAILED = new Set(['REJECTED', 'DECLINED', 'UNAVAILABLE']);
+const DIRECT_NOT_ATTEMPTED = new Set(['NOT_ATTEMPTED', 'NOT_CONNECTED']);
 
 function text(value, fallback = '') {
   const normalized = String(value ?? '').trim();
@@ -24,7 +25,14 @@ export function projectChatHandoffContinuity(input = {}, {
   nowMs = Date.now(),
   fastRelayHeartbeatMaxAgeMs = CHAT_HANDOFF_FAST_RELAY_HEARTBEAT_MAX_AGE_MS,
 } = {}) {
-  const directHandoffStatus = upper(input.directHandoffStatus);
+  const directStatusProvided = Object.prototype.hasOwnProperty.call(input, 'directHandoffStatus');
+  const directStatusValid = typeof input.directHandoffStatus === 'string' && input.directHandoffStatus.trim().length > 0;
+  // Explicit malformed status is ambiguous, never a pre-receipt rejection.
+  const directHandoffStatus = directStatusValid ? upper(input.directHandoffStatus) : 'UNKNOWN';
+  // An explicit unresolved or terminal status must retain its original custody.
+  // Only a known pre-receipt rejection/unavailability may select a replacement route.
+  const reconcileOriginal = directStatusProvided && !DIRECT_ACCEPTED.has(directHandoffStatus)
+    && !DIRECT_FAILED.has(directHandoffStatus) && !DIRECT_NOT_ATTEMPTED.has(directHandoffStatus);
   const relay = input.sovereignRelay && typeof input.sovereignRelay === 'object' && !Array.isArray(input.sovereignRelay)
     ? input.sovereignRelay
     : {};
@@ -53,6 +61,10 @@ export function projectChatHandoffContinuity(input = {}, {
     selectedRoute = 'CHATGPT_WORK_DIRECT';
     state = 'DIRECT';
     reason = 'The native ChatGPT Work handoff was accepted.';
+  } else if (reconcileOriginal) {
+    selectedRoute = 'HOLD_ORIGINAL_HANDOFF_RECONCILIATION';
+    state = 'RECONCILE_ORIGINAL';
+    reason = 'Direct handoff outcome is unresolved or terminal; reconcile its original identity before another dispatch.';
   } else if (localReady) {
     selectedRoute = 'LOCAL_SOVEREIGN_COMMANDER_MCP';
     state = 'CONTINUITY_ROUTE_SELECTED';
@@ -92,7 +104,9 @@ export function projectChatHandoffContinuity(input = {}, {
     arbitraryShellAllowed: false,
     mergeAuthorityAdded: false,
     operatorActionRequired: selectedRoute === 'HOLD_NO_ADMITTED_TRANSPORT',
-    exactNextAction: selectedRoute === 'HOLD_NO_ADMITTED_TRANSPORT'
+    exactNextAction: reconcileOriginal
+      ? 'Read the original handoff receipt; never send the same task again from an alternate carrier while its outcome is unproven.'
+      : selectedRoute === 'HOLD_NO_ADMITTED_TRANSPORT'
       ? 'Refresh admitted sovereign transport evidence; do not retry a known-broken handoff surface or invent execution success.'
       : 'Continue the same bounded handoff through the selected route and require its own durable receipt before claiming execution.',
   });

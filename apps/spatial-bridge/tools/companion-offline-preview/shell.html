@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; worker-src 'none'; media-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Private Spatial companion preview</title>
+<style>html{color-scheme:dark;background:#0a1420;color:#e9f6ff;font:16px system-ui}main{max-width:1060px;margin:32px auto;padding:0 16px}p{color:#b5ccdd}canvas{display:block;width:100%;border:1px solid #2a445a}nav{display:flex;justify-content:space-around}button,input{margin:0 12px 12px 0}</style>
+<main><h1>Spatial Workspace companions</h1><p>Private offline preview of Stacky, Pylon and OpenClaw. Select the three originals and explicitly choose Render. No files are read before that choice.</p>
+<label for="files">Original model files</label> <input type="file" id="files" multiple accept=".glb">
+<button type="button" id="render" disabled>Verify and render</button>
+<p id="status" role="status">Select the three original model files.</p><div id="stage"></div>
+<p>Fixed inspection camera: Stacky on the left, Pylon and OpenClaw on the right. Nothing is installed or uploaded.</p></main>
+<script type="module">import __LOCAL_MODULE__;</script></html>

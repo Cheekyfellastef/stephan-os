@@ -33,13 +33,14 @@ export function createHolodeckDisplayRenderer({gl,screen,comfort=screen?.comfort
     let poseVersion='';
     function updateGeometry(tilt,motion) {
       const offset=furniture?.getOffset?.('keyboard')??[0,0,0];
+      const displayOffset=furniture?.getOffset?.('display')??[0,0,0];
       const travel=motion?keycapPressTravel(motion.ageMs):0;
-      const next=`${tilt}:${offset.join(',')}:${motion?.id||''}:${Math.round(travel*1000000)}`;
+      const next=`${tilt}:${offset.join(',')}:${displayOffset.join(',')}:${motion?.id||''}:${Math.round(travel*1000000)}`;
       if(next===poseVersion)return;
       poseVersion=next;
       const vertices=[];
       for(const surfaceOffset of [0,4])for(const index of [0,1,2,0,2,3])
-        vertices.push(...(surfaceOffset?consolePointToWorld(positions[surfaceOffset+index],tilt).map((value,i)=>value+offset[i]):positions[index]),...uv[index],0);
+        vertices.push(...(surfaceOffset?consolePointToWorld(positions[surfaceOffset+index],tilt).map((value,i)=>value+offset[i]):positions[index].map((value,i)=>value+displayOffset[i])),...uv[index],0);
       const cap=buildHolodeckKeycaps({keyboardTilt:tilt,pressedId:motion?.id,pressAgeMs:motion?.ageMs,furnitureOffset:offset});
       vertices.push(...cap);
       gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.DYNAMIC_DRAW);

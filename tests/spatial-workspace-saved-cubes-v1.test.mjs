@@ -5,7 +5,7 @@ import { createHolodeckCubeStore, CUBE_STORAGE_KEY, validateSavedCubes } from '.
 import { createHolodeckCubeInteraction } from '../apps/spatial-bridge/holodeck-cube-interaction-v1.mjs';
 import { createHolodeckCubeGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
 import { enterHolodeckBaseline } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
-import { HOLODECK_CUBES, HOLODECK_TABLE } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
+import { HOLODECK_CUBES, HOLODECK_ROOM, HOLODECK_TABLE } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 const close=(a,b,t=0.001)=>assert.ok(Math.abs(a-b)<t,`${a} != ${b}`);
 const memory=()=>{const data=new Map();return {getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,value)};};
 const run=(scene,seconds=8)=>{for(let i=0;i<seconds*120;i++)scene.advance(1/120);};
@@ -34,9 +34,9 @@ test('both sizes drop onto the table and collide with walls and floor',()=>{
     const cube=scene.getBody(id),x=id==='small'?-0.4:0.4;
     move(scene,id,[x,2,-2.2]);run(scene);
     close(cube.getState().position[1]-cube.getState().size/2,0.888);
-    move(scene,id,[id==='small'?-2:2,2,0]);cube.release([0,1,-8],[3,2,1]);
+    move(scene,id,[id==='small'?-2:2,2,HOLODECK_ROOM.frontZ+6]);cube.release([0,1,-8],[3,2,1]);
     let bounced=false;
-    for(let i=0;i<1800;i++) {scene.advance(1/120);const s=cube.getState();assert.ok(s.position[2]>-6);if(s.position[2]<-5&&s.velocity[2]>0)bounced=true;}
+    for(let i=0;i<1800;i++) {scene.advance(1/120);const s=cube.getState();assert.ok(s.position[2]>HOLODECK_ROOM.frontZ);if(s.position[2]<HOLODECK_ROOM.frontZ+1&&s.velocity[2]>0)bounced=true;}
     assert.ok(bounced);close(cube.getState().position[1],cube.getState().size/2);
   }
 });

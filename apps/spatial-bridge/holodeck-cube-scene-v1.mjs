@@ -66,7 +66,7 @@ export function createHolodeckCubeScene({ store = null, environmentSolids = () =
       const states=getStates(),assembly=furniture.solids(id,from);
       const supported=supportedBodyIds(states,assembly),delta=subtract3(to,from);
       const stationary=[...states.filter(state=>!supported.has(state.id)).map(cubeSolid),
-        ...furniture.motionSolids(id==='table'?'keyboard':'table'),
+        ...['table','keyboard','display'].filter(other=>other!==id).flatMap(other=>furniture.motionSolids(other)),
         ...readEnvironmentSolids().filter(solid=>solid.owner!==id)];
       const moving=[...furniture.motionSolids(id,from),...states.filter(state=>supported.has(state.id)).map(cubeSolid)];
       const fraction=withCarried(supported,()=>Math.min(solidMotionLimit(moving,stationary,delta),
