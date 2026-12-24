@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v27';
+const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v28';
 const CACHE_PREFIX = 'stephanos-spatial-workspace-v1-';
 const CORE_ASSETS = [
   './',
@@ -23,6 +23,8 @@ const CORE_ASSETS = [
   './holodeck-display-renderer-v1.mjs',
   './holodeck-locomotion-v1.mjs',
   './gate-room-geometry-v1.mjs',
+  './spatial-virtual-printer-bay-shell.mjs',
+  './spatial-virtual-printer-placed-v1.mjs',
   './holodeck-gate-room-v1.mjs',
   './holodeck-corridor-integration-v1.mjs',
   './holodeck-multi-region-collision-v1.mjs',
