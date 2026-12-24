@@ -1215,6 +1215,185 @@ function reviewSteam3693ExactSuccessor(input) {
   return output(true,null,STEAM3693_PATHS.map(p=>'proofs/windows-authority-starfield-steam-3693/'+p+'@'+head+'#'+byPath.get(p).blobSha+':'+byPath.get(p).size));
 }
 
+
+// #1574 / PR #3687. A proposed source-only profile, usable only after
+// independent approval of this router through protected reviewer bootstrap.
+// Its output cannot bootstrap itself, enroll a reviewer or authorize Windows.
+export const WINDOWS_AUTHORITY_COMMANDER_HANDOFF_BLOBS_V1 = Object.freeze({
+  'scripts/battle-bridge-monitor-multiplexer-control-plane.test.mjs': '8d39ec19055dc654649e42c0877d834df83ecc13',
+  'scripts/battle-bridge-post-sync-refresh.mjs': 'ed7e333a7e6b4d0dd637c910952fa9b5442d348e',
+  'scripts/battle-bridge-post-sync-refresh.test.mjs': 'a9e122c0d336cc7842902549425b40df9795d0f6',
+  'scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs': 'fdbf73299fe38dbde54d37cebe4292128b3bc979',
+  'scripts/sovereign-commander-handoff-v1.test.mjs': '44b6053aaf5e62785c68811262a54e25b488f343',
+  'scripts/sovereign-commander-http.mjs': '581639c2ecf12fd83df19dc3982f3cf60dd03ed8',
+  'scripts/sovereign-fixed-runtime-directory-package-v1.test.mjs': 'e383f474368c18128586e00bce36947e2883b48e',
+  'scripts/windows/run-sovereign-commander-hidden.ps1': 'd7bd9baa0b60f961f339d4557d3710a9b48bc34b',
+  'shared/agents/battleBridgeControlPlaneSelfRepairV1.mjs': '7c5b0d24fcb0dfdeb704561ceef4e7032589be65',
+  'shared/agents/postSyncRuntimeRefreshCoordinator.mjs': '1cd61b2082f6e47574e9c565585770707edee09e',
+  'shared/agents/postSyncRuntimeRefreshCoordinator.test.mjs': '45c83c5bf358425cbd4e564616a1e31bf8b7fd85',
+  'shared/agents/postSyncRuntimeRefreshNativeBuildOwnership.test.mjs': '99bc1aa6ffaf73fe0541787e91460cee21fa3b11',
+  'shared/agents/sovereignCommanderWindows.test.mjs': '1174ece78cb6b66f9eb05161c950840d3545d4d8',
+});
+const COMMANDER_HANDOFF_PATHS = Object.freeze(Object.keys(WINDOWS_AUTHORITY_COMMANDER_HANDOFF_BLOBS_V1));
+const COMMANDER_HANDOFF_RUNNER = 'scripts/windows/run-sovereign-commander-hidden.ps1';
+const COMMANDER_HANDOFF_HEAD = '7d86be89ecfeb5a7e0d88c28310f0bf614314c9f';
+const COMMANDER_HANDOFF_BASE = '6460658ac7e49d9f3372799dac3f0c29771a8713';
+const COMMANDER_HANDOFF_PARENT = 'd81e078e55ce0e0a538fc1ee46b6c53870d1299c';
+
+
+const COMMANDER_HANDOFF_BASE_BINDINGS = Object.freeze({
+  'scripts/sovereign-maintenance-custody-store-v1.mjs': '3f234df550c3b46f152a9b17a514be0771d4585f',
+  'scripts/battle-bridge-ignition-supervisor.mjs': '0b3544256e7171a0ae99ca723d5c4a22849a1032',
+  'scripts/sovereign-fixed-runtime-parent-v1.mjs': '8eb4ce2b42d6a3049443def99c122598229c4803',
+  'shared/agents/sovereignMaintenanceAdmissionV1.mjs': '5e3aa57c9ac97aa9d59eea7ef5fc158389736d24',
+  'scripts/windows/SovereignFixedRuntimeHostV1.cs': 'f007f370a839952dceaaa9cb26262a728075794e',
+  'scripts/windows/stephanos-core-process-observation.ps1': '318505c945bb3ef810d64a4de9ef0f6e79417f9e',
+  'scripts/independent-merge-security-review-with-windows-specialist-v1.mjs': '66f8a656b77f41d2f042790a1762a3cc05605566',
+  'scripts/independent-merge-security-review-v2.mjs': '7b8a746d05b526875c5fecf5332f6df1ebea4774',
+  'shared/agents/operatorMergeApprovalGateV2.mjs': 'd47327f2e44c997b6e7652b6ebd13a7c5a31b82f',
+});
+const COMMANDER_HANDOFF_SOURCE_PINS = Object.freeze({ ...WINDOWS_AUTHORITY_COMMANDER_HANDOFF_BLOBS_V1,
+  ...COMMANDER_HANDOFF_BASE_BINDINGS });
+const COMMANDER_HANDOFF_ESTATE = Object.freeze(Object.keys(COMMANDER_HANDOFF_SOURCE_PINS));
+
+// Independently audit the three effect/receipt boundaries even after the
+// exact byte gate. This finite source model never runs the reviewed scripts.
+export function inspectCommanderHandoffContractsForTest(contents) {
+  const violations = [];
+  const segment = (raw, start, end) => {
+    const source = raw.replace(/\r\n/g, '\n').split('\n')
+      .filter(line => !/^\s*(?:#|\/\/)/.test(line)).join('\n');
+    const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
+    return a < 0 || b < 0 ? '' : source.slice(a, b);
+  };
+  const ordered = (source, ...marks) => {
+    let after = 0;
+    for (const mark of marks) {
+      const i = source.indexOf(mark, after);
+      if (i < 0) return false;
+      after = i + mark.length;
+    }
+    return true;
+  };
+  const runner = contents[COMMANDER_HANDOFF_RUNNER] ?? '';
+  const request = segment(runner, 'function Request-CommanderIdleHandoff', 'function Test-CommanderSuccessor');
+  const transition = segment(runner, '$handoffCompleted = $false', '$transition.Dispose()');
+  if (!ordered(request, '$Candidate.ExecutablePath -ne $canonicalNode', '$target -cne (Get-CommanderCheckoutHead)',
+    '$listeners[0].OwningProcess -ne $owner.Id', 'http://127.0.0.1:$port/watchdog/retire-idle',
+    '-MaximumRedirection 0', '$owner.WaitForExit(10000)', '$owner.ExitCode -ne 0',
+    '$remaining.Count -eq 0 -and $bound.Count -eq 0')
+    || !ordered(transition, '$healthBefore.timeoutCustodyHeld -eq $true',
+      '$healthBefore.maintenanceInFlight -eq $true', '$before.Count -eq 0 -or $retired',
+      '(Get-CommanderCheckoutHead) -cne $retirement.target', 'Start-Process -FilePath $canonicalNode',
+      'Test-CommanderSuccessor -Retirement $retirement', 'RETIRED_WITHOUT_SUCCESSOR_PROOF')
+    || (transition.match(/\bStart-Process\b/g) ?? []).length !== 1
+    || /\b(?:Stop-Process|taskkill|Invoke-Expression|Restart-Computer|Start-ScheduledTask)\b/i.test(request + transition))
+    violations.push('commander-handoff-runner-contract-unproven');
+
+  const http = contents['scripts/sovereign-commander-http.mjs'] ?? '';
+  const fence = segment(http, '    freezeIdleOwner: () =>', '    stop: () =>');
+  const handler = segment(http, "url.pathname === '/watchdog/retire-idle'", 'if (await caravanHandler');
+  const budget = segment(http, 'const readBoundedHandoffSource =', '  let handlers =');
+  const worker = segment(http, 'function readHandoffSourceOffThread()', 'export async function runSovereignCommanderHttpServer');
+  if (!ordered(fence, 'nativeCyclePromise', 'state.maintenanceInFlight', 'state.timeoutCustodyHeld',
+    'custodyStore?.status()?.held !== false', 'stopped = true')
+    || !ordered(handler, "req.socket.remoteAddress !== '127.0.0.1'", 'safeTokenEqual(mac,',
+      'await readBoundedHandoffSource(res, expires)', 'observedTarget !== target', '!idleForThisResponse()',
+      '!continuousRepairGuardian.freezeIdleOwner()', 'retiring = true', 'server.close()', 'frozen: true')
+    || !ordered(budget, 'if (handoffSourceInFlight)', 'Math.min(8000, expires - Date.now())',
+      'handoffSourceInFlight = true', '.finally(() => { handoffSourceInFlight = false; })',
+      "res.once('close', onClose)", 'setTimeout(onClose, budget)')
+    || !ordered(worker, 'new Worker(new URL(import.meta.url)', 'execArgv: []',
+      "worker.once('exit', code => resolve(!failed && code === 0 && messages === 1")
+    || !ordered(http, "if (!isMainThread && workerData === 'stephanos-commander-handoff-source-v1')",
+      'parentPort.postMessage(readMaintenanceRecoverySourceV1())', 'else if (isMainThread &&')
+    || /\b(?:spawn|spawnSync|exec|execFile|eval|Function)\s*\(/.test(handler + worker))
+    violations.push('commander-handoff-http-contract-unproven');
+
+  const refresh = segment(contents['scripts/battle-bridge-post-sync-refresh.mjs'] ?? '',
+    '    refreshSovereignCommander({', '    refresh');
+  if (!ordered(refresh, 'run-sovereign-commander-hidden.ps1', "'-RequireCapabilityVersion', requiredCapabilityVersion",
+    "handoffDisposition === 'VERIFIED_THIS_INVOCATION'", "handoffDisposition === 'NO_HANDOFF_PROOF'",
+    'result.exitedNormally && [0, 3, 4, 5].includes(result.status)',
+    'residentBound && (verifiedHandoff || ordinary)', 'exactHeadProofOk = receiptValid && checkoutMatches',
+    'handoffCompleted: exactHeadProofOk && verifiedHandoff'))
+    violations.push('commander-handoff-refresh-contract-unproven');
+  return Object.freeze(violations);
+}
+function commanderHandoffLineage(input) {
+  const { repository, sourceHead, baseSha, lineageEvidence: lineage } = input;
+  if (typeof sourceHead !== 'string' || typeof baseSha !== 'string'
+    || !IGNITION_DESKTOP_SHA.test(sourceHead) || !IGNITION_DESKTOP_SHA.test(baseSha)
+    || sourceHead === baseSha || !ignitionDesktopRecord(lineage, IGNITION_DESKTOP_LINEAGE_FIELDS)
+    || lineage.schemaVersion !== 'stephanos.windows-authority-reconciliation-lineage.v1'
+    || lineage.repository !== repository || lineage.sourceHead !== sourceHead
+    || lineage.sourceCommitSha !== sourceHead || lineage.baseSha !== baseSha
+    || lineage.liveMainBeforeSha !== baseSha || lineage.liveMainAfterSha !== baseSha
+    || !ignitionDesktopRecord(lineage.comparison, ['status', 'aheadBy', 'behindBy', 'baseCommitSha', 'mergeBaseCommitSha'])) return false;
+  const comparison = lineage.comparison;
+  if (comparison.status !== 'ahead' || !Number.isSafeInteger(comparison.aheadBy) || comparison.aheadBy < 1
+    || comparison.behindBy !== 0 || comparison.baseCommitSha !== baseSha
+    || comparison.mergeBaseCommitSha !== baseSha) return false;
+  if (sourceHead === COMMANDER_HANDOFF_HEAD) return baseSha === COMMANDER_HANDOFF_BASE
+    && ignitionDesktopArray(lineage.parents, 1) && lineage.parents[0] === COMMANDER_HANDOFF_PARENT;
+  // One direct protected-main reconciliation after bootstrap, no unreviewed
+  // implementation commits. The full changed inventory and every blob are
+  // checked separately, including Git's new base/current-main equality.
+  return baseSha !== COMMANDER_HANDOFF_BASE && baseSha !== COMMANDER_HANDOFF_HEAD
+    && ignitionDesktopArray(lineage.parents, 2)
+    && lineage.parents[0] === COMMANDER_HANDOFF_HEAD && lineage.parents[1] === baseSha;
+}
+
+function analyzeCommanderHandoffExactSuccessor(input) {
+  const { repository, analysis, sources, sourceHead, baseSha } = input;
+  const result = (code, clean = false, paths = COMMANDER_HANDOFF_ESTATE) => Object.freeze({
+    schemaVersion: 'stephanos.windows-authority-specialist-review.v1',
+    eligible: paths.length > 0, clean, reviewedPaths: paths,
+    reviewedSourceHead: clean ? sourceHead : '', reviewedBaseSha: clean ? baseSha : '',
+    findings: Object.freeze(clean ? [] : [Object.freeze({
+      severity: 'P0', path: COMMANDER_HANDOFF_RUNNER, code,
+      summary: 'The Commander handoff needs the exact independently reviewed source and current protected lineage.',
+    })]),
+    proofRefs: Object.freeze(clean ? paths.map(path => 'proofs/windows-authority-commander-handoff/' + path) : []),
+    ...REVIEW_AUTHORITY_BOUNDARY,
+    finalVerdict: clean ? 'WINDOWS_AUTHORITY_COMMANDER_HANDOFF_SOURCE_CLEAN'
+      : 'WINDOWS_AUTHORITY_COMMANDER_HANDOFF_SOURCE_HELD',
+  });
+  if (!ownCompositeReviewData(analysis, ['findings', 'counts', 'verdict', 'proofRefs'])
+    || !ignitionDesktopRecord(analysis.counts, ['P0', 'P1', 'P2'])
+    || analysis.counts.P0 !== 1 || analysis.counts.P1 !== 0 || analysis.counts.P2 !== 0
+    || analysis.verdict !== 'findings' || (Object.hasOwn(analysis, 'clean') && analysis.clean !== false)
+    || !ignitionDesktopArray(analysis.findings, 1)
+    || !ownCompositeReviewData(analysis.findings[0], ['severity', 'code', 'path'])
+    || analysis.findings[0].severity !== 'P0' || analysis.findings[0].code !== 'unsupported-high-risk-surface'
+    || analysis.findings[0].path !== COMMANDER_HANDOFF_RUNNER)
+    return result('commander-handoff-generic-findings-preserved', false, Object.freeze([]));
+
+  if (repository !== 'Cheekyfellastef/stephan-os' || !commanderHandoffLineage(input))
+    return result('commander-handoff-lineage-unproven', false, Object.freeze([]));
+  if (!ignitionDesktopArray(analysis.proofRefs, COMMANDER_HANDOFF_PATHS.length)
+    || new Set(analysis.proofRefs).size !== COMMANDER_HANDOFF_PATHS.length
+    || COMMANDER_HANDOFF_PATHS.some(path => !analysis.proofRefs.includes('proofs/changed-file/' + path)))
+    return result('commander-handoff-changed-inventory-unproven', false, Object.freeze([]));
+  if (!ignitionDesktopArray(sources, COMMANDER_HANDOFF_ESTATE.length)) return result('commander-handoff-source-estate-incomplete');
+  const remaining = new Set(COMMANDER_HANDOFF_ESTATE);
+  const contents = Object.create(null);
+  for (const source of sources) {
+    if (!ignitionDesktopRecord(source, IGNITION_DESKTOP_SOURCE_FIELDS)
+      || source.schemaVersion !== 'stephanos.windows-authority-source.v1'
+      || source.repository !== repository || source.ref !== sourceHead || source.exists !== true
+      || typeof source.path !== 'string' || !remaining.delete(source.path)
+      || typeof source.content !== 'string' || !Number.isSafeInteger(source.size)
+      || source.size <= 0 || source.size > 262144 || source.size !== Buffer.byteLength(source.content)
+      || source.blobSha !== COMMANDER_HANDOFF_SOURCE_PINS[source.path]
+      || gitBlobSha(source.content) !== source.blobSha) return result('commander-handoff-exact-source-unproven');
+    contents[source.path] = source.content;
+  }
+  const violations = inspectCommanderHandoffContractsForTest(contents);
+  if (violations.length) return result(violations[0]);
+  return result('', true);
+}
+
 export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
   // A caller-controlled root Proxy can execute traps inside any downstream
   // specialist before composite evidence classification begins. A revoked
@@ -1278,6 +1457,10 @@ export function analyzeWindowsAuthoritySpecialistReview(input = {}) {
       ...REVIEW_AUTHORITY_BOUNDARY,
       finalVerdict: 'WINDOWS_AUTHORITY_SPECIALIST_UNTRUSTED_NESTED_EVIDENCE',
     });
+  }
+
+  if (input.prNumber === 3687 && input.branch === 'fix/1574-commander-idle-handoff') {
+    return analyzeCommanderHandoffExactSuccessor(input);
   }
 
   const ignitionDesktopRepair = analyzeIgnitionDesktopRepair(input);

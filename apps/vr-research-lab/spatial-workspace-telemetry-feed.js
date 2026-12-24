@@ -6,6 +6,19 @@ import {
 
 const PANEL_ID = 'spatial-workspace-telemetry-panel';
 const REFRESH_MS = 15_000;
+const APP_GAP_FLAG_MS = 50; // Existing Spatial Workspace learning threshold, not a headset drop counter.
+
+const measuredPositive = (value) => Number.isFinite(value) && value > 0 ? value : null;
+const formatMs = (value) => value === null ? 'not measured' : value.toFixed(2) + ' ms';
+
+function evidenceLimits() {
+  return [
+    'Headset refresh rate and delivered FPS: not measured by this feed.',
+    'Compositor drops and reprojection: not measured by this feed.',
+    'CPU vs GPU bottleneck: unclassified (no matched CPU and GPU timings).',
+  ];
+}
+
 
 function node(tag, text = '', className = '') {
   const out = document.createElement(tag);
@@ -29,7 +42,7 @@ function ensurePanel() {
   summary.dataset.role = 'summary';
   const metrics = node('ul');
   metrics.dataset.role = 'metrics';
-  metrics.appendChild(node('li', 'No immersive telemetry yet.'));
+  metrics.append(node('li', 'No immersive telemetry yet.'), ...evidenceLimits().map((line) => node('li', line)));
   const provenance = node('p', '', 'muted-copy');
   provenance.dataset.role = 'provenance';
 
@@ -57,7 +70,8 @@ function renderEmpty(panel, state, summary) {
   panel.dataset.spatialTelemetry = state;
   panel.querySelector('[data-role="state"]').textContent = state === 'unavailable' ? 'OFFLINE' : 'WAITING';
   panel.querySelector('[data-role="summary"]').textContent = summary;
-  panel.querySelector('[data-role="metrics"]').replaceChildren(node('li', 'No immersive telemetry yet.'));
+  panel.querySelector('[data-role="metrics"]').replaceChildren(
+    node('li', 'No immersive telemetry yet.'), ...evidenceLimits().map((line) => node('li', line)));
   panel.querySelector('[data-role="provenance"]').textContent = '';
 }
 
@@ -78,16 +92,24 @@ function render(feed) {
   panel.dataset.spatialTelemetry = state;
   panel.querySelector('[data-role="state"]').textContent = state.toUpperCase();
 
-  const fps = Number(latest.frame?.estimatedFps || 0);
-  const maxFrame = Number(latest.frame?.maxFrameMs || 0);
+  const hasFrameIntervals = Number.isInteger(latest.frame?.count) && latest.frame.count >= 2;
+  const fps = hasFrameIntervals ? measuredPositive(latest.frame.estimatedFps) : null;
+  const maxFrame = hasFrameIntervals ? measuredPositive(latest.frame.maxFrameMs) : null;
+  const averageFrame = hasFrameIntervals ? measuredPositive(latest.frame.averageFrameMs) : null;
+  const gapPrefix = state === 'stale' ? 'Historical app pacing' : 'App pacing';
+  const gapAssessment = maxFrame === null ? 'not enough measured frame intervals.'
+    : maxFrame >= APP_GAP_FLAG_MS ? 'long frame gap in this sample (50 ms or more); not a headset drop count.'
+      : 'no frame gap of 50 ms or more in this sample; does not rule out headset stutter.';
   panel.querySelector('[data-role="summary"]').textContent =
-    `${state === 'stale' ? 'Historical sample · ' : ''}${latest.device} · ${latest.phase.toUpperCase()} · ${latest.frame.count} frames · ${fps ? fps.toFixed(1) + ' estimated app fps' : 'app fps pending'}`;
+    `${state === 'stale' ? 'Historical sample · ' : ''}${latest.device} · ${latest.phase.toUpperCase()} · ${latest.frame.count} frames · ${fps !== null ? fps.toFixed(1) + ' estimated app fps' : 'estimated app fps unavailable'}`;
 
   const list = panel.querySelector('[data-role="metrics"]');
   list.replaceChildren();
   [
     `Pose frames: ${latest.frame.poseFrames}; missing pose: ${latest.frame.missingPoseFrames}; tracking losses: ${latest.frame.trackingLossCount}`,
-    `Max frame time: ${maxFrame.toFixed(2)} ms; average: ${Number(latest.frame.averageFrameMs || 0).toFixed(2)} ms`,
+    `App frame intervals: longest ${formatMs(maxFrame)}; average ${formatMs(averageFrame)}.`,
+    `${gapPrefix}: ${gapAssessment}`,
+    ...evidenceLimits(),
     `XR input sources: ${latest.input.sourceCountMax}; hand tracked: ${latest.input.handTrackedSourceCountMax}`,
     `Select events: ${latest.input.selectCount}; squeeze events: ${latest.input.squeezeCount}; source changes: ${latest.input.inputSourceChangeCount}`,
     `Bounded runtime errors: ${latest.errorCount || 0}`,

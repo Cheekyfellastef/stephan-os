@@ -4,11 +4,14 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createHolodeckNavigationObstacles } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
 import { createHolodeckDynamicObstacles } from '../apps/spatial-bridge/holodeck-collision-v1.mjs';
-import { createHolodeckLocomotion } from '../apps/spatial-bridge/holodeck-locomotion-v1.mjs';
+import { createHolodeckLocomotion, sampleHolodeckControls } from '../apps/spatial-bridge/holodeck-locomotion-v1.mjs';
 import { createHolodeckFurniture, furnitureGripTarget } from '../apps/spatial-bridge/holodeck-furniture-v1.mjs';
 const pose={transform:{position:{x:0,y:1.5,z:0},orientation:{x:0,y:0,z:0,w:1}}};
-const neutral={source:'xr',label:'Quest',moveX:0,moveY:0,turn:0,reset:false};
-const forward={...neutral,moveY:-1};
+const questWalk=move=>sampleHolodeckControls({inputSources:[
+  {handedness:'left',targetRayMode:'tracked-pointer',gamepad:{mapping:'xr-standard',axes:[0,0,0,move]}},
+]});
+const neutral=questWalk(0);
+const forward=questWalk(-1);
 function walk(obstacles){const nav=createHolodeckLocomotion({obstacles:[],floorRelativeY:true});nav.update({time:0,pose,input:neutral});let state;for(let t=50;t<=1000;t+=50)state=nav.update({time:t,pose,input:forward,dynamicObstacles:obstacles});return state;}
 test('held cube does not freeze walking; releasing restores solid collision',()=>{
   const cube={id:'small',position:[0,0.7,-0.4],size:0.114,heldBy:'left'};

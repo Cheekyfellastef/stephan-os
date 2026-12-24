@@ -12,6 +12,7 @@ $fixtureNow = [datetime]'2026-12-20T21:00:00Z'
 function Get-Date { return $fixtureNow }
 $run = 'fixture-launch'
 $provider = 'mutar-openxr'
+$visualProcessBirth = [DateTime]::UtcNow.AddHours(-2).ToFileTimeUtc().ToString()
 $perf = Join-Path $FixtureRoot 'mock-stats.json'
 $trace = Join-Path $FixtureRoot "vr/telemetry/sessions/$run/openxr-visual.jsonl"
 New-Item -ItemType Directory -Force (Split-Path -Parent $trace) | Out-Null
@@ -31,11 +32,12 @@ function Set-Stats([datetime]$Timestamp) {
 "@ | Set-Content -LiteralPath $perf
 }
 function Set-Visual([int]$Frame) {
-    @{event='end_frame';launchSessionId=$run;frame=$Frame;eyes=@();visualFrameState='SUBMISSION_PRESENT_PIXELS_UNOBSERVED';projectionLayers=1;projectionViews=2;locatedViews=2;shouldRender=$true;releaseMissing=$false;releaseReused=$false;result=0;pixelContentState='UNOBSERVED'} |
+    # Visual observations retain their own genuine fixture clock and qualified identity.
+    @{event='end_frame';schemaVersion='stephanos.openxr-visual-telemetry.v1';launchSessionId=$run;gameId='starfield';pid=77;processBornFiletime100ns=$visualProcessBirth;sessionSerial=1;witnessUtcFiletime100ns=[DateTime]::UtcNow.AddSeconds(-1).ToFileTimeUtc().ToString();witnessReturnedQpc=([long]($Frame+100)).ToString();droppedLogRows=0;frame=$Frame;eyes=@();visualFrameState='SUBMISSION_PRESENT_PIXELS_UNOBSERVED';projectionLayers=1;projectionViews=2;locatedViews=2;shouldRender=1;releaseMissing=$false;releaseReused=$false;result=0;pixelContentState='UNOBSERVED'} |
         ConvertTo-Json -Compress | Set-Content -LiteralPath $trace
 }
 function Invoke-ProducerFixture {
-    & (Join-Path $PSScriptRoot 'starfield-vr-runtime-metrics-producer.ps1') -WorkspaceRoot $FixtureRoot -LaunchSessionId $run -Provider $provider -SessionStartedAtUtc '2026-12-20T20:00:00Z' -PerfLogPath $perf -Once
+    & (Join-Path $PSScriptRoot 'starfield-vr-runtime-metrics-producer.ps1') -WorkspaceRoot $FixtureRoot -LaunchSessionId $run -Provider $provider -SessionStartedAtUtc '2026-12-20T20:00:00Z' -PerfLogPath $perf -GameProcessId 77 -VisualGameId starfield -VisualProcessBornFiletime100ns $visualProcessBirth -VisualXrSessionSerial 1 -Once
     return Get-StarfieldVrRuntimeMetricSample -WorkspaceRoot $FixtureRoot -LaunchSessionId $run -Provider $provider -MaxAgeSeconds 75
 }
 $sourceTime = $fixtureNow.AddSeconds(-1)
