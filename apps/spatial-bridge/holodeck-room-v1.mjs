@@ -1,5 +1,6 @@
 import { appendGateRoomToHolodeckGeometry, sharedCylinderViewportGeometry } from './gate-room-geometry-v1.mjs';
 import { appendVirtualPrinterScenery } from './spatial-virtual-printer-placed-v1.mjs';
+import { createManufacturingDeckGeometry,createManufacturingUnifiedGeometry,closedManufacturingPlatformBounds,PRINTERS as MANUFACTURING_PRINTERS,LOWER as MANUFACTURING_FLOOR } from './manufacturing-deck-world-v1.mjs';
 import { closedFreightPlatformBounds } from './living-deck-closed-freight-demo-v1.mjs';
 import { buildFreightGeometry } from './living-deck-freight-shaft-prototype.mjs';
 import { gateRoomPointToWorld, TRANSFORMED_GATE_ROOM } from './holodeck-multi-region-collision-v1.mjs';
@@ -237,7 +238,38 @@ function renderViewportScene(g, viewport, time = 0) {
   }
 }
 
-export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false,livingDeckVisualPreview=false,livingDeckWorld=false,freightCarDynamic=false}={}) {
+// Atlas industrial factory reference: actual guarded catwalk geometry, static
+// dark metal-look rails with amber luminous strips and marked factory floor.
+// Existing renderer is flat-lit; no reflection/PBR/area-light claim.
+function manufacturingRail(g,{bounds:[x,y,z,X,Y,Z]}){
+  const dark=[.12,.16,.20],amber=[.96,.48,.09],h=Y-y;
+  const bar=(low,high)=>box(g,[(x+X)/2,(low+high)/2,(z+Z)/2],[X-x,high-low,Z-z],dark);
+  bar(y,y+.10);bar(y+.48,y+.55);bar(Y-.09,Y);
+  const axial=X-x>Z-z,length=axial?X-x:Z-z,n=Math.max(1,Math.ceil(length/1.5));
+  for(let i=0;i<=n;i++){
+    const c=(axial?x:z)+.025+(length-.05)*i/n;
+    box(g,[axial?c:(x+X)/2,y+h/2,axial?(z+Z)/2:c],[axial?.05:X-x,h,axial?Z-z:.05],dark);
+  }
+  // Thin glow on actual top rail; does not add a collidable protrusion.
+  const yy=Y+.002;quad(g,[x,yy,z],[x,yy,Z],[X,yy,Z],[X,yy,z],amber,1);
+}
+function manufacturingDetail(g,m){
+  for(const {bounds:[x,,z,X,Y,Z]} of m.floors){
+    const y=Y+.002,shade=[.08,.12,.16];
+    for(let a=Math.ceil(x/2)*2;a<X;a+=2)if(a>x+.01)line(g,[a,y,z+.01],[a,y,Z-.01],shade);
+    for(let b=Math.ceil(z/2)*2;b<Z;b+=2)if(b>z+.01)line(g,[x+.01,y,b],[X-.01,y,b],shade);
+  }
+  // Static markings on the actual unobstructed central floor route; the
+  // interior descending stair at z=-9..-7.8 remains clear.
+  const floor=MANUFACTURING_FLOOR+.003;
+  for(const x of [-1.5,1.5])quad(g,[x-.018,floor,-7.4],[x-.018,floor,19],[x+.018,floor,19],[x+.018,floor,-7.4],[.80,.84,.85]);
+  // Fixed emissive cyan conduits on the actual ceiling underside, not lights.
+  for(const x of [-5,5])for(const [z,Z] of [[-14,-.5],[7,23.5]]){
+    const y=-.113;quad(g,[x-.025,y,z],[x+.025,y,z],[x+.025,y,Z],[x-.025,y,Z],[.16,.65,.80],1);
+  }
+}
+
+export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false,livingDeckVisualPreview=false,livingDeckWorld=false,freightCarDynamic=false,manufacturingSourcePreview=false,manufacturingUnifiedSourcePreview=false}={}) {
   const g = { positions: [], colors: [], solidPositions: [], solidColors: [], normals: [], emissions: [], texCoords: [] };
   const { halfWidth:w, frontZ:f, backZ:b, height:h } = HOLODECK_ROOM;
   const furnitureRanges={};
@@ -390,20 +422,44 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
     line(g,[side*1.3,0.08,-4.734],[side*1.3,0.82,-4.734],CYAN);
   }
   endFurniture('keyboard');
-  const livingDeck=gateRoomPreview===true&&(livingDeckVisualPreview===true||livingDeckWorld===true)?createExpandedLivingDomePreview():null;
+  // Source-only preview geometry: not admitted by createHolodeckRoomRenderer
+  // or launcher. Never combine it with the existing active freight geometry.
+  if((manufacturingSourcePreview||manufacturingUnifiedSourcePreview)&&(livingDeckVisualPreview||livingDeckWorld||!gateRoomPreview||manufacturingSourcePreview&&manufacturingUnifiedSourcePreview))throw new Error('Manufacturing source preview is isolated');
+  const unified=manufacturingUnifiedSourcePreview===true?createManufacturingUnifiedGeometry():null;
+  const manufacturing=unified?.m??(manufacturingSourcePreview===true?createManufacturingDeckGeometry():null);
+  const livingDeck=unified?.m.old??(gateRoomPreview===true&&(livingDeckVisualPreview===true||livingDeckWorld===true)?createExpandedLivingDomePreview():null);
   const landing=livingDeck?.landings[0].bounds;
   if (gateRoomPreview===true) addCorridorEntrance(g, HOLODECK_ROOM, landing?{
     z0:landing[2],z1:landing[5],landingX:landing[0],top:2.25
-  }:null);
-  const domeGlass={solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]};
+  }:null,manufacturing?{z0:manufacturing.aperture.z0,z1:manufacturing.aperture.z1,landingX:-manufacturing.old.landings[0].bounds[0],top:manufacturing.aperture.top}:null);
   const freightCar={solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[],positions:[],colors:[]};
+  if(manufacturing){
+    for(const part of [...manufacturing.floors,...manufacturing.catwalk,...manufacturing.ceiling,...manufacturing.lowerWalls,...manufacturing.upper,...manufacturing.upperWalls,...manufacturing.stairs,...manufacturing.landings,...manufacturing.guards,...manufacturing.entryRails,...manufacturing.underStairBarriers,...manufacturing.shaftEnclosure,...manufacturing.shaftParts]){
+      const [x,y,z,X,Y,Z]=part.bounds;
+      const color=part.kind==='manufacturing-floor'?[.16,.19,.22]:part.kind==='catwalk-floor'?[.20,.24,.28]:part.kind.includes('guard')||part.kind.includes('rail')?[.18,.22,.26]:part.kind.endsWith('wall')?[.15,.20,.24]:[.23,.29,.34];
+      const target=unified&&freightCarDynamic===true&&part.kind==='static-car-platform'?freightCar:g;
+      box(target,[(x+X)/2,(y+Y)/2,(z+Z)/2],[X-x,Y-y,Z-z],color);
+    }
+    for(const rail of manufacturing.catwalkGuards)manufacturingRail(g,rail);
+    manufacturingDetail(g,manufacturing);
+    appendVirtualPrinterScenery(g,{placements:MANUFACTURING_PRINTERS,floorY:MANUFACTURING_FLOOR});
+  }
+  const domeGlass={solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]};
   if(livingDeck){
-    const freight=buildFreightGeometry(livingDeck,TRANSFORMED_GATE_ROOM);
-    const parked=freight.levelState({level:0,carY:0,speed:0,present:true,portalOpen:false,thresholdCovered:false});
-    for(const part of [...freight.meshParts(parked),...livingDeck.walls]){
+    let parts;
+    if(unified){
+      // Replacement source shell: only the new closed parked car (already
+      // emitted above); restore both old lift cuts and old gate slabs here.
+      parts=[...unified.upperTiles.filter(part=>!manufacturing.upper.includes(part)),...livingDeck.stairs,...livingDeck.landings,...unified.upperGuards,...unified.u.domeWalls,unified.restoredGateFloor,unified.restoredGateCeiling];
+    }else{
+      const freight=buildFreightGeometry(livingDeck,TRANSFORMED_GATE_ROOM);
+      const parked=freight.levelState({level:0,carY:0,speed:0,present:true,portalOpen:false,thresholdCovered:false});
+      parts=[...freight.meshParts(parked),...livingDeck.walls];
+    }
+    for(const part of parts){
       const [x,y,z,X,Y,Z]=part.bounds;
       const target=freightCarDynamic===true&&livingDeckWorld===true&&part.kind==='static-car-platform'?freightCar:g;
-      const color=part.kind==='upper-floor'?[.23,.29,.34]:part.kind.includes('guard')||part.kind.includes('rail')
+      const color=part.kind==='restored-gate-floor'?[.17,.24,.29]:part.kind==='restored-gate-ceiling'?[.13,.20,.25]:part.kind==='upper-floor'?[.23,.29,.34]:part.kind.includes('guard')||part.kind.includes('rail')
         ?[.44,.30,.13]:part.kind.endsWith('wall')?[.21,.27,.29]:[.35,.36,.37];
       box(target,[(x+X)/2,(y+Y)/2,(z+Z)/2],[X-x,Y-y,Z-z],color);
     }
@@ -623,11 +679,13 @@ function previewMatrices(width,height,eye,target) {
   return {view,projection};
 }
 
-export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null,gateRoomPreview=false,livingDeckVisualPreview=false,livingDeckWorld=false}={}) {
+export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null,gateRoomPreview=false,livingDeckVisualPreview=false,livingDeckWorld=false,manufacturingUnifiedSourcePreview=false}={}) {
   if (!gl) throw new Error('WebGL context required');
   const previewOnly=gateRoomPreview===true&&livingDeckVisualPreview===true;
   const worldMode=gateRoomPreview===true&&livingDeckWorld===true&&!previewOnly;
-  const geometry=createHolodeckRoomGeometry({gateRoomPreview,livingDeckVisualPreview:previewOnly,livingDeckWorld:worldMode,freightCarDynamic:worldMode}),program=createProgram(gl),buffers=[];
+  const unifiedMode=manufacturingUnifiedSourcePreview===true;
+  if(unifiedMode&&(!gateRoomPreview||previewOnly||worldMode))throw new Error('Manufacturing source preview is isolated');
+  const geometry=createHolodeckRoomGeometry({gateRoomPreview,livingDeckVisualPreview:previewOnly,livingDeckWorld:worldMode,freightCarDynamic:worldMode||unifiedMode,manufacturingUnifiedSourcePreview:unifiedMode}),program=createProgram(gl),buffers=[];
   const display=screen?createHolodeckDisplayRenderer({gl,screen,comfort,furniture}):null;
   const attributes=Object.fromEntries(['Position','Color','Normal','Emission'].map(name=>[name,gl.getAttribLocation(program,`a${name}`)]));
   const texCoordLocation = gl.getAttribLocation(program, 'aTexCoord'); // UV coordinate attribute
@@ -679,13 +737,13 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   const lines={Position:buffer(geometry.positions),Color:buffer(geometry.colors)};
   // Line vertices have a separate layout and never consume the solid UV buffer.
   if (texCoords) solid.TexCoord = texCoords;
-  const freightBatch=geometry.freightCar?(()=>{const g=geometry.freightCar,position=gl.createBuffer();buffers.push(position);gl.bindBuffer(gl.ARRAY_BUFFER,position);gl.bufferData(gl.ARRAY_BUFFER,g.solidPositions,gl.DYNAMIC_DRAW);return {Position:position,Color:buffer(g.solidColors),Normal:buffer(g.normals),Emission:buffer(g.emissions),TexCoord:buffer(g.texCoords),count:g.solidPositions.length/3,base:g.solidPositions,updated:g.solidPositions.slice(),height:0};})():null;
+  const freightBatch=geometry.freightCar?(()=>{const g=geometry.freightCar,position=gl.createBuffer();buffers.push(position);gl.bindBuffer(gl.ARRAY_BUFFER,position);gl.bufferData(gl.ARRAY_BUFFER,g.solidPositions,gl.DYNAMIC_DRAW);return {Position:position,Color:buffer(g.solidColors),Normal:buffer(g.normals),Emission:buffer(g.emissions),TexCoord:buffer(g.texCoords),count:g.solidPositions.length/3,base:g.solidPositions,updated:g.solidPositions.slice(),height:unifiedMode?MANUFACTURING_FLOOR:0};})():null;
   function updateFreightCar(height){
     if(!freightBatch)return;
-    closedFreightPlatformBounds(height);
+    if(unifiedMode)closedManufacturingPlatformBounds(height);else closedFreightPlatformBounds(height);
     if(height===freightBatch.height)return;
     freightBatch.updated.set(freightBatch.base);
-    for(let i=1;i<freightBatch.updated.length;i+=3)freightBatch.updated[i]+=height;
+    for(let i=1;i<freightBatch.updated.length;i+=3)freightBatch.updated[i]+=height-(unifiedMode?MANUFACTURING_FLOOR:0);
     gl.bindBuffer(gl.ARRAY_BUFFER,freightBatch.Position);gl.bufferSubData(gl.ARRAY_BUFFER,0,freightBatch.updated);
     freightBatch.height=height;
   }
@@ -712,7 +770,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
       gl.bindBuffer(gl.ARRAY_BUFFER,handle);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);
     }
   }
-  const canopy=(previewOnly||worldMode)?(()=>{
+  const canopy=(previewOnly||worldMode||unifiedMode)?(()=>{
     const g=geometry.domeGlass,centres=[];
     const index=gl.createBuffer(); buffers.push(index);
     for(let i=0;i<g.solidPositions.length;i+=9){
@@ -724,8 +782,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
       Emission:buffer(g.emissions),TexCoord:buffer(g.texCoords),centres,index};
   })():null;
   const gatePreview=gateRoomPreview===true ? (()=>{
-    const g=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle',previewOnly||worldMode);
-    if(worldMode)appendVirtualPrinterScenery(g);
+    const g=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle',previewOnly||worldMode||unifiedMode);
     const make=data=>buffer(new Float32Array(data));
     return {Position:make(g.solidPositions),Color:make(g.solidColors),Normal:make(g.normals),
       Emission:make(g.emissions),TexCoord:make(g.texCoords),count:g.solidPositions.length/3};
@@ -849,6 +906,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   function drawFrame(frame,referenceSpace,{pose,navigation,cube:state}={}) {
     if(previewOnly)throw new Error('Living deck geometry is restricted to static preview');
     if(worldMode)throw new Error('Living deck world is restricted to desktop walking');
+    if(unifiedMode)throw new Error('Manufacturing source preview is restricted to desktop qualification');
     if(pose===undefined)pose=frame.getViewerPose(referenceSpace);
     updateRoom();
     display?.update();
@@ -861,7 +919,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     }
     return {poseAvailable:true,viewCount:pose.views.length};
   }
-  function drawPreview({width=gl.drawingBufferWidth,height=gl.drawingBufferHeight,eye=[3.4,2.35,2.1],target=[0,1.15,-2.2],cube:state,freightHeight=0}={}) {
+  function drawPreview({width=gl.drawingBufferWidth,height=gl.drawingBufferHeight,eye=[3.4,2.35,2.1],target=[0,1.15,-2.2],cube:state,freightHeight=unifiedMode?MANUFACTURING_FLOOR:0}={}) {
     updateRoom();updateFreightCar(freightHeight);
     display?.update();
     const {projection,view}=previewMatrices(Math.max(1,width),Math.max(1,height),eye,target);

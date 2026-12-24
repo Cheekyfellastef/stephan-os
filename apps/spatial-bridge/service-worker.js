@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v32';
+const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v33';
 const CACHE_PREFIX = 'stephanos-spatial-workspace-v1-';
 const CORE_ASSETS = [
   './',
@@ -20,6 +20,7 @@ const CORE_ASSETS = [
   './living-deck-closed-freight-demo-v1.mjs',
   './tools/freight-lift-offline-preview/model.mjs',
   './living-deck-world-v1.mjs',
+  './manufacturing-deck-world-v1.mjs',
   './living-deck-side-aperture-prototype.mjs',
   './living-deck-support-prototype.mjs',
   './living-deck-swept-body-prototype.mjs',

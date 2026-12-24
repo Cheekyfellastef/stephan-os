@@ -9,8 +9,8 @@ import { getCorridorGuidance, resolveHolodeckMultiRegionMovement } from '../apps
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { createLivingDeckWorld, livingDeckDesktopAllowed } from '../apps/spatial-bridge/living-deck-world-v1.mjs';
-import { createClosedFreightDemo } from '../apps/spatial-bridge/living-deck-closed-freight-demo-v1.mjs';
+import { livingDeckDesktopAllowed } from '../apps/spatial-bridge/living-deck-world-v1.mjs';
+import { createManufacturingUnifiedWorld,createClosedManufacturingFreightDemo,LOWER as MANUFACTURING_FLOOR } from '../apps/spatial-bridge/manufacturing-deck-world-v1.mjs';
 import { attachPreviewCameraControls } from '../apps/spatial-bridge/preview-camera-controls.mjs';
 import { attachGateSoundPreview, createGateLocalSoundPilot, GATE_SOUND_ANCHOR } from '../apps/spatial-bridge/gate-local-sound-pilot.mjs';
 import {
@@ -168,7 +168,7 @@ function previewFixture() {
   const context = vm.createContext({ canvas, document, window, comfort, furniture,
     cubeScene, workspaceEntry, client, navigator:{userAgent:'desktop fixture',platform:'Win32',maxTouchPoints:0},
     enterButton:document.getElementById('enter-holodeck'), lastCapability:{immersiveSupported:true},
-    createLivingDeckWorld,livingDeckDesktopAllowed,createClosedFreightDemo,gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
+    createManufacturingUnifiedWorld,livingDeckDesktopAllowed,createClosedManufacturingFreightDemo,MANUFACTURING_FLOOR,gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
     attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles, createFrameRateCubeMeter,
     previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
     screen: { render() {} }, stopMicTest() { calls.micStops++; },

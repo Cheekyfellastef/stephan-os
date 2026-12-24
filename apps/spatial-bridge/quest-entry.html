@@ -149,7 +149,7 @@
       </div>
       <div class="controls" aria-label="Walk navigation">
         <button type="button" id="preview-walk-mode" aria-pressed="false" disabled>Walk through rooms</button>
-        <button type="button" id="living-deck-walk" aria-pressed="false" disabled>Walk upper living deck (desktop)</button>
+        <button type="button" id="living-deck-walk" aria-pressed="false" disabled>Walk spatial decks (desktop)</button>
         <button type="button" data-step="forward" disabled>Step forward</button>
         <button type="button" data-step="back" disabled>Step back</button>
         <button type="button" data-step="left" disabled>Step left</button>
@@ -206,8 +206,8 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
 <script type="module">
     import { createHolodeckEntryLifecycle, enterHolodeckBaseline, createHolodeckCapabilityObserver, createHolodeckNavigationObstacles } from './holodeck-baseline-v0.mjs';
     import { createHolodeckRoomRenderer, createFrameRateCubeMeter } from './holodeck-room-v1.mjs';
-    import { createClosedFreightDemo } from './living-deck-closed-freight-demo-v1.mjs';
-    import { createLivingDeckWorld, livingDeckDesktopAllowed } from './living-deck-world-v1.mjs';
+    import { createManufacturingUnifiedWorld,createClosedManufacturingFreightDemo,LOWER as MANUFACTURING_FLOOR } from './manufacturing-deck-world-v1.mjs';
+    import { livingDeckDesktopAllowed } from './living-deck-world-v1.mjs';
     import { createHolodeckCubeScene } from './holodeck-cube-scene-v1.mjs';
     import { createHolodeckCubeStore } from './holodeck-cube-store-v1.mjs';
     import { createHolodeckWindowClient } from './holodeck-window-client-v1.mjs';
@@ -249,11 +249,11 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       freightControls.hidden=!livingWorld;
       freightUp.disabled=!enabled||!!state?.moving||state?.landing===1;
       freightDown.disabled=!enabled||!state||state.moving||state.landing===0;
-      freightStatus.textContent=(state?.moving?'Empty virtual car in motion':state?.landing===1?'Empty virtual car at upper floor':'Empty virtual car at lower floor')+'. Both guards closed; no boarding or cargo.';
+      freightStatus.textContent=(state?.moving?'Empty virtual car in motion':state?.landing===1?'Empty virtual car at upper living deck':'Empty virtual car at factory floor')+'. Both guards closed; no boarding or cargo.';
     }
     for(const [button,level] of [[freightUp,1],[freightDown,0]])button.addEventListener('click',event=>{
       if(!event.isTrusted||!livingWorld||!desktopDeckAllowed()||!canDrawPreview())return;
-      freightDemo??=createClosedFreightDemo();
+      freightDemo??=createClosedManufacturingFreightDemo();
       if(freightDemo.request(level)){refreshFreightControls();if(previewFrame===null){previewTime=null;schedulePreviewFrame();}}
     });
     const livingToggle = document.getElementById('living-deck-walk');
@@ -271,7 +271,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     function describeWalk(blocked=false) {
       walkLocation.hidden=!walkPosition;
       if(!walkPosition)return;
-      if(livingWorld){walkLocation.textContent=(walkPosition.y>=4.2-1e-6?'Upper living deck':walkPosition.y>0?'Stairs / landing':'Living deck stair entrance')+(blocked?' - obstacle ahead':'');return;}
+      if(livingWorld&&Math.abs(walkPosition.y)>1e-6){const y=walkPosition.y;walkLocation.textContent=(y>=4.2-1e-6?'Upper living deck':y<=-8.4+1e-6?'Manufacturing factory floor':Math.abs(y+4.2)<1e-6?'Manufacturing catwalk':'Stairs / landing')+(blocked?' - obstacle ahead':'');return;}
       const location=getCorridorGuidance(walkPosition);
       walkLocation.textContent=(location.inGateRoom?'Gate Room':location.inCorridor?'Corridor':'Holodeck')+
         (blocked?' · Wall or obstacle ahead':'');
@@ -583,7 +583,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       walkToggle.disabled=!enabled||!!livingWorld;
       livingToggle.disabled=livingWorld?false:!enabled||!desktopDeckAllowed();
       livingToggle.setAttribute('aria-pressed',String(!!livingWorld));
-      livingToggle.textContent=livingWorld?'Return to lower rooms':'Walk upper living deck (desktop)';
+      livingToggle.textContent=livingWorld?'Return to lower rooms':'Walk spatial decks (desktop)';
       walkToggle.setAttribute('aria-pressed',String(!!walkPosition));
       walkToggle.textContent=walkPosition?'Stop walking':'Walk through rooms';
       for (const button of stepButtons) button.disabled=!enabled||!walkPosition;
@@ -618,7 +618,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       if(livingWorld){leaveLivingDeck();if(canDrawPreview())drawPreview();return;}
       if(!canDrawPreview()||!desktopDeckAllowed())return;
       gatePreviewSound.pause();hideCompanions();discardDeckRenderer();
-      livingWorld=createLivingDeckWorld();walkPosition=startWalk();enterButton.disabled=true;
+      livingWorld=createManufacturingUnifiedWorld();walkPosition=startWalk();enterButton.disabled=true;
       previewControls.reset();describeWalk();refreshPreviewControls();
       if(!drawPreview()){leaveLivingDeck();drawPreview();}
       canvas.focus({preventScroll:true});
@@ -684,7 +684,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           console.warn('⚠️ Previous WebGL error:', lastError);
         }
 
-        previewRenderer ??= createHolodeckRoomRenderer({ gl, screen, comfort, furniture, textureImage: viewportTextureImage, gateRoomPreview:true,livingDeckWorld:!!livingWorld });
+        previewRenderer ??= createHolodeckRoomRenderer({ gl, screen, comfort, furniture, textureImage: viewportTextureImage, gateRoomPreview:true,manufacturingUnifiedSourcePreview:!!livingWorld });
         const scale = Math.min(window.devicePixelRatio || 1, 2);
         const width = Math.max(1, Math.round(canvas.clientWidth * scale));
         const height = Math.max(1, Math.round(canvas.clientHeight * scale));
@@ -696,7 +696,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         const camera = inspectKeyboard ? {eye:[2.4,1.6+comfort.getState().heightOffset,-2.4],target:[0,1.3,-5.05]}
           : inspectCube ? { target, eye:target.map((v,i)=>v+distance*[0.5,0.4,1.1][i]) } : {eye:[3.7,2.2,1.7],target:[0,1.5,-4.0]};
         const frameCamera = previewControls.getCamera(walkPosition?walkCamera():camera);
-        previewRenderer.drawPreview({ cube:{cubes,frameRateSample}, ...frameCamera,freightHeight:freightDemo?.snapshot().height??0 });
+        previewRenderer.drawPreview({ cube:{cubes,frameRateSample}, ...frameCamera,freightHeight:freightDemo?.snapshot().height??MANUFACTURING_FLOOR });
         if (gl.isContextLost()) { suspendLostPreview(); return false; }
 
         // Check for rendering errors

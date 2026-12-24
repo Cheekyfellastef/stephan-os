@@ -16,7 +16,7 @@ const COLORS = Object.freeze({
   'cool-cyan-emissive': Object.freeze([.34,.77,.86]),
 });
 
-const placed = VIRTUAL_PRINTER_PLACEMENTS.map(spec => {
+const place = specs => specs.map(spec => {
   const bay=createVirtualPrinterBay(spec.id);
   return Object.freeze({spec,bay, footprint:Object.freeze({
     minX:Math.min(...bay.parts.map(p=>p.min[0]+spec.x)),
@@ -25,6 +25,7 @@ const placed = VIRTUAL_PRINTER_PLACEMENTS.map(spec => {
     maxZ:Math.max(...bay.parts.map(p=>p.max[2]+spec.z)),
   })});
 });
+const placed=place(VIRTUAL_PRINTER_PLACEMENTS);
 
 // Conservative full footprints keep the standing/seated player out of the
 // recessed scenery; object extraction uses the separate virtual part model,
@@ -35,7 +36,9 @@ export function virtualPrinterNavigationObstacles() {
 
 // Appends only existing world-space renderer buffers, with consistent flat
 // face normals and emissive status for the two small cyan accent strips.
-export function appendVirtualPrinterScenery(g) {
+export function appendVirtualPrinterScenery(g,{placements=VIRTUAL_PRINTER_PLACEMENTS,floorY=0}={}) {
+  if(!Number.isFinite(floorY)||!Array.isArray(placements)||placements.length!==3||new Set(placements.map(p=>p.id)).size!==3||placements.some(p=>![p.x,p.z].every(Number.isFinite)||!createVirtualPrinterBay(p.id)))throw new TypeError('Invalid virtual printer placement');
+  const source=placements===VIRTUAL_PRINTER_PLACEMENTS?placed:place(placements);
   const keys=['solidPositions','solidColors','normals','emissions','texCoords'];
   if (!g || keys.some(key=>!Array.isArray(g[key]))) {
     throw new TypeError('Expected the normal room geometry arrays');
@@ -45,14 +48,14 @@ export function appendVirtualPrinterScenery(g) {
     g.normals.length!==n*3||g.emissions.length!==n||g.texCoords.length!==n*2)
     throw new Error('Room geometry arrays are not aligned');
   const staged=Object.fromEntries(keys.map(k=>[k,[]]));
-  for(const {spec,bay} of placed){
+  for(const {spec,bay} of source){
     const mesh=printerBayMesh(bay);
     for(const group of mesh.groups){
       const color=COLORS[group.material];
       if(!color)throw new Error('Unsupported printer scenery material');
       for(let i=group.start;i<group.start+group.count;i++){
         const at=mesh.indices[i]*3;
-        staged.solidPositions.push(mesh.positions[at]+spec.x,mesh.positions[at+1],mesh.positions[at+2]+spec.z);
+        staged.solidPositions.push(mesh.positions[at]+spec.x,mesh.positions[at+1]+floorY,mesh.positions[at+2]+spec.z);
         staged.normals.push(...mesh.normals.subarray(at,at+3));
         staged.solidColors.push(...color);
         staged.emissions.push(Number(group.material==='cool-cyan-emissive'));

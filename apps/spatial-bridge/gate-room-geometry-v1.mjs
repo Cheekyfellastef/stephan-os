@@ -1,4 +1,3 @@
-import { appendVirtualPrinterScenery } from './spatial-virtual-printer-placed-v1.mjs';
 import { DHD, GATE_PLANE, GATE_ROOM, GATE_WINDOW } from './holodeck-gate-room-v1.mjs';
 import { gateRoomPointToWorld } from './holodeck-multi-region-collision-v1.mjs';
 import { CORRIDOR_PASSAGE } from './holodeck-corridor-integration-v1.mjs';
@@ -299,6 +298,5 @@ export function appendGateRoomToHolodeckGeometry(g, phase='idle', previewShaft=f
       g.normals.push(...n.map(x=>x/size));g.emissions.push(lightMarks[at/6+i]);g.texCoords.push(0,0);
     }
   }
-  if(!previewShaft) appendVirtualPrinterScenery(g);
   return g;
 }

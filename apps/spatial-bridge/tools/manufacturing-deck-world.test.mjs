@@ -1,0 +1,9 @@
+import test from "node:test";
+import assert from 'node:assert/strict';import {createManufacturingDeckGeometry as geometry,createManufacturingDeckWorld as world,LOWER,CATWALK,UPPER,CORE,WING,SHAFT,overlaps} from '../manufacturing-deck-world-v1.mjs';
+test("source-only guarded manufacturing catwalk, floor route and return",()=>{
+const g=geometry(),w=world();let p=w.start(),steps=0;const z=p.z;function go(X,Z){const from=p,n=Math.max(1,Math.ceil(Math.hypot(X-from.x,Z-from.z)/.18));for(let i=1;i<=n;i++){const target={x:from.x+(X-from.x)*i/n,z:from.z+(Z-from.z)*i/n};const r=w.move(p,{x:target.x-p.x,z:target.z-p.z});assert.ok(r.ok,JSON.stringify({p,target,r}));p=r.position;steps++;}}
+go(-9.15,z);assert.ok(Math.abs(p.y-CATWALK)<1e-6);const landed={...p};for(const [x,zz] of [[-9.15,23.25],[9.15,23.25],[9.15,-13.8],[-9.15,-13.8],[-9.15,-8.4]]){go(x,zz);assert.ok(Math.abs(p.y-CATWALK)<1e-6);}go(-.55,-8.4);assert.ok(Math.abs(p.y-LOWER)<1e-6);const floor={...p};go(0,-8.4);go(0,11);go(-5,18.6);go(-5,11);go(-12.425,11);go(-12.425,13.4);const guarded=w.move(p,{x:0,z:.36});assert.equal(guarded.ok,false);go(-12.425,11);go(-5,11);go(0,11);go(0,-8.4);go(-.55,-8.4);go(-9.15,-8.4);assert.ok(Math.abs(p.y-CATWALK)<1e-6);go(-9.15,z);go(0,z);assert.ok(Math.abs(p.y)<1e-6);assert.equal(g.stairs.length,48);assert.equal(g.shaftParts.filter(p=>p.kind==='closed-landing-guard').length,2);assert.ok(g.shaftClearance.width>3.344&&g.shaftClearance.depth>=3.34);assert.ok(g.shaftEnclosure.some(p=>p.kind==='sealed-intermediate-wall'&&p.bounds[1]<CATWALK&&p.bounds[4]>0));const area=p=>(p.bounds[3]-p.bounds[0])*(p.bounds[5]-p.bounds[2]);console.log({steps,landed,floor,returned:p,floorArea:g.floors.reduce((x,y)=>x+area(y),0),catwalkArea:g.catwalk.reduce((x,y)=>x+area(y),0),shaft:g.shaftClearance,span:UPPER-LOWER});
+
+
+
+});

@@ -9,7 +9,8 @@ import { createHolodeckRoomRenderer } from '../apps/spatial-bridge/holodeck-room
 import { ONEILL_CYLINDER_VIEWPORTS } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 import { appendGateRoomToHolodeckGeometry } from '../apps/spatial-bridge/gate-room-geometry-v1.mjs';
 import { getAllNavigationObstacles,resolveHolodeckMultiRegionMovement,TRANSFORMED_GATE_ROOM } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
-import { appendVirtualPrinterScenery,virtualPrinterNavigationObstacles,VIRTUAL_PRINTER_PLACEMENTS } from '../apps/spatial-bridge/spatial-virtual-printer-placed-v1.mjs';
+import { appendVirtualPrinterScenery,virtualPrinterNavigationObstacles } from '../apps/spatial-bridge/spatial-virtual-printer-placed-v1.mjs';
+import { PRINTERS as MANUFACTURING_PRINTERS,LOWER,createManufacturingDeckGeometry,createManufacturingUnifiedWorld } from '../apps/spatial-bridge/manufacturing-deck-world-v1.mjs';
 import { createVirtualPrinterBay,printerBayMesh,PRINTER_BAY_FIXTURES,objectFitsPrinterBay,tracePrinterFrontExtraction } from '../apps/spatial-bridge/spatial-virtual-printer-bay-shell.mjs';
 
 function createTrackedGl() {
@@ -87,7 +88,7 @@ const overlap=(a,b)=>a.minX<b.maxX && a.maxX>b.minX && a.minZ<b.maxZ && a.maxZ>b
 
 test('all three retained virtual sizes fit their intended objects and unchanged extraction clearances',()=>{
   const sizes=[[.50,.50,.65],[1.20,1.15,1.35],[3.20,1.55,1.65]];
-  for(const [i,{id}] of VIRTUAL_PRINTER_PLACEMENTS.entries()){
+  for(const [i,{id}] of MANUFACTURING_PRINTERS.entries()){
     const bay=createVirtualPrinterBay(id), item=PRINTER_BAY_FIXTURES[['lamp','chair','sofa'][i]];
     assert.deepEqual([bay.dimensions.width,bay.dimensions.height,bay.dimensions.depth],sizes[i]);
     assert.equal(objectFitsPrinterBay(bay,item),true);
@@ -96,13 +97,13 @@ test('all three retained virtual sizes fit their intended objects and unchanged 
   assert.equal(objectFitsPrinterBay(createVirtualPrinterBay('normal'),PRINTER_BAY_FIXTURES.sofa),false);
   assert.equal(objectFitsPrinterBay(createVirtualPrinterBay('xl'),{width:3.5,height:1,depth:1}),false);
 });
-test('normal Gate uploads append exact three indexed shell meshes without changing the isolated shaft preview',()=>{
-  const added=appendVirtualPrinterScenery(blank());
+test('manufacturing uploads exact three indexed shell meshes below deck0; neither Gate mode draws them',()=>{
+  const added=appendVirtualPrinterScenery(blank(),{placements:MANUFACTURING_PRINTERS,floorY:LOWER});
   let at=0;
-  for(const {id,x,z} of VIRTUAL_PRINTER_PLACEMENTS){
+  for(const {id,x,z} of MANUFACTURING_PRINTERS){
     const mesh=printerBayMesh(createVirtualPrinterBay(id));
     for(const index of mesh.indices){
-      assert.deepEqual(added.solidPositions.slice(at,at+3),[mesh.positions[index*3]+x,mesh.positions[index*3+1],mesh.positions[index*3+2]+z]);at+=3;
+      assert.deepEqual(added.solidPositions.slice(at,at+3),[mesh.positions[index*3]+x,mesh.positions[index*3+1]+LOWER,mesh.positions[index*3+2]+z]);at+=3;
     }
   }
   assert.equal(added.solidPositions.length,at);
@@ -110,29 +111,21 @@ test('normal Gate uploads append exact three indexed shell meshes without changi
   assert.ok(keys.every(k=>added[k].every(Number.isFinite)));
   for(const phase of ['idle','armed']){
     const all=appendGateRoomToHolodeckGeometry(blank(),phase);
-    for(const k of keys)assert.deepEqual(all[k].slice(-added[k].length),added[k],k);
+    assert.notDeepEqual(all.solidPositions.slice(-added.solidPositions.length),added.solidPositions);
   }
   assert.notDeepEqual(appendGateRoomToHolodeckGeometry(blank(),'idle',true).solidPositions.slice(-added.solidPositions.length),added.solidPositions);
 });
-test('new conservative static navigation footprints are disjoint and stop motion at the actual visible housings',()=>{
-  const all=getAllNavigationObstacles(), added=virtualPrinterNavigationObstacles();
-  assert.deepEqual(all.slice(-3),added);assert.equal(TRANSFORMED_GATE_ROOM.halfWidth,8);
-  const incumbent=all.slice(0,-3);
-  for(const [i,p] of added.entries()){
-    assert.ok(!incumbent.some(x=>overlap(x,p)));
-    assert.ok(!added.some((b,j)=>i!==j&&overlap(p,b)));
-    assert.ok(p.minX> -8 && p.maxX<8 && p.minZ>=TRANSFORMED_GATE_ROOM.frontZ && p.maxZ<=TRANSFORMED_GATE_ROOM.backZ);
-    const start={x:(p.minX+p.maxX)/2,z:p.minZ-.27},r=.18;
-    const after=resolveHolodeckMultiRegionMovement(start,{x:0,z:.5},{radius:r});
-    assert.ok(start.z+after.z<=p.minZ-r+1e-7);assert.ok(after.z>=0);
-    assert.ok(resolveHolodeckMultiRegionMovement(start,{x:0,z:-.1},{radius:r}).z<-.09);
-  }
-  for(const z of [5,8.8,10.8]){
-    const move=resolveHolodeckMultiRegionMovement({x:0,z},{x:0,z:.1});
-    assert.ok(Math.abs(move.z-.1)<1e-6,'central approach clear');
-  }
+test('old Gate printer obstacles are removed; exact lower factory housings remain conservative',()=>{
+ const all=getAllNavigationObstacles(),old=virtualPrinterNavigationObstacles(),factory=createManufacturingDeckGeometry(),world=createManufacturingUnifiedWorld();
+ assert.equal(TRANSFORMED_GATE_ROOM.halfWidth,8);
+ for(const p of old){assert.ok(!all.some(o=>o.minX===p.minX&&o.maxX===p.maxX&&o.minZ===p.minZ&&o.maxZ===p.maxZ));const start={x:(p.minX+p.maxX)/2,z:p.minZ-.27};assert.ok(Math.abs(resolveHolodeckMultiRegionMovement(start,{x:0,z:.5},{radius:.18}).z-.5)<1e-6);}
+ for(const [i,p] of factory.footprints.entries()){
+  assert.ok(!factory.footprints.some((q,j)=>i!==j&&Math.min(p[2],q[2])>Math.max(p[0],q[0])&&Math.min(p[3],q[3])>Math.max(p[1],q[1])));
+  const start={x:(p[0]+p[2])/2,y:LOWER,z:p[1]-.4};const r=world.move(start,{x:0,z:.36});assert.equal(r.ok,false);assert.ok(r.position.z<=p[1]-.28+1e-6);
+ }
+ for(const z of [5,8.8,10.8])assert.ok(Math.abs(resolveHolodeckMultiRegionMovement({x:0,z},{x:0,z:.1}).z-.1)<1e-6,'central approach clear');
 });
-test('actual normal-room renderer creates the Gate buffer once then draws all three printers in both eye passes with aligned attributes',()=>{
+test('actual normal-room renderer creates the Gate buffer once then draws the clear Gate in both eye passes with aligned attributes',()=>{
   const {gl,calls,resources}=createTrackedGl();
   const renderer=createHolodeckRoomRenderer({gl,gateRoomPreview:true});
   const expected=appendGateRoomToHolodeckGeometry(blank(),'idle');
@@ -168,17 +161,17 @@ test('cache closure includes both printer modules and retains mandatory Gate loc
   for(const f of ['./spatial-virtual-printer-bay-shell.mjs','./spatial-virtual-printer-placed-v1.mjs','./gate-local-sound-pilot.mjs'])assert.ok(s.includes("'"+f+"'"));
 });
 
-test('existing saved cube and furniture checkpoint bounds cannot overlap the new remote Gate printers',()=>{
+test('existing saved cube and furniture checkpoint bounds do not admit lower manufacturing objects',()=>{
   const saved=HOLODECK_CUBES.map(c=>({id:c.id,position:[...c.center],orientation:[0,0,0,1],velocity:[0,0,0],angularVelocity:[0,0,0],sleeping:true}));
   assert.deepEqual(validateSavedCubes({version:1,cubes:saved}),saved);
-  for(const footprint of virtualPrinterNavigationObstacles()){
-    assert.ok(footprint.minZ>HOLODECK_ROOM.backZ);
+  for(const footprint of createManufacturingDeckGeometry().footprints){
+    assert.ok(footprint[1]>HOLODECK_ROOM.backZ);
     const invalid=saved.map(s=>({...s,position:[...s.position]}));
-    invalid[0].position=[(footprint.minX+footprint.maxX)/2,1,(footprint.minZ+footprint.maxZ)/2];
+    invalid[0].position=[(footprint[0]+footprint[2])/2,LOWER,(footprint[1]+footprint[3])/2];
     assert.equal(validateSavedCubes({version:1,cubes:invalid}),null);
   }
   for(const [id,bounds] of Object.entries(FURNITURE_MOVEMENT_BOUNDS)){
     const maximum=FURNITURE_PHYSICAL_EXTENTS[id][2][1]+bounds[2][1];
-    assert.ok(virtualPrinterNavigationObstacles().every(p=>maximum<p.minZ));
+    assert.ok(createManufacturingDeckGeometry().footprints.every(p=>maximum<p[1]));
   }
 });
