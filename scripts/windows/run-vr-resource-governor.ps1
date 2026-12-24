@@ -340,14 +340,14 @@ function Open-GovernorRecoveryParentPinsV1 {
 }
 
 function Assert-GovernorRecoveryStateHandleV1 {
-    param($Stream)
+    param($Stream,[switch]$ExactEmpty)
     $api=Get-GovernorNativeMetadataApiV1
     $handle=$Stream.SafeFileHandle.DangerousGetHandle()
     $info=Get-GovernorPinnedFileInfoV1 $handle
     $path=[Text.StringBuilder]::new(1024)
     $length=$api::GetFinalPathNameByHandleW($handle,$path,1024,0)
     if($length -lt 1 -or $length -ge 1024 -or $path.ToString() -ine ('\\?\'+[IO.Path]::GetFullPath($statePath)) -or
-        ($info.attributes -band 0x10) -ne 0 -or $info.links -ne 1 -or $info.high -ne 0 -or $info.low -lt 2 -or $info.low -gt 32768 -or
+        ($info.attributes -band 0x10) -ne 0 -or $info.links -ne 1 -or $info.high -ne 0 -or (($ExactEmpty -and $info.low -ne 0) -or (-not $ExactEmpty -and ($info.low -lt 2 -or $info.low -gt 32768))) -or
         $Stream.Length -ne $info.low){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
 }
 
@@ -362,13 +362,23 @@ function Invoke-GovernorHeldProbeRecoveryV1 {
         $api=Get-GovernorNativeMetadataApiV1
         $parentPins=@(Open-GovernorRecoveryParentPinsV1 $stateRoot)
         $info=Get-Item -LiteralPath $statePath -ErrorAction Stop
-        if($info.PSIsContainer -or $info.Length -lt 2 -or $info.Length -gt 32768 -or
+        if($info.PSIsContainer -or $info.Length -eq 1 -or $info.Length -gt 32768 -or
             ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
+        $exactEmpty=$info.Length -eq 0
         $stream=[IO.FileStream]::new($statePath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
-        Assert-GovernorRecoveryStateHandleV1 $stream
+        Assert-GovernorRecoveryStateHandleV1 $stream -ExactEmpty:$exactEmpty
         $original=New-Object byte[] ([int]$stream.Length)
         if($stream.Read($original,0,$original.Length) -ne $original.Length -or $stream.ReadByte() -ne -1){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
-        $state=[Text.UTF8Encoding]::new($false,$true).GetString($original)|ConvertFrom-Json -ErrorAction Stop
+        # Empty bytes are evidence of an unknown historical outcome, never fresh
+        # gaming permission. Retain a restrictive hold through this recovery pass.
+        # The same existing native owner/epoch, sealed handle and three complete
+        # closed-domain censuses below remain mandatory.
+        $state=if($exactEmpty){
+            if((Get-GovernorBytesDigestV1 $original) -cne 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
+            [pscustomobject]@{schemaVersion='stephanos.vr-resource-governor.v1';governorVersion=3;phase='UNKNOWN';active=$true;
+                nativeProbeCustodyHeld=$true;heavyModelAllowed=$false;localModelAllowed=$false;evictionHealthy=$false;
+                zeroLocalModelInvariant=$false;dependencyObservationKnown=$false;ollamaLoadMode='unknown';historicalOutcome='UNKNOWN'}
+        }else{[Text.UTF8Encoding]::new($false,$true).GetString($original)|ConvertFrom-Json -ErrorAction Stop}
         if($state.schemaVersion -cne 'stephanos.vr-resource-governor.v1' -or $state.governorVersion -ne 3 -or
             $state.nativeProbeCustodyHeld -isnot [bool] -or $state.nativeProbeCustodyHeld -ne $true){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
         if($state.PSObject.Properties['nativeProbeAttempt']){
@@ -438,7 +448,7 @@ function Invoke-GovernorHeldProbeRecoveryV1 {
         $finalEpoch=Get-GovernorNativeEpochV1
         Assert-GovernorNativeEpochV1 $finalEpoch
         if(($epoch|ConvertTo-Json -Compress) -cne ($finalEpoch|ConvertTo-Json -Compress)){throw 'GOVERNOR_RECOVERY_IDENTITY_UNPROVEN'}
-        Assert-GovernorRecoveryStateHandleV1 $stream
+        Assert-GovernorRecoveryStateHandleV1 $stream -ExactEmpty:$exactEmpty
         $stream.Position=0;$check=New-Object byte[] ([int]$stream.Length)
         if($stream.Read($check,0,$check.Length) -ne $check.Length -or (Get-GovernorBytesDigestV1 $check) -cne $digest){throw 'GOVERNOR_RECOVERY_STATE_CHANGED'}
         foreach($pin in $pins){
@@ -447,12 +457,25 @@ function Invoke-GovernorHeldProbeRecoveryV1 {
             $pin.handle=[IntPtr]::Zero
         }
         Assert-GovernorRecoveryDeadlineV1 $clock
-        foreach($pair in @(@('nativeProbeCustodyHeld',$false),@('heavyModelAllowed',$false),@('localModelAllowed',$false),@('evictionHealthy',$false),@('zeroLocalModelInvariant',$false),@('dependencyObservationKnown',$false),@('ollamaLoadMode','unknown'),@('nativeProbeRecoveryReceiptSha256',(Get-GovernorBytesDigestV1 $receiptBytes)))){
+        foreach($pair in @(@('nativeProbeCustodyHeld',[bool]$exactEmpty),@('heavyModelAllowed',$false),@('localModelAllowed',$false),@('evictionHealthy',$false),@('zeroLocalModelInvariant',$false),@('dependencyObservationKnown',$false),@('ollamaLoadMode','unknown'),@('nativeProbeRecoveryReceiptSha256',(Get-GovernorBytesDigestV1 $receiptBytes)))){
             $state|Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] -Force
         }
+        if($exactEmpty){$state|Add-Member -NotePropertyName emptyOriginalRecoveryReceiptSha256 -NotePropertyValue (Get-GovernorBytesDigestV1 $receiptBytes) -Force}
         $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($state|ConvertTo-Json -Depth 10))
         if($bytes.Length -lt 2 -or $bytes.Length -gt 32768){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
         $stream.Position=0;$stream.Write($bytes,0,$bytes.Length);$stream.SetLength($bytes.Length);$stream.Flush($true)
+        if($exactEmpty){
+            # Keep the same exclusive original handle: no rename, delete sharing,
+            # unlocked pathname replacement, or claim of crash-atomic publication.
+            # Interrupted/partial output remains unreadable and therefore held.
+            Assert-GovernorRecoveryStateHandleV1 $stream
+            $stream.Position=0;$readback=New-Object byte[] ([int]$stream.Length)
+            if($stream.Read($readback,0,$readback.Length) -ne $readback.Length -or $stream.ReadByte() -ne -1 -or
+                (Get-GovernorBytesDigestV1 $readback) -cne (Get-GovernorBytesDigestV1 $bytes)){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
+            # A subsequent normal owner pass must independently exclude the domain
+            # again before retiring this hold; this pass cannot launch Watch or grant.
+            return $false
+        }
         return $true
     } catch {return $false}
     finally{

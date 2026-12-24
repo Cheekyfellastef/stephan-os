@@ -1938,3 +1938,42 @@ test('RDR2 keeps verified unload independent of GPU failure and reports a return
   assert.equal(state.evictionHealthy, false);
   assert.equal(state.reappearanceCount, 3);
 });
+
+
+test('zero-byte governor recovery preserves exact unknown custody and requires another qualified census', {skip:normalNativeSkip}, async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'governor-zero-custody-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const stateRoot=join(root,'Documents','Stephanos-openclaw-workspace','vr');await mkdir(stateRoot,{recursive:true});
+  const result=run(fixtureStatePaths(root)+String.raw`
+    $realEpoch=(Get-Item 'Function:Get-GovernorNativeEpochV1').ScriptBlock
+    $out=@()
+    foreach($mode in @('opaque','active-probe','changed-census','changed-file','stale-epoch','missing-owner','nonempty-invalid','valid')){
+      if($mode -ceq 'nonempty-invalid'){[IO.File]::WriteAllBytes($statePath,[byte[]]@(123,1))}else{[IO.File]::WriteAllBytes($statePath,[byte[]]::new(0))}
+      $script:censuses=0;$script:epochs=0
+      function Get-GovernorNativeEpochV1 {$script:epochs++;$e=& $realEpoch;if($mode -ceq 'stale-epoch' -and $script:epochs -gt 1){$e.bootIdentifier='f'*32};return $e}
+      function Get-GovernorProbeCandidatesV1 {param($Clock)
+        Assert-GovernorRecoveryDeadlineV1 $Clock;$script:censuses++
+        if($mode -ceq 'opaque'){throw 'GOVERNOR_RECOVERY_CENSUS_UNPROVEN'}
+        if($mode -ceq 'active-probe' -or ($mode -ceq 'changed-census' -and $script:censuses -eq 3)){return @([pscustomobject]@{processId=[uint32]42;name='nvidia-smi.exe'})}
+        if($mode -ceq 'changed-file' -and $script:censuses -eq 1){$stream.WriteByte(123);$stream.Flush($true)}
+        return @()
+      }
+      $script:governorMutationOwner=if($mode -ceq 'missing-owner'){$null}else{Enter-GovernorMutationOwner}
+      $recovered=$false;try{$recovered=Invoke-GovernorHeldProbeRecoveryV1}catch{}finally{if($script:governorMutationOwner){Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}}
+      $firstCensuses=$script:censuses
+      $length=(Get-Item -LiteralPath $statePath).Length;$hasHeld=$false;$local=$null;$heavy=$null;$known=$null;$history='';$archiveHash='';$emptyOriginal=$false;$second=$false
+      if($mode -ceq 'valid' -and $length -gt 2){
+        $state=Read-GovernorState;$hasHeld=$state.nativeProbeCustodyHeld;$local=$state.localModelAllowed;$heavy=$state.heavyModelAllowed;$known=$state.dependencyObservationKnown;$history=$state.historicalOutcome;$archiveHash=$state.emptyOriginalRecoveryReceiptSha256
+        $files=@(Get-ChildItem -LiteralPath (Join-Path $stateRoot 'governor-custody-recovery') -File)
+        foreach($row in $files){$raw=[IO.File]::ReadAllBytes($row.FullName);if((Get-GovernorBytesDigestV1 $raw) -ceq $archiveHash){$a=[Text.Encoding]::UTF8.GetString($raw)|ConvertFrom-Json;$emptyOriginal=($a.originalBytesBase64 -ceq '' -and $a.originalSha256 -ceq 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' -and $a.historicalOutcome -ceq 'UNKNOWN' -and $a.restrictionRetired -eq $false)}}
+        $script:governorMutationOwner=Enter-GovernorMutationOwner
+        try{$second=Invoke-GovernorHeldProbeRecoveryV1}finally{Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}
+        $post=Read-GovernorState; if($post.localModelAllowed -or $post.heavyModelAllowed -or $post.dependencyObservationKnown){throw 'RECOVERY_GRANTED_PERMISSION'}
+      }
+      $out+=,[pscustomobject]@{mode=$mode;recovered=$recovered;length=$length;firstCensuses=$firstCensuses;held=$hasHeld;local=$local;heavy=$heavy;known=$known;history=$history;emptyOriginal=$emptyOriginal;second=$second}
+    }
+    ConvertTo-Json -InputObject $out -Compress
+  `,[isolatedMutexSources()[0]]);
+  for(const row of result){assert.equal(row.recovered,false,row.mode);if(row.mode!=='valid'){assert.ok(row.length<=2,row.mode);assert.equal(row.second,false,row.mode)}}
+  const valid=result.at(-1);assert.ok(valid.length>2);assert.equal(valid.firstCensuses,3);assert.equal(valid.held,true);assert.equal(valid.local,false);assert.equal(valid.heavy,false);assert.equal(valid.known,false);assert.equal(valid.history,'UNKNOWN');assert.equal(valid.emptyOriginal,true);assert.equal(valid.second,true);
+});
