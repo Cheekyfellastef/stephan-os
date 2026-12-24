@@ -1,4 +1,5 @@
 import { STEPHANOS_LAW_IDS } from "../shared/runtime/stephanosLaws.mjs";
+import { beginModuleDiagnosticBatch } from "./module_diagnostic_batch.js";
 
 const loadedModules = [];
 const moduleStates = {};
@@ -124,7 +125,7 @@ async function loadModuleFromPath(modulePath, context, options = {}) {
   });
 
   console.log("Loaded module:", moduleDefinition.id);
-  context?.eventBus?.emit("module:loaded", moduleDefinition);
+  context?.eventBus?.emit("module:loaded", moduleDefinition, options.diagnosticBatch?.nextMetadata());
 
   return loadedEntry;
 }
@@ -173,22 +174,27 @@ export function registerModulePath(modulePath) {
 }
 
 export async function loadModules(context) {
-  moduleRegistry = await fetchRegistry();
+  const diagnostics = beginModuleDiagnosticBatch(context);
+  try {
+    moduleRegistry = await fetchRegistry();
 
-  for (const moduleEntry of moduleRegistry) {
-    const modulePath = resolveModulePath(moduleEntry);
+    for (const moduleEntry of moduleRegistry) {
+      const modulePath = resolveModulePath(moduleEntry);
 
-    if (!modulePath) {
-      console.warn("Skipping module with no path", moduleEntry);
-      continue;
+      if (!modulePath) {
+        console.warn("Skipping module with no path", moduleEntry);
+        continue;
+      }
+
+      try {
+        await loadModuleFromPath(modulePath, context, { diagnosticBatch: diagnostics });
+      } catch (err) {
+        console.error("Module load error:", modulePath, err);
+        emitModuleFailure(context, modulePath, modulePath, err?.message || "Module load failed", err);
+      }
     }
-
-    try {
-      await loadModuleFromPath(modulePath, context);
-    } catch (err) {
-      console.error("Module load error:", modulePath, err);
-      emitModuleFailure(context, modulePath, modulePath, err?.message || "Module load failed", err);
-    }
+  } finally {
+    diagnostics.settle();
   }
 }
 
