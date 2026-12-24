@@ -1,3 +1,5 @@
+import { useEffect, useReducer } from 'react';
+
 // Core dimension labels for capability vector
 const DIMENSION_LABELS = Object.freeze({
   'reasoning-quality': 'Reason',
@@ -179,6 +181,95 @@ export function readAgentsProgrammeEvidence(feed, now = Date.now()) {
   };
 }
 
+/** Earliest inclusive evidence expiry plus one millisecond; display refresh only. */
+export function nextAgentsProgrammeRefreshAt(feed, now = Date.now()) {
+  const evidence = readAgentsProgrammeEvidence(feed, now);
+  if (!evidence?.current) return null;
+  const overview = feed.projection.goalBuildConveyorOverview;
+  const globalExpiry = time(overview.generatedAtUtc) + overview.maxAgeMs;
+  const deadlines = [globalExpiry];
+  for (const stage of overview.stages) {
+    if (['PROVEN', 'BLOCKED'].includes(stage.state)) deadlines.push(time(stage.expiresAtUtc));
+    else if (stage.operational?.truth === 'CURRENT') deadlines.push(time(stage.operational.expiresAtUtc));
+  }
+  if (evidence.currentBlocker) {
+    deadlines.push(Number.isInteger(overview.bottleneck.gateId)
+      ? time(overview.bottleneck.expiresAtUtc) : time(overview.buildExpiresAtUtc));
+  }
+  const earliest = Math.min(...deadlines.filter(deadline => Number.isFinite(deadline)
+    && deadline >= now && deadline <= globalExpiry));
+  return Number.isFinite(earliest) ? Math.floor(earliest) + 1 : null;
+}
+
+// A browser document retains only the newest qualified display generation, not
+// payloads or private data. Key by the source timestamp, not object identity:
+// polling, an equivalent object, or a route remount cannot revive expired truth.
+let latestProgrammeDisplayClock = null;
+function observedProgrammeDisplayNow(feed) {
+  const wallNow = Date.now();
+  // No mutable clock shared between server-side renders or pure fixture calls.
+  if (typeof window === 'undefined') return wallNow;
+  const monotonicNow = performance.now();
+  const generation = time(feed?.projection?.goalBuildConveyorOverview?.generatedAtUtc);
+  const previous = latestProgrammeDisplayClock;
+  const elapsedNow = previous
+    ? previous.wallAt + Math.floor(Math.max(0, monotonicNow - previous.monotonicAt))
+    : wallNow;
+  const retainedNow = Math.max(wallNow, elapsedNow);
+
+  // Accept a genuinely newer generation only at a valid local wall observation.
+  // Do not let malformed or future-dated payloads advance the display clock.
+  if (!previous || generation > previous.generation) {
+    if (!readAgentsProgrammeEvidence(feed, wallNow)) return wallNow;
+    latestProgrammeDisplayClock = { generation, wallAt: wallNow, monotonicAt: monotonicNow };
+    return wallNow;
+  }
+  if (!readAgentsProgrammeEvidence(feed, retainedNow)) return wallNow;
+  if (generation < previous.generation) {
+    // The older generation has been superseded, so it can only be historical.
+    // 600000 is the existing maximum accepted overview age.
+    return Math.max(retainedNow, generation + 600001);
+  }
+
+  // Clock corrections cannot move a retained generation backward. Monotonic
+  // elapsed time also ensures subsequent timers progress after a wall rollback.
+  if (wallNow > elapsedNow) {
+    latestProgrammeDisplayClock = { generation, wallAt: wallNow, monotonicAt: monotonicNow };
+  }
+  return retainedNow;
+}
+
+function useProgrammeEvidenceRefresh(feed) {
+  const [, refresh] = useReducer(revision => revision + 1, 0);
+  useEffect(() => {
+    let timer = null;
+    let disposed = false;
+    const schedule = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      if (disposed) return;
+      const now = observedProgrammeDisplayNow(feed);
+      const deadline = nextAgentsProgrammeRefreshAt(feed, now);
+      if (deadline !== null) timer = setTimeout(recheck, Math.max(1, deadline - now));
+    };
+    const recheck = () => {
+      if (disposed) return;
+      refresh();
+      schedule();
+    };
+    // Refresh now in case a hidden/background tab missed a timer or the feed changed.
+    recheck();
+    document.addEventListener('visibilitychange', recheck);
+    window.addEventListener('focus', recheck);
+    return () => {
+      disposed = true;
+      if (timer !== null) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', recheck);
+      window.removeEventListener('focus', recheck);
+    };
+  }, [feed]);
+  return observedProgrammeDisplayNow(feed);
+}
 function CanonicalProgrammeStages({ evidence }) {
   const hasCounts = evidence.classifications.some(metric => metric.count !== null);
   return (
@@ -370,7 +461,8 @@ export default function AgentsWorkspaceCanvas({
   const stats = view?.stats || {};
 
   // Extract deluxe data from view
-  const programmeEvidence = readAgentsProgrammeEvidence(dashboardFeed);
+  const programmeNow = useProgrammeEvidenceRefresh(dashboardFeed);
+  const programmeEvidence = readAgentsProgrammeEvidence(dashboardFeed, programmeNow);
   const blockers = Array.isArray(view?.blockers) ? view.blockers : null;
   const proofs = Array.isArray(view?.proofs) ? view.proofs : null;
   const timelineEvents = Array.isArray(view?.timeline) ? view.timeline : [];
