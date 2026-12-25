@@ -270,7 +270,8 @@ test('real Windows oversized move stdin is refused pre-mutation without native c
   const script = fileURLToPath(new URL('../../scripts/windows/sovereign-move-file.ps1', import.meta.url));
   // No valid request or native helper is supplied, so oversized data must
   // be rejected before JSON parsing or Add-Type is ever reached.
-  const run = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-File', script], {
+  const run = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+    Buffer.from(readFileSync(script, 'utf8'), 'utf16le').toString('base64')], {
     input: ' '.repeat(131073), encoding: 'utf8', windowsHide: true,
     timeout: 20_000, maxBuffer: 65536,
   });
@@ -457,7 +458,7 @@ test('Windows nonregular files, hard links, junction parents and oversized input
   });
 });
 
-test('Windows native validation independently refuses cross-directory and case-only requests', WINDOWS, async () => {
+test('Windows default native validation independently refuses cross-directory and case-only requests', WINDOWS, async () => {
   await withDirectory(async root => {
     const other = join(root, 'other'); await mkdir(other);
     const source = join(root, 'source.txt'); await writeFile(source, 'source');
@@ -485,5 +486,107 @@ test('a real Windows rename with a lost terminal is UNKNOWN and is never replaye
     } });
     assert.equal(result.ok, false); assert.equal(result.mutationState, 'UNKNOWN'); assert.equal(result.retryAllowed, false);
     assert.equal(spawns, 1); assert.equal(await readFile(destination, 'utf8'), 'source'); await assert.rejects(lstat(source), { code: 'ENOENT' });
+  });
+});
+
+const across = { ...REQUEST, destination: 'C:\\other\\from.txt', verifiedContentTransfer: true };
+test('transfer requires explicit opt-in, matching leaf, different parents and same drive', () => {
+  assert.deepEqual(validate(across), { ok: true, args: across });
+  for (const change of [{ verifiedContentTransfer: 'true' }, { verifiedContentTransfer: false },
+    { verifiedContentTransfer: undefined }, { destination: REQUEST.destination },
+    { destination: 'D:\\other\\from.txt' }, { destination: 'C:\\other\\alias.txt' },
+    { destination: 'C:\\Windows\\from.txt' }, { destination: 'C:\\other\\..\\from.txt' }])
+    assert.equal(validate({ ...across, ...change }).ok, false);
+  assert.equal(validate({ ...REQUEST, destination: across.destination }).ok, false);
+});
+
+test('transfer proof requires two distinct files and folders on one volume and truthful effects', async () => {
+  const proof = good(across, { destinationParentIdentity: '12345678:0000000000000011',
+    destinationIdentity: '12345678:0000000000000043', atomicRename: false, sameParent: false,
+    destinationFlushed: true, sourceAbsent: true, metadataPreserved: false, bytesRead: 3 * PAYLOAD.length });
+  for (const bad of [{ sourceAbsent: false }, { destinationFlushed: false }, { atomicRename: true },
+    { sameParent: true }, { destinationParentIdentity: proof.sourceParentIdentity },
+    { destinationIdentity: proof.identity }, { destinationIdentity: '99999999:0000000000000043' },
+    { metadataPreserved: true }, { bytesRead: 2 * PAYLOAD.length }]) {
+    const result = await move(across, { platform: 'win32', spawnFn: () => terminal({ ...proof, ...bad }) });
+    assert.equal(result.mutationState, 'UNKNOWN'); assert.equal(result.retryAllowed, false);
+  }
+});
+
+test('Windows transfers content only, including empty files, with verified source absence', WINDOWS, async () => {
+  await withDirectory(async root => {
+    const dir = join(root, 'target'); await mkdir(dir);
+    for (const bytes of [Buffer.alloc(0), Buffer.from([0, 255, 17]), Buffer.alloc(LIMITS.fileBytes, 7)]) {
+      const name = String(bytes.length) + '-\u00e9.txt';
+      const source = join(root, name), destination = join(dir, name);
+      await writeFile(source, bytes);
+      const result = await move({ source, destination, expectedSha256: digest(bytes), verifiedContentTransfer: true });
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(result.atomicRename, false); assert.equal(result.sourceAbsent, true);
+      assert.notEqual(result.identity, result.destinationIdentity);
+      assert.equal(result.bytesRead, bytes.length * 3);
+      assert.equal(digest(await readFile(destination)), digest(bytes));
+      await assert.rejects(lstat(source), { code: 'ENOENT' });
+    }
+  });
+});
+
+test('Windows transfer refuses collisions, hard links, ADS, wrong hashes and junctions', WINDOWS, async () => {
+  await withDirectory(async root => {
+    const dir = join(root, 'target'); await mkdir(dir);
+    const alias = join(root, 'alias'); await symlink(dir, alias, 'junction');
+    for (const kind of ['collision', 'link', 'stream', 'hash', 'junction']) {
+      const source = join(root, kind), destination = join(kind === 'junction' ? alias : dir, kind);
+      await writeFile(source, PAYLOAD);
+      if (kind === 'link') await link(source, join(root, 'another'));
+      if (kind === 'collision') await writeFile(destination, 'keep');
+      if (kind === 'stream') await writeFile(source + ':extra', 'keep');
+      const result = await move({ source, destination, verifiedContentTransfer: true,
+        expectedSha256: digest(kind === 'hash' ? 'wrong' : PAYLOAD) });
+      assert.equal(result.mutationState, 'NOT_STARTED', JSON.stringify(result));
+      assert.equal(await readFile(source, 'utf8'), PAYLOAD);
+      if (kind === 'stream') assert.equal(await readFile(source + ':extra', 'utf8'), 'keep');
+      if (kind === 'collision') assert.equal(await readFile(destination, 'utf8'), 'keep');
+      else await assert.rejects(lstat(destination), { code: 'ENOENT' });
+    }
+  });
+});
+
+test('Windows transfer retains destination pin and never replaces a late arrival', WINDOWS, async () => {
+  await withDirectory(async root => {
+    const dir = join(root, 'target'); await mkdir(dir);
+    const source = join(root, 'x.txt'), destination = join(dir, 'x.txt');
+    await writeFile(source, PAYLOAD);
+    const proof = nativeFixture(String.raw`
+$scope=[SovereignFileMoveV1]::new($r.source,$r.destination,$r.expectedSha256,$true)
+try {
+ $held=$false
+ try {[IO.Directory]::Move($r.dir,($r.dir+'-other'))} catch {$held=$true}
+ [IO.File]::WriteAllText($r.destination,'keep')
+ $refused=$false
+ try {$scope.Move()|Out-Null} catch {$refused=$true}
+ @{held=$held;refused=$refused;stage=$scope.Stage}|ConvertTo-Json -Compress
+} finally {$scope.Dispose()}
+`, { source, destination, dir, expectedSha256: digest(PAYLOAD) });
+    assert.deepEqual(proof, { held: true, refused: true, stage: 'CREATE_COPY' });
+    assert.equal(await readFile(source, 'utf8'), PAYLOAD);
+    assert.equal(await readFile(destination, 'utf8'), 'keep');
+  });
+});
+
+test('a lost Windows transfer receipt remains UNKNOWN without a second attempt', WINDOWS, async () => {
+  await withDirectory(async root => {
+    const dir = join(root, 'target'); await mkdir(dir);
+    const source = join(root, 'transfer.txt'), destination = join(dir, 'transfer.txt');
+    await writeFile(source, PAYLOAD);
+    let calls = 0;
+    const result = await move({ source, destination, expectedSha256: digest(PAYLOAD), verifiedContentTransfer: true },
+      { spawnFn(...args) {
+        calls++; const child = spawn(...args);
+        child.stdout.on('data', chunk => chunk.fill(32)); return child;
+      } });
+    assert.equal(calls, 1); assert.equal(result.mutationState, 'UNKNOWN'); assert.equal(result.retryAllowed, false);
+    assert.equal(await readFile(destination, 'utf8'), PAYLOAD);
+    await assert.rejects(lstat(source), { code: 'ENOENT' });
   });
 });

@@ -62,10 +62,10 @@ test('partial rename cannot close the move gap or become an authenticated learni
   assert.equal(result.learningCandidates.length, 0);
   assert.equal(result.newlyProvenParityCount, 0);
   assert.equal(result.plans[0].primitive, SOVEREIGN_COMMANDER_PRIMITIVE.MUTATE_BOUNDED);
-  assert.equal(result.plans[0].partialScope, 'SAME_PARENT_REGULAR_FILE_RENAME_NO_REPLACE');
+  assert.equal(result.plans[0].partialScope, 'SAME_PARENT_RENAME_OR_VERIFIED_SAME_VOLUME_CONTENT_TRANSFER_NO_REPLACE');
   assert.equal(result.plans[0].runtimeParityProven, false);
   assert.equal(result.skillForgeCandidates[0].partialScope, result.plans[0].partialScope);
-  assert.equal(result.skillForgeCandidates[0].parityGapReason, 'CROSS_DIRECTORY_FILE_MOVE_UNQUALIFIED');
+  assert.equal(result.skillForgeCandidates[0].parityGapReason, 'METADATA_PRESERVING_CROSS_DIRECTORY_MOVE_UNQUALIFIED');
   assert.equal(result.skillForgeCandidates[0].atomicContentCasProven, false);
 });
 
