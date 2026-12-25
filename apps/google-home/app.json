@@ -1,0 +1,11 @@
+{
+  "name": "Google Home",
+  "icon": "🏠",
+  "entry": "index.html",
+  "type": "system",
+  "packaging": "classic-static",
+  "launchStrategy": "navigate",
+  "description": "Google Home management workspace. Connection and device inventory are not yet available in Stephanos.",
+  "launcherBadges": ["Not connected", "Inventory unknown"],
+  "launcherActionLabel": "Open Google Home workspace"
+}
