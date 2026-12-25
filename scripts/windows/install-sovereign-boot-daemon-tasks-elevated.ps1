@@ -5,6 +5,7 @@ param(
     [string]$ExpectedHead,
 
     [switch]$OperatorApproved,
+    [switch]$InspectPrelogin,
     [switch]$ElevatedChild
 )
 
@@ -221,6 +222,145 @@ function Get-BootTaskProof {
         preLoginExecutionProven = $false
         bootSafe = [bool]$bootSafe
     }
+}
+
+if ($InspectPrelogin) {
+    if ($ElevatedChild -or $OperatorApproved -or (Test-Administrator)) {
+        throw 'INSPECTION_REQUIRES_UNELEVATED_READ_ONLY_MODE'
+    }
+    $relativeHelper = 'scripts/windows/prepare-sovereign-prelogin-v1.ps1'
+    $fixedSourcePaths += $relativeHelper
+    Assert-CanonicalSource
+    $helper = Join-Path $repoRoot $relativeHelper
+    $expectedBlob = ((Invoke-Fixed -Executable $gitExe -Arguments @('-C', $repoRoot, 'rev-parse', ('HEAD:' + $relativeHelper))).Output -join '').Trim()
+    $localBlob = ((Invoke-Fixed -Executable $gitExe -Arguments @('-C', $repoRoot, 'hash-object', '--', $relativeHelper)).Output -join '').Trim()
+    if ($expectedBlob -cne $localBlob -or $expectedBlob -cnotmatch '^[0-9a-f]{40}if (-not $OperatorApproved) { Stop-Bootstrap 'EXACT_OPERATOR_APPROVAL_REQUIRED' -Persist:$ElevatedChild }
+if (-not (Test-Path -LiteralPath $powerShellExe -PathType Leaf)) { Stop-Bootstrap 'FIXED_POWERSHELL_EXECUTABLE_MISSING' -Persist:$ElevatedChild }
+if (-not (Test-Path -LiteralPath $wscriptExe -PathType Leaf)) { Stop-Bootstrap 'FIXED_WSCRIPT_EXECUTABLE_MISSING' -Persist:$ElevatedChild }
+
+if (-not (Test-Administrator)) {
+    if ($ElevatedChild) { Stop-Bootstrap 'BOOT_TASK_ELEVATION_NOT_EFFECTIVE' -Persist }
+    Remove-Item -LiteralPath $receiptPath -Force -ErrorAction SilentlyContinue
+    $quotedScriptPath = '"' + $scriptPath + '"'
+    $brokerArguments = @(
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy', 'Bypass',
+        '-File', $quotedScriptPath,
+        '-ExpectedHead', $expectedHeadLower,
+        '-OperatorApproved',
+        '-ElevatedChild'
+    )
+    try {
+        $broker = Start-Process -FilePath $powerShellExe -ArgumentList $brokerArguments -Verb RunAs -WindowStyle Hidden -Wait -PassThru
+    } catch {
+        Stop-Bootstrap 'BOOT_TASK_ELEVATION_CANCELLED_OR_FAILED'
+    }
+    $receiptDeadline = [DateTimeOffset]::UtcNow.AddSeconds(20)
+    while (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf) -and [DateTimeOffset]::UtcNow -lt $receiptDeadline) {
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) {
+        Stop-Bootstrap 'BOOT_TASK_ELEVATED_RECEIPT_MISSING'
+    }
+    try {
+        $json = Get-Content -LiteralPath $receiptPath -Raw -Encoding UTF8
+        $receipt = $json | ConvertFrom-Json -ErrorAction Stop
+        if ([string]$receipt.schemaVersion -ne 'stephanos.sovereign-boot-daemon-bootstrap.v1' -or [string]$receipt.expectedHead -ne $expectedHeadLower) {
+            Stop-Bootstrap 'BOOT_TASK_ELEVATED_RECEIPT_INVALID'
+        }
+        $json.Trim()
+        exit $broker.ExitCode
+    } finally {
+        Remove-Item -LiteralPath $receiptPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Assert-CanonicalSource
+
+$commanderInstaller = Join-Path $repoRoot 'scripts\windows\install-sovereign-commander.ps1'
+$desktopCommanderInstaller = Join-Path $repoRoot 'scripts\windows\install-desktop-commander-watchdog.ps1'
+$recoveryInstaller = Join-Path $repoRoot 'scripts\windows\install-battle-bridge-recovery-mesh.ps1'
+$commanderRaw = (& $powerShellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $commanderInstaller -StartNow 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { Stop-Bootstrap 'SOVEREIGN_COMMANDER_ELEVATED_INSTALL_FAILED' -Persist }
+$desktopCommanderRaw = (& $powerShellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $desktopCommanderInstaller -StartNow 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { Stop-Bootstrap 'DESKTOP_COMMANDER_ELEVATED_INSTALL_FAILED' -Persist }
+$recoveryRaw = (& $powerShellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $recoveryInstaller -StartNow 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { Stop-Bootstrap 'RECOVERY_MESH_ELEVATED_INSTALL_FAILED' -Persist }
+
+try {
+    $commanderReceipt = $commanderRaw | ConvertFrom-Json -ErrorAction Stop
+    $desktopCommanderReceipt = $desktopCommanderRaw | ConvertFrom-Json -ErrorAction Stop
+    $recoveryReceipt = $recoveryRaw | ConvertFrom-Json -ErrorAction Stop
+} catch {
+    Stop-Bootstrap 'BOOT_TASK_INSTALL_RECEIPT_INVALID' -Persist
+}
+if (-not (Test-BootInstallerReceipt -Receipt $commanderReceipt -Kind Commander)) {
+    Stop-Bootstrap 'SOVEREIGN_COMMANDER_ELEVATED_INSTALL_UNPROVEN' -Persist
+}
+if (-not (Test-BootInstallerReceipt -Receipt $desktopCommanderReceipt -Kind DesktopCommander)) {
+    Stop-Bootstrap 'DESKTOP_COMMANDER_ELEVATED_INSTALL_UNPROVEN' -Persist
+}
+if (-not (Test-BootInstallerReceipt -Receipt $recoveryReceipt -Kind RecoveryMesh)) {
+    Stop-Bootstrap 'RECOVERY_MESH_ELEVATED_INSTALL_UNPROVEN' -Persist
+}
+
+$launcherPath = Join-Path $repoRoot 'scripts\windows\run-stephanos-scheduled-task-windowless.vbs'
+$quotedLauncher = '"' + $launcherPath + '"'
+try {
+    $commanderProof = Get-BootTaskProof -TaskName 'Stephanos Sovereign Commander' -ExpectedArguments ("//B //NoLogo {0} sovereign-commander-watchdog" -f $quotedLauncher) -RequiresInteractiveOperator
+    $desktopCommanderProof = Get-BootTaskProof -TaskName 'Stephanos Commander Watchdog' -ExpectedArguments ("//B //NoLogo {0} desktop-commander-watchdog" -f $quotedLauncher)
+    $recoveryProof = Get-BootTaskProof -TaskName 'Stephanos Battle Bridge Recovery Mesh' -ExpectedArguments ("//B //NoLogo {0} recovery-mesh" -f $quotedLauncher)
+    $guardianProof = Get-BootTaskProof -TaskName 'Stephanos Battle Bridge Recovery Mesh Guardian' -ExpectedArguments ("//B //NoLogo {0} recovery-mesh-guardian" -f $quotedLauncher)
+} catch {
+    Stop-Bootstrap 'BOOT_TASK_DEFINITION_UNREADABLE' -Persist
+}
+$allConfigurationsVerified = $commanderProof.configurationVerified -and $desktopCommanderProof.configurationVerified -and $recoveryProof.configurationVerified -and $guardianProof.configurationVerified
+if (-not $allConfigurationsVerified) { Stop-Bootstrap 'BOOT_TASK_LIFECYCLE_PROOF_FAILED' -Persist }
+
+Write-Receipt -Persist -Payload ([ordered]@{
+    schemaVersion = 'stephanos.sovereign-boot-daemon-bootstrap.v1'
+    ok = $true
+    finalVerdict = 'SOVEREIGN_DAEMON_TASK_CONFIGURATION_VERIFIED'
+    blocker = ''
+    expectedHead = $expectedHeadLower
+    elevated = $true
+    oneTimeElevationOnly = $true
+    tasks = @($commanderProof, $desktopCommanderProof, $recoveryProof, $guardianProof)
+    requiresInteractiveLogon = $true
+    normalOperatorRuntimeProven = $false
+    preLoginExecutionProven = $false
+    runtimeActivationGranted = $false
+    visiblePowerShellRequired = $false
+    arbitraryShellAllowed = $false
+    arbitraryTaskNameAllowed = $false
+    mergeAuthority = $false
+    pcRestartAuthority = $false
+    credentialExported = $false
+    sourceMutationAllowed = $false
+    standingElevatedTaskCreated = $false
+})
+exit 0
+) { throw 'PRELOGIN_HELPER_MISMATCH' }
+    . $helper
+    $inventory = @(Get-SovereignBootInventoryV1)
+    if ($inventory.Count -ne 6) { throw 'PRELOGIN_INVENTORY_INCOMPLETE' }
+    $summary = foreach ($row in $inventory) {
+        [ordered]@{
+            slot = $row.Slot
+            migrationHold = [string]$row.MigrationHold
+            changeRequired = [bool]$row.ChangeRequired
+        }
+    }
+    Assert-CanonicalSource
+    [ordered]@{
+        schema = 'stephanos.prelogin.inspection.v1'
+        head = $expectedHeadLower
+        tasks = @($summary)
+        preloginProven = $false
+        rebootAllowed = $false
+    } | ConvertTo-Json -Depth 4 -Compress
+    exit 0
 }
 
 Assert-CanonicalSource
