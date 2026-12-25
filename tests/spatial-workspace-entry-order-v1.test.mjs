@@ -9,8 +9,8 @@ import { getCorridorGuidance, resolveHolodeckMultiRegionMovement } from '../apps
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { createLivingDeckWorld, livingDeckDesktopAllowed } from '../apps/spatial-bridge/living-deck-world-v1.mjs';
-import { createClosedFreightDemo } from '../apps/spatial-bridge/living-deck-closed-freight-demo-v1.mjs';
+import { livingDeckDesktopAllowed } from '../apps/spatial-bridge/living-deck-world-v1.mjs';
+import { createManufacturingUnifiedWorld,createClosedManufacturingFreightDemo,LOWER as MANUFACTURING_FLOOR } from '../apps/spatial-bridge/manufacturing-deck-world-v1.mjs';
 import { attachPreviewCameraControls } from '../apps/spatial-bridge/preview-camera-controls.mjs';
 import { attachGateSoundPreview, createGateLocalSoundPilot, GATE_SOUND_ANCHOR } from '../apps/spatial-bridge/gate-local-sound-pilot.mjs';
 import {
@@ -105,7 +105,7 @@ function inGateCamera() {
 
 // Execute the page's actual preview owner; only the browser/GL boundary is a
 // fixture. This proves scheduling and ownership, not real GPU restoration.
-function previewFixture() {
+function previewFixture({finePointer=true}={}) {
   const start = html.indexOf('    const selectedCube = ');
   const end = html.indexOf("    document.getElementById('preview-cube').addEventListener", start);
   assert.ok(start > 0 && end > start);
@@ -149,7 +149,7 @@ function previewFixture() {
       return elements.get(id);
     } });
   const window = new EventTarget(); window.devicePixelRatio = 1;
-  const pointerMedia=Object.assign(new EventTarget(),{matches:true});
+  const pointerMedia=Object.assign(new EventTarget(),{matches:finePointer});
   window.matchMedia=query=>{assert.equal(query,'(hover: hover) and (pointer: fine)');return pointerMedia;};
   document.defaultView = window;
   canvas.ownerDocument = document;
@@ -168,7 +168,7 @@ function previewFixture() {
   const context = vm.createContext({ canvas, document, window, comfort, furniture,
     cubeScene, workspaceEntry, client, navigator:{userAgent:'desktop fixture',platform:'Win32',maxTouchPoints:0},
     enterButton:document.getElementById('enter-holodeck'), lastCapability:{immersiveSupported:true},
-    createLivingDeckWorld,livingDeckDesktopAllowed,createClosedFreightDemo,gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
+    createManufacturingUnifiedWorld,livingDeckDesktopAllowed,createClosedManufacturingFreightDemo,MANUFACTURING_FLOOR,gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
     attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles, createFrameRateCubeMeter,
     previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
     screen: { render() {} }, stopMicTest() { calls.micStops++; },
@@ -725,13 +725,13 @@ test('optional texture preserves null compatibility and accepts decoded canvas-l
 });
 
 test('preview walk advances through the shared corridor, pauses while XR owns the canvas, and exits to the preserved camera',()=>{
-  const h=previewFixture(),toggle=h.document.getElementById('preview-walk-mode');
+  const h=previewFixture({finePointer:false}),toggle=h.document.getElementById('preview-walk-mode');
   const location=h.document.getElementById('preview-walk-location');
   const keyboard=h.document.getElementById('comfort-preview'),cubes=h.document.getElementById('cube-inspect');
   assert.equal(h.owner.draw(),true);
   const original=JSON.stringify(h.owner.renderer().camera.eye);
   h.event(toggle,'click');
-  assert.equal(toggle.textContent,'Stop walking');
+  assert.equal(toggle.textContent,'Stop lower-room preview');
   assert.equal(location.textContent,'Holodeck');
   assert.equal(keyboard.disabled,true);assert.equal(cubes.disabled,true);
   const forward=h.walkButtons[0], areas=[];
@@ -743,7 +743,7 @@ test('preview walk advances through the shared corridor, pauses while XR owns th
   h.ownership(true,true);h.event(forward,'click');
   assert.equal(JSON.stringify(h.owner.renderer().camera.eye),reached);
   h.ownership(false);h.event(toggle,'click');
-  assert.equal(toggle.textContent,'Walk through rooms');assert.equal(location.hidden,true);
+  assert.equal(toggle.textContent,'Walk lower rooms (limited preview)');assert.equal(location.hidden,true);
   assert.equal(h.sound.button.disabled,true,'leaving the Gate invalidates the sound control');
   assert.equal(keyboard.disabled,false);assert.equal(cubes.disabled,false);
   assert.equal(JSON.stringify(h.owner.renderer().camera.eye),original);
@@ -908,4 +908,21 @@ test('first-open entry remains visibly disabled until bound capability is ready'
   busy=true;
   context.apply({immersiveSupported:true,webxrAvailable:true,device:'Quest/browser',reason:'supported'});
   assert.equal(enterButton.disabled,true);
+});
+
+test('normal supported desktop shows one unified walk entrance and the hidden limited route cannot enter',()=>{
+  const desktop=previewFixture();desktop.owner.play();
+  assert.equal(desktop.owner.draw(),true);
+  const limited=desktop.document.getElementById('preview-walk-mode'),unified=desktop.document.getElementById('living-deck-walk');
+  assert.equal(limited.hidden,true);assert.equal(limited.disabled,true);
+  assert.equal(unified.hidden,false);assert.equal(unified.disabled,false);
+  assert.equal(unified.textContent,'Walk Spatial Workspace');
+  const before=JSON.stringify(desktop.owner.renderer().camera.eye);
+  desktop.event(limited,'click');
+  assert.equal(JSON.stringify(desktop.owner.renderer().camera.eye),before);
+  const fallback=previewFixture({finePointer:false});fallback.owner.play();
+  assert.equal(fallback.owner.draw(),true);
+  assert.equal(fallback.document.getElementById('living-deck-walk').hidden,true);
+  const lower=fallback.document.getElementById('preview-walk-mode');
+  assert.equal(lower.hidden,false);assert.equal(lower.textContent,'Walk lower rooms (limited preview)');
 });

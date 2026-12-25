@@ -228,12 +228,12 @@ test('normal source retains preview renderer/controls; sound tracks one draw cam
   assert.match(entry,/import \{ createHolodeckAudioControls \} from '\.\/holodeck-audio-v1\.mjs';/);
   assert.match(entry,/id="preview-walk-mode" aria-pressed="false" disabled/);
   assert.match(entry,/id="audio-test-speakers"/);
-  assert.match(entry,/const frameCamera = previewControls\.getCamera[^;]+;\s*previewRenderer\.drawPreview\(\{ cube:\{cubes,frameRateSample\}, \.\.\.frameCamera,freightHeight:freightDemo\?\.snapshot\(\)\.height\?\?0 \}\)/);
+  assert.match(entry,/const frameCamera = previewControls\.getCamera[^;]+;\s*previewRenderer\.drawPreview\(\{ cube:\{cubes,frameRateSample\}, \.\.\.frameCamera,freightHeight:freightDemo\?\.snapshot\(\)\.height\?\?MANUFACTURING_FLOOR \}\)/);
   assert.equal((entry.match(/gatePreviewSound\.updateFrame/g)||[]).length,1);
   assert.match(entry,/if \(document.hidden\) \{ gatePreviewSound\.pause\(\)/);
   assert.match(entry,/if\(event.persisted\)gatePreviewSound\.pause\(\);else gatePreviewSound\.dispose\(\)/);
   assert.match(entry,/immersiveActive = true;\s*gatePreviewSound\.pause\(\)/);
-  assert.match(cache,/const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v36';/);
+  assert.match(cache,/const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v37';/);
   assert.match(cache,/'\.\/gate-local-sound-pilot\.mjs'/);
   assert.doesNotMatch(source,/getUserMedia|enumerateDevices|MediaRecorder|getDisplayMedia|\bfetch\(|getViewerPose|requestAnimationFrame/);
 });

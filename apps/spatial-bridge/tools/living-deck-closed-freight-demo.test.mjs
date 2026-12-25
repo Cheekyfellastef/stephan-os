@@ -34,8 +34,8 @@ test('isolated dynamic platform exactly replaces parked solid mesh; default/stat
 });
 test('desktop opt-in only, current closed simulation, no XR/cargo changes and audited offline dependencies',()=>{
  const q=fs.readFileSync(new URL('../quest-entry.html',import.meta.url),'utf8'),r=fs.readFileSync(new URL('../holodeck-room-v1.mjs',import.meta.url),'utf8'),w=fs.readFileSync(new URL('../service-worker.js',import.meta.url),'utf8');
- for(const token of ['if(!event.isTrusted||!livingWorld||!desktopDeckAllowed()||!canDrawPreview())return;','livingWorld=null;freightDemo=null;walkPosition=null;','freightControls.hidden=!livingWorld;','freightHeight:freightDemo?.snapshot().height??0','if(worldMode)throw new Error','freightCarDynamic:worldMode','if(height===freightBatch.height)return;'])assert.ok((q+r).includes(token),token);
- assert.match(w,/preview-camera-v36/);for(const path of ['living-deck-closed-freight-demo-v1.mjs','tools/freight-lift-offline-preview/model.mjs'])assert.ok(w.includes("'./"+path+"'"));
+ for(const token of ['if(!event.isTrusted||!livingWorld||!desktopDeckAllowed()||!canDrawPreview())return;','livingWorld=null;freightDemo=null;walkPosition=null;','freightControls.hidden=!livingWorld;','freightHeight:freightDemo?.snapshot().height??MANUFACTURING_FLOOR','if(worldMode)throw new Error','freightCarDynamic:worldMode','if(height===freightBatch.height)return;'])assert.ok((q+r).includes(token),token);
+ assert.doesNotMatch(q,/createClosedFreightDemo/);assert.match(q,/createClosedManufacturingFreightDemo/);assert.match(w,/preview-camera-v37/);for(const path of ['living-deck-closed-freight-demo-v1.mjs','tools/freight-lift-offline-preview/model.mjs'])assert.ok(w.includes("'./"+path+"'"));
 });
 
 test('actual renderer allocates car Position storage once and only updates fixed size subrange on changed heights',()=>{
@@ -43,7 +43,7 @@ test('actual renderer allocates car Position storage once and only updates fixed
  const a=s.indexOf('  const freightBatch=geometry.freightCar?'),b=s.indexOf('  const roomArrays=',a);assert.ok(a>=0&&b>a);
  const g={solidPositions:new Float32Array(108),solidColors:new Float32Array(108),normals:new Float32Array(108),emissions:new Float32Array(36),texCoords:new Float32Array(72)},calls=[],buffers=[];
  let bound;const gl={ARRAY_BUFFER:1,DYNAMIC_DRAW:2,createBuffer:()=>({position:true}),bindBuffer:(_t,h)=>{bound=h;},bufferData:(_t,v)=>calls.push(['store',bound,v.length]),bufferSubData:(_t,offset,v)=>calls.push(['sub',bound,offset,v.length,v[1]])};
- const api=vm.runInNewContext(s.slice(a,b)+'\n({freightBatch,updateFreightCar})',{geometry:{freightCar:g},gl,buffers,buffer:()=>({}),closedFreightPlatformBounds});
+ const api=vm.runInNewContext(s.slice(a,b)+'\n({freightBatch,updateFreightCar})',{geometry:{freightCar:g},gl,buffers,buffer:()=>({}),closedFreightPlatformBounds,unifiedMode:false});
  const handle=api.freightBatch.Position;assert.deepEqual(calls,[['store',handle,108]]);api.updateFreightCar(0);api.updateFreightCar(1);api.updateFreightCar(1);api.updateFreightCar(4.2);
  assert.equal(calls.length,3);assert.deepEqual(calls[1],['sub',handle,0,108,1]);assert.deepEqual(calls[2].slice(0,4),['sub',handle,0,108]);assert.ok(Math.abs(calls[2][4]-4.2)<1e-6);assert.equal(buffers.length,1);
 });
