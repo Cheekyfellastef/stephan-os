@@ -14,10 +14,13 @@ class Element {
     this.className = '';
     this.id = '';
     this._text = '';
+    this.htmlWrites = 0;
   }
   set textContent(value) { this._text = String(value); this.children = []; }
   get textContent() { return this._text + this.children.map(child => child.textContent).join(''); }
+  get innerHTML() { return this._text; }
   set innerHTML(value) {
+    this.htmlWrites++;
     assert.equal(this.ownerDocument.rejectHTML, false, 'saved memory must never be interpreted as HTML');
     this._text = String(value);
     this.children = [];
@@ -165,4 +168,41 @@ test('learning auto-initialization and repeated launcher renders share one timer
   module.startLearningStatusUpdates();
   assert.ok(document.querySelector('.launcher-learning-status'));
   timer.callback();
+});
+
+test('learning banner leaves unchanged status alone and repairs changed or remounted display', async () => {
+  globalThis.document = makeDocument({ rejectHTML: false });
+  const module = await import('./learningStatusIndicator.mjs?learning-display-dedup');
+  const original = flywheelLearningEngine.getImprovementStatus;
+  let status = { patternsDetected: 0, suggestionsAvailable: 0, metrics: {} };
+  flywheelLearningEngine.getImprovementStatus = () => status;
+  try {
+    const banner = document.createElement('div');
+    module.updateLearningStatus(banner);
+    assert.match(banner.innerHTML, /Learning in progress/);
+    for (let i = 0; i < 120; i++) module.updateLearningStatus(banner);
+    assert.equal(banner.htmlWrites, 1, 'one hour of unchanged sampled banner content');
+    status = { patternsDetected: 3, suggestionsAvailable: 2, highPrioritySuggestions: 1, metrics: { suggestionsImplemented: 1 } };
+    module.updateLearningStatus(banner);
+    assert.equal(banner.htmlWrites, 2);
+    assert.match(banner.innerHTML, /3 patterns detected/);
+    assert.match(banner.innerHTML, /2 improvements available/);
+    assert.match(banner.innerHTML, /1 implemented/);
+    module.updateLearningStatus(banner);
+    assert.equal(banner.htmlWrites, 2);
+    banner.innerHTML = 'external replacement';
+    module.updateLearningStatus(banner);
+    assert.equal(banner.htmlWrites, 4);
+    assert.match(banner.innerHTML, /3 patterns detected/);
+    const remounted = document.createElement('div');
+    module.updateLearningStatus(remounted);
+    assert.equal(remounted.htmlWrites, 1);
+    assert.equal(remounted.innerHTML, banner.innerHTML);
+    status = { patternsDetected: 0, suggestionsAvailable: 0, metrics: {} };
+    module.updateLearningStatus(remounted);
+    assert.equal(remounted.htmlWrites, 2);
+    assert.match(remounted.innerHTML, /Learning in progress/);
+  } finally {
+    flywheelLearningEngine.getImprovementStatus = original;
+  }
 });
