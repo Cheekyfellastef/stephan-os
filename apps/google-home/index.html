@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Google Home · Stephanos</title>
+  <link rel="stylesheet" href="./workspace.css">
+</head>
+<body>
+  <main>
+    <nav aria-label="Workspace navigation">
+      <a class="home-link" href="../../index.html">← Return to Command Deck</a>
+    </nav>
+    <header class="intro">
+      <div class="eyebrow">Stephanos · Smart home workspace</div>
+      <h1>Google Home</h1>
+      <p class="lead">A place to see and manage your home's connected devices once a supported connection is available. Your existing Google Home setup is unchanged.</p>
+      <div class="status-strip" aria-label="Current connection summary">
+        <span class="status-dot" aria-hidden="true"></span>
+        <strong>Not connected</strong><span class="divider" aria-hidden="true">·</span>
+        <span>Device inventory unknown</span>
+      </div>
+    </header>
+    <div class="workspace-grid">
+      <section class="panel primary" aria-labelledby="overview-title">
+        <span class="kicker">01 · Overview</span>
+        <h2 id="overview-title">Connection and status</h2>
+        <p>Stephanos does not currently have an authorised Google Home connection. This page does not discover devices or sign in to Google.</p>
+        <dl class="facts">
+          <div><dt>Connection</dt><dd class="warning">Not connected</dd></div>
+          <div><dt>Device inventory</dt><dd>Unknown</dd></div>
+          <div><dt>Last verified update</dt><dd>Not available</dd></div>
+          <div><dt>Device controls</dt><dd>Unavailable</dd></div>
+        </dl>
+      </section>
+      <section class="panel" aria-labelledby="inventory-title">
+        <span class="kicker">02 · Inventory</span>
+        <h2 id="inventory-title">Your devices</h2>
+        <div class="empty-state">
+          <strong>Live inventory not available</strong>
+          <p>Device count, rooms, models, capabilities and last-seen values are unknown. This is not a report that your home has no devices.</p>
+        </div>
+        <p>Google Nest displays and Home/Nest Mini speakers can appear here only after a supported, authorised read-only device feed has been verified.</p>
+      </section>
+      <section class="panel" aria-labelledby="manage-title">
+        <span class="kicker">03 · Management</span>
+        <h2 id="manage-title">Open Google Home</h2>
+        <p>Continue using the official Google Home website or app. Available features depend on Google and your own setup; Stephanos does not manage those devices yet.</p>
+        <a class="action primary-action" href="https://home.google.com/" target="_blank" rel="noopener noreferrer">Open official Google Home ↗</a>
+        <p class="small-note">Opens Google in a new tab. No automatic sign-in, connection, or device request is performed by Stephanos.</p>
+      </section>
+      <section class="panel" aria-labelledby="connect-title">
+        <span class="kicker">04 · Connection readiness</span>
+        <h2 id="connect-title">Connect Stephanos</h2>
+        <p id="connection-requirement">Connection setup is unavailable until a supported adapter and an explicit authorisation path have been established. No credentials are requested here.</p>
+        <button class="action unavailable" type="button" disabled aria-describedby="connection-requirement">Configure connection — unavailable</button>
+        <p class="small-note">Shared AI device visibility, playback, volume, announcements and display casting are unavailable in this workspace.</p>
+      </section>
+    </div>
+    <section class="next-panel" aria-labelledby="next-title">
+      <div class="eyebrow">Next integration step · Not implemented</div>
+      <h2 id="next-title">Read-only device visibility first</h2>
+      <ol>
+        <li>Qualify an existing supported connection method with no mandatory paid service.</li>
+        <li>With your explicit authorisation, verify the device inventory before offering any controls.</li>
+        <li>Show actual device state and limitations before requesting any individual action.</li>
+      </ol>
+      <p class="small-note">No connection or background automation is running from this page.</p>
+    </section>
+  </main>
+</body>
+</html>
