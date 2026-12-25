@@ -46,6 +46,7 @@ function mode(modeName) {
   document.querySelectorAll('[data-vr-mode]').forEach((button) => {
     button.classList.toggle('active', button.dataset.vrMode === modeName);
   });
+  renderLearningRiver();
 }
 
 function button(label, modeName) {
@@ -480,10 +481,12 @@ function renderReadiness() {
   }
 }
 
+const learningRiverRenderState = new WeakMap();
+
 function renderLearningRiver() {
+  if (document.visibilityState === 'hidden' || document.body.classList.contains('vr-lab-deep-mode')) return;
   const river = document.querySelector('#vr-learning-river .vr-learning-river');
   if (!river) return;
-  clear(river);
   const feed = globalThis.__STEPHANOS_VR_PLAYTEST_LIVE_FEED__;
   const spatial = globalThis.__STEPHANOS_SPATIAL_WORKSPACE_TELEMETRY__;
   const latest = feed?.vrResearchLab?.latest;
@@ -514,11 +517,19 @@ function renderLearningRiver() {
     },
   ];
 
-  for (const step of steps) {
+  const displayed = steps.map(step => ({ title: step.title, text: compact(step.text, 190) }));
+  const signature = JSON.stringify(displayed);
+  const previous = learningRiverRenderState.get(river);
+  // Keep identical rendered children. Compare real DOM serialization so an
+  // external modification or remount does not leave stale display content.
+  if (previous?.signature === signature && river.innerHTML === previous.serialized) return;
+  clear(river);
+  for (const step of displayed) {
     const box = el('div', 'vr-river-step');
-    box.append(el('strong', '', step.title), el('p', '', compact(step.text, 190)));
+    box.append(el('strong', '', step.title), el('p', '', step.text));
     river.append(box);
   }
+  learningRiverRenderState.set(river, { signature, serialized: river.innerHTML });
 }
 
 function renderKpis() {
@@ -576,6 +587,9 @@ loadCanonical().catch((error) => {
   }
 });
 
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden') renderLearningRiver();
+});
 setInterval(() => {
   renderLearningRiver();
 }, REFRESH_MS);
