@@ -244,3 +244,47 @@ test('no admission verdict grants mutation, qualification, merge, runtime or spe
     });
   }
 });
+
+test('hosted and unclassified providers cannot pass sole critical routes', () => {
+  for (const provider of [PROVIDER_CLASS.CHATGPT_GITHUB, PROVIDER_CLASS.GITHUB_HOSTED, PROVIDER_CLASS.OTHER_NON_CODEX]) {
+    const result = evaluate({
+      dependency: dependency({ provider, qualifiedAlternatives: [] }),
+      parityRoutes: [],
+    });
+    assert.equal(result.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.BLOCK_NEW_EXTERNAL_ONLY_CRITICAL_PATH);
+    assert.equal(result.concentrationRiskVisible, true);
+    assert.deepEqual(result.selectedAlternativeRouteIds, []);
+  }
+});
+
+test('another hosted route cannot count as the local fallback', () => {
+  const result = evaluate({ dependency: dependency({ provider: PROVIDER_CLASS.CHATGPT_GITHUB }) });
+  assert.equal(result.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.BLOCK_NEW_EXTERNAL_ONLY_CRITICAL_PATH);
+  assert.deepEqual(result.selectedAlternativeRouteIds, []);
+});
+
+test('an existing locally qualified exact fallback can cover hosted optional use', () => {
+  const result = evaluate({
+    dependency: dependency({ provider: PROVIDER_CLASS.GITHUB_HOSTED, qualifiedAlternatives: ['local-review-v1'] }),
+    parityRoutes: [route({ routeId: 'local-review-v1', provider: PROVIDER_CLASS.BATTLE_BRIDGE_FIXED })],
+  });
+  assert.equal(result.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.PASS_EXISTING_QUALIFIED_PARITY);
+  assert.deepEqual(result.selectedAlternativeRouteIds, ['local-review-v1']);
+  assert.equal(result.authorityBoundary.dispatchAllowed, false);
+});
+
+test('a truly external publication step stays isolated, not locally certified', () => {
+  const result = evaluate({
+    dependency: dependency({
+      provider: PROVIDER_CLASS.GITHUB_HOSTED,
+      mode: PROVIDER_DEPENDENCY_MODE.HARD_EXTERNAL_BOUNDARY_WITH_UNRELATED_WORK_ISOLATION,
+      qualifiedAlternatives: [],
+      failureBehaviour: 'CAPABILITY_BLOCKED_ONLY',
+      hardExternalBoundaryReason: 'Publishing to GitHub requires an available GitHub endpoint.',
+    }),
+    parityRoutes: [],
+  });
+  assert.equal(result.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.PASS_PROVIDER_INDEPENDENT);
+  assert.equal(result.hardExternalBoundary, true);
+  assert.equal(result.concentrationRiskVisible, true);
+});
