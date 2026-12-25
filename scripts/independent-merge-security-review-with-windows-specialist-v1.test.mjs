@@ -13,6 +13,13 @@ async function baseReviewerSource() {
   return readFile(baseReviewerUrl, 'utf8');
 }
 
+test('trusted collector explicitly selects the fixed optional source policy while keeping both Codex-required flags false', async () => {
+  const text = await baseReviewerSource();
+  assert.match(text, /adjudicateQualifiedSpecialistReviewWithOptionalConnectorPolicyV1 as adjudicateQualifiedSpecialistReview,/);
+  assert.equal((text.match(/adjudicateQualifiedSpecialistReview\(\{[\s\S]*?codexRequired: false,/g) || []).length, 2);
+  assert.doesNotMatch(text, /process\.env\.(?:CODEX_REQUIRED|OPTIONAL_CONNECTOR_POLICY|SPECIALIST_PROVIDER_ADMISSION)/);
+});
+
 test('wrapper is GitHub-Actions-only and preserves the trusted base reviewer', async () => {
   const text = await source();
   assert.match(text, /process\.env\.GITHUB_ACTIONS !== 'true'/);
