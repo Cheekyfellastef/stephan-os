@@ -46,8 +46,9 @@ function createTrackedGl() {
   gl.enableVertexAttribArray=location=>{enabled.add(location);record('enableVertexAttribArray',[location]);};
   gl.disableVertexAttribArray=location=>{enabled.delete(location);record('disableVertexAttribArray',[location]);};
   gl.vertexAttribPointer=(location,size,type,normalized,stride,offset)=>{
-    assert.equal(type,gl.FLOAT);
-    attributes.set(location,{buffer:boundBuffer,size,stride,offset});
+    assert.equal(type,location==='aMaterialClass'?gl.UNSIGNED_BYTE:gl.FLOAT);
+    if(location==='aMaterialClass'){assert.equal(size,1);assert.equal(normalized,false);}
+    attributes.set(location,{buffer:boundBuffer,size,stride,offset,componentBytes:type===gl.UNSIGNED_BYTE?1:4});
     record('vertexAttribPointer',[location,size,type,normalized,stride,offset]);
   };
   gl.uniform1i=(location,value)=>{if(location==='uUseTexture')useTexture=value;record('uniform1i',[location,value]);};
@@ -55,8 +56,8 @@ function createTrackedGl() {
     for(const location of enabled) {
       const attribute=attributes.get(location);
       assert.ok(attribute,`${location}: enabled attribute has no buffer binding`);
-      const {buffer,size,stride,offset}=attribute;
-      const required=count===0?0:offset+(first+count-1)*(stride||size*4)+size*4;
+      const {buffer,size,stride,offset,componentBytes}=attribute;
+      const required=count===0?0:offset+(first+count-1)*(stride||size*componentBytes)+size*componentBytes;
       assert.ok(sizes.get(buffer)>=required,
         `${primitive} ${location}: ${sizes.get(buffer)} bytes cannot cover ${first}+${count} vertices (${required} bytes)`);
     }
