@@ -1,0 +1,16 @@
+/* Decorative avatar motion only. No activity or operational meaning. */
+@media (prefers-reduced-motion: no-preference) {
+  .uplift-workspace--deluxe .agent-role-avatar--motion .agent-role-avatar__full-body {
+    animation: agents-avatar-full-body-idle 7s ease-in-out infinite;
+  }
+}
+@keyframes agents-avatar-full-body-idle {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .uplift-workspace--deluxe .agent-role-avatar--motion .agent-role-avatar__full-body {
+    animation: none;
+    transform: none;
+  }
+}
