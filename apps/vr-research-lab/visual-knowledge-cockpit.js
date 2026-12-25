@@ -1,3 +1,5 @@
+import { buildCapabilityProofDetails } from './capability-proof-details.mjs';
+
 const WORKSPACE_URL = '../../VR-Research-Lab/lab-workspace.json';
 const SOURCES_URL = '../../VR-Research-Lab/knowledge-sources.json';
 const READINESS_URL = '../../VR-Research-Lab/capability-readiness.json';
@@ -250,6 +252,26 @@ function renderInspector() {
   addMeta(meta, 'Notes', selected.notes);
   addMeta(meta, 'Related', Array.isArray(selected.related) ? selected.related.join(', ') : selected.related);
   addMeta(meta, 'Evidence', selected.path);
+
+  if (selected.kind === 'capability') {
+    const proof=buildCapabilityProofDetails(selected.raw,state.readiness);
+    const details=el('div','vr-inspector-meta');
+    details.style.overflowWrap='anywhere';
+    details.style.minWidth='0';
+    details.append(el('h3','','Canonical proof details'));
+    addMeta(details,'Record updated',proof.updatedAt);
+    addMeta(details,'Record freshness',proof.freshness);
+    addMeta(details,'Recorded source head',proof.sourceHead);
+    for(const stage of proof.stages) {
+      details.append(el('h4','',stage.label));
+      addMeta(details,'Status',stage.status);
+      addMeta(details,'Note',stage.note);
+      // Existing evidence references are displayed as text, not navigated or executed.
+      if(stage.evidence.length) stage.evidence.forEach(reference=>addMeta(details,'Evidence',reference));
+      else addMeta(details,'Evidence','No evidence reference recorded');
+    }
+    meta.append(details);
+  }
 
   const actions = el('div', 'vr-inspector-actions');
   const ask = el('button', '', 'Ask Stephanos');
