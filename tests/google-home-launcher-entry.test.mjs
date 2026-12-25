@@ -64,8 +64,14 @@ test('workspace reports honest unavailable state and only explicit official outb
  assert.match(html,/No credentials are requested here/);assert.match(html,/No connection or background automation is running/);
  assert.match(html,/Shared AI device visibility, playback, volume, announcements and display casting are unavailable/);
  const links=[...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>/g)];
- assert.deepEqual(links.map(link=>link[1]),['../../index.html','https://home.google.com/']);
- assert.match(links[1][0],/target="_blank" rel="noopener noreferrer"/);
+ assert.deepEqual(links.map(link=>link[1]),['../../index.html','https://home.google.com/automations','https://home.google.com/']);
+ assert.match(links[1][0],/class="action primary-action"/);
+ for(const link of links.slice(1))assert.match(link[0],/target="_blank" rel="noopener noreferrer"/);
+ assert.match(html,/Open Google Home Automations ↗<\/a>/);
+ assert.match(html,/choose Devices in its sidebar/);
+ assert.match(html,/Stephanos is not connected to your home/);
+ assert.match(html,/Any sign-in and management take place on Google's website/);
+ assert.match(html,/<meta name="referrer" content="no-referrer">/);
  assert.doesNotMatch(html,/<(?:script|iframe|form|input|video|audio|object|embed)\b|\b(?:on\w+|action)\s*=|rel="(?:preconnect|prefetch)"/i);
  assert.doesNotMatch(css,/@import|url\s*\(/i);
 });
