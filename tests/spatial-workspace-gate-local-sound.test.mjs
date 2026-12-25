@@ -233,7 +233,7 @@ test('normal source retains preview renderer/controls; sound tracks one draw cam
   assert.match(entry,/if \(document.hidden\) \{ gatePreviewSound\.pause\(\)/);
   assert.match(entry,/if\(event.persisted\)gatePreviewSound\.pause\(\);else gatePreviewSound\.dispose\(\)/);
   assert.match(entry,/immersiveActive = true;\s*gatePreviewSound\.pause\(\)/);
-  assert.match(cache,/const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v36';/);
+  assert.match(cache,/const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v38';/);
   assert.match(cache,/'\.\/gate-local-sound-pilot\.mjs'/);
   assert.doesNotMatch(source,/getUserMedia|enumerateDevices|MediaRecorder|getDisplayMedia|\bfetch\(|getViewerPose|requestAnimationFrame/);
 });

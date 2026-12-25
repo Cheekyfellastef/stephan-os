@@ -15,6 +15,7 @@ import { attachPreviewCameraControls } from '../apps/spatial-bridge/preview-came
 import { attachGateSoundPreview, createGateLocalSoundPilot, GATE_SOUND_ANCHOR } from '../apps/spatial-bridge/gate-local-sound-pilot.mjs';
 import {
   createHolodeckEntryLifecycle,
+  createFrameRateCubeDiagnostic,
   createHolodeckCapabilityObserver,
   enterHolodeckBaseline,
 } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
@@ -165,7 +166,9 @@ function previewFixture() {
   const workspaceEntry = { isBusy: () => busy, stop() { calls.stops++; } };
   const client = { pagehide() { calls.pagehides++; } };
   const sound = gateSoundFixture(document);
-  const context = vm.createContext({ canvas, document, window, comfort, furniture,
+  let fpsNow=0;
+  const fpsWrites=[],frameRateDiagnostic=createFrameRateCubeDiagnostic({write:text=>fpsWrites.push(text),now:()=>fpsNow,setTimeoutRef:()=>1,clearTimeoutRef:()=>{}});
+  const context = vm.createContext({ canvas, document, window, comfort, furniture,frameRateDiagnostic,
     cubeScene, workspaceEntry, client, navigator:{userAgent:'desktop fixture',platform:'Win32',maxTouchPoints:0},
     enterButton:document.getElementById('enter-holodeck'), lastCapability:{immersiveSupported:true},
     createLivingDeckWorld,livingDeckDesktopAllowed,createClosedFreightDemo,gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
@@ -186,17 +189,17 @@ function previewFixture() {
   };
   return { canvas, document, window, gl, status, calls, renderers, errors, cubes,
     comfort, furniture, cubeScene, workspaceEntry, client, scheduled, initialRenderer,
-    owner: context.previewOwner, walkButtons, sound,
+    owner: context.previewOwner, walkButtons, sound,fpsWrites,
     ownership(value, active = false) { busy = value; context.immersiveActive = active; },
     onDraw(callback) { onDraw = callback; }, setLost(value) { lost = value; },
     onCapabilityRefresh(callback) { onCapabilityRefresh = callback; },
     lose() { lost = true; return event(canvas, 'webglcontextlost'); },
     restore() { lost = false; return event(canvas, 'webglcontextrestored'); },
     event,
-    next() {
+    next(time) {
       const next = scheduled.entries().next().value;
       assert.ok(next, 'the actual owner must schedule a frame');
-      const [id, callback] = next; scheduled.delete(id); callback(id * 16);
+      const [id, callback] = next; scheduled.delete(id);fpsNow=time??id*16;callback(fpsNow);
     },
   };
 }
@@ -908,4 +911,53 @@ test('first-open entry remains visibly disabled until bound capability is ready'
   busy=true;
   context.apply({immersiveSupported:true,webxrAvailable:true,device:'Quest/browser',reason:'supported'});
   assert.equal(enterButton.disabled,true);
+});
+
+test('Cube diagnostic mirrors only admitted integer samples, deduplicates writes and expires without a new frame',()=>{
+  let now=100,serial=0;const scheduled=new Map(),writes=[];
+  const mirror=createFrameRateCubeDiagnostic({write:x=>writes.push(x),now:()=>now,
+    setTimeoutRef:fn=>{const id=++serial;scheduled.set(id,fn);return id;},clearTimeoutRef:id=>scheduled.delete(id)});
+  mirror.publish('preview',90,100);assert.deepEqual(writes,['90 fps · browser preview']);assert.equal(scheduled.size,1);
+  for(let i=0;i<20;i++){now+=10;mirror.publish('preview',90,now);}
+  assert.equal(writes.length,1);assert.equal(serial,1,'same value does not create a timer per frame');
+  const [id,first]=scheduled.entries().next().value;scheduled.delete(id);now=351;first();
+  assert.equal(writes.length,1);assert.equal(scheduled.size,1,'existing deadline follows last successful callback');
+  const [next,expiry]=scheduled.entries().next().value;scheduled.delete(next);now=551;expiry();
+  assert.equal(writes.at(-1),'Stale · browser preview');
+  mirror.publish('preview',NaN,now);assert.equal(writes.at(-1),'Unavailable · browser preview');
+  mirror.publish('preview',120,now);const queued=[...scheduled.values()][0];
+  mirror.select('immersive');mirror.publish('preview',90,now);assert.equal(writes.at(-1),'Unavailable · immersive app');
+  mirror.publish('immersive',90,now);queued();assert.equal(writes.at(-1),'90 fps · immersive app');
+  mirror.publish('immersive',1000,now);assert.equal(writes.at(-1),'Unavailable · immersive app');
+  mirror.publish('immersive',90,now-251);assert.equal(writes.at(-1),'Stale · immersive app');
+  mirror.clear('immersive','stopped');assert.equal(writes.at(-1),'Stopped · immersive app');assert.equal(scheduled.size,0);
+});
+
+test('XR diagnostic receives the very same value passed to the Cube, not the independent telemetry frame',async()=>{
+  const first=sessionFixture(),second=sessionFixture();let selected=first;
+  const h=fixture({session:first,request:()=>Promise.resolve(selected)}),samples=[],drawn=[],telemetryFrames=[];
+  assert.equal((await h.entry.enter({onFrameRateSample:(...args)=>samples.push(args),onFrame:f=>telemetryFrames.push(f)})).ok,true);
+  h.renderers[0].drawFrame=(_frame,_space,{cube})=>{drawn.push(cube.frameRateSample);return {poseAvailable:true,viewCount:2};};
+  for(let i=0;i<32;i++)h.session.frame(100+i*1000/90,frame(h.session));
+  assert.deepEqual(samples.map(sample=>sample[0]),drawn);assert.ok(drawn.includes(90));
+  assert.ok(telemetryFrames.every(f=>!Object.hasOwn(f,'frameRateSample')));
+  h.session.frame(800,frame(h.session));assert.equal(drawn.at(-1),null);assert.equal(samples.at(-1)[0],null);
+  h.session.visibilityState='hidden';h.session.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(samples.at(-1)[0],null);
+  const old=h.session.frame;await h.session.end();assert.deepEqual(samples.at(-1),[null,null,'stopped']);
+  const count=samples.length,newSamples=[];selected=second;
+  assert.equal((await h.entry.enter({onFrameRateSample:(...args)=>newSamples.push(args)})).ok,true);
+  second.frame(900,frame(second));assert.equal(newSamples.at(-1)[0],null);
+  const newCount=newSamples.length;old(1000,frame(h.session));assert.equal(samples.length,count);assert.equal(newSamples.length,newCount);
+  await second.end();
+});
+
+test('ordinary preview diagnostic matches the clean Cube render and stops when the Cube rests',()=>{
+  const h=previewFixture();h.cubes[1].sleeping=false;h.owner.play();
+  for(let i=0;i<32;i++)h.next(100+i*1000/90);
+  assert.equal(h.initialRenderer.camera.cube.frameRateSample,90);
+  assert.equal(h.fpsWrites.at(-1),'90 fps · browser preview');
+  h.cubes[1].sleeping=true;h.next(500);
+  assert.equal(h.initialRenderer.camera.cube.frameRateSample,null);
+  assert.equal(h.fpsWrites.at(-1),'Stopped · browser preview');assert.equal(h.scheduled.size,0);
 });

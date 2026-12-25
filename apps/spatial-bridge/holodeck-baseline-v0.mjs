@@ -15,6 +15,45 @@ export function createHolodeckNavigationObstacles({cubeStates=[],furnitureObstac
   return [...cubes,...objects.filter(item=>!heldFurnitureId||item.id!==`furniture:${heldFurnitureId}`)];
 }
 
+// Local, read-only mirror of an already-rendered Cube value. No FPS estimation,
+// extra frame or telemetry export. A single deadline drops stale numeric text.
+export function createFrameRateCubeDiagnostic({
+  write=()=>{},now=()=>performance.now(),setTimeoutRef=globalThis.setTimeout,clearTimeoutRef=globalThis.clearTimeout,
+}={}) {
+  let owner='preview',timer=null,deadline=null,lastText=null,epoch=0;
+  const mode=()=>owner==='immersive'?'immersive app':'browser preview';
+  function display(text){if(lastText!==text){lastText=text;try{write(text);}catch{}}}
+  function cancel(){epoch++;if(timer!==null)clearTimeoutRef(timer);timer=null;deadline=null;}
+  function clear(source,state='unavailable'){
+    if(source!==owner)return;
+    cancel();
+    display((state==='stale'?'Stale':state==='stopped'?'Stopped':'Unavailable')+' · '+mode());
+  }
+  function select(source){
+    if(source!=='preview'&&source!=='immersive')return;
+    owner=source;clear(owner);
+  }
+  function expire(){
+    timer=null;
+    const current=now();
+    if(!Number.isFinite(current)||deadline===null||current>deadline){clear(owner,'stale');return;}
+    arm(current);
+  }
+  function arm(current){const ticket=epoch;timer=setTimeoutRef(()=>{if(ticket===epoch)expire();},Math.max(1,Math.ceil(deadline-current+1)));}
+  function publish(source,value,time){
+    if(source!==owner)return;
+    if(!Number.isInteger(value)||value<=0||value>999||!Number.isFinite(time)){clear(source);return;}
+    const current=now();
+    if(!Number.isFinite(current)||time-current>250){clear(source);return;}
+    if(current-time>250){clear(source,'stale');return;}
+    deadline=time+250;
+    display(String(value)+' fps · '+mode());
+    // Do not replace the pending timer on every rendered callback.
+    if(timer===null)arm(current);
+  }
+  return Object.freeze({select,clear,publish});
+}
+
 export const HOLODECK_BASELINE_SESSION_MODE = 'immersive-vr';
 export const HOLODECK_BASELINE_MODE = 'Holodeck Baseline';
 
@@ -137,6 +176,7 @@ export async function enterHolodeckBaseline({
   textureImage = null,
   gateRoomPreview = false,
   onFrame = () => {},
+  onFrameRateSample = () => {},
   onEntryProgress = () => {},
   onLocomotionStatus = () => {},
   onCubeStatus = () => {},
@@ -171,11 +211,15 @@ export async function enterHolodeckBaseline({
   const sessionClosed = new Promise(resolve => { resolveClosed = resolve; });
   let renderer, cubeInteraction, screenInput, furnitureInput;
   const frameRateMeter=createFrameRateCubeMeter();
+  const reportFrameRate=(value,time=null,state='unavailable')=>{try{onFrameRateSample(value,time,state);}catch{}};
+  const clearFrameRateDiagnostic=()=>reportFrameRate(null);
   let entryStage='session-granted',firstVisibleViewReturned=false,frameFailureDetail=null;
   const reportEntry=(stage,state,detail)=>{try{onEntryProgress({stage,state,detail});}catch{}};
   function releaseResources() {
     frameRateMeter.reset();
     session.removeEventListener?.('visibilitychange',frameRateMeter.reset);
+    session.removeEventListener?.('visibilitychange',clearFrameRateDiagnostic);
+    reportFrameRate(null,null,'stopped');
     active = false;
     for (const value of [renderer, cubeInteraction, screenInput, furnitureInput]) {
       try { if (value === renderer) value?.dispose(); else value?.stop(); } catch {}
@@ -224,6 +268,7 @@ export async function enterHolodeckBaseline({
     // received after pagehide belongs to this attempt and must only be ended.
     session.addEventListener('end', sessionEnded, { once: true });
     session.addEventListener?.('visibilitychange',frameRateMeter.reset);
+    session.addEventListener?.('visibilitychange',clearFrameRateDiagnostic);
     signal?.addEventListener('abort', abortEntry, { once: true });
     onSession(session);
     requireActive();
@@ -335,6 +380,7 @@ export async function enterHolodeckBaseline({
         || { poseAvailable: false, viewCount: 0 };
       frameRateMeter.observe(time,session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0);
       if (!active) return;
+      reportFrameRate(pose&&session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0?cube.frameRateSample:null,time);
       if(!firstVisibleViewReturned&&pose&&session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0){
         firstVisibleViewReturned=true;
         reportEntry('first-view','ready',`Immersive rendering callback returned (${Number(frameTruth.viewCount)} views); physical display remains unverified.`);
@@ -424,6 +470,9 @@ export function createHolodeckEntryLifecycle({
         onSession: session => { run.session = session; },
         onSessionEnd: session => { if (session === run.session) onEnded(run); },
         onEntryProgress: progress => { if(owns(run)||(current===run&&!run.sessionEnded&&progress.stage==='frame-render')) notify(roomOptions.onEntryProgress,progress); },
+        onFrameRateSample: (value,time,state) => {
+          if(owns(run)||(value===null&&current===run&&!run.sessionEnded))try{roomOptions.onFrameRateSample?.(value,time,state);}catch{}
+        },
         onFrame: frame => {
           if (!owns(run)) return;
           try { if (run.telemetryAttached && !run.telemetryClosed) run.telemetry?.recordFrame(frame); } catch (error) { telemetryFailure(run, error); }
