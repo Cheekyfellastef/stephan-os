@@ -13,27 +13,17 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$installProofPath = Join-Path $WorkspaceRoot 'vr\telemetry\openxr-layer\install-current.json'
+. (Join-Path $PSScriptRoot 'vr-openxr-telemetry-package.ps1')
+$WorkspaceRoot=[IO.Path]::GetFullPath($WorkspaceRoot)
+$deployRoot=Join-Path $WorkspaceRoot 'vr\telemetry\openxr-layer'
+$installProofPath=Join-Path $deployRoot 'install-current.json'
 if (-not (Test-Path -LiteralPath $installProofPath -PathType Leaf)) {
     throw 'VR OpenXR telemetry layer is not installed.'
 }
-try { $install = Get-Content -LiteralPath $installProofPath -Raw | ConvertFrom-Json }
-catch { throw 'VR OpenXR telemetry install proof is unreadable.' }
-
-if ([string]$install.finalVerdict -ne 'VR_OPENXR_TELEMETRY_LAYER_INSTALLED' -or
-    [bool]$install.modifiesFrameData -ne $false) {
-    throw 'VR OpenXR telemetry install proof is not a pass-through installed layer.'
-}
-$manifestPath = [string]$install.manifestPath
-$dllPath = [string]$install.dllPath
-if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf) -or
-    -not (Test-Path -LiteralPath $dllPath -PathType Leaf)) {
-    throw 'VR OpenXR telemetry installed files are missing.'
-}
-$dllHash = (Get-FileHash -LiteralPath $dllPath -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($dllHash -ne ([string]$install.dllSha256).ToLowerInvariant()) {
-    throw 'VR OpenXR telemetry layer hash no longer matches its install proof.'
-}
+$install=Read-VrObserverPackage $deployRoot $installProofPath
+$manifestPath=[string]$install.manifestPath
+$dllPath=[string]$install.dllPath
+$dllHash=[string]$install.dllSha256
 
 $sessionRoot = Join-Path $WorkspaceRoot ('vr\telemetry\sessions\' + $LaunchSessionId)
 New-Item -ItemType Directory -Path $sessionRoot -Force | Out-Null
