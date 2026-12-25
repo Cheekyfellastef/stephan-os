@@ -173,7 +173,7 @@
       </div>
       <label for="preview-cube">Preview cube</label>
       <select id="preview-cube"><option value="small">Small glass cube · 5.7 cm</option><option value="large">Frame Rate Cube · 11.4 cm</option></select>
-      <small>FPS is the recent app render callback rate, not the headset refresh rate. Dashes mean unavailable or resting preview.</small>
+      <small>FPS is the recent app render callback rate, not the headset refresh rate. Dashes mean unavailable or resting preview. The local diagnostic below mirrors the Cube; Shared Workspace telemetry is separate.</small>
       <div class="controls" aria-label="Cube preview controls">
         <button type="button" id="cube-drop">Drop cube</button>
         <button type="button" id="cube-throw">Throw at wall</button>
@@ -190,6 +190,7 @@
       <div class="status-card"><span class="label">Device</span><span class="value" id="device-status">browser</span></div>
       <div class="status-card"><span class="label">VR Lab</span><span class="value" id="vr-lab-status">network route · checking</span></div>
       <div class="status-card"><span class="label">Telemetry</span><span class="value" id="telemetry-status">Shared Workspace · waiting</span></div>
+      <div class="status-card"><span class="label">Frame Rate Cube · app callbacks</span><span class="value" id="frame-rate-cube-status">Unavailable · browser preview</span></div>
       <div class="status-card"><span class="label">Command Deck</span><span class="value" id="command-deck-status">network route · checking</span></div>
     </section>
     <section class="panel controls" aria-label="Spatial Workspace diagnostics">
@@ -204,7 +205,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
 </script>
 
 <script type="module">
-    import { createHolodeckEntryLifecycle, enterHolodeckBaseline, createHolodeckCapabilityObserver, createHolodeckNavigationObstacles } from './holodeck-baseline-v0.mjs';
+    import { createHolodeckEntryLifecycle, enterHolodeckBaseline, createHolodeckCapabilityObserver, createHolodeckNavigationObstacles, createFrameRateCubeDiagnostic } from './holodeck-baseline-v0.mjs';
     import { createHolodeckRoomRenderer, createFrameRateCubeMeter } from './holodeck-room-v1.mjs';
     import { createClosedFreightDemo } from './living-deck-closed-freight-demo-v1.mjs';
     import { createLivingDeckWorld, livingDeckDesktopAllowed } from './living-deck-world-v1.mjs';
@@ -225,6 +226,8 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     const deviceStatus = document.getElementById('device-status');
     const vrLabStatus = document.getElementById('vr-lab-status');
     const telemetryStatus = document.getElementById('telemetry-status');
+    const frameRateCubeStatus=document.getElementById('frame-rate-cube-status');
+    const frameRateDiagnostic=createFrameRateCubeDiagnostic({write:text=>{frameRateCubeStatus.textContent=text;}});
     const commandDeckStatus = document.getElementById('command-deck-status');
     const sessionReason = document.getElementById('session-reason');
     const controllerStatus = document.getElementById('controller-status');
@@ -641,11 +644,13 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       previewFrame = null;
       previewTime = null;
       previewFrameRateMeter.reset();
+      frameRateDiagnostic.clear('preview','stopped');
       previewControls?.cancel();
       refreshPreviewControls();
     }
     function suspendLostPreview() {
       previewContextLost = true;
+      frameRateDiagnostic.clear('immersive');
       hideCompanions({lost:true});
       leaveLivingDeck(false);
       gatePreviewSound.pause();
@@ -669,7 +674,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     });
     function drawPreview({requireClean=false,frameRateSample=null}={}) {
       if(livingWorld&&!desktopDeckAllowed())leaveLivingDeck();
-      if (!canDrawPreview()) return false;
+      if (!canDrawPreview()) {frameRateDiagnostic.clear('preview','stopped');return false;}
       let gl;
       try {
         // The flat holographic pages remain useful even without a WebGL room.
@@ -702,6 +707,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         // Check for rendering errors
         const renderError = gl.getError();
         if (renderError !== gl.NO_ERROR) {
+          frameRateDiagnostic.clear('preview');
           if(livingWorld)throw new Error('Living deck graphics error');
           console.error('❌ WebGL rendering error:', renderError, 'Possible causes: shader compilation failure, texture not ready, context loss');
           gatePreviewSound.pause();
@@ -710,11 +716,13 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           const cameraInGateRoom = !livingWorld && !!walkPosition && getCorridorGuidance(walkPosition).inGateRoom
             && getCorridorGuidance({x:frameCamera.eye[0],z:frameCamera.eye[2]}).inGateRoom;
           gatePreviewSound.updateFrame(frameCamera,cameraInGateRoom);
+          frameRateDiagnostic.publish('preview',frameRateSample,previewTime);
         }
         canvas.style.border = '';
         return true;
       } catch (error) {
         if (gl?.isContextLost()) { suspendLostPreview(); return false; }
+        frameRateDiagnostic.clear('preview');
         gatePreviewSound.pause();
         if(livingWorld){leaveLivingDeck();drawPreview();return false;}
         console.error('❌ Preview failed:', error.message || error);
@@ -726,7 +734,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     window.addEventListener('resize', drawPreview);
     function animatePreview(time) {
       previewFrame = null;
-      if (!canDrawPreview()) { previewTime = null; previewFrameRateMeter.reset(); return; }
+      if (!canDrawPreview()) { previewTime = null; previewFrameRateMeter.reset(); frameRateDiagnostic.clear('preview','stopped');return; }
       const dt=previewTime===null?0:(time-previewTime)/1000;
       if(livingWorld&&!desktopDeckAllowed()){leaveLivingDeck();drawPreview();return;}
       if(freightDemo?.snapshot().moving){freightDemo.advance(Math.min(dt,.1));refreshFreightControls();}
@@ -741,6 +749,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         : `Preview · ${cube.id} cube falling under gravity`;
       previewFrameRateMeter.observe(time,drew&&continues);
       if (canDrawPreview() && continues) schedulePreviewFrame();
+      else frameRateDiagnostic.clear('preview','stopped');
     }
     function schedulePreviewFrame() {
       const generation = previewGeneration;
@@ -801,6 +810,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       },
       onState: ({ state, result }) => {
         if (state === 'requesting') {
+          frameRateDiagnostic.select('immersive');
           entryDiagnostic=null;
           enterButton.disabled = true;
           sessionReason.textContent = 'Enter pressed · Requesting bounded immersive-vr session.';
@@ -818,6 +828,8 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           if(!entryDiagnostic)sessionReason.textContent = result.reason;
           return;
         }
+        if(state==='stopping')frameRateDiagnostic.clear('immersive','stopped');
+        else frameRateDiagnostic.select('preview');
         if(state==='stopping'&&entryDiagnostic?.stage==='frame-render'&&entryDiagnostic.state==='failed'){
           sessionStatus.textContent='stopping';
           sessionReason.textContent=entryDiagnostic.detail;
@@ -841,6 +853,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       // and its timeouts never precede or delay the browser's user-activation gate.
       void workspaceEntry.enter({
         canvas, cubeScene,screen,comfort,furniture, textureImage: viewportTextureImage, gateRoomPreview: true,
+        onFrameRateSample:(value,time,state)=>value===null?frameRateDiagnostic.clear('immersive',state):frameRateDiagnostic.publish('immersive',value,time),
         onEntryProgress: progress=>{entryDiagnostic=progress;sessionReason.textContent=progress.detail;
           if(progress.stage==='frame-render'&&progress.state==='failed')sessionStatus.textContent='stopping';},
         onCubeStatus: ({ state }) => {
