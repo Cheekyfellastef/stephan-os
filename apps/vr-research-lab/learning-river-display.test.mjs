@@ -91,3 +91,53 @@ test('existing five-second display cadence remains; visible return is event-driv
   assert.equal((source.match(/\bsetInterval\s*\(/g) || []).length, 1);
   assert.match(source, /document\.addEventListener\('visibilitychange', \(\) => \{\s*if \(document\.visibilityState !== 'hidden'\) renderLearningRiver\(\);/);
 });
+
+test('Iterate distinguishes valid estimated app cadence from historical cadence', () => {
+  const h = fixture();
+  const packet = frame => ({ latest: { evidence: { frame } } });
+  h.context.__STEPHANOS_SPATIAL_WORKSPACE_TELEMETRY__ = { state: 'ready', ...packet({ count: 10, estimatedFps: 58 }) };
+  h.context.renderLearningRiver();
+  assert.match(h.river.innerHTML, /Spatial telemetry present · 58\.0 estimated app fps/);
+  assert.doesNotMatch(h.river.innerHTML, /fps observed/);
+  const ready = h.counters();
+  h.context.renderLearningRiver();
+  assert.deepEqual(h.counters(), ready);
+
+  h.context.__STEPHANOS_SPATIAL_WORKSPACE_TELEMETRY__ = { state: 'stale', ...packet({ count: 10, estimatedFps: 58 }) };
+  h.context.renderLearningRiver();
+  assert.match(h.river.innerHTML, /Historical Spatial telemetry · 58\.0 estimated app fps/);
+  assert.equal(h.counters().clears, ready.clears + 1);
+});
+
+test('Iterate never promotes missing, zero, single-frame, corrupt or unready FPS to measurement', () => {
+  const h = fixture();
+  function render(state, frame) {
+    h.context.__STEPHANOS_SPATIAL_WORKSPACE_TELEMETRY__ = { state, latest: { evidence: { frame } } };
+    h.context.renderLearningRiver();
+    assert.match(h.river.innerHTML, /estimated app fps unavailable/);
+    assert.doesNotMatch(h.river.innerHTML, /(?:0\.0|58\.0|Infinity|NaN) (?:estimated app fps|fps observed)/);
+  }
+  for (const frame of [undefined, {}, { count: 0, estimatedFps: 0 }, { count: 2, estimatedFps: 0 },
+    { count: 2, estimatedFps: null }, { count: 1, estimatedFps: 58 }, { count: 2, estimatedFps: Infinity },
+    { count: 2, estimatedFps: NaN }, { count: '2', estimatedFps: 58 }, { count: 2, estimatedFps: '58' },
+    { count: 2.5, estimatedFps: 58 }, { count: 2, estimatedFps: -1 }]) render('ready', frame);
+  render('stale', { count: 1, estimatedFps: 58 });
+  assert.match(h.river.innerHTML, /Historical Spatial telemetry/);
+  for (const state of [undefined, 'waiting', 'unavailable', 'unknown']) {
+    render(state, { count: 10, estimatedFps: 58 });
+    assert.match(h.river.innerHTML, /Spatial telemetry unavailable/);
+  }
+  h.context.__STEPHANOS_SPATIAL_WORKSPACE_TELEMETRY__ = { state: 'ready' };
+  h.context.renderLearningRiver();
+  assert.match(h.river.innerHTML, /Stephanos compares the result/);
+  assert.doesNotMatch(h.river.innerHTML, /estimated app fps|fps observed/);
+});
+
+test('real VR Research Agent action still takes precedence over Spatial fallback', () => {
+  const h = fixture();
+  h.context.__STEPHANOS_SPATIAL_WORKSPACE_TELEMETRY__ = { state: 'ready', latest: { evidence: { frame: { count: 10, estimatedFps: 58 } } } };
+  h.context.__STEPHANOS_VR_PLAYTEST_LIVE_FEED__ = { ...evidence, intelligence: { vrResearchAgent: { action: 'fixture action' }, correlationCandidates: ['one', 'two'] } };
+  h.context.renderLearningRiver();
+  assert.match(h.river.innerHTML, /VR Research Agent: fixture action · corpus correlations 2/);
+  assert.doesNotMatch(h.river.innerHTML, /estimated app fps|fps observed/);
+});
