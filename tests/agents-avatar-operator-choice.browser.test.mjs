@@ -18,13 +18,15 @@ async function fixtureBundle() {
         import { AVATAR_STORAGE_KEY } from './src/components/agentAvatarPreferences.mjs';
         const a = {agentId:'operator-choice-a', displayName:'Choice A',role:'Builder',state:'idle',sharedWorkspaceTruth:'CURRENT',proofCount:2,capabilityGapCount:1};
         const b = {agentId:'operator-choice-b', displayName:'Choice B',role:'Builder',state:'idle',sharedWorkspaceTruth:'CURRENT',proofCount:1,capabilityGapCount:0};
+        const c = {agentId:'operator-choice-c', displayName:'Choice C',role:'Reviewer',state:'idle',sharedWorkspaceTruth:'CURRENT',proofCount:1,capabilityGapCount:0};
         const view = {agents:[a,b],sourceTruth:'CURRENT',stats:{runtimeVisibleAgents:2}};
         window.avatarKey = AVATAR_STORAGE_KEY;
         let root;
         window.show = (selectedAgentId, mode = 'normal') => {
           if (!root) root = createRoot(document.getElementById('fixture'));
           const agents = mode === 'unknown' ? [{...a, role:'UNKNOWN'},b] :
-            mode === 'duplicate' ? [a,{...a,displayName:'Choice duplicate'},b] : view.agents;
+            mode === 'duplicate' ? [a,{...a,displayName:'Choice duplicate'},b] :
+            mode === 'three-roles' ? [a,b,c] : view.agents;
           root.render(<AgentsWorkspaceCanvas view={{...view,agents}} selectedAgentId={selectedAgentId}/>);
         };
         window.closeFixture = () => { if (root) root.unmount(); root = null; }; `,
@@ -106,6 +108,38 @@ test('actual Agents canvas waits for operator avatar selection and preserves eac
     await expect(avatar(card(a))).not.toHaveClass(/agent-role-avatar--motion/);
     await page.evaluate(id => {window.closeFixture(); window.show(id);},a);
     await sameDesign(a,'builder.crawler.v2'); await neutral(card(b));
+
+    // Preserve the real first choice, choose a contrasting role by click, and
+    // prove both survive a true document reload while a third remains neutral.
+    const c = 'operator-choice-c';
+    await page.setViewportSize({width:390,height:844});
+    await page.evaluate(id => window.show(id,'three-roles'),c);
+    await sameDesign(a,'builder.crawler.v2'); await neutral(card(b)); await neutral(node(b));
+    await neutral(card(c)); await neutral(node(c));
+    await expect(chooser.locator('button[aria-pressed="true"]')).toHaveCount(0);
+    await chooser.getByRole('button',{name:/Shield warden/}).click();
+    await sameDesign(c,'reviewer.shieldwarden.v2');
+    for (const placement of [card(c),node(c),chooser.getByRole('button',{name:/Shield warden/})]) {
+      await expect(avatar(placement).locator('.agent-role-avatar__full-body')).toHaveCount(1);
+      await expect(avatar(placement).locator('svg')).toHaveAttribute('viewBox','-80 -80 160 160');
+      await expect(avatar(placement)).toHaveCSS('color','rgb(191, 166, 255)');
+      assert.equal(await avatar(placement).evaluate(element => getComputedStyle(element).getPropertyValue('--agent-avatar-color').trim()),'#BFA6FF');
+    }
+    const chosen = await saved();
+    assert.deepEqual(JSON.parse(chosen).selections,{[a]:'builder.crawler.v2',[c]:'reviewer.shieldwarden.v2'});
+    await page.reload();
+    assert.equal(await page.evaluate(() => typeof window.show),'undefined');
+    await page.addStyleTag({content:bundle.stylesheet});
+    await page.addScriptTag({content:bundle.script});
+    await page.evaluate(id => window.show(id,'three-roles'),a);
+    await sameDesign(a,'builder.crawler.v2'); await sameDesign(c,'reviewer.shieldwarden.v2');
+    await neutral(card(b)); await neutral(node(b));
+    await expect(chooser.locator('button[aria-pressed="true"]')).toContainText('Fabrication crawler');
+    await page.evaluate(id => window.show(id,'three-roles'),c);
+    await expect(chooser.locator('button[aria-pressed="true"]')).toContainText('Shield warden');
+    assert.equal(await saved(),chosen);
+    // Leave the original seeded/unknown/duplicate tests on their original two-Builder view.
+    await page.setViewportSize({width:1280,height:720});
 
     const explicit = JSON.stringify({motion:false,selections:{[a]:'builder.foundry.v1',[b]:'builder.crawler.v2'}});
     await page.evaluate(({id,value})=>{window.closeFixture();localStorage.setItem(window.avatarKey,value);window.show(id);},{id:a,value:explicit});
