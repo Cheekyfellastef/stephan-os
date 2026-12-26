@@ -67,6 +67,29 @@ export function chatRecoveryPlanMatchesV1(plan, repoRoot, current) {
   } catch { return false; }
 }
 
+// A refusal produced by an exception may describe a failure on either
+// side of the native entry boundary. Leave those outcomes in custody until
+// the installed owner and its terminal evidence are independently reconciled.
+export function isConclusiveChatRecoveryReceiptV1(result) {
+  const execution = result?.structuredContent;
+  if (typeof execution?.stdout !== 'string') return false;
+  const marker = execution.stdout.trim();
+  if (execution.status === 0 && result?.ok === true
+      && /^OPENCLAW_CHAT_TUNNEL_V1=LOCAL_(ALREADY_READY|RECOVERED)$/.test(marker)) return true;
+  if (result?.ok !== false) return false;
+  // These are direct preflight returns from the existing wrapper. The exit
+  // status must match the marker exactly. An unknown or ambiguous refusal
+  // must never release custody or permit a subsequent recovery attempt.
+  return [
+    [22, 'OWNER_OR_ALIAS_UNPROVEN'],
+    [28, 'PROFILE_UNVERIFIED'],
+    [29, 'PATH_UNVERIFIED'],
+    [30, 'HOST_VERSION_UNVERIFIED'],
+    [32, 'SOURCE_CHANGED'],
+  ].some(([status, reason]) => execution.status === status
+    && marker === 'OPENCLAW_CHAT_TUNNEL_V1=' + reason);
+}
+
 export function reviewerProbePlanMatchesV1(plan, repoRoot, current) {
   return typeof current === 'string' && /^[a-f0-9]{40}$/.test(current)
     && plan?.processId === 'reviewer-install-preflight' && plan.expectedMain === current
@@ -363,12 +386,7 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
       // descendant custody. No caller retry or timer clears this hold.
       const execution = result?.structuredContent;
       const provenPreExecutionDenial = isProvenSovereignWindowsReviewerPreExecutionDenialV1(command, result);
-      const chatUnknown = chatRecovery && !(
-        (execution?.status === 0 && result?.ok === true
-          && /^OPENCLAW_CHAT_TUNNEL_V1=LOCAL_(ALREADY_READY|RECOVERED)$/.test(execution.stdout?.trim()))
-        || (Number.isInteger(execution?.status) && execution.status !== 0
-          && /^OPENCLAW_CHAT_TUNNEL_V1=(OWNER_OR_ALIAS_UNPROVEN|PROCESS_VISIBILITY_UNPROVEN|EXISTING_PROCESS_HELD|CUSTODY_BUSY|PROFILE_UNVERIFIED|PATH_UNVERIFIED|HOST_VERSION_UNVERIFIED|SOURCE_CHANGED)$/.test(execution.stdout?.trim()))
-      );
+      const chatUnknown = chatRecovery && !isConclusiveChatRecoveryReceiptV1(result);
       if (chatUnknown || !provenPreExecutionDenial
           && sovereignMaintenanceCustodyUnprovenV1(execution,
             readSovereignMaintenanceTerminalReceiptV1(execution?.stdout, command?.plan?.processId), command?.plan?.processId)) {

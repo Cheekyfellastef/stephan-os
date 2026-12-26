@@ -13,7 +13,7 @@ import { buildSovereignControllerLaneStatus } from '../../scripts/sovereign-cont
 import { buildSovereignCommanderCommandV1 } from './sovereignCommanderV1.mjs';
 import { STEPHANOS_EXECUTION_COMMAND_FABRIC_SCHEMA, STEPHANOS_EXECUTION_SURFACE } from './stephanosExecutionCommandFabricV1.mjs';
 
-import { chatRecoveryPlanMatchesV1, classifySovereignMaintenanceExecutionRouteV1, reviewerProbePlanMatchesV1 } from '../../scripts/sovereign-commander-http.mjs';
+import { chatRecoveryPlanMatchesV1, classifySovereignMaintenanceExecutionRouteV1, reviewerProbePlanMatchesV1, isConclusiveChatRecoveryReceiptV1 } from '../../scripts/sovereign-commander-http.mjs';
 
 const HEAD = 'a'.repeat(40);
 
@@ -239,5 +239,39 @@ test('Chat recovery only admits a single fixed maintenance action on a bound che
   assert.equal(build(payload, 'START_PROCESS').dispatchAllowed, false);
   for (const bad of [{ actionId }, { ...payload, pid: 24 }, { ...payload, expectedMain: 'stale' }]) {
     assert.equal(build(bad).dispatchAllowed, false);
+  }
+});
+
+test('Chat recovery retains custody for ambiguous, contradictory and unrecognized receipts', () => {
+  const envelope = (status, reason, ok = false) => ({
+    ok,
+    structuredContent: { status, stdout: 'OPENCLAW_CHAT_TUNNEL_V1=' + reason },
+  });
+  const cases = [
+    [envelope(0, 'LOCAL_ALREADY_READY', true), true],
+    [envelope(0, 'LOCAL_RECOVERED', true), true],
+    [envelope(22, 'OWNER_OR_ALIAS_UNPROVEN'), true],
+    [envelope(28, 'PROFILE_UNVERIFIED'), true],
+    [envelope(29, 'PATH_UNVERIFIED'), true],
+    [envelope(30, 'HOST_VERSION_UNVERIFIED'), true],
+    [envelope(32, 'SOURCE_CHANGED'), true],
+    [envelope(23, 'PROCESS_VISIBILITY_UNPROVEN'), false],
+    [envelope(24, 'EXISTING_PROCESS_HELD'), false],
+    [envelope(25, 'CUSTODY_BUSY'), false],
+    [envelope(26, 'OUTCOME_UNKNOWN_NO_REPLAY'), false],
+    [envelope(27, 'RECOVERY_UNVERIFIED'), false],
+    [envelope(31, 'HOST_CHECK_FAILED'), false],
+    [envelope(99, 'OWNER_OR_ALIAS_UNPROVEN'), false],
+    [envelope(99, 'PROCESS_VISIBILITY_UNPROVEN'), false],
+    [envelope(22, 'SOURCE_CHANGED'), false],
+    [envelope(22, 'OWNER_OR_ALIAS_UNPROVEN', true), false],
+    [envelope(0, 'LOCAL_RECOVERED', false), false],
+    [envelope('0', 'LOCAL_RECOVERED', true), false],
+    [envelope(0, 'LOCAL_RECOVERED\nextra', true), false],
+    [{ ok: true, structuredContent: { status: 0, stdout: 42 } }, false],
+    [null, false],
+  ];
+  for (const [receipt, expected] of cases) {
+    assert.equal(isConclusiveChatRecoveryReceiptV1(receipt), expected, JSON.stringify(receipt));
   }
 });

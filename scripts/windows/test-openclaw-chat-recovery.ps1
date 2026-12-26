@@ -1,10 +1,12 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'repair-openclaw-chat-tunnel.ps1') -ExpectedMain ('a' * 40)
-function Test-Checkout { return $true }
+function Test-Checkout { return ($script:scenario -ne 'source-changed') }
 function Assert-WithinRoot {}
 function Enter-NativeStateGate { return [pscustomobject]@{Active=$false} }
 function Get-NativeRecoverySnapshot { return 1 }
-function Assert-NativeRecoverySnapshot {}
+function Assert-NativeRecoverySnapshot {
+    if ($script:scenario -eq 'snapshot-refused') { throw 'RUNTIME_NATIVE_CUSTODY_UNAVAILABLE' }
+}
 function Assert-NativeOwnerAbsent {
     if ($script:scenario -eq 'opaque') { throw 'RUNTIME_PROCESS_REOBSERVATION_EXHAUSTED' }
 }
@@ -22,6 +24,7 @@ function Invoke-Connect {
 foreach ($case in @(
     @('ready','LOCAL_ALREADY_READY',0), @('running','OWNER_OR_ALIAS_UNPROVEN',0),
     @('absent','OWNER_OR_ALIAS_UNPROVEN',0), @('opaque','RUNTIME_PROCESS_REOBSERVATION_EXHAUSTED',0),
+    @('source-changed','SOURCE_CHANGED',0), @('snapshot-refused','RUNTIME_NATIVE_CUSTODY_UNAVAILABLE',0),
     @('busy','CUSTODY_BUSY',0), @('unknown','OUTCOME_UNKNOWN_NO_REPLAY',1),
     @('bad-readback','RECOVERY_UNVERIFIED',1), @('restore','LOCAL_RECOVERED',1)
 )) {
@@ -35,6 +38,10 @@ foreach ($case in @(
         if ($script:scenario -eq 'busy') { [IO.File]::WriteAllText($marker,'owned') }
         try { $actual = Invoke-ChatRecovery $fixture } catch { $actual = $_.Exception.Message }
         if ($actual -cne $case[1] -or $script:calls -ne $case[2]) { throw "Failed $script:scenario ($actual)" }
+        if ($script:scenario -in @('source-changed','snapshot-refused','opaque')) {
+            if ([IO.File]::Exists($marker)) { throw "Preflight left an unexpected custody marker ($script:scenario)" }
+        }
+        if ($script:scenario -eq 'busy' -and [IO.File]::ReadAllText($marker) -cne 'owned') { throw 'Existing marker changed' }
         if ($script:scenario -in @('unknown','bad-readback')) {
             if ((Invoke-ChatRecovery $fixture) -cne 'CUSTODY_BUSY' -or $script:calls -ne 1) { throw 'duplicate' }
         }
