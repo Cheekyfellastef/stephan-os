@@ -1,4 +1,5 @@
 import { appendGateRoomToHolodeckGeometry, sharedCylinderViewportGeometry } from './gate-room-geometry-v1.mjs';
+import { GATE_WINDOW } from './holodeck-gate-room-v1.mjs';
 import { appendVirtualPrinterScenery } from './spatial-virtual-printer-placed-v1.mjs';
 import { closedFreightPlatformBounds } from './living-deck-closed-freight-demo-v1.mjs';
 import { buildFreightGeometry } from './living-deck-freight-shaft-prototype.mjs';
@@ -732,7 +733,7 @@ function previewMatrices(width,height,eye,target) {
   return {view,projection};
 }
 
-export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null,gateRoomPreview=false,livingDeckVisualPreview=false,livingDeckWorld=false}={}) {
+export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null,gateRoomPreview=false,livingDeckVisualPreview=false,livingDeckWorld=false,gateExterior=null}={}) {
   if (!gl) throw new Error('WebGL context required');
   const previewOnly=gateRoomPreview===true&&livingDeckVisualPreview===true;
   const worldMode=gateRoomPreview===true&&livingDeckWorld===true&&!previewOnly;
@@ -832,13 +833,22 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     return {Position:buffer(g.solidPositions),Color:buffer(g.solidColors),Normal:buffer(g.normals),
       Emission:buffer(g.emissions),TexCoord:buffer(g.texCoords),centres,index};
   })():null;
+  const admittedGateExterior=gateRoomPreview===true && gateExterior!==null;
+  if(admittedGateExterior&&typeof gateExterior.drawEye!=='function')throw Error('Invalid Gate exterior batch');
+  let gateExteriorStatus=admittedGateExterior?'not-yet-drawn':'not-admitted';
   const gatePreview=gateRoomPreview===true ? (()=>{
-    const g=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle',previewOnly||worldMode);
+    const g=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle',previewOnly||worldMode,!admittedGateExterior);
     if(worldMode)appendVirtualPrinterScenery(g);
     const make=data=>buffer(new Float32Array(data));
     return {Position:make(g.solidPositions),Color:make(g.solidColors),Normal:make(g.normals),
       Emission:make(g.emissions),TexCoord:make(g.texCoords),count:g.solidPositions.length/3};
   })() : null;
+  const gatePane=admittedGateExterior?(()=>{
+    const {halfWidth:w,sill:y0,head:y1,z}=GATE_WINDOW,plane=gateRoomPointToWorld(0,0,z)[2];
+    const p=[-w,y0,plane,w,y0,plane,w,y1,plane,-w,y0,plane,w,y1,plane,-w,y1,plane];
+    const make=data=>buffer(new Float32Array(data));
+    return {Position:make(p),Color:make(Array(18).fill(.5)),Normal:make(Array.from({length:6},()=>[0,0,-1]).flat()),Emission:make(Array(6).fill(0)),count:6};
+  })():null;
   const sideCylinder=(()=>{
     const {positions,colors}=sharedCylinderViewportGeometry();
     const make=data=>buffer(new Float32Array(data));
@@ -926,10 +936,11 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0.06,0.10,0.14,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT); gl.useProgram(program);
   }
-  function draw(projection,view,cube,hands=null) {
-    gl.uniformMatrix4fv(projectionLocation,false,projection); gl.uniformMatrix4fv(viewLocation,false,view);
+  function draw(projection,view,cube,hands=null,viewport=null) {
     const eye=[-view[0]*view[12]-view[1]*view[13]-view[2]*view[14],
       -view[4]*view[12]-view[5]*view[13]-view[6]*view[14],-view[8]*view[12]-view[9]*view[13]-view[10]*view[14]];
+    function opaque(){
+    gl.uniformMatrix4fv(projectionLocation,false,projection); gl.uniformMatrix4fv(viewLocation,false,view);
     gl.uniform3f(eyeLocation,...eye);
     // Enable viewport textures if we have a texture loaded
     const useTexture = viewportTexture !== null;
@@ -962,6 +973,15 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     gl.useProgram(program);
 
     if(hands){bind(hands);gl.drawArrays(gl.TRIANGLES,0,hands.count);}
+    }
+    function transparent(showPane){
+    // Gate glass has depth testing but no depth writes; draw before nearer
+    // transparent room objects so their existing blend remains last.
+    if(showPane&&gatePane){
+      gl.uniform1f(glassLocation,2);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);gl.disable(gl.CULL_FACE);
+      bind(gatePane);gl.drawArrays(gl.TRIANGLES,0,gatePane.count);
+      gl.depthMask(true);gl.disable(gl.BLEND);gl.uniform1f(glassLocation,0);
+    }
     gl.uniform1f(glassLocation,1);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);gl.enable(gl.CULL_FACE);bind(cubeSolid);
     // Sort transparent bodies for each eye, drawing each one's back faces first.
@@ -984,6 +1004,24 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
       gl.depthMask(true);gl.disable(gl.BLEND);gl.uniform1f(glassLocation,0);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,null);
     }
+    }
+    if(!admittedGateExterior){opaque();transparent(false);return;}
+    if(typeof gateExterior.getState==='function'&&gateExterior.getState()!=='ready'){gateExteriorStatus=gateExterior.getState()==='loading'?'loading':'unavailable';opaque();transparent(false);return;}
+    let localStarted=false,glassStarted=false;
+    try{
+      gateExterior.drawEye(view,projection,viewport,()=>{if(localStarted||glassStarted)throw Error('Invalid Gate opaque order');localStarted=true;opaque();},()=>{if(!localStarted||glassStarted)throw Error('Invalid Gate glass order');glassStarted=true;transparent(true);});
+      if(!localStarted||!glassStarted)throw Error('Incomplete Gate eye batch');
+      if(gateExteriorStatus!=='unavailable')gateExteriorStatus='rendered-unverified';
+    }catch(error){
+      gateExteriorStatus='unavailable';
+      if(localStarted)throw error; // never replay a partially submitted ordinary room
+      // Clear only this eye's partial exterior colour/depth. Retain ordinary
+      // local geometry, stripped Gate opening, no old miniature substituted.
+      const was=gl.isEnabled(gl.SCISSOR_TEST),box=gl.getParameter(gl.SCISSOR_BOX),mask=gl.getParameter(gl.DEPTH_WRITEMASK),depth=gl.getParameter(gl.DEPTH_CLEAR_VALUE);
+      try{gl.enable(gl.SCISSOR_TEST);gl.scissor(...viewport);gl.depthMask(true);gl.clearDepth(1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);}
+      finally{gl.scissor(...box);gl.depthMask(mask);gl.clearDepth(depth);if(!was)gl.disable(gl.SCISSOR_TEST);}
+      opaque();transparent(false);
+    }
   }
   const locomotionView=new Float32Array(16);
   function drawFrame(frame,referenceSpace,{pose,navigation,cube:state,hands}={}) {
@@ -993,11 +1031,12 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     updateRoom();
     display?.update();
     const layer=frame.session.renderState.baseLayer; begin(layer.framebuffer);
+    if(admittedGateExterior)gateExteriorStatus='not-yet-drawn';
     if (!pose) return {poseAvailable:false,viewCount:0};
     const cube=updateCube(state), handBatch=updateVisualHands(hands);
     for (const view of pose.views) {
       const viewport=layer.getViewport(view); gl.viewport(viewport.x,viewport.y,viewport.width,viewport.height);
-      draw(view.projectionMatrix,navigation?applyHolodeckLocomotionToView(view.transform.inverse.matrix,navigation,locomotionView):view.transform.inverse.matrix,cube,handBatch);
+      draw(view.projectionMatrix,navigation?applyHolodeckLocomotionToView(view.transform.inverse.matrix,navigation,locomotionView):view.transform.inverse.matrix,cube,handBatch,[viewport.x,viewport.y,viewport.width,viewport.height]);
     }
     return {poseAvailable:true,viewCount:pose.views.length};
   }
@@ -1005,12 +1044,13 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     updateRoom();updateFreightCar(freightHeight);
     display?.update();
     const {projection,view}=previewMatrices(Math.max(1,width),Math.max(1,height),eye,target);
-    begin(null); gl.viewport(0,0,width,height); draw(projection,view,updateCube(state));
+    if(admittedGateExterior)gateExteriorStatus='not-yet-drawn';
+    begin(null); gl.viewport(0,0,width,height); draw(projection,view,updateCube(state),null,[0,0,width,height]);
   }
   function dispose() {
     clearStaticCompanions();display?.dispose();buffers.forEach(handle=>gl.deleteBuffer(handle));
     if (viewportTexture) gl.deleteTexture(viewportTexture);
     gl.deleteProgram(program);
   }
-  return Object.freeze({geometry,drawFrame,drawPreview,setStaticCompanions,dispose});
+  return Object.freeze({geometry,drawFrame,drawPreview,setStaticCompanions,dispose,getGateExteriorStatus:()=>gateExteriorStatus});
 }

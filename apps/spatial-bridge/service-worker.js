@@ -1,10 +1,14 @@
-const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v39';
+const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v40';
 const CACHE_PREFIX = 'stephanos-spatial-workspace-v1-';
 const CORE_ASSETS = [
   './',
   './quest-entry.html',
   './holodeck-baseline-v0.mjs',
   './holodeck-room-v1.mjs',
+  './gate-exterior-owner.mjs',
+  './gate-exterior-batch.mjs',
+  './oneill-pass-plan.mjs',
+  './oneill-grazing-lod-mesh.f32le',
   './companion-static-geometry-v1.mjs',
   './tools/companion-offline-preview/holodeck-companions-3d-v1.mjs',
   './tools/companion-offline-preview/model-admission.mjs',
