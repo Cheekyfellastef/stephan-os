@@ -167,6 +167,19 @@ test.describe('Capability Discovery from the root landing page', () => {
     await expect(panel.locator('.discovery-secondary[open]')).toHaveCount(0);
     await panel.getByText('Existing capability candidates', { exact: false }).first().click();
     await expect(panel.locator('.capability-radar-cards')).toBeVisible();
+    const reaCard = panel.locator('.capability-radar-card').filter({ has: panel.getByRole('heading', { name: 'REA (Reverse Engineer Anything)', exact: true }) });
+    await expect(reaCard).toHaveCount(1);
+    await expect(reaCard).toContainText('Research candidate only; not installed.');
+    await expect(reaCard).toContainText('Software diagnostics / reverse engineering');
+    await expect(reaCard).toContainText('Cost posture: unqualified');
+    await expect(reaCard).toContainText('Local-first: Not qualified');
+    await expect(reaCard).toContainText('Suggested next action: WATCH');
+    await expect(reaCard).toContainText('Research only — no handoff or installation available.');
+    await expect(reaCard.getByRole('button')).toHaveCount(0);
+    await panel.getByRole('button', { name: 'zero-cost', exact: true }).click();
+    await expect(reaCard).toHaveCount(0);
+    await panel.getByRole('button', { name: 'needs-review', exact: true }).click();
+    await expect(reaCard).toBeVisible();
   });
 
   test('keeps directory content and controls inside the panel at 390px', async ({ page }, testInfo) => {

@@ -60,6 +60,7 @@ export default function CapabilityRadarTile({ uiLayout, togglePanel, runtimeStat
   const externalSummary = runtimeStatusModel?.aiMindRegistry?.capabilityRadarSummary || {};
 
   function copyHandoff(candidate) {
+    if (candidate.researchOnly === true) return;
     const text = buildCapabilityHandoff(candidate, candidate.scoreSummary);
     navigator.clipboard?.writeText(text);
     setCopiedId(candidate.id);
@@ -147,7 +148,7 @@ export default function CapabilityRadarTile({ uiLayout, togglePanel, runtimeStat
       <summary>Existing capability candidates <span>{summary.candidateCount}</span></summary>
     <section className="capability-radar-summary-grid">{Object.entries(summary).map(([key, value]) => <article key={key}><strong>{value}</strong><span>{key}</span></article>)}</section>
     <section className="capability-radar-filters">{FILTERS.map((entry) => <button key={entry} type="button" className={filter === entry ? 'active' : ''} onClick={() => setFilter(entry)}>{entry}</button>)}</section>
-      {filtered.length === 0 ? <p>No candidates match this filter yet.</p> : <div className="capability-radar-cards">{filtered.map((item) => <article key={item.id} className="capability-radar-card"><h5>{item.name}</h5><p>{item.why}</p><ul><li><strong>Category:</strong> {item.category}</li><li><strong>Source:</strong> {item.source}</li><li><strong>Cost posture:</strong> {item.costPosture}</li><li><strong>Local-first:</strong> {item.localFirst ? 'Yes' : 'No'}</li><li><strong>Integration difficulty:</strong> {item.integrationDifficulty}</li><li><strong>Risk level:</strong> {item.riskLevel}</li><li><strong>Suggested next action:</strong> {item.suggestedNextAction}</li><li><strong>Stephanos Fit Score:</strong> {item.scoreSummary.score} ({item.scoreSummary.status})</li></ul><button type="button" onClick={() => copyHandoff(item)}>{copiedId === item.id ? 'Handoff Copied' : 'Copy Codex Handoff'}</button></article>)}</div>}
+      {filtered.length === 0 ? <p>No candidates match this filter yet.</p> : <div className="capability-radar-cards">{filtered.map((item) => <article key={item.id} className="capability-radar-card"><h5>{item.name}</h5><p>{item.why}</p><ul><li><strong>Category:</strong> {item.category}</li><li><strong>Source:</strong> {item.source}</li><li><strong>Cost posture:</strong> {item.costPosture}</li><li><strong>Local-first:</strong> {item.researchOnly === true ? 'Not qualified' : item.localFirst ? 'Yes' : 'No'}</li><li><strong>Integration difficulty:</strong> {item.integrationDifficulty}</li><li><strong>Risk level:</strong> {item.riskLevel}</li><li><strong>Suggested next action:</strong> {item.suggestedNextAction}</li><li><strong>Stephanos Fit Score:</strong> {item.scoreSummary.score} ({item.scoreSummary.status})</li></ul>{item.researchOnly === true ? <p>Research only — no handoff or installation available.</p> : <button type="button" onClick={() => copyHandoff(item)}>{copiedId === item.id ? 'Handoff Copied' : 'Copy Codex Handoff'}</button>}</article>)}</div>}
     </details>
   </CollapsiblePanel>;
 }
