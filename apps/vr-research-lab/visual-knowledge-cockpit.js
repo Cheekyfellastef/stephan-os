@@ -483,6 +483,19 @@ function renderReadiness() {
 
 const learningRiverRenderState = new WeakMap();
 
+function spatialRiverSummary(spatial) {
+  const state = spatial?.state;
+  const evidence = spatial?.latest?.evidence;
+  if (!evidence || (state !== 'ready' && state !== 'stale')) {
+    return 'Spatial telemetry unavailable · estimated app fps unavailable';
+  }
+  const frame = evidence.frame;
+  const fps = Number.isInteger(frame?.count) && frame.count >= 2
+    && Number.isFinite(frame.estimatedFps) && frame.estimatedFps > 0 ? frame.estimatedFps : null;
+  const sample = state === 'stale' ? 'Historical Spatial telemetry' : 'Spatial telemetry present';
+  return sample + ' · ' + (fps === null ? 'estimated app fps unavailable' : fps.toFixed(1) + ' estimated app fps');
+}
+
 function renderLearningRiver() {
   if (document.visibilityState === 'hidden' || document.body.classList.contains('vr-lab-deep-mode')) return;
   const river = document.querySelector('#vr-learning-river .vr-learning-river');
@@ -512,7 +525,7 @@ function renderLearningRiver() {
       text: intelligence?.vrResearchAgent?.action
         ? 'VR Research Agent: ' + intelligence.vrResearchAgent.action + ' · corpus correlations ' + (intelligence.correlationCandidates?.length || 0)
         : spatial?.latest?.evidence
-          ? 'Spatial telemetry present · ' + Number(spatial.latest.evidence.frame?.estimatedFps || 0).toFixed(1) + ' fps observed'
+          ? spatialRiverSummary(spatial)
           : 'Stephanos compares the result against the canonical source corpus and proposes the next move.'
     },
   ];
