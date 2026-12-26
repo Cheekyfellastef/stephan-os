@@ -57,7 +57,7 @@ export function selectedAvatarDesign(agent, identity, preferences) {
   const role = avatarRole(agent);
   const options = AVATAR_ROLES[role].choices;
   const option = identity ? preferences?.selections?.[identity] : null;
-  return options.find(design => design.id === option) || options[0];
+  return options.find(design => design.id === option) || null;
 }
 export function readAvatarPreferences(storage) {
   try { return normalizeAvatarPreferences(JSON.parse(storage?.getItem(AVATAR_STORAGE_KEY) || 'null')); }

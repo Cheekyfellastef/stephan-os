@@ -55,7 +55,16 @@ const silhouetteArt = {
 
 export default function AgentRoleAvatar({ agent, design, animated = false }) {
   const role = avatarRole(agent);
-  const option = AVATAR_ROLES[role].choices.find(item => item.id === design?.id) || AVATAR_ROLES[role].choices[0];
+  const option = AVATAR_ROLES[role].choices.find(item => item.id === design?.id);
+  if (!option) {
+    return <span className="agent-role-avatar" data-avatar-role={role} data-avatar-selection="unselected" aria-hidden="true"
+      style={{ '--agent-avatar-color': '#8da8c3' }}>
+      <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" focusable="false">
+        <circle cx="32" cy="32" r="26" strokeDasharray="4 5" />
+        <path d="M22 32h20M32 22v20" />
+      </svg>
+    </span>;
+  }
   const variant = AVATAR_ROLES[role].choices.indexOf(option);
   const fullBody = Object.hasOwn(silhouetteArt, option.id) ? silhouetteArt[option.id] : null;
   return <span className={`agent-role-avatar ${animated ? 'agent-role-avatar--motion' : ''}`}

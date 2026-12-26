@@ -26,8 +26,8 @@ test('two agents of same role retain different options and stale role cannot bor
   const a={agentId:'a',role:'builder'}, b={agentId:'b',role:'builder'}, p=normalizeAvatarPreferences({selections:{a:'builder.foundry.v1',b:'builder.fabricator.v1'}});
   assert.equal(selectedAvatarDesign(a,'a',p).id,'builder.foundry.v1');
   assert.equal(selectedAvatarDesign(b,'b',p).id,'builder.fabricator.v1');
-  assert.equal(selectedAvatarDesign({...a,role:'reviewer'},'a',p).id,'reviewer.sentinel.v1');
-  assert.equal(selectedAvatarDesign(a,null,p).id,'builder.fabricator.v1');
+  assert.equal(selectedAvatarDesign({...a,role:'reviewer'},'a',p),null);
+  assert.equal(selectedAvatarDesign(a,null,p),null);
 });
 test('local preferences persist only stable design IDs and motion, never metrics or credentials', () => {
   const data=new Map();const storage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
@@ -51,7 +51,7 @@ test('execution migration preserves old selection bytes but never silently assig
   const agent={agentId:'execution-agent',role:'executor'};
   const old=normalizeAvatarPreferences({selections:{'execution-agent':'builder.foundry.v1'}});
   assert.equal(old.selections['execution-agent'],'builder.foundry.v1');
-  assert.equal(selectedAvatarDesign(agent,'execution-agent',old).id,'execution.actuator.v1');
+  assert.equal(selectedAvatarDesign(agent,'execution-agent',old),null);
   const current=normalizeAvatarPreferences({selections:{'execution-agent':'execution.vector.v1'}});
   assert.equal(selectedAvatarDesign(agent,'execution-agent',current).id,'execution.vector.v1');
 });
@@ -67,7 +67,7 @@ test('renderer has native glyph and distinct hull entries for every admitted rol
   }
 });
 
-test('all prior 28 design records and default positions remain unchanged', () => {
+test('all prior 28 design records and catalog positions remain unchanged', () => {
   const original = [["orchestrator.compass.v1", "Compass", "diamond core", "brushed titanium", "#69dbfa"], ["orchestrator.halo.v1", "Command halo", "ring crest", "satin nickel", "#bfcfff"], ["builder.fabricator.v1", "Fabricator", "angular cube", "anodised graphite", "#f4b760"], ["builder.foundry.v1", "Foundry lens", "bevelled prism", "brushed bronze", "#ff9273"], ["reviewer.sentinel.v1", "Sentinel", "shield profile", "matte ceramic", "#bfa6ff"], ["reviewer.prism.v1", "Proof prism", "faceted shield", "polished quartz", "#e0b5ff"], ["research.surveyor.v1", "Surveyor", "instrument lens", "brushed alloy", "#80ddcf"], ["research.signal.v1", "Signal lens", "angular telescope", "satin turquoise", "#7ce8fd"], ["memory.archive.v1", "Archive", "stacked plates", "matte graphite", "#afc3ff"], ["memory.core.v1", "Memory core", "layered prism", "satin indigo", "#c5b3ff"], ["ideas.spark.v1", "Spark", "star core", "glazed ceramic", "#f8a7b6"], ["ideas.lens.v1", "Idea lens", "facet crest", "brushed rose alloy", "#f2bc82"], ["specialist.instrument.v1", "Instrument", "hexagonal core", "brushed steel", "#adcaef"], ["specialist.facet.v1", "Facet", "faceted cross-section", "matte blue alloy", "#93dbed"], ["architect.blueprint.v1", "Blueprint", "chamfered architect helmet", "satin cobalt", "#8BC5FF"], ["architect.spire.v1", "Spire", "stepped crown silhouette", "brushed titanium", "#B4D5EE"], ["runtime-observer.watchtower.v1", "Watchtower", "tall sensor brow", "matte graphite", "#77D5BD"], ["runtime-observer.lens.v1", "Halo Lens", "broad circular optical crest", "satin teal", "#60BFF5"], ["integrator.linksmith.v1", "Linksmith", "twin-pillar paired profile", "brushed nickel", "#E1BC7F"], ["integrator.bridge.v1", "Bridge", "stepped arch helmet", "slate alloy", "#A8DDB3"], ["transport-operator.relay.v1", "Relay", "paired signal antennae", "anodised teal", "#67DCE1"], ["transport-operator.navigator.v1", "Navigator", "split-chevron visor", "brushed cobalt", "#7C9BFF"], ["ui-operator.interface.v1", "Interface", "glass panel face", "matte navy", "#B1ACFF"], ["ui-operator.console.v1", "Console", "asymmetric panel crest", "satin violet", "#E0A4F0"], ["execution.actuator.v1", "Actuator", "robust piston collar", "graphite steel", "#F1AA70"], ["execution.vector.v1", "Vector", "swept angular shoulder fins", "satin alloy", "#F5D18A"], ["generic.contour.v1", "Contour", "rounded silhouette", "matte slate", "#8da8c3"], ["generic.orbit.v1", "Quiet orbit", "ring silhouette", "satin graphite", "#aebbc9"]];
   for(const [id,label,silhouette,material,color] of original){
     const group=AVATAR_ROLES[id.split('.')[0]];
@@ -87,7 +87,7 @@ test('new full-body silhouettes use explicit role-specific IDs and retain older 
     assert.equal(AVATAR_ROLES[role].choices[2].id,id);
     const p=normalizeAvatarPreferences({selections:{fixture:id}});
     assert.equal(selectedAvatarDesign(agent,'fixture',p).id,id);
-    assert.notEqual(selectedAvatarDesign({role:'generic'},'fixture',p).id,id);
+    assert.equal(selectedAvatarDesign({role:'generic'},'fixture',p),null);
     assert.ok(art.includes("'"+id+"': <>"),id);
   }
   assert.ok(source.includes('viewBox="-80 -80 160 160"'));
@@ -105,10 +105,47 @@ test('full-body idle motion is selected-only, decorative and disabled by reduced
   assert.match(avatar,/<g className="agent-role-avatar__full-body">\{fullBody\}<\/g>/);
   assert.match(canvas,/<span className="agent-deluxe-node__core"><AgentRoleAvatar agent=\{agent\} design=\{design\} \/><\/span>/);
   assert.match(canvas,/animated=\{isSelected && motion\}/);
-  assert.match(canvas,/animated=\{preferences\.motion && design\.id === selectedDesign\.id\}/);
+  assert.match(canvas,/animated=\{preferences\.motion && design\.id === selectedDesign\?\.id\}/);
   const selector = '.uplift-workspace--deluxe .agent-role-avatar--motion .agent-role-avatar__full-body';
   assert.equal(css.split(selector).length,3);
   assert.ok(css.indexOf('@media (prefers-reduced-motion: no-preference)')<css.indexOf(selector));
   assert.match(css,/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*animation: none;\s*transform: none;/);
   assert.doesNotMatch(css,/command-deck|mission-console|agent-deluxe-node|transition:|animation-name:/);
+});
+
+test('no implicit avatar: every recognized role waits for an explicit matching saved choice', () => {
+  for (const [role, group] of Object.entries(AVATAR_ROLES)) {
+    const agent = { agentId: 'fixture', role };
+    assert.equal(selectedAvatarDesign(agent, 'fixture', normalizeAvatarPreferences(null)), null);
+    assert.equal(selectedAvatarDesign(agent, null, { selections: { fixture: group.choices[0].id } }), null);
+    assert.equal(selectedAvatarDesign(agent, 'fixture', { selections: { fixture: 'invalid' } }), null);
+    if (role === 'generic') continue;
+    for (const choice of group.choices) {
+      const p = normalizeAvatarPreferences({ selections: { fixture: choice.id } });
+      assert.equal(selectedAvatarDesign(agent, 'fixture', p), choice);
+      assert.equal(p.selections.fixture, choice.id);
+    }
+  }
+  const duplicate = {agentId:'fixture',role:'builder'};
+  const saved = normalizeAvatarPreferences({selections:{fixture:'builder.crawler.v2'}});
+  assert.equal(avatarIdentity(duplicate,[duplicate,duplicate]),null);
+  assert.equal(selectedAvatarDesign(duplicate,avatarIdentity(duplicate,[duplicate,duplicate]),saved),null);
+  const unknown = {...duplicate,role:'UNKNOWN'};
+  assert.equal(avatarIdentity(unknown,[unknown]),null);
+  assert.equal(selectedAvatarDesign(unknown,avatarIdentity(unknown,[unknown]),saved),null);
+  assert.equal(saved.selections.fixture,'builder.crawler.v2');
+  assert.equal(AVATAR_ROLES.builder.choices.find(choice=>choice.id==='builder.crawler.v2').color,'#F4B760');
+});
+
+test('unselected renderer and role-choice labels use honest neutral state without fallback portrait', async () => {
+  const {readFile}=await import('node:fs/promises');
+  const avatar=await readFile(new URL('./AgentRoleAvatar.jsx',import.meta.url),'utf8');
+  const canvas=await readFile(new URL('./AgentsWorkspaceCanvas.jsx',import.meta.url),'utf8');
+  assert.match(avatar,/if \(!option\) \{[\s\S]*?data-avatar-selection="unselected"[\s\S]*?strokeDasharray="4 5"/);
+  assert.doesNotMatch(avatar,/find\(item => item\.id === design\?\.id\) \|\| AVATAR_ROLES/);
+  assert.match(canvas,/design=\{designFor\(agent\)\}/);
+  assert.match(canvas,/aria-pressed=\{design\.id === selectedDesign\?\.id\}/);
+  assert.match(canvas,/Refined full-body/);
+  assert.match(canvas,/Choose avatar: no appearance has been selected/);
+  assert.match(canvas,/Legacy portrait/);
 });
