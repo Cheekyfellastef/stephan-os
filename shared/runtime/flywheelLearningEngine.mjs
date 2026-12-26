@@ -437,8 +437,10 @@ export class FlywheelLearningEngine {
    * Load from storage
    */
   loadFromStorage() {
+    this.storageLoadState = 'UNAVAILABLE';
     try {
       const saved = localStorage.getItem(FLYWHEEL_STORE_KEY);
+      if (saved === null) this.storageLoadState = 'READABLE';
       if (saved) {
         const data = JSON.parse(saved);
 
@@ -457,6 +459,10 @@ export class FlywheelLearningEngine {
         }
         if (data._timeByArea) {
           this._timeByArea = new Map(Object.entries(data._timeByArea));
+        }
+        if (data.observations && typeof data.observations === 'object' && !Array.isArray(data.observations)
+          && Array.isArray(data.patterns) && Array.isArray(data.suggestions)) {
+          this.storageLoadState = 'READABLE';
         }
       }
     } catch (e) {
