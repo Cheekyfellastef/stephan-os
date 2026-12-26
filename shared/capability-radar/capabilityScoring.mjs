@@ -28,6 +28,7 @@ export function scoreCapabilityCandidate(candidate = {}) {
 }
 
 export function buildCapabilityHandoff(candidate = {}, scoreSummary = {}) {
+  if (candidate.researchOnly === true) return '';
   return [
     `Candidate: ${candidate.name || 'Unknown'}`,
     `Source: ${candidate.source || 'Unknown'} (${candidate.sourceUrl || 'n/a'})`,
