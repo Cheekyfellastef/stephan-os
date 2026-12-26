@@ -1,5 +1,6 @@
 import { flywheelLearningEngine } from './flywheelLearningEngine.mjs';
 import { conversationMemory } from './conversationMemory.mjs';
+import { renderIntelligenceSummary, updateIntelligenceMetricText } from './intelligenceDashboardDisplay.mjs';
 
 /**
  * Unified Intelligence Dashboard - DELUXE EDITION
@@ -129,16 +130,13 @@ async function collectUnifiedIntelligenceMetrics() {
  * Update dashboard display with metrics
  */
 function updateDashboardDisplay(dashboard,metrics) {
-  const show=n=>Number.isSafeInteger(n)&&n>=0?String(n):'Not available';
-  const row=(label,value)=>'<div class="intelligence-tile-value"><span>'+label+'</span><strong>'+value+'</strong></div>';
-  const detail=metrics.loading?'Loading local metrics...':metrics.error?'Metrics temporarily unavailable':row('Learning patterns',show(metrics.learning?.patterns))+row('Remembered sessions',show(metrics.memory?.sessions))+row('Knowledge sharing','Awaiting data');
-  dashboard.innerHTML='<div class="intelligence-tile-icon">&#x1F9E0;</div><div class="intelligence-tile-title">Intelligence</div><div class="intelligence-tile-detail">'+detail+'</div><div class="app-tile-action">Open Intelligence workspace &#8594;</div>';
+  renderIntelligenceSummary(dashboard,metrics);
 }
 
 function refreshIntelligenceWorkspace() {
   const dialog=document.querySelector(".intelligence-workspace-dialog");
   if (!dialog || !latestMetrics) return;
-  const set=(key,val)=>{const node=dialog.querySelector("[data-intelligence-value=\""+key+"\"]");if(node)node.textContent=Number.isSafeInteger(val)&&val>=0?String(val):"Not available";};
+  const set=(key,val)=>{const node=dialog.querySelector("[data-intelligence-value=\""+key+"\"]");if(node)updateIntelligenceMetricText(node,val);};
   set("patterns",latestMetrics.learning?.patterns);set("available",latestMetrics.learning?.available);set("implemented",latestMetrics.learning?.implemented);
   set("sessions",latestMetrics.memory?.sessions);set("topics",latestMetrics.memory?.topics);
 }
