@@ -114,12 +114,16 @@ const validCount = value => Number.isSafeInteger(value) && value >= 0 ? value : 
 async function collectUnifiedIntelligenceMetrics() {
   const metrics = { loading:false, score:null, status:"unknown", statusText:"Local metrics available; combined score awaiting bridge evidence", learning:null, memory:null, bridge:null };
   try {
-    const learning = flywheelLearningEngine.getImprovementStatus();
-    metrics.learning = {patterns:validCount(learning?.patternsDetected), available:validCount(learning?.suggestionsAvailable), implemented:validCount(learning?.metrics?.suggestionsImplemented)};
+    if (flywheelLearningEngine.storageLoadState === 'READABLE') {
+      const learning = flywheelLearningEngine.getImprovementStatus();
+      metrics.learning = {patterns:validCount(learning?.patternsDetected), available:validCount(learning?.suggestionsAvailable), implemented:validCount(learning?.metrics?.suggestionsImplemented)};
+    }
   } catch { metrics.learning = null; }
   try {
     // Count existing session records; do not read or copy conversation contents.
-    metrics.memory = {sessions:validCount(conversationMemory?.store?.size), topics:validCount(conversationMemory?.topicsIndex?.size)};
+    if (conversationMemory.storageLoadState === 'READABLE') {
+      metrics.memory = {sessions:validCount(conversationMemory?.store?.size), topics:validCount(conversationMemory?.topicsIndex?.size)};
+    }
   } catch { metrics.memory = null; }
   // A separate bridge is not an authenticated live data source here. Do not initialize it or infer a score.
   if(!metrics.learning && !metrics.memory) metrics.statusText="Awaiting verified live metrics";
@@ -147,8 +151,8 @@ function openIntelligenceWorkspace(dashboard) {
     dialog.setAttribute("aria-labelledby","intelligence-workspace-title");
     dialog.innerHTML=[
       "<div class=\"iw-header\"><div><p class=\"iw-kicker\">STEPHANOS INTELLIGENCE</p><h1 id=\"intelligence-workspace-title\">Intelligence workspace</h1><p>Explore measured learning, memory and shared knowledge. A result counts only when its evidence supports it.</p></div><button type=\"button\" class=\"iw-close\">Close</button></div>",
-      "<div class=\"iw-grid\"><section><h2>Learning</h2><p class=\"iw-note\">Existing launcher learning engine, local activity counts.</p><dl><dt>Patterns detected</dt><dd data-intelligence-value=\"patterns\">Not available</dd><dt>Improvements available</dt><dd data-intelligence-value=\"available\">Not available</dd><dt>Improvements implemented</dt><dd data-intelligence-value=\"implemented\">Not available</dd></dl><a href=\"./apps/flywheel/learning-panel-v1.html\">Explore saved browser learning records &#8594;</a></section>",
-      "<section><h2>Memory</h2><p class=\"iw-note\">Local session and topic counts, not proof of retained knowledge or recall.</p><dl><dt>Remembered sessions</dt><dd data-intelligence-value=\"sessions\">Not available</dd><dt>Topics</dt><dd data-intelligence-value=\"topics\">Not available</dd></dl><p>Evidence that lessons have been retrieved and reused: not yet connected.</p></section>",
+      "<div class=\"iw-grid\"><section><h2>Learning</h2><p class=\"iw-note\">Learning counts loaded in this browser on this device. They are not a shared project total.</p><dl><dt>Patterns detected</dt><dd data-intelligence-value=\"patterns\">Not available</dd><dt>Improvements available</dt><dd data-intelligence-value=\"available\">Not available</dd><dt>Improvements implemented</dt><dd data-intelligence-value=\"implemented\">Not available</dd></dl><a href=\"./apps/flywheel/learning-panel-v1.html\">Explore saved browser learning records &#8594;</a></section>",
+      "<section><h2>Memory</h2><p class=\"iw-note\">Session and topic counts loaded in this browser on this device, not a shared project total or proof of retained knowledge.</p><dl><dt>Remembered sessions</dt><dd data-intelligence-value=\"sessions\">Not available</dd><dt>Topics</dt><dd data-intelligence-value=\"topics\">Not available</dd></dl><p>Evidence that lessons have been retrieved and reused: not yet connected.</p></section>",
       "<section><h2>Knowledge sharing</h2><p class=\"iw-note\">No verified cross-system metric feed in this launcher yet.</p><dl><dt>Combined score</dt><dd>Not available</dd><dt>Cross-system operations</dt><dd>Not available</dd></dl><p>Scores are not inferred from chat activity.</p></section></div>",
       "<section class=\"iw-evidence\"><h2>How growth will be proven</h2><ol><li>Identify a real problem and its evidence.</li><li>Test a correction and verify the original user-visible result.</li><li>Record the lesson and show a later verified reuse.</li></ol><p>Full Flywheel workspace is a separate canonical surface. Its guarded readiness currently needs verification; this local read-only view does not replace it.</p><a href=\"./apps/flywheel/index.html\">Open full Flywheel workspace (guarded) &#8594;</a></section>"
     ].join("");
