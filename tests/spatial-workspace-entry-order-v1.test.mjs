@@ -22,6 +22,9 @@ import {
 
 const html = readFileSync(new URL('../apps/spatial-bridge/quest-entry.html', import.meta.url), 'utf8');
 const flush = () => new Promise(resolve => setImmediate(resolve));
+const gateStatusSource=html.split('\n').find(line=>line.includes('function showGateExterior('));
+const gateDiscardSource=html.slice(html.indexOf('    function discardDeckRenderer('),html.indexOf('    function leaveLivingDeck('));
+assert.ok(gateStatusSource&&gateDiscardSource.includes('previewGateExterior?.dispose()'));
 function deferred() {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -127,11 +130,15 @@ function previewFixture() {
   const makeRenderer = () => {
     const renderer = { disposed: 0, draws: 0, companionClears:0,
       setStaticCompanions(geometry){assert.equal(geometry,null,'ordinary preview fixture never opts in to private files');this.companionClears++;},
+      getGateExteriorStatus(){return 'loading'},
       drawPreview(camera) { this.draws++; this.camera=camera; calls.draws++; onDraw(); },
       dispose() { this.disposed++; } };
     renderers.push(renderer);
     return renderer;
   };
+  const gateOwners=[];
+  const makeGateOwner=()=>{const o={disposed:0,settled:new Promise(()=>{}),getState(){return this.disposed?'disposed':'loading'},dispose(){this.disposed++}};gateOwners.push(o);return o};
+  const initialGateOwner=makeGateOwner();
   const initialRenderer = makeRenderer();
   const gl = { NO_ERROR: 0, getError: () => 0, isContextLost: () => lost };
   const canvas = new EventTarget();
@@ -173,22 +180,22 @@ function previewFixture() {
     enterButton:document.getElementById('enter-holodeck'), lastCapability:{immersiveSupported:true},
     createLivingDeckWorld,livingDeckDesktopAllowed,createClosedFreightDemo,gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
     attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles, createFrameRateCubeMeter,
-    previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
+    previewRenderer: initialRenderer, previewGateExterior: initialGateOwner, createGateExteriorOwner:makeGateOwner, inspectKeyboard: false, viewportTextureImage: {},
     screen: { render() {} }, stopMicTest() { calls.micStops++; },
     refreshCapabilities() { calls.capabilities++; return onCapabilityRefresh(); },
-    createHolodeckRoomRenderer() { calls.creates++; return makeRenderer(); },
+    createHolodeckRoomRenderer(options) { assert.equal(options.gateExterior,gateOwners.at(-1));calls.creates++; return makeRenderer(); },
     requestAnimationFrame(callback) { const id = ++nextFrame; scheduled.set(id, callback); return id; },
     cancelAnimationFrame(id) { scheduled.delete(id); },
     console: { warn() {}, error(...args) { errors.push(args); } },
   });
-  vm.runInContext(html.slice(companionStart,companionEnd) + '\n' + html.slice(walkStart,walkEnd) + '\n' + html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
+  vm.runInContext(gateStatusSource+'\n'+html.slice(companionStart,companionEnd) + '\n' + html.slice(walkStart,walkEnd) + '\n' + html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
     ' draw: drawPreview, play: playPreview, renderer: () => previewRenderer\n};', context);
   const event = (target, type, fields = {}) => {
     const value = new Event(type, { cancelable: type === 'webglcontextlost' });
     Object.assign(value, fields); target.dispatchEvent(value); return value;
   };
   return { canvas, document, window, gl, status, calls, renderers, errors, cubes,
-    comfort, furniture, cubeScene, workspaceEntry, client, scheduled, initialRenderer,
+    comfort, furniture, cubeScene, workspaceEntry, client, scheduled, initialRenderer, gateOwners,
     owner: context.previewOwner, walkButtons, sound,fpsWrites,
     ownership(value, active = false) { busy = value; context.immersiveActive = active; },
     onDraw(callback) { onDraw = callback; }, setLost(value) { lost = value; },
@@ -219,6 +226,7 @@ test('actual preview loss cancels its frame and invalidates GL resources even wh
   assert.equal(h.calls.draws, 0);
   assert.equal(h.calls.creates, 0);
   assert.equal(h.initialRenderer.disposed, 0, 'invalid GL handles are not reused or disposed while lost');
+  assert.equal(h.gateOwners[0].disposed,1,'exterior owner retires even when handles are invalid');
   assert.deepEqual(h.errors, []);
 });
 
@@ -366,7 +374,7 @@ test('the actual Enter handler requests XR in the click before any telemetry wor
     document: { getElementById: () => ({}) },
     enterButton: { addEventListener: (_name, callback) => { click = callback; } },
   };
-  vm.runInNewContext(html.slice(start,end),pageContext);
+  vm.runInNewContext(gateStatusSource+'\n'+html.slice(start,end),pageContext);
   pageContext.livingWorld={};click();assert.deepEqual(h.events,[],'upper mode must not request XR');pageContext.livingWorld=null;
   activated = true;
   click();
@@ -428,15 +436,16 @@ test('actual pagehide invalidates a pending request and closes a late grant with
   assert.equal(sound.control.updateFrame(inGateCamera(), true), true);
   assert.equal(sound.button.disabled, false);
   const cleanup=[];
-  vm.runInNewContext(source, {
-    previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control,
+  vm.runInNewContext(gateStatusSource+'\n'+gateDiscardSource+'\n'+source, {
+    previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control, document:{getElementById:()=>({})},
+    previewGateExterior:{dispose(){cleanup.push('gate-owner')}},previewRenderer:{dispose(){cleanup.push('renderer')}},
     hideCompanions(){cleanup.push('hide');},leaveLivingDeck(){cleanup.push('leave');},
     workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
     stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
     window: { addEventListener: (_name, callback) => { pagehide = callback; } },
   });
   pagehide({ persisted: true });
-  assert.deepEqual(cleanup,['hide','leave']);
+  assert.deepEqual(cleanup,['hide','leave','gate-owner','renderer']);
   assert.equal(sound.button.disabled, true);
   assert.equal(sound.contextRequests(), 0);
   assert.equal(h.entry.isBusy(), true);
@@ -694,15 +703,16 @@ test('stop, actual pagehide and external end cancel delayed texture decode witho
       const sound = gateSoundFixture();
       assert.equal(sound.control.updateFrame(inGateCamera(), true), true);
       const cleanup=[];
-      vm.runInNewContext(source, {
-        previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control,
+      vm.runInNewContext(gateStatusSource+'\n'+gateDiscardSource+'\n'+source, {
+        previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control, document:{getElementById:()=>({})},
+        previewGateExterior:{dispose(){cleanup.push('gate-owner')}},previewRenderer:{dispose(){cleanup.push('renderer')}},
         hideCompanions(){cleanup.push('hide');},leaveLivingDeck(){cleanup.push('leave');},
         workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
         stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
         window: { addEventListener: (_name, callback) => { pagehide = callback; } },
       });
       pagehide({ persisted: true });
-      assert.deepEqual(cleanup,['hide','leave']);
+      assert.deepEqual(cleanup,['hide','leave','gate-owner','renderer']);
       assert.equal(sound.button.disabled, true);
       assert.equal(sound.contextRequests(), 0);
     }
