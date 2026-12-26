@@ -360,19 +360,48 @@ export async function discoverApps(context = {}) {
     };
   }
 
-  // Registration reads are independent. Retain exact index order and replay
-  // diagnostic events only after the corresponding registration has settled.
-  // At most four registrations (each sequential manifest/entry/icon probes)
-  // run at once; the full shared validator remains unchanged and sequential.
-  for (let offset = 0; offset < indexResult.json.length; offset += DISCOVERY_REGISTRATION_CONCURRENCY) {
-    const batch = indexResult.json.slice(offset, offset + DISCOVERY_REGISTRATION_CONCURRENCY)
-      .map(folder => ({ folder, liveLogs: [] }));
-    // Attach rejection handlers immediately, but consume results in index order.
-    // An earlier known failure must not wait for an unrelated later read.
-    const outcomes = batch.map(({ folder, liveLogs }) => Promise.resolve(
-      isValidDiscoveryFolderName(folder) ? validateAppRegistration(folder, details => liveLogs.push(details)) : null
-    ).then(value => ({ status: 'fulfilled', value }), reason => ({ status: 'rejected', reason })));
-    for (const [index, { folder, liveLogs }] of batch.entries()) {
+  // Registration reads are independent. Keep at most four active, refill a
+  // settled slot without waiting for unrelated slower registrations, and
+  // consume outcomes/emit diagnostics in exact index order.
+  const registrations = indexResult.json.map(folder => {
+    let settle;
+    const outcome = new Promise(resolve => { settle = resolve; });
+    return { folder, liveLogs: [], outcome, settle };
+  });
+  let nextRegistration = 0;
+  let activeRegistrations = 0;
+  let fatalObserved = false;
+
+  function fillRegistrationSlots() {
+    while (!fatalObserved && activeRegistrations < DISCOVERY_REGISTRATION_CONCURRENCY
+      && nextRegistration < registrations.length) {
+      const registration = registrations[nextRegistration++];
+      const { folder, liveLogs, settle } = registration;
+      if (!isValidDiscoveryFolderName(folder)) {
+        settle({ status: 'fulfilled', value: null });
+        continue;
+      }
+      activeRegistrations++;
+      // Handle every rejection immediately. Once any fatal rejection is
+      // observed, admit no new registrations; already admitted independent
+      // reads may settle. The consumer still reports the first indexed error.
+      validateAppRegistration(folder, details => liveLogs.push(details)).then(
+        value => {
+          activeRegistrations--;
+          settle({ status: 'fulfilled', value });
+          fillRegistrationSlots();
+        },
+        reason => {
+          fatalObserved = true;
+          activeRegistrations--;
+          settle({ status: 'rejected', reason });
+        }
+      );
+    }
+  }
+  fillRegistrationSlots();
+  try {
+    for (const { folder, liveLogs, outcome: pendingOutcome } of registrations) {
       if (!isValidDiscoveryFolderName(folder)) {
         const issue = `${String(folder).toLowerCase()}: skipped, not an app folder`;
         discoveryIssues.push(issue);
@@ -381,7 +410,7 @@ export async function discoverApps(context = {}) {
         continue;
       }
 
-      const outcome = await outcomes[index];
+      const outcome = await pendingOutcome;
       for (const details of liveLogs) emitLiveDiscoveryLog(context, details);
       if (outcome.status === 'rejected') throw outcome.reason;
       const validation = outcome.value;
@@ -404,6 +433,9 @@ export async function discoverApps(context = {}) {
         });
       }
     }
+  } catch (error) {
+    fatalObserved = true;
+    throw error;
   }
 
   ensureStephanosEntry(discoveredApps);
