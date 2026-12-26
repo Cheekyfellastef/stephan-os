@@ -1365,7 +1365,8 @@ function safeControllerLaneStatusProjection(value = {}, processId = '') {
 }
 
 
-const CPU_SNAPSHOT_PROCESS_NAMES = new Set(['powershell','pwsh','node','msmpeng','ollama','llama-server']);
+const CPU_SNAPSHOT_BROWSER_APP_NAMES = Object.freeze(['msedge','brave','chrome','firefox','ChatGPT','msedgewebview2']);
+const CPU_SNAPSHOT_PROCESS_NAMES = new Set(['powershell','pwsh','node','msmpeng','ollama','llama-server', ...CPU_SNAPSHOT_BROWSER_APP_NAMES.map(name => name.toLowerCase())]);
 const CPU_SNAPSHOT_SCRIPT_NAMES = new Set([
   'run-vr-resource-governor.ps1',
   'run-battle-bridge-recovery-lifeboat-active-v1.ps1',
@@ -1474,10 +1475,53 @@ export function safeCpuPressureSnapshotProjection(value = {}, processId = '') {
   const sampleSeconds = parsed.sampleSeconds;
   const processorCount = parsed.processorCount;
   const capturedAt = text(parsed.capturedAtUtc);
+  // This is total machine utilisation, not the sum of our process allowlist.
+  // Missing OS counters must remain UNKNOWN, never silently become 0%.
+  // Historical v1 receipts predate all five aggregate fields. Preserve their
+  // typed process evidence without inventing aggregate readings; partial
+  // aggregate envelopes are malformed, never treated as historical.
+  const aggregateFields = ['systemCpuMeasured', 'systemCpuPct', 'browserApps',
+    'browserTabsInspected', 'browserProfilesInspected'];
+  const presentAggregateCount = aggregateFields.filter((field) => Object.hasOwn(parsed, field)).length;
+  const hasAggregates = presentAggregateCount === aggregateFields.length;
+  if (presentAggregateCount !== 0 && !hasAggregates) return null;
+  const systemCpuMeasured = parsed.systemCpuMeasured;
+  const systemCpuPct = parsed.systemCpuPct;
   if (!Number.isFinite(Date.parse(capturedAt))
     || !Number.isFinite(sampleSeconds) || sampleSeconds < 4 || sampleSeconds > 20
     || !Number.isSafeInteger(processorCount) || processorCount < 1 || processorCount > 256
+    || (hasAggregates && (typeof systemCpuMeasured !== 'boolean'
+      || (systemCpuMeasured !== (systemCpuPct !== null))
+      || (systemCpuPct !== null && (!Number.isFinite(systemCpuPct) || systemCpuPct < 0 || systemCpuPct > 100))
+      || parsed.browserTabsInspected !== false
+      || parsed.browserProfilesInspected !== false
+      || !Array.isArray(parsed.browserApps)
+      || parsed.browserApps.length !== CPU_SNAPSHOT_BROWSER_APP_NAMES.length))
     || !Array.isArray(parsed.rows) || parsed.rows.length > 20) return null;
+  const safeBrowserApps = [];
+  for (let i = 0; hasAggregates && i < CPU_SNAPSHOT_BROWSER_APP_NAMES.length; i += 1) {
+    const app = parsed.browserApps[i];
+    const expectedName = CPU_SNAPSHOT_BROWSER_APP_NAMES[i];
+    const count = app?.processCount;
+    const sampled = app?.cpuSampledCount;
+    const cpu = app?.cpuPercent;
+    const memory = app?.workingSetMiB;
+    if (app?.app !== expectedName
+      || !Number.isSafeInteger(count) || count < 0 || count > 512
+      || !Number.isSafeInteger(sampled) || sampled < 0 || sampled > count
+      || (cpu !== null && (!Number.isFinite(cpu) || cpu < 0 || cpu > 100))
+      || (cpu === null && (count === 0 || count === sampled))
+      || (cpu !== null && count !== sampled)
+      || (count === 0 && cpu !== 0)
+      || (memory !== null && (!Number.isFinite(memory) || memory < 0 || memory > 2_000_000))) return null;
+    safeBrowserApps.push(Object.freeze({
+      app: expectedName,
+      processCount: count,
+      cpuSampledCount: sampled,
+      cpuPercent: cpu,
+      workingSetMiB: memory,
+    }));
+  }
   const safeRows = [];
   for (const row of parsed.rows) {
     const pid = row?.pid;
@@ -1492,7 +1536,9 @@ export function safeCpuPressureSnapshotProjection(value = {}, processId = '') {
       || (startedAtUtc && !Number.isFinite(Date.parse(startedAtUtc)))
       || (script && !CPU_SNAPSHOT_SCRIPT_NAMES.has(script.toLowerCase()))
       || (cpuPercent !== null && (typeof cpuPercent !== 'number' || !Number.isFinite(cpuPercent) || cpuPercent < 0 || cpuPercent > 100))
-      || typeof row?.sampleMatched !== 'boolean') return null;
+      || typeof row?.sampleMatched !== 'boolean'
+      || (row.sampleMatched !== (cpuPercent !== null))
+      || (row.sampleMatched && !startedAtUtc)) return null;
     safeRows.push(Object.freeze({
       pid,
       processName,
@@ -1509,6 +1555,13 @@ export function safeCpuPressureSnapshotProjection(value = {}, processId = '') {
     sampleSeconds,
     processorCount,
     metadataAvailable: parsed.metadataAvailable === true,
+    ...(hasAggregates ? {
+      systemCpuMeasured,
+      systemCpuPct,
+      browserApps: Object.freeze(safeBrowserApps),
+      browserTabsInspected: false,
+      browserProfilesInspected: false,
+    } : {}),
     rows: Object.freeze(safeRows),
     readOnly: true,
     processTerminationAllowed: false,
