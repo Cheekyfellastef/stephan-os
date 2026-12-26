@@ -10,7 +10,10 @@ param(
     [int]$TailLines = 3500,
     [string]$PerfLogPath = '',
     [string]$ProviderTelemetryPath = '',
-    [switch]$Once
+    [switch]$Once,
+    [string]$VisualGameId = '',
+    [string]$VisualProcessBornFiletime100ns = '',
+    [long]$VisualXrSessionSerial = 0
 )
 
 Set-StrictMode -Version Latest
@@ -132,23 +135,61 @@ function Get-Rounded {
 }
 
 function Get-LatestOpenXrVisualEvent {
+    # Optional evidence from an already qualified caller; never infer identity from the trace.
+    if ($GameProcessId -le 0 -or $VisualGameId -cnotmatch '^[A-Za-z0-9._-]{1,120}$' -or
+        $LaunchSessionId -cnotmatch '^[A-Za-z0-9._-]{1,120}$' -or
+        $VisualProcessBornFiletime100ns -notmatch '^[1-9][0-9]{0,18}$' -or $VisualXrSessionSerial -le 0) { return $null }
     $tracePath = Join-Path $WorkspaceRoot ('vr\telemetry\sessions\' + $LaunchSessionId + '\openxr-visual.jsonl')
     if (-not (Test-Path -LiteralPath $tracePath -PathType Leaf)) { return $null }
     try {
+        $now = [DateTime]::UtcNow
+        $birth = [DateTime]::FromFileTimeUtc([long]$VisualProcessBornFiletime100ns)
+        if ($birth -gt $now) { return $null }
         $lines = @(Get-Content -LiteralPath $tracePath -Tail 500 -ErrorAction Stop)
-        for ($i = $lines.Count - 1; $i -ge 0; $i -= 1) {
-            $line = [string]$lines[$i]
-            if ($line -notmatch '"event"\s*:\s*"end_frame"') { continue }
-            try {
-                $event = $line | ConvertFrom-Json
-                if ([string]$event.launchSessionId -ne $LaunchSessionId) { continue }
-                $event | Add-Member -NotePropertyName tracePath -NotePropertyValue $tracePath -Force
-                $event | Add-Member -NotePropertyName fileObservedAtUtc -NotePropertyValue ((Get-Item -LiteralPath $tracePath).LastWriteTimeUtc.ToString('o')) -Force
-                return $event
-            } catch {}
+        $candidate = $null
+        foreach ($line in $lines) {
+            $event = $line | ConvertFrom-Json -ErrorAction Stop
+            if ($null -eq $event -or ($event.schemaVersion -isnot [string]) -or $event.schemaVersion -cne 'stephanos.openxr-visual-telemetry.v1') { return $null }
+            if ($event.launchSessionId -isnot [string] -or $event.launchSessionId -cne $LaunchSessionId -or $event.gameId -isnot [string] -or $event.gameId -cne $VisualGameId -or $event.event -isnot [string]) { return $null }
+
+            # Any lifecycle row of this run from a foreign process is ambiguous, not a fallback.
+            if ($event.processBornFiletime100ns -isnot [string] -or
+                $event.processBornFiletime100ns -cne $VisualProcessBornFiletime100ns -or
+                ($event.pid -isnot [int] -and $event.pid -isnot [long]) -or $event.pid -ne $GameProcessId) { return $null }
+            if ($event.event -ceq 'observer_ready') { continue }
+            if (($event.sessionSerial -isnot [int] -and $event.sessionSerial -isnot [long]) -or $event.sessionSerial -le 0) { return $null }
+            if ($event.sessionSerial -ne $VisualXrSessionSerial) { continue }
+            if ($event.event -ceq 'session_destroyed') { return $null }
+            if ($event.event -ceq 'session_created') {
+                if ($null -ne $candidate) { return $null }
+                continue
+            }
+            if ($event.event -cne 'end_frame') { return $null }
+            if ($event.witnessUtcFiletime100ns -isnot [string] -or $event.witnessUtcFiletime100ns -notmatch '^[1-9][0-9]{0,18}$' -or
+                $event.witnessReturnedQpc -isnot [string] -or $event.witnessReturnedQpc -notmatch '^[1-9][0-9]{0,18}$' -or
+                ($event.frame -isnot [int] -and $event.frame -isnot [long]) -or $event.frame -le 0 -or
+                ($event.result -isnot [int] -and $event.result -isnot [long]) -or $event.result -ne 0 -or
+                ($event.droppedLogRows -isnot [int] -and $event.droppedLogRows -isnot [long]) -or $event.droppedLogRows -ne 0 -or
+                $event.pixelContentState -isnot [string] -or $event.pixelContentState -cne 'UNOBSERVED') { return $null }
+            if ($event.eyes -isnot [array] -or $event.visualFrameState -isnot [string] -or
+                $event.releaseMissing -isnot [bool] -or $event.releaseReused -isnot [bool]) { return $null }
+            foreach ($field in @('projectionLayers','projectionViews','locatedViews','shouldRender')) {
+                $value = $event.$field
+                if (($value -isnot [int] -and $value -isnot [long]) -or $value -lt 0 -or $value -gt 2147483647) { return $null }
+            }
+            if ($event.shouldRender -gt 1) { return $null }
+            $observed = [DateTime]::FromFileTimeUtc([long]$event.witnessUtcFiletime100ns)
+            if ($observed -lt $birth -or $observed -lt $sessionStartUtc -or $observed -gt $now) { return $null }
+            if ($null -ne $candidate -and ($event.frame -le $candidate.frame -or
+                [long]$event.witnessReturnedQpc -le [long]$candidate.witnessReturnedQpc -or
+                [long]$event.witnessUtcFiletime100ns -lt [long]$candidate.witnessUtcFiletime100ns)) { return $null }
+            $event | Add-Member -NotePropertyName tracePath -NotePropertyValue $tracePath -Force
+            $event | Add-Member -NotePropertyName visualWitnessAtUtc -NotePropertyValue $observed -Force
+            $candidate = $event
         }
-    } catch {}
-    return $null
+        if ($null -eq $candidate -or ($now - $candidate.visualWitnessAtUtc).TotalSeconds -gt 15) { return $null }
+        return $candidate
+    } catch { return $null }
 }
 
 function Get-OperatorMarkerState {
@@ -271,10 +312,9 @@ function Add-VisualTelemetryToRuntimeMetrics {
     $poseDelta = Get-OptionalDouble -Object $Visual -Name 'poseDisplayDeltaMs'
     $predictionDelta = Get-OptionalDouble -Object $Visual -Name 'predictionDeltaMs'
 
-    if ($null -ne $leftPresent -and $leftPresent -ge 0) { $Payload['leftEyePresentMs'] = Get-Rounded $leftPresent 4 }
-    if ($null -ne $rightPresent -and $rightPresent -ge 0) { $Payload['rightEyePresentMs'] = Get-Rounded $rightPresent 4 }
-    if ($null -ne $eyeSkew -and $eyeSkew -ge 0) { $Payload['eyePresentationSkewMs'] = Get-Rounded $eyeSkew 4 }
-    if ($null -ne $poseDelta) { $Payload['poseAgeMs'] = Get-Rounded ([Math]::Abs($poseDelta)) 4 }
+    if ($null -ne $leftPresent -and $leftPresent -ge 0) { $Payload['visualLeftReleaseToSubmissionMs'] = Get-Rounded $leftPresent 4 }
+    if ($null -ne $rightPresent -and $rightPresent -ge 0) { $Payload['visualRightReleaseToSubmissionMs'] = Get-Rounded $rightPresent 4 }
+    if ($null -ne $eyeSkew -and $eyeSkew -ge 0) { $Payload['visualAppReleaseSkewMs'] = Get-Rounded $eyeSkew 4 }
     $Payload['stereoMode'] = if ([int]$Visual.projectionViews -ge 2) { 'OPENXR_PRIMARY_STEREO' } else { 'OPENXR_STEREO_INCOMPLETE' }
     $Payload['visualTelemetryAvailable'] = $true
     $Payload['visualFrameSerial'] = [long]$Visual.frame
@@ -290,18 +330,18 @@ function Add-VisualTelemetryToRuntimeMetrics {
     $Payload['visualPoseDisplayDeltaMs'] = if ($null -ne $poseDelta) { Get-Rounded $poseDelta 4 } else { $null }
     $Payload['visualPixelContentState'] = [string]$Visual.pixelContentState
     $Payload['visualTracePath'] = [string]$Visual.tracePath
-    $Payload['visualObservedAtUtc'] = [string]$Visual.fileObservedAtUtc
+    $Payload['visualObservedAtUtc'] = $Visual.visualWitnessAtUtc.ToString('o')
     $Payload['operatorMarkerCount'] = [int]$Marker.count
     $Payload['lastOperatorMarkerAtUtc'] = [string]$Marker.lastRecordedAtUtc
     $Payload['lastOperatorMarkerSource'] = [string]$Marker.lastSource
 }
 
 function New-VisualOnlyRuntimeMetrics {
-    param([DateTime]$ObservedAtUtc)
+    param([Nullable[DateTime]]$ObservedAtUtc)
     return [ordered]@{
         schemaVersion = 'stephanos.starfield-vr-runtime-metrics.v1'
         source = 'STEPHANOS_OPENXR_VISUAL_TELEMETRY'
-        observedAtUtc = $ObservedAtUtc.ToString('o')
+        observedAtUtc = if ($null -ne $ObservedAtUtc) { $ObservedAtUtc.ToString('o') } else { $null }
         launchSessionId = $LaunchSessionId
         provider = $Provider
         applicationFrameTimeMs = $null
@@ -379,9 +419,11 @@ function Convert-XrsStatsToRuntimeMetrics {
         schemaVersion = 'stephanos.starfield-vr-runtime-metrics.v1'
         source = 'META_OCULUS_PERFLOG_XRS_STATS'
         observedAtUtc = $EventUtc.ToString('o')
+        metaSourceObservedAtUtc = $EventUtc.ToString('o')
         launchSessionId = $LaunchSessionId
         provider = $Provider
-        applicationFrameTimeMs = Get-Rounded -Value $applicationFrameTimeMs
+        applicationFrameTimeMs = $null
+        metaWindowRenderP50Ms = Get-Rounded -Value $applicationFrameTimeMs
         deliveredCadenceHz = Get-Rounded -Value $deliveredCadenceHz
         headsetRefreshRateHz = Get-Rounded -Value $headsetHz
         droppedFrames = if ($null -ne $lostPresented) { [int][Math]::Round($lostPresented) } else { $null }
@@ -424,8 +466,8 @@ function Convert-XrsStatsToRuntimeMetrics {
 
 $sessionStartUtc = [DateTime]::Parse($SessionStartedAtUtc).ToUniversalTime()
 $outputPath = Join-Path $WorkspaceRoot 'vr\starfield-vr-runtime-metrics-current.json'
-$lastMetaEventStamp = ''
-$lastVisualFrameSerial = -1
+$lastMetaEventUtc = $null
+$lastVisualFrameSerial = $null
 $gameMissingSince = $null
 
 do {
@@ -433,7 +475,8 @@ do {
         $path = Get-LatestPerfLogPath
         $stats = if ($path) { Get-LatestXrsStatsEvent -Path $path } else { $null }
         $eventUtc = if ($stats) { Get-EventUtc -Stats $stats } else { $null }
-        if ($eventUtc -and $eventUtc -lt $sessionStartUtc.AddSeconds(-2)) {
+        $observedNow = (Get-Date).ToUniversalTime()
+        if ($eventUtc -and ($eventUtc -lt $sessionStartUtc -or $eventUtc -gt $observedNow.AddSeconds(5) -or ($lastMetaEventUtc -and $eventUtc -lt $lastMetaEventUtc))) {
             $stats = $null
             $eventUtc = $null
         }
@@ -442,24 +485,22 @@ do {
         $marker = Get-OperatorMarkerState
         $providerState = Get-ProviderTelemetryState
         $visualFrameSerial = if ($visual) { [long]$visual.frame } else { -1 }
-        $metaEventStamp = if ($eventUtc) { $eventUtc.ToString('o') } else { '' }
-        $metaChanged = [bool]($metaEventStamp -and $metaEventStamp -ne $lastMetaEventStamp)
-        $visualChanged = [bool]($visualFrameSerial -ge 0 -and $visualFrameSerial -ne $lastVisualFrameSerial)
+        $metaChanged = [bool]($eventUtc -and (-not $lastMetaEventUtc -or $eventUtc -gt $lastMetaEventUtc))
+        $visualChanged = [bool]($null -eq $lastVisualFrameSerial -or $visualFrameSerial -ne $lastVisualFrameSerial)
 
         if ($metaChanged -or $visualChanged -or -not (Test-Path -LiteralPath $outputPath -PathType Leaf)) {
-            $observedNow = (Get-Date).ToUniversalTime()
             $payload = if ($stats -and $eventUtc) {
-                Convert-XrsStatsToRuntimeMetrics -Stats $stats -EventUtc $observedNow
+                Convert-XrsStatsToRuntimeMetrics -Stats $stats -EventUtc $eventUtc
             } else {
-                New-VisualOnlyRuntimeMetrics -ObservedAtUtc $observedNow
+                New-VisualOnlyRuntimeMetrics -ObservedAtUtc $(if ($visual) { $visual.visualWitnessAtUtc } else { $null })
             }
-            $payload['metaSourceObservedAtUtc'] = $metaEventStamp
+            $payload['envelopeObservedAtUtc'] = $observedNow.ToString('o')
             $payload['sourcePath'] = if ($path) { $path } else { '' }
             Add-VisualTelemetryToRuntimeMetrics -Payload $payload -Visual $visual -Marker $marker
             Add-ProviderTelemetryToRuntimeMetrics -Payload $payload -ProviderState $providerState
             $payload['writtenAtUtc'] = $observedNow.ToString('o')
             Write-JsonNoBom -Path $outputPath -Value $payload
-            if ($metaChanged) { $lastMetaEventStamp = $metaEventStamp }
+            if ($metaChanged) { $lastMetaEventUtc = $eventUtc }
             if ($visualChanged) { $lastVisualFrameSerial = $visualFrameSerial }
         }
     }
