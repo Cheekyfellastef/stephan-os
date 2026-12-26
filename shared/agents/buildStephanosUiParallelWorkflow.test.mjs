@@ -4,6 +4,10 @@ import './goalBuildingAgentV1.hardening.test.mjs';
 // Existing surface-ignition CI entry also exercises the full Stephanos AI recovery
 // suite; no security-sensitive GitHub workflow mutation or additional trust route.
 import '../../tests/stephanos-ai-ipad-scroll-bridge.test.mjs';
+// Execute the two tracked launcher/VR display suites in this existing serial proof lane.
+// Literal imports only; no test discovery, workflow or credential changes.
+import '../../tests/launcher-discovery-startup-parallel.test.mjs';
+import '../../apps/vr-research-lab/learning-river-display.test.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
