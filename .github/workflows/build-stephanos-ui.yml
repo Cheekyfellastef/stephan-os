@@ -206,3 +206,18 @@ jobs:
           name: stephanos-ui-dist
           path: apps/stephanos/dist
           if-no-files-found: error
+      - name: Install pinned browser test dependency for collapsed Agents proof
+        if: github.event_name == 'pull_request'
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund @playwright/test@1.54.0
+          test "$(node -p "require('@playwright/test/package.json').version")" = '1.54.0'
+      - name: Run collapsed Agents browser proof with preinstalled Chrome
+        if: github.event_name == 'pull_request'
+        env:
+          STEPHANOS_BROWSER_CHANNEL: chrome
+        run: |
+          command -v google-chrome
+          google-chrome --version
+          node --test --test-concurrency=1 --test-timeout=60000 --test-name-pattern='^Collapsed Agents observer stops reads, discards in-flight evidence and reopens fresh$' tests/effective-dashboard-feed-route.browser.test.mjs

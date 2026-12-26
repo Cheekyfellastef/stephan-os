@@ -132,9 +132,40 @@ test('stateful suites remain serial only inside their isolated parallel job', as
   // Preserve main's Seed Forge read-only integration expectations alongside reviewer jobs.
   assert.doesNotMatch(workflow, /Run Seed Forge physical Git fixture integration/);
   assert.match(workflow, /shared\/runtime\/upliftWorkspaceProjectionV1\.test\.mjs/);
-  // The protected five-job workflow remains exactly the trusted main definition.
+  // Retain the original five serial proof commands. The sixth is a named,
+  // PR-only browser proof appended after the existing build artifact.
   // The existing surface-ignition entry imports the recovery tests above.
-  assert.equal((workflow.match(/node --test --test-concurrency=1/g) || []).length, 5);
+  const browserProofStart = workflow.indexOf('      - name: Install pinned browser test dependency for collapsed Agents proof\n');
+  assert.ok(browserProofStart > workflow.indexOf('      - name: Upload built Stephanos dist artifact\n'));
+  const inherited = workflow.slice(0, browserProofStart);
+  assert.equal((inherited.match(/node --test --test-concurrency=1/g) || []).length, 5);
+  assert.equal((workflow.match(/node --test --test-concurrency=1/g) || []).length, 6);
+  const inheritedJobs = rootBlock(inherited, 'jobs');
+  assert.deepEqual(childKeys(inheritedJobs), proofJobs);
+  for (const job of proofJobs) {
+    assert.equal((childBlock(inheritedJobs, job).match(/node --test --test-concurrency=1/g) || []).length, 1);
+  }
+  const added = workflow.slice(browserProofStart);
+  assert.equal(added, [
+    '      - name: Install pinned browser test dependency for collapsed Agents proof',
+    "        if: github.event_name == 'pull_request'",
+    '        env:',
+    "          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'",
+    '        run: |',
+    '          npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund @playwright/test@1.54.0',
+    "          test \"$(node -p \"require('@playwright/test/package.json').version\")\" = '1.54.0'",
+    '      - name: Run collapsed Agents browser proof with preinstalled Chrome',
+    "        if: github.event_name == 'pull_request'",
+    '        env:',
+    '          STEPHANOS_BROWSER_CHANNEL: chrome',
+    '        run: |',
+    '          command -v google-chrome',
+    '          google-chrome --version',
+    "          node --test --test-concurrency=1 --test-timeout=60000 --test-name-pattern='^Collapsed Agents observer stops reads, discards in-flight evidence and reopens fresh$' tests/effective-dashboard-feed-route.browser.test.mjs",
+    '',
+  ].join('\n'));
+  const fixture = await readFile(new URL('../../tests/effective-dashboard-feed-route.browser.test.mjs', import.meta.url), 'utf8');
+  assert.equal((fixture.match(/test\('Collapsed Agents observer stops reads, discards in-flight evidence and reopens fresh',/g) || []).length, 1);
   assert.doesNotMatch(workflow, /name: Prove Stephanos AI iPad recovery and canonical memory/);
   assert.doesNotMatch(workflow, /# These stateful routing suites share process-global fixtures/);
 });
