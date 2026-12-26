@@ -314,7 +314,13 @@ test('installer creates exactly one current-user shortcut named Starfield VR thr
   assert.match(source, /splashLauncherScript = \$splashLauncherScript/);
   assert.match(source, /stephanos\.starfield-vr-shortcut-install\.v2/);
   assert.match(source, /sourceHead = \$sourceHead/);
-  assert.match(source, /status --porcelain --untracked-files=no -- \$shortcutSourcePaths/);
+  assert.match(source, /status --porcelain --untracked-files=all -- \$shortcutSourcePaths/);
+  assert.match(source, /ls-tree \$sourceHead -- \$sourcePath/);
+  assert.ok(source.includes("'^100(644|755) blob [a-f0-9]{40}\\s'"));
+  assert.match(source, /\$diskSource\.PSIsContainer -or \(\$diskSource\.Attributes -band \[IO\.FileAttributes\]::ReparsePoint\)/);
+  assert.match(source, /ls-files -v -- \$sourcePath/);
+  assert.ok(source.includes("$indexEntry -cnotmatch '^H '"));
+  assert.doesNotMatch(source, /status --porcelain --untracked-files=no -- \$shortcutSourcePaths/);
   assert.match(source, /shortcut installation blocked dirty reviewed source/);
   assert.match(source, /sourceClean = \$true/);
   assert.match(source, /splashLauncherSha256 = \$splashLauncherSha256/);
@@ -372,5 +378,12 @@ test('button five delegates temporary Steam readiness and an explicit click to t
 
 test('Basic Steam dispatch refuses a conflicting readiness-only launch before any work', async () => {
   const source = await readFile(launcherUrl, 'utf8');
-  assert.match(source, /if \(\$BasicSteamMode\) \{\s*(?:#[^\r\n]*\s*)?if \(\$ReadinessOnly -and \$BasicSteamMode -ne 'Check'\) \{ exit 2 \}\s*\$basicSteamExecutable =/);
+  assert.match(source, /if \(\$BasicSteamMode\) \{\s*(?:#[^\r\n]*\s*)?if \(\$RequireTitleScreenOnly\) \{ exit 2 \}\s*(?:#[^\r\n]*\s*)?if \(\$ReadinessOnly -and \$BasicSteamMode -ne 'Check'\) \{ exit 2 \}\s*\$basicSteamExecutable =/);
+});
+
+test('Button Four title-only and Button Five basic Steam remain mutually exclusive', async () => {
+  const splash = await readFile(new URL('./windows/launch-starfield-vr-with-splash.ps1', import.meta.url), 'utf8');
+  const launcher = await readFile(new URL('./windows/launch-starfield-vr.ps1', import.meta.url), 'utf8');
+  assert.match(splash, /if \(\$BasicSteamMode\) \{\s*\$arguments \+= @\('-BasicSteamMode', \$BasicSteamMode\)\s*\} else \{\s*\$arguments \+= @\('-ProfilePath',[^\r\n]+\r?\n\s*if \(\$processState\.Provider -eq 'starfield2vr'\) \{ \$arguments \+= '-RequireTitleScreenOnly' \}/);
+  assert.match(launcher, /if \(\$BasicSteamMode\) \{\s*(?:#[^\r\n]*\s*)?if \(\$RequireTitleScreenOnly\) \{ exit 2 \}/);
 });

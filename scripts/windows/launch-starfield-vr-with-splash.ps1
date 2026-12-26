@@ -2,7 +2,8 @@
 param(
     [string]$ProfilePath = '',
     [string]$MutarProfilePath = '',
-    [string]$Starfield2VrProfilePath = ''
+    [string]$Starfield2VrProfilePath = '',
+    [switch]$EnableStarfield2VrAttendedFourthCard
 )
 
 Set-StrictMode -Version Latest
@@ -41,6 +42,7 @@ try {
 $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $launcherScript = Join-Path $repositoryRoot 'scripts\windows\launch-starfield-vr.ps1'
 $workspaceRoot = Join-Path $env:USERPROFILE 'Documents\Stephanos-openclaw-workspace'
+$titleScreenConsumedPath = Join-Path $workspaceRoot 'vr\starfield2vr-title-screen-consumed.json'
 if (-not $ProfilePath) {
     $ProfilePath = Join-Path $workspaceRoot 'vr\starfield-vr-launch-profile.json'
 }
@@ -53,6 +55,7 @@ if (-not $Starfield2VrProfilePath) {
 $updatesScript = Join-Path $repositoryRoot 'scripts\starfield-vr-updates.mjs'
 $providerPreferencePath = Join-Path $workspaceRoot 'vr\starfield-vr-provider-preference.json'
 $providerCachePath = Join-Path $workspaceRoot 'vr\starfield-vr-provider-cache.json'
+$titleScreenAdmissionPath = Join-Path $workspaceRoot 'vr\starfield2vr-title-screen-admission.json'
 $simulationStatePath = Join-Path $workspaceRoot 'vr\starfield-vr-sim-air-link.json'
 $vrModeStatePath = Join-Path $workspaceRoot 'vr\vr-mode-state-current.json'
 $aerObserveScript = Join-Path $repositoryRoot 'scripts\windows\run-starfield-aer-stabilizer-observe.ps1'
@@ -688,11 +691,21 @@ function Update-HybridButton {
     }
 }
 
+function Test-Starfield2VrFourthCardUiEnabled {
+    # A staged package or title-only admission is not the attended route.
+    # Keep the fourth card disabled unless explicitly opted into this release,
+    # and preserve the same profile, package and monitor custody holds.
+    return [bool]($script:EnableStarfield2VrAttendedFourthCard -and
+        $starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and
+        $monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased -and
+        -not $monitorState.Process -and -not $processState.ProviderBusy)
+}
+
 function Set-MonitorProviderControls {
     $released = $monitorState.ProviderSlotReleased -and $monitorState.DurableCustodyReleased -and -not $monitorState.Process
     $vorpxButton.Enabled = $released -and -not $processState.ProviderBusy -and $vorpxProfileConfigured
     $mutarButton.Enabled = $released -and -not $processState.ProviderBusy -and $mutarProfileConfigured -and $mutarPackageStaged
-    $starfield2VrButton.Enabled = $released -and -not $processState.ProviderBusy -and $starfield2VrProfileConfigured -and $starfield2VrPackageStaged
+    $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
     $simulationPanel.Enabled = $released -and -not $processState.ProviderBusy
     $closeButton.Text = if ($monitorState.Process) {
         if ($monitorState.CloseRequested) { 'Stopping...' } else { 'Cancel test' }
@@ -995,6 +1008,7 @@ function Start-StarfieldVrLauncherProcess {
         $arguments += @('-BasicSteamMode', $BasicSteamMode)
     } else {
         $arguments += @('-ProfilePath', ('"{0}"' -f $SelectedProfilePath))
+        if ($processState.Provider -eq 'starfield2vr') { $arguments += '-RequireTitleScreenOnly' }
         if ($ReadinessOnly) { $arguments += '-ReadinessOnly' }
     }
 
@@ -1094,7 +1108,10 @@ function Complete-StarfieldVrLauncherProcess {
 }
 
 function Start-ProviderSlotProcess {
-    param([Parameter(Mandatory)][string]$Provider)
+    param([Parameter(Mandatory)][string]$Provider, [string]$RestoreTransactionId = '')
+    if ($RestoreTransactionId -and ($Provider -ne 'starfield2vr' -or $RestoreTransactionId -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$')) {
+        throw 'provider-slot-title-rollback-exact-transaction-required'
+    }
 
     if (Get-Process -Name 'Starfield' -ErrorAction SilentlyContinue) {
         throw 'provider-slot-switch-blocked-starfield-running'
@@ -1109,6 +1126,12 @@ function Start-ProviderSlotProcess {
         '--provider', $Provider,
         '--apply'
     )
+    if ($Provider -eq 'starfield2vr') {
+        $arguments += @('--title-screen-only', '--admission', ('"{0}"' -f $titleScreenAdmissionPath))
+        if ($RestoreTransactionId) {
+            $arguments += @('--rollback', '--expected-transaction-id', $RestoreTransactionId)
+        }
+    }
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
     $startInfo.FileName = $nodeExecutable
     $startInfo.Arguments = ($arguments -join ' ')
@@ -1205,6 +1228,35 @@ function Test-ProviderPackageStaged {
         # This is display/preflight availability only. The canonical slot manager
         # verifies exact game/package hashes and the launcher proves readiness.
         return $true
+    }
+    catch { return $false }
+}
+
+function Test-Starfield2VrTitleAdmissionStaged {
+    if (-not (Test-Path -LiteralPath $titleScreenAdmissionPath -PathType Leaf)) { return $false }
+    if (-not (Test-Path -LiteralPath $providerCachePath -PathType Leaf)) { return $false }
+    try {
+        $admission = Get-Content -LiteralPath $titleScreenAdmissionPath -Raw | ConvertFrom-Json
+        $cache = Get-Content -LiteralPath $providerCachePath -Raw | ConvertFrom-Json
+        $provider = $cache.providers.starfield2vr
+        $adapter = $admission.adapter
+        $isolation = $admission.isolation
+        $rollback = $admission.rollback
+        return [string]$admission.schemaVersion -eq 'stephanos.starfield2vr.title-screen-admission.v1' -and
+            [string]$admission.verdict -eq 'STARFIELD2VR_TITLE_SCREEN_ADMISSION_READY' -and
+            [string]$admission.scope -eq 'title-screen-only' -and
+            [int]$admission.attemptNumber -eq 1 -and $admission.consumed -eq $false -and
+            [string]$admission.provider -eq 'starfield2vr' -and
+            [string]$provider.status -eq 'verified-source' -and
+            [string]$provider.repository -eq 'Kingmemarley/Starfield2VR' -and
+            [string]$adapter.sourcePath -eq 'scripts/windows/starfield2vr-title-screen-adapter.ps1' -and
+            [string]$adapter.trust -eq 'fixed-native-process-adapter' -and
+            [string]$isolation.saveLoad.mode -eq 'blocked' -and
+            $isolation.saveLoad.observed -eq $true -and
+            [string]$isolation.steamCloud.mode -eq 'blocked' -and
+            $isolation.steamCloud.observed -eq $true -and
+            $rollback.required -eq $true -and $rollback.slot.restoreRequired -eq $true -and
+            [string]$rollback.slot.restoreAfter -eq 'title-screen-exit'
     }
     catch { return $false }
 }
@@ -1407,6 +1459,8 @@ $mutarProfileConfigured = Test-ProviderProfileConfigured -Path $MutarProfilePath
 $mutarPackageStaged = Test-MutarPackageStaged
 $starfield2VrProfileConfigured = Test-ProviderProfileConfigured -Path $Starfield2VrProfilePath -Provider 'starfield2vr'
 $starfield2VrPackageStaged = Test-ProviderPackageStaged -Provider 'starfield2vr'
+$starfield2VrTitleAdmissionReady = Test-Starfield2VrTitleAdmissionStaged
+$starfield2VrRouteReady = $starfield2VrProfileConfigured -and $starfield2VrTitleAdmissionReady
 $aerObserveReady = if ($mutarProfileConfigured -and $mutarPackageStaged) { Test-AerObserveReady } else { $false }
 
 function New-ProviderCard {
@@ -1558,19 +1612,21 @@ $hybridHeadsetLabel.Font = New-Object System.Drawing.Font($fontFamily, 8)
 $hybridHeadsetLabel.Text = 'HEADSET PLAYTEST NOT READY'
 $hybridCard.Panel.Controls.Add($hybridHeadsetLabel)
 
-$starfield2VrStatus = 'COMPATIBILITY PROOF PENDING'
+# Held-state compatibility remains the ordinary label: ActionText = 'Awaiting qualification'.
+$starfield2VrStatus = 'ATTENDED TEST - HOST APPROVAL REQUIRED'
 $starfield2VrArgs = @{
     X = 764
     Title = 'Starfield2VR'
     Status = $starfield2VrStatus
-    ActionText = 'Awaiting qualification'
+    ActionText = 'Try Starfield2VR once'
     BorderColor = [System.Drawing.Color]::FromArgb(103, 205, 163)
     CardColor = [System.Drawing.Color]::FromArgb(10, 32, 30)
     StatusColor = [System.Drawing.Color]::FromArgb(153, 231, 195)
-    Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
+    Enabled = (Test-Starfield2VrFourthCardUiEnabled)
 }
 $starfield2VrCard = New-ProviderCard @starfield2VrArgs
 $starfield2VrButton = $starfield2VrCard.Button
+$starfield2VrButton.Name = 'Stephanos.Starfield2Vr.AttendedFourthCard'
 $starfield2VrOrigin = New-Object System.Windows.Forms.Label
 $starfield2VrOrigin.Location = New-Object System.Drawing.Point(16, 72)
 $starfield2VrOrigin.Size = New-Object System.Drawing.Size(182, 18)
@@ -1798,6 +1854,12 @@ $checkTimer.Add_Tick({
 })
 
 $processState = [pscustomobject]@{
+    AttendedOperation = $null
+    TitleRollback = $null
+    TitleRestoreRequired = $false
+    TitleRestoreAttempted = $false
+    TitleLaunchAttempted = $false
+    TitleTransactionId = ''
     Slot = $null
     Readiness = $null
     Launch = $null
@@ -1874,7 +1936,17 @@ $monitorPollTimer.Add_Tick({
 
 $form.Add_FormClosing({
     param($sender, $eventArgs)
+    if ($processState.AttendedOperation) {
+        $eventArgs.Cancel = $true
+        $statusHint.Text = 'Quit Starfield normally so the prior MutaR files can be verified.'
+        return
+    }
     $processState.CloseRequested = $true
+    if ($processState.TitleRollback) {
+        # The exact restore has already started; let it produce its receipt.
+        $eventArgs.Cancel = $true
+        return
+    }
     $focusRetryTimer.Stop()
     $launchDelayTimer.Stop()
     $checkTimer.Stop()
@@ -1891,6 +1963,17 @@ $form.Add_FormClosing({
         $statusHint.Text = 'The test is stopping normally. If Starfield stays open, exit through its usual menu.'
         $closeButton.Text = 'Stopping...'
         $hybridButton.Enabled = $false
+        return
+    }
+    if ($processState.TitleRestoreRequired -and -not $processState.TitleLaunchAttempted -and
+        -not $processState.TitleRestoreAttempted -and -not $processState.Slot -and -not $processState.Readiness) {
+        $eventArgs.Cancel = $true
+        [void](Start-TitleScreenPrelaunchRestore)
+        return
+    }
+    if ($processState.Provider -eq 'starfield2vr' -and $processState.TitleLaunchAttempted -and $processState.Launch) {
+        $eventArgs.Cancel = $true
+        $statusHint.Text = 'Exit the title screen normally. The launcher stays open to verify the previous provider is restored.'
         return
     }
     if ($processState.Slot -or $processState.Readiness -or $processState.Launch) {
@@ -1938,6 +2021,76 @@ $toggleSimulationState = {
 $simulationPanel.Add_Click($toggleSimulationState)
 $simulationLight.Add_Click($toggleSimulationState)
 $simulationLabel.Add_Click($toggleSimulationState)
+function Hold-TitleScreenSlotRestore {
+    $statusLabel.Text = 'Previous provider restoration held'
+    $statusHint.Text = 'No title-screen test will start. The provider slot remains unavailable for another launch.'
+    $detailsBox.Text = 'Use the exact journal to recover the preserved provider images. No game was killed.'
+    $detailsBox.Visible = $true
+    $processState.ProviderBusy = $true
+    $processState.CloseRequested = $false
+}
+function Hold-TitleScreenAfterLaunchAttempt {
+    $processState.ProviderBusy = $true
+    $statusLabel.Text = 'Title-screen provider remains pinned'
+    $statusHint.Text = 'The launch helper stopped. The game or XR session may still be active.'
+    $detailsBox.Text = 'An independent same-attempt game exit and XR release receipt is required before restoring the previous provider.'
+    $detailsBox.Visible = $true
+    $closeButton.Enabled = $true
+    $closeButton.Text = 'Close'
+}
+function Start-TitleScreenPrelaunchRestore {
+    if ($processState.Provider -ne 'starfield2vr' -or -not $processState.TitleRestoreRequired -or
+        $processState.TitleLaunchAttempted) { return $false }
+    if ($processState.TitleRestoreAttempted) { return $true }
+    $processState.TitleRestoreAttempted = $true
+    try {
+        if (-not $processState.TitleTransactionId) { throw 'title-screen-applied-transaction-id-missing' }
+        $processState.TitleRollback = Start-ProviderSlotProcess -Provider 'starfield2vr' -RestoreTransactionId $processState.TitleTransactionId
+        $statusLabel.Text = 'Restoring previous provider'
+        $statusHint.Text = 'The title-screen test did not start. Checking the original provider files before releasing the slot.'
+        $titleRollbackTimer.Start()
+    }
+    catch { Hold-TitleScreenSlotRestore }
+    return $true
+}
+function Test-TitleScreenRestoreReceipt {
+    param($Invocation, $Receipt, [string]$TransactionId)
+    return [bool]($TransactionId -and $Invocation.ExitCode -eq 0 -and $Receipt -and
+        $Receipt.ok -eq $true -and $Receipt.applied -eq $true -and $Receipt.launchAllowed -eq $false -and
+        [string]$Receipt.provider -ceq 'starfield2vr' -and
+        [string]$Receipt.verdict -ceq 'STARFIELD_VR_PROVIDER_SLOT_RESTORED' -and
+        [string]$Receipt.transactionId -ceq $TransactionId)
+}
+$titleRollbackTimer = New-Object System.Windows.Forms.Timer
+$titleRollbackTimer.Interval = 120
+$titleRollbackTimer.Add_Tick({
+    if ($form.IsDisposed -or -not $processState.TitleRollback -or -not $processState.TitleRollback.HasExited) { return }
+    $titleRollbackTimer.Stop()
+    $invocation = Complete-StarfieldVrLauncherProcess -Process $processState.TitleRollback
+    $processState.TitleRollback = $null
+    $receipt = ConvertFrom-LastJsonObject -Text $invocation.Stdout
+    if (-not (Test-TitleScreenRestoreReceipt -Invocation $invocation -Receipt $receipt -TransactionId $processState.TitleTransactionId)) {
+        Hold-TitleScreenSlotRestore
+        return
+    }
+    try {
+        $currentSlotPath = Join-Path $workspaceRoot 'vr\starfield-vr-provider-slot-current.json'
+        $journal = Get-Content -LiteralPath $currentSlotPath -Raw | ConvertFrom-Json
+        if ($journal.schemaVersion -cne 'stephanos.starfield-vr-provider-slot-receipt.v1' -or
+            $journal.provider -cne 'starfield2vr' -or $journal.scope -cne 'title-screen-only' -or
+            $journal.verdict -cne $receipt.verdict -or $journal.transaction.state -cne 'ROLLED_BACK' -or
+            $journal.transaction.id -cne $processState.TitleTransactionId -or
+            $journal.applied -ne $true -or $journal.launchAllowed -ne $false) { throw 'title-restore-readback-mismatch' }
+    }
+    catch { Hold-TitleScreenSlotRestore; return }
+    $processState.TitleRestoreRequired = $false
+    $processState.TitleTransactionId = ''
+    $processState.ProviderBusy = $false
+    $statusLabel.Text = 'Previous provider restored'
+    $statusHint.Text = 'The prior provider files are back. This does not qualify a save load or general play.'
+    if ($processState.CloseRequested) { $form.Close(); return }
+    Set-MonitorProviderControls
+})
 $slotPollTimer = New-Object System.Windows.Forms.Timer
 $slotPollTimer.Interval = 120
 $slotPollTimer.Add_Tick({
@@ -1965,11 +2118,21 @@ $slotPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-        $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
         return
     }
 
-    $preferenceSaved = Write-ProviderPreference -Provider $processState.Provider
+    if ($processState.Provider -eq 'starfield2vr' -and $slotResult.changed -eq $true) {
+        $processState.TitleRestoreRequired = $true
+        $processState.TitleTransactionId = [string]$slotResult.transactionId
+        if (-not $processState.TitleTransactionId) { Hold-TitleScreenSlotRestore; return }
+    }
+    $preferenceSaved = if ($processState.Provider -eq 'starfield2vr') {
+        # The fourth card starts only a one-off title-screen test.
+        $true
+    } else {
+        Write-ProviderPreference -Provider $processState.Provider
+    }
     $statusLabel.Text = 'Checking ' + $processState.Provider
     $statusHint.Text = 'The provider slot is verified. The canonical readiness gate must pass before Starfield can start.'
     $detailsBox.Text = 'Selected provider: ' + $processState.Provider +
@@ -1998,7 +2161,7 @@ $slotPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
             $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-            $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
+            $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
             return
         }
         $aerObserveCheckbox.Checked = $true
@@ -2026,7 +2189,7 @@ $slotPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
             $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-            $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
+            $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
             $aerObserveCheckbox.Enabled = $false
         }
         return
@@ -2048,6 +2211,7 @@ $readinessPollTimer.Add_Tick({
     $readiness = ConvertFrom-LastJsonObject -Text $invocation.Stdout
 
     if ($invocation.ExitCode -ne 0 -or -not $readiness -or [string]$readiness.verdict -ne 'STARFIELD_VR_LAUNCH_READY') {
+        if (Start-TitleScreenPrelaunchRestore) { return }
         $blockers = Get-SafeBlockerText -Result $readiness
         $statusLabel.Text = 'Starfield VR is not ready yet'
         $statusHint.Text = 'The verified route failed closed. Flat Starfield was not started.'
@@ -2062,7 +2226,7 @@ $readinessPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-        $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
         return
     }
 
@@ -2089,7 +2253,29 @@ $launchPollTimer.Add_Tick({
     $launchPollTimer.Stop()
     $launchResult = Complete-StarfieldVrLauncherProcess -Process $processState.Launch
     $processState.Launch = $null
-    if ($processState.CloseRequested) { return }
+    if ($processState.CloseRequested -and $processState.Provider -ne 'starfield2vr') { return }
+    if ($processState.Provider -eq 'starfield2vr' -and $processState.TitleRestoreRequired) {
+        $exitProof = ConvertFrom-LastJsonObject -Text $launchResult.Stdout
+        try {
+            $consumed = Get-Content -LiteralPath $titleScreenConsumedPath -Raw | ConvertFrom-Json
+            if ($launchResult.ExitCode -ne 0 -or $exitProof.state -cne 'ELIGIBLE_EXACT_RESTORE_ONLY' -or
+                $exitProof.transactionId -cne $processState.TitleTransactionId -or
+                $consumed.schemaVersion -cne 'stephanos.starfield2vr.title-screen-consumption.v1' -or
+                $consumed.attemptId -cne $exitProof.attemptId -or
+                $consumed.launchToken -cne $exitProof.launchToken -or
+                $consumed.admissionSha256 -cne $exitProof.admissionSha256 -or
+                $consumed.admissionSha256 -ine (Get-FileHash -LiteralPath $titleScreenAdmissionPath).Hash) {
+                throw 'starfield2vr-exit-proof-not-bound-to-consumption'
+            }
+            $processState.TitleRestoreAttempted = $true
+            $processState.TitleRollback = Start-ProviderSlotProcess -Provider 'starfield2vr' -RestoreTransactionId $processState.TitleTransactionId
+            $statusLabel.Text = 'Restoring previous provider'
+            $statusHint.Text = 'Game exit and XR release matched this title-screen attempt. Verifying the original provider files.'
+            $titleRollbackTimer.Start()
+        }
+        catch { Hold-TitleScreenAfterLaunchAttempt }
+        return
+    }
     if ($launchResult.ExitCode -eq 0) {
         if ($processState.Mode -eq 'AER_OBSERVE') {
             $statusLabel.Text = 'AER Observe launched'
@@ -2129,7 +2315,7 @@ $launchPollTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-        $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
     }
 })
 
@@ -2138,6 +2324,7 @@ $launchDelayTimer.Interval = 650
 $launchDelayTimer.Add_Tick({
     $launchDelayTimer.Stop()
     if ($form.IsDisposed -or $processState.CloseRequested) { return }
+    if ($processState.Provider -eq 'starfield2vr') { $processState.TitleLaunchAttempted = $true }
     $statusLabel.Text = 'Launching Starfield VR'
     $statusHint.Text = 'Handing off to the existing verified launcher. No flat-game fallback is permitted.'
     try {
@@ -2145,6 +2332,10 @@ $launchDelayTimer.Add_Tick({
         $launchPollTimer.Start()
     }
     catch {
+        if ($processState.Provider -eq 'starfield2vr' -and $processState.TitleRestoreRequired) {
+            Hold-TitleScreenAfterLaunchAttempt
+            return
+        }
         $statusLabel.Text = 'Launch stopped safely'
         $statusHint.Text = 'The launcher could not be started. Flat Starfield was not started.'
         $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(255, 197, 153)
@@ -2157,7 +2348,7 @@ $launchDelayTimer.Add_Tick({
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-        $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
         $aerObserveCheckbox.Enabled = $false
     }
 })
@@ -2169,11 +2360,25 @@ $finishTimer.Add_Tick({
         foreach ($name in @('Slot', 'Readiness', 'Launch')) {
             $child = $processState.PSObject.Properties[$name].Value
             if ($child -and $child.HasExited) {
-                [void](Complete-StarfieldVrLauncherProcess -Process $child)
+                $ended = Complete-StarfieldVrLauncherProcess -Process $child
                 $processState.PSObject.Properties[$name].Value = $null
+                if ($name -eq 'Slot' -and $processState.Provider -eq 'starfield2vr' -and $ended.ExitCode -eq 0) {
+                    $slotOnClose = ConvertFrom-LastJsonObject -Text $ended.Stdout
+                    if ($slotOnClose -and [string]$slotOnClose.verdict -ceq 'STARFIELD_VR_PROVIDER_SLOT_READY' -and
+                        $slotOnClose.changed -eq $true) {
+                        $processState.TitleRestoreRequired = $true
+                        $processState.TitleTransactionId = [string]$slotOnClose.transactionId
+                    }
+                }
             }
         }
         if ($processState.Slot -or $processState.Readiness -or $processState.Launch) { return }
+        if ($processState.TitleRestoreRequired -and -not $processState.TitleLaunchAttempted -and
+            -not $processState.TitleRestoreAttempted) {
+            $finishTimer.Stop()
+            [void](Start-TitleScreenPrelaunchRestore)
+            return
+        }
     }
     $finishTimer.Stop()
     if (-not $form.IsDisposed) { $form.Close() }
@@ -2188,6 +2393,7 @@ function Start-ReadinessCheck {
     }
     catch {
         $checkTimer.Stop()
+        if (Start-TitleScreenPrelaunchRestore) { return }
         $statusLabel.Text = 'Starfield VR readiness could not be verified'
         $statusHint.Text = 'Nothing was launched. The readiness launcher could not be started.'
         $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(255, 197, 153)
@@ -2201,7 +2407,7 @@ function Start-ReadinessCheck {
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-        $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
     }
 }
 
@@ -2213,12 +2419,37 @@ function Start-ProviderRoute {
     )
 
     if ($processState.CloseRequested -or $processState.ProviderBusy -or $monitorState.Process -or -not $monitorState.ProviderSlotReleased -or -not $monitorState.DurableCustodyReleased) { return }
+    if ($Provider -eq 'starfield2vr') {
+        try {
+            if (-not (Test-Starfield2VrTitleAdmissionStaged)) { throw 'starfield2vr-title-admission-not-staged' }
+            . (Join-Path $PSScriptRoot 'starfield2vr-title-observer.ps1')
+            [void](Get-Starfield2VrTitleObserver -WorkspaceRoot $workspaceRoot -RepositoryRoot $repositoryRoot -LaunchToken ([guid]::NewGuid()) -NodeExecutable $nodeExecutable)
+        }
+        catch {
+            $statusLabel.Text = 'Starfield2VR title test not admitted'
+            $statusHint.Text = 'No Starfield files changed. The title admission and exact OpenXR observer must both be available.'
+            $detailsBox.Text = $_.Exception.Message
+            return
+        }
+    }
+    # Check the real headset route before changing the temporary provider slot.
+    if ($Provider -eq 'starfield2vr' -and
+        $null -eq (Get-Process -Name 'OculusDash' -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+        $statusLabel.Text = 'Connect Quest Link for Starfield2VR'
+        $statusHint.Text = 'No Starfield files changed. Connect the headset before starting this title-screen test.'
+        $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(255, 197, 153)
+        return
+    }
     if (-not (Disable-SimulatedAirLinkForRealLaunch)) {
         $statusLabel.Text = 'Starfield VR launch stopped safely'
         $statusHint.Text = 'The readiness-only Virtual Air Link state could not be cleared. Nothing was launched.'
         $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(255, 197, 153)
         return
     }
+    $processState.TitleRestoreRequired = $false
+    $processState.TitleRestoreAttempted = $false
+    $processState.TitleLaunchAttempted = $false
+    $processState.TitleTransactionId = ''
     $processState.Provider = $Provider
     $processState.ProfilePath = $SelectedProfilePath
     $processState.Mode = $Mode
@@ -2257,7 +2488,7 @@ function Start-ProviderRoute {
         Update-HybridButton
         $vorpxButton.Enabled = ($vorpxProfileConfigured -and $monitorState.DurableCustodyReleased)
         $mutarButton.Enabled = ($mutarProfileConfigured -and $mutarPackageStaged -and $monitorState.DurableCustodyReleased)
-        $starfield2VrButton.Enabled = ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged -and $monitorState.DurableCustodyReleased)
+        $starfield2VrButton.Enabled = Test-Starfield2VrFourthCardUiEnabled
     }
 }
 
@@ -2276,10 +2507,171 @@ $mutarButton.Add_Click({
     $detailsButton.Text = 'Hide details'
 })
 
-$starfield2VrButton.Add_Click({
-    if ($starfield2VrProfileConfigured -and $starfield2VrPackageStaged) {
-        Start-ProviderRoute -Provider 'starfield2vr' -SelectedProfilePath $Starfield2VrProfilePath
+function Resolve-Starfield2VrAttendedNativeHost {
+    if (-not $script:EnableStarfield2VrAttendedFourthCard) { return $null }
+    # Installation belongs to the existing reviewed Windows release owner.
+    # The launcher cannot enrol a host or select one from a profile, environment
+    # variable, command line, per-user registry key or loose approval file.
+    # The route-enable switch is not approval or an enrollment bypass.
+    $baseKey = $null
+    $hostKey = $null
+    try {
+        if (-not [Environment]::UserInteractive -or
+            [Diagnostics.Process]::GetCurrentProcess().SessionId -le 0) { return $null }
+        $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+            [Microsoft.Win32.RegistryHive]::LocalMachine,
+            [Microsoft.Win32.RegistryView]::Registry64)
+        $hostKey = $baseKey.OpenSubKey('SOFTWARE\Stephanos\Starfield2VrAttendedHost', $false)
+        if (-not $hostKey) { return $null }
+        $trustedSids = @('S-1-5-18','S-1-5-32-544')
+        $sidType = [Security.Principal.SecurityIdentifier]
+        $registryAcl = $hostKey.GetAccessControl()
+        $registryWrite = [Microsoft.Win32.RegistryRights]::SetValue -bor
+            [Microsoft.Win32.RegistryRights]::CreateSubKey -bor
+            [Microsoft.Win32.RegistryRights]::Delete -bor
+            [Microsoft.Win32.RegistryRights]::ChangePermissions -bor
+            [Microsoft.Win32.RegistryRights]::TakeOwnership
+        if ($registryAcl.GetOwner($sidType).Value -cnotin $trustedSids -or
+            @($registryAcl.GetAccessRules($true,$true,$sidType) | Where-Object {
+                $_.AccessControlType -eq 'Allow' -and
+                ($_.RegistryRights -band $registryWrite) -ne 0 -and
+                $_.IdentityReference.Value -cnotin $trustedSids
+            }).Count -ne 0) { return $null }
+        if ($hostKey.GetValue('Contract') -cne 'stephanos.starfield2vr.attended-host.v1') { return $null }
+        $pin = $hostKey.GetValue('AssemblySha256')
+        if ($pin -isnot [string] -or $pin -cnotmatch '^[a-f0-9]{64}$') { return $null }
+        $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+        if ([string]::IsNullOrWhiteSpace($programFiles)) { return $null }
+        $folder = Join-Path $programFiles 'Stephanos\Starfield2VrAttendedHost'
+        $path = Join-Path $folder 'Stephanos.Starfield2VrAttendedHost.dll'
+        foreach ($part in @((Join-Path $programFiles 'Stephanos'),$folder,$path)) {
+            $item = Get-Item -LiteralPath $part -Force
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }
+        }
+        $file = Get-Item -LiteralPath $path -Force
+        if ($file.PSIsContainer -or $file.Length -le 0 -or $file.Length -gt 2MB) { return $null }
+        $stream = [IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        try {
+            if ($stream.Length -le 0 -or $stream.Length -gt 2MB) { return $null }
+            $bytes = New-Object byte[] ([int]$stream.Length)
+            $offset = 0
+            while ($offset -lt $bytes.Length) {
+                $read = $stream.Read($bytes,$offset,$bytes.Length-$offset)
+                if ($read -le 0) { return $null }
+                $offset += $read
+            }
+        } finally { $stream.Dispose() }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $digest = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() }
+        finally { $sha.Dispose() }
+        if ($digest -cne $pin) { return $null }
+        # Load exactly the checked bytes (not the path a second time).
+        $assembly = [Reflection.Assembly]::Load($bytes)
+        if ($assembly.GetName().Name -cne 'Stephanos.Starfield2VrAttendedHost') { return $null }
+        $type = $assembly.GetType('Stephanos.Starfield2Vr.AttendedHost',$false,$false)
+        if (-not $type) { return $null }
+        $flags = [Reflection.BindingFlags]::Public -bor [Reflection.BindingFlags]::Static -bor [Reflection.BindingFlags]::DeclaredOnly
+        $method = $type.GetMethod('StartFromNativeClick',$flags,$null,[type[]]@([object],[EventArgs]),$null)
+        if (-not $method -or $method.ContainsGenericParameters -or
+            -not [Threading.Tasks.Task].IsAssignableFrom($method.ReturnType)) { return $null }
+        $start = {
+            param($ClickedSender,[EventArgs]$ClickedEvent)
+            $method.Invoke($null,[object[]]@($ClickedSender,$ClickedEvent))
+        }.GetNewClosure()
+        return [pscustomobject]@{ Start=$start }
+    } catch {
+        return $null
+    } finally {
+        if ($hostKey) { $hostKey.Dispose() }
+        if ($baseKey) { $baseKey.Dispose() }
     }
+}
+
+function Test-Starfield2VrLocalForegroundPress {
+    param($Sender, $EventArgs)
+    return [bool]([Environment]::UserInteractive -and $EventArgs -and
+        [object]::ReferenceEquals($Sender,$starfield2VrButton) -and
+        $form.ContainsFocus -and $starfield2VrButton.Enabled -and $starfield2VrButton.Focused)
+}
+
+function Start-Starfield2VrAttendedFourthCard {
+    param($Sender,$EventArgs)
+    if ($processState.CloseRequested -or $processState.ProviderBusy -or $monitorState.Process -or
+        -not $monitorState.ProviderSlotReleased -or -not $monitorState.DurableCustodyReleased) { return }
+    if (-not (Test-Starfield2VrLocalForegroundPress -Sender $Sender -EventArgs $EventArgs)) {
+        $statusLabel.Text = 'Click button four in this window'
+        $statusHint.Text = 'No provider files were changed.'
+        return
+    }
+    $nativeHost = Resolve-Starfield2VrAttendedNativeHost
+    if (-not $nativeHost) {
+        $statusLabel.Text = 'Starfield2VR attended test not admitted'
+        $statusHint.Text = 'The protected Starfield2VR host is not available. No provider files were changed.'
+        return
+    }
+    # Hold the existing provider controls while the native host owns the exact
+    # slot. The same in-process event is consumed once; no durable click token,
+    # replayable command-line switch, or save prompt is generated here.
+    $processState.ProviderBusy = $true
+    $statusLabel.Text = 'Starting one attended Starfield2VR test'
+    $statusHint.Text = 'You choose and load your own save. Quit normally so MutaR can be put back.'
+    try {
+        $pending = & $nativeHost.Start $Sender $EventArgs
+        if ($pending -isnot [System.Threading.Tasks.Task]) { throw 'attended-native-operation-unavailable' }
+        foreach ($control in @($starfield2VrButton,$mutarButton,$vorpxButton,$hybridButton,$simulationPanel)) {
+            $control.Enabled = $false
+        }
+        $processState.AttendedOperation = $pending
+        $attendedPollTimer.Start()
+    }
+    catch {
+        foreach ($control in @($starfield2VrButton,$mutarButton,$vorpxButton,$hybridButton,$simulationPanel)) {
+            $control.Enabled = $false
+        }
+        $statusLabel.Text = 'Starfield2VR state unverified'
+        $statusHint.Text = 'Other provider controls remain held pending an exact slot readback.'
+    }
+}
+
+function Complete-Starfield2VrAttendedFourthCard {
+    $pending = $processState.AttendedOperation
+    if (-not $pending -or -not $pending.IsCompleted) { return }
+    $attendedPollTimer.Stop()
+    $processState.AttendedOperation = $null
+    try {
+        $result = $pending.GetAwaiter().GetResult()
+        if ($result.PSObject.Properties['noEffectBeforeRunner'] -and $result.noEffectBeforeRunner -eq $true -and
+            $result.state -ceq 'HOLD' -and $result.launchAllowed -eq $false -and
+            $result.reason -cin @('ATTENDED_NATIVE_PRESS_DENIED','ATTENDED_PROTECTED_ISSUER_NOT_ENROLLED',
+                'REVIEWED_ATTENDED_HOST_NOT_COMMISSIONED','ATTENDED_PROTECTED_HOST_PREFLIGHT_UNPROVEN')) {
+            $statusLabel.Text = 'Starfield2VR not started'
+            $statusHint.Text = 'The protected host did not start a run. No provider files were changed.'
+            $processState.ProviderBusy = $false
+            Set-MonitorProviderControls
+            return
+        }
+        if ($result.state -ceq 'ATTENDED_RUN_EXIT_AND_MUTAR_RESTORE_VERIFIED' -and $result.launchAllowed -eq $false) {
+            $statusLabel.Text = 'Starfield2VR closed; MutaR restored'
+            $statusHint.Text = if ($result.telemetry -ceq 'INCOMPLETE_NOT_INFERRED') {
+                'MutaR was verified, but this run did not retain complete headset telemetry.'
+            } else {
+                'Normal exit and the original MutaR files were matched. Headset quality is not inferred.'
+            }
+            $processState.ProviderBusy = $false
+            Set-MonitorProviderControls
+            return
+        }
+    } catch {}
+    $statusLabel.Text = 'Starfield2VR state unverified'
+    $statusHint.Text = 'Other provider controls remain held pending an exact slot readback.'
+}
+
+$attendedPollTimer = New-Object System.Windows.Forms.Timer
+$attendedPollTimer.Interval = 150
+$attendedPollTimer.Add_Tick({ Complete-Starfield2VrAttendedFourthCard })
+$starfield2VrButton.Add_Click({
+    param($sender,$eventArgs)
+    Start-Starfield2VrAttendedFourthCard -Sender $sender -EventArgs $eventArgs
 })
 
 $hybridButton.Add_Click({

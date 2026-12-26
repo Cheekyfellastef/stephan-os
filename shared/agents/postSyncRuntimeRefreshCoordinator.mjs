@@ -255,6 +255,15 @@ const NATURAL_EXACT = new Set([
   'scripts/starfield-vr-provider-slot.mjs',
   'scripts/starfield-vr-updates.mjs',
   'scripts/windows/install-starfield-vr-desktop-shortcut.ps1',
+  'scripts/windows/starfield2vr-attended-first-run.mjs',
+  'scripts/windows/starfield2vr-attended-attempt-marker.mjs',
+  'scripts/windows/starfield2vr-title-exit-correlation.mjs',
+  'scripts/windows/starfield2vr-title-exit-read.mjs',
+  'scripts/windows/starfield2vr-title-observer-preflight.mjs',
+  'scripts/windows/starfield2vr-title-observer.ps1',
+  'scripts/windows/starfield2vr-title-process-exit-witness.cs',
+  'scripts/windows/starfield2vr-title-screen-adapter.ps1',
+  'shared/agents/starfield2VrTitleScreenAdmissionV1.mjs',
   // The existing third splash card owns this attended monitor continuation.
   // Sync adopts source only; it never starts a monitor session or a game.
   'scripts/windows/starfield-native-monitor/splash_monitor_bridge.py',
