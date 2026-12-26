@@ -132,8 +132,8 @@ test('stateful suites remain serial only inside their isolated parallel job', as
   // Preserve main's Seed Forge read-only integration expectations alongside reviewer jobs.
   assert.doesNotMatch(workflow, /Run Seed Forge physical Git fixture integration/);
   assert.match(workflow, /shared\/runtime\/upliftWorkspaceProjectionV1\.test\.mjs/);
-  // Retain the original five serial proof commands. The sixth is a named,
-  // PR-only browser proof appended after the existing build artifact.
+  // Retain the original five serial proof commands. The sixth runs all
+  // four existing dashboard browser regressions, PR-only after the artifact.
   // The existing surface-ignition entry imports the recovery tests above.
   const browserProofStart = workflow.indexOf('      - name: Install pinned browser test dependency for collapsed Agents proof\n');
   assert.ok(browserProofStart > workflow.indexOf('      - name: Upload built Stephanos dist artifact\n'));
@@ -154,18 +154,23 @@ test('stateful suites remain serial only inside their isolated parallel job', as
     '        run: |',
     '          npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund @playwright/test@1.54.0',
     "          test \"$(node -p \"require('@playwright/test/package.json').version\")\" = '1.54.0'",
-    '      - name: Run collapsed Agents browser proof with preinstalled Chrome',
+    '      - name: Run dashboard feed browser regressions with preinstalled Chrome',
     "        if: github.event_name == 'pull_request'",
     '        env:',
     '          STEPHANOS_BROWSER_CHANNEL: chrome',
     '        run: |',
     '          command -v google-chrome',
     '          google-chrome --version',
-    "          node --test --test-concurrency=1 --test-timeout=60000 --test-name-pattern='^Collapsed Agents observer stops reads, discards in-flight evidence and reopens fresh$' tests/effective-dashboard-feed-route.browser.test.mjs",
+    "          node --test --test-concurrency=1 --test-timeout=60000 tests/effective-dashboard-feed-route.browser.test.mjs",
     '',
   ].join('\n'));
   const fixture = await readFile(new URL('../../tests/effective-dashboard-feed-route.browser.test.mjs', import.meta.url), 'utf8');
-  assert.equal((fixture.match(/test\('Collapsed Agents observer stops reads, discards in-flight evidence and reopens fresh',/g) || []).length, 1);
+  assert.deepEqual([...fixture.matchAll(/^test\('([^']+)',/gm)].map((match) => match[1]), [
+    'Dashboard feed follows actual resolver fallbacks, never leases an old route payload or overlaps a read',
+    'All three dashboard callers use effective global fallback identity with fixed scopes',
+    'Fixed dashboard reads refuse redirect or unexpected final URL before consuming the response',
+    'Collapsed Agents observer stops reads, discards in-flight evidence and reopens fresh',
+  ]);
   assert.doesNotMatch(workflow, /name: Prove Stephanos AI iPad recovery and canonical memory/);
   assert.doesNotMatch(workflow, /# These stateful routing suites share process-global fixtures/);
 });
