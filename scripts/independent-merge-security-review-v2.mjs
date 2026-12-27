@@ -31,6 +31,7 @@ import {
 import { resolve } from 'node:path';
 import {
   adjudicateQualifiedSpecialistReview,
+  adjudicateFirstInstall,
   qualifiedSpecialistCommentHeadRef,
 } from '../shared/agents/qualifiedSpecialistReviewV1.mjs';
 import {
@@ -471,9 +472,9 @@ async function main() {
         console.log(`SOVEREIGN_SPECIALIST_SOURCE_HOLD=${blocker}`);
       }
     }
-    specialist = adjudicateQualifiedSpecialistReview({
+    specialist = adjudicateFirstInstall({
       analysis: deterministicAnalysis,
-      codexRequired: false,
+      files,
       reviews,
       comments,
       repository,
