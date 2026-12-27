@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { firstInstallRequest,adjudicateFirstInstall } from '../shared/agents/qualifiedSpecialistReviewV1.mjs';
+import { firstInstallRequest,adjudicateFirstInstall,verifyFirstInstallIntegration } from '../shared/agents/qualifiedSpecialistReviewV1.mjs';
 const source=readFileSync(new URL('../shared/agents/qualifiedSpecialistReviewV1.mjs',import.meta.url),'utf8');
 const targets=JSON.parse(source.split('const targets=')[1].split(';')[0]);
 test('only the requested four revisions may opt into the existing specialist verifier',()=>{
@@ -39,7 +39,6 @@ for(const target of targets)test('isolated provider fixture #'+target.prNumber,t
   assert.equal(run().valid,false);
 });
 
-import {verifyFirstInstallIntegration} from '../shared/agents/qualifiedSpecialistReviewV1.mjs';
 for(const target of targets)test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async()=>{
   const prior='487e524322210174a5aeff3acb017baa6f7ff5b5';
   const pinned=target.sourceHead, baseSha='b'.repeat(40), sourceHead='c'.repeat(40);
