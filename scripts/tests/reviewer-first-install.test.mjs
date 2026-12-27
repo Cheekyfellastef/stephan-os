@@ -90,6 +90,9 @@ test('local launcher pins protected script and forwards an actual probe only',()
   const js=readFileSync(new URL('scripts/sovereign-commander-reviewer-install.mjs',root),'utf8');
   assert.ok(js.includes(hash(code.replaceAll('\r\n','\n'))));
   assert.match(js,/Buffer.from\(JSON.stringify\(probe\)\)/);
+  const accountCheck=code.indexOf('Assert-LocalReviewerAccount $ReviewerSid');
+  assert.ok(accountCheck>code.indexOf('$verified = Assert-ReviewerFirstInstall'));
+  assert.ok(accountCheck<code.indexOf('if (-not $LocalRelease) {'));
   for(const marker of ['INSTALL_ADMIN_REQUIRED','DISTINCT_ACCOUNT_REQUIRED','EXISTING_INSTALL_INSPECT_ONLY']) {
     assert.ok(code.includes(marker) && code.indexOf(marker)<code.indexOf('first-install.claim'));
   }
