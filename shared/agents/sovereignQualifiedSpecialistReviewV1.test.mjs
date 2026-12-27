@@ -243,3 +243,25 @@ test('isolated reviewer signs exactly the existing verifier input; no auditor or
   await assert.rejects(signing.signSpecialistReviewV1({...core,reviewExecution:null},f.expected,key));
   await assert.rejects(signing.signSpecialistReviewV1({...core,receipt:{...core.receipt,verdict:'findings'}},f.expected,key),/RECEIPT/);
 });
+
+test('independent fourth root is bound at the start and cannot share a principal', async () => {
+  const f=makeFixture(['shared/agents/sovereignSpecialistSigningV1.mjs'],{outOfBand:true});
+  const c=begin(f.record,f.artifacts), proofs=await proofsFor(f,c);
+  const fourth=await prove('root',c.challenge,f.record,f.artifacts,roleHandle(f,'root'));
+  assert.equal(c.finish([...proofs,fourth]).enrolled,false);
+  assert.throws(()=>begin(f.record,f.artifacts).finish(proofs), /MISSING_PROOF/);
+  f.record.outOfBandAuditor.principal=f.record.auditorPrincipal;
+  assert.throws(()=>begin(f.record,f.artifacts),/INDEPENDENT_ROOT/);
+});
+test('carrier requires refreshed exact source, distinct attestations and the existing consumer', async () => {
+  const f=makeFixture(), {signing}=await isolatedModules(f);
+  const {payloadSha256,...parts}=f.artifact;
+  const signed=await signing.signSpecialistReviewV1(unsigned(f),f.expected,roleHandle(f,'reviewer'));
+  parts.reviewerSignatureBase64=signed.reviewerSignatureBase64;
+  const output=await signing.assembleSpecialistReviewV1(parts,async()=>f.expected);
+  assert.equal(output.body,commentFor(f).body);
+  assert.equal(output.published,false);
+  await assert.rejects(signing.assembleSpecialistReviewV1(parts,async()=>({...f.expected,baseSha:'e'.repeat(40)})),/MISMATCH/);
+  await assert.rejects(signing.assembleSpecialistReviewV1({...parts,replayWitness:null},async()=>f.expected));
+  await assert.rejects(signing.assembleSpecialistReviewV1({...parts,auditorAttestation:null},async()=>f.expected));
+});
