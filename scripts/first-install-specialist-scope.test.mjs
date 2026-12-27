@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { firstInstallRequest,adjudicateFirstInstall } from '../shared/agents/qualifiedSpecialistReviewV1.mjs';
+import { firstInstallRequest,adjudicateFirstInstall,verifyFirstInstallIntegration } from '../shared/agents/qualifiedSpecialistReviewV1.mjs';
 const source=readFileSync(new URL('../shared/agents/qualifiedSpecialistReviewV1.mjs',import.meta.url),'utf8');
 const targets=JSON.parse(source.split('const targets=')[1].split(';')[0]);
 test('only the requested four revisions may opt into the existing specialist verifier',()=>{
@@ -37,4 +37,51 @@ for(const target of targets)test('isolated provider fixture #'+target.prNumber,t
   }
   t.mock.method(Date,'now',()=>Date.parse('2026-12-30T20:25:00Z'));
   assert.equal(run().valid,false);
+});
+
+for(const target of targets)test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async()=>{
+  const prior='487e524322210174a5aeff3acb017baa6f7ff5b5';
+  const pinned=target.sourceHead, baseSha='b'.repeat(40), sourceHead='c'.repeat(40);
+  const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,
+    sourceHead,baseSha,files:target.files.map(filename=>({filename})),
+    analysis:{findings:[{severity:'P0',code:'unsupported-high-risk-surface',path:target.path}]}};
+  let next=0;
+  const objects=new Map(), id=()=>(++next).toString(16).padStart(40,'0');
+  const tree=(prefix,withChanges,current)=>{
+    const seen=new Set(), entries=[];
+    const sha=id();
+    objects.set('trees/'+sha,{sha,truncated:false,tree:entries});
+    for(const path of target.files.filter(x=>x.startsWith(prefix))){
+      const name=path.slice(prefix.length).split('/')[0];
+      if(seen.has(name))continue;
+      seen.add(name);
+      if(prefix+name===path) {
+        if(withChanges)entries.push({path:name,type:'blob',mode:'100644',sha:'d'.repeat(40)});
+      } else entries.push({path:name,type:'tree',mode:'040000',sha:tree(prefix+name+'/',withChanges,current)});
+    }
+    if(!prefix)entries.push({path:'unchanged',type:'blob',mode:'100644',sha:(current?'8':'9').repeat(40)});
+    return sha;
+  };
+  for(const sha of [prior,pinned,baseSha,sourceHead])objects.set('commits/'+sha,{sha,
+    parents:sha===sourceHead?[{sha:pinned},{sha:baseSha}]:[],
+    tree:{sha:tree('',sha===pinned||sha===sourceHead,sha===baseSha||sha===sourceHead)}});
+  const read=key=>objects.get(key);
+  const run=()=>verifyFirstInstallIntegration(scope,read);
+  const integration=await run();
+  assert.ok(firstInstallRequest({...scope,integration})?.includes('Head '+sourceHead));
+  assert.equal(firstInstallRequest({...scope,integration:{...integration}}),null);
+  assert.equal(firstInstallRequest({...scope,integration,baseSha:prior}),null);
+  const head=read('commits/'+sourceHead), root=read('trees/'+head.tree.sha);
+  head.parents.reverse();assert.equal(await run(),null);head.parents.reverse();
+  root.truncated=true;assert.equal(await run(),null);root.truncated=false;
+  root.tree.pop();assert.equal(await run(),null);
+  root.tree.push({path:'unchanged',type:'blob',mode:'100644',sha:'8'.repeat(40)});
+  let leaf=root;
+  for(const name of target.path.split('/')){
+    leaf=leaf.tree.find(e=>e.path===name);
+    if(leaf.type==='tree')leaf=read('trees/'+leaf.sha);
+  }
+  leaf.mode='100755';assert.equal(await run(),null);leaf.mode='100644';
+  leaf.sha='1'.repeat(40);assert.equal(await run(),null);
+  assert.equal(await verifyFirstInstallIntegration(scope,()=>{throw Error('offline')}),null);
 });

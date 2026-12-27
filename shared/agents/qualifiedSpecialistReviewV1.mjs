@@ -793,10 +793,10 @@ const targets=[
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
-export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,branch,analysis,files}) {
+export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,branch,analysis,files,integration}) {
   const target=targets.find(t=>t.prNumber===prNumber);
   if(!target || repository!=='Cheekyfellastef/stephan-os' || branch!==target.branch ||
-    sourceHead!==target.sourceHead || !/^[a-f0-9]{40}$/.test(baseSha) ||
+    (sourceHead!==target.sourceHead && !verifiedIntegration(integration,prNumber,sourceHead,baseSha)) || !gitId(baseSha) ||
     !Array.isArray(files) || files.some(f=>!f?.filename || f.previous_filename) ||
     JSON.stringify(files.map(f=>f.filename).sort())!==JSON.stringify(target.files)) return null;
   const findings=analysis?.findings;
@@ -828,4 +828,71 @@ export function adjudicateFirstInstall(input) {
      artifact.request.body!==request || artifact.response?.resolvedCommitId!==input.sourceHead ||
      !(Date.parse(artifact.response.createdAtUtc)<=now))return original;
   return checked;
+}
+
+// An approved PR branch can fast-forward to a merge of the fixed source
+// and live main. Never use ancestry alone as proof of identical changes.
+const integrationProofs = new WeakSet();
+const qualificationBase = '487e524322210174a5aeff3acb017baa6f7ff5b5';
+const gitId = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+const sameEntry = (a,b) => a?.sha === b?.sha && a?.type === b?.type && a?.mode === b?.mode;
+
+export async function verifyFirstInstallIntegration(input, readGit) {
+  const {prNumber, sourceHead, baseSha} = input;
+  const target = targets.find(t => t.prNumber === prNumber);
+  if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
+      sourceHead === target.sourceHead || sourceHead === baseSha ||
+      !firstInstallRequest({...input, sourceHead:target.sourceHead, integration:null})) return null;
+  const cache = new Map();
+  async function read(kind,id) {
+    if (!gitId(id)) throw new Error('invalid Git object identity');
+    const key = kind + '/' + id;
+    if (!cache.has(key)) cache.set(key,Promise.resolve(readGit(key)));
+    const value = await cache.get(key);
+    if (value?.sha !== id) throw new Error('unbound Git object');
+    return value;
+  }
+  async function directory(id) {
+    const result = await read('trees',id);
+    if (result.truncated !== false || !Array.isArray(result.tree)) throw new Error('incomplete tree');
+    const entries = new Map();
+    for (const e of result.tree) {
+      if (!gitId(e?.sha) || !e.path || e.path.includes('/') || entries.has(e.path)) throw new Error('invalid tree');
+      entries.set(e.path,e);
+    }
+    return entries;
+  }
+  async function verifyDirectory(prefix,roots) {
+    const [prior,pinned,base,head] = await Promise.all(roots.map(directory));
+    const expected = new Set(target.files.filter(f=>f.startsWith(prefix)).map(f=>f.slice(prefix.length).split('/')[0]));
+    for (const name of new Set([...base.keys(),...head.keys(),...expected])) {
+      const path = prefix + name;
+      const a=prior.get(name), b=pinned.get(name), c=base.get(name), d=head.get(name);
+      if (!expected.has(name)) {
+        if (!sameEntry(c,d)) return false;
+      } else if (target.files.includes(path)) {
+        if (!sameEntry(a,c) || !sameEntry(b,d) || sameEntry(c,d) ||
+            d?.type !== 'blob' || d.mode !== '100644') return false;
+      } else {
+        const children = [a,b,c,d];
+        if (!children.every(e=>e?.type==='tree' && e.mode==='040000') ||
+            !await verifyDirectory(path+'/',children.map(e=>e.sha))) return false;
+      }
+    }
+    return true;
+  }
+  try {
+    const commits = await Promise.all([qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
+    const parents = commits[3].parents;
+    if (parents?.length !== 2 || parents[0]?.sha !== target.sourceHead || parents[1]?.sha !== baseSha ||
+        !await verifyDirectory('',commits.map(c=>c.tree.sha))) return null;
+    const proof = Object.freeze({prNumber,sourceHead,baseSha});
+    integrationProofs.add(proof);
+    return proof;
+  } catch { return null; }
+}
+
+function verifiedIntegration(proof,prNumber,sourceHead,baseSha) {
+  return integrationProofs.has(proof) && proof.prNumber === prNumber &&
+    proof.sourceHead === sourceHead && proof.baseSha === baseSha;
 }
