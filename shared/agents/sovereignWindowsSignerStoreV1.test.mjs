@@ -85,6 +85,9 @@ test('custodian verifies each exact signed receipt before and after exclusive cr
   const {privateKey,publicKey}=generateKeyPairSync('ed25519');
   const pub=publicKey.export({type:'spki',format:'der'}).toString('base64');
   const script=installer.match(/--input-type=commonjs -e "([^"]+)"/)[1];
+  const resume=installer.split('if ($VerifyExisting) {')[1].split('} else {')[0];
+  assert.match(resume,/EXISTING_SLOT_REQUIRED/);
+  assert.doesNotMatch(resume,/CreateNew|New-ProtectedDirectory|WriteAll|FileStream/);
   assert.ok(installer.indexOf("Confirm-RoleReadback 'staged'")>0);
   assert.ok(installer.indexOf("Confirm-RoleReadback 'staged'")<installer.indexOf('FileMode]::CreateNew'));
   assert.ok(installer.indexOf("Confirm-RoleReadback 'installed'")>installer.indexOf('SLOT_READBACK_FAILED'));
