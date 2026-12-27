@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -26,7 +26,7 @@ test('handoff expires, checks package again and consumes one local attempt',asyn
   const source=readFileSync(new URL('./sovereign-reviewer-first-commissioning.mjs',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('export function prepareFirstCommissioningV1'));
   const stub=`
-    const { createHash, createPublicKey, verify } = await import('node:crypto');
+    const { createHash, createPublicKey, verify, webcrypto } = await import('node:crypto');
     const inspectFirstCommissioningV1=()=>({state:'SOURCE_AUDITS_CHECKED',audits:[]});
     const check=(ok,c)=>{if(!ok)throw Error(c)};
     const digest=data=>createHash('sha256').update(data).digest('hex');
@@ -75,7 +75,7 @@ test('isolated release requires two distinct signed roles and binds all four fil
       .replace('const firstReleaseAuthority = null;', 'const firstReleaseAuthority = '+JSON.stringify(policy)+';')
       .replace(/const gateDigest='[a-f0-9]{64}'/,"const gateDigest='"+hash(gate)+"'");
     const stub=`
-      const { createHash, createPublicKey, verify }=await import('node:crypto');
+      const { createHash, createPublicKey, verify, webcrypto }=await import('node:crypto');
       const check=(ok,c)=>{if(!ok)throw Error(c)};
       const digest=data=>createHash('sha256').update(data).digest('hex');
       const sha=v=>/^[a-f0-9]{64}$/.test(v);
@@ -97,6 +97,41 @@ test('isolated release requires two distinct signed roles and binds all four fil
   for(const i of [3,4,5])assert.throws(()=>issue(args.map((a,j)=>i===j?Buffer.from('changed'):a)),/CHANGED/);
   const duplicate=await fixture({...pins,independent:{...pins.independent,spki:pins.operator.spki}});
   assert.throws(()=>duplicate.issueFirstReleaseV1(...args,sig),/DISTINCT_KEYS_REQUIRED/);
+  const service=mod.runFirstReleaseSignerV1;
+  const statementSha256=hash(req.independent);
+  const permit={statementSha256,servicePrincipalSha256:pins.independent.principalSha256,
+    expiresAtUtc:packet.expiresAtUtc,revoked:false};
+  const handle=await webcrypto.subtle.importKey('pkcs8',
+    pairs.independent.privateKey.export({type:'pkcs8',format:'der'}),'Ed25519',false,['sign']);
+  let claimed=false;
+  const host={
+    readIndependentSnapshot:async()=>({observations:[],approvedPackage:packet,sid,evidence,gate,wrapper}),
+    readPermit:async()=>permit,
+    protectedSigningHandle:async()=>handle,
+    reserveOnce:async(id,h)=>{
+      assert.equal(id,'REVIEWER_FIRST_INSTALL_V1');
+      assert.equal(h,statementSha256);
+      if(claimed)return false;
+      claimed=true;
+      return true;
+    }
+  };
+  await assert.rejects(service(host,sig.independent),/OPERATOR_SIGNATURE/);
+  for(const change of [{revoked:true},{statementSha256:hash('other')},
+    {servicePrincipalSha256:pins.operator.principalSha256},{expiresAtUtc:'invalid'}]){
+    await assert.rejects(service({...host,readPermit:async()=>({...permit,...change})},sig.operator),/PERMIT/);
+  }
+  await assert.rejects(service({...host,protectedSigningHandle:async()=>null},sig.operator),/HANDLE/);
+  assert.equal(claimed,false);
+  const results=await Promise.allSettled([service(host,sig.operator),service(host,sig.operator)]);
+  const wins=results.filter(r=>r.status==='fulfilled');
+  assert.equal(wins.length,1);
+  assert.equal(wins[0].value.independent,sig.independent);
+  assert.equal(issue(args,{...sig,independent:wins[0].value.independent}).installationAuthority,false);
+  await assert.rejects(service(host,sig.operator),/RESERVED/);
+  let reads=0;
+  await assert.rejects(service({...host,reserveOnce:async()=>true,
+    readPermit:async()=>({...permit,revoked:++reads===3})},sig.operator),/PERMIT/);
   const out=issue(args);
   assert.equal(out.installationAuthority,false);
   assert.equal(out['qualified.txt'].toString(),['REVIEWER_FIRST_INSTALL_V1',packet.sourceHead,packet.sourceTree,
