@@ -5,7 +5,7 @@ import { firstInstallRequest,adjudicateFirstInstall,verifyFirstInstallIntegratio
 const source=readFileSync(new URL('../shared/agents/qualifiedSpecialistReviewV1.mjs',import.meta.url),'utf8');
 const targets=JSON.parse(source.split('const targets=')[1].split(';')[0]);
 test('only the requested four revisions may opt into the existing specialist verifier',()=>{
-  assert.deepEqual(targets.map(t=>[t.prNumber,t.sourceHead]),[[3779,"5d52c073e8b76a7c4d31ae111cf85b46b823f371"],[3780,"a33802581dd03cf5fc6491b723c97f3adf306f49"],[3781,"6cfbbd0f98760ca43a42e84512ca8d2d0b949496"],[3782,"202980db1e9dc3299841c53f7b4397ec8fac4c77"]]);
+  assert.deepEqual(targets.map(t=>[t.prNumber,t.sourceHead]),[[3779,"5d52c073e8b76a7c4d31ae111cf85b46b823f371"],[3780,"a33802581dd03cf5fc6491b723c97f3adf306f49"],[3781,"59d32f5daa2e4ad5bd543a40d4805214b3819e28"],[3782,"202980db1e9dc3299841c53f7b4397ec8fac4c77"]]);
 });
 for(const target of targets)test('isolated provider fixture #'+target.prNumber,t=>{
   const {prNumber,sourceHead,branch,path}=target;
@@ -17,6 +17,10 @@ for(const target of targets)test('isolated provider fixture #'+target.prNumber,t
     files:target.files.map(filename=>({filename}))};
   const prior={"3779":"ba5e8ceb3fdcc660bbd3448f082246a5cc758fe1","3780":"768b7e33a6aafedf1fbd7b1f22915987a93c6196","3781":"0de41831a3a3b35bf37a70c1152a6b8c79bdc866","3782":"31813664603b0161412e51f2208aabbea258156f"};
   assert.equal(firstInstallRequest({...scope,sourceHead:prior[prNumber]}),null);
+  if(prNumber===3781) {
+    for(const stale of ['6cfbbd0f98760ca43a42e84512ca8d2d0b949496','ac562db8ce766794d4da78b3e83c3789bc31a3a8'])
+      assert.equal(firstInstallRequest({...scope,sourceHead:stale}),null);
+  }
   const created_at='2026-12-28T00:00:00Z',answered='2026-12-28T00:01:00Z';
   t.mock.method(Date,'now',()=>Date.parse(answered)+1000);
   const owner={id:1,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
