@@ -11,7 +11,7 @@ using System.Text;
 using System.Threading;
 
 // .NET Framework 4.8, x64. Demand-start, one bounded job per SCM start.
-// No account management or service registration. Provision only from an
+// Attended first registration only. Provision only from an
 // independently qualified, admin-owned package with a dedicated virtual SID.
 sealed class ReviewerReleaseService : ServiceBase {
     const string NameV1 = "StephanosFirstReleaseV1";
@@ -96,6 +96,169 @@ sealed class ReviewerReleaseService : ServiceBase {
         } while(elapsed.ElapsedMilliseconds<5000);
         throw new System.TimeoutException("Job drain unverified");
     }
+    // Only a separately reviewed public-key enrolment may change this pin.
+    // No key, account, path or signature is accepted from a command argument.
+    static readonly string PolicyModulus = "";
+    const string Inbox=@"C:\Program Files\Stephanos\FirstReleaseInboxV1";
+    static readonly string[] Modules = {
+        @"service.exe",
+        @"scripts\build-sovereign-reviewer-installation-v1.mjs",
+        @"scripts\reviewer-release-service.mjs",
+        @"scripts\sovereign-reviewer-first-commissioning.mjs",
+        @"scripts\sovereign-reviewer-preflight.mjs",
+        @"shared\agents\battleBridgeExecutionBoundaryV1.mjs",
+        @"shared\agents\battleBridgeGitProbeContextV1.mjs",
+        @"shared\agents\battleBridgeWindowsHosts.mjs",
+        @"shared\agents\closedLoopLearningV1.mjs",
+        @"shared\agents\codexDispatchQueue.mjs",
+        @"shared\agents\engineeringIncidentMethodMemoryV1.mjs",
+        @"shared\agents\executionReceiptV1.mjs",
+        @"shared\agents\localReviewCapabilityExamV1.mjs",
+        @"shared\agents\mainMovementTolerantOperatorAuthorizationV1.mjs",
+        @"shared\agents\operatorMergeApprovalGate.mjs",
+        @"shared\agents\operatorMergeBaseBindingV1.mjs",
+        @"shared\agents\operatorMergeReviewArtifactV1.mjs",
+        @"shared\agents\providerNeutralReviewV1.mjs",
+        @"shared\agents\qualifiedSpecialistReviewV1.mjs",
+        @"shared\agents\sharedAgentWorkspace.mjs",
+        @"shared\agents\sharedAgentWorkspaceStore.mjs",
+        @"shared\agents\sharedWorkspaceRuntimeConfig.mjs",
+        @"shared\agents\sovereignCalibrationV1.mjs",
+        @"shared\agents\sovereignInstalledReviewerProfileV1.mjs",
+        @"shared\agents\sovereignQualifiedSpecialistEnrollmentV1.mjs",
+        @"shared\agents\sovereignQualifiedSpecialistReviewV1.mjs",
+        @"shared\agents\sovereignReviewCoverageV1.mjs",
+        @"shared\agents\sovereignWindowsCalibrationV1.mjs"
+    };
+    static readonly string[] Inputs = {"mode.txt","permit.json","operator.sig","snapshot.json",
+        "qualification.bin","package.ps1","confirm-sovereign-reviewer-first-install.ps1","authority.json","authority.sig"};
+    static string Hash(byte[] data) {
+        using(var h=SHA256.Create()) return BitConverter.ToString(h.ComputeHash(data)).Replace("-","").ToLowerInvariant();
+    }
+    static byte[] ReadBounded(string path,int limit) {
+        Check(path,true,false,false);
+        using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+            Require(f.Length>0 && f.Length<=limit);
+            using(var r=new BinaryReader(f)) {
+                byte[] b=r.ReadBytes((int)f.Length); Require(b.Length==f.Length); return b;
+            }
+        }
+    }
+    internal static void VerifyPolicy(byte[] message,byte[] signature) {
+        Require(PolicyModulus.Length>0);
+        using(var rsa=new RSACryptoServiceProvider(new CspParameters(24) {
+            Flags=CspProviderFlags.CreateEphemeralKey })) {
+            rsa.ImportParameters(new RSAParameters {Modulus=Convert.FromBase64String(PolicyModulus),Exponent=new byte[]{1,0,1}});
+            Require(rsa.PublicOnly && rsa.KeySize>=3072 &&
+                rsa.VerifyData(message,CryptoConfig.MapNameToOID("SHA256"),signature));
+        }
+    }
+    internal static void Lifetime(string value,long now) {
+        long expiry;
+        Require(value.Length==10 && Int64.TryParse(value,out expiry) &&
+            expiry.ToString()==value && expiry>now && expiry<=now+3600);
+    }
+    static string Approval(string folder,bool verify,string alternateInput=null) {
+        Check(folder,false,false,false);
+        string dir=(alternateInput??(folder+@"\input"))+"\\";
+        Check(alternateInput??(folder+@"\input"),false,false,false);
+        string mode=Utf8.GetString(ReadBounded(dir+"mode.txt",16));
+        Require(mode=="PROVISION" || mode=="COUNTERSIGN");
+        string head=Utf8.GetString(ReadBounded(dir+"main.txt",40));
+        Require(System.Text.RegularExpressions.Regex.IsMatch(head,@"\A[a-f0-9]{40}\z"));
+        string until=Utf8.GetString(ReadBounded(dir+"expiry.txt",10));
+        Lifetime(until,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var b=new StringBuilder("Stephanos.FirstReleaseSigner.v1\nCheekyfellastef/stephan-os\n");
+        b.Append(Environment.MachineName).Append("\n").Append(mode).Append("\n").Append(head).Append("\n").Append(until).Append("\n");
+        foreach(string path in new[]{@"\scripts",@"\shared",@"\shared\agents"}) Check(folder+path,false,false,false);
+        foreach(string path in Modules) b.Append(path).Append(" ").Append(Hash(ReadBounded(folder+"\\"+path,4194304))).Append("\n");
+        for(int i=0;i<(mode=="PROVISION"?1:Inputs.Length);i++)
+            b.Append(Inputs[i]).Append(" ").Append(Hash(ReadBounded(dir+Inputs[i],16777216))).Append("\n");
+        byte[] message=Utf8.GetBytes(b.ToString());
+        if(verify) VerifyPolicy(message,ReadBounded(dir+"approval.sig",1024));
+        return b.ToString();
+    }
+    static void CopyFixed(string source,string target) {
+        byte[] bytes=ReadBounded(source,16777216);
+        using(var f=new FileStream(target,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+            f.Write(bytes,0,bytes.Length); f.Flush(true);
+        }
+    }
+    static void Layout(string path,string rights) {
+        Require(!File.Exists(path) && !Directory.Exists(path));
+        var acl=new DirectorySecurity();
+        acl.SetSecurityDescriptorSddlForm("O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"+rights);
+        Directory.CreateDirectory(path,acl);
+        Check(path,false,path==State,path==State);
+    }
+    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern IntPtr OpenSCManager(string machine,string database,uint access);
+    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern IntPtr CreateService(IntPtr manager,string name,string display,uint access,uint type,
+        uint start,uint error,string image,string group,IntPtr tag,string dependencies,string account,string password);
+    [DllImport("advapi32.dll")] static extern bool CloseServiceHandle(IntPtr handle);
+    static void Register() {
+        IntPtr manager=OpenSCManager(null,null,3);
+        Require(manager!=IntPtr.Zero);
+        try {
+            IntPtr service=CreateService(manager,NameV1,NameV1,1,16,3,1,
+                "\""+Root+"\\service.exe\"",null,IntPtr.Zero,null,@"NT SERVICE\"+NameV1,null);
+            Require(service!=IntPtr.Zero);
+            CloseServiceHandle(service);
+        } finally { CloseServiceHandle(manager); }
+    }
+    static void Deploy(string action) {
+        Require(Environment.Is64BitProcess && Environment.UserInteractive &&
+            !Console.IsInputRedirected && !Console.IsOutputRedirected);
+        foreach(string path in new[]{@"C:\",@"C:\Program Files",@"C:\Program Files\Stephanos",Inbox})
+            Check(path,false,false,false);
+        Require(Process.GetCurrentProcess().MainModule.FileName==Inbox+@"\service.exe");
+        Require(action=="--plan" || action=="--deploy" || action=="--publish-policy");
+        string plan=Approval(Inbox,action!="--plan");
+        if(action=="--plan") { Console.Write(plan); return; }
+        using(var id=WindowsIdentity.GetCurrent())
+            Require(new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator));
+        bool first=action=="--deploy";
+        Require(first || action=="--publish-policy");
+        Require(Utf8.GetString(ReadBounded(Inbox+@"\input\mode.txt",16))==(first?"PROVISION":"COUNTERSIGN"));
+        string confirmation=Hash(Utf8.GetBytes(plan));
+        Console.WriteLine(plan);
+        Console.WriteLine("Confirm independently verified plan SHA256 for "+action+" by entering "+confirmation);
+        Require(Console.ReadLine()==confirmation && Approval(Inbox,true)==plan);
+        Require(Hash(ReadBounded(Node,134217728))==NodeHash);
+        // Service SID derives from the uppercase UTF-16 service name.
+        using(var sha=SHA1.Create()) {
+            byte[] d=sha.ComputeHash(Encoding.Unicode.GetBytes(NameV1.ToUpperInvariant()));
+            sid="S-1-5-80";
+            for(int i=0;i<20;i+=4) sid+="-"+BitConverter.ToUInt32(d,i).ToString();
+        }
+        string read="(A;OICI;0x1200a9;;;"+sid+")";
+        if(first) {
+            Layout(Root,read);
+            Layout(State,"(A;;0x1200ab;;;"+sid+")(A;OIIO;0x1201bf;;;"+sid+")");
+            foreach(string path in new[]{@"\scripts",@"\shared",@"\shared\agents"}) Layout(Root+path,read);
+            foreach(string path in Modules) CopyFixed(Inbox+"\\"+path,Root+"\\"+path);
+        } else {
+            Check(Root,false,false,false); Check(State,false,true,true);
+            Check(State+@"\key.dpapi",true,true,true);
+            Check(State+@"\public.spki",true,true,true);
+            Require(!File.Exists(State+@"\first-release.claim"));
+            using(var svc=new ServiceController(NameV1)) Require(svc.Status==ServiceControllerStatus.Stopped);
+            foreach(string path in Modules) Require(Hash(ReadBounded(Root+"\\"+path,4194304))==
+                Hash(ReadBounded(Inbox+"\\"+path,4194304)));
+        }
+        string next=Root+@"\pending";
+        Layout(next,read);
+        for(int i=0;i<(first?1:Inputs.Length);i++) CopyFixed(Inbox+@"\input\"+Inputs[i],next+"\\"+Inputs[i]);
+        foreach(string file in new[]{"main.txt","expiry.txt","approval.sig"})
+            CopyFixed(Inbox+@"\input\"+file,next+"\\"+file);
+        Require(Approval(Root,true,next)==plan);
+        if(!first) Directory.Move(Root+@"\input",Root+@"\provisioned");
+        Directory.Move(next,Root+@"\input");
+        Require(Approval(Root,true)==plan);
+        if(first) Register();
+        Console.WriteLine("Verified publication. Demand-start only. No installation of Reviewer.");
+    }
     static void RunJob() {
         using(var id=WindowsIdentity.GetCurrent()) {
             sid=id.User.Value;
@@ -109,6 +272,7 @@ sealed class ReviewerReleaseService : ServiceBase {
         Check(Node,true,false,false);
         Tree(Root+@"\scripts"); Tree(Root+@"\shared"); Tree(Root+@"\input");
         Check(State,false,true,true);
+        string approvedPlan=Approval(Root,true);
         var mode=Root+@"\input\mode.txt";
         Check(mode,true,false,false);
         string operation=File.ReadAllText(mode,Utf8);
@@ -160,6 +324,7 @@ sealed class ReviewerReleaseService : ServiceBase {
                             int n=stream.Read(result,offset,length-offset); Require(n>0); offset+=n;
                         }
                         Require(stream.ReadByte()==-1);
+                        Require(Approval(Root,true)==approvedPlan);
                         if(operation=="PROVISION") {
                             Exclusive("key.dpapi",Seal(secret,Entropy()));
                             Exclusive("public.spki",result);
@@ -184,7 +349,8 @@ sealed class ReviewerReleaseService : ServiceBase {
             finally { Stop(); }
         });
     }
-    public static void Main() {
+    public static void Main(string[] args) {
+        if(args.Length!=0) { Require(args.Length==1); Deploy(args[0]); return; }
         ServiceBase.Run(new ReviewerReleaseService {ServiceName=NameV1,CanStop=false,AutoLog=false});
     }
 }
