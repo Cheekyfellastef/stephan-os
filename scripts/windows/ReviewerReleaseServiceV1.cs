@@ -126,6 +126,7 @@ sealed class ReviewerReleaseService : ServiceBase {
         @"shared\agents\sovereignCalibrationV1.mjs",
         @"shared\agents\sovereignInstalledReviewerProfileV1.mjs",
         @"shared\agents\sovereignQualifiedSpecialistEnrollmentV1.mjs",
+        @"shared\agents\sovereignSpecialistAuthorityClosureV1.json",
         @"shared\agents\sovereignQualifiedSpecialistReviewV1.mjs",
         @"shared\agents\sovereignReviewCoverageV1.mjs",
         @"shared\agents\sovereignWindowsCalibrationV1.mjs"
