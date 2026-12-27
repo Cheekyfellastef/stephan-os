@@ -128,3 +128,10 @@ test('Windows release parser independently checks expiry and exact scope', {skip
   assert.equal(r.status,0,r.stderr);
   assert.equal(r.stdout,'YNNNN');
 });
+test('manual and protected releases share the Administrators SID before branching',()=>{
+  const sid=code.indexOf("$admins=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')");
+  const branch=code.indexOf('if ($LocalRelease) {');
+  const lookup=code.indexOf('Get-LocalGroupMember -SID $admins');
+  assert.ok(sid>=0 && sid<branch && branch<lookup);
+  assert.equal(code.split('$admins=').length,2);
+});
