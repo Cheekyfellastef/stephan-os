@@ -5,7 +5,8 @@ param(
  [Parameter(Mandatory=$true)][string]$ExpectedAccountSid,
  [Parameter(Mandatory=$true)][string]$ExpectedDepositSha256,
  [Parameter(Mandatory=$true)][string]$ExpectedSpkiSha256,
- [Parameter(Mandatory=$true)][string]$ExpectedNodeSha256
+ [Parameter(Mandatory=$true)][string]$ExpectedNodeSha256,
+ [switch]$VerifyExisting
 )
 $ErrorActionPreference='Stop'
 $PSModuleAutoLoadingPreference='None'
@@ -146,16 +147,23 @@ function Confirm-RoleReadback {
  [Console]::WriteLine('ROLE_POSSESSION_ONLY='+(@{challenge=$challenge;signatureBase64=$answer;qualified=$false;identityVerified=$false}|ConvertTo-Json -Depth 4 -Compress))
 }
 Confirm-RoleReadback 'staged'
-New-ProtectedDirectory $store
-$acl=[Security.AccessControl.FileSecurity]::new()
-$acl.SetAccessRuleProtection($true,$false)
-$acl.SetOwner($admins)
-foreach($sid in @($admins,$system)){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))}
-$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user.SID,'Read','Allow'))
-$file=[IO.FileStream]::new($slot,[IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::Write,
- [IO.FileShare]::None,4096,[IO.FileOptions]::WriteThrough,$acl)
-try {$file.Write($bytes,0,$bytes.Length);$file.Flush($true)}finally{$file.Dispose()}
+if ($VerifyExisting) {
+ # A missing or changed slot is an incident. Never recreate on this route.
+ Protected $store
+ if (-not [IO.File]::Exists($slot)) {throw 'EXISTING_SLOT_REQUIRED'}
+} else {
+ New-ProtectedDirectory $store
+ $acl=[Security.AccessControl.FileSecurity]::new()
+ $acl.SetAccessRuleProtection($true,$false)
+ $acl.SetOwner($admins)
+ foreach($sid in @($admins,$system)){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))}
+ $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user.SID,'Read','Allow'))
+ $file=[IO.FileStream]::new($slot,[IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::Write,
+  [IO.FileShare]::None,4096,[IO.FileOptions]::WriteThrough,$acl)
+ try {$file.Write($bytes,0,$bytes.Length);$file.Flush($true)}finally{$file.Dispose()}
+}
 Protected $slot
+if([IO.FileInfo]::new($slot).Length -ne $bytes.Length){throw 'SLOT_SIZE_CHANGED'}
 if((Digest ([IO.File]::ReadAllBytes($slot))) -cne $ExpectedDepositSha256){throw 'SLOT_READBACK_FAILED'}
 Confirm-RoleReadback 'installed'
 [Console]::WriteLine('SLOT_POSSESSION_CHECKED_INDEPENDENT_QUALIFICATION_REQUIRED')
