@@ -65,3 +65,47 @@ test('Windows 5.1 validator accepts pinned data only', {skip:process.platform!==
   assert.equal(r.status,0,r.stderr);
   assert.equal(r.stdout,'YNNNNN');
 });
+
+import { checkCustody } from '../sovereign-commander-reviewer-install.mjs';
+test('existing host needs matching source, manifest, executable and distinct identities',()=>{
+  const probe={sourceHead:head,sourceTree:tree};
+  const bytes=Buffer.from('fixture only');
+  const manifest=Buffer.from(JSON.stringify({SchemaVersion:'stephanos.reviewer-profile-manifest.v1',
+    SourceHead:head,SourceTree:tree,Files:records.map(r=>r.Path)}));
+  const row={SchemaVersion:'stephanos.reviewer-installation.v1',SourceHead:head,HelperSha256:hash(bytes),
+    ManifestSha256:hash(manifest),InstallerSid:'S-1-5-21-1-2-3-4',ReviewerSid:'S-1-5-21-1-2-3-5'};
+  const result=checkCustody(probe,row,manifest,bytes);
+  assert.equal(result.qualified,false);
+  assert.equal(result.reviewPerformed,false);
+  for(const change of [{ReviewerSid:row.InstallerSid},{HelperSha256:hash(manifest)},
+    {ManifestSha256:hash(bytes)},{SourceHead:tree}])
+    assert.throws(()=>checkCustody(probe,{...row,...change},manifest,bytes));
+  assert.throws(()=>checkCustody({...probe,sourceTree:head},row,manifest,bytes));
+});
+test('local launcher pins protected script and forwards an actual probe only',()=>{
+  const js=readFileSync(new URL('scripts/sovereign-commander-reviewer-install.mjs',root),'utf8');
+  assert.ok(js.includes(hash(code.replaceAll('\r\n','\n'))));
+  assert.match(js,/Buffer.from\(JSON.stringify\(probe\)\)/);
+  assert.match(code,/FileMode\]::CreateNew/);
+  assert.doesNotMatch(js,/ExecutionPolicy|WindowStyle|schtasks/i);
+});
+test('Windows release parser independently checks expiry and exact scope', {skip:process.platform!=='win32'},()=>{
+  const command=`
+    $ErrorActionPreference='Stop'
+    $tokens=$null; $errors=$null
+    $path=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(fileURLToPath(gate)).toString('base64')}'))
+    $ast=[Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+    if($errors.Count){throw 'parse failed'}
+    $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Read-QualifiedRelease'},$false)
+    . ([ScriptBlock]::Create($fn.Extent.Text))
+    $h='a'*40; $t='b'*40; $d='c'*64
+    $line="REVIEWER_FIRST_INSTALL_V1|$h|$t|$d|123|1800000001|S-1-5-21-1-2-3-4|$d"
+    foreach($value in @($line,$line.Replace($h,$t),$line.Replace('1800000001','1800000000'),$line.Replace('1800000001','1800003601'),($line+'|extra'))){
+      try { $null=Read-QualifiedRelease $value $h $t $d 123 1800000000; [Console]::Write('Y') }
+      catch { [Console]::Write('N') }
+    }`;
+  const r=spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoProfile','-NonInteractive','-Command',command],{encoding:'utf8',timeout:30000});
+  assert.equal(r.status,0,r.stderr);
+  assert.equal(r.stdout,'YNNNN');
+});
