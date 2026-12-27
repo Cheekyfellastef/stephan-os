@@ -1,7 +1,8 @@
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { inspectFirstCommissioningV1 as inspect, observeCommissioningAuditV1 as observe,
+import { issueFirstReleaseV1, inspectFirstCommissioningV1 as inspect, observeCommissioningAuditV1 as observe,
   prepareFirstCommissioningV1 as prepare } from './sovereign-reviewer-first-commissioning.mjs';
 
 test('advisory review does not replace protected receipts',()=>{
@@ -25,7 +26,7 @@ test('handoff expires, checks package again and consumes one local attempt',asyn
   const source=readFileSync(new URL('./sovereign-reviewer-first-commissioning.mjs',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('export function prepareFirstCommissioningV1'));
   const stub=`
-    const { createHash } = await import('node:crypto');
+    const { createHash, createPublicKey, verify } = await import('node:crypto');
     const inspectFirstCommissioningV1=()=>({state:'SOURCE_AUDITS_CHECKED',audits:[]});
     const check=(ok,c)=>{if(!ok)throw Error(c)};
     const digest=data=>createHash('sha256').update(data).digest('hex');
@@ -35,6 +36,7 @@ test('handoff expires, checks package again and consumes one local attempt',asyn
     export const change=()=>{changed=true};
     const preflight=()=>({sourceTree:'a'.repeat(40),artifactSha256:'b'.repeat(64),bytes:changed?2:1});
   `;
+  assert.throws(()=>issueFirstReleaseV1(),/AUTHORITY_UNENROLLED/);
   const mod=await import('data:text/javascript;base64,'+Buffer.from(stub+body).toString('base64'));
   const fixture={sourceHead:'c'.repeat(40),sourceTree:'a'.repeat(40),artifactSha256:'b'.repeat(64),bytes:1,
     qualificationSha256:'d'.repeat(64),expiresAtUtc:new Date(Date.now()+60000).toISOString(),
@@ -50,4 +52,56 @@ test('handoff expires, checks package again and consumes one local attempt',asyn
   mod.change();
   assert.throws(()=>second.takeOnce(),/RELEASE_CHANGED/);
   assert.throws(()=>second.takeOnce(),/ALREADY_USED/);
+});
+
+test('isolated release requires two distinct signed roles and binds all four files',async()=>{
+  const hash=b=>createHash('sha256').update(b).digest('hex');
+  const source=readFileSync(new URL('./sovereign-reviewer-first-commissioning.mjs',import.meta.url),'utf8');
+  const evidence=Buffer.from('disposable evidence'),wrapper=Buffer.from('disposable wrapper');
+  const gate=Buffer.from('disposable gate');
+  const sid='S-1-5-21-1-2-3-1001';
+  const packet={sourceHead:'a'.repeat(40),sourceTree:'b'.repeat(40),bytes:wrapper.length,
+    artifactSha256:hash(wrapper),qualificationSha256:hash(evidence),
+    operatorApprovalRef:'https://github.com/Cheekyfellastef/stephan-os/issues/1574#issuecomment-1',
+    expiresAtUtc:new Date(Date.now()+120000).toISOString()};
+  const pairs={},pins={};
+  for(const role of ['operator','independent']){
+    pairs[role]=generateKeyPairSync('ed25519');
+    pins[role]={principalSha256:hash(role),spki:pairs[role].publicKey.export({format:'pem',type:'spki'})};
+  }
+  // Isolated module only. Never write a key, package or approval to disk.
+  const fixture=async policy=>{
+    const body=source.slice(source.indexOf('export function prepareFirstCommissioningV1'))
+      .replace('const firstReleaseAuthority = null;', 'const firstReleaseAuthority = '+JSON.stringify(policy)+';')
+      .replace(/const gateDigest='[a-f0-9]{64}'/,"const gateDigest='"+hash(gate)+"'");
+    const stub=`
+      const { createHash, createPublicKey, verify }=await import('node:crypto');
+      const check=(ok,c)=>{if(!ok)throw Error(c)};
+      const digest=data=>createHash('sha256').update(data).digest('hex');
+      const sha=v=>/^[a-f0-9]{64}$/.test(v);
+      const inspectFirstCommissioningV1=()=>({state:'SOURCE_AUDITS_CHECKED',audits:[]});
+      const noAuthority={installationAuthority:false},repository='fixture';
+      const preflight=()=>(${JSON.stringify(packet)});
+    `;
+    return import('data:text/javascript;base64,'+Buffer.from(stub+body).toString('base64'));
+  };
+  const mod=await fixture(pins);
+  const args=[[],packet,sid,evidence,gate,wrapper];
+  const req=mod.firstReleaseRequestV1(...args);
+  const sig={};
+  for(const role of Object.keys(pins))sig[role]=sign(null,Buffer.from(req[role]),pairs[role].privateKey).toString('base64');
+  const issue=(values,signatures=sig)=>mod.issueFirstReleaseV1(...values,signatures);
+  assert.throws(()=>issue(args,{}),/SIGNATURE_REQUIRED/);
+  assert.throws(()=>issue(args,{...sig,independent:sig.operator}),/SIGNATURE_REQUIRED/);
+  assert.throws(()=>issue([[],packet,sid+'2',evidence,gate,wrapper]),/SIGNATURE_REQUIRED/);
+  for(const i of [3,4,5])assert.throws(()=>issue(args.map((a,j)=>i===j?Buffer.from('changed'):a)),/CHANGED/);
+  const duplicate=await fixture({...pins,independent:{...pins.independent,spki:pins.operator.spki}});
+  assert.throws(()=>duplicate.issueFirstReleaseV1(...args,sig),/DISTINCT_KEYS_REQUIRED/);
+  const out=issue(args);
+  assert.equal(out.installationAuthority,false);
+  assert.equal(out['qualified.txt'].toString(),['REVIEWER_FIRST_INSTALL_V1',packet.sourceHead,packet.sourceTree,
+    hash(wrapper),wrapper.length,Math.floor(Date.parse(packet.expiresAtUtc)/1000),sid,hash(evidence)].join('|'));
+  assert.deepEqual(out['qualification.bin'],evidence);
+  assert.deepEqual(out['package.ps1'],wrapper);
+  assert.deepEqual(out['confirm-sovereign-reviewer-first-install.ps1'],gate);
 });
