@@ -472,9 +472,9 @@ async function main() {
         console.log(`SOVEREIGN_SPECIALIST_SOURCE_HOLD=${blocker}`);
       }
     }
-    specialist = adjudicateFirstInstall({
+    specialist = adjudicateQualifiedSpecialistReview({
       analysis: deterministicAnalysis,
-      files,
+      codexRequired: false,
       reviews,
       comments,
       repository,
@@ -484,6 +484,16 @@ async function main() {
       baseSha,
       sovereignSourceBinding,
     });
+    // Only an absent provider can trigger the separately scoped #1574 path.
+    // Never override a valid, ambiguous, or rejected native submission.
+    if (specialist.required && !specialist.valid && specialist.blockers?.length === 1 &&
+        specialist.blockers[0] === 'qualified-specialist-review-provider-route-not-admitted' &&
+        !comments.some(c => text(c?.body).startsWith(SOVEREIGN_SPECIALIST_COMMENT_MARKER_V1))) {
+      specialist = adjudicateFirstInstall({
+        analysis: deterministicAnalysis, files, comments, repository, prNumber,
+        branch, sourceHead, baseSha,
+      });
+    }
   }
   const analysis = !deterministicBootstrapRequired && specialist.required && specialist.valid
     ? specialist.analysis
