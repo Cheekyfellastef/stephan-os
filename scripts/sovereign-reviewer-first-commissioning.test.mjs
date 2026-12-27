@@ -264,3 +264,18 @@ test('fresh signed service package imports its worker without the checkout',()=>
     assert.equal(r.status,0,r.stderr);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test('release plan covers Git custody before either worker receives signing material',()=>{
+  const code=readFileSync(new URL('./windows/ReviewerReleaseServiceV1.cs',import.meta.url),'utf8');
+  const custody=code.slice(code.indexOf('static void CheckGitPath'),code.indexOf('static string Approval'));
+  for(const dir of ['C:\\','C:\\Program Files','C:\\Program Files\\Git','C:\\Program Files\\Git\\cmd'])
+    assert.ok(custody.includes('@"'+dir+'"'));
+  assert.ok(custody.includes('Check(path,false,false,false)'));
+  assert.ok(custody.includes('Check(GitExe,true,false,false)'));
+  assert.ok(custody.includes('sha.ComputeHash(stream)'));
+  const plan=code.slice(code.indexOf('static string Approval'),code.indexOf('static void CopyFixed'));
+  assert.match(plan,/CheckGitPath\(\);[^]*b\.Append\(GitBinding\(git\)\);[^]*VerifyPolicy\(message/);
+  const job=code.slice(code.indexOf('static void RunJob()'),code.indexOf('protected override void OnStart'));
+  assert.match(job,/CheckGitPath\(\);[^]*using\(var git=File\.Open\(GitExe,FileMode\.Open,FileAccess\.Read,FileShare\.Read\)\) \{\s*CheckGitPath\(\);\s*RunVerifiedJob\(git\);\s*\}/);
+  assert.match(job,/Approval\(Root,true\);[^]*Require\(approvedPlan\.Contains\("\\n"\+GitBinding\(git\)\)\);[^]*child\.Start\(\)[^]*secret=Open\([^]*Drain\(job\)/);
+});

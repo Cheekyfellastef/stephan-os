@@ -17,6 +17,7 @@ sealed class ReviewerReleaseService : ServiceBase {
     const string NameV1 = "StephanosFirstReleaseV1";
     const string Root = @"C:\Program Files\Stephanos\FirstReleaseSignerV1";
     const string State = Root + @"\state";
+    const string GitExe = @"C:\Program Files\Git\cmd\git.exe";
     const string Node = @"C:\Program Files\nodejs\node.exe";
     const string Worker = Root + @"\scripts\reviewer-release-service.mjs";
     const string NodeHash = "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb";
@@ -159,6 +160,18 @@ sealed class ReviewerReleaseService : ServiceBase {
         Require(value.Length==10 && Int64.TryParse(value,out expiry) &&
             expiry.ToString()==value && expiry>now && expiry<=now+3600);
     }
+    // The independent plan signer verifies this digest against the trusted Git release.
+    static void CheckGitPath() {
+        foreach(string path in new[]{@"C:\",@"C:\Program Files",@"C:\Program Files\Git",@"C:\Program Files\Git\cmd"})
+            Check(path,false,false,false);
+        Check(GitExe,true,false,false);
+    }
+    static string GitBinding(FileStream stream) {
+        Require(stream.Length>0 && stream.Length<=134217728);
+        stream.Position=0;
+        using(var sha=SHA256.Create())
+            return GitExe+" "+BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant()+"\n";
+    }
     static string Approval(string folder,bool verify,string alternateInput=null) {
         Check(folder,false,false,false);
         string dir=(alternateInput??(folder+@"\input"))+"\\";
@@ -171,6 +184,9 @@ sealed class ReviewerReleaseService : ServiceBase {
         Lifetime(until,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         var b=new StringBuilder("Stephanos.FirstReleaseSigner.v1\nCheekyfellastef/stephan-os\n");
         b.Append(Environment.MachineName).Append("\n").Append(mode).Append("\n").Append(head).Append("\n").Append(until).Append("\n");
+        CheckGitPath();
+        using(var git=File.Open(GitExe,FileMode.Open,FileAccess.Read,FileShare.Read))
+            b.Append(GitBinding(git));
         foreach(string path in new[]{@"\scripts",@"\shared",@"\shared\agents"}) Check(folder+path,false,false,false);
         foreach(string path in Modules) b.Append(path).Append(" ").Append(Hash(ReadBounded(folder+"\\"+path,4194304))).Append("\n");
         for(int i=0;i<(mode=="PROVISION"?1:Inputs.Length);i++)
@@ -273,7 +289,16 @@ sealed class ReviewerReleaseService : ServiceBase {
         Check(Node,true,false,false);
         Tree(Root+@"\scripts"); Tree(Root+@"\shared"); Tree(Root+@"\input");
         Check(State,false,true,true);
+        CheckGitPath();
+        // Deny replacement or writes through child shutdown and result publication.
+        using(var git=File.Open(GitExe,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+            CheckGitPath();
+            RunVerifiedJob(git);
+        }
+    }
+    static void RunVerifiedJob(FileStream git) {
         string approvedPlan=Approval(Root,true);
+        Require(approvedPlan.Contains("\n"+GitBinding(git)));
         var mode=Root+@"\input\mode.txt";
         Check(mode,true,false,false);
         string operation=File.ReadAllText(mode,Utf8);
