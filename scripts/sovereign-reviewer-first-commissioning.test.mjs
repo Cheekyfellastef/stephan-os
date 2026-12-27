@@ -25,7 +25,7 @@ test('handoff expires, checks package again and consumes one local attempt',asyn
   const source=readFileSync(new URL('./sovereign-reviewer-first-commissioning.mjs',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('export function prepareFirstCommissioningV1'));
   const stub=`
-    import { createHash } from 'node:crypto';
+    const { createHash } = await import('node:crypto');
     const inspectFirstCommissioningV1=()=>({state:'SOURCE_AUDITS_CHECKED',audits:[]});
     const check=(ok,c)=>{if(!ok)throw Error(c)};
     const digest=data=>createHash('sha256').update(data).digest('hex');
