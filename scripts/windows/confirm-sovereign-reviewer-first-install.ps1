@@ -146,6 +146,19 @@ if (-not $LocalRelease) {
 [Console]::WriteLine("Confirm qualified first install for $ReviewerSid at protected main $ExpectedMain by typing that exact commit.")
 if (-not [string]::Equals([Console]::ReadLine(),$ExpectedMain,[StringComparison]::Ordinal)) { throw 'INSTALL_CANCELLED' }
 } else {
+ # Validate the actual elevated installer and translated account before
+ # consuming a release. The original installer repeats these checks.
+ $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+ try {
+   if (-not ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'INSTALL_ADMIN_REQUIRED' }
+   $sid=[Security.Principal.SecurityIdentifier]::new($ReviewerSid)
+   $account=$sid.Translate([Security.Principal.NTAccount])
+   if ($sid.Value -cne $ReviewerSid -or $identity.User.Value -ceq $ReviewerSid -or
+       $account.Translate([Security.Principal.SecurityIdentifier]).Value -cne $ReviewerSid) { throw 'DISTINCT_ACCOUNT_REQUIRED' }
+ } finally { $identity.Dispose() }
+ $version=[IO.Path]::Combine([IO.Path]::GetDirectoryName($target),$ExpectedMain)
+ if ([IO.Directory]::Exists($version) -or [IO.File]::Exists($version) -or
+     [IO.Directory]::Exists($target) -or [IO.File]::Exists($target)) { throw 'EXISTING_INSTALL_INSPECT_ONLY' }
  # First-use reservation is irreversible even on ambiguous installation.
  $null=Read-QualifiedRelease $record $ExpectedMain $ExpectedTree $PackageDigest $PackageBytes ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
  $claim=[IO.File]::Open(($release+'\first-install.claim'),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
