@@ -178,7 +178,8 @@ export function beginWindowsSignerReadbackV1(role,stage,publicPem,spkiSha256,dep
     used=true;
     const message=readbackBytes(challenge);
     requireState(verify(null,message,pub,decode(signatureBase64,64)),'READBACK_NOT_VERIFIED');
-    return Object.freeze({role,stage,spkiSha256,depositSha256,proofSha256:digest(message),
+    return Object.freeze({role,stage,spkiSha256,depositSha256,challenge,signatureBase64,
+      proofSha256:digest(Buffer.concat([message,decode(signatureBase64,64)])),
       possessionVerified:true,identityVerified:false,qualified:false,enrolled:false});
   }});
 }
