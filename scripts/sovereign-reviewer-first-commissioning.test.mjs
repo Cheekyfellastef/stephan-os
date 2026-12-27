@@ -1,3 +1,6 @@
+import { mkdtempSync, mkdirSync, copyFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { checkServicePermitV1 } from './reviewer-release-service.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -240,3 +243,24 @@ public static class DeploymentPolicyProbe {
       ['-NoProfile','-NonInteractive','-Command',code],{env:{...process.env,CS_SOURCE:path},encoding:'utf8',timeout:60000});
     assert.equal(result.status,0,result.stderr);
   });
+
+test('fresh signed service package imports its worker without the checkout',()=>{
+  const source=readFileSync(new URL('./windows/ReviewerReleaseServiceV1.cs',import.meta.url),'utf8');
+  const manifest=source.split('static readonly string[] Modules = {')[1].split('};')[0];
+  const files=Array.from(manifest.matchAll(/@"([^"]+)"/g),m=>m[1].replaceAll('\\','/'));
+  assert.equal(files.shift(),'service.exe');
+  assert.ok(files.includes('shared/agents/sovereignSpecialistAuthorityClosureV1.json'));
+  assert.equal(new Set(files).size,files.length);
+  const dir=mkdtempSync(join(tmpdir(),'reviewer-release-closure-'));
+  try{
+    for(const path of files){
+      assert.match(path,/^(?:scripts|shared\/agents)\/[a-zA-Z0-9-]+\.(?:mjs|json)$/);
+      const target=join(dir,path);
+      mkdirSync(dirname(target),{recursive:true});
+      copyFileSync(new URL('../'+path,import.meta.url),target);
+    }
+    const r=spawnSync(process.execPath,['--no-addons','--no-global-search-paths','--input-type=module',
+      '-e',"import './scripts/reviewer-release-service.mjs'"],{cwd:dir,encoding:'utf8',timeout:20000});
+    assert.equal(r.status,0,r.stderr);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
