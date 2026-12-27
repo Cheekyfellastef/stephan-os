@@ -27,9 +27,13 @@ try {
       $local.Translate([Security.Principal.SecurityIdentifier]).Value -cne $sid) {throw 'ROLE'}
   $scope=[Security.Cryptography.DataProtectionScope]::CurrentUser
   $entropy=[Text.Encoding]::UTF8.GetBytes('stephanos.windows-role-key.v1|'+$role+'|'+$sid+'|'+$pin)
-  if ($operation -eq 'read') {
+  if ($operation -eq 'read' -or $operation -eq 'staged') {
     $dir='C:\Program Files\Stephanos\SovereignSignerV1'
     $path=$dir+'\'+$role+'.json'
+    if ($operation -eq 'staged') {
+      $dir='C:\Program Files\Stephanos\ReviewerFirstInstallV1'
+      $path=$dir+'\'+$role+'.sealed'
+    }
     $trusted=@('S-1-5-18','S-1-5-32-544')
     foreach($p in @('C:\','C:\Program Files','C:\Program Files\Stephanos',$dir,$path)){
       if([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint){throw 'LINK'}
@@ -71,7 +75,7 @@ try {
 
 function windows(role, operation, pin, input=Buffer.alloc(0)) {
   requireState(process.platform === 'win32' && process.arch === 'x64' && roles.includes(role)
-    && ['seal','open','read'].includes(operation) && typeof pin==='string' && /^[0-9a-f]{64}$/.test(pin),
+    && ['seal','open','read','staged'].includes(operation) && typeof pin==='string' && /^[0-9a-f]{64}$/.test(pin),
     'WINDOWS_ROLE_SCOPE_REQUIRED');
   const script = "$role='"+role+"';$operation='"+operation+"';$pin='"+pin+"';"+helper;
   const root = 'C:\\Windows';
@@ -131,11 +135,12 @@ export async function prepareWindowsSignerDepositV1(role) {
   const spki=decode(record.spki,64), pin=digest(spki);
   await restore(record,role,pin);
   const publicPem=createPublicKey({key:spki,type:'spki',format:'der'}).export({type:'spki',format:'pem'});
-  return {sealedDeposit:JSON.stringify(record),publicPem,spkiSha256:pin,artifactSha256:digest(publicPem),
+  return {sealedDeposit:JSON.stringify(record),depositSha256:digest(JSON.stringify(record)),publicPem,spkiSha256:pin,artifactSha256:digest(publicPem),
     installed:false,qualified:false,enrolled:false};
 }
-async function installed(role,pin) {
-  const bytes=windows(role,'read',pin);
+async function installed(role,pin,phase='read',depositSha256) {
+  const bytes=windows(role,phase,pin);
+  if(depositSha256!==undefined) requireState(digest(bytes)===depositSha256,'DEPOSIT_CHANGED');
   const record=JSON.parse(bytes.toString('utf8'));
   requireState(Buffer.from(JSON.stringify(record)).equals(bytes),'KEY_RECORD_ENCODING');
   return restore(record,role,pin);
@@ -146,4 +151,41 @@ export async function proveWindowsSignerV1(role,challenge,record,artifacts) {
 }
 export async function signWindowsSpecialistReviewV1(core,expected,reviewerSpkiSha256) {
   return signSpecialistReviewV1(core,expected,await installed('reviewer',reviewerSpkiSha256));
+}
+
+// The custodian initiates separate probes against the protected handoff and
+// final file. A response proves possession, never OS identity or permission.
+function readbackBytes(c) {
+  const {role,stage,spkiSha256,depositSha256,issuedAt,nonce}=c;
+  const now=Date.now();
+  requireState(roles.includes(role) && ['staged','installed'].includes(stage)
+    && [spkiSha256,depositSha256,nonce].every(s=>typeof s==='string' && /^[0-9a-f]{64}$/.test(s))
+    && Number.isSafeInteger(issuedAt) && issuedAt<=now && now-issuedAt<300000,'READBACK_SCOPE_INVALID');
+  return Buffer.from('stephanos.windows-signer-readback.v1\0'+
+    JSON.stringify([role,stage,spkiSha256,depositSha256,issuedAt,nonce]));
+}
+export function beginWindowsSignerReadbackV1(role,stage,publicPem,spkiSha256,depositSha256) {
+  requireState(typeof publicPem==='string' && publicPem.length<=1024 &&
+    publicPem.startsWith('-----BEGIN PUBLIC KEY-----'),'PUBLIC_KEY_REQUIRED');
+  const pub=createPublicKey(publicPem);
+  requireState(pub.asymmetricKeyType==='ed25519' && pub.export({type:'spki',format:'pem'})===publicPem &&
+    digest(pub.export({type:'spki',format:'der'}))===spkiSha256,'READBACK_PIN_MISMATCH');
+  const challenge=Object.freeze({role,stage,spkiSha256,depositSha256,issuedAt:Date.now(),nonce:randomBytes(32).toString('hex')});
+  readbackBytes(challenge);
+  let used=false;
+  return Object.freeze({challenge,finish(signatureBase64){
+    requireState(!used,'READBACK_ALREADY_USED');
+    used=true;
+    const message=readbackBytes(challenge);
+    requireState(verify(null,message,pub,decode(signatureBase64,64)),'READBACK_NOT_VERIFIED');
+    return Object.freeze({role,stage,spkiSha256,depositSha256,proofSha256:digest(message),
+      possessionVerified:true,identityVerified:false,qualified:false,enrolled:false});
+  }});
+}
+export async function answerWindowsSignerReadbackV1(request) {
+  const challenge=Object.freeze({...request});
+  readbackBytes(challenge);
+  const key=await installed(challenge.role,challenge.spkiSha256,
+    challenge.stage==='staged'?'staged':'read',challenge.depositSha256);
+  return Buffer.from(await subtle.sign('Ed25519',key,readbackBytes(challenge))).toString('base64');
 }
