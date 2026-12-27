@@ -112,13 +112,13 @@ if ($Host.Name -cne 'ConsoleHost' -or -not [Environment]::UserInteractive -or
     (-not $LocalRelease -and $ReviewerSid -cnotmatch '\AS-1-5-21-(?:[0-9]{1,10}-){3}[0-9]{1,10}\z')) { throw 'ATTENDED_FIRST_INSTALL_REQUIRED' }
 $target = 'C:\Program Files\Stephanos\SovereignReviewerV1\host.exe'
 if ([IO.File]::Exists($target)) { throw 'FIRST_INSTALL_ONLY' }
+$admins=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
 if ($LocalRelease) {
  $release='C:\Program Files\Stephanos\ReviewerFirstInstallV1'
  $package=$release+'\package.ps1'
  $recordPath=$release+'\qualified.txt'
  if ($ReviewerSid -or $PSCommandPath -cne ($release+'\confirm-sovereign-reviewer-first-install.ps1') -or
      $PackageDigest -cnotmatch '\A[a-f0-9]{64}\z' -or $PackageBytes -lt 1 -or $PackageBytes -gt 16777216) { throw 'FIXED_RELEASE_ONLY' }
- $admins=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
  $system=[Security.Principal.SecurityIdentifier]::new('S-1-5-18')
  Protected-Ancestor 'C:\'
  Protected-Ancestor 'C:\Program Files'
