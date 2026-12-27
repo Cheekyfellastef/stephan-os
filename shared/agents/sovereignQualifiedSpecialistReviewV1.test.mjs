@@ -1,3 +1,4 @@
+import '../../scripts/first-install-specialist-scope.test.mjs';
 import { beginSpecialistEnrollmentV1 as begin, proveSpecialistPossessionV1 as prove, signSpecialistReviewV1 as signReview } from './sovereignSpecialistSigningV1.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';

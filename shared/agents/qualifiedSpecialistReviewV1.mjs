@@ -731,3 +731,101 @@ export function adjudicateQualifiedSpecialistReview(input = {}) {
     blockers: Object.freeze([]),
   });
 }
+
+// #1574: temporary provider selection only. No eligibility for this policy,
+// #3778, another revision, non-Windows findings, merge or machine actions.
+
+const targets=[
+  {
+    "prNumber": 3779,
+    "branch": "codex/reviewer-attended-first-install-1574",
+    "sourceHead": "ba5e8ceb3fdcc660bbd3448f082246a5cc758fe1",
+    "path": "scripts/windows/confirm-sovereign-reviewer-first-install.ps1",
+    "files": [
+      "scripts/sovereign-commander-reviewer-install.mjs",
+      "scripts/sovereign-windows-review-calibration-v1.test.mjs",
+      "scripts/tests/reviewer-first-install.test.mjs",
+      "scripts/windows/confirm-sovereign-reviewer-first-install.ps1"
+    ]
+  },
+  {
+    "prNumber": 3780,
+    "branch": "codex/1574-independent-specialist-signing-v1",
+    "sourceHead": "768b7e33a6aafedf1fbd7b1f22915987a93c6196",
+    "path": "scripts/windows/install-sovereign-signer-deposit-v1.ps1",
+    "files": [
+      "scripts/windows/install-sovereign-signer-deposit-v1.ps1",
+      "shared/agents/fixtures/sovereign-qualified-specialist-fixture-v1.mjs",
+      "shared/agents/localReviewCapabilityExamV1.test.mjs",
+      "shared/agents/sovereignQualifiedSpecialistReviewV1.mjs",
+      "shared/agents/sovereignQualifiedSpecialistReviewV1.test.mjs",
+      "shared/agents/sovereignSpecialistAuthorityClosureV1.json",
+      "shared/agents/sovereignSpecialistSigningV1.mjs",
+      "shared/agents/sovereignWindowsSignerStoreV1.mjs",
+      "shared/agents/sovereignWindowsSignerStoreV1.test.mjs"
+    ]
+  },
+  {
+    "prNumber": 3781,
+    "branch": "codex/1574-first-commissioning-audit",
+    "sourceHead": "0de41831a3a3b35bf37a70c1152a6b8c79bdc866",
+    "path": "scripts/windows/ReviewerReleaseServiceV1.cs",
+    "files": [
+      "scripts/reviewer-release-service.mjs",
+      "scripts/sovereign-reviewer-first-commissioning.mjs",
+      "scripts/sovereign-reviewer-first-commissioning.test.mjs",
+      "scripts/windows/ReviewerReleaseServiceV1.cs",
+      "shared/agents/sovereignCalibrationV1.test.mjs"
+    ]
+  },
+  {
+    "prNumber": 3782,
+    "branch": "codex/1574-protected-deployment-attestation",
+    "sourceHead": "31813664603b0161412e51f2208aabbea258156f",
+    "path": "scripts/windows/reviewer-operator-receipt.ps1",
+    "files": [
+      ".github/workflows/reviewer-deployment-approval.yml",
+      "scripts/tests/reviewer-deployment-approval.test.py",
+      "scripts/windows/reviewer-operator-receipt.ps1"
+    ]
+  }
+];
+const start=Date.parse('2026-12-27T20:25:00Z');
+const end=Date.parse('2026-12-30T20:25:00Z');
+
+export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,branch,analysis,files}) {
+  const target=targets.find(t=>t.prNumber===prNumber);
+  if(!target || repository!=='Cheekyfellastef/stephan-os' || branch!==target.branch ||
+    sourceHead!==target.sourceHead || !/^[a-f0-9]{40}$/.test(baseSha) ||
+    !Array.isArray(files) || files.some(f=>!f?.filename || f.previous_filename) ||
+    JSON.stringify(files.map(f=>f.filename).sort())!==JSON.stringify(target.files)) return null;
+  const findings=analysis?.findings;
+  if(!Array.isArray(findings) || findings.length!==1 || findings[0]?.severity!=='P0' ||
+     findings[0].code!=='unsupported-high-risk-surface' || findings[0].path!==target.path) return null;
+  return ['@codex review','','#1574 one-time qualified Windows-authority specialist review for #'+prNumber+'.',
+    'Review the complete exact-head diff including fixed executable custody, signer separation and fail-closed behavior.',
+    'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+    'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+}
+
+// Use the original validator with its app, identity, causality, finding,
+// digest and ambiguity checks. Do not accept legacy unbound review bodies.
+export function adjudicateFirstInstall(input) {
+  const original=adjudicateQualifiedSpecialistReview({...input,codexRequired:false});
+  const now=Date.now();
+  if(!original.required || original.valid || !(now>=start && now<end)) return original;
+  const request=firstInstallRequest(input);
+  if(!request || !Array.isArray(input.comments)) return original;
+  const matches=input.comments.filter(c=>c?.body===request);
+  if(matches.length!==1)return original;
+  const owner=matches[0];
+  if(!Number.isSafeInteger(owner.id) || owner.id<=0 || owner.user?.login!=='Cheekyfellastef' || owner.user.id!==267490109 ||
+     owner.user.type!=='User' || owner.author_association!=='OWNER' ||
+     owner.created_at!==owner.updated_at || !(Date.parse(owner.created_at)>=start))return original;
+  const checked=adjudicateQualifiedSpecialistReview({...input,reviews:[],codexRequired:true});
+  const artifact=checked.artifact;
+  if(!checked.valid || artifact?.request?.id!==owner.id ||
+     artifact.request.body!==request || artifact.response?.resolvedCommitId!==input.sourceHead ||
+     !(Date.parse(artifact.response.createdAtUtc)<=now))return original;
+  return checked;
+}
