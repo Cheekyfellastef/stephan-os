@@ -94,7 +94,7 @@ sealed class ReviewerReleaseService : ServiceBase {
             if(BitConverter.ToUInt32(accounting,40)==0) return;
             Thread.Sleep(20);
         } while(elapsed.ElapsedMilliseconds<5000);
-        throw new TimeoutException("Job drain unverified");
+        throw new System.TimeoutException("Job drain unverified");
     }
     static void RunJob() {
         using(var id=WindowsIdentity.GetCurrent()) {
