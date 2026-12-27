@@ -1,3 +1,7 @@
+import { checkServicePermitV1 } from './reviewer-release-service.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
 import { createHash, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -140,3 +144,45 @@ test('isolated release requires two distinct signed roles and binds all four fil
   assert.deepEqual(out['package.ps1'],wrapper);
   assert.deepEqual(out['confirm-sovereign-reviewer-first-install.ps1'],gate);
 });
+
+test('service policy binds the release, identity, operator reference and current evidence',()=>{
+  const hash=b=>createHash('sha256').update(b).digest('hex');
+  const identity='S-1-5-80-1-2-3-4-5';
+  const p={sourceHead:'a'.repeat(40),sourceTree:'b'.repeat(40),operatorApprovalRef:'ref',
+    expiresAtUtc:new Date(Date.now()+60000).toISOString()};
+  const snapshot={approvedPackage:p,sid:'S-1-5-21-1-2-3-4',evidence:'e',gate:'g',wrapper:'w'};
+  const policy={...p,schema:'stephanos.first-release-permit.v1',decision:'APPROVE_FIRST_INSTALL_ONLY',
+    revoked:false,servicePrincipalSha256:hash(identity),reviewerSid:snapshot.sid,wrapperSha256:hash('w'),
+    gateSha256:hash('g'),qualificationSha256:hash('e'),statementSha256:hash('s')};
+  assert.equal(checkServicePermitV1(policy,snapshot,identity),policy);
+  for(const field of Object.keys(policy)){
+    const value=field==='revoked'?true:'invalid';
+    assert.throws(()=>checkServicePermitV1({...policy,[field]:value},snapshot,identity),/HOLD/);
+  }
+  assert.throws(()=>checkServicePermitV1(policy,{...snapshot,evidence:'changed'},identity),/HOLD/);
+});
+
+test('Windows compiles the native SCM host and checks disposable user DPAPI isolation by entropy',
+  {skip:process.platform!=='win32'},()=>{
+    const path=fileURLToPath(new URL('./windows/ReviewerReleaseServiceV1.cs',import.meta.url));
+    const testCode=`
+      $ErrorActionPreference='Stop'
+      $src=[IO.File]::ReadAllText($env:CS_SOURCE)
+      $src += @'
+public static class DisposableServiceCheck {
+ public static bool Probe() {
+  byte[] b={1,2,3}, e={7}, other={9};
+  var c=ReviewerReleaseService.Seal(b,e);
+  if(!System.Linq.Enumerable.SequenceEqual(b,ReviewerReleaseService.Open(c,e)))return false;
+  try { ReviewerReleaseService.Open(c,other);return false; }
+  catch(System.Security.Cryptography.CryptographicException){ return true; }
+ }
+}
+'@
+      Add-Type -TypeDefinition $src -ReferencedAssemblies System.dll,System.Core.dll,System.ServiceProcess.dll,System.Security.dll
+      if(![DisposableServiceCheck]::Probe()){throw 'PROBE_FAILED'}
+    `;
+    const result=spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      ['-NoProfile','-NonInteractive','-Command',testCode],{env:{...process.env,CS_SOURCE:path},encoding:'utf8',timeout:30000});
+    assert.equal(result.status,0,result.stderr);
+  });
