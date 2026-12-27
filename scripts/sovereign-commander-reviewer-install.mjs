@@ -60,7 +60,7 @@ function run() {
   const version=win32.join(target,probe.sourceHead);
   if(!existsSync(host)) {
     if(!existsSync(gate) || !existsSync(win32.join(release,'qualified.txt'))) throw Error('CUSTODIAN_RELEASE_REQUIRED');
-    if(digest(snapshot(gate,65536))!=='8223526d6f2b21ebc94d92c1fe8a945f24b469979bdb3f5eb91d943f2a76a682')
+    if(digest(snapshot(gate,65536))!=='fd5d250c2cabf3166aae84aa5851002e858138409a0ae3f53624cdf9edfe1452')
       throw Error('PROTECTED_GATE_CHANGED');
     if(digest(snapshot(win32.join(release,'package.ps1'),16777216))!==probe.artifactSha256)
       throw Error('RELEASE_MISMATCH');
