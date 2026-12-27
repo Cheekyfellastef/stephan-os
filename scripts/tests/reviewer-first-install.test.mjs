@@ -11,7 +11,7 @@ const gate = new URL('scripts/windows/confirm-sovereign-reviewer-first-install.p
 const code = readFileSync(gate,'utf8');
 const hash = (bytes, name='sha256') => createHash(name).update(bytes).digest('hex');
 const records = files.map(Path => {
-  const data = readFileSync(new URL(Path,root));
+  const data = Buffer.from(readFileSync(new URL(Path,root),'utf8').replaceAll('\r\n','\n'));
   return {Path,GitBlobSha1:hash(Buffer.concat([Buffer.from('blob '+data.length+'\0'),data]),'sha1'),
     Sha256:hash(data),ContentBase64:data.toString('base64')};
 });
