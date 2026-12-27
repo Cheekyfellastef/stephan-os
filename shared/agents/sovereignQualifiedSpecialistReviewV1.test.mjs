@@ -1,4 +1,5 @@
 import '../../scripts/first-install-specialist-scope.test.mjs';
+import { beginSpecialistEnrollmentV1 as begin, proveSpecialistPossessionV1 as prove, signSpecialistReviewV1 as signReview } from './sovereignSpecialistSigningV1.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -168,6 +169,7 @@ test('replayed prior nonce reservation and old journal generation fail closed; e
 });
 
 for (const path of ['shared/agents/sovereignQualifiedSpecialistEnrollmentV1.mjs',
+  'shared/agents/sovereignSpecialistSigningV1.mjs',
   'shared/agents/sovereignQualifiedSpecialistReviewV1.mjs', 'shared/agents/sovereignQualifiedSpecialistSourceV1.mjs',
   'shared/agents/operatorMergeReviewArtifactV1.mjs', 'shared/agents/operatorMergeApprovalGate.mjs',
   'scripts/independent-merge-security-review-v2.mjs', '.github/workflows/independent-merge-security-review.yml']) {
@@ -194,4 +196,73 @@ test('hosted source collector retains original Codex opt-out and uses only the b
   assert.match(source, /captureSovereignSpecialistGitHubSourceV1/);
   assert.match(source, /readJson: createSovereignSpecialistGitHubSourceTransportV1/);
   assert.match(source, /sovereignSourceBinding = source.binding/);
+});
+
+const roleHandle = (f, role, extractable=false) =>
+  f.keyPairs[role].privateKey.toCryptoKey('Ed25519', extractable, ['sign']);
+const proofsFor = (f, c) => Promise.all(['reviewer','auditor','witness'].map(role =>
+  prove(role, c.challenge, f.record, f.artifacts, roleHandle(f,role))));
+function unsigned(f) {
+  const { reviewerSignatureBase64, auditorAttestation, replayWitness, selfChangeAttestation,
+    payloadSha256, ...core } = f.artifact;
+  return core;
+}
+test('three role challenges produce public material only, never a live enrollment', async () => {
+  const f = makeFixture(), c = begin(f.record,f.artifacts);
+  const proofs = await proofsFor(f,c);
+  const result = c.finish(proofs);
+  assert.equal(result.enrolled,false);
+  assert.equal(result.qualified,false);
+  assert.deepEqual(result.record,f.record);
+  assert.deepEqual(result.artifacts,f.artifacts);
+  assert.throws(()=>c.finish(proofs), /SPENT/);
+  assert.throws(()=>begin(f.record,f.artifacts).finish(proofs), /INVALID_POSSESSION/);
+  await assert.rejects(signReview(unsigned(f),f.expected,roleHandle(f,'reviewer')), /NOT_ENROLLED/);
+});
+test('possession ceremony rejects duplicate identities, substituted roles, altered requests and expiry', async () => {
+  const f=makeFixture(), c=begin(f.record,f.artifacts);
+  const proofs=await proofsFor(f,c);
+  assert.throws(()=>c.finish([proofs[0],proofs[0],proofs[2]]), /MISSING_PROOF/);
+  assert.throws(()=>begin({...f.record,auditorPrincipal:f.record.reviewerPrincipal},f.artifacts),/ENROLLMENT_INVALID/);
+  assert.throws(()=>begin({...f.record,keys:{...f.record.keys,witness:f.record.keys.reviewer}},f.artifacts),/DISTINCT_ROLE/);
+  await assert.rejects(prove('reviewer',c.challenge,f.record,f.artifacts,roleHandle(f,'auditor')),/ROLE_KEY/);
+  await assert.rejects(prove('reviewer',c.challenge,f.record,f.artifacts,roleHandle(f,'reviewer',true)),/NONEXPORTABLE/);
+  await assert.rejects(prove('reviewer',{...c.challenge,created:1},f.record,f.artifacts,roleHandle(f,'reviewer')),/NOT_CURRENT/);
+  await assert.rejects(prove('reviewer',c.challenge,{...f.record,maxDiffBytes:99},f.artifacts,roleHandle(f,'reviewer')),/PROPOSAL/);
+});
+test('isolated reviewer signs exactly the existing verifier input; no auditor or witness substituted', async () => {
+  const f=makeFixture(), {signing,verifier}=await isolatedModules(f);
+  const key=roleHandle(f,'reviewer'), core=unsigned(f);
+  const signed=await signing.signSpecialistReviewV1(core,f.expected,key);
+  assert.equal(signed.reviewerSignatureBase64,f.artifact.reviewerSignatureBase64);
+  assert.equal(signed.qualified,false);
+  assert.equal(verifier.validateSovereignQualifiedSpecialistArtifactV1({...core,...signed},f.expected).valid,false);
+  assert.equal(verifier.validateSovereignQualifiedSpecialistArtifactV1(f.artifact,f.expected).valid,true);
+  await assert.rejects(signing.signSpecialistReviewV1(core,f.expected,roleHandle(f,'witness')),/ROLE_KEY/);
+  await assert.rejects(signing.signSpecialistReviewV1(core,{...f.expected,sourceHead:'f'.repeat(40)},key),/SOURCE_MISMATCH/);
+  await assert.rejects(signing.signSpecialistReviewV1(core,{...f.expected,sovereignSourceBinding:null},key),/SCOPE/);
+  await assert.rejects(signing.signSpecialistReviewV1({...core,reviewExecution:null},f.expected,key));
+  await assert.rejects(signing.signSpecialistReviewV1({...core,receipt:{...core.receipt,verdict:'findings'}},f.expected,key),/RECEIPT/);
+});
+
+test('independent fourth root is bound at the start and cannot share a principal', async () => {
+  const f=makeFixture(['shared/agents/sovereignSpecialistSigningV1.mjs'],{outOfBand:true});
+  const c=begin(f.record,f.artifacts), proofs=await proofsFor(f,c);
+  const fourth=await prove('root',c.challenge,f.record,f.artifacts,roleHandle(f,'root'));
+  assert.equal(c.finish([...proofs,fourth]).enrolled,false);
+  assert.throws(()=>begin(f.record,f.artifacts).finish(proofs), /MISSING_PROOF/);
+  f.record.outOfBandAuditor.principal=f.record.auditorPrincipal;
+  assert.throws(()=>begin(f.record,f.artifacts),/INDEPENDENT_ROOT/);
+});
+test('carrier requires refreshed exact source, distinct attestations and the existing consumer', async () => {
+  const f=makeFixture(), {signing}=await isolatedModules(f);
+  const {payloadSha256,...parts}=f.artifact;
+  const signed=await signing.signSpecialistReviewV1(unsigned(f),f.expected,roleHandle(f,'reviewer'));
+  parts.reviewerSignatureBase64=signed.reviewerSignatureBase64;
+  const output=await signing.assembleSpecialistReviewV1(parts,async()=>f.expected);
+  assert.equal(output.body,commentFor(f).body);
+  assert.equal(output.published,false);
+  await assert.rejects(signing.assembleSpecialistReviewV1(parts,async()=>({...f.expected,baseSha:'e'.repeat(40)})),/MISMATCH/);
+  await assert.rejects(signing.assembleSpecialistReviewV1({...parts,replayWitness:null},async()=>f.expected));
+  await assert.rejects(signing.assembleSpecialistReviewV1({...parts,auditorAttestation:null},async()=>f.expected));
 });
