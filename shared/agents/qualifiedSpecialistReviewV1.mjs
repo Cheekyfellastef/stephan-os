@@ -739,7 +739,7 @@ const targets=[
   {
     "prNumber": 3779,
     "branch": "codex/reviewer-attended-first-install-1574",
-    "sourceHead": "ba5e8ceb3fdcc660bbd3448f082246a5cc758fe1",
+    "sourceHead": "5d52c073e8b76a7c4d31ae111cf85b46b823f371",
     "path": "scripts/windows/confirm-sovereign-reviewer-first-install.ps1",
     "files": [
       "scripts/sovereign-commander-reviewer-install.mjs",
@@ -751,7 +751,7 @@ const targets=[
   {
     "prNumber": 3780,
     "branch": "codex/1574-independent-specialist-signing-v1",
-    "sourceHead": "768b7e33a6aafedf1fbd7b1f22915987a93c6196",
+    "sourceHead": "a33802581dd03cf5fc6491b723c97f3adf306f49",
     "path": "scripts/windows/install-sovereign-signer-deposit-v1.ps1",
     "files": [
       "scripts/windows/install-sovereign-signer-deposit-v1.ps1",
@@ -768,7 +768,7 @@ const targets=[
   {
     "prNumber": 3781,
     "branch": "codex/1574-first-commissioning-audit",
-    "sourceHead": "0de41831a3a3b35bf37a70c1152a6b8c79bdc866",
+    "sourceHead": "6cfbbd0f98760ca43a42e84512ca8d2d0b949496",
     "path": "scripts/windows/ReviewerReleaseServiceV1.cs",
     "files": [
       "scripts/reviewer-release-service.mjs",
@@ -781,7 +781,7 @@ const targets=[
   {
     "prNumber": 3782,
     "branch": "codex/1574-protected-deployment-attestation",
-    "sourceHead": "31813664603b0161412e51f2208aabbea258156f",
+    "sourceHead": "202980db1e9dc3299841c53f7b4397ec8fac4c77",
     "path": "scripts/windows/reviewer-operator-receipt.ps1",
     "files": [
       ".github/workflows/reviewer-deployment-approval.yml",
