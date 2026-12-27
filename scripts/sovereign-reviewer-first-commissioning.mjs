@@ -1,6 +1,6 @@
 // Local commissioning coordinator for the existing #1574 custodian. No trigger,
 // remote command, credential, registry writer, or alternative approval path.
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import { validateIndependentReviewArtifact } from '../shared/agents/operatorMergeReviewArtifactV1.mjs';
 import { preflight } from './sovereign-reviewer-preflight.mjs';
 
@@ -147,4 +147,68 @@ export function observeCommissioningAuditV1({pr,comments,paths,threads}={}) {
   if(threads.some(t=>t?.is_resolved!==true)) return hold('UNRESOLVED_REVIEW_THREADS');
   return Object.freeze({state:'CODEX_SOURCE_COMMENT_MATCHED',prNumber:pr.number,head:pr.head_sha,
     requestId:request.id,responseId:reply.id,...noAuthority});
+}
+
+// Offline first-release custodian only. No caller-selected keys, bypass flag,
+// filesystem publication, or elevation. An independently protected change must
+// pin the operator and out-of-band authority (canonical Ed25519 SPKI PEM and
+// principalSha256) before first use. Never use keys from the proposed install.
+const firstReleaseAuthority = null;
+const gateDigest='fd5d250c2cabf3166aae84aa5851002e858138409a0ae3f53624cdf9edfe1452';
+const nodeDigest='f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb';
+const sidPattern=/^S-1-5-21-(?:[0-9]{1,10}-){3}[0-9]{1,10}$/;
+const roles=['operator','independent'];
+function releaseInput(observations,approvedPackage,reviewerSid,evidence,gate,wrapper) {
+  check(typeof reviewerSid==='string' && sidPattern.test(reviewerSid),'REVIEWER_SID_REQUIRED');
+  check(Buffer.isBuffer(evidence) && evidence.length>0 && evidence.length<=1048576 &&
+    digest(evidence)===approvedPackage.qualificationSha256,'QUALIFICATION_CHANGED');
+  check(Buffer.isBuffer(gate) && digest(gate)===gateDigest,'GATE_CHANGED');
+  check(Buffer.isBuffer(wrapper) && wrapper.length===approvedPackage.bytes &&
+    digest(wrapper)===approvedPackage.artifactSha256,'WRAPPER_CHANGED');
+  const handoff=prepareFirstCommissioningV1(observations,approvedPackage);
+  const statement=Object.freeze({schema:'stephanos.reviewer-first-release.v1',repository,
+    purpose:'FIRST_INSTALL_ONLY',machine:'Battle Bridge',reviewerSid,gateDigest,nodeDigest,
+    packetSha256:handoff.packetSha256});
+  return {handoff,statement};
+}
+function message(statement,role) {
+  return Buffer.from(JSON.stringify({role,statement}),'utf8');
+}
+// Signers independently verify the FULL packet, machine evidence and source
+// before signing their own role-specific UTF-8 message. No signing here.
+export function firstReleaseRequestV1(observations,approvedPackage,sid,evidence,gate,wrapper) {
+  const {handoff,statement}=releaseInput(observations,approvedPackage,sid,evidence,gate,wrapper);
+  return Object.freeze({packet:handoff.packet,statement,...noAuthority,
+    operator:message(statement,'operator').toString(),
+    independent:message(statement,'independent').toString()});
+}
+export function issueFirstReleaseV1(observations,approvedPackage,sid,evidence,gate,wrapper,signatures) {
+  check(firstReleaseAuthority,'FIRST_RELEASE_AUTHORITY_UNENROLLED');
+  const qualification=Buffer.from(evidence),script=Buffer.from(gate),pkg=Buffer.from(wrapper);
+  const {handoff,statement}=releaseInput(observations,approvedPackage,sid,qualification,script,pkg);
+  const principals=new Set(),publicKeys=new Set();
+  for(const role of roles) {
+    const pin=firstReleaseAuthority[role];
+    check(sha(pin?.principalSha256) && !principals.has(pin.principalSha256),'DISTINCT_PRINCIPALS_REQUIRED');
+    principals.add(pin.principalSha256);
+    const key=createPublicKey(pin.spki);
+    check(key.asymmetricKeyType==='ed25519' && key.export({format:'pem',type:'spki'})===pin.spki &&
+      !publicKeys.has(pin.spki),'DISTINCT_KEYS_REQUIRED');
+    publicKeys.add(pin.spki);
+    const signature=signatures?.[role];
+    check(typeof signature==='string' && /^[A-Za-z0-9+/]{86}==$/.test(signature) &&
+      Buffer.from(signature,'base64').toString('base64')===signature &&
+      verify(null,message(statement,role),key,Buffer.from(signature,'base64')),'SIGNATURE_REQUIRED');
+  }
+  const {packet}=handoff.takeOnce();
+  const p=packet.reviewerPreflight;
+  const expiry=Math.floor(Date.parse(packet.expiresAtUtc)/1000);
+  check(expiry>Math.floor(Date.now()/1000),'RELEASE_EXPIRED');
+  const record=['REVIEWER_FIRST_INSTALL_V1',p.sourceHead,p.sourceTree,p.artifactSha256,
+    p.bytes,expiry,sid,digest(qualification)].join('|');
+  // Keep evidence byte-identical to the signed digest. The native protected
+  // directory and exclusive first-install.claim enforce machine-wide one use.
+  return Object.freeze({state:'FOR_PROTECTED_LOCAL_PUBLICATION',...noAuthority,
+    'qualified.txt':Buffer.from(record,'ascii'),'qualification.bin':qualification,
+    'package.ps1':pkg,'confirm-sovereign-reviewer-first-install.ps1':script});
 }
