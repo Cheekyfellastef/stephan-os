@@ -71,10 +71,14 @@ test('existing host needs matching source, manifest, executable and distinct ide
   const probe={sourceHead:head,sourceTree:tree};
   const bytes=Buffer.from('fixture only');
   const manifest=Buffer.from(JSON.stringify({SchemaVersion:'stephanos.reviewer-profile-manifest.v1',
-    SourceHead:head,SourceTree:tree,Files:records.map(r=>r.Path)}));
+    SourceHead:head,SourceTree:tree,Files:records.map(({Path,GitBlobSha1,Sha256})=>({Path,GitBlobSha1,Sha256}))}));
   const row={SchemaVersion:'stephanos.reviewer-installation.v1',SourceHead:head,HelperSha256:hash(bytes),
     ManifestSha256:hash(manifest),InstallerSid:'S-1-5-21-1-2-3-4',ReviewerSid:'S-1-5-21-1-2-3-5'};
-  const result=checkCustody(probe,row,manifest,bytes);
+  const read=path=>Buffer.from(records.find(r=>r.Path===path).ContentBase64,'base64');
+  const result=checkCustody(probe,row,manifest,bytes,read);
+  assert.throws(()=>checkCustody(probe,row,manifest,bytes,path=>path===files[25]?bytes:read(path)),/MEMBER_CHANGED/);
+  const bad=Buffer.from(manifest.toString().replace(files[0],'../elsewhere'));
+  assert.throws(()=>checkCustody(probe,{...row,ManifestSha256:hash(bad)},bad,bytes,read),/MEMBER_MISSING/);
   assert.equal(result.qualified,false);
   assert.equal(result.reviewPerformed,false);
   for(const change of [{ReviewerSid:row.InstallerSid},{HelperSha256:hash(manifest)},
@@ -86,6 +90,9 @@ test('local launcher pins protected script and forwards an actual probe only',()
   const js=readFileSync(new URL('scripts/sovereign-commander-reviewer-install.mjs',root),'utf8');
   assert.ok(js.includes(hash(code.replaceAll('\r\n','\n'))));
   assert.match(js,/Buffer.from\(JSON.stringify\(probe\)\)/);
+  for(const marker of ['INSTALL_ADMIN_REQUIRED','DISTINCT_ACCOUNT_REQUIRED','EXISTING_INSTALL_INSPECT_ONLY']) {
+    assert.ok(code.includes(marker) && code.indexOf(marker)<code.indexOf('first-install.claim'));
+  }
   assert.match(code,/FileMode\]::CreateNew/);
   assert.doesNotMatch(js,/ExecutionPolicy|WindowStyle|schtasks/i);
 });
