@@ -154,10 +154,6 @@ try {
  if ($bytes.Length -ne $stream.Length) { throw 'INSTALL_READ_INCOMPLETE' }
 } finally { $stream.Dispose() }
 $verified = Assert-ReviewerFirstInstall $ExpectedMain $ExpectedTree $receiptLine $approved $bytes
-if (-not $LocalRelease) {
-[Console]::WriteLine("Confirm qualified first install for $ReviewerSid at protected main $ExpectedMain by typing that exact commit.")
-if (-not [string]::Equals([Console]::ReadLine(),$ExpectedMain,[StringComparison]::Ordinal)) { throw 'INSTALL_CANCELLED' }
-} else {
  # Validate the actual elevated installer and translated account before
  # consuming a release. The original installer repeats these checks.
  $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
@@ -175,6 +171,10 @@ if (-not [string]::Equals([Console]::ReadLine(),$ExpectedMain,[StringComparison]
  $version=[IO.Path]::Combine([IO.Path]::GetDirectoryName($target),$ExpectedMain)
  if ([IO.Directory]::Exists($version) -or [IO.File]::Exists($version) -or
      [IO.Directory]::Exists($target) -or [IO.File]::Exists($target)) { throw 'EXISTING_INSTALL_INSPECT_ONLY' }
+if (-not $LocalRelease) {
+[Console]::WriteLine("Confirm qualified first install for $ReviewerSid at protected main $ExpectedMain by typing that exact commit.")
+if (-not [string]::Equals([Console]::ReadLine(),$ExpectedMain,[StringComparison]::Ordinal)) { throw 'INSTALL_CANCELLED' }
+} else {
  # First-use reservation is irreversible even on ambiguous installation.
  $null=Read-QualifiedRelease $record $ExpectedMain $ExpectedTree $PackageDigest $PackageBytes ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
  $claim=[IO.File]::Open(($release+'\first-install.claim'),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
