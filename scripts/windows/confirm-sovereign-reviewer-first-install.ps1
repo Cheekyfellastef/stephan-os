@@ -6,7 +6,7 @@
 param(
  [Parameter(Mandatory=$true)][string]$ExpectedMain,
  [Parameter(Mandatory=$true)][string]$ExpectedTree,
- [Parameter(Mandatory=$true)][string]$ReviewerSid
+ [string]$ReviewerSid, [switch]$LocalRelease, [string]$PackageDigest, [int]$PackageBytes, [string]$PreflightBase64
 )
 $ErrorActionPreference = 'Stop'
 $PSModuleAutoLoadingPreference = 'None'
@@ -51,19 +51,89 @@ function Assert-ReviewerFirstInstall {
  return $payload
 }
 
+function Read-QualifiedRelease {
+ param([string]$Record,[string]$Head,[string]$Tree,[string]$Digest,[long]$Size,[long]$Now)
+ # The custodian places this bounded, machine-local record in the protected
+ # release directory after independent approval. Never accept it over RPC.
+ $fields=$Record.Split([char]124)
+ if ($fields.Count -ne 8 -or $fields[0] -cne 'REVIEWER_FIRST_INSTALL_V1' -or
+     $fields[1] -cne $Head -or $fields[2] -cne $Tree -or $fields[3] -cne $Digest -or
+     $fields[4] -cne $Size.ToString() -or $fields[5] -cnotmatch '\A[0-9]{10}\z' -or
+     [long]$fields[5] -le $Now -or [long]$fields[5] -gt ($Now+3600) -or
+     $fields[6] -cnotmatch '\AS-1-5-21-(?:[0-9]{1,10}-){3}[0-9]{1,10}\z' -or
+     $fields[7] -cnotmatch '\A[a-f0-9]{64}\z') { throw 'QUALIFIED_RELEASE_REQUIRED' }
+ return $fields[6]
+}
+function Physical([string]$path){
+ $full=[IO.Path]::GetFullPath($path)
+ while($null -ne $full){
+  if(([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'REVIEWER_INSTALL_REDIRECTION_REFUSED'}
+  $parent=[IO.Path]::GetDirectoryName($full);if($parent -eq $full){break};$full=$parent
+ }
+}
+function Protected([string]$path){
+ Physical $path
+ $acl=if([IO.Directory]::Exists($path)){[IO.Directory]::GetAccessControl($path)}else{[IO.File]::GetAccessControl($path)}
+ if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cnotin @($admins.Value,$system.Value)){throw 'REVIEWER_INSTALL_OWNER_UNPROVEN'}
+ foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+  if($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band 0x500D0156) -ne 0 -and
+   $rule.IdentityReference.Value -cnotin @($admins.Value,$system.Value)){throw 'REVIEWER_INSTALL_WRITE_AUTHORITY_UNPROVEN'}
+ }
+}
+function Protected-Ancestor([string]$path){
+ Physical $path
+ $trusted=@($admins.Value,$system.Value,'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+ $acl=[IO.Directory]::GetAccessControl($path)
+ if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cnotin $trusted){throw 'REVIEWER_INSTALL_ANCESTOR_OWNER_UNPROVEN'}
+ foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+  if($rule.AccessControlType -eq 'Allow' -and ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -eq 0 -and
+   ($rule.FileSystemRights -band 0x500D0140) -ne 0 -and $rule.IdentityReference.Value -cnotin $trusted){
+   throw 'REVIEWER_INSTALL_ANCESTOR_WRITE_AUTHORITY_UNPROVEN'
+  }
+ }
+}
+
 if ($Host.Name -cne 'ConsoleHost' -or -not [Environment]::UserInteractive -or
     [Console]::IsInputRedirected -or [Console]::IsOutputRedirected -or
     $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1 -or
     $ExpectedMain -cnotmatch '\A[a-f0-9]{40}\z' -or $ExpectedTree -cnotmatch '\A[a-f0-9]{40}\z' -or
-    $ReviewerSid -cnotmatch '\AS-1-5-21-(?:[0-9]{1,10}-){3}[0-9]{1,10}\z') { throw 'ATTENDED_FIRST_INSTALL_REQUIRED' }
+    (-not $LocalRelease -and $ReviewerSid -cnotmatch '\AS-1-5-21-(?:[0-9]{1,10}-){3}[0-9]{1,10}\z')) { throw 'ATTENDED_FIRST_INSTALL_REQUIRED' }
 $target = 'C:\Program Files\Stephanos\SovereignReviewerV1\host.exe'
 if ([IO.File]::Exists($target)) { throw 'FIRST_INSTALL_ONLY' }
+if ($LocalRelease) {
+ $release='C:\Program Files\Stephanos\ReviewerFirstInstallV1'
+ $package=$release+'\package.ps1'
+ $recordPath=$release+'\qualified.txt'
+ if ($ReviewerSid -or $PSCommandPath -cne ($release+'\confirm-sovereign-reviewer-first-install.ps1') -or
+     $PackageDigest -cnotmatch '\A[a-f0-9]{64}\z' -or $PackageBytes -lt 1 -or $PackageBytes -gt 16777216) { throw 'FIXED_RELEASE_ONLY' }
+ $admins=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+ $system=[Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+ Protected-Ancestor 'C:\'
+ Protected-Ancestor 'C:\Program Files'
+ Protected 'C:\Program Files\Stephanos'
+ foreach ($file in @($release,$recordPath,$package,$PSCommandPath)) { Protected $file }
+ if ([IO.FileInfo]::new($recordPath).Length -gt 512) { throw 'RELEASE_TOO_LARGE' }
+ $record=[IO.File]::ReadAllText($recordPath)
+ $ReviewerSid=Read-QualifiedRelease $record $ExpectedMain $ExpectedTree $PackageDigest $PackageBytes ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+ $evidence=$release+'\qualification.bin'
+ Protected $evidence
+ $length=[IO.FileInfo]::new($evidence).Length
+ if ($length -lt 1 -or $length -gt 1048576) { throw 'QUALIFICATION_EVIDENCE_SIZE' }
+ $qualifier=[Security.Cryptography.SHA256]::Create()
+ try { $evidenceDigest=[BitConverter]::ToString($qualifier.ComputeHash([IO.File]::ReadAllBytes($evidence))).Replace('-','').ToLowerInvariant() }
+ finally { $qualifier.Dispose() }
+ if ($evidenceDigest -cne $record.Split([char]124)[7]) { throw 'QUALIFICATION_EVIDENCE_CHANGED' }
+ $approved=$PackageDigest
+ if ($PreflightBase64.Length -gt 1400) { throw 'INSTALL_PREFLIGHT_OVERSIZE' }
+ $receiptLine=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String($PreflightBase64))
+} else {
 [Console]::WriteLine('Paste compact reviewerPreflight JSON from the authenticated Commander result.')
 $receiptLine = [Console]::ReadLine()
 [Console]::WriteLine('Enter the whole-wrapper SHA256 from the independent qualification record. Stop if absent.')
 $approved = [Console]::ReadLine()
 # Existing builder output, no caller-selected path. Hold one bounded snapshot.
 $package = [IO.Path]::Combine([IO.Path]::GetTempPath(),('stephanos-reviewer-install-' + $ExpectedMain + '.ps1'))
+}
 $stream = [IO.File]::Open($package,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
 try {
  if ($stream.Length -lt 1 -or $stream.Length -gt 16777216) { throw 'INSTALL_SIZE_INVALID' }
@@ -72,8 +142,15 @@ try {
  if ($bytes.Length -ne $stream.Length) { throw 'INSTALL_READ_INCOMPLETE' }
 } finally { $stream.Dispose() }
 $verified = Assert-ReviewerFirstInstall $ExpectedMain $ExpectedTree $receiptLine $approved $bytes
+if (-not $LocalRelease) {
 [Console]::WriteLine("Confirm qualified first install for $ReviewerSid at protected main $ExpectedMain by typing that exact commit.")
 if (-not [string]::Equals([Console]::ReadLine(),$ExpectedMain,[StringComparison]::Ordinal)) { throw 'INSTALL_CANCELLED' }
+} else {
+ # First-use reservation is irreversible even on ambiguous installation.
+ $null=Read-QualifiedRelease $record $ExpectedMain $ExpectedTree $PackageDigest $PackageBytes ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+ $claim=[IO.File]::Open(($release+'\first-install.claim'),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+ $claim.Dispose()
+}
 # Never reopen the package. Original installer enforces admin, distinct existing
 # principal, pinned source and first-install-only publication. Forward its
 # custody-only receipt unchanged. No key, enrollment, service or review here.
