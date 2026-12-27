@@ -4,12 +4,13 @@ param(
  [Parameter(Mandatory=$true)][ValidateSet('reviewer','auditor','witness')][string]$Role,
  [Parameter(Mandatory=$true)][string]$ExpectedAccountSid,
  [Parameter(Mandatory=$true)][string]$ExpectedDepositSha256,
- [Parameter(Mandatory=$true)][string]$ExpectedSpkiSha256
+ [Parameter(Mandatory=$true)][string]$ExpectedSpkiSha256,
+ [Parameter(Mandatory=$true)][string]$ExpectedNodeSha256
 )
 $ErrorActionPreference='Stop'
 $PSModuleAutoLoadingPreference='None'
 if ($Host.Name -cne 'ConsoleHost' -or [Console]::IsInputRedirected -or
-    $ExpectedDepositSha256 -cnotmatch '\A[a-f0-9]{64}\z' -or $ExpectedSpkiSha256 -cnotmatch '\A[a-f0-9]{64}\z' -or
+    $ExpectedNodeSha256 -cnotmatch '\A[a-f0-9]{64}\z' -or $ExpectedDepositSha256 -cnotmatch '\A[a-f0-9]{64}\z' -or $ExpectedSpkiSha256 -cnotmatch '\A[a-f0-9]{64}\z' -or
     $ExpectedAccountSid -cnotmatch '\AS-1-5-21-(?:[0-9]{1,10}-){3}[0-9]{1,10}\z') {throw 'ATTENDED_SCOPE_REQUIRED'}
 $Role=$Role.ToLowerInvariant()
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
@@ -95,6 +96,56 @@ $wrapped=[Convert]::FromBase64String($record.wrapped)
 $sealed=[Convert]::FromBase64String($record.sealed)
 if($record.role -cne $Role -or $spki.Length -ne 44 -or (Digest $spki) -cne $ExpectedSpkiSha256 -or
    $wrapped.Length -ne 56 -or $sealed.Length -le 32 -or $sealed.Length -gt 4096){throw 'DEPOSIT_PIN_INVALID'}
+# Verify only a bounded public signature with the fixed, separately pinned
+# Node runtime. No role secret enters this administrator process.
+function Assert-ReadbackSignature {
+ param([string]$Stage,[string]$ChallengeJson,[string]$PublicSpki,[string]$Answer,[string]$NodePin)
+ if ($Answer -cnotmatch '\A[A-Za-z0-9+/]{86}==\z' -or $Stage -cnotin @('staged','installed')) {throw 'ROLE_PROOF_REQUIRED'}
+ $node='C:\Program Files\nodejs\node.exe'
+ Protected-Ancestor 'C:\Program Files\nodejs'
+ Physical $node
+ $handle=[IO.File]::Open($node,'Open','Read','Read')
+ $hash=[Security.Cryptography.SHA256]::Create()
+ $proc=[Diagnostics.Process]::new()
+ try {
+  $actual=[BitConverter]::ToString($hash.ComputeHash($handle)).Replace('-','').ToLowerInvariant()
+  if($actual -cne $NodePin){throw 'NODE_PIN_CHANGED'}
+  $info=$proc.StartInfo
+  $info.UseShellExecute=$false
+  $info.FileName=$node
+  $info.WorkingDirectory='C:\Windows\System32'
+  $info.EnvironmentVariables.Clear()
+  $info.EnvironmentVariables['SystemRoot']='C:\Windows'
+  $info.EnvironmentVariables['windir']='C:\Windows'
+  $info.RedirectStandardInput=$true
+  $info.RedirectStandardOutput=$true
+  $info.RedirectStandardError=$true
+  $info.Arguments=@'
+--input-type=commonjs -e "const c=require('node:crypto'),[q,p,s,stage]=JSON.parse(require('node:fs').readFileSync(0,'utf8').trim()),k=c.createPublicKey({format:'der',type:'spki',key:Buffer.from(p,'base64')}),m=Buffer.from('stephanos.windows-signer-readback.v1\0'+JSON.stringify([q.role,q.stage,q.spkiSha256,q.depositSha256,q.issuedAt,q.nonce])),sig=Buffer.from(s,'base64'),age=Date.now()-q.issuedAt;if(q.stage!==stage||age<0||age>=300000||k.asymmetricKeyType!=='ed25519'||sig.length!==64||sig.toString('base64')!==s||!c.verify(null,m,k,sig))process.exit(2);process.stdout.write('VERIFIED')"
+'@
+  $request='['+$ChallengeJson+',"'+$PublicSpki+'","'+$Answer+'","'+$Stage+'"]'
+  if(-not $proc.Start()){throw 'PINNED_VERIFIER_UNAVAILABLE'}
+  $proc.StandardInput.WriteLine($request)
+  $proc.StandardInput.Close()
+  if(-not $proc.WaitForExit(15000) -or $proc.ExitCode -ne 0 -or
+     $proc.StandardOutput.ReadToEnd() -cne 'VERIFIED' -or $proc.StandardError.ReadToEnd().Length -ne 0){throw 'ROLE_READBACK_FAILED'}
+ } finally {$proc.Dispose();$hash.Dispose();$handle.Dispose()}
+}
+function Confirm-RoleReadback {
+ param([string]$Stage)
+ $random=[Security.Cryptography.RandomNumberGenerator]::Create()
+ $nonce=[byte[]]::new(32)
+ try {$random.GetBytes($nonce)} finally {$random.Dispose()}
+ $challenge=[ordered]@{role=$Role;stage=$Stage;spkiSha256=$ExpectedSpkiSha256;depositSha256=$ExpectedDepositSha256;
+   issuedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();nonce=[BitConverter]::ToString($nonce).Replace('-','').ToLowerInvariant()}
+ $json=$challenge | ConvertTo-Json -Compress
+ [Console]::WriteLine('Pass this public challenge to the assigned role process. Enter only its signature.')
+ [Console]::WriteLine($json)
+ $answer=[Console]::ReadLine()
+ Assert-ReadbackSignature $Stage $json $record.spki $answer $ExpectedNodeSha256
+ [Console]::WriteLine('ROLE_POSSESSION_ONLY='+(@{challenge=$challenge;signatureBase64=$answer;qualified=$false;identityVerified=$false}|ConvertTo-Json -Depth 4 -Compress))
+}
+Confirm-RoleReadback 'staged'
 New-ProtectedDirectory $store
 $acl=[Security.AccessControl.FileSecurity]::new()
 $acl.SetAccessRuleProtection($true,$false)
@@ -106,4 +157,5 @@ $file=[IO.FileStream]::new($slot,[IO.FileMode]::CreateNew,[Security.AccessContro
 try {$file.Write($bytes,0,$bytes.Length);$file.Flush($true)}finally{$file.Dispose()}
 Protected $slot
 if((Digest ([IO.File]::ReadAllBytes($slot))) -cne $ExpectedDepositSha256){throw 'SLOT_READBACK_FAILED'}
-[Console]::WriteLine('SEALED_SLOT_WRITTEN_ROLE_REOPEN_AND_INDEPENDENT_QUALIFICATION_REQUIRED')
+Confirm-RoleReadback 'installed'
+[Console]::WriteLine('SLOT_POSSESSION_CHECKED_INDEPENDENT_QUALIFICATION_REQUIRED')
