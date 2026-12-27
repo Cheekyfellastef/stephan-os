@@ -1,5 +1,6 @@
 // Local commissioning coordinator for the existing #1574 custodian. No trigger,
 // remote command, credential, registry writer, or alternative approval path.
+import { readFileSync, lstatSync } from 'node:fs';
 import { createHash, createPublicKey, verify, webcrypto } from 'node:crypto';
 import { validateIndependentReviewArtifact } from '../shared/agents/operatorMergeReviewArtifactV1.mjs';
 import { preflight } from './sovereign-reviewer-preflight.mjs';
@@ -153,7 +154,29 @@ export function observeCommissioningAuditV1({pr,comments,paths,threads}={}) {
 // filesystem publication, or elevation. An independently protected change must
 // pin the operator and out-of-band authority (canonical Ed25519 SPKI PEM and
 // principalSha256) before first use. Never use keys from the proposed install.
-const firstReleaseAuthority = null;
+// The same RSA-3072+ public modulus (exponent 65537) as the protected
+// host. The one-release roster may only be published after provisioning.
+const policyModulus = '';
+function releaseAuthority() {
+  if(!policyModulus || process.platform!=='win32')return null;
+  const dir='C:\\Program Files\\Stephanos\\FirstReleaseSignerV1\\input\\';
+  const read=(name,max)=>{
+    const path=dir+name,stat=lstatSync(path);
+    check(stat.isFile() && stat.nlink===1 && stat.size>0 && stat.size<=max,'ROSTER_FILE_REQUIRED');
+    const bytes=readFileSync(path);
+    check(bytes.length===stat.size,'ROSTER_FILE_CHANGED');
+    return bytes;
+  };
+  const encoded=read('authority.json',8192);
+  const modulus=Buffer.from(policyModulus,'base64');
+  check(modulus.length>=384,'POLICY_PIN_REQUIRED');
+  const key=createPublicKey({format:'jwk',key:{kty:'RSA',n:modulus.toString('base64url'),e:'AQAB'}});
+  const signed=Buffer.concat([Buffer.from('Stephanos.FirstReleaseRoster.v1\n'),encoded]);
+  check(verify('sha256',signed,key,read('authority.sig',1024)),'ROSTER_SIGNATURE_INVALID');
+  const roster=JSON.parse(encoded.toString('utf8'));
+  check(sha(roster.statementSha256),'ROSTER_SCOPE_REQUIRED');
+  return roster;
+}
 const gateDigest='fd5d250c2cabf3166aae84aa5851002e858138409a0ae3f53624cdf9edfe1452';
 const nodeDigest='f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb';
 const sidPattern=/^S-1-5-21-(?:[0-9]{1,10}-){3}[0-9]{1,10}$/;
@@ -183,9 +206,11 @@ export function firstReleaseRequestV1(observations,approvedPackage,sid,evidence,
     independent:message(statement,'independent').toString()});
 }
 export function issueFirstReleaseV1(observations,approvedPackage,sid,evidence,gate,wrapper,signatures) {
+  const firstReleaseAuthority=releaseAuthority();
   check(firstReleaseAuthority,'FIRST_RELEASE_AUTHORITY_UNENROLLED');
   const qualification=Buffer.from(evidence),script=Buffer.from(gate),pkg=Buffer.from(wrapper);
   const {handoff,statement}=releaseInput(observations,approvedPackage,sid,qualification,script,pkg);
+  check(firstReleaseAuthority.statementSha256===digest(message(statement,'independent')),'ROSTER_MISMATCH');
   const principals=new Set(),publicKeys=new Set();
   for(const role of roles) {
     const pin=firstReleaseAuthority[role];
@@ -219,6 +244,7 @@ export function issueFirstReleaseV1(observations,approvedPackage,sid,evidence,ga
 // revocation and the separate policy decision. reserveOnce must durably claim
 // the sole first release across restarts, even on a later failure. No defaults.
 export async function runFirstReleaseSignerV1(host,operatorSignature) {
+  const firstReleaseAuthority=releaseAuthority();
   check(firstReleaseAuthority,'FIRST_RELEASE_AUTHORITY_UNENROLLED');
   const {operator,independent}=firstReleaseAuthority;
   check(sha(operator.principalSha256) && sha(independent.principalSha256) &&
@@ -234,6 +260,7 @@ export async function runFirstReleaseSignerV1(host,operatorSignature) {
   const {handoff,statement}=releaseInput(observations,approvedPackage,sid,evidence,gate,wrapper);
   const bytes=message(statement,'independent');
   const binding=digest(bytes);
+  check(firstReleaseAuthority.statementSha256===binding,'ROSTER_MISMATCH');
   check(typeof operatorSignature==='string' && /^[A-Za-z0-9+/]{86}==$/.test(operatorSignature) &&
     Buffer.from(operatorSignature,'base64').toString('base64')===operatorSignature &&
     verify(null,message(statement,'operator'),keys[0],Buffer.from(operatorSignature,'base64')),
