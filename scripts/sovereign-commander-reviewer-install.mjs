@@ -6,6 +6,7 @@ import { readFileSync, existsSync, lstatSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { SOVEREIGN_REVIEWER_PROFILE_FILES_V1 as members } from '../shared/agents/sovereignInstalledReviewerProfileV1.mjs';
 import { preflight } from './sovereign-reviewer-preflight.mjs';
 import { createBattleBridgeMinimalChildEnvironment } from '../shared/agents/battleBridgeExecutionBoundaryV1.mjs';
 
@@ -22,7 +23,7 @@ function snapshot(path,limit) {
   if(bytes.length!==info.size) throw Error('FILE_CHANGED');
   return bytes;
 }
-export function checkCustody(probe, installation, manifestBytes, hostBytes) {
+export function checkCustody(probe, installation, manifestBytes, hostBytes, readMember) {
   const manifest=JSON.parse(manifestBytes.toString('utf8'));
   if (installation.SchemaVersion!=='stephanos.reviewer-installation.v1' ||
       installation.SourceHead!==probe.sourceHead ||
@@ -33,6 +34,21 @@ export function checkCustody(probe, installation, manifestBytes, hostBytes) {
       installation.ManifestSha256!==digest(manifestBytes) ||
       ![installation.InstallerSid,installation.ReviewerSid].every(s=>typeof s==='string' && /^S-1-5-21-(?:[0-9]{1,10}-){3}[0-9]{1,10}$/.test(s)) ||
       installation.InstallerSid===installation.ReviewerSid) throw Error('CUSTODY_UNPROVEN');
+  // Only fixed profile paths may reach the filesystem. Never trust paths
+  // supplied by an installation manifest or infer qualification from hashes.
+  let total=0;
+  const rows=members.map(Path=>{
+    const row=manifest.Files.find(item=>item?.Path===Path);
+    if(!row) throw Error('MEMBER_MISSING');
+    const bytes=readMember(Path);
+    total+=bytes.length;
+    const blob=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+    if(total>4194304 || bytes.length>2097152 || row.Sha256!==digest(bytes) || row.GitBlobSha1!==blob)
+      throw Error('MEMBER_CHANGED');
+    return {Path,GitBlobSha1:blob,Sha256:row.Sha256,ContentBase64:bytes.toString('base64')};
+  });
+  if(digest(JSON.stringify(rows))!=='175ae7736cb76d4c71a3b54b8b89f3ba423f74621535d87f9872ec19346b2ade')
+    throw Error('PROFILE_CHANGED');
   return {state:'INSTALLATION_FILES_MATCH_RECORD',sourceHead:probe.sourceHead,
     sourceTree:probe.sourceTree,qualified:false,enrolledByAction:false,reviewPerformed:false};
 }
@@ -44,7 +60,7 @@ function run() {
   const version=win32.join(target,probe.sourceHead);
   if(!existsSync(host)) {
     if(!existsSync(gate) || !existsSync(win32.join(release,'qualified.txt'))) throw Error('CUSTODIAN_RELEASE_REQUIRED');
-    if(digest(snapshot(gate,65536))!=='0b9873065125cfdd6b4110140fe74e3b761a9868a9ff322f6eba12162849e1ec')
+    if(digest(snapshot(gate,65536))!=='c2d54c062d7103a0a099ae04a60bead2418da1b6dbfac4cf169d8f7abbf781b2')
       throw Error('PROTECTED_GATE_CHANGED');
     if(digest(snapshot(win32.join(release,'package.ps1'),16777216))!==probe.artifactSha256)
       throw Error('RELEASE_MISMATCH');
@@ -59,7 +75,8 @@ function run() {
   const current=preflight(args);
   if(JSON.stringify(current)!==JSON.stringify(probe)) throw Error('SOURCE_CHANGED');
   return checkCustody(current,JSON.parse(snapshot(win32.join(version,'installation.json'),65536)),
-    snapshot(win32.join(version,'manifest.json'),1048576),snapshot(host,33554432));
+    snapshot(win32.join(version,'manifest.json'),1048576),snapshot(host,33554432),
+    path=>snapshot(win32.join(version,'source',path),2097152));
 }
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
   try { console.log(JSON.stringify(run())); }
