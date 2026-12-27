@@ -1,7 +1,8 @@
 // Local producer library only. No CLI, key files, registry writer or network.
 // A possession proof cannot establish OS isolation or approve a trust change.
 import { createHash, createPublicKey, randomBytes, verify, webcrypto } from 'node:crypto';
-import { checkSpecialistEnrollmentFieldsV1, prepareSpecialistReviewerInputV1,
+import { SOVEREIGN_SPECIALIST_COMMENT_MARKER_V1 as marker, validateSovereignQualifiedSpecialistArtifactV1 as validate,
+  sovereignSpecialistArtifactPayloadSha256V1 as payloadHash, checkSpecialistEnrollmentFieldsV1, prepareSpecialistReviewerInputV1,
   sovereignSpecialistCanonicalV1 as canonical, sovereignSpecialistDigestV1 as hashObject,
   sovereignSpecialistSignatureInputV1 as input } from './sovereignQualifiedSpecialistReviewV1.mjs';
 
@@ -20,11 +21,19 @@ const current = challenge => {
 
 function pins(record, artifacts) {
   checkSpecialistEnrollmentFieldsV1(record);
-  // The fourth root has a separate out-of-band commissioning process.
-  check(record.outOfBandAuditor === null, 'SEPARATE_ROOT_CEREMONY_REQUIRED');
+  // Include an already independently commissioned fourth root in the original
+  // proposal. Possession never substitutes for its policy review or approval.
+  const root = record.outOfBandAuditor;
+  if (root !== null) {
+    check(root && Object.keys(root).sort().join(',') === 'commissioningProofSha256,key,principal,principalSha256'
+      && typeof root.principal === 'string' && /^[a-z][a-z0-9._:-]{3,119}$/.test(root.principal)
+      && shaPattern.test(root.principalSha256) && shaPattern.test(root.commissioningProofSha256)
+      && roles.every(role => record[role+'Principal'] !== root.principal &&
+        record[role+'PrincipalSha256'] !== root.principalSha256), 'INDEPENDENT_ROOT_REQUIRED');
+  }
   const ids = new Set(), fingerprints = new Set(), keys = new Map();
-  for (const role of roles) {
-    const pin = record.keys[role];
+  for (const role of (root === null ? roles : [...roles,'root'])) {
+    const pin = role === 'root' ? root.key : record.keys[role];
     check(pin && Object.keys(pin).sort().join(',') === 'artifactSha256,keyId,spkiSha256'
       && typeof pin.keyId === 'string' && /^[a-z][a-z0-9._:-]{3,119}$/.test(pin.keyId)
       && !ids.has(pin.keyId) && !fingerprints.has(pin.spkiSha256)
@@ -39,7 +48,7 @@ function pins(record, artifacts) {
     fingerprints.add(pin.spkiSha256);
     keys.set(role, key);
   }
-  check(Object.keys(artifacts).length === roles.length, 'UNEXPECTED_KEY');
+  check(Object.keys(artifacts).length === keys.size, 'UNEXPECTED_KEY');
   return keys;
 }
 
@@ -66,9 +75,9 @@ export function beginSpecialistEnrollmentV1(candidate, publicKeys) {
     spent = true;
     current(challenge);
     checkSpecialistEnrollmentFieldsV1(record);
-    check(Array.isArray(responses) && responses.length === roles.length, 'MISSING_PROOF');
+    check(Array.isArray(responses) && responses.length === keys.size, 'MISSING_PROOF');
     const proofs = copy(responses);
-    for (const role of roles) {
+    for (const role of keys.keys()) {
       const proof = proofs.find(p => p.role === role);
       check(proof && Object.keys(proof).sort().join(',') === 'role,signatureBase64'
         && typeof proof.signatureBase64 === 'string' && proof.signatureBase64.length === 88, 'MISSING_PROOF');
@@ -86,7 +95,8 @@ export async function proveSpecialistPossessionV1(role, request, candidate, publ
   const challenge = copy(request), record = copy(candidate), artifacts = copy(publicKeys);
   current(challenge);
   check(Object.keys(challenge).sort().join(',') === 'created,nonce,proposalSha256,schemaVersion'
-    && roles.includes(role) && challenge.proposalSha256 === hashObject({record, artifacts}), 'PROPOSAL_MISMATCH');
+    && (roles.includes(role) || (role === 'root' && record.outOfBandAuditor !== null))
+    && challenge.proposalSha256 === hashObject({record, artifacts}), 'PROPOSAL_MISMATCH');
   const publicKey = pins(record, artifacts).get(role);
   return {role, signatureBase64:await signChecked(key, message(challenge, role), publicKey)};
 }
@@ -96,10 +106,30 @@ export async function proveSpecialistPossessionV1(role, request, candidate, publ
 export async function signSpecialistReviewV1(unsignedCore, liveExpected, key) {
   const core = copy(unsignedCore), expected = copy(liveExpected);
   const prepared = prepareSpecialistReviewerInputV1(core, expected);
+  // Leave space within the 60 KiB carrier for the three independent envelopes,
+  // signatures, digest and Markdown. The final exact byte count is checked below.
+  check(Buffer.byteLength(canonical(core)) <= 56 * 1024, 'SIGNATURE_CARRIER_BUDGET');
   const signature = await signChecked(key, prepared.bytes, prepared.reviewerPublicKey);
   // Reject expiry across the asynchronous signing boundary.
   const fresh = prepareSpecialistReviewerInputV1(core, expected);
   check(fresh.binding === prepared.binding && fresh.bytes.equals(prepared.bytes), 'REVIEW_CHANGED');
   return {reviewBindingSha256:fresh.binding, reviewerSignatureBase64:signature,
     qualified:false, mergeAuthority:false};
+}
+
+// The trusted collector must refresh the binding after all roles have finished.
+// This function cannot publish a comment, approve a change or write a journal.
+export async function assembleSpecialistReviewV1(parts, refreshExpected) {
+  const artifact = copy(parts);
+  check(!Object.hasOwn(artifact, 'payloadSha256') && typeof refreshExpected === 'function',
+    'FRESH_SOURCE_REQUIRED');
+  artifact.payloadSha256 = payloadHash(artifact);
+  const expected = copy(await refreshExpected());
+  check(Array.isArray(expected.paths) && expected.paths.length > 0 && expected.sovereignSourceBinding,
+    'FRESH_SOURCE_REQUIRED');
+  const result = validate(artifact, expected);
+  check(result.valid && result.liveSourceBindingVerified, result.blockers[0] || 'REVIEW_UNPROVEN');
+  const body = marker + '\n```json\n' + canonical(artifact) + '\n```';
+  check(Buffer.byteLength(body) <= 60 * 1024, 'SIGNATURE_CARRIER_BUDGET');
+  return Object.freeze({body, published:false, mergeAuthority:false});
 }
