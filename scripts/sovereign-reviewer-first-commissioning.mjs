@@ -1,6 +1,6 @@
 // Local commissioning coordinator for the existing #1574 custodian. No trigger,
 // remote command, credential, registry writer, or alternative approval path.
-import { createHash, createPublicKey, verify } from 'node:crypto';
+import { createHash, createPublicKey, verify, webcrypto } from 'node:crypto';
 import { validateIndependentReviewArtifact } from '../shared/agents/operatorMergeReviewArtifactV1.mjs';
 import { preflight } from './sovereign-reviewer-preflight.mjs';
 
@@ -211,4 +211,51 @@ export function issueFirstReleaseV1(observations,approvedPackage,sid,evidence,ga
   return Object.freeze({state:'FOR_PROTECTED_LOCAL_PUBLICATION',...noAuthority,
     'qualified.txt':Buffer.from(record,'ascii'),'qualification.bin':qualification,
     'package.ps1':pkg,'confirm-sovereign-reviewer-first-install.ps1':script});
+}
+
+// Single job inside an independently commissioned service, never a generic
+// signing endpoint. The protected host owns these adapters, not the requester.
+// readPermit must authenticate live machine evidence, current protected main,
+// revocation and the separate policy decision. reserveOnce must durably claim
+// the sole first release across restarts, even on a later failure. No defaults.
+export async function runFirstReleaseSignerV1(host,operatorSignature) {
+  check(firstReleaseAuthority,'FIRST_RELEASE_AUTHORITY_UNENROLLED');
+  const {operator,independent}=firstReleaseAuthority;
+  check(sha(operator.principalSha256) && sha(independent.principalSha256) &&
+    operator.principalSha256!==independent.principalSha256,'DISTINCT_PRINCIPALS_REQUIRED');
+  const keys=[operator,independent].map(pin=>{
+    const key=createPublicKey(pin.spki);
+    check(key.asymmetricKeyType==='ed25519' && key.export({format:'pem',type:'spki'})===pin.spki,
+      'INVALID_SIGNER_PIN');
+    return key;
+  });
+  check(operator.spki!==independent.spki,'DISTINCT_KEYS_REQUIRED');
+  const {observations,approvedPackage,sid,evidence,gate,wrapper}=await host.readIndependentSnapshot();
+  const {handoff,statement}=releaseInput(observations,approvedPackage,sid,evidence,gate,wrapper);
+  const bytes=message(statement,'independent');
+  const binding=digest(bytes);
+  check(typeof operatorSignature==='string' && /^[A-Za-z0-9+/]{86}==$/.test(operatorSignature) &&
+    Buffer.from(operatorSignature,'base64').toString('base64')===operatorSignature &&
+    verify(null,message(statement,'operator'),keys[0],Buffer.from(operatorSignature,'base64')),
+    'OPERATOR_SIGNATURE_REQUIRED');
+  const expiry=Date.parse(handoff.packet.expiresAtUtc);
+  async function live(){
+    const permit=await host.readPermit();
+    check(permit?.statementSha256===binding && permit.servicePrincipalSha256===independent.principalSha256 &&
+      permit.expiresAtUtc===handoff.packet.expiresAtUtc && permit.revoked===false &&
+      Number.isFinite(expiry) && Date.now()<expiry,'INDEPENDENT_PERMIT_REQUIRED');
+  }
+  await live();
+  const handle=await host.protectedSigningHandle();
+  check(handle instanceof CryptoKey && handle.type==='private' && !handle.extractable &&
+    handle.algorithm.name==='Ed25519' && handle.usages.length===1 && handle.usages[0]==='sign',
+    'PROTECTED_ED25519_HANDLE_REQUIRED');
+  check(await host.reserveOnce('REVIEWER_FIRST_INSTALL_V1',binding)===true,'RELEASE_ALREADY_RESERVED');
+  await live();
+  handoff.takeOnce();
+  const signature=Buffer.from(await webcrypto.subtle.sign('Ed25519',handle,bytes));
+  check(verify(null,bytes,keys[1],signature),'SIGNER_PIN_MISMATCH');
+  await live();
+  return Object.freeze({state:'FIRST_RELEASE_COUNTERSIGNED',statementSha256:binding,
+    independent:signature.toString('base64'),...noAuthority});
 }
