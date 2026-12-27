@@ -13,17 +13,32 @@ $canonicalBootstrapEval = "import('data:text/javascript;base64,'+process.env.STE
 $runtimeMemoryPath = 'stephanos-server/data/memory/durable-memory.json'
 $runtimeDistPrefix = 'apps/stephanos/dist/'
 
-function Test-BackendHealth {
+function Get-BackendHealthResponseState {
+    param([int]$StatusCode, [object]$Body, [string]$ExpectedSourceHead)
+    if ($StatusCode -ne 200 `
+        -or [string]$Body.schemaVersion -ne 'stephanos.backend-health.v1' `
+        -or [string]$Body.backendIdentity.runtimeId -ne 'stephanos-battle-bridge-backend') {
+        return 'UNPROVEN'
+    }
+    $observedSourceHead = ([string]$Body.backendIdentity.sourceHead).ToLowerInvariant()
+    if ($observedSourceHead -eq $ExpectedSourceHead) { return 'CURRENT' }
+    if ($observedSourceHead -match '^[0-9a-f]{40}$') { return 'STALE_CANONICAL_RESPONSE' }
+    return 'UNPROVEN'
+}
+
+function Get-BackendHealthState {
     param([string]$Url, [string]$ExpectedSourceHead)
     try {
         $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 5 -MaximumRedirection 0
         $body = $response.Content | ConvertFrom-Json
-        return $response.StatusCode -eq 200 `
-            -and [string]$body.schemaVersion -eq 'stephanos.backend-health.v1' `
-            -and [string]$body.backendIdentity.runtimeId -eq 'stephanos-battle-bridge-backend' `
-            -and ([string]$body.backendIdentity.sourceHead).ToLowerInvariant() -eq $ExpectedSourceHead
+        return (Get-BackendHealthResponseState -StatusCode $response.StatusCode -Body $body -ExpectedSourceHead $ExpectedSourceHead)
     }
-    catch { return $false }
+    catch { return 'UNPROVEN' }
+}
+
+function Test-BackendHealth {
+    param([string]$Url, [string]$ExpectedSourceHead)
+    return (Get-BackendHealthState -Url $Url -ExpectedSourceHead $ExpectedSourceHead) -eq 'CURRENT'
 }
 
 function Test-CanonicalBackendCommandLine {
@@ -441,6 +456,13 @@ Write-Log "Backend health endpoint: $healthUrl"
 Write-Log ("Runtime memory dirt tolerated: {0}" -f $runtimeMemoryDirty)
 Write-Log ("Runtime UI dist dirt tolerated: {0}" -f $runtimeDistDirty)
 Write-Log 'Frontend/dist server not started by this backend script (port 4173).'
+# A stale response is negative evidence only; it does not prove listener
+# identity or authorize replacement. Leave recovery to the existing owner.
+if ((Get-BackendHealthState -Url $healthUrl -ExpectedSourceHead $headSha) -eq 'STALE_CANONICAL_RESPONSE') {
+    Write-Log 'BLOCKED_BACKEND_STALE_RESPONSE: existing response is not exact-head; ordinary startup deferred to the approved recovery owner.'
+    exit 1
+}
+
 Write-Log 'Ensuring OpenClaw readonly adapter stub lifecycle (execution remains disabled).'
 
 try {
@@ -453,7 +475,13 @@ catch {
     Write-Log 'WARNING: Continuing backend startup. OpenClaw execution remains disabled.'
 }
 
-$existingListener = if (Test-BackendHealth -Url $healthUrl -ExpectedSourceHead $headSha) {
+# Re-observe after adapter work; a response can change during that work.
+$backendHealthState = Get-BackendHealthState -Url $healthUrl -ExpectedSourceHead $headSha
+if ($backendHealthState -eq 'STALE_CANONICAL_RESPONSE') {
+    Write-Log 'BLOCKED_BACKEND_STALE_RESPONSE: existing response is not exact-head; ordinary startup deferred to the approved recovery owner.'
+    exit 1
+}
+$existingListener = if ($backendHealthState -eq 'CURRENT') {
     Get-VerifiedBackendListener
 } else { $null }
 if ($existingListener) {
