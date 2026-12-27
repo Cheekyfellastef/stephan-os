@@ -51,6 +51,18 @@ function Assert-ReviewerFirstInstall {
  return $payload
 }
 
+function Assert-LocalReviewerAccount {
+ param([string]$ExpectedSid,[object[]]$Users,[object[]]$Administrators)
+ if ($Users.Count -ne 1 -or $Users[0].SID.Value -cne $ExpectedSid -or
+     $Users[0].Enabled -isnot [bool] -or -not $Users[0].Enabled -or
+     $Administrators.Count -lt 1) { throw 'ENABLED_LOCAL_REVIEWER_REQUIRED' }
+ foreach ($member in $Administrators) {
+   if (-not $member.SID.Value -or $member.SID.Value -ceq $ExpectedSid) { throw 'REVIEWER_ADMIN_OR_UNKNOWN' }
+ }
+ # Direct membership is only an early refusal. Native inspection under the
+ # designated token is still required for effective principal verification.
+}
+
 function Read-QualifiedRelease {
  param([string]$Record,[string]$Head,[string]$Tree,[string]$Digest,[long]$Size,[long]$Now)
  # The custodian places this bounded, machine-local record in the protected
@@ -155,6 +167,10 @@ if (-not [string]::Equals([Console]::ReadLine(),$ExpectedMain,[StringComparison]
    $account=$sid.Translate([Security.Principal.NTAccount])
    if ($sid.Value -cne $ReviewerSid -or $identity.User.Value -ceq $ReviewerSid -or
        $account.Translate([Security.Principal.SecurityIdentifier]).Value -cne $ReviewerSid) { throw 'DISTINCT_ACCOUNT_REQUIRED' }
+   Import-Module 'C:\Windows\System32\WindowsPowerShell\v1.0\Modules\Microsoft.PowerShell.LocalAccounts\Microsoft.PowerShell.LocalAccounts.psd1' -ErrorAction Stop
+   $usersFound=@(Microsoft.PowerShell.LocalAccounts\Get-LocalUser -SID $sid -ErrorAction Stop)
+   $adminsFound=@(Microsoft.PowerShell.LocalAccounts\Get-LocalGroupMember -SID $admins -ErrorAction Stop)
+   Assert-LocalReviewerAccount $ReviewerSid $usersFound $adminsFound
  } finally { $identity.Dispose() }
  $version=[IO.Path]::Combine([IO.Path]::GetDirectoryName($target),$ExpectedMain)
  if ([IO.Directory]::Exists($version) -or [IO.File]::Exists($version) -or
