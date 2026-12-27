@@ -105,6 +105,15 @@ test('Windows release parser independently checks expiry and exact scope', {skip
     if($errors.Count){throw 'parse failed'}
     $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Read-QualifiedRelease'},$false)
     . ([ScriptBlock]::Create($fn.Extent.Text))
+    $check=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-LocalReviewerAccount'},$false)
+    . ([ScriptBlock]::Create($check.Extent.Text))
+    $valid=@{SID=@{Value='reviewer'};Enabled=$true}
+    $admin=@{SID=@{Value='installer'};Enabled=$true}
+    Assert-LocalReviewerAccount 'reviewer' @($valid) @($admin)
+    foreach($u in @(@{SID=@{Value='reviewer'};Enabled=$false},$admin,@{SID=@{Value='reviewer'}})){
+      try { Assert-LocalReviewerAccount 'reviewer' @($u) @($admin); [Console]::Write('X') } catch { }
+    }
+    try { Assert-LocalReviewerAccount 'reviewer' @($valid) @($valid); [Console]::Write('X') } catch { }
     $h='a'*40; $t='b'*40; $d='c'*64
     $line="REVIEWER_FIRST_INSTALL_V1|$h|$t|$d|123|1800000001|S-1-5-21-1-2-3-4|$d"
     foreach($value in @($line,$line.Replace($h,$t),$line.Replace('1800000001','1800000000'),$line.Replace('1800000001','1800003601'),($line+'|extra'))){
