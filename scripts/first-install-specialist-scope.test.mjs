@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { firstInstallRequest,adjudicateFirstInstall } from '../shared/agents/qualifiedSpecialistReviewV1.mjs';
+import { firstInstallRequest,adjudicateFirstInstall,verifyFirstInstallIntegration } from '../shared/agents/qualifiedSpecialistReviewV1.mjs';
 const source=readFileSync(new URL('../shared/agents/qualifiedSpecialistReviewV1.mjs',import.meta.url),'utf8');
 const targets=JSON.parse(source.split('const targets=')[1].split(';')[0]);
 test('only the requested four revisions may opt into the existing specialist verifier',()=>{
-  assert.deepEqual(targets.map(t=>[t.prNumber,t.sourceHead]),[[3779,"ba5e8ceb3fdcc660bbd3448f082246a5cc758fe1"],[3780,"768b7e33a6aafedf1fbd7b1f22915987a93c6196"],[3781,"0de41831a3a3b35bf37a70c1152a6b8c79bdc866"],[3782,"31813664603b0161412e51f2208aabbea258156f"]]);
+  assert.deepEqual(targets.map(t=>[t.prNumber,t.sourceHead]),[[3779,"5d52c073e8b76a7c4d31ae111cf85b46b823f371"],[3780,"a33802581dd03cf5fc6491b723c97f3adf306f49"],[3781,"6cfbbd0f98760ca43a42e84512ca8d2d0b949496"],[3782,"202980db1e9dc3299841c53f7b4397ec8fac4c77"]]);
 });
 for(const target of targets)test('isolated provider fixture #'+target.prNumber,t=>{
   const {prNumber,sourceHead,branch,path}=target;
@@ -15,6 +15,8 @@ for(const target of targets)test('isolated provider fixture #'+target.prNumber,t
     findings:[{severity:'P0',code:'unsupported-high-risk-surface',path}]};
   const scope={repository:'Cheekyfellastef/stephan-os',prNumber,sourceHead,branch,baseSha,analysis,
     files:target.files.map(filename=>({filename}))};
+  const prior={"3779":"ba5e8ceb3fdcc660bbd3448f082246a5cc758fe1","3780":"768b7e33a6aafedf1fbd7b1f22915987a93c6196","3781":"0de41831a3a3b35bf37a70c1152a6b8c79bdc866","3782":"31813664603b0161412e51f2208aabbea258156f"};
+  assert.equal(firstInstallRequest({...scope,sourceHead:prior[prNumber]}),null);
   const created_at='2026-12-28T00:00:00Z',answered='2026-12-28T00:01:00Z';
   t.mock.method(Date,'now',()=>Date.parse(answered)+1000);
   const owner={id:1,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
@@ -35,4 +37,51 @@ for(const target of targets)test('isolated provider fixture #'+target.prNumber,t
   }
   t.mock.method(Date,'now',()=>Date.parse('2026-12-30T20:25:00Z'));
   assert.equal(run().valid,false);
+});
+
+for(const target of targets)test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async()=>{
+  const prior='487e524322210174a5aeff3acb017baa6f7ff5b5';
+  const pinned=target.sourceHead, baseSha='b'.repeat(40), sourceHead='c'.repeat(40);
+  const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,
+    sourceHead,baseSha,files:target.files.map(filename=>({filename})),
+    analysis:{findings:[{severity:'P0',code:'unsupported-high-risk-surface',path:target.path}]}};
+  let next=0;
+  const objects=new Map(), id=()=>(++next).toString(16).padStart(40,'0');
+  const tree=(prefix,withChanges,current)=>{
+    const seen=new Set(), entries=[];
+    const sha=id();
+    objects.set('trees/'+sha,{sha,truncated:false,tree:entries});
+    for(const path of target.files.filter(x=>x.startsWith(prefix))){
+      const name=path.slice(prefix.length).split('/')[0];
+      if(seen.has(name))continue;
+      seen.add(name);
+      if(prefix+name===path) {
+        if(withChanges)entries.push({path:name,type:'blob',mode:'100644',sha:'d'.repeat(40)});
+      } else entries.push({path:name,type:'tree',mode:'040000',sha:tree(prefix+name+'/',withChanges,current)});
+    }
+    if(!prefix)entries.push({path:'unchanged',type:'blob',mode:'100644',sha:(current?'8':'9').repeat(40)});
+    return sha;
+  };
+  for(const sha of [prior,pinned,baseSha,sourceHead])objects.set('commits/'+sha,{sha,
+    parents:sha===sourceHead?[{sha:pinned},{sha:baseSha}]:[],
+    tree:{sha:tree('',sha===pinned||sha===sourceHead,sha===baseSha||sha===sourceHead)}});
+  const read=key=>objects.get(key);
+  const run=()=>verifyFirstInstallIntegration(scope,read);
+  const integration=await run();
+  assert.ok(firstInstallRequest({...scope,integration})?.includes('Head '+sourceHead));
+  assert.equal(firstInstallRequest({...scope,integration:{...integration}}),null);
+  assert.equal(firstInstallRequest({...scope,integration,baseSha:prior}),null);
+  const head=read('commits/'+sourceHead), root=read('trees/'+head.tree.sha);
+  head.parents.reverse();assert.equal(await run(),null);head.parents.reverse();
+  root.truncated=true;assert.equal(await run(),null);root.truncated=false;
+  root.tree.pop();assert.equal(await run(),null);
+  root.tree.push({path:'unchanged',type:'blob',mode:'100644',sha:'8'.repeat(40)});
+  let leaf=root;
+  for(const name of target.path.split('/')){
+    leaf=leaf.tree.find(e=>e.path===name);
+    if(leaf.type==='tree')leaf=read('trees/'+leaf.sha);
+  }
+  leaf.mode='100755';assert.equal(await run(),null);leaf.mode='100644';
+  leaf.sha='1'.repeat(40);assert.equal(await run(),null);
+  assert.equal(await verifyFirstInstallIntegration(scope,()=>{throw Error('offline')}),null);
 });
