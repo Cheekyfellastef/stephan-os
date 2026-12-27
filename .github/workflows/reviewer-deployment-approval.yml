@@ -74,6 +74,7 @@ jobs:
           decision=rows[0]
           require(decision['state']=='approved' and decision['user']['type']=='User')
           require(str(decision['user']['id'])==env['REVIEWER_ID'])
+          require(decision['comment']==' '.join(['APPROVE',mode,head,plan,env['EXPIRES']]))
           require([(v['name'],str(v['id'])) for v in decision['environments']]==[(scope,env['ENVIRONMENT_ID'])])
           require(api('git/ref/heads/main')['object']['sha']==head)
           now=int(time.time())
@@ -94,3 +95,4 @@ jobs:
           subject-digest: ${{ steps.check.outputs.digest }}
           predicate-type: https://github.com/Cheekyfellastef/stephan-os/attestations/reviewer-deployment/v1
           predicate-path: decision.json
+          create-storage-record: false
