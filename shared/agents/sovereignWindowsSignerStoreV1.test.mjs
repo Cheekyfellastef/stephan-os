@@ -79,3 +79,21 @@ test('Windows installer parses without invoking it',{skip:process.platform!=='wi
     ['-NoProfile','-NonInteractive','-Command',command],{input:installer,timeout:30000});
   assert.equal(r.status,0);
 });
+
+test('custodian verifies each exact signed receipt before and after exclusive creation',async()=>{
+  const {generateKeyPairSync,sign}=await import('node:crypto');
+  const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+  const pub=publicKey.export({type:'spki',format:'der'}).toString('base64');
+  const script=installer.match(/--input-type=commonjs -e "([^"]+)"/)[1];
+  assert.ok(installer.indexOf("Confirm-RoleReadback 'staged'")>0);
+  assert.ok(installer.indexOf("Confirm-RoleReadback 'staged'")<installer.indexOf('FileMode]::CreateNew'));
+  assert.ok(installer.indexOf("Confirm-RoleReadback 'installed'")>installer.indexOf('SLOT_READBACK_FAILED'));
+  const q={role:'reviewer',stage:'staged',spkiSha256:'a'.repeat(64),depositSha256:'b'.repeat(64),issuedAt:Date.now(),nonce:'c'.repeat(64)};
+  const bytes=Buffer.from('stephanos.windows-signer-readback.v1\0'+JSON.stringify(Object.values(q)));
+  const sig=sign(null,bytes,privateKey).toString('base64');
+  const run=(request,stage)=>spawnSync(process.execPath,['--input-type=commonjs','-e',script],
+    {input:JSON.stringify([request,pub,sig,stage]),encoding:'utf8',timeout:5000});
+  assert.equal(run(q,'staged').stdout,'VERIFIED');
+  assert.equal(run(q,'installed').status,2);
+  assert.equal(run({...q,role:'witness'},'staged').status,2);
+});
