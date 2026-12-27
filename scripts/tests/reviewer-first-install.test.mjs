@@ -1,3 +1,4 @@
+import { checkCustody } from '../sovereign-commander-reviewer-install.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -66,7 +67,6 @@ test('Windows 5.1 validator accepts pinned data only', {skip:process.platform!==
   assert.equal(r.stdout,'YNNNNN');
 });
 
-import { checkCustody } from '../sovereign-commander-reviewer-install.mjs';
 test('existing host needs matching source, manifest, executable and distinct identities',()=>{
   const probe={sourceHead:head,sourceTree:tree};
   const bytes=Buffer.from('fixture only');
