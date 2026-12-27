@@ -32,6 +32,7 @@ import { resolve } from 'node:path';
 import {
   adjudicateQualifiedSpecialistReview,
   adjudicateFirstInstall,
+  verifyFirstInstallIntegration,
   qualifiedSpecialistCommentHeadRef,
 } from '../shared/agents/qualifiedSpecialistReviewV1.mjs';
 import {
@@ -489,10 +490,13 @@ async function main() {
     if (specialist.required && !specialist.valid && specialist.blockers?.length === 1 &&
         specialist.blockers[0] === 'qualified-specialist-review-provider-route-not-admitted' &&
         !comments.some(c => text(c?.body).startsWith(SOVEREIGN_SPECIALIST_COMMENT_MARKER_V1))) {
-      specialist = adjudicateFirstInstall({
+      const scope = {
         analysis: deterministicAnalysis, files, comments, repository, prNumber,
         branch, sourceHead, baseSha,
-      });
+      };
+      const integration = await verifyFirstInstallIntegration(scope, key =>
+        githubRequest(`/repos/${owner}/${repo}/git/${key}`, { maxResponseBytes: 8 * 1024 * 1024 }));
+      specialist = adjudicateFirstInstall({...scope, integration});
     }
   }
   const analysis = !deterministicBootstrapRequired && specialist.required && specialist.valid
