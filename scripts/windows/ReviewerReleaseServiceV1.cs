@@ -1,3 +1,5 @@
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -34,7 +36,7 @@ sealed class ReviewerReleaseService : ServiceBase {
         foreach(FileSystemAccessRule rule in acl.GetAccessRules(true,true,typeof(SecurityIdentifier))) {
             var id=rule.IdentityReference.Value;
             if(rule.AccessControlType!=AccessControlType.Allow || Admin(id) ||
-                (rule.PropagationFlags & PropagationFlags.InheritOnly)!=0) continue;
+                (!secret && (rule.PropagationFlags & PropagationFlags.InheritOnly)!=0)) continue;
             if(state && id==sid) continue;
             int mask=path==@"C:\" ? 0x500D0140 : 0x500D0156;
             Require(!secret && ((int)rule.FileSystemRights & mask)==0);
@@ -50,6 +52,7 @@ sealed class ReviewerReleaseService : ServiceBase {
         using(var f=new FileStream(State+"\\"+name,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
             f.Write(bytes,0,bytes.Length); f.Flush(true);
         }
+        Check(State+"\\"+name,true,true,true);
     }
     static byte[] Entropy() { return Utf8.GetBytes(NameV1+"|"+sid); }
     internal static byte[] Seal(byte[] bytes,byte[] entropy) {
@@ -57,6 +60,41 @@ sealed class ReviewerReleaseService : ServiceBase {
     }
     internal static byte[] Open(byte[] bytes,byte[] entropy) {
         return ProtectedData.Unprotect(bytes,entropy,DataProtectionScope.CurrentUser);
+    }
+    [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode)]
+    static extern SafeFileHandle CreateJobObject(IntPtr security,string name);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool SetInformationJobObject(SafeFileHandle job,int level,byte[] info,int size);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool AssignProcessToJobObject(SafeFileHandle job,IntPtr process);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool TerminateJobObject(SafeFileHandle job,uint code);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool QueryInformationJobObject(SafeFileHandle job,int level,[Out]byte[] info,int size,IntPtr returned);
+    // x64 JOBOBJECT_EXTENDED_LIMIT_INFORMATION. Non-inherited, unnamed job.
+    internal static SafeFileHandle NewJob() {
+        Require(Environment.Is64BitProcess);
+        var job=CreateJobObject(IntPtr.Zero,null);
+        try {
+            byte[] limits=new byte[144];
+            Buffer.BlockCopy(BitConverter.GetBytes(0x2000),0,limits,16,4); // KILL_ON_JOB_CLOSE
+            Require(!job.IsInvalid && SetInformationJobObject(job,9,limits,limits.Length));
+            return job;
+        } catch { job.Dispose(); throw; }
+    }
+    internal static void Attach(SafeFileHandle job,Process child) {
+        Require(AssignProcessToJobObject(job,child.Handle));
+    }
+    internal static void Drain(SafeFileHandle job) {
+        Require(TerminateJobObject(job,13));
+        byte[] accounting=new byte[48];
+        var elapsed=Stopwatch.StartNew();
+        do {
+            Require(QueryInformationJobObject(job,1,accounting,accounting.Length,IntPtr.Zero));
+            if(BitConverter.ToUInt32(accounting,40)==0) return;
+            Thread.Sleep(20);
+        } while(elapsed.ElapsedMilliseconds<5000);
+        throw new TimeoutException("Job drain unverified");
     }
     static void RunJob() {
         using(var id=WindowsIdentity.GetCurrent()) {
@@ -86,9 +124,12 @@ sealed class ReviewerReleaseService : ServiceBase {
             info.EnvironmentVariables["SystemRoot"]=@"C:\Windows";
             info.EnvironmentVariables["WINDIR"]=@"C:\Windows";
             byte[] secret=null;
+            using(var job=NewJob())
             using(var child=new Process {StartInfo=info}) {
+                bool assigned=false,drained=false;
                 Require(child.Start());
                 try {
+                    Attach(job,child); assigned=true;
                     if(operation=="COUNTERSIGN") {
                         string file=State+@"\key.dpapi";
                         Check(file,true,true,true);
@@ -107,7 +148,9 @@ sealed class ReviewerReleaseService : ServiceBase {
                     child.StandardInput.Flush();
                     if(secret!=null) child.StandardInput.BaseStream.Write(secret,0,secret.Length);
                     child.StandardInput.Close();
-                    Require(child.WaitForExit(90000) && child.ExitCode==0 && child.StandardError.Read()==-1);
+                    Require(child.WaitForExit(90000) && child.ExitCode==0);
+                    Drain(job); drained=true;
+                    Require(child.StandardError.Read()==-1);
                     var stream=child.StandardOutput.BaseStream;
                     int length=operation=="PROVISION"?44:64;
                     byte[] result=new byte[length];
@@ -120,11 +163,16 @@ sealed class ReviewerReleaseService : ServiceBase {
                         if(operation=="PROVISION") {
                             Exclusive("key.dpapi",Seal(secret,Entropy()));
                             Exclusive("public.spki",result);
-                        } else Exclusive("signature.bin",result);
+                        } else {
+                            Check(State+@"\first-release.claim",true,true,true);
+                            Exclusive("signature.bin",result);
+                        }
                     } finally { Array.Clear(result,0,result.Length); }
                 } finally {
                     if(secret!=null) Array.Clear(secret,0,secret.Length);
-                    if(!child.HasExited) child.Kill();
+                    if(assigned && !drained) Drain(job);
+                    if(!assigned && !child.HasExited) child.Kill();
+                    Require(child.WaitForExit(5000));
                 }
             }
         }
