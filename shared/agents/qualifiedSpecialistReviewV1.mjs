@@ -768,7 +768,7 @@ const targets=[
   {
     "prNumber": 3781,
     "branch": "codex/1574-first-commissioning-audit",
-    "sourceHead": "6cfbbd0f98760ca43a42e84512ca8d2d0b949496",
+    "sourceHead": "59d32f5daa2e4ad5bd543a40d4805214b3819e28",
     "path": "scripts/windows/ReviewerReleaseServiceV1.cs",
     "files": [
       "scripts/reviewer-release-service.mjs",
