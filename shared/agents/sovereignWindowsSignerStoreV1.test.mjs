@@ -23,7 +23,7 @@ function fixtureSource() {
   return (source.slice(0,start)+source.slice(end))
     .replaceAll('stephanos.windows-role-key.v1','stephanos.disposable-ci-key.v1')
     .replace(/import \{ proveSpecialistPossessionV1, signSpecialistReviewV1 \} from .*?;/,'')
-    .replace("if ($operation -eq 'read') {","if ($operation -eq 'read') {throw 'FIXTURE_DENIES_SLOT_ACCESS'");
+    .replace("if ($operation -eq 'read' -or $operation -eq 'staged') {","if ($operation -eq 'read' -or $operation -eq 'staged') {throw 'FIXTURE_DENIES_SLOT_ACCESS'");
 }
 function child(body,input='') {
   const run=spawnSync(process.execPath,['--input-type=module','-e',fixtureSource()+'\n'+body],
@@ -55,6 +55,20 @@ test('fresh process reopens sealed Ed25519 deposit and refuses tampering or role
       await assert.rejects(restore({...record,[field]:bytes.toString('base64')},'reviewer',pin));
     }
     if(process.platform==='win32') await assert.rejects(restore({...record,role:'witness'},'witness',pin));
+    // Only fixture file reads use a stand-in. DPAPI still runs in a fresh process on Windows.
+    const protect=windows;
+    windows=(r,o,p,b)=>['staged','read'].includes(o)?Buffer.from(packet.sealedDeposit):protect(r,o,p,b);
+    const probe=stage=>beginWindowsSignerReadbackV1('reviewer',stage,packet.publicPem,pin,packet.depositSha256);
+    const a=probe('staged'), b=probe('installed');
+    const signed=await answerWindowsSignerReadbackV1(a.challenge);
+    assert.equal(a.finish(signed).possessionVerified,true);
+    assert.throws(()=>a.finish(signed),/ALREADY_USED/);
+    assert.throws(()=>b.finish(signed),/NOT_VERIFIED/);
+    const next=probe('installed');
+    const observed=next.finish(await answerWindowsSignerReadbackV1(next.challenge));
+    assert.equal(observed.qualified,false);
+    assert.equal(observed.identityVerified,false);
+    await assert.rejects(answerWindowsSignerReadbackV1({...next.challenge,depositSha256:'0'.repeat(64)}),/DEPOSIT_CHANGED/);
     process.stdout.write('verified');
   `,deposit);
   assert.equal(result,'verified');
