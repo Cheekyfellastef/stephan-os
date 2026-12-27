@@ -171,6 +171,18 @@ test('Windows compiles the native SCM host and checks disposable user DPAPI isol
       $src += @'
 public static class DisposableServiceCheck {
  public static bool Probe() {
+  using(var job=ReviewerReleaseService.NewJob())
+  using(var child=new Process()) {
+   child.StartInfo=new ProcessStartInfo(Environment.SystemDirectory+"\\\\cmd.exe","/d /q");
+   child.StartInfo.UseShellExecute=false;
+   child.StartInfo.RedirectStandardInput=true;
+   if(!child.Start())return false;
+   try {
+    ReviewerReleaseService.Attach(job,child);
+    ReviewerReleaseService.Drain(job);
+    if(!child.WaitForExit(5000))return false;
+   } finally { if(!child.HasExited)child.Kill(); }
+  }
   byte[] b={1,2,3}, e={7}, other={9};
   var c=ReviewerReleaseService.Seal(b,e);
   if(!System.Linq.Enumerable.SequenceEqual(b,ReviewerReleaseService.Open(c,e)))return false;
