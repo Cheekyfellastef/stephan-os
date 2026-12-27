@@ -76,7 +76,8 @@ test('isolated release requires two distinct signed roles and binds all four fil
   // Isolated module only. Never write a key, package or approval to disk.
   const fixture=async policy=>{
     const body=source.slice(source.indexOf('export function prepareFirstCommissioningV1'))
-      .replace('const firstReleaseAuthority = null;', 'const firstReleaseAuthority = '+JSON.stringify(policy)+';')
+       .replace(/function releaseAuthority\(\) \{[\s\S]*?\n\}/,
+        'const fixturePolicy='+JSON.stringify(policy)+'; export function setBinding(value){fixturePolicy.statementSha256=value;} function releaseAuthority(){return fixturePolicy;}')
       .replace(/const gateDigest='[a-f0-9]{64}'/,"const gateDigest='"+hash(gate)+"'");
     const stub=`
       const { createHash, createPublicKey, verify, webcrypto }=await import('node:crypto');
@@ -92,14 +93,16 @@ test('isolated release requires two distinct signed roles and binds all four fil
   const mod=await fixture(pins);
   const args=[[],packet,sid,evidence,gate,wrapper];
   const req=mod.firstReleaseRequestV1(...args);
+  mod.setBinding(hash(req.independent));
   const sig={};
   for(const role of Object.keys(pins))sig[role]=sign(null,Buffer.from(req[role]),pairs[role].privateKey).toString('base64');
   const issue=(values,signatures=sig)=>mod.issueFirstReleaseV1(...values,signatures);
   assert.throws(()=>issue(args,{}),/SIGNATURE_REQUIRED/);
   assert.throws(()=>issue(args,{...sig,independent:sig.operator}),/SIGNATURE_REQUIRED/);
-  assert.throws(()=>issue([[],packet,sid+'2',evidence,gate,wrapper]),/SIGNATURE_REQUIRED/);
+  assert.throws(()=>issue([[],packet,sid+'2',evidence,gate,wrapper]),/ROSTER_MISMATCH/);
   for(const i of [3,4,5])assert.throws(()=>issue(args.map((a,j)=>i===j?Buffer.from('changed'):a)),/CHANGED/);
   const duplicate=await fixture({...pins,independent:{...pins.independent,spki:pins.operator.spki}});
+  duplicate.setBinding(hash(req.independent));
   assert.throws(()=>duplicate.issueFirstReleaseV1(...args,sig),/DISTINCT_KEYS_REQUIRED/);
   const service=mod.runFirstReleaseSignerV1;
   const statementSha256=hash(req.independent);
@@ -196,5 +199,44 @@ public static class DisposableServiceCheck {
     `;
     const result=spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
       ['-NoProfile','-NonInteractive','-Command',testCode],{env:{...process.env,CS_SOURCE:path},encoding:'utf8',timeout:30000});
+    assert.equal(result.status,0,result.stderr);
+  });
+
+test('Windows validates signed deployment policy and rejects tampering, expiry and missing authority',
+  {skip:process.platform!=='win32'},()=>{
+    const path=fileURLToPath(new URL('./windows/ReviewerReleaseServiceV1.cs',import.meta.url));
+    const code=`
+      $ErrorActionPreference='Stop'
+      $source=[IO.File]::ReadAllText($env:CS_SOURCE)
+      $source += @'
+public static class DeploymentPolicyProbe {
+ public static void Test() {
+  ReviewerReleaseService.Lifetime("1900003600",1900000000);
+  foreach(string x in new[]{"1900000000","1900003601","untrusted!"}) {
+    bool held=false;
+    try { ReviewerReleaseService.Lifetime(x,1900000000); } catch(InvalidOperationException){held=true;}
+    if(!held) throw new Exception("lifetime");
+  }
+  byte[] bytes=Encoding.UTF8.GetBytes("isolated signed deployment test");
+  using(var key=new RSACryptoServiceProvider(3072,new CspParameters(24){Flags=CspProviderFlags.CreateEphemeralKey})) {
+    byte[] signature=key.SignData(bytes,CryptoConfig.MapNameToOID("SHA256"));
+    bool held=false;
+    try {ReviewerReleaseService.VerifyPolicy(bytes,signature);}catch(InvalidOperationException){held=true;}
+    if(!held)throw new Exception("uncommissioned");
+    ReviewerReleaseService.TestPin=Convert.ToBase64String(key.ExportParameters(false).Modulus);
+    ReviewerReleaseService.VerifyPolicy(bytes,signature);
+    bytes[0]^=1;
+    try {ReviewerReleaseService.VerifyPolicy(bytes,signature);}catch(InvalidOperationException){return;}
+    throw new Exception("changed bytes");
+  }
+ }
+}
+'@
+      $source=$source.Replace('static readonly string PolicyModulus = "";','internal static string TestPin=""; static string PolicyModulus {get{return TestPin;}}')
+      Add-Type -TypeDefinition $source -ReferencedAssemblies System.dll,System.Core.dll,System.ServiceProcess.dll,System.Security.dll
+      [DeploymentPolicyProbe]::Test()
+    `;
+    const result=spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      ['-NoProfile','-NonInteractive','-Command',code],{env:{...process.env,CS_SOURCE:path},encoding:'utf8',timeout:60000});
     assert.equal(result.status,0,result.stderr);
   });
