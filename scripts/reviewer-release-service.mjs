@@ -53,6 +53,8 @@ async function main(){
     requireTrue(mode==='COUNTERSIGN' && key.length===48);
     const take=()=>{
       const {observations,approvedPackage,sid}=json('snapshot.json',4194304);
+      requireTrue(approvedPackage.sourceHead===read('main.txt',40).toString('utf8') &&
+        Math.floor(Date.parse(approvedPackage.expiresAtUtc)/1000).toString()===read('expiry.txt',10).toString('utf8'));
       return {observations,approvedPackage,sid,evidence:read('qualification.bin',1048576),
         gate:read('confirm-sovereign-reviewer-first-install.ps1',65536),wrapper:read('package.ps1',16777216)};
     };
