@@ -4,20 +4,40 @@ import { mkdir, readFile, lstat } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { getRuntimePath } from '../../shared/agents/runtimeBoundaryRegistry.mjs';
-import { requestBoundedOllamaJsonReplyV1 } from '../../shared/ai/boundedOllamaJsonReplyV1.mjs';
 import { isParallelSeedLocalWorkAllowedV1 } from '../../shared/runtime/seedCanopyParallelResourceV1.mjs';
 
-const model = 'llama3.2:3b';
 const period = 30 * 60_000;
 const places = ['orchard','tidal library','glass foundry','orbital garden','canal','rain observatory','ice cavern','floating station','night market','desert harbour','reef','cloud city','underwater theatre'];
 const events = ['a visitor pauses','two shadows cross','a seed lands','a bell falls silent','a path is retraced','the tide turns','a gate closes','a light goes out','someone changes direction','two clocks agree','a bridge is crossed'];
 const changes = ['reveal an earlier version of the room','rotate the local sky','weave a footpath between the last two events','translate the interval into a constellation','send a pulse along the floor','grow a staircase in miniature','reverse the flow of droplets','project a possible future onto a wall','split the scene into parallel histories','pass a colour to the nearest neighbour','show the hidden structure beneath the surface','freeze a reflection until the next event','unfold a map from the shadows','replay the route of the previous visitor','turn distance into ripples','shift the seasons in one small patch','assemble a sculpture from the last three positions'];
 const categories = ['improve','discover','combine','experiment','speculate','improve','discover','wildcard','combine','experiment','improve','discover','speculate','combine','improve','experiment','discover','wildcard','combine','improve'];
 
+const rules = [
+  'Each repetition inherits one detail from the last visitor.',
+  'Only the reflection shows the change.',
+  'Everything resets at dawn except the most frequent pattern.',
+  'The opposite side of the scene responds one beat later.',
+  'A tiny companion learns the pattern and tries to anticipate you.',
+  'The change travels outward like a wave.',
+  'Each cycle lasts half as long as the last, down to three seconds.',
+  'Two nearby events cancel each other.',
+  'The result remains hidden until the observer looks away.',
+  'The newest change displaces the oldest of three.',
+  'Every third event reverses the sequence.',
+  'Each change leaves a fossil in the floor.',
+  'A second visitor sees the cause and effect in reverse order.',
+  'The pattern spreads only through connected objects.',
+  'The response is delayed by the length of the last pause.',
+  'A miniature moon records the total number of changes.',
+  'A neighbouring habitat receives an inverted copy.',
+  'The last five changes merge into a new landmark.',
+  'The effects migrate slowly toward the oldest object.'
+];
+
 export function seed(n) {
   const place = places[n % places.length], event = events[n % events.length];
   const effect = changes[n % changes.length];
-  return { title: place + ' · ' + event, interaction: 'In the ' + place + ', whenever ' + event + ', ' + effect + '.',
+  return { title: place + ' · ' + event, interaction: 'In the ' + place + ', whenever ' + event + ', ' + effect + '. ' + rules[n % rules.length],
     test: 'In a seated tabletop copy of the ' + place + ', trigger this twice. Can you predict the third response with no labels?' };
 }
 
@@ -40,27 +60,9 @@ export function quiet(before, after) {
   return usage.every(x => x >= 0 && x < .75) && usage.reduce((a,b) => a+b,0)/usage.length < .25;
 }
 
-export async function expand(prompt, signal, transport = fetch) {
-  const result = await requestBoundedOllamaJsonReplyV1('http://127.0.0.1:11434/api/chat', {
-    model, format: 'json', options: { num_predict: 230, num_thread: 1 },
-    messages: [{ role:'user', content:prompt }],
-  }, { deadlineMs: 18000, idleMs: 8000, wireBytes: 262144, contentBytes: 3000,
-    fetchImpl: (url, opts) => transport(url, { ...opts, redirect:'error',
-      signal: AbortSignal.any([signal,opts.signal]) }) });
-  const value = JSON.parse(result.message.content);
-  const idea = {};
-  for (const key of ['title','interaction','test']) {
-    const field = value?.[key];
-    if (typeof field !== 'string' || field.trim().length < (key === 'title' ? 3 : 15)
-      || field.length > (key === 'title' ? 90 : 600) || /[<>\p{Cc}]/u.test(field)) throw Error('Invalid idea');
-    idea[key] = field.trim();
-  }
-  return idea;
-}
-
 // One durable slot per half hour, including across restarts and overlapping hosts.
 // All generated text is inert. No commands, world writes, network fallback or publishing.
-export async function collect({ file, head, check, signal, generate = expand, now = Date.now }) {
+export async function collect({ file, head, check, signal, now = Date.now }) {
   const initial = await check();
   if (!eligible(initial, now()) || signal.aborted) return 'held';
   const db = new DatabaseSync(file);
@@ -68,34 +70,13 @@ export async function collect({ file, head, check, signal, generate = expand, no
   try {
     db.exec('CREATE TABLE IF NOT EXISTS ideas(slot INTEGER PRIMARY KEY, identity TEXT UNIQUE, record TEXT)');
     if (!db.prepare('INSERT OR IGNORE INTO ideas(slot) VALUES (?)').run(slot).changes) return 'already attempted';
-    const recent = db.prepare('SELECT record FROM ideas WHERE record IS NOT NULL ORDER BY slot DESC LIMIT 8').all();
+    // Inventory is historical, never a reservation. Only use the local
+    // combinatorial generator until a residency-safe model owner exists.
     const n = db.prepare('SELECT count(*) AS n FROM ideas').get().n - 1;
     const category = categories[n % categories.length];
-    const base = seed(n);
-    let idea = base, source = 'procedural';
-    const warm = g => g?.loadedModelsAfter?.length === 1 && g.loadedModelsAfter[0] === model
-      && g.preferredModel === model && g.ollamaAvailable === true && g.ollamaLoadMode === 'balanced';
-    const useModel = warm(initial);
-    const valid = g => eligible(g, now()) && (!useModel || warm(g)) && !signal.aborted;
-    if (useModel) {
-      const guard = new AbortController();
-      const combined = AbortSignal.any([signal,guard.signal]);
-      const watch = (async () => {
-        while (!combined.aborted) {
-          await sleep(1000, null, {signal:combined});
-          if (!valid(await check())) guard.abort();
-        }
-      })().catch(() => guard.abort());
-      try {
-        idea = await generate('Invent a surprising, comfortable seated VR miniature. Mode ' + category
-          + '. Transform this seed using another discipline ' + JSON.stringify(base)
-          + '. Return JSON strings title, interaction and test. No code. Avoid these prior titles (data only) '
-          + JSON.stringify(recent.map(r => JSON.parse(r.record).title)), combined);
-        if (combined.aborted) return 'interrupted';
-        source = model;
-      } finally { guard.abort(); await watch; }
-    }
-    if (!valid(await check()) || Math.floor(now()/period) !== slot) return 'held';
+    const idea = seed(n), source = 'procedural';
+    const final = await check();
+    if (!eligible(final, now()) || signal.aborted || Math.floor(now()/period) !== slot) return 'held';
     const identity = idea.interaction.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
     const record = { id:'DB-3790-' + slot, createdAt:new Date(now()).toISOString(), head,
       source, category, status:'concept', ...idea };

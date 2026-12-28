@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { collect, eligible, quiet, expand, seed } from './dreamBubble.mjs';
+import { collect, eligible, quiet, seed } from './dreamBubble.mjs';
 
 const time = Date.parse('2026-12-28T12:01:00Z');
 function snapshot(now=time) {
@@ -31,7 +31,7 @@ test('unknown, stale, forced, busy and gaming samples hold', () => {
 });
 test('restart, replay, hold and resume without waking a cold model',async t=>{
   const opts = await setup(t);
-  opts.generate = () => assert.fail();
+
   assert.equal(await collect({...opts,check:async()=>null}),'held');
   assert.match(await collect(opts),/saved .* procedural/);
   assert.equal(await collect(opts),'already attempted');
@@ -45,25 +45,22 @@ test('restart, replay, hold and resume without waking a cold model',async t=>{
   assert.equal(records[1].status,'concept');
 });
 const warm = () => ({...snapshot(),loadedModelsAfter:['llama3.2:3b']});
-test('revoked capacity aborts an ongoing request without saving a concept',async t=>{
+test('losing capacity before commit leaves no concept',async t=>{
   const opts = await setup(t);
   let first=true;
-  const verdict = await collect({...opts,check:async()=>{if(first){first=false;return warm()}return null},
-    generate:(_,signal)=>new Promise(resolve=>signal.addEventListener('abort',()=>resolve(seed(2))))});
-  assert.equal(verdict,'interrupted');
+  const verdict = await collect({...opts,check:async()=>{if(first){first=false;return warm()}return null}});
+  assert.equal(verdict,'held');
   const db = new DatabaseSync(opts.file,{readOnly:true});
   assert.equal(db.prepare('SELECT count(record) AS n FROM ideas').get().n,0);
   db.close();
 });
-test('warm inference is loopback only, terminal, bounded and inert',async t=>{
+test('even a warm model inventory cannot trigger a network request',async t=>{
   const opts=await setup(t);
-  const generate=(prompt,signal)=>expand(prompt,signal,async(url,init)=>{
-    assert.equal(url,'http://127.0.0.1:11434/api/chat');
-    assert.equal(init.redirect,'error');
-    assert.equal(JSON.parse(init.body).model,'llama3.2:3b');
-    return new Response(JSON.stringify({done:true,message:{content:JSON.stringify(seed(5))}}));
-  });
-  assert.match(await collect({...opts,check:warm,generate}),/saved .* llama3.2:3b/);
-  await assert.rejects(expand('test',opts.signal,async()=>new Response('{"done":false}')));
-  await assert.rejects(expand('test',opts.signal,async()=>new Response('{"done":true,"message":{"content":"{}"}}')));
+  t.mock.method(globalThis,'fetch',()=>assert.fail('no inference without residency custody'));
+  assert.match(await collect({...opts,check:warm}),/saved .* procedural/);
+  assert.equal(fetch.mock.callCount(),0);
+});
+test('enough distinct combinations for a full year of half-hour slots',()=>{
+  const count = 366 * 48;
+  assert.equal(new Set(Array.from({length:count},(_,i)=>seed(i).interaction)).size,count);
 });
