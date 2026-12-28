@@ -66,7 +66,12 @@ test('Flywheel tile always renders the seed observatory while live evidence rema
 
 test('Agents tile renders command constellation and receives canonical backend routing context', async () => {
   const [tile, canvas, app] = await Promise.all([readFile(agentsUrl, 'utf8'), readFile(agentsCanvasUrl, 'utf8'), readFile(appUrl, 'utf8')]);
-  assert.match(tile, /dashboard-feed\?scope=full-history/);
+  assert.match(tile, /import \{ useSharedWorkspaceDashboardFeed \} from '\.\.\/hooks\/useSharedWorkspaceDashboardFeed\.js'/);
+  assert.match(tile, /useSharedWorkspaceDashboardFeed\(workspaceRuntimeContext, \{ scope: 'full-history',/);
+  const feedHook = await readFile(new URL('../hooks/useSharedWorkspaceDashboardFeed.js', import.meta.url), 'utf8');
+  assert.match(feedHook, /scope === 'full-history'\s*\? '\/api\/shared-workspace\/dashboard-feed\?scope=full-history'\s*:\s*'\/api\/shared-workspace\/dashboard-feed'/);
+  assert.match(feedHook, /requestStephanosBackend\(\{\s*path: generation\.path,/);
+  assert.match(feedHook, /requireExactResponseUrl: true/);
   assert.match(tile, /deriveAgentsWorkspaceView/);
   assert.match(tile, /<AgentsWorkspaceCanvas/);
   assert.match(tile, /workspaceSelectedAgentId/);
@@ -174,7 +179,12 @@ test('dedicated Skill Forge workspace and parent Stephanos command observatory a
   assert.match(app, /SKILL FORGE SURFACE/);
   assert.match(app, /<SkillForgeTile[\s\S]*forcePanelOpen/);
   assert.match(app, /<StephanosCommandObservatory/);
-  assert.match(forge, /dashboard-feed\?scope=full-history/);
+  assert.match(forge, /import \{ useSharedWorkspaceDashboardFeed \} from '\.\.\/hooks\/useSharedWorkspaceDashboardFeed\.js'/);
+  assert.match(forge, /useSharedWorkspaceDashboardFeed\(runtimeContext, \{ scope: 'full-history',/);
+  const feedHook = await readFile(new URL('../hooks/useSharedWorkspaceDashboardFeed.js', import.meta.url), 'utf8');
+  assert.match(feedHook, /scope === 'full-history'\s*\? '\/api\/shared-workspace\/dashboard-feed\?scope=full-history'\s*:\s*'\/api\/shared-workspace\/dashboard-feed'/);
+  assert.match(feedHook, /requestStephanosBackend\(\{\s*path: generation\.path,/);
+  assert.match(feedHook, /requireExactResponseUrl: true/);
   assert.match(forge, /Capability Genesis Observatory/);
   assert.match(forge, /Cross-agent qualification gate/);
   assert.match(forge, /Skill blueprint vault/);

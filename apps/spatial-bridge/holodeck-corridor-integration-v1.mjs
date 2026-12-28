@@ -61,7 +61,7 @@ export const CORRIDOR_OBSTACLES = Object.freeze([
  *
  * IMPORTANT: Uses SOLID geometry buffers only. Does NOT modify positions/colors (LINES buffer).
  */
-export function addCorridorEntrance(g, existingRoom = HOLODECK_ROOM) {
+export function addCorridorEntrance(g, existingRoom = HOLODECK_ROOM, visualSideOpening = null) {
   const CYAN = [0.32, 0.88, 1.0];
   const ICE = [0.68, 0.9, 1.0];
   const GRID = [0.18, 0.43, 0.53];
@@ -153,6 +153,15 @@ export function addCorridorEntrance(g, existingRoom = HOLODECK_ROOM) {
     [leftWallX, CORRIDOR_PASSAGE.height, passageEndZ], [leftWallX, CORRIDOR_PASSAGE.height, dz],
     GRID);
 
+  const rightWallX = wallHalfWidth;
+  if(visualSideOpening){
+    const {z0,z1,top,landingX}=visualSideOpening;
+    if(![z0,z1,top,landingX].every(Number.isFinite)||!(dz<z0&&z0<z1&&z1<passageEndZ&&0<top&&top<CORRIDOR_PASSAGE.height&&rightWallX<landingX))throw new RangeError('Invalid preview side opening');
+    for(const [a,b,lo,hi] of [[0,CORRIDOR_PASSAGE.height,dz,z0],[0,CORRIDOR_PASSAGE.height,z1,passageEndZ],[top,CORRIDOR_PASSAGE.height,z0,z1]]){
+      quad(g.solidPositions,g.solidColors,g.normals,g.emissions,g.texCoords,[rightWallX,a,lo],[rightWallX,a,hi],[rightWallX,b,hi],[rightWallX,b,lo],GRID);
+    }
+    quad(g.solidPositions,g.solidColors,g.normals,g.emissions,g.texCoords,[rightWallX,0,z0],[rightWallX,0,z1],[landingX,0,z1],[landingX,0,z0],DARK);
+  } else {
   // World-right is screen-left when walking toward the Gate Room. Use all
   // four corners once so the second triangle does not collapse to a point.
   const rightWallX = wallHalfWidth;
@@ -160,6 +169,8 @@ export function addCorridorEntrance(g, existingRoom = HOLODECK_ROOM) {
     [rightWallX, 0, dz], [rightWallX, 0, passageEndZ],
     [rightWallX, CORRIDOR_PASSAGE.height, passageEndZ], [rightWallX, CORRIDOR_PASSAGE.height, dz],
     GRID);
+
+  }
 
   // Corridor floor (dark gray)
   quad(g.solidPositions, g.solidColors, g.normals, g.emissions, g.texCoords,

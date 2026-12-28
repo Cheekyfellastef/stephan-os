@@ -1847,3 +1847,94 @@ test('opaque PowerShell census reads the same live process under the genuine nor
   assert.ok(result.commandLength>0&&result.commandLength<=32760);
   assert.ok(result.elapsed>=0&&result.elapsed<=5000);
 });
+
+test('RDR2 with no headset process protects against repeated same-session Ollama runners only', {skip:!windows}, () => {
+  const rows = run(String.raw`
+    function Set-GovernorDependencyUnknown {$script:unknown=$true}
+    $script:unknown=$false
+    $ownerSession=[Diagnostics.Process]::GetCurrentProcess().SessionId
+    $game=[pscustomobject]@{Id=833;SessionId=$ownerSession;HasExited=$false;ProcessName='RDR2';Path='E:\SteamLibrary\steamapps\common\Red Dead Redemption 2\RDR2.exe'}
+    $script:kills=0
+    $fixtureBirth=[datetime]::UtcNow.AddMinutes(-2)
+    function Get-Process {param($Name,$ErrorAction,$Id)
+      if($Id -eq 741){
+        $fresh=[pscustomobject]@{SessionId=$ownerSession;StartTime=$fixtureBirth;HasExited=$false}
+        if($mode -eq 'runner-session'){$fresh.SessionId++}
+        if($mode -eq 'runner-reused'){$fresh.StartTime=$fixtureBirth.AddTicks(1)}
+        $fresh|Add-Member ScriptMethod Dispose {}
+        return $fresh
+      }
+      if($Name -eq 'RDR2'){return $game}
+      if($Name -ne 'llama-server'){throw 'unexpected inventory'}
+      foreach($session in @($ownerSession,($ownerSession+1))){
+        foreach($root in 'Programs\Ollama\lib\ollama','Programs\Other'){
+          $p=[pscustomobject]@{Id=741;StartTime=$fixtureBirth;Handle=1;HasExited=$false;SessionId=$session;Path=(Join-Path $env:LOCALAPPDATA "$root\llama-server.exe")}
+          $p|Add-Member ScriptMethod Kill {$script:kills++}
+          $p|Add-Member ScriptMethod WaitForExit {return $true}
+          $p|Add-Member ScriptMethod Dispose {}
+          $p
+        }
+      }
+    }
+    function Get-ProfileOverride {return $null}
+    $CooldownSeconds=90;$ReleaseGraceSeconds=45
+    $signal=Get-FlatGameSignal
+    $signal|Add-Member NoteProperty gameProcessName $signal.processName
+    $signal|Add-Member NoteProperty gameProcessId $signal.processId
+    $signal|Add-Member NoteProperty airLinkActive $false
+    $profile=Resolve-GamingProfile -Signal $signal
+    $effective=[pscustomobject]@{active=$true;profile=$profile;overrideMode='AUTO'}
+    $counts=@()
+    foreach($mode in 'AUTO','AUTO','FORCE_OFF','inactive','reused','other-session','exited','runner-session','runner-reused','foreign'){
+      $effective.overrideMode=$mode
+      $effective.active=($mode -ne 'inactive')
+      $game.Id=if($mode -eq 'reused'){999}else{833}
+      if($mode -eq 'foreign'){$game.Path='C:\Other\RDR2.exe'}
+      $game.SessionId=if($mode -eq 'other-session'){$ownerSession+1}else{$ownerSession}
+      $game.HasExited=$mode -eq 'exited'
+      $script:unknown=$false
+      $result=Protect-Rdr2Inference -Signal $signal -Effective $effective
+      $after=Protect-Rdr2Inference -Signal $signal -Effective $effective -ObserveOnly
+      if($mode -eq 'AUTO' -and ($result.stopped -ne 1 -or $after.observed -ne 1 -or $after.stopped -ne 0)){throw 'unreported reload'}
+      if($mode -in @('reused','runner-session','runner-reused') -and -not $script:unknown){throw 'lost game identity was accepted'}
+      $counts+=$script:kills
+    }
+    $game.SessionId=$ownerSession+1
+    $game.Path='E:\SteamLibrary\steamapps\common\Red Dead Redemption 2\RDR2.exe'
+    $game|Add-Member NoteProperty MainWindowHandle 1
+    $script:foreignWindow=$game
+    function Get-Process {param($Name,$ErrorAction) return $script:foreignWindow}
+    function Test-WindowsGamePresenceActive {return $false}
+    if((Get-FlatGameSignal).active){throw 'foreign session selected via generic detector'}
+    ConvertTo-Json -InputObject $counts -Compress
+  `);
+  assert.deepEqual(rows,[1,2,2,2,2,2,2,2,2,2]);
+});
+
+test('RDR2 keeps verified unload independent of GPU failure and reports a returning runner', { skip: !windows }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'governor-rdr2-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = run(String.raw`
+    $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'state.json';$telemetryPath=Join-Path $stateRoot 'events.jsonl'
+    $lightweightModel='llama3.2:3b'
+    function Read-OverrideMode {return 'AUTO'}
+    function Read-PrepareLease {return [pscustomobject]@{active=$false;processName='';profileName='';expiresAtUtc=''}}
+    function Resolve-GamingProfile {param($Signal,$RequestedProcessName,$RequestedProfileName) return [pscustomobject]@{name='flat-game';processName='RDR2';parkAllModels=$true;lightweightOnly=$true;minFreeVramMiB=4096;cooldownSeconds=90}}
+    function Get-GpuSnapshot {Set-GovernorDependencyUnknown;return [pscustomobject]@{available=$false;memoryFreeMiB=16384;memoryUsedMiB=0;memoryTotalMiB=16384;utilizationGpu=0}}
+    function Resolve-OllamaExecutable {return 'C:\fixture\ollama.exe'}
+    $script:loaded=$true
+    function Get-LoadedOllamaModels {param($OllamaExecutable) if($script:loaded){return 'qwen3.5:27b'}}
+    function Get-Rdr2GamingProcess {return [pscustomobject]@{Id=4242;HasExited=$false}}
+    function Stop-OllamaModel {param($OllamaExecutable,$Model) $script:loaded=$false;return $true}
+    function Protect-Rdr2Inference {param($Signal,$Effective,[switch]$ObserveOnly) return [pscustomobject]@{observed=[int]$ObserveOnly.IsPresent;stopped=0}}
+    function Append-TelemetryEvent {param($Payload)}
+    $signal=[pscustomobject]@{active=$true;flatGameActive=$true;airLinkActive=$false;realAirLinkActive=$false;virtualAirLinkTestActive=$false;gameProcessId=4242;gameProcessName='RDR2';gameExecutablePath='C:\fixture\RDR2.exe';parentProcessId=0;parentProcessName='';parentExecutablePath='';reason='flat-game-process-active'}
+    $effective=Resolve-EffectiveState -Signal $signal -PriorState $null
+    Invoke-Reconcile -Signal $signal -Effective $effective -PriorState ([pscustomobject]@{phase='GAMING';active=$true;localModelAllowed=$false;reappearanceCount=2})|ConvertTo-Json -Compress -Depth 8
+  `);
+  assert.deepEqual(state.parkedModels, ['qwen3.5:27b']);
+  assert.equal(state.ollamaRuntimeProcessCountAfter, 1);
+  assert.equal(state.zeroLocalModelInvariant, false);
+  assert.equal(state.evictionHealthy, false);
+  assert.equal(state.reappearanceCount, 3);
+});

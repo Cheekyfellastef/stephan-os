@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -356,7 +356,7 @@ test('Starfield hosted resource classification always requires BOTH pinned sourc
 test('real Git index flag and nested-child regressions hold even when status is empty', async(t) => {
   const gitVersion=spawnSync('git',['--version'],{encoding:'utf8'});
   if(gitVersion.status!==0){t.skip('Git unavailable');return;}
-  const root=await mkdtemp(join(tmpdir(),'vr-native-index-bits-'));
+  const root=await realpath(await mkdtemp(join(tmpdir(),'vr-native-index-bits-')));
   const git=(args)=>{
     const cmd=spawnSync('git',['-C',root,...args],{encoding:'utf8',timeout:8000});
     assert.equal(cmd.status,0,'git '+args.join(' ')+': '+cmd.stderr);
@@ -435,7 +435,7 @@ test('nested executable Git content filters fail closed before status can run', 
       if(args.at(-1)==='--recurse-submodules')return {status:0,stdout:'H CMakePresets.json\0H src/CreationEngine/CreationEngineRendererModule.cpp\0'};
       if(args.includes('--get-regexp')){
         const inspected=args[args.indexOf('-C')+1];
-        if(inspected.endsWith('extern/vrframework')){
+        if(inspected.replaceAll('\\','/').endsWith('extern/vrframework')){
           return kind==='present'
             ? {status:0,stdout:'filter.evil.clean\n'}
             : {status:128,stdout:'',stderr:'configuration unavailable'};

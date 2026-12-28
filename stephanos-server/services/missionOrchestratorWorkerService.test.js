@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -206,6 +207,95 @@ test('publishes one exact external fallback handoff and accepts its grounded res
   }, options);
   assert.equal(collected.state.currentPhase, 'GITHUB_COMMIT');
   assert.equal(collected.state.dispatch.adapter, 'chatgpt-github');
+});
+
+test('unexpected pending collision preserves original bytes and does not publish a handoff', async () => {
+  const options = await runtime();
+  const missionId = 'desktop-commander-pending-collision-test';
+  await createMissionRecord({
+    ...intent,
+    missionId,
+    branch: 'openclaw/desktop-commander-pending-collision-test',
+  }, options);
+  const ready = await appendMissionEvent(missionId, {
+    eventId: 'desktop-commander-worktree',
+    eventType: 'WORKTREE_READY',
+    worktreePath: intent.worktreePath,
+    clean: true,
+    receipt: proof('isolated worktree', 'desktop-commander-worktree-proof'),
+  }, options);
+  const now = Date.now();
+  const capacityRouting = {
+    nowUtc: new Date(now).toISOString(),
+    sourceHead: 'a'.repeat(40),
+    codexStatus: null,
+    desktopCommanderLaneReceipt: {
+      schemaVersion: 'stephanos.build-lane-capacity-receipt.v1',
+      receiptId: 'desktop-commander-capacity-receipt',
+      route: 'DESKTOP_COMMANDER',
+      repository: intent.repository,
+      sourceHead: 'a'.repeat(40),
+      workerId: 'desktop-commander-battle-bridge-01',
+      state: 'READY',
+      supportedOperations: ['SOURCE_CONSTRUCTION', 'FOCUSED_TESTS'],
+      supportedTaskClasses: ['FOCUSED_REPAIR'],
+      observedAtUtc: new Date(now - 1000).toISOString(),
+      expiresAtUtc: new Date(now + 10 * 60 * 1000).toISOString(),
+      queueDepth: 0,
+      p95StartLatencySeconds: 5,
+      authorityReceiptIds: [],
+      proofRefs: ['receipts/desktop-commander/capacity.json'],
+    },
+  };
+  const action = buildMissionWorkerAction(ready.state, { ...options, capacityRouting });
+  assert.equal(action.adapter, 'desktop-commander');
+  assert.equal(action.capacityRoute, 'DESKTOP_COMMANDER');
+  const grant = {
+    schemaVersion: 'stephanos.mission-worker-action-grant.v1',
+    controllerId: 'durable-flywheel-controller',
+    sourceRevision: 'a'.repeat(40),
+    boundedActionCount: 1,
+    missionId,
+    missionRevision: ready.state.revision,
+    currentPhase: ready.state.currentPhase,
+    actionId: action.actionId,
+    actionKind: action.actionKind,
+    adapter: action.adapter,
+    operation: '',
+    capacityRoute: action.capacityRoute,
+    capacityReceiptId: action.capacityReceiptId,
+    capacityProofRefs: action.capacityProofRefs,
+    repository: ready.state.repository,
+    branch: ready.state.git.branch,
+    mergeAuthority: false,
+    leaseSeizureAllowed: false,
+  };
+  const promises = createRequire(import.meta.url)('node:fs/promises');
+  const originalWrite = promises.writeFile;
+  let insertedPath = '';
+  const pendingRoot = resolve(options.queueRoot, 'desktop-commander', 'pending');
+  const competingBytes = '{"unverified":"preserve me"}\n';
+  promises.writeFile = async (file, data, settings) => {
+    if (!insertedPath && typeof file === 'string' && dirname(resolve(file)) === pendingRoot && settings?.flag === 'wx') {
+      insertedPath = file;
+      await originalWrite(file, competingBytes, { flag: 'wx' });
+    }
+    return originalWrite(file, data, settings);
+  };
+  syncBuiltinESMExports();
+  try {
+    const actual = await publishNextMissionWorkerAction({ ...options, capacityRouting, actionGrant: grant });
+    assert.ok(insertedPath);
+    assert.equal(actual.published, false);
+    assert.equal(actual.publicationIndeterminate, true);
+    assert.equal(actual.reason, 'pending-queue-create-collision');
+    assert.equal(actual.fabricPublication, undefined);
+    assert.equal(await readFile(insertedPath, 'utf8'), competingBytes);
+    assert.equal((await readMissionRecord(missionId, options)).state.revision, ready.state.revision);
+  } finally {
+    promises.writeFile = originalWrite;
+    syncBuiltinESMExports();
+  }
 });
 
 test('Stephanos can load one exact scheduler-approved goal into a Desktop Commander lane', async () => {

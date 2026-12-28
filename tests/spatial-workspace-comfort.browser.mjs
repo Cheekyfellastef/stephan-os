@@ -412,7 +412,7 @@ try {
     }
     return { ...contextState, firstTextures, image: await shot('spatial-room-initial') };
   });
-  await check('real WebGL viewport draws keep attributes in bounds, display the NPOT image and preserve light and line colors', async () => {
+  await check('real WebGL cylinder viewport draws keep attributes in bounds, ignore decorative images and preserve light and line colors', async () => {
     const observed = await page.evaluate(async () => {
       const { createHolodeckRoomRenderer } = await import('./holodeck-room-v1.mjs');
       const require = (condition, message) => { if (!condition) throw new Error(message); };
@@ -463,7 +463,9 @@ try {
             require(!attributes.some(attribute => attribute.name === 'aTexCoord'), 'Line draws must not consume solid UV coordinates.');
             require(!gl.getUniform(program, gl.getUniformLocation(program, 'uUseTexture')), 'Line draws must retain their own colors.');
           }
-          draws.push({ primitive:primitive === gl.LINES ? 'LINES' : 'TRIANGLES', first, count, attributes });
+          const aperture=Array.from(gl.getUniform(program,gl.getUniformLocation(program,'uSideAperture'))||[]);
+          const usesTexture=Boolean(gl.getUniform(program,gl.getUniformLocation(program,'uUseTexture')));
+          draws.push({ primitive:primitive === gl.LINES ? 'LINES' : 'TRIANGLES', first, count, attributes, aperture, usesTexture });
           nativeDraw(primitive, first, count);
         };
         const renderer = createHolodeckRoomRenderer({ gl, textureImage });
@@ -496,10 +498,12 @@ try {
       }
 
       const actual = render(embedded);
-      require(actual.centralDistinctColors >= 8, 'The embedded image must render varied pixels, not a black or uniformly colored viewport.');
+      require(actual.centralDistinctColors >= 8, 'The actual cylinder view must render varied pixels, not a uniform blank panel.');
       const npot = render(green);
-      require(npot.centre[1] > 100 && npot.centre[0] < 5 && npot.centre[2] < 5,
-        'The NPOT green texture must reach the centre viewport pixel.');
+      require(actual.draws.some(draw=>draw.primitive==='TRIANGLES' && draw.aperture[3]===-2 &&
+        draw.count>100 && !draw.usesTexture), 'The forward aperture must draw shared world triangles without a texture.');
+      require(npot.centralDistinctColors>=8 && actual.png===npot.png,
+        'Changing the decorative texture must leave the entire real cylinder rendering unchanged.');
       const lights = render(green, { eye:[-2.6,2.8,-1.8], target:[-2.6,3.175,-2] });
       require(lights.centre[0] > 100 && lights.centre[1] > 150 && lights.centre[2] > 200,
         'The ceiling luminaire must retain its pale emissive color instead of the green viewport image.');

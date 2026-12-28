@@ -202,8 +202,9 @@ export async function isolatedModules(fixture) {
     (whole, before, quote, specifier) => before + JSON.stringify(replacements.get(specifier) || new URL(specifier, new URL(path, root)).href));
   const verifierUrl = dataUrl(rewrite('sovereignQualifiedSpecialistReviewV1.mjs')) + '#fixture-' + (++fixtureModule);
   replacements.set('./sovereignQualifiedSpecialistReviewV1.mjs', verifierUrl);
+  const signingUrl = dataUrl(rewrite('sovereignSpecialistSigningV1.mjs')) + '#fixture-' + fixtureModule;
   const qualifiedUrl = dataUrl(rewrite('qualifiedSpecialistReviewV1.mjs')) + '#fixture-' + fixtureModule;
   replacements.set('./qualifiedSpecialistReviewV1.mjs', qualifiedUrl);
   const artifactUrl = dataUrl(rewrite('operatorMergeReviewArtifactV1.mjs')) + '#fixture-' + fixtureModule;
-  return { verifier: await import(verifierUrl), qualified: await import(qualifiedUrl), artifact: await import(artifactUrl) };
+  return { signing: await import(signingUrl), verifier: await import(verifierUrl), qualified: await import(qualifiedUrl), artifact: await import(artifactUrl) };
 }

@@ -140,9 +140,42 @@ async function fixtureRecoveryAdapter(f) {
   return (await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))).recoverManualLegacyWorktree;
 }
 
+async function realLegacyWorktree(f) {
+  const execute=promisify(execFile);
+  const run=(cwd,...args)=>execute('git',args,{cwd,windowsHide:true,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}});
+  const s=await f.read();
+  const repoRoot=s.repositoryRoot,tree=s.git.worktreePath;
+  await mkdir(repoRoot,{recursive:true});
+  await run(repoRoot,'init','-q');
+  await writeFile(join(repoRoot,'fixture.txt'),'fixture\n');
+  await run(repoRoot,'add','fixture.txt');
+  await run(repoRoot,'-c','user.name=fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture');
+  await run(repoRoot,'worktree','add','-q','-b',s.git.branch,tree);
+  const head=(await run(repoRoot,'rev-parse','HEAD')).stdout.trim();
+  return {repoRoot,tree,head,run};
+}
+
+for (const [label,reason,change] of [
+  ['different checked-out branch','BRANCH_MISMATCH',async ({run,tree})=>run(tree,'checkout','-qb','retained-by-another-owner')],
+  ['dirty tracked bytes','DIRTY',async ({tree})=>writeFile(join(tree,'fixture.txt'),'retained changes\n')],
+  ['untracked bytes','DIRTY',async ({tree})=>writeFile(join(tree,'retain.txt'),'retain\n')],
+  ['exact clean worktree','EXECUTION_DOMAIN_UNPROVEN',async()=>{}],
+]) test('production fresh migration retains '+label,async t=>{
+  const f=await legacy(t), fixture=await realLegacyWorktree(f), recover=await fixtureRecoveryAdapter(f);
+  const {repoRoot,head,tree,run}=fixture;
+  await change(fixture);
+  const status=async()=>(await run(tree,'status','--porcelain=v1','--untracked-files=normal')).stdout;
+  const before=await readFile(f.statePath,'utf8'), existingStatus=await status();
+  await assert.rejects(recover(id,{paths:{orchestratorRoot:f.root,workspaceRoot:f.workspace,
+    snapshotRoot:f.snapshotRoot,repoRoot},env:{},expectedHead:head}),new RegExp('MANUAL_WORKTREE_'+reason+'$'));
+  assert.equal(await readFile(f.statePath,'utf8'),before);
+  assert.equal(await readFile(f.eventPath,'utf8'),f.log);
+  assert.equal(await status(),existingStatus);
+});
+
 test('production adapter cannot derive migration custody from real malformed RUNNING heartbeats or falsey metadata',async t=>{
-  const f=await legacy(t), recover=await fixtureRecoveryAdapter(f), head='1'.repeat(40);
-  const repoRoot=join(f.workspace,'repo'),now=Date.now();
+  const f=await legacy(t), recover=await fixtureRecoveryAdapter(f);
+  const {repoRoot,head}=await realLegacyWorktree(f),now=Date.now();
   const heartbeat=activeClaim=>createMissionWorkerHeartbeatRecord({
     timestampUtc:new Date(now).toISOString(),workerStartedAtUtc:new Date(now-10000).toISOString(),
     repositoryRoot:repoRoot,branch:'main',headSha:head,pid:123,launchIdentityId:'2'.repeat(64),
@@ -158,9 +191,6 @@ test('production adapter cannot derive migration custody from real malformed RUN
   const records=[...malformed,...['',0,false,null].map(value=>({...omitted,
     activeTaskId:value,activeReceiptId:value,executionPhase:value}))];
   await mkdir(join(f.workspace,'status'),{recursive:true});
-  const worktree=(await f.read()).git.worktreePath;
-  await mkdir(worktree,{recursive:true});
-  await writeFile(join(worktree,'.git'),'gitdir: test-only-fixture');
   await mkdir(join(f.root,'worker-queue'),{recursive:true});
   const before=await readFile(f.statePath,'utf8');
   for(const record of records){

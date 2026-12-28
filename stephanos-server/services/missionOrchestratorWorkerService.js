@@ -827,7 +827,15 @@ async function publishLockedMissionWorkerAction(state, options = {}) {
         blockers: [error.message], action, path, adapter };
     }
   }
-  const published = admission?.reused !== true && await createImmutableJson(path, queueItem);
+  const reused = admission?.reused === true;
+  const published = !reused && await createImmutableJson(path, queueItem);
+  if (!published && !reused && action.actionKind === 'agent-handoff') {
+    // The immutable write collided after reconciliation. The retained bytes
+    // are not the envelope already proved by that reconciliation. Do not
+    // publish a companion outbox or suggest fresh capacity for this action.
+    return { published: false, publicationIndeterminate: true,
+      reason: 'pending-queue-create-collision', action, path, adapter };
+  }
   const admittedGrant = admission?.item?.actionGrant;
   const capacityAdmission = {
     // Canonical context adoption applies only to the complete capacity-grant
@@ -1031,7 +1039,7 @@ export async function publishNextMissionWorkerAction(options = {}) {
       }
     }
     const result = await publishMissionWorkerAction(actionState, options);
-    if (result.published || grant) {
+    if (result.published || result.publicationIndeterminate === true || grant) {
       return {
         ...result,
         repairStarted: repairStarted || result.repairStarted,

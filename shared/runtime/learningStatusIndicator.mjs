@@ -10,6 +10,7 @@ import { flywheelLearningEngine } from './flywheelLearningEngine.mjs';
 const LEARNING_STATUS_SELECTOR = '.launcher-learning-status';
 const UPDATE_INTERVAL_MS = 30_000; // Update every 30 seconds
 let learningStatusUpdateTimer = null;
+const renderedLearningStatus = new WeakMap();
 
 /**
  * Create and inject learning status indicator into launcher header
@@ -70,7 +71,11 @@ export function updateLearningStatus(indicator) {
     html = '<span class="learning-badge learning">🧠 Learning in progress...</span>';
   }
 
-  indicator.innerHTML = html;
+  const previous = renderedLearningStatus.get(indicator);
+  if (!previous || previous.html !== html || indicator.innerHTML !== previous.serialized) {
+    indicator.innerHTML = html;
+    renderedLearningStatus.set(indicator, { html, serialized: indicator.innerHTML });
+  }
 
   // Update badge on Flywheel tile if exists
   updateFlywheelTileBadge(status);

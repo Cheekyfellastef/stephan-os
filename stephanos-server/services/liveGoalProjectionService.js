@@ -112,8 +112,18 @@ export function buildLiveGoalProjection(input = {}) {
 export async function readLiveGoalProjection(options = {}) {
   const now = options.now instanceof Date ? options.now : new Date();
   const updateStatus = options.updateStatus || await readWorkspaceUpdateStatus(options.updateStatusOptions || {});
-  const buildConciergeGoals = options.buildConciergeGoals || await readBuildConciergeGoalReceipts(options.buildConciergeGoalOptions || {});
-  const importedGoals = options.importedGoals || await readImportedGoalReceipts(options.goalIngestionOptions || {});
+  // The two local receipt directories are independent read-only inputs.
+  // Bound overlap to these two scans; keep GitHub/mission ordering unchanged.
+  const [createdReceiptResult, importedReceiptResult] = await Promise.allSettled([
+    options.buildConciergeGoals || readBuildConciergeGoalReceipts(options.buildConciergeGoalOptions || {}),
+    options.importedGoals || readImportedGoalReceipts(options.goalIngestionOptions || {}),
+  ]);
+  // Do not release the projection reader while either local scan is active.
+  // Retain the original sequential error precedence (created before imported).
+  if (createdReceiptResult.status === 'rejected') throw createdReceiptResult.reason;
+  if (importedReceiptResult.status === 'rejected') throw importedReceiptResult.reason;
+  const buildConciergeGoals = createdReceiptResult.value;
+  const importedGoals = importedReceiptResult.value;
   const githubTelemetry = options.githubTelemetry || await readGithubTelemetry(options.githubTelemetryOptions || {});
   const missionOperationsFeed = options.missionOperationsFeed || await readMissionOperations({ ...(options.missionOperationsOptions || {}), updateStatus, buildConciergeGoals, importedGoals, githubTelemetry, includeLiveGoalProjection: false, now });
   const backendStatus = options.backendStatus || { status: 'live', ok: true, healthRoute: '/api/health', freshness: 'request-generated', diagnostics: buildHealthDiagnostics(process.env, null, {}) };

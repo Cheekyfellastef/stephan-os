@@ -300,6 +300,8 @@ export async function startBattleBridgePublisherLoopForBackend(input = {}) {
   }
   const expectedRepositoryRoot = input.repoRoot;
   const expectedHeadSha = String(input.env?.STEPHANOS_BACKEND_SOURCE_HEAD || '').trim().toLowerCase();
+  // A failed discovery must never delay health publication or mark it unhealthy.
+  const shutdown = new AbortController();
   const loop = createBattleBridgeSupervisorStartupPublisher({
     root: validation.root,
     repoRoot: input.repoRoot,
@@ -310,6 +312,17 @@ export async function startBattleBridgePublisherLoopForBackend(input = {}) {
       await refreshBackendPublisherCanonicalV1({
         repoRoot: input.repoRoot, workspaceRoot: validation.root, timestampUtc,
       });
+      if (process.platform === 'win32' && /^[a-f0-9]{40}$/.test(expectedHeadSha) && !shutdown.signal.aborted) {
+        void import('./dreamBubble.mjs').then(({ offerDream }) => offerDream({
+          root: validation.root, head: expectedHeadSha, signal: shutdown.signal,
+          workerIdle: async () => {
+            const worker = await readWorkspaceJson(validation.root, ['status', 'mission-orchestrator-worker-heartbeat.json']);
+            if (worker?.lastTickVerdict !== 'MISSION_WORKER_TICK_PASS') return false;
+            const proof = projectMissionWorkerHeartbeat(worker, { expectedRepositoryRoot, expectedHeadSha });
+            return proof.valid && proof.fresh;
+          },
+        })).catch(() => console.warn('Dream Bubble unavailable'));
+      }
       return buildBattleBridgePublisherLiveSliceFromWorkspace(validation.root, {
         timestampUtc, expectedRepositoryRoot, expectedHeadSha,
       });
@@ -321,6 +334,6 @@ export async function startBattleBridgePublisherLoopForBackend(input = {}) {
     reason: 'BATTLE_BRIDGE_PUBLISHER_LOOP_STARTED',
     workspaceRoot: validation.root,
     loop,
-    stop: () => loop.stop(),
+    stop: () => { shutdown.abort(); return loop.stop(); },
   });
 }

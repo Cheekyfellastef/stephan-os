@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { projectExternalMergeExecutionObligationV1 } from '../../shared/agents/externalMergeObservationV1.mjs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { readFileSync, readdirSync, lstatSync } from 'node:fs';
+import { readFileSync, readdirSync, lstatSync, realpathSync } from 'node:fs';
 import { readExecutionReceiptHistory } from '../../shared/agents/executionReceiptV1.mjs';
 import { readFile } from 'node:fs/promises';
 
@@ -342,6 +342,49 @@ export async function finalizeExistingOriginalProgrammeCreation(input, {
   });
 }
 
+// Read-only retention preflight; never an execution exclusion proof. Run
+// only inside the original mission/lease locks, after exact preimage checks.
+function assertManualLegacyWorktreeRetention(identity, repoRoot) {
+  const fail = code => { throw new Error('MANUAL_WORKTREE_' + code); };
+  const {branch,worktreePath} = identity || {};
+  if (typeof branch !== 'string' || !branch || typeof worktreePath !== 'string'
+      || !path.isAbsolute(worktreePath) || typeof repoRoot !== 'string' || !path.isAbsolute(repoRoot))
+    fail('IDENTITY_UNPROVEN');
+  const canonical = candidate => {
+    try {
+      const resolved = realpathSync.native(candidate);
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    } catch { return null; }
+  };
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  const git = (...args) => {
+    const result = spawnSync('git',['--no-optional-locks','-c','core.fsmonitor=false',...args],{
+      cwd:worktreePath,env,encoding:'utf8',shell:false,windowsHide:true,timeout:5_000,maxBuffer:64*1024,
+    });
+    if (result.error || result.status !== 0 || typeof result.stdout !== 'string') fail('IDENTITY_UNPROVEN');
+    return result.stdout;
+  };
+  let worktreeCanonical,commonCanonical;
+  try {
+    if (lstatSync(worktreePath).isDirectory() && lstatSync(path.join(worktreePath,'.git')).isFile()
+        && lstatSync(path.join(repoRoot,'.git')).isDirectory()) {
+      worktreeCanonical=canonical(worktreePath);
+      commonCanonical=canonical(path.join(repoRoot,'.git'));
+    }
+  } catch {}
+  if (!worktreeCanonical || !commonCanonical
+      || canonical(git('rev-parse','--show-toplevel').trim()) !== worktreeCanonical
+      || canonical(git('rev-parse','--path-format=absolute','--git-common-dir').trim()) !== commonCanonical)
+    fail('IDENTITY_UNPROVEN');
+  // Prefer the branch mismatch over dirt: the worktree may belong to a different
+  // original owner, and must not be reset or checked out to clear this failure.
+  const readBranch = () => git('branch','--show-current').trim();
+  if (readBranch() !== branch) fail('BRANCH_MISMATCH');
+  if (git('status','--porcelain=v1','-z','--untracked-files=normal','--ignore-submodules=none') !== '')
+    fail('DIRTY');
+  if (readBranch() !== branch) fail('BRANCH_MISMATCH');
+}
+
 export async function recoverManualLegacyWorktree(missionId, { paths, env, expectedHead }) {
   if (!MANUAL_RECOVERY.has(missionId) || !SHA_40.test(expectedHead))
     throw new Error('MANUAL_WORKTREE_BINDING_REQUIRED');
@@ -351,7 +394,8 @@ export async function recoverManualLegacyWorktree(missionId, { paths, env, expec
   return reconcileManualWorktreeParking(missionId, {
     root:paths.orchestratorRoot, snapshotRoot:paths.snapshotRoot, stateSha256, journalSha256,
     withLeaseGuard: operation => withOriginalSourceLeaseFenceGuard(operation,context),
-    async withMigrationObservation() {
+    async withMigrationObservation(_operation, {branch,worktreePath}) {
+      assertManualLegacyWorktreeRetention({branch,worktreePath},paths.repoRoot);
       // No authenticated producer currently proves this original signed
       // execution domain quiescent. Heartbeat omissions are UNREPORTED, not
       // custody. Keep fresh lifecycle migration held; committed projection
@@ -359,6 +403,7 @@ export async function recoverManualLegacyWorktree(missionId, { paths, env, expec
       throw new Error('MANUAL_WORKTREE_EXECUTION_DOMAIN_UNPROVEN');
     },
     async assertIdle(state) {
+      assertManualLegacyWorktreeRetention({branch:state.git?.branch,worktreePath:state.git?.worktreePath},paths.repoRoot);
       const nowUtc = new Date().toISOString();
       const lease = await readSourceMutationLease({...context,nowUtc});
       if (!lease.ok || lease.present !== false) return false;
@@ -1749,7 +1794,11 @@ export async function ensureCriticalBacklogMission(options = {}) {
     listMissions,
     publishProjection,
     readCapacityRouting,
-    dispatchElasticBuilds: normalized.dispatchElasticBuilds ?? dispatchElasticGoalBuildsFromCanonicalMain,
+    dispatchElasticBuilds: normalized.dispatchElasticBuilds ?? ((admission, routing) =>
+      dispatchElasticGoalBuildsFromCanonicalMain(admission, {
+        ...routing,
+        nativeProgrammeConstructionHost: normalized.nativeProgrammeConstructionHost,
+      })),
   });
   const projectedResult = selfHostingPolicyActive && result?.projection
     ? Object.freeze({ ...result, projection: decorateProjection(result.projection) })

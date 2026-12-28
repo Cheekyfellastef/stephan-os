@@ -92,7 +92,7 @@ function setPictureFabricSources(img, concept, origin) {
     if (sources[0]) sources[0].srcset = hero;
     if (sources[1]) sources[1].srcset = `${panel} 1x, ${hero} 2x`;
     img.src = panel;
-    img.srcset = `${thumb} 640w, ${panel} 1920w, ${hero} 3840w`;
+    img.srcset = `${thumb} 640w, ${panel} ${concept.mediaDimensions?.panel.width || 1920}w, ${hero} ${concept.mediaDimensions?.hero.width || 3840}w`;
   } else {
     img.removeAttribute('srcset');
     img.src = thumb;
@@ -122,8 +122,8 @@ async function setPictureBundledSources(img, concept) {
   img.src = panel;
   img.srcset = [
     thumb ? `${thumb} 640w` : '',
-    `${panel} 1920w`,
-    hero ? `${hero} 3840w` : '',
+    `${panel} ${concept.mediaDimensions?.panel.width || 1920}w`,
+    hero ? `${hero} ${concept.mediaDimensions?.hero.width || 3840}w` : '',
   ].filter(Boolean).join(', ');
   return true;
 }
@@ -180,8 +180,11 @@ function installBrowserResilience() {
 
     const runtime = await transportPromise;
     let ok = false;
+    // These additions use the Atlas's byte-preserving bundled AVIF format.
+    // The live media backend need not know the new catalog before rollout.
+    const transport = concept.bundledMedia ? 'bundled' : runtime.mode;
     try {
-      if (runtime.mode === 'fabric' && runtime.origin) {
+      if (transport === 'fabric' && runtime.origin) {
         setPictureFabricSources(img, concept, runtime.origin);
         ok = true;
       } else {
@@ -196,7 +199,7 @@ function installBrowserResilience() {
       return;
     }
     img.dataset.mediaResolved = 'true';
-    img.dataset.mediaTransport = runtime.mode;
+    img.dataset.mediaTransport = transport;
   }
 
   function scan(root) {
