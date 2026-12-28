@@ -1,3 +1,4 @@
+import { vrTransportEvidenceBlockers } from './vrTransportEvidenceV1.mjs';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import path from 'node:path';
 
@@ -587,10 +588,30 @@ export function evaluateStarfield2VrTitleScreenAdmission({
   }
   if (profile) {
     add(blockers, profile.selectedProvider !== 'starfield2vr', 'title-admission-selected-provider-mismatch');
-    add(blockers, profile.transport !== 'meta-air-link', 'title-admission-transport-mismatch');
-    // A stopped XR runtime is expected during terminal readback. The signed
-    // admission and exact native producer already bound the live launch route.
-    if (phase !== 'complete') bindRuntime(profile, observations, blockers);
+    // The route is covered by the existing producer signature. Never infer
+    // Virtual Desktop or physical input from a running client alone.
+    if (profile.transport === 'virtual-desktop' || admission?.xrRoute !== undefined) {
+      const route = admission?.xrRoute;
+      const adapter = observations?.titleScreenAdapter;
+      blockers.push(...vrTransportEvidenceBlockers({
+        profile, route, observed: { ...observations?.xrRuntimeFiles, child: adapter?.observation?.xrChild },
+        attemptId: admission?.attemptId, sessionId: admission?.hostBinding?.sessionId,
+        nowMs, phase, process: adapter?.observation?.process,
+      }));
+      const proxy = Array.isArray(admission?.candidate?.files)
+        ? admission.candidate.files.find(file => file?.role === 'injection-proxy') : null;
+      add(blockers, profile.controller !== 'physical-xbox' || route?.controller !== 'physical-xbox'
+        || route?.physicalXboxConnected !== true || route?.inputMode !== 'gamepad'
+        || route?.stereoMode !== 'full-stereo' || route?.proxySha256 !==
+          text(proxy?.sha256,64).toLowerCase()
+        || !SHA256.test(text(route?.proxySha256,64)), 'title-admission-xbox-profile-mismatch');
+      add(blockers, profile.transport === 'virtual-desktop' && observations?.airLinkSession?.simulated === true,
+        'title-admission-vd-simulation-conflict');
+    }
+    if (profile.transport !== 'virtual-desktop') {
+      add(blockers, profile.transport !== 'meta-air-link', 'title-admission-transport-mismatch');
+      if (phase !== 'complete') bindRuntime(profile, observations, blockers);
+    }
     bindSlotReceipt(admission, observations, blockers, requireSlotReceipt, phase);
   }
   const observedAdapter = validAdapter(admission, observations, phase, nowMs, blockers);

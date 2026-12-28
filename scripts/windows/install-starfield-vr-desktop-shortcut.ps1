@@ -231,6 +231,7 @@ $shortcutSourcePaths = @(
     'scripts/windows/starfield2vr-title-observer.ps1',
     'scripts/windows/starfield2vr-title-process-exit-witness.cs',
     'scripts/windows/starfield2vr-title-screen-adapter.ps1',
+    'shared/agents/vrTransportEvidenceV1.mjs',
     'shared/agents/starfield2VrTitleScreenAdmissionV1.mjs'
 )
 if ($EnableStarfield2VrAttendedFourthCard) {

@@ -1,3 +1,4 @@
+import { bindNativeProgrammePrHeadClaim } from './elasticPrHeadLeaseService.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -2448,7 +2449,7 @@ function programmeReservationFixture(root) {
   const host = overrides=>createProgrammeConstructionAuthority({...adapters,...overrides});
   const issue = (api, candidate=lane)=>api.issueLease(api.evaluateAdmission(candidate,inventory),
     {laneId:candidate.id,issuedAt,expiresAt,inventorySnapshot:inventory});
-  return {assignment,lane,host,issue,records,commits:()=>commits};
+  return {assignment,lane,host,issue,records,adapters,commits:()=>commits};
 }
 
 test('pre-PR reservation persists the intent, reconciles lost acknowledgement, and issues only once', async t => {
@@ -2758,8 +2759,17 @@ test('an ordinary PR claim cannot race ahead of pre-PR readback or infer release
     f.records.set(issued.reservationId, {...released, bindingSha256:'0'.repeat(64)});
     await blocked(host);
     f.records.set(issued.reservationId, released);
-    const restarted = f.host({repoRoot});
-    const allowed = await restarted.claimSourceMutationLease(input, options);
+    const bind = overrides => bindNativeProgrammePrHeadClaim({...f.adapters,...overrides}, {root,repoRoot});
+    const invalid = await bindNativeProgrammePrHeadClaim(null, {root,repoRoot})(input, options);
+    assert.equal(invalid.reason, 'NATIVE_PROGRAMME_CONSTRUCTION_HOST_UNAVAILABLE');
+    f.records.set(issued.reservationId, {...released, bindingSha256:'0'.repeat(64)});
+    const foreign = await bind()(input, options);
+    assert.equal(foreign.reason, 'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL');
+    f.records.set(issued.reservationId, original);
+    const expired = await bind({nowMs:()=>Date.parse(original.expiresAt)})(input, options);
+    assert.equal(expired.reason, 'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL');
+    f.records.set(issued.reservationId, released);
+    const allowed = await bind()(input, options);
     assert.equal(allowed.claimed, true, allowed.reason);
     assert.equal(f.commits(), 1);
   });
@@ -2813,3 +2823,71 @@ for (const unavailable of ['missing', 'throwing']) {
     });
   });
 }
+
+test('pre-PR assignment-reader outage after CAS retains typed original custody and recovers without a second write', async t => {
+  const root=await mkdtemp(path.join(os.tmpdir(),'programme-reservation-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const f=programmeReservationFixture(root);
+  let commits=0;
+  let unavailable=false;
+  const host=f.host({
+    readAuthenticatedAssignment:async()=> {
+      if (unavailable) throw new Error('fixture native assignment reader unavailable');
+      return f.assignment;
+    },
+    reserveConstructionLane:async request => {
+      commits++; unavailable=true;
+      const {reservationId,bindingSha256,expectedInventoryFingerprint,lease,lane}=request;
+      f.records.set(reservationId,{reservationId,bindingSha256,lane,inventoryFingerprint:expectedInventoryFingerprint,
+        authenticated:true,immutable:true,active:true,issuedAt:lease.issuedAt,expiresAt:lease.expiresAt});
+      return {accepted:true};
+    },
+  });
+  const error=await f.issue(host).then(()=>null,e=>e);
+  assert.equal(error.code,'CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN');
+  assert.match(error.reservationId,/^prepr-[a-f0-9]{64}$/);
+  const held=await host.inspectReservationAttempt(f.lane.id,f.assignment.revision);
+  assert.equal(held.effect,'UNPROVEN');
+  assert.equal(held.reservationId,error.reservationId);
+  assert.equal(held.sourceMutationAllowed,false);
+  unavailable=false;
+  const recovered=await host.inspectReservationAttempt(f.lane.id,f.assignment.revision);
+  assert.equal(recovered.effect,'ACTIVE_RESERVATION_OBSERVED');
+  assert.equal(recovered.leaseIssued,false);
+  await assert.rejects(f.issue(host),{code:'CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL'});
+  assert.equal(commits,1);
+});
+
+test('pre-PR worker admission requires exact authenticated action affinity, not caller or journal JSON', async t => {
+  const root=await mkdtemp(path.join(os.tmpdir(),'programme-worker-admission-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const f=programmeReservationFixture(root);
+  const grant={schemaVersion:'stephanos.mission-worker-action-grant.v1',
+    grantId:'grant-test', controllerId:'durable-flywheel-controller', sourceRevision:f.lane.baseSha,
+    missionId:f.lane.id, missionRevision:3, currentPhase:'AGENT_IMPLEMENTATION',
+    actionId:'action-fixture', actionKind:'agent-handoff', adapter:'openclaw-github-readonly',
+    operation:'fixture', providerRouteIntent:'AUTO', capacityRoute:'CODEX_WORK',
+    capacityReceiptId:'fixture-capacity', capacityProofRefs:['proofs/worker.json'],
+    workerId:'fixture-worker', laneId:f.lane.id, repository:f.assignment.repository,
+    issueNumber:f.assignment.issueNumber, prNumber:null, branch:f.lane.branch, headSha:null,
+    boundedActionCount:1, mergeAuthority:false, leaseSeizureAllowed:false};
+  const issued=await f.issue(f.host());
+  const original=f.records.get(issued.reservationId);
+  const match=(host=f.host(),input=grant)=>host.inspectPrePrWorkerAdmission(input);
+  assert.equal((await match()).admissionProven,false,'reservation identity alone is not worker authority');
+  f.records.set(issued.reservationId,{...original,workerActionGrant:grant});
+  assert.equal((await match()).admissionProven,true);
+  assert.equal((await match()).sourceMutationAllowed,false);
+  for (const change of [{workerId:'foreign'},{adapter:'foreign'},{actionId:'another-action'},
+    {sourceRevision:f.lane.headSha},{capacityReceiptId:'rotated'},{missionRevision:4},{headSha:f.lane.headSha}]) {
+    assert.equal((await match(f.host(),{...grant,...change})).admissionProven,false);
+  }
+  const stale=f.host({nowMs:()=>Date.parse(f.assignment.expiresAt)});
+  assert.equal((await match(stale)).admissionProven,false);
+  const drift=f.host({readAuthenticatedAssignment:async (_,revision)=>
+    revision===undefined ? {...f.assignment, revision:4} : f.assignment});
+  assert.equal((await match(drift)).admissionProven,false);
+  f.records.set(issued.reservationId,{...original,workerActionGrant:grant,authenticated:false});
+  assert.equal((await match()).admissionProven,false);
+  assert.equal(f.commits(),1,'observation cannot mint or replay a reservation');
+});

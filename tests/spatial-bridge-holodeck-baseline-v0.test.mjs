@@ -55,7 +55,14 @@ test('Holodeck room geometry includes the chamber and first idea cube', () => {
   assert.equal(geometry.positions.length, geometry.vertexCount * 3);
   assert.deepEqual(geometry.ideaCube.center, [0, 0.9166, -2.2]);
   assert.equal(geometry.ideaCube.size, 0.057);
-  assert.equal(geometry.room.frontZ, -6);
+  const {room: {halfWidth, frontZ, backZ}, solidPositions} = geometry;
+  assert.deepEqual({halfWidth, frontZ, backZ}, {halfWidth: 10, frontZ: -15, backZ: 3});
+  assert.equal(2 * halfWidth * (backZ - frontZ), 360);
+  const floors = new Set();
+  for (let i = 0; i < solidPositions.length; i += 3) {
+    if (solidPositions[i + 1] === 0) floors.add(solidPositions[i] + ',' + solidPositions[i + 2]);
+  }
+  for (const corner of ['-10,-15', '10,-15', '-10,3', '10,3']) assert.ok(floors.has(corner), 'missing rendered floor corner ' + corner);
   assert.equal(geometry.room.height, 3.2);
 });
 
@@ -216,7 +223,7 @@ test('actual page projection cannot enable Enter or replace session reason while
   const end = html.indexOf('    async function refreshCapabilities(', start);
   assert.ok(start > 0 && end > start);
   let busy = true;
-  const context = vm.createContext({ lastCapability: null,
+  const context = vm.createContext({ lastCapability: null, livingWorld: null,
     workspaceEntry: { isBusy: () => busy }, enterButton: { disabled: true },
     webxrStatus: {}, deviceStatus: {}, sessionReason: { textContent: 'active session' },
   });
@@ -226,4 +233,10 @@ test('actual page projection cannot enable Enter or replace session reason while
   busy = false;
   context.apply({ immersiveSupported: true, device: 'browser', reason: 'available' });
   assert.equal(context.enterButton.disabled, false); assert.equal(context.sessionReason.textContent, 'available');
+  context.livingWorld = {};
+  context.apply({ immersiveSupported: true, device: 'browser', reason: 'available' });
+  assert.equal(context.enterButton.disabled, true, 'upper living deck owns the desktop canvas');
+  context.livingWorld = null;
+  context.apply({ immersiveSupported: true, device: 'browser', reason: 'available' });
+  assert.equal(context.enterButton.disabled, false);
 });

@@ -47,6 +47,7 @@ export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS = Object.freeze([
   UI_HEALTH_SNAPSHOT_ACTION,
   'publish-controller-activity',
   'repair-ui-4173',
+  'reviewer-install-preflight',
   SPATIAL_PREPARE_ACTION,
   'restart-stephanos-runtime',
   'status-recovery-mesh',
@@ -379,7 +380,7 @@ function sovereignCommanderRepairEnvelopeRequired(command = {}) {
 }
 
 export function sovereignCommanderRemoteNetworkTimeoutMs(command = {}, requestedTimeoutMs) {
-  const fallbackMs = command.remoteAction === SPATIAL_PREPARE_ACTION
+  const fallbackMs = [SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight'].includes(command.remoteAction)
     ? SOVEREIGN_SPATIAL_PREPARE_NETWORK_TIMEOUT_MS
     : sovereignCommanderRepairEnvelopeRequired(command)
       ? SOVEREIGN_COMMANDER_REMOTE_REPAIR_NETWORK_TIMEOUT_MS
@@ -2687,6 +2688,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
     }
     const invalidAction = remotePlan.find((actionId) => (
       actionId === 'status'
+      || actionId === 'reviewer-install-preflight'
       || actionId === SPATIAL_PREPARE_ACTION
       || actionId === 'sovereign-windows-reviewer-calibration'
       || actionId === 'search-project'
@@ -4440,6 +4442,8 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
           }
           : shape.command.remoteAction === 'sovereign-windows-reviewer-calibration'
             ? { actionId: shape.command.remoteAction, reviewIdentity: shape.command.reviewIdentity }
+            : shape.command.remoteAction === 'reviewer-install-preflight'
+              ? { actionId: 'reviewer-install-preflight', expectedMain: shape.expectedHead }
             : shape.command.remoteAction === SPATIAL_PREPARE_ACTION
               ? { actionId: SPATIAL_PREPARE_ACTION, expectedMain: shape.expectedHead }
             : { actionId: shape.command.remoteAction },
@@ -4447,6 +4451,26 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
   }, sessionId);
   if (!actionCall.ok) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_MAINTENANCE_FAILED', { status: actionCall.status });
+  }
+  if (shape.command.remoteAction === 'reviewer-install-preflight') {
+    const envelope = findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);
+    const execution = envelope?.structuredContent;
+    const receipt = parseReviewerPreflightV1(execution?.stdout, shape.expectedHead);
+    if (!receipt || envelope?.command?.plan?.processId !== 'reviewer-install-preflight'
+        || envelope.command.plan.expectedMain !== shape.expectedHead || envelope.ok !== true
+        || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+        || typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash)
+        || execution.status !== 0 || execution.signal || execution.errorCode) {
+      return fail('REVIEWER_PREFLIGHT_UNPROVEN', { remoteAction: shape.command.remoteAction,
+        publicReceiptSafe: true, secretMaterialReturned: false });
+    }
+    const result = Object.freeze({ ok: true, finalVerdict: 'REVIEWER_SOURCE_RECONSTRUCTED',
+      remoteAction: shape.command.remoteAction, sourceHead: shape.expectedHead,
+      processId: shape.command.remoteAction, status: 0, proofHash: envelope.proofHash,
+      reviewerPreflight: receipt, vendorMeterRequired: false, arbitraryShellAllowed: false,
+      mergeAuthority: false, pcRestartAuthority: false, publicReceiptSafe: true, secretMaterialReturned: false });
+    return Object.freeze({ ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION, requestId: text(shape.command.requestId), result });
   }
   if (shape.command.remoteAction === SPATIAL_PREPARE_ACTION) {
     const raw = actionCall.body?.result?.structuredContent;
@@ -5476,4 +5500,20 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     maintenance: projection,
     result: maintenanceResult,
   });
+}
+
+export function parseReviewerPreflightV1(stdout, expectedHead) {
+  if (typeof stdout !== 'string' || stdout.length > 1024 ||
+      typeof expectedHead !== 'string' || !/^[a-f0-9]{40}$/.test(expectedHead)) return null;
+  const line = stdout.replace(/\r?\n$/, '');
+  try {
+    const r = JSON.parse(line);
+    if (typeof r.sourceTree !== 'string' || !/^[a-f0-9]{40}$/.test(r.sourceTree) ||
+        typeof r.artifactSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.artifactSha256) ||
+        !Number.isSafeInteger(r.bytes) || r.bytes < 1 || r.bytes > 16777216) return null;
+    const safe = { state: 'SOURCE_RECONSTRUCTED', sourceHead: expectedHead,
+      sourceTree: r.sourceTree, artifactSha256: r.artifactSha256, bytes: r.bytes,
+      installedByAction: false, approvalGranted: false, enrolledByAction: false };
+    return JSON.stringify(safe) === line ? Object.freeze(safe) : null;
+  } catch { return null; }
 }

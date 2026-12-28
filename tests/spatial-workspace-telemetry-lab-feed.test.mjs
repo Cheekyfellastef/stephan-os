@@ -93,29 +93,51 @@ test('the VR Research Lab entry clears old evidence when waiting or offline and 
     assert.match(node('summary').textContent, summaryRegex);
     assert.match(node('provenance').textContent, provenanceRegex);
   };
-  show(/89\.5.*fps/i, 'READY', /first-run/);
-  assert.equal(node('metrics').children.length, 5);
+  const metricLines = () => node('metrics').children.map((child) => child.textContent);
+  const evidenceLimits = [
+    'Headset refresh rate and delivered FPS: not measured by this feed.',
+    'Compositor drops and reprojection: not measured by this feed.',
+    'CPU vs GPU bottleneck: unclassified (no matched CPU and GPU timings).',
+  ];
+  const assertSampleMetrics = ({ historical = false } = {}) => {
+    const lines = metricLines();
+    assert.equal(lines.length, 9);
+    assert.equal(lines[1], 'App frame intervals: longest 16.10 ms; average 14.00 ms.');
+    assert.match(lines[2], historical
+      ? /^Historical app pacing: no frame gap of 50 ms or more.*does not rule out headset stutter/
+      : /^App pacing: no frame gap of 50 ms or more.*does not rule out headset stutter/);
+    assert.deepEqual(lines.slice(3, 6), evidenceLimits);
+    assert.match(lines[0], /Pose frames: 98; missing pose: 2/);
+    assert.match(lines[6], /XR input sources: 2/);
+    assert.match(lines[7], /Select events: 1/);
+    assert.match(lines[8], /Bounded runtime errors: 0/);
+  };
+
+  show(/89\.5.*estimated app fps/i, 'READY', /first-run/);
+  assertSampleMetrics();
 
   mode = report('ready');
   await tick();
   show(/waiting for a quest/i, 'WAITING', /^$/);
   assert.equal(panel.dataset.spatialTelemetry, 'waiting');
-  assert.deepEqual(node('metrics').children.map((x) => x.textContent), ['No immersive telemetry yet.']);
+  assert.deepEqual(metricLines(), ['No immersive telemetry yet.', ...evidenceLimits]);
 
   mode = report('stale', sample('historical-run', 72));
   await tick();
   show(/historical.*72\.0.*estimated app fps/i, 'STALE', /historical-run/);
+  assertSampleMetrics({ historical: true });
 
   mode = new Error('offline fixture');
   await tick();
   show(/telemetry unavailable/i, 'OFFLINE', /^$/);
   assert.equal(panel.dataset.spatialTelemetry, 'unavailable');
-  assert.deepEqual(node('metrics').children.map((x) => x.textContent), ['No immersive telemetry yet.']);
+  assert.deepEqual(metricLines(), ['No immersive telemetry yet.', ...evidenceLimits]);
   assert.equal(globalThis.__STEPHANOS_SPATIAL_WORKSPACE_TELEMETRY__, undefined);
 
   mode = report('ready', sample('recovery-run', 85));
   await tick();
   show(/85\.0.*estimated app fps/i, 'READY', /recovery-run/);
-  assert.equal(node('metrics').children.length, 5);
+  assertSampleMetrics();
+  assert.doesNotMatch(node('provenance').textContent, /first-run|historical-run/);
   assert.equal(callCount, 5);
 });

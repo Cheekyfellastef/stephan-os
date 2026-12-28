@@ -1,3 +1,4 @@
+import { missionWorkerActionGrantsMatchV1 } from '../../shared/agents/missionOrchestratorWorker.mjs';
 import { execFile } from 'node:child_process';
 import { projectPrimaryOwnerCommentReadRequirementV1, goalEstateCoversPrimaryOwnerCommentReadV1, projectRequestedPrimaryOwnerEvidenceV1 } from '../../shared/agents/goalAdmissionRequiredTestsV1.mjs';
 import { createHash } from 'node:crypto';
@@ -1500,29 +1501,22 @@ function codexBuildCapacityProven(status, nowUtc) {
   );
 }
 
-function chatgptGithubBuildCapacityProven(record, nowUtc) {
-  if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
+// The current canonical status can retire an otherwise unexpired receipt.
+// Do not detach nested positive evidence from its current worker or slot.
+export function currentReadyBuildLaneCapacityReceipt(record, { statusId, route, nowUtc, staleAfterMs } = {}) {
+  if (!record || record.kind !== SHARED_WORKSPACE_RECORD_KINDS.STATUS
+      || !statusId || record.statusId !== statusId || record.status !== 'READY') return null;
   const receipt = record.capacityReceipt;
-  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return false;
-  const firstTaskClass = list(receipt.supportedTaskClasses)[0];
-  if (!firstTaskClass) return false;
-  const recordValidation = validateSharedWorkspaceRecord(record, {
-    nowMs: Date.parse(nowUtc),
-    staleAfterMs: OPENAI_CAPACITY_MAX_AGE_MS,
+  if (!receipt || receipt.route !== route || receipt.workerId !== record.participantId
+      || Date.parse(record.timestampUtc) !== Date.parse(receipt.observedAtUtc)) return null;
+  const recordProof = validateSharedWorkspaceRecord(record, { nowMs: Date.parse(nowUtc), staleAfterMs });
+  const receiptProof = validateBuildLaneCapacityReceipt(receipt, {
+    repository: receipt.repository, taskClass: list(receipt.supportedTaskClasses)[0],
+    nowUtc, sourceHead: receipt.sourceHead,
   });
-  const receiptValidation = validateBuildLaneCapacityReceipt(receipt, {
-    repository: receipt?.repository,
-    taskClass: firstTaskClass,
-    nowUtc,
-    sourceHead: '',
-  });
-  return Boolean(
-    recordValidation.valid
-    && recordValidation.stale !== true
-    && record?.statusId === 'chatgpt-github-build-capacity-current'
-    && text(record?.status).toUpperCase() === 'READY'
-    && receiptValidation.valid
-  );
+  // This is a typed liveness prefilter, not source/operation authority. The
+  // router still checks exact target, provenance and mission compatibility.
+  return recordProof.valid && !recordProof.stale && receiptProof.valid ? receipt : null;
 }
 
 export async function readMissionControllerCapacityRoutingInput({
@@ -1550,17 +1544,27 @@ export async function readMissionControllerCapacityRoutingInput({
     return [key, result.present && !result.error ? result.value : null];
   })));
   const codexOpenAiCapacityProven = codexBuildCapacityProven(loaded.codexStatus, nowUtc);
-  const chatgptGithubOpenAiCapacityProven = chatgptGithubBuildCapacityProven(loaded.github, nowUtc);
+  const githubLaneReceipt = currentReadyBuildLaneCapacityReceipt(loaded.github, {
+    statusId: 'chatgpt-github-build-capacity-current', route: 'CHATGPT_GITHUB',
+    nowUtc, staleAfterMs: OPENAI_CAPACITY_MAX_AGE_MS,
+  });
+  const chatgptGithubOpenAiCapacityProven = githubLaneReceipt !== null;
   const forcedOpenAiBlackout = environmentFlag(env?.STEPHANOS_OPENAI_BLACKOUT);
   const openAiBlackout = forcedOpenAiBlackout
     || (!codexOpenAiCapacityProven && !chatgptGithubOpenAiCapacityProven);
   return Object.freeze({
     nowUtc,
     codexStatus: loaded.codexStatus,
-    githubLaneReceipt: loaded.github?.capacityReceipt ?? loaded.github,
-    desktopCommanderLaneReceipt: loaded.commander?.capacityReceipt ?? loaded.commander,
-    sovereignCommanderLaneReceipt: loaded.sovereign?.capacityReceipt ?? loaded.sovereign,
-    forgeLaneReceipt: loaded.forge?.capacityReceipt ?? loaded.forge,
+    githubLaneReceipt,
+    desktopCommanderLaneReceipt: currentReadyBuildLaneCapacityReceipt(loaded.commander, {
+      statusId: 'desktop-commander-build-capacity-current', route: 'DESKTOP_COMMANDER', nowUtc,
+    }),
+    sovereignCommanderLaneReceipt: currentReadyBuildLaneCapacityReceipt(loaded.sovereign, {
+      statusId: 'sovereign-commander-build-capacity-current', route: 'SOVEREIGN_COMMANDER', nowUtc,
+    }),
+    forgeLaneReceipt: currentReadyBuildLaneCapacityReceipt(loaded.forge, {
+      statusId: 'foundry-forge-build-capacity-current', route: 'FOUNDRY_FORGE', nowUtc,
+    }),
     forgeSidecar: loaded.forgeSidecar?.forgeSidecar ?? loaded.forgeSidecar,
     preferNonOpenAi: true,
     openAiBlackout,
@@ -1675,7 +1679,9 @@ export function createProgrammeConstructionAuthority({
         || record.workerId !== 'programme-authority' || record.sequence !== 1
         || record.repository !== 'Cheekyfellastef/stephan-os' || record.state !== 'queued'
         || record.executionId !== reservationId || record.leaseKey !== reservationId) return unknown;
-    const assignment = structuredClone(await readAuthenticatedAssignment(missionId, revision));
+    let assignment;
+    try { assignment = structuredClone(await readAuthenticatedAssignment(missionId, revision)); }
+    catch { return unknown; }
     const lane = assignment?.lane;
     const inventoryHash = record.proofRefs[1]?.match(/^inventory-([a-f0-9]{64})$/)?.[1];
     if (!inventoryHash || !lane || assignment.missionId !== missionId || assignment.revision !== revision
@@ -1702,7 +1708,7 @@ export function createProgrammeConstructionAuthority({
         && now < Date.parse(observed.expiresAt)) effect = 'ACTIVE_RESERVATION_OBSERVED';
     if (observed.active === false && observed.disposition === 'REFUSED') effect = 'REFUSAL_OBSERVED';
     if (observed.active === false && observed.disposition === 'RELEASED') effect = 'RELEASE_OBSERVED';
-    return {reservationId, effect, lane};
+    return {reservationId, effect, lane, assignment, workerActionGrant:observed.workerActionGrant};
   }
 
 
@@ -1710,6 +1716,39 @@ export function createProgrammeConstructionAuthority({
     const {reservationId, effect} = await observeAttempt(id, revision);
     return Object.freeze({reservationId, effect,
       sourceMutationAllowed:false, leaseIssued:false});
+  }
+
+  // Observation only: a live host must return the complete action grant in
+  // its authenticated immutable reservation readback. The queue and intent
+  // journal are never worker-affinity authorities. This is not execution or
+  // pickup authorisation; the existing worker still owns those boundaries.
+  async function inspectPrePrWorkerAdmission(input) {
+    const verdict = (admissionProven, reason) => Object.freeze({
+      admissionProven, reason, sourceMutationAllowed:false, leaseIssued:false, pickupProven:false,
+    });
+    if (!missionWorkerActionGrantsMatchV1(input, input))
+      return verdict(false, 'PRE_PR_WORKER_GRANT_INVALID');
+    try {
+      const grant=structuredClone(input);
+      if (grant.actionKind !== 'agent-handoff' || grant.prNumber !== null || grant.headSha !== null
+          || grant.laneId !== grant.missionId || !grant.workerId || !grant.capacityReceiptId)
+        return verdict(false, 'PRE_PR_WORKER_GRANT_INVALID');
+      const observed = await observeAttempt(grant.missionId, grant.missionRevision);
+      if (observed.effect !== 'ACTIVE_RESERVATION_OBSERVED')
+        return verdict(false, 'PRE_PR_NATIVE_RESERVATION_UNPROVEN');
+      if (observed.assignment.repository !== grant.repository || observed.assignment.issueNumber !== grant.issueNumber
+          || observed.lane.branch !== grant.branch || observed.lane.baseSha !== grant.sourceRevision
+          || !missionWorkerActionGrantsMatchV1(observed.workerActionGrant, grant))
+        return verdict(false, 'PRE_PR_NATIVE_WORKER_AFFINITY_UNPROVEN');
+      const current = structuredClone(await readAuthenticatedAssignment(grant.missionId));
+      const now = nowMs();
+      if (!isDeepStrictEqual(current, observed.assignment) || !Number.isFinite(now)
+          || now < Date.parse(current.issuedAt) || now >= Date.parse(current.expiresAt))
+        return verdict(false, 'PRE_PR_NATIVE_ASSIGNMENT_NOT_CURRENT');
+      return verdict(true, 'PRE_PR_NATIVE_WORKER_AFFINITY_OBSERVED');
+    } catch {
+      return verdict(false, 'PRE_PR_NATIVE_RESERVATION_UNPROVEN');
+    }
   }
 
   const intentPhase = (id, revision) => 'PRE_PR_RESERVATION_INTENT/' + id + '/' + revision;
@@ -1787,10 +1826,12 @@ export function createProgrammeConstructionAuthority({
       if (decision.status !== 'ADMITTED') throw reconcile(prior.executionId);
     }
     const stillCurrent = async () => {
-      const latest = await readAuthenticatedAssignment(lane.id);
-      const now = nowMs();
-      return isDeepStrictEqual(latest, assignment) && Number.isFinite(now)
-        && now >= Date.parse(lease.issuedAt) && now < Date.parse(lease.expiresAt);
+      try {
+        const latest = await readAuthenticatedAssignment(lane.id);
+        const now = nowMs();
+        return isDeepStrictEqual(latest, assignment) && Number.isFinite(now)
+          && now >= Date.parse(lease.issuedAt) && now < Date.parse(lease.expiresAt);
+      } catch { return false; }
     };
     if (!await stillCurrent()) throw hold('CONSTRUCTION_RESERVATION_ASSIGNMENT_UNPROVEN', reservationId);
     const saved = await appendExecutionReceipt(root, receipt, {repoRoot});
@@ -1827,7 +1868,7 @@ export function createProgrammeConstructionAuthority({
       const seen = await observeAttempt(id, Number(rev), prior);
       return ['REFUSAL_OBSERVED', 'RELEASE_OBSERVED'].includes(seen.effect);
     });
-  return Object.freeze({...authority, inspectReservationAttempt, claimSourceMutationLease:claim});
+  return Object.freeze({...authority, inspectReservationAttempt, inspectPrePrWorkerAdmission, claimSourceMutationLease:claim});
 }
 
 export async function claimSourceMutationLease(input = {}, options = {}) {

@@ -458,3 +458,62 @@ test('Windows native adapter verifies phase-bound terminal journal and real rest
   assert.notEqual(drift.status,0);
   assert.match(JSON.stringify(drift.doc),/title-screen-rollback-live-hash-mismatch/);
 });
+
+function vdFixture(runtime = 'vdxr', overrides = {}) {
+  const fx = fixture();
+  fx.profile.transport = 'virtual-desktop';
+  fx.profile.runtime.openxrRuntime = runtime;
+  fx.profile.controller = 'physical-xbox';
+  delete fx.observations.metaClient;
+  delete fx.observations.airLinkSession;
+  fx.observations.activeOpenXrRuntimePath = 'C:\\Fixture\\runtime.json';
+  fx.observations.xrRuntimeFiles = { manifestSha256: hash('1'), librarySha256: hash('2') };
+  fx.admission.xrRoute = {
+    ...fx.observations.xrRuntimeFiles, transport: fx.profile.transport, openxrRuntime: runtime,
+    active: true, simulated: false, transportSessionId: 'vd-fixture', sessionId: fx.binding.sessionId,
+    attemptId, observedAtUtc: NOW.toISOString(), controller: fx.profile.controller,
+    physicalXboxConnected: true, inputMode: 'gamepad', stereoMode: 'full-stereo', proxySha256: hash('e'),
+    ...overrides,
+  };
+  fx.admission.producer.signatureBase64 = sign(null, titleScreenAdmissionSigningBytes(fx.admission), producerKeys.privateKey).toString('base64');
+  return fx;
+}
+function checkVd(fx) { return evaluateStarfieldVrLaunch(fx.profile, fx.observations, {now:NOW}); }
+for (const runtime of ['vdxr','steamvr']) {
+  test('signed VD physical Xbox title trial via '+runtime, () => {
+    const result = checkVd(vdFixture(runtime));
+    assert.equal(result.ok,true,result.blockers.join(','));
+    assert.equal(result.action,STARFIELD2VR_TITLE_SCREEN_ACTION);
+  });
+}
+for (const [field,value] of Object.entries({
+  sessionId:'wrong',attemptId:'wrong',active:false,simulated:true,observedAtUtc:'2026-12-16T11:58:20Z',
+  manifestSha256:hash('8'),librarySha256:hash('9'),transport:'meta-air-link',openxrRuntime:'meta',
+  physicalXboxConnected:false,controller:'touch',inputMode:'motion',stereoMode:'aer',proxySha256:hash('d'),
+})) test('VD refuses mismatched '+field,()=>assert.equal(checkVd(vdFixture('vdxr',{[field]:value})).ok,false));
+test('VD cannot substitute a profile for signed proof or authorise ordinary gameplay',()=>{
+  const fx=vdFixture();
+  fx.admission.xrRoute.transportSessionId='tampered';
+  assert.equal(checkVd(fx).ok,false);
+  const other=vdFixture();
+  other.observations.titleScreenOnly=false;
+  assert.equal(checkVd(other).ok,false);
+  const missing=vdFixture();
+  delete missing.observations.xrRuntimeFiles;
+  assert.equal(checkVd(missing).ok,false);
+});
+
+test('VR child evidence matches the actual launch and the transport session through exit', async()=>{
+  const {vrTransportEvidenceBlockers}=await import('./vrTransportEvidenceV1.mjs');
+  const f=vdFixture(),route=f.admission.xrRoute;
+  const process={pid:123,createdFileTime:'12345678901234567'};
+  const child={...process,attemptId,transportSessionId:route.transportSessionId,
+    librarySha256:route.librarySha256,openxrRuntime:route.openxrRuntime};
+  const context={profile:f.profile,route,attemptId,sessionId:f.binding.sessionId,
+    nowMs:NOW.getTime(),phase:'complete',process};
+  assert.deepEqual(vrTransportEvidenceBlockers({...context,observed:{child}}),[]);
+  for(const change of [{pid:45},{createdFileTime:'12345678901234568'},{attemptId:'other'},
+    {transportSessionId:'wrong'},{librarySha256:hash('b')},{openxrRuntime:'steamvr'}]) {
+    assert.ok(vrTransportEvidenceBlockers({...context,observed:{child:{...child,...change}}}).includes('vr-child-runtime-mismatch'));
+  }
+});

@@ -1,3 +1,4 @@
+import { foundryForgeWorkerCapacityStatusId } from './githubContinuityCapacityPublicationV1.mjs';
 // Exercise the original #2002 runtime proof gate in existing GitHub-hosted dashboard CI.
 import './goalBuildingAgentV1.observation.test.mjs';
 import './goalBuildConveyorOverviewV1.controller-freshness.test.mjs';
@@ -614,7 +615,7 @@ test('independent provider capacity receipts enumerate worker identities but can
   const data={};
   const statuses=[
     record('stephanos-sovereign-builder-08','SOVEREIGN_COMMANDER','sovereign-commander-build-capacity-current'),
-    record('forge-worker-1','FOUNDRY_FORGE','foundry-forge-worker-capacity-'+'a'.repeat(24)),
+    record('forge-worker-1','FOUNDRY_FORGE',foundryForgeWorkerCapacityStatusId('forge-worker-1')),
     record('old-worker','CHATGPT_GITHUB','chatgpt-github-build-capacity-current',-700000),
     {...record('forged','DESKTOP_COMMANDER','desktop-commander-build-capacity-current'),participantId:'someone-else'},
   ];

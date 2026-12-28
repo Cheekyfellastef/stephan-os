@@ -380,8 +380,7 @@ export function validateSovereignCompleteInferenceObservationV1(observation, pac
     && boundedInteger(o.modelContextTokens,o.contextTokens,limits.maximumContextTokens)
     && packet.inputTokenUpperBound+limits.outputTokenReserve<=o.contextTokens
     && o.contextAdmission==='FIXED_8K_BASELINE' && o.residencyCustodyObserved===false
-    && (o.preexistingContextTokens===null
-      || boundedInteger(o.preexistingContextTokens,1,limits.maximumContextTokens))
+    && o.preexistingContextTokens===null
     && o.rawPrompt===true && o.promptTruncationDisabled===true && o.contextShiftDisabled===true
     && boundedInteger(o.actualPromptTokens,1,packet.inputTokenUpperBound)
     && boundedInteger(o.actualOutputTokens,1,limits.outputTokenReserve)

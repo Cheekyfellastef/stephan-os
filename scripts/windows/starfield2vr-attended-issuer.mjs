@@ -39,6 +39,26 @@ function validTrial(t) {
     t.policy?.allowUnattended === false && t.policy?.saveHandling === 'OPERATOR_ONLY' &&
     t.policy?.steamCloud === 'UNCHANGED_NORMAL_BEHAVIOR';
 }
+// Only the existing authenticated owner supplies route and runtime observations.
+// Profile, review and transport identity must survive the read/press/consume boundary.
+// Do not require a live XR session to restore a previously committed slot.
+const routeKeys = ['transport','openxrRuntime','transportSessionId','manifestSha256',
+  'librarySha256','proxySha256','controller','stereoMode','inputMode'];
+function hasReviewedRoute(t,at) {
+  const r=t?.xrRoute, live=t?.xrObserved;
+  if (!r || !live || !same(r,live,routeKeys) || !same(t,live,pressed)
+      || !same(t,r,['profileSha256','packageSha256','gameSha256'])
+      || ![r.manifestSha256,r.librarySha256,r.proxySha256].every(hex)
+      || typeof r.transportSessionId!=='string' || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(r.transportSessionId)
+      || !ms(live.observedAt) || live.observedAt<t.reviewedAt || live.observedAt>at || at-live.observedAt>30000
+      || live.active!==true || live.simulated!==false || live.physicalXboxConnected!==true
+      || r.controller!=='physical-xbox' || r.inputMode!=='gamepad' || r.stereoMode!=='full-stereo') return false;
+  return (r.transport==='virtual-desktop' && ['vdxr','steamvr'].includes(r.openxrRuntime))
+    || (r.transport==='meta-air-link' && r.openxrRuntime==='meta' && live.stereoAlignmentVerified===true);
+}
+function routeSnapshot(t) {
+  return Object.freeze({xrRoute:Object.freeze({...t.xrRoute}),xrObserved:Object.freeze({...t.xrObserved})});
+}
 function trialCurrent(t,now) {
   return validTrial(t) && ms(now) && t.reviewedAt <= now && now < t.expiresAt;
 }
@@ -83,21 +103,27 @@ export function createStarfield2VrAttendedIssuer(ports) {
   });
   async function readReviewedTrial() {
     const t = await readAuthenticatedTrial();
-    return trialCurrent(t,clock()) ? trialView(t) : null;
+    const at = clock();
+    return trialCurrent(t,at) && hasReviewedRoute(t,at)
+      ? Object.freeze({...trialView(t),reviewReceiptSha256:t.reviewReceiptSha256,xrRoute:routeSnapshot(t).xrRoute}) : null;
   }
   async function consumeReviewedTrial(ticket,press) {
     const t = await readAuthenticatedTrial();
-    if (!trialCurrent(t,clock()) || !same(ticket,t,[...trialId,'scope','expiresAt']) ||
+    if (!trialCurrent(t,clock()) || !hasReviewedRoute(t,clock()) ||
+        !same(ticket,t,[...trialId,'scope','expiresAt','reviewReceiptSha256']) ||
+        !same(ticket?.xrRoute,t.xrRoute,routeKeys) ||
         !same(press,t,pressed) || press.origin !== 'NATIVE_BUTTON_FOUR' ||
         press.foreground !== true || press.localInteractive !== true) return null;
-    const tBound = Object.freeze({...pick(t,[...trialId,'scope','verdict','reviewReceiptSha256','reviewedAt','expiresAt']),
+    const tBound = Object.freeze({...routeSnapshot(t),...pick(t,[...trialId,'scope','verdict','reviewReceiptSha256','reviewedAt','expiresAt']),
       policy: Object.freeze({allowUnattended:false,saveHandling:'OPERATOR_ONLY',steamCloud:'UNCHANGED_NORMAL_BEHAVIOR'})});
     const pressProof = await verifyNativeFourthPress(tBound,press);
     // compareAndConsume verifies opaque press authority itself and enforces expiry atomically.
-    if (!pressProof || !trialCurrent(tBound,clock())) return null;
+    if (!pressProof || !trialCurrent(tBound,clock()) || !hasReviewedRoute(tBound,clock())) return null;
     const winner = await compareAndConsume(tBound,pressProof);
     if (winner?.newlyConsumed !== true || !consumedMatches(winner.record,tBound) ||
-        !trialCurrent(tBound,clock()) || winner.record.consumedAt>clock()) return null;
+        !trialCurrent(tBound,clock()) || !hasReviewedRoute(tBound,clock()) ||
+        !same(winner.record.xrRoute,tBound.xrRoute,routeKeys) ||
+        winner.record.after[0]!==tBound.xrRoute.proxySha256 || winner.record.consumedAt>clock()) return null;
     const v = winner.record;
     return Object.freeze({...pick(v,[...trialId,'scope','state','launchToken','admissionSha256','transactionId','launchExpiresAt'])});
   }
@@ -147,6 +173,8 @@ export function createStarfield2VrAttendedIssuer(ports) {
     const at = clock();
     if (!ms(at) || at<cBound.consumedAt ||
         (action==='apply' && !trialCurrent(t,at))) fail('ATTENDED_ISSUER_EXPIRED_OR_CLOCK_UNVERIFIED');
+    if (action==='apply' && (!hasReviewedRoute(t,at) || !same(c.xrRoute,t.xrRoute,routeKeys)
+        || cBound.after[0]!==t.xrRoute.proxySha256)) fail('ATTENDED_ISSUER_XR_ROUTE_UNPROVEN');
     // Apply has stable canonical times for one consumption; repeated identical readbacks
     // cannot create a second admissible writer execution. Restore after expiry earns a
     // fresh short-lived cleanup-only receipt, never a new launch token or attempt.

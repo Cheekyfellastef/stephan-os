@@ -34,16 +34,54 @@ function Test-Starfield2VrBasicSteamReady {
         $steamSignature = Get-AuthenticodeSignature -LiteralPath $SteamExecutable
         if ($steamSignature.Status -ne 'Valid' -or -not $steamSignature.SignerCertificate -or
             $steamSignature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne 'Valve Corp.') { return $false }
-        $receiptPath = Join-Path $env:USERPROFILE '.stephanos\starfield2vr-temporary-steam-20261219\steam-temporary-switch-verified.json'
-        $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-        if ($receipt.state -cne 'active-verified' -or $receipt.release -cne 'official-v1.3.0') { return $false }
+        $parent = Get-Item -LiteralPath $gameRoot -ErrorAction Stop
+        if (-not $parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+
+        # Decide from observed bytes, never from the receipt's unchecked profile name.
+        # Old stock consent cannot activate the separately reviewed Xbox-capable build.
+        $stockProxySha256 = '96E712F29F23FFA31EE1611C740D523AE75972C081E1183A2CF39BE53BD00FD5'
+        $xboxProxySha256 = '7C9C04067AAE12B81D2DD2704C5424E3A052927A8765331A801EEEEFB2687720'
+        $proxyPath = Join-Path $gameRoot 'dxgi.dll'
+        $proxyFile = Get-Item -LiteralPath $proxyPath -ErrorAction Stop
+        if ($proxyFile.PSIsContainer -or ($proxyFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        $observedProxySha256 = (Get-FileHash -LiteralPath $proxyPath -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($observedProxySha256 -ieq $stockProxySha256) {
+            $receiptPath = Join-Path $env:USERPROFILE '.stephanos\starfield2vr-temporary-steam-20261219\steam-temporary-switch-verified.json'
+            $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($receipt.state -cne 'active-verified' -or $receipt.release -cne 'official-v1.3.0') { return $false }
+            $profileProxySha256 = $stockProxySha256
+        } elseif ($observedProxySha256 -ieq $xboxProxySha256) {
+            # This local record only enables the exact source-pinned profile after rollout.
+            # It is not independent review, nor evidence that Xbox or stereo is selected.
+            $receiptPath = Join-Path $env:USERPROFILE '.stephanos\starfield2vr-xbox-steam\steam-xbox-launch-profile.json'
+            if (-not (Test-BasicSteamOrdinaryPath -Path $receiptPath)) { return $false }
+            $receiptFile = Get-Item -LiteralPath $receiptPath -Force -ErrorAction Stop
+            if ($receiptFile.PSIsContainer -or $receiptFile.Length -le 0 -or $receiptFile.Length -gt 4096) { return $false }
+            $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $expectedReceipt = [ordered]@{
+                schemaVersion = 'stephanos.starfield2vr-xbox-steam-launch-profile.v1'
+                state = 'enabled'
+                profile = 'kingmemarley-v1.3.0-physical-xbox'
+                steamAppId = '1716740'
+                workflowRun = '50547832952'
+                buildArtifact = '17333952841'
+                proxySha256 = $xboxProxySha256
+                loaderSha256 = '663F021E6ACE3A5624CE1D273D4A2714BF8E42BD595DEE4481190AD2AEA31F60'
+                gameSha256 = '7E9ADB1414A8E1B325E5E1F097B9B17B78DEB7EEBEDA37A333351A43A60F9D28'
+            }
+            if ($receipt -isnot [pscustomobject] -or @($receipt.PSObject.Properties).Count -ne $expectedReceipt.Count) { return $false }
+            foreach ($key in $expectedReceipt.Keys) {
+                $property = $receipt.PSObject.Properties[$key]
+                if ($null -eq $property -or $property.Name -cne $key -or
+                    $property.Value -isnot [string] -or $property.Value -cne $expectedReceipt[$key]) { return $false }
+            }
+            $profileProxySha256 = $xboxProxySha256
+        } else { return $false }
         $targets = [ordered]@{
-            'dxgi.dll' = '96E712F29F23FFA31EE1611C740D523AE75972C081E1183A2CF39BE53BD00FD5'
+            'dxgi.dll' = $profileProxySha256
             'openxr_loader.dll' = '663F021E6ACE3A5624CE1D273D4A2714BF8E42BD595DEE4481190AD2AEA31F60'
             'Starfield.exe' = '7E9ADB1414A8E1B325E5E1F097B9B17B78DEB7EEBEDA37A333351A43A60F9D28'
         }
-        $parent = Get-Item -LiteralPath $gameRoot -ErrorAction Stop
-        if (-not $parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
         foreach ($name in $targets.Keys) {
             $target = Join-Path $gameRoot $name
             $file = Get-Item -LiteralPath $target -ErrorAction Stop
@@ -266,6 +304,44 @@ function Resolve-MetaClient {
     return ''
 }
 
+function Get-StarfieldXrFileIdentity {
+    param([string]$Manifest)
+    # Read local installed runtime metadata only. Never load the runtime DLL.
+    try {
+        if ($env:XR_RUNTIME_JSON -or -not $Manifest -or $Manifest -notmatch '^[A-Za-z]:\\[^:]+\.json$') { return $null }
+        $manifestPath = [IO.Path]::GetFullPath($Manifest)
+        $result = [ordered]@{}
+        $current = $manifestPath
+        foreach ($role in @('manifest','library')) {
+            if ($current -notmatch '^[A-Za-z]:\\[^:]+$') { return $null }
+            $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($current))
+            if ($drive.DriveType -ne [IO.DriveType]::Fixed) { return $null }
+            $item = Get-Item -LiteralPath $current -ErrorAction Stop
+            if ($item.PSIsContainer) { return $null }
+            for ($ancestor = $item; $null -ne $ancestor;) {
+                if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }
+                if ($ancestor.PSIsContainer) { $ancestor = $ancestor.Parent } else { $ancestor = $ancestor.Directory }
+            }
+            if ($role -eq 'manifest') {
+                if ($item.Length -gt 1048576) { return $null }
+                $bytes = [IO.File]::ReadAllBytes($current)
+                $hasher = [Security.Cryptography.SHA256]::Create()
+                try { $result.manifestSha256 = ([BitConverter]::ToString($hasher.ComputeHash($bytes))).Replace('-','').ToLowerInvariant() }
+                finally { $hasher.Dispose() }
+                $json = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff) | ConvertFrom-Json
+                $dll = $json.runtime.library_path
+                if ($dll -isnot [string] -or $dll -notmatch '\.dll$' -or $dll -match '^[\\/]') { return $null }
+                if (-not [IO.Path]::IsPathRooted($dll)) { $dll = Join-Path $item.DirectoryName $dll }
+                $current = [IO.Path]::GetFullPath($dll)
+            } else {
+                if ($item.Length -gt 268435456) { return $null }
+                $result.librarySha256 = (Get-FileHash -LiteralPath $current -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        }
+        return $result
+    } catch { return $null }
+}
+
 function Get-ActiveOpenXrRuntimePath {
     try {
         return [string](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Khronos\OpenXR\1' -Name 'ActiveRuntime')
@@ -430,7 +506,9 @@ if ((Get-OptionalProperty -Object $profile -Name 'schemaVersion') -ne 'stephanos
 if ((Get-OptionalProperty -Object $profile -Name 'status') -ne 'ready') {
     $profileBlockers += 'profile-not-ready'
 }
-if ((Get-OptionalProperty -Object $profile -Name 'transport') -ne 'meta-air-link') {
+$transport = Get-OptionalProperty -Object $profile -Name 'transport'
+$vdTitle = $RequireTitleScreenOnly -and $transport -ceq 'virtual-desktop' -and (Get-OptionalProperty -Object $profile -Name 'selectedProvider') -ceq 'starfield2vr'
+if (-not $vdTitle -and $transport -ne 'meta-air-link') {
     $profileBlockers += 'transport-not-meta-air-link'
 }
 $selectedProvider = [string](Get-OptionalProperty -Object $profile -Name 'selectedProvider')
@@ -465,12 +543,12 @@ if ($ReadinessOnly -and -not $SimulateAirLinkForReadiness -and (Test-Path -Liter
         $SimulateAirLinkForReadiness = $false
     }
 }
-$metaClientPath = Resolve-MetaClient
+$metaClientPath = if ($vdTitle) { $null } else { Resolve-MetaClient }
 if ($SimulateAirLinkForReadiness -and -not $ReadinessOnly) {
     Complete-BlockedLaunch -Blockers @('simulated-air-link-is-readiness-only')
 }
 $airLinkSimulated = [bool]($SimulateAirLinkForReadiness -and $ReadinessOnly)
-$airLinkActive = if ($airLinkSimulated) { $true } else { Test-AirLinkSessionActive }
+$airLinkActive = if ($vdTitle) { $false } elseif ($airLinkSimulated) { $true } else { Test-AirLinkSessionActive }
 if (-not $ReadinessOnly -and -not $airLinkActive -and $metaClientPath) {
     Start-Process -FilePath $metaClientPath | Out-Null
     $deadline = (Get-Date).AddSeconds([Math]::Max(1, $AirLinkWaitSeconds))
@@ -582,6 +660,7 @@ $observations = [ordered]@{
         simulated = [bool]$airLinkSimulated
         proofProcess = if ($airLinkSimulated) { 'SIMULATED_READINESS_ONLY' } elseif ($airLinkActive) { 'OculusDash' } else { '' }
     }
+    xrRuntimeFiles = if ($vdTitle -or (Get-OptionalProperty -Object $titleScreenAdmission -Name 'xrRoute')) { Get-StarfieldXrFileIdentity -Manifest $activeOpenXrRuntimePath } else { $null }
     activeOpenXrRuntimePath = $activeOpenXrRuntimePath
 }
 

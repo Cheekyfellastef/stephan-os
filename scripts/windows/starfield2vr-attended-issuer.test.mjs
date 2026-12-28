@@ -19,6 +19,13 @@ function fixture() {
     previousReceiptSha256:dig(5),observerReceiptSha256:dig(6),observerDllSha256:dig(7),
     reviewReceiptSha256:dig(8),verdict:'REVIEWED_ONE_ATTENDED_RUN',reviewedAt:1_000_000,expiresAt:1_120_000,
     policy:{allowUnattended:false,saveHandling:'OPERATOR_ONLY',steamCloud:'UNCHANGED_NORMAL_BEHAVIOR'}};
+  trial.xrRoute={transport:'virtual-desktop',openxrRuntime:'vdxr',transportSessionId:'fixture-session',
+    profileSha256:trial.profileSha256,packageSha256:trial.packageSha256,gameSha256:trial.gameSha256,
+    manifestSha256:dig(4),librarySha256:dig(6),proxySha256:dig(2),controller:'physical-xbox',
+    inputMode:'gamepad',stereoMode:'full-stereo'};
+  trial.xrObserved={...trial.xrRoute,attemptId:trial.attemptId,uiChallenge:trial.uiChallenge,
+    userSessionId:trial.userSessionId,hostId:trial.hostId,active:true,simulated:false,
+    physicalXboxConnected:true,observedAt:state.at};
   const press={attemptId:trial.attemptId,uiChallenge:trial.uiChallenge,hostId:trial.hostId,
     userSessionId:2,foreground:true,localInteractive:true,origin:'NATIVE_BUTTON_FOUR'};
   const before=[dig(1),null], after=[dig(2),dig(3)];
@@ -163,4 +170,30 @@ test('same transaction resumes after expiry on a writer-attested intermediate ex
   const foreign={...inter,files:[dig(9),null]};
   const refused=createStarfield2VrAttendedIssuer({...f.ports,readAuthenticatedLockedSlot:()=>foreign});
   await assert.rejects(()=>refused.issueRestore({binding:f.binding,live:foreign}),/LOCKED_ESTATE_MISMATCH/);
+});
+
+test('attended route cannot change after ticket or silently use an absent physical pad',async()=>{
+  for(const change of [{physicalXboxConnected:false},{simulated:true},{transportSessionId:'foreign'},
+    {attemptId:id(9)},{manifestSha256:dig(7)},{librarySha256:dig(8)},{observedAt:1_900_000}]) {
+    const f=fixture(),ticket=await f.issue.readReviewedTrial();
+    Object.assign(f.trial.xrObserved,change);
+    assert.equal(await f.issue.consumeReviewedTrial(ticket,f.press),null);
+    assert.equal(f.state.spent,false);
+  }
+});
+test('Meta requires its own alignment proof and a fresh ticket',async()=>{
+  const f=fixture(),ticket=await f.issue.readReviewedTrial();
+  for(const item of [f.trial.xrRoute,f.trial.xrObserved]) Object.assign(item,{transport:'meta-air-link',openxrRuntime:'meta'});
+  assert.equal(await f.issue.readReviewedTrial(),null);
+  f.trial.xrObserved.stereoAlignmentVerified=true;
+  assert.equal(await f.issue.consumeReviewedTrial(ticket,f.press),null);
+  assert.ok(await consume(f));
+});
+test('stale route blocks apply but never blocks independently proven cleanup',async()=>{
+  const f=fixture();
+  await consume(f);
+  f.state.at+=31000;
+  await assert.rejects(f.issue.issueApply({binding:f.binding,live:f.apply}),/XR_ROUTE_UNPROVEN/);
+  assert.equal(f.state.signed,0);
+  assert.equal((await f.issue.issueRestore({binding:f.binding,live:f.restore})).payload.action,'restore');
 });

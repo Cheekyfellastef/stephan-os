@@ -131,7 +131,9 @@ export function evaluateStarfieldVrLaunch(profile, observations, { now = new Dat
   addBlocker(blockers, profile.goal !== 1591, 'profile-goal-mismatch');
   addBlocker(blockers, profile.workerGoal !== 1595, 'profile-worker-goal-mismatch');
   addBlocker(blockers, profile.status !== 'ready', 'profile-not-ready');
-  addBlocker(blockers, profile.transport !== 'meta-air-link', 'transport-not-meta-air-link');
+  const virtualDesktopTitle = profile.selectedProvider === 'starfield2vr'
+    && observations.titleScreenOnly === true && profile.transport === 'virtual-desktop';
+  addBlocker(blockers, !virtualDesktopTitle && profile.transport !== 'meta-air-link', 'transport-not-meta-air-link');
   addBlocker(blockers, !ALLOWED_PROVIDERS.has(profile.selectedProvider), 'provider-not-allowlisted');
   addBlocker(blockers, observations.platform !== 'win32', 'windows-host-not-proven');
 
@@ -143,10 +145,11 @@ export function evaluateStarfieldVrLaunch(profile, observations, { now = new Dat
   addBlocker(blockers, !ALLOWED_GAME_LAUNCHERS.has(basename(launchExecutable.path)), 'game-launcher-not-allowlisted');
   addBlocker(blockers, !exactFileMatches(launchExecutable, observations.gameLauncher), 'game-launcher-identity-mismatch');
 
-  addBlocker(blockers, observations.metaClient?.exists !== true, 'meta-horizon-link-client-missing');
-  addBlocker(blockers, !ALLOWED_META_CLIENTS.has(basename(observations.metaClient?.path)), 'meta-horizon-link-client-identity-mismatch');
-  addBlocker(blockers, observations.airLinkSession?.active !== true, 'meta-air-link-session-not-active');
-
+  if (!virtualDesktopTitle) {
+    addBlocker(blockers, observations.metaClient?.exists !== true, 'meta-horizon-link-client-missing');
+    addBlocker(blockers, !ALLOWED_META_CLIENTS.has(basename(observations.metaClient?.path)), 'meta-horizon-link-client-identity-mismatch');
+    addBlocker(blockers, observations.airLinkSession?.active !== true, 'meta-air-link-session-not-active');
+  }
   const evidenceTimestamp = Date.parse(text(profile.evidence?.verifiedAtUtc));
   addBlocker(blockers, profile.evidence?.verdict !== STARFIELD_VR_LAUNCH_EVIDENCE_VERDICT, 'verified-launch-evidence-missing');
   addBlocker(blockers, !text(profile.evidence?.packetPath), 'evidence-packet-path-missing');
@@ -161,12 +164,14 @@ export function evaluateStarfieldVrLaunch(profile, observations, { now = new Dat
     const isStarfield2Vr = profile.selectedProvider === 'starfield2vr';
     const providerPrefix = isStarfield2Vr ? 'starfield2vr' : 'mutar';
     const providerFiles = Array.isArray(profile.provider?.files) ? profile.provider.files : [];
-    addBlocker(blockers, profile.runtime?.openxrRuntime !== 'meta', 'meta-openxr-runtime-not-selected-in-profile');
-    addBlocker(
-      blockers,
-      !/(^|[\\/])(oculus|meta[^\\/]*)[^\\/]*[\\/]/i.test(text(observations.activeOpenXrRuntimePath)),
-      'meta-openxr-runtime-not-active',
-    );
+    if (!virtualDesktopTitle) {
+      addBlocker(blockers, profile.runtime?.openxrRuntime !== 'meta', 'meta-openxr-runtime-not-selected-in-profile');
+      addBlocker(
+        blockers,
+        !/(^|[\\/])(oculus|meta[^\\/]*)[^\\/]*[\\/]/i.test(text(observations.activeOpenXrRuntimePath)),
+        'meta-openxr-runtime-not-active',
+      );
+    }
     addBlocker(blockers, providerFiles.length === 0, providerPrefix + '-provider-files-missing');
     addBlocker(
       blockers,

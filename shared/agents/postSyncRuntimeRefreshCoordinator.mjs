@@ -114,8 +114,8 @@ export const LOCAL_LAUNCHER_FRESH_ENTRY_PATHS = Object.freeze([
 ]);
 const TARGET_ORDER = Object.freeze([
   POST_SYNC_REFRESH_TARGETS.UI_4173,
-  POST_SYNC_REFRESH_TARGETS.VR_ATLAS_BROWSER_PROOF,
   POST_SYNC_REFRESH_TARGETS.BACKEND_8787,
+  POST_SYNC_REFRESH_TARGETS.VR_ATLAS_BROWSER_PROOF,
   POST_SYNC_REFRESH_TARGETS.MISSION_WORKER,
   POST_SYNC_REFRESH_TARGETS.GITHUB_MAILBOX,
   POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER,
@@ -263,6 +263,7 @@ const NATURAL_EXACT = new Set([
   'scripts/windows/starfield2vr-title-observer.ps1',
   'scripts/windows/starfield2vr-title-process-exit-witness.cs',
   'scripts/windows/starfield2vr-title-screen-adapter.ps1',
+  'shared/agents/vrTransportEvidenceV1.mjs',
   'shared/agents/starfield2VrTitleScreenAdmissionV1.mjs',
   // The existing third splash card owns this attended monitor continuation.
   // Sync adopts source only; it never starts a monitor session or a game.
@@ -484,6 +485,11 @@ const NO_RUNTIME_EXACT = new Set([
   // neither run the Pillow generator nor open its standalone canvas preview.
   'media/generate_preview.py',
   'media/preview-oneill-cylinder.html',
+  // This exact #3693 fixture parses the launcher and substitutes inert mocks;
+  // source adoption must never run it, start Steam or change the game profile.
+  'scripts/windows/test-starfield-vr-xbox-steam-profile.ps1',
+  // #3732 passive on-demand workspace entry check; no resident runtime imports.
+  'scripts/workspace-entry-smoke.mjs',
   'scripts/windows/Test-StarfieldMonitorSplash.ps1',
   'scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py',
   'scripts/windows/starfield-native-monitor/test_run_native_eye_output_monitor.py',
@@ -527,6 +533,18 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/sovereign-installed-reviewer-v1.mjs',
   'scripts/sovereign-installed-reviewer-loader-v1.mjs',
   'scripts/build-sovereign-reviewer-installation-v1.mjs',
+  'scripts/sovereign-reviewer-preflight.mjs',
+  // #1574 attended deployment inputs, on-demand tools and offline test.
+  // Sync must never install, sign, enrol or launch the separate release service.
+  'scripts/sovereign-commander-reviewer-install.mjs',
+  'scripts/windows/confirm-sovereign-reviewer-first-install.ps1',
+  'scripts/windows/install-sovereign-signer-deposit-v1.ps1',
+  'scripts/reviewer-release-service.mjs',
+  'scripts/sovereign-reviewer-first-commissioning.mjs',
+  'scripts/windows/ReviewerReleaseServiceV1.cs',
+  'scripts/tests/reviewer-deployment-approval.test.py',
+  'scripts/windows/reviewer-operator-receipt.ps1',
+  'scripts/prepare-reviewer-policy-pin.mjs',
   'shared/agents/sovereignInstalledReviewerProfileV1.mjs',
   'scripts/windows/SovereignReviewerProfileV1.cs',
   'scripts/windows/SovereignReviewerHostV1.cs',
@@ -658,6 +676,13 @@ const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
   'main.js',
   'style.css',
   'modules/command-deck/command-deck.js',
+  // #1722 launcher diagnostic graph and initial Knowledge Graph rendering.
+  // Use the same UI refresh and proof as the loader, never a directory wildcard.
+  'modules/knowledge-graph/knowledge-graph.js',
+  'system/agents/agent_runtime.js',
+  'system/agents/self_repair_agent/self_repair_agent.js',
+  'system/core/event_bus.js',
+  'system/module_diagnostic_batch.js',
   'system/module_loader.js',
   'system/workspace.js',
 ]);
@@ -983,6 +1008,8 @@ const TARGET_FAILURE_CODES = new Set([
   'SOVEREIGN_COMMANDER_OPERATOR_CONTEXT_UNPROVEN', 'SOVEREIGN_COMMANDER_NORMAL_OPERATOR_REQUIRED',
   'SOVEREIGN_COMMANDER_CONTINUOUS_REPAIR_TIMEOUT_CUSTODY_UNPROVEN', 'SOVEREIGN_MAINTENANCE_OWNER_BUSY',
   'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN', 'SOVEREIGN_COMMANDER_SERVER_SCRIPT_MISSING',
+  'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED',
+  'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN', 'SOVEREIGN_COMMANDER_TRANSITION_BUSY',
   'SOVEREIGN_COMMANDER_TOKEN_MISSING', 'SOVEREIGN_COMMANDER_CANONICAL_NODE_MISSING',
   'SOVEREIGN_COMMANDER_STALE_CONTRACT_RECYCLE_FAILED', 'SOVEREIGN_COMMANDER_START_FAILED',
   'SOVEREIGN_COMMANDER_NOT_HEALTHY', 'SOVEREIGN_COMMANDER_REFRESH_RECEIPT_INVALID',
@@ -1141,6 +1168,13 @@ export async function executePostSyncRefreshPlan({
     .filter((entry) => plan.targetIds.includes(entry?.targetId)
       && postSyncRefreshTargetResultPass(entry, { targetId: entry.targetId, plan, expectedHead: afterHead }))
     .map((entry) => [entry.targetId, Object.freeze({ ...entry, resumed: true })]));
+  // A pre-ordering checkpoint can contain Atlas proof taken against the
+  // previous Backend. Reuse it only if its required Backend passed first.
+  const backendId = POST_SYNC_REFRESH_TARGETS.BACKEND_8787;
+  const atlasId = POST_SYNC_REFRESH_TARGETS.VR_ATLAS_BROWSER_PROOF;
+  if (plan.targetIds.includes(backendId) && resumable.has(atlasId)
+    && (!resumable.has(backendId) || checkpointEntries.findIndex(row => row?.targetId === backendId)
+      > checkpointEntries.findIndex(row => row?.targetId === atlasId))) resumable.delete(atlasId);
   const results = [];
   const handlers = {
     [POST_SYNC_REFRESH_TARGETS.UI_4173]: adapters.refreshUi,
