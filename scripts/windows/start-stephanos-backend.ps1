@@ -15,11 +15,10 @@ $runtimeDistPrefix = 'apps/stephanos/dist/'
 
 function Get-BackendHealthResponseState {
     param([int]$StatusCode, [object]$Body, [string]$ExpectedSourceHead)
-    if ($StatusCode -ne 200 `
-        -or [string]$Body.schemaVersion -ne 'stephanos.backend-health.v1' `
-        -or [string]$Body.backendIdentity.runtimeId -ne 'stephanos-battle-bridge-backend') {
-        return 'UNPROVEN'
-    }
+    $canonicalResponse = $StatusCode -eq 200 `
+        -and [string]$Body.schemaVersion -eq 'stephanos.backend-health.v1' `
+        -and [string]$Body.backendIdentity.runtimeId -eq 'stephanos-battle-bridge-backend'
+    if (-not $canonicalResponse) { return 'UNPROVEN' }
     $observedSourceHead = ([string]$Body.backendIdentity.sourceHead).ToLowerInvariant()
     if ($observedSourceHead -eq $ExpectedSourceHead) { return 'CURRENT' }
     if ($observedSourceHead -match '^[0-9a-f]{40}$') { return 'STALE_CANONICAL_RESPONSE' }
