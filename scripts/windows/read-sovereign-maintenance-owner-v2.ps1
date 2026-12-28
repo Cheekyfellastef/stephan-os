@@ -121,11 +121,11 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
         $_.LocalAddress -in @('0.0.0.0','::')
     }).Count -gt 0) { throw 'OWNER_LISTENER_NOT_PRIVATE' }
     $owners = @($loopback | ForEach-Object { [long]$_.OwningProcess } | Select-Object -Unique)
-    if ($owners.Count -ne 1 -or $owners[0] -lt 1 -or $loopback.Count -lt 1) { throw 'OWNER_LISTENER_UNPROVEN' }
+    if ($owners.Count -ne 1 -or $owners[0] -lt 1 -or $loopback.Count -lt 1) { throw 'OWNER_LOOPBACK_IDENTITY_UNPROVEN' }
     foreach ($connection in $connections) {
         $address = [string]$connection.LocalAddress
         if ($address -in @('127.0.0.1','::1')) {
-            if ([long]$connection.OwningProcess -ne $owners[0]) { throw 'OWNER_LISTENER_UNPROVEN' }
+            if ([long]$connection.OwningProcess -ne $owners[0]) { throw 'OWNER_LOOPBACK_CHANGED' }
             continue
         }
         try { $ip = [System.Net.IPAddress]::Parse($address) }
@@ -138,19 +138,19 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
         )
         if (-not $tailnetAddress) { throw 'OWNER_LISTENER_NOT_PRIVATE' }
         $tailPid = [long]$connection.OwningProcess
-        if ($tailPid -lt 1 -or $tailPid -eq $owners[0]) { throw 'OWNER_LISTENER_UNPROVEN' }
+        if ($tailPid -lt 1 -or $tailPid -eq $owners[0]) { throw 'OWNER_TAILNET_PID_CONFLICT' }
         try { $tail = @(Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + [string]$tailPid)) }
         catch { throw 'OWNER_CIM_PROCESS_QUERY_FAILED' }
         if ($tail.Count -ne 1 -or [long]$tail[0].ProcessId -ne $tailPid -or
             [string]$tail[0].Name -cne 'tailscaled.exe' -or
             $tail[0].CreationDate -isnot [datetime] -or
             $tail[0].CreationDate.ToUniversalTime() -gt [datetime]::UtcNow) {
-            throw 'OWNER_LISTENER_UNPROVEN'
+            throw 'OWNER_TAILNET_PROCESS_UNPROVEN'
         }
         $tailImage = [string]$tail[0].ExecutablePath
         if ($tailImage) {
             if ($tailImage -ine 'C:\Program Files\Tailscale\tailscaled.exe') {
-                throw 'OWNER_LISTENER_UNPROVEN'
+                throw 'OWNER_TAILNET_IMAGE_MISMATCH'
             }
         } else {
             # SYSTEM service image paths are commonly opaque to a limited-user
@@ -158,12 +158,12 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
             # using PROCESS_QUERY_LIMITED_INFORMATION, with no token elevation.
             $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
             if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-                throw 'OWNER_LISTENER_UNPROVEN'
+                throw 'OWNER_TAILNET_LIMITED_TOKEN_REQUIRED'
             }
             Initialize-StephanosCanonicalNodeIdentityV1
             $tailCode = [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::ObserveTailscale(
                 [uint32]$tailPid, [long]$tail[0].CreationDate.ToUniversalTime().Ticks)
-            if ($tailCode -cne '') { throw 'OWNER_LISTENER_UNPROVEN' }
+            if ($tailCode -cne '') { throw 'OWNER_TAILNET_NATIVE_UNPROVEN' }
         }
     }
     try { $rows = @(Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + [string]$owners[0])) }

@@ -155,6 +155,22 @@ test('shared native identity adapter requests only limited read rights and retai
   assert.doesNotMatch(source, /\b(?:AdjustTokenPrivileges|ReadProcessMemory|WriteProcessMemory|TerminateProcess|CreateProcess|SetTokenInformation)\b|0x1[Ff]0[Ff][Ff][Ff]/);
 });
 
+test('listener refusals retain closed diagnostic codes without changing historical receipts', () => {
+  const source = readFileSync(ownerScript, 'utf8');
+  const details = [
+    'OWNER_LOOPBACK_IDENTITY_UNPROVEN', 'OWNER_LOOPBACK_CHANGED',
+    'OWNER_TAILNET_PID_CONFLICT', 'OWNER_TAILNET_PROCESS_UNPROVEN',
+    'OWNER_TAILNET_IMAGE_MISMATCH', 'OWNER_TAILNET_LIMITED_TOKEN_REQUIRED',
+    'OWNER_TAILNET_NATIVE_UNPROVEN',
+  ];
+  for (const code of details) {
+    assert.ok(source.includes("throw '" + code + "'"), code);
+    assert.equal(maintenanceNativeOwnerDiagnosticCodeV2(code), code);
+  }
+  assert.equal(maintenanceNativeOwnerDiagnosticCodeV2('OWNER_LISTENER_UNPROVEN'), 'OWNER_LISTENER_UNPROVEN');
+  assert.equal(maintenanceNativeOwnerDiagnosticCodeV2('OWNER_TAILNET_PRIVATE'), 'OWNER_OBSERVER_INVALID_RECEIPT');
+});
+
 function runPowerShell(script) {
   return spawnSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand',
     Buffer.from(script, 'utf16le').toString('base64')],
@@ -238,16 +254,19 @@ foreach($code in @('OWNER_NATIVE_ACCESS_DENIED','OWNER_NATIVE_OPEN_FAILED','OWNE
 }
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::Code=''
 $script:row.ProcessId=11; Assert-Held 'OWNER_PROCESS_UNPROVEN'; $script:row.ProcessId=10
-$script:connections=@(); Assert-Held 'OWNER_LISTENER_UNPROVEN'
+$script:connections=@(); Assert-Held 'OWNER_LOOPBACK_IDENTITY_UNPROVEN'
 $script:connections=@([pscustomobject]@{OwningProcess=10;LocalAddress='0.0.0.0'}); Assert-Held 'OWNER_LISTENER_NOT_PRIVATE'
 $script:connections=@([pscustomobject]@{OwningProcess=10;LocalAddress='::'}); Assert-Held 'OWNER_LISTENER_NOT_PRIVATE'
-$script:connections=@([pscustomobject]@{OwningProcess=10;LocalAddress='127.0.0.1'},[pscustomobject]@{OwningProcess=11;LocalAddress='::1'}); Assert-Held 'OWNER_LISTENER_UNPROVEN'
+$script:connections=@([pscustomobject]@{OwningProcess=10;LocalAddress='127.0.0.1'},[pscustomobject]@{OwningProcess=11;LocalAddress='::1'}); Assert-Held 'OWNER_LOOPBACK_IDENTITY_UNPROVEN'
 # Genuine Tailscale Serve uses distinct tailnet-specific sockets, not 127.0.0.1.
 $script:connections=@(
  [pscustomobject]@{OwningProcess=10;LocalAddress='127.0.0.1'},
  [pscustomobject]@{OwningProcess=20;LocalAddress='100.116.99.92'},
  [pscustomobject]@{OwningProcess=20;LocalAddress='fd7a:115c:a1e0::f01:63ab'}
 )
+$script:connections[1].OwningProcess=10
+Assert-Held 'OWNER_TAILNET_PID_CONFLICT'
+$script:connections[1].OwningProcess=20
 $tailValid=Get-SovereignMaintenanceNativeOwnerV2
 if($tailValid.pid -ne 10 -or $tailValid.imageSha256 -cne ('b'*64)){throw 'TAILSCALE_LOOPBACK_OWNER_NOT_BOUND'}
 # A limited token can read the owner birth/name through CIM but not the
@@ -258,13 +277,13 @@ if($nativeTailValid.pid -ne 10 -or [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::
  throw 'TAILSCALE_NATIVE_FALLBACK_NOT_BOUND'
 }
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_IMAGE_MISMATCH'
-Assert-Held 'OWNER_LISTENER_UNPROVEN'
+Assert-Held 'OWNER_TAILNET_NATIVE_UNPROVEN'
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode=''
 $script:tailRow.ExecutablePath='C:\\Program Files\\Tailscale\\tailscaled.exe'
-$script:tailRow.Name='imposter.exe'; Assert-Held 'OWNER_LISTENER_UNPROVEN'; $script:tailRow.Name='tailscaled.exe'
-$script:tailRow.ExecutablePath='C:\\Users\\Public\\tailscaled.exe'; Assert-Held 'OWNER_LISTENER_UNPROVEN'
+$script:tailRow.Name='imposter.exe'; Assert-Held 'OWNER_TAILNET_PROCESS_UNPROVEN'; $script:tailRow.Name='tailscaled.exe'
+$script:tailRow.ExecutablePath='C:\\Users\\Public\\tailscaled.exe'; Assert-Held 'OWNER_TAILNET_IMAGE_MISMATCH'
 $script:tailRow.ExecutablePath='C:\\Program Files\\Tailscale\\tailscaled.exe'
-$script:tailRow.CreationDate=$null; Assert-Held 'OWNER_LISTENER_UNPROVEN'
+$script:tailRow.CreationDate=$null; Assert-Held 'OWNER_TAILNET_PROCESS_UNPROVEN'
 $script:tailRow.CreationDate=[datetime]::UtcNow.AddMinutes(-2)
 $script:connections=@(
  [pscustomobject]@{OwningProcess=10;LocalAddress='127.0.0.1'},
