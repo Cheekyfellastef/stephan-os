@@ -283,10 +283,10 @@ test('late scheduler error restores touched tasks in reverse using the original 
   assert.ok(existsSync(join(f.dir,'rolled-back.json')));
   for(const id of services) assert.equal(f.live.get(id),f.original(id));
 });
-test('corrupt backup holds further writes and forbids speculative recovery',async t=>{
+for (const damaged of [services[0]+'.xml','prepared.json']) test('corrupt backup holds further writes: '+damaged,async t=>{
   const f=stagedBoot(t),write=f.lease.replaceCanonicalTaskIfCurrent;
   f.lease.replaceCanonicalTaskIfCurrent=(...args)=>{
-    write(...args); writeFileSync(join(f.dir,services[0]+'.xml'),'corrupt');return true;
+    write(...args); writeFileSync(join(f.dir,damaged),'corrupt');return true;
   };
   assert.deepEqual(await f.run(),{state:'UNKNOWN',retryAllowed:false});
   assert.equal(f.writes.length,1);

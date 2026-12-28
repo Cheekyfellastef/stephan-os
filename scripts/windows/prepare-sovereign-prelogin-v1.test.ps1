@@ -73,10 +73,11 @@ try {
         [CmdletBinding()]param($TaskPath,$TaskName)
         $entry = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName
         $arg = [Security.SecurityElement]::Escape($entry.Actions[0].Arguments)
-        "<Task xmlns='http://schemas.microsoft.com/windows/2004/02/mit/task'><Triggers><LogonTrigger/></Triggers><Principals><Principal><UserId>$script:fixtureSid</UserId><LogonType>InteractiveToken</LogonType><RunLevel>$script:fixtureLevel</RunLevel></Principal></Principals><Actions><Exec><Command>C:\Windows\System32\wscript.exe</Command><Arguments>$arg</Arguments></Exec></Actions></Task>"
+        "<Task xmlns='http://schemas.microsoft.com/windows/2004/02/mit/task'><Triggers><LogonTrigger/></Triggers><Principals><Principal><UserId>$script:fixtureSid</UserId><LogonType>InteractiveToken</LogonType><RunLevel>$script:fixtureLevel</RunLevel></Principal></Principals>$script:fixtureSettings<Actions><Exec><Command>C:\Windows\System32\wscript.exe</Command><Arguments>$arg</Arguments></Exec></Actions></Task>"
     }
     function New-ScheduledTaskTrigger { param([switch]$AtStartup) [pscustomobject]@{Delay=''} }
     function New-ScheduledTaskPrincipal { param($UserId,$LogonType,$RunLevel) [pscustomobject]@{UserId=$UserId;LogonType=$LogonType;RunLevel=$RunLevel} }
+    $script:fixtureSettings = '<Settings><Enabled>true</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy></Settings>'
     $script:fixtureLevel = 'LeastPrivilege'
     $rows = @(Get-SovereignBootInventoryV1)
     if ($rows.Count -ne 6) { throw 'MISSING_SLOTS' }
@@ -89,6 +90,14 @@ try {
     $script:fixtureLevel = 'HighestAvailable'
     try { $null = Get-SovereignBootInventoryV1; throw 'EXPECTED_REFUSAL' }
     catch { if ($_.Exception.Message -cne 'TASK_RUN_LEVEL_CHANGED') { throw } }
+    $script:fixtureLevel = 'LeastPrivilege'
+    foreach ($bad in @('<Enabled>false</Enabled>','<Enabled>0</Enabled>',
+        '<MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>',
+        '<Enabled>true</Enabled><Enabled>false</Enabled>')) {
+        $script:fixtureSettings = '<Settings>' + $bad + '</Settings>'
+        try { $null = Get-SovereignBootInventoryV1; throw 'EXPECTED_SETTINGS_REFUSAL' }
+        catch { if ($_.Exception.Message -cne 'TASK_SETTINGS_CHANGED') { throw } }
+    }
     'PRELOGIN_FIXTURE_PASS'
 } finally {
     $env:USERPROFILE = $previous

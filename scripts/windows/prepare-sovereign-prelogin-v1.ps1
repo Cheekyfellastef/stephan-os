@@ -71,6 +71,16 @@ function Get-SovereignBootInventoryV1 {
         [xml]$document = $original
         $ns = [Xml.XmlNamespaceManager]::new($document.NameTable)
         $ns.AddNamespace('t','http://schemas.microsoft.com/windows/2004/02/mit/task')
+        # Require the same enabled, non-overlapping task at export time.
+        # Absent settings use the Task Scheduler schema defaults.
+        $settings = $document.SelectNodes('/t:Task/t:Settings',$ns)
+        $enabled = $document.SelectNodes('/t:Task/t:Settings/t:Enabled',$ns)
+        $instances = $document.SelectNodes('/t:Task/t:Settings/t:MultipleInstancesPolicy',$ns)
+        if ($settings.Count -gt 1 -or $enabled.Count -gt 1 -or $instances.Count -gt 1 -or
+            ($enabled.Count -eq 1 -and $enabled[0].InnerText -cnotin @('true','1')) -or
+            ($instances.Count -eq 1 -and $instances[0].InnerText -cne 'IgnoreNew')) {
+            throw 'TASK_SETTINGS_CHANGED'
+        }
         $actions = $document.SelectNodes('/t:Task/t:Actions/*',$ns)
         if ($actions.Count -ne 1 -or $actions[0].LocalName -cne 'Exec' -or
             [string]$actions[0].Command -cne [string]$task.Actions[0].Execute -or

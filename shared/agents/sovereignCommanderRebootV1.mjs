@@ -281,7 +281,7 @@ function saveOnce(dir, name, data) {
   try { writeFileSync(fd,data); fsyncSync(fd); } finally { closeSync(fd); }
   const st = lstatSync(path);
   if (!st.isFile() || st.nlink!==1 || st.size!==Buffer.byteLength(data) ||
-      readFileSync(path,'utf8')!==data) throw Error('BOOT_BACKUP_UNPROVEN');
+      !readFileSync(path).equals(Buffer.from(data))) throw Error('BOOT_BACKUP_UNPROVEN');
 }
 
 export function nativeBootJournalOwner(owner) {
@@ -300,7 +300,7 @@ export function nativeBootJournalOwner(owner) {
         // automatic re-entry, deletion or replay after a crash or lost reply.
         const dir = join(root,'prelogin-v1');
         const staged = new Map();
-        let sealed = false, terminal = false;
+        let manifest, sealed = false, terminal = false;
         const current = async slot => xmlDigest(await lease.exportCanonicalTask(slot));
         const safe = async () => await approved() &&
           await lease.verifyLimitedBatchToken() === true &&
@@ -308,6 +308,10 @@ export function nativeBootJournalOwner(owner) {
         const backupIntact = () => {
           if (!sealed || terminal || !lstatSync(dir).isDirectory() || realpathSync.native(dir)!==dir)
             return false;
+          const prepared = join(dir,'prepared.json');
+          const info = lstatSync(prepared);
+          if (!info.isFile() || info.nlink!==1 || info.size!==manifest.length ||
+              !readFileSync(prepared).equals(manifest)) return false;
           for (const [slot,row] of staged) {
             const file = join(dir,slot+'.xml');
             const st = lstatSync(file);
@@ -338,7 +342,8 @@ export function nativeBootJournalOwner(owner) {
             }
             mkdirSync(dir,{mode:0o700});
             for (const [slot,row] of staged) saveOnce(dir,slot+'.xml',row.originalXml);
-            saveOnce(dir,'prepared.json',JSON.stringify({head,expected}));
+            manifest=Buffer.from(JSON.stringify({head,expected}));
+            saveOnce(dir,'prepared.json',manifest);
             sealed=true;
             return backupIntact();
           },
@@ -348,7 +353,7 @@ export function nativeBootJournalOwner(owner) {
             const restoring=from===row.candidate && to===row.original;
             if (!restoring && (from!==row.original || to!==row.candidate)) return false;
             if (!restoring && await lease.verifyIndependentConnection()!==true) return false;
-            if (await current(slot)!==from) return false;
+            if (await current(slot)!==from || !backupIntact()) return false;
             // The scheduler owner must compare under lock at the write itself.
             saveOnce(dir,(restoring?'restore-':'apply-')+slot+'.json',JSON.stringify({head,from,to}));
             const xml=restoring?row.originalXml:row.candidateXml;
@@ -360,7 +365,7 @@ export function nativeBootJournalOwner(owner) {
                 await lease.verifyIndependentConnection()!==true) return false;
             for (const [slot,row] of staged)
               if (row.candidate!==expected[slot] || await current(slot)!==row.candidate) return false;
-            if (!backupIntact() || !await approved()) return false;
+            if (!await approved() || !backupIntact()) return false;
             terminal=true;
             if (await lease.commitIfCurrent(head,expected)!==true) return false;
             saveOnce(dir,'committed.json',JSON.stringify({head,expected}));
