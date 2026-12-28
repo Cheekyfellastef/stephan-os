@@ -135,7 +135,12 @@ async function report(root,head,state,counts) {
   finally { await unlink(temp).catch(()=>{}); }
 }
 
-let running = false, next = 0;
+// The publisher and other maintenance work can land on the same second
+// every minute. Move the sampling window, without polling more frequently.
+export function sampleDelay(index) {
+  return ((index * 17) % 53) * 1000;
+}
+let running = false, next = 0, sampleIndex = 0;
 export async function offerDream({ root, head, signal, workerIdle }) {
   if (running || signal.aborted || Date.now() < next || process.platform !== 'win32') return;
   running = true;
@@ -144,6 +149,9 @@ export async function offerDream({ root, head, signal, workerIdle }) {
   try {
     const dir = getRuntimePath('dreams');
     if (resolve(root,'memory') !== dir) { state='ROOT'; return; }
+    const delay = sampleDelay(sampleIndex++);
+    if (delay) await sleep(delay, null, {signal});
+    if (signal.aborted) return;
     let last = cpu();
     const check = async () => {
       const current = cpu(), previous = last;
