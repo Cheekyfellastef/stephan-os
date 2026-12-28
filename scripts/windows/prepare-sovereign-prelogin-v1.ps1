@@ -29,6 +29,48 @@ function Get-SovereignBootActionHoldV1 {
     }
     return 'TASK_IDENTITY_UNPROVEN'
 }
+# Parse the proposed XML through the local Windows scheduler itself. This
+# creates only an in-memory definition, never a task registration or process.
+function Assert-SovereignBootDefinitionV1 {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$CandidateXml,
+          [Parameter(Mandatory)][string]$ExpectedSid,
+          [Parameter(Mandatory)][object]$ExpectedAction,
+          [Parameter(Mandatory)][int]$ExpectedTriggerCount)
+    $service = New-Object -ComObject 'Schedule.Service' -ErrorAction Stop
+    $definition = $null
+    try {
+        $service.Connect()
+        $definition = $service.NewTask(0)
+        $definition.XmlText = $CandidateXml
+        # TASK_LOGON_S4U, TASK_RUNLEVEL_LUA, TASK_INSTANCES_IGNORE_NEW.
+        if ($definition.Principal.LogonType -ne 2 -or $definition.Principal.RunLevel -ne 0 -or
+            $definition.Principal.UserId -cne $ExpectedSid -or !$definition.Settings.Enabled -or
+            $definition.Settings.MultipleInstances -ne 2 -or $definition.Actions.Count -ne 1 -or
+            $definition.Triggers.Count -ne $ExpectedTriggerCount) {
+            throw 'NATIVE_TASK_DEFINITION_MISMATCH'
+        }
+        $exec = $definition.Actions.Item(1)
+        if ($exec.Type -ne 0 -or $exec.Path -cne $ExpectedAction.Execute -or
+            $exec.Arguments -cne $ExpectedAction.Arguments -or
+            [string]$exec.WorkingDirectory -cne [string]$ExpectedAction.WorkingDirectory) {
+            throw 'NATIVE_TASK_ACTION_MISMATCH'
+        }
+        $boots = 0
+        for ($i=1; $i -le $definition.Triggers.Count; $i++) {
+            $trigger = $definition.Triggers.Item($i)
+            if ($trigger.Type -eq 8) {
+                if (!$trigger.Enabled) { throw 'NATIVE_BOOT_TRIGGER_DISABLED' }
+                $boots++
+            }
+        }
+        if ($boots -ne 1) { throw 'NATIVE_BOOT_TRIGGER_REQUIRED' }
+    } finally {
+        if ($null -ne $definition) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($definition) }
+        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($service)
+    }
+}
+
 function Get-SovereignBootInventoryV1 {
     [CmdletBinding()]
     param()
@@ -130,6 +172,10 @@ function Get-SovereignBootInventoryV1 {
             $trigger.Delay = 'PT30S'
             $triggers += $trigger
         }
+        $candidate = if ($boot.Count -eq 1 -and $expectedLogon -eq 'S4U') { $original } else { $document.OuterXml }
+        if (!$actionHold) {
+            Assert-SovereignBootDefinitionV1 -CandidateXml $candidate -ExpectedSid $sid.Value -ExpectedAction $task.Actions[0] -ExpectedTriggerCount $triggers.Count
+        }
         # Keep all previous triggers, actions and settings. The installer must
         # separately verify the real token and probe the network in session 0.
         $result += [pscustomobject]@{
@@ -137,7 +183,7 @@ function Get-SovereignBootInventoryV1 {
             Slot = $slots[$name]
             MigrationHold = $actionHold
             OriginalXml = $original
-            CandidateXml = $document.OuterXml
+            CandidateXml = $candidate
             PreloginExecutionProven = $false
             Principal = New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType S4U -RunLevel Limited
             Triggers = $triggers

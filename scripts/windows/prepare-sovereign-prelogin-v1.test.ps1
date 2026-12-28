@@ -78,7 +78,7 @@ try {
         [CmdletBinding()]param($TaskPath,$TaskName)
         $entry = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName
         $arg = [Security.SecurityElement]::Escape($entry.Actions[0].Arguments)
-        "<Task xmlns='http://schemas.microsoft.com/windows/2004/02/mit/task'><Triggers><LogonTrigger/>$script:fixtureBoot</Triggers><Principals><Principal><UserId>$script:fixtureSid</UserId><LogonType>InteractiveToken</LogonType><RunLevel>$script:fixtureLevel</RunLevel></Principal></Principals>$script:fixtureSettings<Actions><Exec><Command>C:\Windows\System32\wscript.exe</Command><Arguments>$arg</Arguments></Exec></Actions></Task>"
+        "<Task version='1.3' xmlns='http://schemas.microsoft.com/windows/2004/02/mit/task'><Triggers><LogonTrigger/>$script:fixtureBoot</Triggers><Principals><Principal id='Author'><UserId>$script:fixtureSid</UserId><LogonType>InteractiveToken</LogonType><RunLevel>$script:fixtureLevel</RunLevel></Principal></Principals>$script:fixtureSettings<Actions Context='Author'><Exec><Command>C:\Windows\System32\wscript.exe</Command><Arguments>$arg</Arguments></Exec></Actions></Task>"
     }
     function New-ScheduledTaskTrigger { param([switch]$AtStartup) [pscustomobject]@{Delay=''} }
     function New-ScheduledTaskPrincipal { param($UserId,$LogonType,$RunLevel) [pscustomobject]@{UserId=$UserId;LogonType=$LogonType;RunLevel=$RunLevel} }
@@ -92,6 +92,16 @@ try {
             $entry.CandidateXml -notmatch 'BootTrigger' -or $entry.CandidateXml -notmatch 'LogonTrigger' -or
             $entry.CandidateXml -notmatch '>S4U<' -or $entry.OriginalXml -match 'BootTrigger') { throw 'INVALID_TRANSFORM' }
     }
+    $expected = (Get-ScheduledTask -TaskPath '\' -TaskName $rows[0].TaskName).Actions[0]
+    try {
+        Assert-SovereignBootDefinitionV1 -CandidateXml $rows[0].CandidateXml -ExpectedSid $script:fixtureSid -ExpectedAction $expected -ExpectedTriggerCount 99
+        throw 'EXPECTED_NATIVE_COUNT_REFUSAL'
+    } catch { if ($_.Exception.Message -cne 'NATIVE_TASK_DEFINITION_MISMATCH') { throw } }
+    $expected.Arguments += ' unexpected'
+    try {
+        Assert-SovereignBootDefinitionV1 -CandidateXml $rows[0].CandidateXml -ExpectedSid $script:fixtureSid -ExpectedAction $expected -ExpectedTriggerCount 2
+        throw 'EXPECTED_NATIVE_ACTION_REFUSAL'
+    } catch { if ($_.Exception.Message -cne 'NATIVE_TASK_ACTION_MISMATCH') { throw } }
     $script:fixtureLevel = 'HighestAvailable'
     try { $null = Get-SovereignBootInventoryV1; throw 'EXPECTED_REFUSAL' }
     catch { if ($_.Exception.Message -cne 'TASK_RUN_LEVEL_CHANGED') { throw } }
