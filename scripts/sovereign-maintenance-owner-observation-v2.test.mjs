@@ -161,6 +161,15 @@ test('listener refusals retain closed diagnostic codes without changing historic
     'OWNER_LOOPBACK_IDENTITY_UNPROVEN', 'OWNER_LOOPBACK_CHANGED',
     'OWNER_TAILNET_PID_CONFLICT', 'OWNER_TAILNET_PROCESS_UNPROVEN',
     'OWNER_TAILNET_IMAGE_MISMATCH', 'OWNER_TAILNET_LIMITED_TOKEN_REQUIRED',
+    'OWNER_TAILNET_PROCESS_BIRTH_UNAVAILABLE',
+    'OWNER_TAILNET_NATIVE_ACCESS_DENIED',
+    'OWNER_TAILNET_NATIVE_OPEN_FAILED',
+    'OWNER_TAILNET_NATIVE_PROCESS_EXITED',
+    'OWNER_TAILNET_NATIVE_QUERY_UNAVAILABLE',
+    'OWNER_TAILNET_NATIVE_BIRTH_UNPROVEN',
+    'OWNER_TAILNET_NATIVE_BIRTH_MISMATCH',
+    'OWNER_TAILNET_NATIVE_IMAGE_UNPROVEN',
+    'OWNER_TAILNET_NATIVE_IMAGE_MISMATCH',
     'OWNER_TAILNET_NATIVE_UNPROVEN',
   ];
   for (const code of details) {
@@ -276,7 +285,25 @@ $nativeTailValid=Get-SovereignMaintenanceNativeOwnerV2
 if($nativeTailValid.pid -ne 10 -or [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCalls -ne 2){
  throw 'TAILSCALE_NATIVE_FALLBACK_NOT_BOUND'
 }
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_PROCESS_BIRTH_UNAVAILABLE'
+Assert-Held 'OWNER_TAILNET_PROCESS_BIRTH_UNAVAILABLE'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_ACCESS_DENIED'
+Assert-Held 'OWNER_TAILNET_NATIVE_ACCESS_DENIED'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_OPEN_FAILED'
+Assert-Held 'OWNER_TAILNET_NATIVE_OPEN_FAILED'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_PROCESS_EXITED'
+Assert-Held 'OWNER_TAILNET_NATIVE_PROCESS_EXITED'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_QUERY_UNAVAILABLE'
+Assert-Held 'OWNER_TAILNET_NATIVE_QUERY_UNAVAILABLE'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_BIRTH_UNPROVEN'
+Assert-Held 'OWNER_TAILNET_NATIVE_BIRTH_UNPROVEN'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_BIRTH_MISMATCH'
+Assert-Held 'OWNER_TAILNET_NATIVE_BIRTH_MISMATCH'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_IMAGE_UNPROVEN'
+Assert-Held 'OWNER_TAILNET_NATIVE_IMAGE_UNPROVEN'
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_IMAGE_MISMATCH'
+Assert-Held 'OWNER_TAILNET_NATIVE_IMAGE_MISMATCH'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='unexpected raw response'
 Assert-Held 'OWNER_TAILNET_NATIVE_UNPROVEN'
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode=''
 $script:tailRow.ExecutablePath='C:\\Program Files\\Tailscale\\tailscaled.exe'
