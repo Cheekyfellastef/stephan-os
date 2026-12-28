@@ -1,0 +1,119 @@
+import os from 'node:os';
+import { join, resolve } from 'node:path';
+import { mkdir, readFile, lstat } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { getRuntimePath } from '../../shared/agents/runtimeBoundaryRegistry.mjs';
+import { isParallelSeedLocalWorkAllowedV1 } from '../../shared/runtime/seedCanopyParallelResourceV1.mjs';
+
+const period = 30 * 60_000;
+const places = ['orchard','tidal library','glass foundry','orbital garden','canal','rain observatory','ice cavern','floating station','night market','desert harbour','reef','cloud city','underwater theatre'];
+const events = ['a visitor pauses','two shadows cross','a seed lands','a bell falls silent','a path is retraced','the tide turns','a gate closes','a light goes out','someone changes direction','two clocks agree','a bridge is crossed'];
+const changes = ['reveal an earlier version of the room','rotate the local sky','weave a footpath between the last two events','translate the interval into a constellation','send a pulse along the floor','grow a staircase in miniature','reverse the flow of droplets','project a possible future onto a wall','split the scene into parallel histories','pass a colour to the nearest neighbour','show the hidden structure beneath the surface','freeze a reflection until the next event','unfold a map from the shadows','replay the route of the previous visitor','turn distance into ripples','shift the seasons in one small patch','assemble a sculpture from the last three positions'];
+const categories = ['improve','discover','combine','experiment','speculate','improve','discover','wildcard','combine','experiment','improve','discover','speculate','combine','improve','experiment','discover','wildcard','combine','improve'];
+
+const rules = [
+  'Each repetition inherits one detail from the last visitor.',
+  'Only the reflection shows the change.',
+  'Everything resets at dawn except the most frequent pattern.',
+  'The opposite side of the scene responds one beat later.',
+  'A tiny companion learns the pattern and tries to anticipate you.',
+  'The change travels outward like a wave.',
+  'Each cycle lasts half as long as the last, down to three seconds.',
+  'Two nearby events cancel each other.',
+  'The result remains hidden until the observer looks away.',
+  'The newest change displaces the oldest of three.',
+  'Every third event reverses the sequence.',
+  'Each change leaves a fossil in the floor.',
+  'A second visitor sees the cause and effect in reverse order.',
+  'The pattern spreads only through connected objects.',
+  'The response is delayed by the length of the last pause.',
+  'A miniature moon records the total number of changes.',
+  'A neighbouring habitat receives an inverted copy.',
+  'The last five changes merge into a new landmark.',
+  'The effects migrate slowly toward the oldest object.'
+];
+
+export function seed(n) {
+  const place = places[n % places.length], event = events[n % events.length];
+  const effect = changes[n % changes.length];
+  return { title: place + ' · ' + event, interaction: 'In the ' + place + ', whenever ' + event + ', ' + effect + '. ' + rules[n % rules.length],
+    test: 'In a seated tabletop copy of the ' + place + ', trigger this twice. Can you predict the third response with no labels?' };
+}
+
+export function eligible(g, now = Date.now()) {
+  const gpu = g?.gpuAfter;
+  return isParallelSeedLocalWorkAllowedV1(g, now) && g.overrideMode === 'AUTO'
+    && g.dependencyObservationKnown === true && g.nativeProbeCustodyHeld === false
+    && g.vramPressure === false && g.ollamaRuntimeHardBlocked === false
+    && gpu?.available === true && Number.isFinite(gpu.memoryFreeMiB) && gpu.memoryFreeMiB >= 4096
+    && Number.isInteger(gpu.utilizationGpuPercent) && gpu.utilizationGpuPercent >= 0
+    && gpu.utilizationGpuPercent < 20 && Array.isArray(g.loadedModelsAfter);
+}
+
+function cpu() {
+  return os.cpus().map(({ times }) => [times.idle, Object.values(times).reduce((a,b) => a+b,0)]);
+}
+export function quiet(before, after) {
+  if (!before.length || before.length !== after.length) return false;
+  const usage = after.map(([idle,total],i) => 1 - (idle-before[i][0])/(total-before[i][1]));
+  return usage.every(x => x >= 0 && x < .75) && usage.reduce((a,b) => a+b,0)/usage.length < .25;
+}
+
+// One durable slot per half hour, including across restarts and overlapping hosts.
+// All generated text is inert. No commands, world writes, network fallback or publishing.
+export async function collect({ file, head, check, signal, now = Date.now }) {
+  const initial = await check();
+  if (!eligible(initial, now()) || signal.aborted) return 'held';
+  const db = new DatabaseSync(file);
+  const slot = Math.floor(now()/period);
+  try {
+    db.exec('CREATE TABLE IF NOT EXISTS ideas(slot INTEGER PRIMARY KEY, identity TEXT UNIQUE, record TEXT)');
+    if (!db.prepare('INSERT OR IGNORE INTO ideas(slot) VALUES (?)').run(slot).changes) return 'already attempted';
+    // Inventory is historical, never a reservation. Only use the local
+    // combinatorial generator until a residency-safe model owner exists.
+    const n = db.prepare('SELECT count(*) AS n FROM ideas').get().n - 1;
+    const category = categories[n % categories.length];
+    const idea = seed(n), source = 'procedural';
+    const final = await check();
+    if (!eligible(final, now()) || signal.aborted || Math.floor(now()/period) !== slot) return 'held';
+    const identity = idea.interaction.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+    const record = { id:'DB-3790-' + slot, createdAt:new Date(now()).toISOString(), head,
+      source, category, status:'concept', ...idea };
+    return db.prepare('UPDATE OR IGNORE ideas SET identity=?,record=? WHERE slot=? AND record IS NULL')
+      .run(identity,JSON.stringify(record),slot).changes ? 'saved ' + record.id + ' ' + source : 'duplicate';
+  } finally { db.close(); }
+}
+
+let running = false, next = 0;
+export async function offerDream({ root, head, signal, workerIdle }) {
+  if (running || signal.aborted || Date.now() < next || process.platform !== 'win32') return;
+  running = true;
+  next = Date.now() + 120000;
+  try {
+    const dir = getRuntimePath('dreams');
+    if (resolve(root,'memory') !== dir) return;
+    let last = cpu();
+    const check = async () => {
+      const current = cpu(), previous = last;
+      last = current;
+      if (signal.aborted || os.freemem() < 4 * 1024 ** 3 || !quiet(previous,current) || !await workerIdle()) return null;
+      return JSON.parse((await readFile(join(root,'vr','vr-resource-governor-current.json'),'utf8')).replace(/^\uFEFF/,''));
+    };
+    await sleep(1500, null, {signal});
+    const initial = await check();
+    if (!eligible(initial)) return;
+    await mkdir(dir,{recursive:true});
+    const file = join(dir,'spatial-dream-bubble-v1.sqlite');
+    const stat = await lstat(file).catch(e => { if (e.code !== 'ENOENT') throw e; });
+    if ((await lstat(dir)).isSymbolicLink() || (stat && (!stat.isFile() || stat.nlink !== 1))) return;
+    let first = true;
+    const verdict = await collect({ file, head, signal, check:async () => {
+      if (first) { first = false; return initial; }
+      await sleep(300,null,{signal});
+      return check();
+    } });
+    next = (Math.floor(Date.now()/period)+1)*period;
+    if (verdict !== 'already attempted') console.info('Dream Bubble',verdict);
+  } finally { running = false; }
+}
