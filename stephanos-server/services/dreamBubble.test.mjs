@@ -1,3 +1,4 @@
+import { generateDream, examples, MODEL } from './dreamLanguage.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -33,7 +34,7 @@ test('restart, replay, hold and resume without waking a cold model',async t=>{
   const opts = await setup(t);
 
   assert.equal(await collect({...opts,check:async()=>null}),'held');
-  assert.match(await collect(opts),/saved .* procedural/);
+  assert.match(await collect(opts),/saved .* local-trigram-v1/);
   assert.equal(await collect(opts),'already attempted');
   const later = time+1800000;
   assert.match(await collect({...opts,now:()=>later,check:async()=>snapshot(later)}),/saved/);
@@ -41,6 +42,8 @@ test('restart, replay, hold and resume without waking a cold model',async t=>{
   const records = db.prepare('SELECT record FROM ideas ORDER BY slot').all().map(r=>JSON.parse(r.record));
   db.close();
   assert.equal(records.length,2);
+  assert.equal(records[1].source,MODEL);
+  assert.ok(!examples.includes(records[1].interaction));
   assert.notEqual(records[0].interaction,records[1].interaction);
   assert.equal(records[1].status,'concept');
 });
@@ -53,11 +56,12 @@ test('losing capacity before commit leaves no concept',async t=>{
   const db = new DatabaseSync(opts.file,{readOnly:true});
   assert.equal(db.prepare('SELECT count(record) AS n FROM ideas').get().n,0);
   db.close();
+  assert.match(await collect(opts),/saved .* local-trigram-v1/);
 });
 test('even a warm model inventory cannot trigger a network request',async t=>{
   const opts=await setup(t);
   t.mock.method(globalThis,'fetch',()=>assert.fail('no inference without residency custody'));
-  assert.match(await collect({...opts,check:warm}),/saved .* procedural/);
+  assert.match(await collect({...opts,check:warm}),/saved .* local-trigram-v1/);
   assert.equal(fetch.mock.callCount(),0);
 });
 test('enough distinct combinations for a full year of half-hour slots',()=>{
@@ -67,6 +71,23 @@ test('enough distinct combinations for a full year of half-hour slots',()=>{
 test('read-only journal proof binds counts to source without returning idea text',async t=>{
   const opts=await setup(t);
   await collect(opts);
-  assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time});
-  assert.deepEqual(readDreamCounts(opts.file,'b'.repeat(40)),{saved:1,matching:0,latest:null});
+  assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time,local:1,localMatching:1});
+  assert.deepEqual(readDreamCounts(opts.file,'b'.repeat(40)),{saved:1,matching:0,latest:null,local:1,localMatching:0});
+});
+
+test('offline trigram sampling generates novel text and respects recent history',()=>{
+  const seen = new Set();
+  for (let slot=999100; slot<999600; slot++) {
+    const idea = generateDream(slot,'orchard',seen);
+    assert.ok(idea && !examples.includes(idea.interaction) && !seen.has(idea.interaction));
+    seen.add(idea.interaction);
+  }
+});
+test('procedural history is never counted as a local model save',async t=>{
+  const opts=await setup(t);
+  await collect(opts);
+  const db = new DatabaseSync(opts.file);
+  try { db.exec("UPDATE ideas SET record=json_set(record,'$.source','procedural')"); }
+  finally { db.close(); }
+  assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time,local:0,localMatching:0});
 });

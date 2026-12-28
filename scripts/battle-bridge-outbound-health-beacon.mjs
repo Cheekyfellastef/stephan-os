@@ -100,11 +100,20 @@ function numericCount(value) {
 export function projectDreamSummary(value,head,now) {
   const validTime = t => Number.isSafeInteger(t) && t <= now && now-t <= 40*60_000;
   if (!value || !/^[a-f0-9]{40}$/.test(head) || value.head !== head || !validTime(value.at)
-    || !['ROOT','HELD','RAM','CPU','WORKER','GOVERNOR','JOURNAL','SAVED','DUPLICATE','SLOT_USED'].includes(value.state)) return null;
+    || !['ROOT','HELD','RAM','CPU','WORKER','GOVERNOR','STALE_GOVERNOR','GAME','GPU','JOURNAL','SAVED','DUPLICATE','SLOT_USED'].includes(value.state)) return null;
   const result = {state:value.state,observedAtUtc:new Date(value.at).toISOString()};
   if (Number.isInteger(value.saved) && value.saved >= 0 && value.saved <= 48
     && Number.isInteger(value.matching) && value.matching >= 0 && value.matching <= value.saved) {
-    result.recentProcedural = value.saved;
+    const local = value.local ?? 0;
+    const matching = value.localMatching ?? 0;
+    if (!Number.isInteger(local) || local < 0 || local > value.saved ||
+        !Number.isInteger(matching) || matching < 0 || matching > local ||
+        matching > value.matching || value.matching-matching > value.saved-local) return null;
+    result.recentProcedural = value.saved-local;
+    if (value.local !== undefined) {
+      result.recentLocalTrigram = local;
+      result.currentHeadLocalTrigram = matching;
+    }
     result.currentHeadCount = value.matching;
     if (value.matching > 0 && validTime(value.latest) && value.latest <= value.at)
       result.latestSavedUtc = new Date(value.latest).toISOString();
