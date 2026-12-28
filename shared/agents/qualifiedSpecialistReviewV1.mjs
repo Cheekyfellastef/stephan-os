@@ -811,7 +811,26 @@ const rebootTarget={
   ]
 };
 const rebootSubject='#1574 one-time qualified Windows-authority specialist review for #3699.';
-const targetFor = number => number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const listenerTarget={
+  "prNumber": 3801,
+  "branch": "codex/1574-listener-refusal-detail",
+  "sourceHead": "0ac0c1433cb03f2196f131c312571860f886e86a",
+  "qualificationBase": "d45df010a2678ee008f171caecf439111f492a6e",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignCommanderWindows.test.mjs",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const listenerSubject='#1574 integrated listener qualified Windows-authority specialist review for #3801.';
+const targetFor = number => number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -822,10 +841,16 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
     !Array.isArray(files) || files.some(f=>!f?.filename || f.previous_filename) ||
     JSON.stringify(files.map(f=>f.filename).sort())!==JSON.stringify(target.files)) return null;
   const findings=analysis?.findings;
-  const paths=target===rebootTarget ? target.paths : [target.path];
+  const paths=target.paths ?? [target.path];
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===listenerTarget) {
+    return ['@codex review','',listenerSubject,
+      'Review the complete exact-head diff including fixed executable custody, listener identity, token checks, observer digest and fixture isolation.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
   if(target===rebootTarget) {
     return ['@codex review','',rebootSubject,
       'Review the complete exact-head diff including fixed executable custody, least privilege, startup, rollback and reboot safety.',
@@ -846,6 +871,11 @@ export function adjudicateFirstInstall(input) {
   if(!original.required || original.valid || !(now>=start && now<end)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(input.prNumber===3801) {
+    if(!verifiedIntegration(input.integration,3801,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+listenerSubject)).length!==1) return original;
+  }
   if(input.prNumber===3699) {
     // Only one owner invocation across bases. Rechecking that same receipt is idempotent.
     if(!verifiedIntegration(input.integration,3699,input.sourceHead,input.baseSha) ||
