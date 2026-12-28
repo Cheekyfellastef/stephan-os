@@ -44,12 +44,17 @@ function Assert-SovereignBootDefinitionV1 {
         $definition = $service.NewTask(0)
         $definition.XmlText = $CandidateXml
         # TASK_LOGON_S4U, TASK_RUNLEVEL_LUA, TASK_INSTANCES_IGNORE_NEW.
-        if ($definition.Principal.LogonType -ne 2 -or $definition.Principal.RunLevel -ne 0 -or
-            $definition.Principal.UserId -cne $ExpectedSid -or !$definition.Settings.Enabled -or
-            $definition.Settings.MultipleInstances -ne 2 -or $definition.Actions.Count -ne 1 -or
-            $definition.Triggers.Count -ne $ExpectedTriggerCount) {
-            throw 'NATIVE_TASK_DEFINITION_MISMATCH'
+        $resolved = [string]$definition.Principal.UserId
+        if ($resolved -ne $ExpectedSid) {
+            $resolved = ([Security.Principal.NTAccount]::new($resolved)).Translate([Security.Principal.SecurityIdentifier]).Value
         }
+        if ($resolved -cne $ExpectedSid) { throw 'NATIVE_TASK_SID_MISMATCH' }
+        if ($definition.Principal.LogonType -ne 2) { throw 'NATIVE_TASK_LOGON_MISMATCH' }
+        if ($definition.Principal.RunLevel -ne 0) { throw 'NATIVE_TASK_LEVEL_MISMATCH' }
+        if (!$definition.Settings.Enabled) { throw 'NATIVE_TASK_DISABLED' }
+        if ($definition.Settings.MultipleInstances -ne 2) { throw 'NATIVE_TASK_INSTANCE_MISMATCH' }
+        if ($definition.Actions.Count -ne 1) { throw 'NATIVE_TASK_ACTION_COUNT' }
+        if ($definition.Triggers.Count -ne $ExpectedTriggerCount) { throw 'NATIVE_TASK_TRIGGER_COUNT' }
         $exec = $definition.Actions.Item(1)
         if ($exec.Type -ne 0 -or $exec.Path -cne $ExpectedAction.Execute -or
             $exec.Arguments -cne $ExpectedAction.Arguments -or

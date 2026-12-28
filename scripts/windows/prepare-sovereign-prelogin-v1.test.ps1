@@ -96,7 +96,7 @@ try {
     try {
         Assert-SovereignBootDefinitionV1 -CandidateXml $rows[0].CandidateXml -ExpectedSid $script:fixtureSid -ExpectedAction $expected -ExpectedTriggerCount 99
         throw 'EXPECTED_NATIVE_COUNT_REFUSAL'
-    } catch { if ($_.Exception.Message -cne 'NATIVE_TASK_DEFINITION_MISMATCH') { throw } }
+    } catch { if ($_.Exception.Message -cne 'NATIVE_TASK_TRIGGER_COUNT') { throw } }
     $expected.Arguments += ' unexpected'
     try {
         Assert-SovereignBootDefinitionV1 -CandidateXml $rows[0].CandidateXml -ExpectedSid $script:fixtureSid -ExpectedAction $expected -ExpectedTriggerCount 2
