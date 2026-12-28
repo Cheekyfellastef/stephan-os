@@ -7,6 +7,8 @@ import {
   readFileSync,
 } from 'node:fs';
 import {
+  OPERATOR_MERGE_ENVIRONMENT,
+  APPROVAL_BOUNDARY_BOOTSTRAP_FINDING_CODE,
   INDEPENDENT_REVIEW_WORKFLOW_NAME,
   INDEPENDENT_REVIEW_WORKFLOW_PATH,
   validateIndependentReviewWorkflowRun,
@@ -581,7 +583,7 @@ export async function preflightBeforeProtectedApproval(context, {
   readExecution = currentWorkflowExecution,
   readIdentity = readPreApprovalIdentity,
   readChecks = readPreApprovalChecks,
-  readReview = (value) => loadSelectedIndependentReview(value, value.dispatch.identity, ''),
+  readReview = (value) => loadSelectedIndependentReview(value, value.dispatch.identity, null),
   readReadyReview = loadReadyReviewForCheckSnapshot,
 } = {}) {
   const execution = await readExecution(context);
@@ -607,12 +609,14 @@ export async function preflightBeforeProtectedApproval(context, {
   };
   const expected = validateIdentity(await readIdentity(context));
   const validateReview = (independentReview) => {
+    if (bootstrapReviews.has(independentReview)) return false;
     if (independentReview?.reviewMode !== 'clean-independent'
       || !Array.isArray(independentReview.findings) || independentReview.findings.length !== 0) {
       fail('Pre-approval independent review is not clean.');
     }
+    return true;
   };
-  validateReview(await readReview(context));
+  const cleanIndependentReviewProved = validateReview(await readReview(context));
   const inspectFreshChecks = async (binding) => {
     const snapshot = await readChecks(context);
     if (!snapshot || ['checkRuns', 'workflowRuns', 'commitStatuses'].some((key) => !Array.isArray(snapshot[key]))) {
@@ -623,12 +627,12 @@ export async function preflightBeforeProtectedApproval(context, {
       snapshot,
       expected: exactBinding,
       identity,
-      cleanIndependentReviewProved: true,
+      cleanIndependentReviewProved,
       selectedReview: context.dispatch.identity,
     });
     const checks = validatePersonalRepositoryCheckRuns(
       snapshot.checkRuns, snapshot.workflowRuns, snapshot.commitStatuses, exactBinding,
-      { cleanIndependentReviewProved: true, readyReviewLifecycleEvidence },
+      { cleanIndependentReviewProved, readyReviewLifecycleEvidence },
     );
     // The per-check validator cannot detect an absent required workflow.
     // Use the same complete workflow contract as the protected final collector.
@@ -656,7 +660,7 @@ export async function preflightBeforeProtectedApproval(context, {
   // Artifact/run metadata and the dispatch estate can move during hydration.
   // Reauthenticate both before returning; closing definitions must also match
   // the complete required workflow set observed in the refreshed check read.
-  validateReview(await readReview(context));
+  if (validateReview(await readReview(context)) !== cleanIndependentReviewProved) fail("Review mode changed.");
   const finalExecution = await readExecution(context);
   const finalWorkflows = validatePersonalRepositoryWorkflowRuns(
     finalExecution?.definitions, refreshed.workflowRuns, finalExpected,
@@ -739,6 +743,68 @@ async function collectRulesetConfiguration(
     ...validation,
     configurationSnapshotSha256: configurationSnapshot(repository, environment, activeRules, rulesets),
   });
+}
+
+// A bootstrap finding is never clean. Preserve it through protected approval.
+// Only the reviewed two-file policy integration may reach the environment.
+const bootstrapReviews = new WeakSet();
+const policyFiles = new Map([
+  ['scripts/first-install-specialist-scope.test.mjs', ['e8e02057cc4c90c6cb6c98bccce89488dd75fc44', '9675a05885590dee2182ff12d00f884a58978469']],
+  ['shared/agents/qualifiedSpecialistReviewV1.mjs', ['1fb750b24ca62c2bc5ab8b14ff33fe2657a61ea5', '90bfa48150dca240261f9d8fc79368ddaf3455da']],
+]);
+
+export async function matchesSpecialistPolicyIntegration(identity, artifact, read, now = Date.now()) {
+  const { receipt } = artifact;
+  if (!(now >= Date.parse('2026-12-28T21:20:00Z') && now < Date.parse('2026-12-30T20:25:00Z'))
+    || identity.prNumber !== 3798 || identity.branch !== 'codex/1574-once-3699-windows-specialist'
+    || identity.mode !== 'user-owned-protected-squash'
+    || artifact.repository !== 'Cheekyfellastef/stephan-os' || artifact.prNumber !== identity.prNumber
+    || artifact.branch !== identity.branch || artifact.sourceHead !== identity.sourceHead
+    || artifact.baseSha !== identity.baseSha || artifact.reviewMode !== 'qualified-operator-bootstrap'
+    || receipt?.verdict !== 'findings' || receipt.blocker !== ''
+    || !Array.isArray(receipt.findings) || receipt.findings.length !== 1
+    || receipt.findings[0]?.code !== APPROVAL_BOUNDARY_BOOTSTRAP_FINDING_CODE
+    || receipt.findings[0].severity !== 'P0'
+    || receipt.findings[0].path !== 'shared/agents/qualifiedSpecialistReviewV1.mjs') return false;
+  const sha = id => typeof id === 'string' && /^[0-9a-f]{40}$/.test(id);
+  async function object(kind, id) {
+    if (!sha(id)) throw Error('Missing policy object ID');
+    const value = await read(kind + '/' + id);
+    if (value?.sha !== id) throw Error('Unbound policy object');
+    return value;
+  }
+  async function list(id) {
+    const result = await object('trees', id);
+    if (result.truncated !== false || !Array.isArray(result.tree)) throw Error('Incomplete policy tree');
+    const entries = new Map();
+    for (const row of result.tree) {
+      if (!sha(row?.sha) || !row.path || row.path.includes('/') || entries.has(row.path)) throw Error('Invalid policy entry');
+      entries.set(row.path, row);
+    }
+    return entries;
+  }
+  async function check(prefix, left, right) {
+    const [before, after] = await Promise.all([list(left), list(right)]);
+    const required = new Set([...policyFiles.keys()].filter(path => path.startsWith(prefix))
+      .map(path => path.slice(prefix.length).split('/')[0]));
+    if (before.size !== after.size || [...required].some(name => !before.has(name))) return false;
+    for (const [name, a] of before) {
+      const b = after.get(name);
+      if (!b || a.type !== b.type || a.mode !== b.mode) return false;
+      const path = prefix + name;
+      const pair = policyFiles.get(path);
+      if (pair) {
+        if (a.type !== 'blob' || a.mode !== '100644' || a.sha !== pair[0] || b.sha !== pair[1]) return false;
+      } else if (required.has(name)) {
+        if (a.type !== 'tree' || a.mode !== '040000' || !await check(path + '/', a.sha, b.sha)) return false;
+      } else if (a.sha !== b.sha) return false;
+    }
+    return true;
+  }
+  const [base, head] = await Promise.all([identity.baseSha, identity.sourceHead].map(id => object('commits', id)));
+  return head.parents?.length === 2 && head.parents[0].sha === '09da0746322457270ec57aa54321c599e8560a57'
+    && head.parents[1].sha === base.sha && head.tree.sha === identity.sourceTree
+    && check('', base.tree.sha, head.tree.sha);
 }
 
 async function loadSelectedIndependentReview(context, identity, environmentName) {
@@ -887,6 +953,24 @@ async function loadSelectedIndependentReview(context, identity, environmentName)
     workflowRunId: selected.independentReviewWorkflowRunId,
     workflowRunAttempt: selected.independentReviewWorkflowRunAttempt,
   });
+  if (validation.valid && validation.review?.operatorBootstrapRequired === true
+    && context.repository === 'Cheekyfellastef/stephan-os'
+    && artifact.payloadSha256 === selected.independentReviewPayloadSha256
+    && (environmentName === null || environmentName === OPERATOR_MERGE_ENVIRONMENT)
+    && await matchesSpecialistPolicyIntegration(identity, artifact, key =>
+      apiJson('/repos/' + context.repository + '/git/' + key))) {
+    const result = Object.freeze({
+      workflowRunId: selected.independentReviewWorkflowRunId,
+      workflowRunAttempt: selected.independentReviewWorkflowRunAttempt,
+      artifactId: selected.independentReviewArtifactId,
+      artifactDigest: selected.independentReviewArtifactDigest,
+      payloadSha256: selected.independentReviewPayloadSha256,
+      reviewMode: artifact.reviewMode,
+      findings: Object.freeze(artifact.receipt.findings),
+    });
+    bootstrapReviews.add(result);
+    return result;
+  }
   if (!validation.valid
     || artifact.payloadSha256 !== selected.independentReviewPayloadSha256
     || artifact.reviewMode !== 'clean-independent'

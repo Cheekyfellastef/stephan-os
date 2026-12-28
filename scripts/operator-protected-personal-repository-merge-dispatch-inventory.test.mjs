@@ -2,7 +2,7 @@ import { CANONICAL_MAILBOX_ISSUE as activeMailboxIssueForTest } from '../shared/
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { preflightBeforeProtectedApproval } from './operator-protected-personal-repository-merge.mjs';
+import { matchesSpecialistPolicyIntegration, preflightBeforeProtectedApproval } from './operator-protected-personal-repository-merge.mjs';
 import { parsePersonalRepositoryDispatchInputs } from '../shared/agents/operatorPersonalRepositoryMergeV1.mjs';
 import {
   buildProtectedWorkflowDispatchRequest,
@@ -375,4 +375,51 @@ test('the summed all-attempt proof bound is enforced before job hydration', asyn
   const result = await collect(t, f);
   assertHeld(result, 'personal-repository-prior-run-attempt-limit-exceeded');
   assert.equal(result.jobRequests.length, 0);
+});
+
+test('only the unchanged #3798 integration can request bootstrap approval', async () => {
+  const id = n => n.toString(16).padStart(40, '0');
+  const scope = { prNumber: 3798, branch: 'codex/1574-once-3699-windows-specialist',
+    sourceHead: id(1), baseSha: id(2), sourceTree: id(3), mode: 'user-owned-protected-squash' };
+  const finding = { severity: 'P0', code: 'approval-boundary-v2-self-change-requires-qualified-review',
+    path: 'shared/agents/qualifiedSpecialistReviewV1.mjs' };
+  const artifact = { ...scope, repository: REPOSITORY, reviewMode: 'qualified-operator-bootstrap',
+    receipt: { verdict: 'findings', blocker: '', findings: [finding] } };
+  const rows = new Map();
+  const parents = [{ sha: '09da0746322457270ec57aa54321c599e8560a57' }, { sha: id(2) }];
+  for (const i of [0, 1]) {
+    const sha = id(2-i);
+    rows.set('commits/' + sha, { sha, parents: i ? parents : [], tree: { sha: id(4-i) } });
+    const tree = (n, entries) => rows.set('trees/' + id(n), { sha: id(n), truncated: false, tree: entries });
+    const dir = (path, n) => ({ path, type: 'tree', mode: '040000', sha: id(n) });
+    const blob = (path, sha) => ({ path, type: 'blob', mode: '100644', sha });
+    tree(4-i, [dir('scripts', 5+i), dir('shared', 7+i), blob('README', id(12))]);
+    tree(5+i, [blob('first-install-specialist-scope.test.mjs', i ? '9675a05885590dee2182ff12d00f884a58978469' : 'e8e02057cc4c90c6cb6c98bccce89488dd75fc44')]);
+    tree(7+i, [dir('agents', 9+i)]);
+    tree(9+i, [blob('qualifiedSpecialistReviewV1.mjs', i ? '90bfa48150dca240261f9d8fc79368ddaf3455da' : '1fb750b24ca62c2bc5ab8b14ff33fe2657a61ea5')]);
+  }
+  const run = (changes = {}, value = artifact, now = Date.parse('2026-12-29T00:00:00Z')) =>
+    matchesSpecialistPolicyIntegration({ ...scope, ...changes }, value, key => rows.get(key), now);
+  assert.equal(await run(), true);
+  for (const changes of [{prNumber: 3699}, {prNumber: 3778}, {branch: 'other'}, {mode: 'ready'}, {sourceTree: id(14)}])
+    assert.equal(await run(changes), false);
+  assert.equal(await run({}, artifact, Date.parse('2026-12-30T20:25:00Z')), false);
+  for (const findings of [[], [finding, finding], [{...finding, code: 'other'}], [{...finding, path: 'other'}]])
+    assert.equal(await run({}, {...artifact, receipt: {...artifact.receipt, findings}}), false);
+  parents.reverse();
+  assert.equal(await run(), false);
+  parents.reverse();
+  const root = rows.get('trees/' + id(3));
+  root.truncated = true;
+  await assert.rejects(run(), /Incomplete/);
+  root.truncated = false;
+  root.tree[2].sha = id(30);
+  assert.equal(await run(), false);
+  root.tree[2].sha = id(12);
+  const policy = rows.get('trees/' + id(10)).tree[0];
+  policy.mode = '100755';
+  assert.equal(await run(), false);
+  policy.mode = '100644';
+  policy.sha = id(31);
+  assert.equal(await run(), false);
 });
