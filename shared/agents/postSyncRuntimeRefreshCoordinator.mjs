@@ -527,6 +527,7 @@ const NO_RUNTIME_EXACT = new Set([
   // #1574 attended deployment inputs, on-demand tools and offline test.
   // Sync must never install, sign, enrol or launch the separate release service.
   'scripts/sovereign-commander-reviewer-install.mjs',
+  'scripts/sovereign-commander-reviewer-approval.mjs',
   'scripts/windows/confirm-sovereign-reviewer-first-install.ps1',
   'scripts/windows/install-sovereign-signer-deposit-v1.ps1',
   'scripts/reviewer-release-service.mjs',
