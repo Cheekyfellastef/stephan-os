@@ -1,3 +1,4 @@
+import { generateDream, MODEL } from './dreamLanguage.mjs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { join, resolve } from 'node:path';
@@ -7,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { getRuntimePath } from '../../shared/agents/runtimeBoundaryRegistry.mjs';
 import { isParallelSeedLocalWorkAllowedV1 } from '../../shared/runtime/seedCanopyParallelResourceV1.mjs';
 
+const identityFor = idea => idea.interaction.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 const period = 30 * 60_000;
 const places = ['orchard','tidal library','glass foundry','orbital garden','canal','rain observatory','ice cavern','floating station','night market','desert harbour','reef','cloud city','underwater theatre'];
 const events = ['a visitor pauses','two shadows cross','a seed lands','a bell falls silent','a path is retraced','the tide turns','a gate closes','a light goes out','someone changes direction','two clocks agree','a bridge is crossed'];
@@ -71,14 +73,30 @@ export async function collect({ file, head, check, signal, now = Date.now }) {
   try {
     db.exec('CREATE TABLE IF NOT EXISTS ideas(slot INTEGER PRIMARY KEY, identity TEXT UNIQUE, record TEXT)');
     if (!db.prepare('INSERT OR IGNORE INTO ideas(slot) VALUES (?)').run(slot).changes) return 'already attempted';
-    // Inventory is historical, never a reservation. Only use the local
-    // combinatorial generator until a residency-safe model owner exists.
+    // No outside inference, child processes or GPU allocation. Avoid the latest
+    // saved sentences. The unique identity index protects the full history.
     const n = db.prepare('SELECT count(*) AS n FROM ideas').get().n - 1;
     const category = categories[n % categories.length];
-    const idea = seed(n), source = 'procedural';
+    const recent = db.prepare('SELECT record FROM ideas WHERE record IS NOT NULL ORDER BY slot DESC LIMIT 48').all();
+    const avoid = new Set(recent.map(row=>JSON.parse(row.record).interaction));
+    let idea, source;
+    const exists = db.prepare('SELECT 1 FROM ideas WHERE identity=?');
+    for (let attempt=0; attempt<4; attempt++) {
+      const candidate = generateDream(slot+attempt*65537, places[n % places.length], avoid);
+      if (!candidate) break;
+      if (!exists.get(identityFor(candidate))) { idea=candidate; break; }
+      avoid.add(candidate.interaction);
+    }
+    source = idea ? MODEL : 'procedural';
+    idea ??= seed(n);
     const final = await check();
-    if (!eligible(final, now()) || signal.aborted || Math.floor(now()/period) !== slot) return 'held';
-    const identity = idea.interaction.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+    if (!eligible(final, now()) || signal.aborted || Math.floor(now()/period) !== slot) {
+      // This invocation inserted the reservation. Release only an empty slot
+      // so a later eligible tick can resume without deleting saved concepts.
+      db.prepare('DELETE FROM ideas WHERE slot=? AND identity IS NULL AND record IS NULL').run(slot);
+      return 'held';
+    }
+    const identity = identityFor(idea);
     const record = { id:'DB-3790-' + slot, createdAt:new Date(now()).toISOString(), head,
       source, category, status:'concept', ...idea };
     return db.prepare('UPDATE OR IGNORE ideas SET identity=?,record=? WHERE slot=? AND record IS NULL')
@@ -92,16 +110,20 @@ export function readDreamCounts(file, head) {
   try {
     db.exec('PRAGMA trusted_schema=OFF');
     const rows = db.prepare('SELECT slot,record FROM ideas WHERE record IS NOT NULL ORDER BY slot DESC LIMIT 48').all();
-    let saved = 0, matching = 0, latest = null;
+    let saved = 0, matching = 0, latest = null, local = 0, localMatching = 0;
     for (const {slot,record} of rows) {
       const entry = JSON.parse(record);
       const at = Date.parse(entry.createdAt);
       if (!Number.isSafeInteger(slot) || Math.floor(at/period) !== slot || entry.id !== 'DB-3790-' + slot
-        || entry.status !== 'concept' || entry.source !== 'procedural' || !entry.interaction || !entry.test) continue;
+        || entry.status !== 'concept' || !['procedural', MODEL].includes(entry.source) || !entry.interaction || !entry.test) continue;
       saved++;
+      if (entry.source === MODEL) {
+        local++;
+        if (entry.head === head) localMatching++;
+      }
       if (entry.head === head) { matching++; latest ??= at; }
     }
-    return {saved,matching,latest};
+    return {saved,matching,latest,local,localMatching};
   } finally { db.close(); }
 }
 
@@ -131,10 +153,24 @@ export async function offerDream({ root, head, signal, workerIdle }) {
       if (!quiet(previous,current)) { state='CPU'; return null; }
       if (!await workerIdle()) { state='WORKER'; return null; }
       state = 'GOVERNOR';
-      return JSON.parse((await readFile(join(root,'vr','vr-resource-governor-current.json'),'utf8')).replace(/^\uFEFF/,''));
+      const g = JSON.parse((await readFile(join(root,'vr','vr-resource-governor-current.json'),'utf8')).replace(/^\uFEFF/,''));
+      if (!isParallelSeedLocalWorkAllowedV1(g)) {
+        const age = Date.now()-Date.parse(g?.updatedAtUtc);
+        if (!Number.isFinite(age) || age < 0 || age > 30000) state = 'STALE_GOVERNOR';
+        else if (g?.active === true || g?.prepareLeaseActive === true) state = 'GAME';
+      } else if (!eligible(g) && (g?.gpuAfter?.utilizationGpuPercent >= 20 || g?.vramPressure === true)) {
+        state = 'GPU';
+      }
+      return g;
     };
     await sleep(1500, null, {signal});
-    const initial = await check();
+    let initial = await check();
+    // A brief startup burst should not waste the entire idle window. Each
+    // retry samples again under unchanged limits and checks the worker.
+    for (let i=0; i<2 && state==='CPU' && !signal.aborted; i++) {
+      await sleep(2000,null,{signal});
+      initial = await check();
+    }
     if (!eligible(initial)) return;
     state = 'JOURNAL';
     await mkdir(dir,{recursive:true});
@@ -144,13 +180,13 @@ export async function offerDream({ root, head, signal, workerIdle }) {
     let first = true;
     const verdict = await collect({ file, head, signal, check:async () => {
       if (first) { first = false; return initial; }
-      await sleep(300,null,{signal});
+      await sleep(1500,null,{signal});
       return check();
     } });
     counts = readDreamCounts(file,head);
     if (verdict !== 'held') state = verdict.startsWith('saved ') ? 'SAVED'
       : verdict === 'duplicate' ? 'DUPLICATE' : 'SLOT_USED';
-    next = (Math.floor(Date.now()/period)+1)*period;
+    if (verdict !== 'held') next = (Math.floor(Date.now()/period)+1)*period;
     if (verdict !== 'already attempted') console.info('Dream Bubble',verdict);
   } finally {
     try { if (!signal.aborted) await report(root,head,state,counts); }

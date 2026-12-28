@@ -1649,3 +1649,13 @@ test('Dream Bubble reports only fresh counts for this revision without private t
   for (const change of [{head:'wrong'}, {state:'private'}, {at:now+1}, {at:now-3600000}])
     assert.equal(projectDreamSummary({...value,...change},HEAD,now),null);
 });
+
+test('procedural and model evidence remain distinct',()=>{
+  const at=Date.now();
+  const v={head:HEAD,at,state:'SAVED',saved:4,matching:2,local:3,localMatching:1,latest:at};
+  const r=projectDreamSummary(v,HEAD,at);
+  assert.equal(r.recentProcedural,1);
+  assert.equal(r.currentHeadLocalTrigram,1);
+  assert.equal(r.recentLocalTrigram,3);
+  assert.equal(projectDreamSummary({...v,localMatching:4},HEAD,at),null);
+});
