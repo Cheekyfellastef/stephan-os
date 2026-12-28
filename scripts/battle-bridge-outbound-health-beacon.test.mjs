@@ -33,7 +33,7 @@ import {
   projectSovereignRepairBeaconFacts,
   projectSovereignRepairContinuity,
   projectSovereignCommanderBeaconFacts,
-  projectMailboxGuardBeaconFacts,
+  projectMailboxGuardBeaconFacts, projectDreamSummary,
   readSovereignRepairCycleTail,
   mirrorBattleBridgeCompleteStateToSharedWorkspace,
 } from './battle-bridge-outbound-health-beacon.mjs';
@@ -1617,7 +1617,7 @@ test('complete sovereign local telemetry is saved before an external publication
       projectPublicGoalGateObservatoryV1: () => ({}),
       readCommissionedGateLedger: () => null,
       projectSovereignRepairContinuity, readSovereignRepairCycleTail, projectSovereignCommanderBeaconFacts,
-      projectMailboxGuardBeaconFacts,
+      projectMailboxGuardBeaconFacts, projectDreamSummary,
       options: {
         env: { USERPROFILE: root, STEPHANOS_SHARED_AGENT_WORKSPACE: workspace },
         mirror: mirrorBattleBridgeCompleteStateToSharedWorkspace,
@@ -1638,4 +1638,14 @@ test('complete sovereign local telemetry is saved before an external publication
       + '\nrunBattleBridgeOutboundHealthBeacon(options)', context), /GITHUB_UNAVAILABLE_TEST/);
     assert.equal(JSON.parse(readFileSync(join(workspace, 'status', 'battle-bridge-complete-state-current.json'), 'utf8')).sourceHead, HEAD);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Dream Bubble reports only fresh counts for this revision without private text', () => {
+  const now = Date.now();
+  const value = { head: HEAD, at: now, state: 'SAVED', saved: 2, matching: 1, latest: now, title: 'private' };
+  assert.deepEqual(projectDreamSummary(value,HEAD,now), { state:'SAVED',
+    observedAtUtc:new Date(now).toISOString(), recentProcedural:2,
+    currentHeadCount:1, latestSavedUtc:new Date(now).toISOString() });
+  for (const change of [{head:'wrong'}, {state:'private'}, {at:now+1}, {at:now-3600000}])
+    assert.equal(projectDreamSummary({...value,...change},HEAD,now),null);
 });

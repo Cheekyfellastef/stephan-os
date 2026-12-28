@@ -96,6 +96,22 @@ function numericCount(value) {
   return Number.isInteger(count) && count >= 0 ? count : null;
 }
 
+// Closed projection. Treat the local receipt as diagnostic data only.
+export function projectDreamSummary(value,head,now) {
+  const validTime = t => Number.isSafeInteger(t) && t <= now && now-t <= 40*60_000;
+  if (!value || !/^[a-f0-9]{40}$/.test(head) || value.head !== head || !validTime(value.at)
+    || !['ROOT','HELD','RAM','CPU','WORKER','GOVERNOR','JOURNAL','SAVED','DUPLICATE','SLOT_USED'].includes(value.state)) return null;
+  const result = {state:value.state,observedAtUtc:new Date(value.at).toISOString()};
+  if (Number.isInteger(value.saved) && value.saved >= 0 && value.saved <= 48
+    && Number.isInteger(value.matching) && value.matching >= 0 && value.matching <= value.saved) {
+    result.recentProcedural = value.saved;
+    result.currentHeadCount = value.matching;
+    if (value.matching > 0 && validTime(value.latest) && value.latest <= value.at)
+      result.latestSavedUtc = new Date(value.latest).toISOString();
+  }
+  return result;
+}
+
 function readJsonBounded(path) {
   if (!existsSync(path)) return null;
   try {
@@ -1100,6 +1116,9 @@ export function runBattleBridgeOutboundHealthBeacon(options = {}) {
       expectedHead: coreResult.record.sourceHead,
       nowMs: Date.parse(coreResult.record.observedAtUtc),
     }),
+    dreamBubble: projectDreamSummary(
+      readJsonBounded(join(workspaceRoot,'status','spatial-dream-bubble-v1.json')),
+      coreResult.record.sourceHead, Date.parse(coreResult.record.observedAtUtc)),
     mailboxGuard: projectMailboxGuardBeaconFacts(sovereignRelayRecord, {
       expectedHead: coreResult.record.sourceHead,
       nowMs: Date.parse(coreResult.record.observedAtUtc),
