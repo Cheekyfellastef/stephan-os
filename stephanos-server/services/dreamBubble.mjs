@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { join, resolve } from 'node:path';
-import { mkdir, readFile, lstat } from 'node:fs/promises';
+import { mkdir, readFile, lstat, rename, writeFile, unlink } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { getRuntimePath } from '../../shared/agents/runtimeBoundaryRegistry.mjs';
@@ -85,24 +86,57 @@ export async function collect({ file, head, check, signal, now = Date.now }) {
   } finally { db.close(); }
 }
 
+// Only read back metadata from the existing bounded journal. Never export text.
+export function readDreamCounts(file, head) {
+  const db = new DatabaseSync(file, {readOnly:true});
+  try {
+    db.exec('PRAGMA trusted_schema=OFF');
+    const rows = db.prepare('SELECT slot,record FROM ideas WHERE record IS NOT NULL ORDER BY slot DESC LIMIT 48').all();
+    let saved = 0, matching = 0, latest = null;
+    for (const {slot,record} of rows) {
+      const entry = JSON.parse(record);
+      const at = Date.parse(entry.createdAt);
+      if (!Number.isSafeInteger(slot) || Math.floor(at/period) !== slot || entry.id !== 'DB-3790-' + slot
+        || entry.status !== 'concept' || entry.source !== 'procedural' || !entry.interaction || !entry.test) continue;
+      saved++;
+      if (entry.head === head) { matching++; latest ??= at; }
+    }
+    return {saved,matching,latest};
+  } finally { db.close(); }
+}
+
+async function report(root,head,state,counts) {
+  const path = join(root,'status','spatial-dream-bubble-v1.json');
+  const temp = path + '.' + randomUUID();
+  await writeFile(temp,JSON.stringify({head,state,at:Date.now(),...counts}),{flag:'wx'});
+  try { await rename(temp,path); }
+  finally { await unlink(temp).catch(()=>{}); }
+}
+
 let running = false, next = 0;
 export async function offerDream({ root, head, signal, workerIdle }) {
   if (running || signal.aborted || Date.now() < next || process.platform !== 'win32') return;
   running = true;
   next = Date.now() + 120000;
+  let state = 'HELD', counts;
   try {
     const dir = getRuntimePath('dreams');
-    if (resolve(root,'memory') !== dir) return;
+    if (resolve(root,'memory') !== dir) { state='ROOT'; return; }
     let last = cpu();
     const check = async () => {
       const current = cpu(), previous = last;
       last = current;
-      if (signal.aborted || os.freemem() < 4 * 1024 ** 3 || !quiet(previous,current) || !await workerIdle()) return null;
+      if (signal.aborted) return null;
+      if (os.freemem() < 4 * 1024 ** 3) { state='RAM'; return null; }
+      if (!quiet(previous,current)) { state='CPU'; return null; }
+      if (!await workerIdle()) { state='WORKER'; return null; }
+      state = 'GOVERNOR';
       return JSON.parse((await readFile(join(root,'vr','vr-resource-governor-current.json'),'utf8')).replace(/^\uFEFF/,''));
     };
     await sleep(1500, null, {signal});
     const initial = await check();
     if (!eligible(initial)) return;
+    state = 'JOURNAL';
     await mkdir(dir,{recursive:true});
     const file = join(dir,'spatial-dream-bubble-v1.sqlite');
     const stat = await lstat(file).catch(e => { if (e.code !== 'ENOENT') throw e; });
@@ -113,7 +147,13 @@ export async function offerDream({ root, head, signal, workerIdle }) {
       await sleep(300,null,{signal});
       return check();
     } });
+    counts = readDreamCounts(file,head);
+    if (verdict !== 'held') state = verdict.startsWith('saved ') ? 'SAVED'
+      : verdict === 'duplicate' ? 'DUPLICATE' : 'SLOT_USED';
     next = (Math.floor(Date.now()/period)+1)*period;
     if (verdict !== 'already attempted') console.info('Dream Bubble',verdict);
-  } finally { running = false; }
+  } finally {
+    try { if (!signal.aborted) await report(root,head,state,counts); }
+    finally { running = false; }
+  }
 }

@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { collect, eligible, quiet, seed } from './dreamBubble.mjs';
+import { collect, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
 
 const time = Date.parse('2026-12-28T12:01:00Z');
 function snapshot(now=time) {
@@ -63,4 +63,10 @@ test('even a warm model inventory cannot trigger a network request',async t=>{
 test('enough distinct combinations for a full year of half-hour slots',()=>{
   const count = 366 * 48;
   assert.equal(new Set(Array.from({length:count},(_,i)=>seed(i).interaction)).size,count);
+});
+test('read-only journal proof binds counts to source without returning idea text',async t=>{
+  const opts=await setup(t);
+  await collect(opts);
+  assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time});
+  assert.deepEqual(readDreamCounts(opts.file,'b'.repeat(40)),{saved:1,matching:0,latest:null});
 });
