@@ -321,3 +321,30 @@ test('#1574 attended approval is inert on sync and leaves unrelated refresh work
   assert.equal(unknown.unknownPathCount, 1);
   assert.equal(unknown.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
 });
+
+test('#3699 pre-login preparation and test stay on the attended installer path', () => {
+  const installer = 'scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1';
+  const input = 'scripts/windows/prepare-sovereign-prelogin-v1.ps1';
+  const fixture = 'scripts/windows/prepare-sovereign-prelogin-v1.test.ps1';
+  const reboot = 'shared/agents/sovereignCommanderRebootV1.mjs';
+  const files = [installer, input, fixture];
+
+  const offline = classifyPostSyncRefresh(files);
+  assert.equal(offline.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(offline.internal.noRuntimePaths, files);
+  assert.deepEqual(offline.targetIds, []);
+
+  const mixed = classifyPostSyncRefresh([...files, reboot]);
+  const resident = classifyPostSyncRefresh([reboot]);
+  assert.equal(mixed.classification, resident.classification);
+  assert.deepEqual(mixed.targetIds, resident.targetIds);
+  assert.equal(mixed.unknownPathCount, 0);
+
+  for (const path of [input, fixture]) {
+    const lookalike = path.replace('.ps1', '-copy.ps1');
+    const held = classifyPostSyncRefresh([...files, lookalike]);
+    assert.deepEqual(held.internal.unknownPaths, [lookalike]);
+    assert.equal(held.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.equal(held.automaticExecutionAllowed, false);
+  }
+});
