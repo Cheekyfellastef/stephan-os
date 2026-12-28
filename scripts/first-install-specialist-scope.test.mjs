@@ -109,7 +109,7 @@ for(const target of [...targets,reboot])test('only a complete unchanged merge of
       body:"Codex Review: Didn't find any major issues. Reviewed commit: "+sourceHead};
     const run=(change={})=>adjudicateFirstInstall({...bound,comments:[owner,reply],...change});
     assert.equal(run().valid,true);
-  
+
     const [a,b,c]=analysis.findings;
     for(const findings of [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
       assert.equal(firstInstallRequest({...bound,analysis:{...analysis,findings}}),null);
