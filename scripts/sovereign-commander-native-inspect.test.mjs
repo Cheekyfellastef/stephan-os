@@ -1164,3 +1164,6 @@ test('Windows parses attended boot installer and validates six synthetic pre-log
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), 'PRELOGIN_FIXTURE_PASS');
 });
+
+// Run the reboot journal suite in the same Windows and Linux custody jobs.
+import '../shared/agents/sovereignCommanderRebootV1.test.mjs';

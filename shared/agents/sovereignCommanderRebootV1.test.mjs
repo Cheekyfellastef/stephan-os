@@ -228,3 +228,82 @@ test('boot journal receives all exact candidate digests at commit',async()=>{
   assert.equal((await commissionPrelogin(identity.sourceHead,f.installer)).state,'TASKS_CONFIGURED');
   assert.equal(commits,1);
 });
+
+import { nativeBootJournalOwner } from './sovereignCommanderRebootV1.mjs';
+import { mkdtempSync, realpathSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+function stagedBoot(t) {
+  const root=realpathSync.native(mkdtempSync(join(tmpdir(),'boot-journal-')));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const dir=join(root,'prelogin-v1');
+  const original=id=>'<Task>'+id+'</Task>';
+  const candidate=id=>'<Task>'+id+'-boot</Task>';
+  const live=new Map(services.map(id=>[id,original(id)]));
+  const writes=[];
+  const lease={
+    privateBackupRoot:root, verifyPrivateBackupRoot:p=>p===root,
+    verifyApprovedSourceAndOwner:h=>h===identity.sourceHead,
+    verifyLimitedBatchToken:()=>true,verifyExistingOwnersIdle:()=>true,
+    verifyIndependentConnection:()=>true,exportCanonicalTask:id=>live.get(id),
+    prepareCanonicalTask:slot=>({slot,originalXml:original(slot),candidateXml:candidate(slot),
+      preservedActionAndTriggers:true,limitedPrincipal:true,migrationHold:''}),
+    replaceCanonicalTaskIfCurrent(id,from,xml) {
+      assert.equal(createHash('sha256').update(live.get(id)).digest('hex'),from);
+      for (const key of services) assert.equal(readFileSync(join(dir,key+'.xml'),'utf8'),original(key));
+      assert.equal(JSON.parse(readFileSync(join(dir,'prepared.json'))).head,identity.sourceHead);
+      live.set(id,xml);writes.push(id);return true;
+    },
+    commitIfCurrent:(head,rows)=>head===identity.sourceHead && services.every(id=>
+      rows[id]===createHash('sha256').update(live.get(id)).digest('hex'))
+  };
+  const owner=nativeBootJournalOwner({withExclusiveBootMaintenance:(_,run)=>run(lease)});
+  const run=()=>commissionPrelogin(identity.sourceHead,windowsBootInstaller(owner));
+  return {run,lease,dir,live,writes,original,candidate};
+}
+test('private journal saves six originals before write and refuses replay',async t=>{
+  const f=stagedBoot(t);
+  assert.deepEqual(await f.run(),{state:'TASKS_CONFIGURED',preloginExecutionProven:false,rebootAllowed:false});
+  assert.deepEqual(f.writes,services);
+  assert.ok(existsSync(join(f.dir,'committed.json')));
+  for(const id of services) f.live.set(id,f.original(id));
+  assert.equal((await f.run()).state,'UNKNOWN');
+  assert.deepEqual(f.writes,services);
+});
+test('late scheduler error restores touched tasks in reverse using the original XML',async t=>{
+  const f=stagedBoot(t),write=f.lease.replaceCanonicalTaskIfCurrent;
+  f.lease.replaceCanonicalTaskIfCurrent=(...args)=>{
+    write(...args);
+    if(f.writes.length===3) throw Error('reply lost');
+    return true;
+  };
+  assert.equal((await f.run()).blocker,'BOOT_MIGRATION_ROLLED_BACK');
+  assert.deepEqual(f.writes,[...services.slice(0,3),...services.slice(0,3).reverse()]);
+  assert.ok(existsSync(join(f.dir,'rolled-back.json')));
+  for(const id of services) assert.equal(f.live.get(id),f.original(id));
+});
+test('corrupt backup holds further writes and forbids speculative recovery',async t=>{
+  const f=stagedBoot(t),write=f.lease.replaceCanonicalTaskIfCurrent;
+  f.lease.replaceCanonicalTaskIfCurrent=(...args)=>{
+    write(...args); writeFileSync(join(f.dir,services[0]+'.xml'),'corrupt');return true;
+  };
+  assert.deepEqual(await f.run(),{state:'UNKNOWN',retryAllowed:false});
+  assert.equal(f.writes.length,1);
+  assert.equal(existsSync(join(f.dir,'committed.json')),false);
+});
+test('lost native commit receipt leaves originals and suppresses re-entry',async t=>{
+  const f=stagedBoot(t);
+  f.lease.commitIfCurrent=()=>{throw Error('uncertain');};
+  assert.deepEqual(await f.run(),{state:'UNKNOWN',retryAllowed:false});
+  assert.equal(existsSync(join(f.dir,'committed.json')),false);
+  assert.equal(existsSync(join(f.dir,'rolled-back.json')),false);
+  assert.deepEqual(f.writes,services);
+});
+for(const gate of ['verifyLimitedBatchToken','verifyExistingOwnersIdle','verifyApprovedSourceAndOwner',
+  'verifyIndependentConnection','verifyPrivateBackupRoot']) test('private journal requires '+gate,async t=>{
+  const f=stagedBoot(t);f.lease[gate]=()=>false;
+  assert.equal((await f.run()).state,'BLOCKED');
+  assert.equal(existsSync(f.dir),false);
+  assert.deepEqual(f.writes,[]);
+});

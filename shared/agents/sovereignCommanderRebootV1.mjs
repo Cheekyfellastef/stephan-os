@@ -1,6 +1,8 @@
 // Internal adapter for the maintenance owner. Never accept proof, ports or callbacks
 // from a mailbox body. Missing native adapters leave reboot unavailable.
 import { createHash } from 'node:crypto';
+import { openSync, closeSync, fsyncSync, writeFileSync, lstatSync, realpathSync, readFileSync, mkdirSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
@@ -263,8 +265,121 @@ export function inspectWindowsBoot(head) {
   catch { return denied('NATIVE_INVENTORY_INVALID'); }
 }
 
+// Private adapter for the existing native maintenance owner. Only its exclusive
+// callback may supply an ACL-verified local directory and a frozen scheduler.
+// No XML, directory, privilege or task action is accepted from a remote request.
+const xmlHash = text => createHash('sha256').update(text,'utf8').digest('hex');
+function xmlDigest(xml) {
+  if (typeof xml !== 'string' || !xml.length || xml.includes('\0') ||
+      Buffer.byteLength(xml)>1048576 || Buffer.from(xml).toString()!==xml)
+    throw Error('INVALID_BOOT_XML');
+  return xmlHash(xml);
+}
+function saveOnce(dir, name, data) {
+  const path = join(dir,name);
+  const fd = openSync(path,'wx',0o600);
+  try { writeFileSync(fd,data); fsyncSync(fd); } finally { closeSync(fd); }
+  const st = lstatSync(path);
+  if (!st.isFile() || st.nlink!==1 || st.size!==Buffer.byteLength(data) ||
+      readFileSync(path,'utf8')!==data) throw Error('BOOT_BACKUP_UNPROVEN');
+}
+
+export function nativeBootJournalOwner(owner) {
+  return {
+    async withExclusiveBootJournal(head, run) {
+      if (!sha(head,40) || typeof owner?.withExclusiveBootMaintenance !== 'function')
+        return denied('NATIVE_BOOT_MAINTENANCE_REQUIRED');
+      return owner.withExclusiveBootMaintenance(head, async lease => {
+        const approved = async () => await lease.verifyApprovedSourceAndOwner(head) === true;
+        const root = lease.privateBackupRoot;
+        if (!await approved() || !isAbsolute(root) ||
+            await lease.verifyPrivateBackupRoot(root) !== true ||
+            !lstatSync(root).isDirectory() || realpathSync.native(root)!==root)
+          return denied('BOOT_BACKUP_CUSTODY_REQUIRED');
+        // One directory for the existing owner across source changes. No
+        // automatic re-entry, deletion or replay after a crash or lost reply.
+        const dir = join(root,'prelogin-v1');
+        const staged = new Map();
+        let sealed = false, terminal = false;
+        const current = async slot => xmlDigest(await lease.exportCanonicalTask(slot));
+        const safe = async () => await approved() &&
+          await lease.verifyLimitedBatchToken() === true &&
+          await lease.verifyExistingOwnersIdle() === true;
+        const backupIntact = () => {
+          if (!sealed || terminal || !lstatSync(dir).isDirectory() || realpathSync.native(dir)!==dir)
+            return false;
+          for (const [slot,row] of staged) {
+            const file = join(dir,slot+'.xml');
+            const st = lstatSync(file);
+            if (!st.isFile() || st.nlink!==1 || st.size!==Buffer.byteLength(row.originalXml) ||
+                !readFileSync(file).equals(Buffer.from(row.originalXml))) return false;
+          }
+          return true;
+        };
+        const journal = {
+          verifyApprovedSourceAndOwner: approved,
+          verifyLimitedBatchToken: () => lease.verifyLimitedBatchToken(),
+          verifyExistingOwnersIdle: () => lease.verifyExistingOwnersIdle(),
+          verifyIndependentConnection: () => lease.verifyIndependentConnection(),
+          readTaskDigest: current,
+          async stageCanonicalTask(slot) {
+            if (!services.includes(slot) || staged.has(slot) || sealed) throw Error('INVALID_BOOT_SLOT');
+            const {originalXml,candidateXml,...proof} = await lease.prepareCanonicalTask(slot);
+            const original = xmlDigest(originalXml), candidate = xmlDigest(candidateXml);
+            if (proof.slot!==slot || await current(slot)!==original) throw Error('BOOT_TASK_CHANGED');
+            staged.set(slot,Object.freeze({originalXml,candidateXml,original,candidate}));
+            return {...proof,original,candidate};
+          },
+          async persistAndVerifyBackups(source, expected) {
+            if (source!==head || staged.size!==services.length || sealed || !await safe()) return false;
+            for (const [slot,row] of staged) {
+              if (row.original!==expected[slot]?.original || row.candidate!==expected[slot]?.candidate ||
+                  await current(slot)!==row.original) return false;
+            }
+            mkdirSync(dir,{mode:0o700});
+            for (const [slot,row] of staged) saveOnce(dir,slot+'.xml',row.originalXml);
+            saveOnce(dir,'prepared.json',JSON.stringify({head,expected}));
+            sealed=true;
+            return backupIntact();
+          },
+          async replaceIfCurrent(slot, from, to) {
+            const row=staged.get(slot);
+            if (!row || !backupIntact() || !await safe()) return false;
+            const restoring=from===row.candidate && to===row.original;
+            if (!restoring && (from!==row.original || to!==row.candidate)) return false;
+            if (!restoring && await lease.verifyIndependentConnection()!==true) return false;
+            if (await current(slot)!==from) return false;
+            // The scheduler owner must compare under lock at the write itself.
+            saveOnce(dir,(restoring?'restore-':'apply-')+slot+'.json',JSON.stringify({head,from,to}));
+            const xml=restoring?row.originalXml:row.candidateXml;
+            return await lease.replaceCanonicalTaskIfCurrent(slot,from,xml)===true &&
+              await current(slot)===to;
+          },
+          async commitOnce(source,expected) {
+            if (source!==head || !backupIntact() || !await safe() ||
+                await lease.verifyIndependentConnection()!==true) return false;
+            for (const [slot,row] of staged)
+              if (row.candidate!==expected[slot] || await current(slot)!==row.candidate) return false;
+            if (!backupIntact() || !await approved()) return false;
+            terminal=true;
+            if (await lease.commitIfCurrent(head,expected)!==true) return false;
+            saveOnce(dir,'committed.json',JSON.stringify({head,expected}));
+            return true;
+          }
+        };
+        const result=await run(journal);
+        if (result?.blocker==='BOOT_MIGRATION_ROLLED_BACK' && backupIntact())
+          saveOnce(dir,'rolled-back.json',JSON.stringify({head}));
+        return result;
+      });
+    }
+  };
+}
+
 export async function commissionWindowsBoot(head, owner) {
   const inspection = inspectWindowsBoot(head);
   if (inspection.state !== 'INSPECTED') return inspection;
-  return commissionPrelogin(head, windowsBootInstaller(owner));
+  const journalOwner = typeof owner?.withExclusiveBootJournal === 'function'
+    ? owner : nativeBootJournalOwner(owner);
+  return commissionPrelogin(head, windowsBootInstaller(journalOwner));
 }
