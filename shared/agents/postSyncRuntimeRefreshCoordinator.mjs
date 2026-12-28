@@ -666,6 +666,13 @@ const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
   'main.js',
   'style.css',
   'modules/command-deck/command-deck.js',
+  // #1722 launcher diagnostic graph and initial Knowledge Graph rendering.
+  // Use the same UI refresh and proof as the loader, never a directory wildcard.
+  'modules/knowledge-graph/knowledge-graph.js',
+  'system/agents/agent_runtime.js',
+  'system/agents/self_repair_agent/self_repair_agent.js',
+  'system/core/event_bus.js',
+  'system/module_diagnostic_batch.js',
   'system/module_loader.js',
   'system/workspace.js',
 ]);
