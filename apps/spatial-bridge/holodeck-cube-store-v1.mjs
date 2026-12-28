@@ -5,6 +5,7 @@ export const CUBE_STORAGE_KEY = 'stephanos.spatial-workspace.cubes.v1';
 export const SPATIAL_FURNITURE_STORAGE_KEY = 'stephanos.spatial.furniture.v1';
 const vector = (v, length, limit) => Array.isArray(v) && v.length === length
   && v.every(n => Number.isFinite(n) && Math.abs(n) <= limit);
+const finiteVector3 = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 
 export function validateSavedCubes(value) {
   if (value?.version !== 1 || !Array.isArray(value.cubes) || value.cubes.length !== HOLODECK_CUBES.length) return null;
@@ -13,7 +14,7 @@ export function validateSavedCubes(value) {
     const matches = value.cubes.filter(cube => cube?.id === definition.id);
     if (matches.length !== 1) return null;
     const cube = matches[0];
-    if (!vector(cube.position, 3, 10) || !vector(cube.orientation, 4, 1.001)
+    if (!finiteVector3(cube.position) || !vector(cube.orientation, 4, 1.001)
       || Math.abs(Math.hypot(...cube.orientation) - 1) > 0.01
       || !vector(cube.velocity, 3, 8) || !vector(cube.angularVelocity, 3, 16)
       || typeof cube.sleeping !== 'boolean') return null;
@@ -33,11 +34,11 @@ export function validateSavedCubes(value) {
 // for import only once a workspace attaches; one atomic setItem commits both.
 export function validateSavedFurniture(value) {
   if(value?.version!==1||!value.offsets||typeof value.offsets!=='object'
-    ||Object.keys(value.offsets).sort().join(',')!=='keyboard,table')return null;
+    ||!['keyboard,table','display,keyboard,table'].includes(Object.keys(value.offsets).sort().join(',')))return null;
   const offsets={};
-  for(const id of ['table','keyboard']) {
+  for(const id of Object.keys(value.offsets)) {
     const coords=value.offsets[id],bounds=FURNITURE_MOVEMENT_BOUNDS[id];
-    if(!vector(coords,3,10)||coords.some((n,axis)=>n<bounds[axis][0]-1e-7||n>bounds[axis][1]+1e-7))return null;
+    if(!finiteVector3(coords)||coords.some((n,axis)=>n<bounds[axis][0]-1e-7||n>bounds[axis][1]+1e-7))return null;
     offsets[id]=[...coords];
   }
   return {version:1,offsets};

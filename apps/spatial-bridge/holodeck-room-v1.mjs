@@ -1,6 +1,10 @@
 import { appendGateRoomToHolodeckGeometry, sharedCylinderViewportGeometry } from './gate-room-geometry-v1.mjs';
-import { gateRoomPointToWorld } from './holodeck-multi-region-collision-v1.mjs';
+import { appendVirtualPrinterScenery } from './spatial-virtual-printer-placed-v1.mjs';
+import { closedFreightPlatformBounds } from './living-deck-closed-freight-demo-v1.mjs';
+import { buildFreightGeometry } from './living-deck-freight-shaft-prototype.mjs';
+import { gateRoomPointToWorld, TRANSFORMED_GATE_ROOM } from './holodeck-multi-region-collision-v1.mjs';
 import { addCorridorEntrance, CORRIDOR_ENTRANCE, CORRIDOR_PASSAGE, mergeCorridorObstacles } from './holodeck-corridor-integration-v1.mjs';
+import { createExpandedLivingDomePreview } from './living-deck-expanded-dome-preview.mjs';
 import { applyHolodeckLocomotionToView } from './holodeck-locomotion-v1.mjs';
 import { HOLODECK_ROOM, HOLODECK_TABLE, HOLODECK_CUBE, HOLODECK_CUBES, HOLODECK_OBSTACLES, HOLODECK_DISPLAY, HOLODECK_CONSOLE, ONEILL_CYLINDER_VIEWPORTS } from './holodeck-layout-v1.mjs';
 import { HOLODECK_TABLE_SURFACE, HOLODECK_TABLE_BASE, HOLODECK_CONSOLE_SUPPORTS, HOLODECK_CONSOLE_TRAY } from './holodeck-layout-v1.mjs';
@@ -27,6 +31,13 @@ function rotateNormal(normal, angle) {
 
 const CYAN = [0.32, 0.88, 1.0], ICE = [0.68, 0.9, 1.0], WARM = [1.0, 0.75, 0.43];
 const GRID = [0.18, 0.43, 0.53], GRID_SOFT = [0.10, 0.24, 0.31];
+// Design material values for the four explicitly authored console supports.
+// Existing palette is interpreted as linear base color for this limited pilot;
+// no measured surface, normal texture, environment map or reflection is claimed.
+export const CONSOLE_PBR_MATERIALS=Object.freeze({
+  metal:Object.freeze({id:1,roughness:.42,metalness:.88}),
+  ceramic:Object.freeze({id:2,roughness:.68,metalness:0})
+});
 const CERAMIC = [0.56, 0.67, 0.73], METAL = [0.15, 0.23, 0.29], DARK = [0.04, 0.10, 0.14];
 
 function viewportWindow(g, viewport) {
@@ -233,10 +244,10 @@ function renderViewportScene(g, viewport, time = 0) {
   }
 }
 
-export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false}={}) {
+export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false,livingDeckVisualPreview=false,livingDeckWorld=false,freightCarDynamic=false}={}) {
   const g = { positions: [], colors: [], solidPositions: [], solidColors: [], normals: [], emissions: [], texCoords: [] };
   const { halfWidth:w, frontZ:f, backZ:b, height:h } = HOLODECK_ROOM;
-  const furnitureRanges={};
+  const furnitureRanges={},consolePbrRanges=[];
   const startFurniture=id=>{furnitureRanges[id]=Object.fromEntries(['positions','solidPositions'].map(key=>[key,{start:g[key].length}]));};
   const endFurniture=id=>{for(const key of ['positions','solidPositions'])furnitureRanges[id][key].end=g[key].length;};
 
@@ -246,10 +257,9 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
   viewportWindow(g, leftViewport);
 
 
-  // Center/front viewport: twin counter-rotating cylinders
+  // Center/front aperture: same live cylinder geometry as the side apertures
   const centerViewport = ONEILL_CYLINDER_VIEWPORTS.center;
   viewportWindow(g, centerViewport);
-  renderViewportScene(g, centerViewport);
 
   // Right viewport: curved cylinder interior landscape
   const rightViewport = ONEILL_CYLINDER_VIEWPORTS.right;
@@ -273,15 +283,28 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
       [centre+halfWidth,h,b],[centre+halfWidth,top,b],rearColor);
   }else rearWall(-w,w);
 
-  // Front wall remains solid (facing the operator)
-  quad(g,[-w,0,f],[w,0,f],[w,h,f],[-w,h,f],[0.16,0.23,0.29]);
+  // Preserve the wall and collision boundary around the real forward aperture.
+  const {position:[frontViewX,frontViewY,frontViewZ],size:[,frontViewH,frontViewW]}=centerViewport;
+  const frontWindowX0=frontViewX-frontViewW/2,frontWindowX1=frontViewX+frontViewW/2,frontWindowY0=frontViewY-frontViewH/2,frontWindowY1=frontViewY+frontViewH/2;
+  const frontWall=(left,right,bottom,top)=>quad(g,[left,bottom,f],[right,bottom,f],
+    [right,top,f],[left,top,f],[.16,.23,.29]);
+  frontWall(-w,frontWindowX0,0,h);frontWall(frontWindowX1,w,0,h);
+  frontWall(frontWindowX0,frontWindowX1,0,frontWindowY0);frontWall(frontWindowX0,frontWindowX1,frontWindowY1,h);
   for (const y of [0.008,h-0.008]) {
     for (let x=-w;x<=w;x+=0.5) line(g,[x,y,f],[x,y,b], x%1===0?GRID:GRID_SOFT);
     for (let z=f;z<=b;z+=0.5) line(g,[-w,y,z],[w,y,z], z%1===0?GRID:GRID_SOFT);
   }
-  for (const z of [f+0.008,b-0.008]) {
-    for (let x=-w;x<=w;x+=0.5) line(g,[x,0,z],[x,h,z],x%1===0?GRID:GRID_SOFT);
-    for (let y=0;y<h;y+=0.5) line(g,[-w,y,z],[w,y,z],y%1===0?GRID:GRID_SOFT);
+  for (let x=-w;x<=w;x+=0.5) {
+    const color=x%1===0?GRID:GRID_SOFT;
+    line(g,[x,0,b-.008],[x,h,b-.008],color);
+    if(x<=frontWindowX0||x>=frontWindowX1)line(g,[x,0,f+.008],[x,h,f+.008],color);
+    else{line(g,[x,0,f+.008],[x,frontWindowY0,f+.008],color);line(g,[x,frontWindowY1,f+.008],[x,h,f+.008],color);}
+  }
+  for(let y=0;y<h;y+=.5){
+    const color=y%1===0?GRID:GRID_SOFT;
+    line(g,[-w,y,b-.008],[w,y,b-.008],color);
+    if(y<=frontWindowY0||y>=frontWindowY1)line(g,[-w,y,f+.008],[w,y,f+.008],color);
+    else{line(g,[-w,y,f+.008],[frontWindowX0,y,f+.008],color);line(g,[frontWindowX1,y,f+.008],[w,y,f+.008],color);}
   }
   for(const {position:[x,y,z],size:[,windowHeight,windowWidth]} of [leftViewport,rightViewport]){
     const loY=y-windowHeight/2,hiY=y+windowHeight/2;
@@ -345,6 +368,7 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
   endFurniture('table');
   // Wall-wide suspended holographic field; separated light rails give it depth.
   const display=HOLODECK_DISPLAY,c=HOLODECK_CONSOLE;
+  startFurniture('display');
   for(const depth of [0.02,-0.08]) {
     const z=display.z+depth;
     outline(g,[[-3.86,0.60,z],[3.86,0.60,z],[3.86,3.08,z],[-3.86,3.08,z]],depth>0?CYAN:GRID);
@@ -355,8 +379,9 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
     }
   }
   for(const x of [-3.6,-2.4,2.4,3.6]) {
-    quad(g,[x-0.04,0.40,f+0.04],[x+0.04,0.40,f+0.04],[x+0.04,0.58,display.z],[x-0.04,0.58,display.z],CYAN,1);
+    quad(g,[x-0.04,0.40,display.z-.24],[x+0.04,0.40,display.z-.24],[x+0.04,0.58,display.z],[x-0.04,0.58,display.z],CYAN,1);
   }
+  endFurniture('display');
   startFurniture('keyboard');
   slab(g,{cz:c.center[2],w:c.halfWidth,d:c.halfDepth,bevel:c.bevel,bottom:c.bottom,top:c.top,color:CERAMIC});
   slab(g,{cz:c.center[2],w:c.halfWidth+0.012,d:c.halfDepth+0.012,bevel:c.bevel,bottom:0.88,top:0.90,color:CYAN,emissive:1});
@@ -366,20 +391,139 @@ export function createHolodeckRoomGeometry({keyboardTilt=0,gateRoomPreview=false
     bottom:c.top-0.02,top:c.top+0.001,color:DARK});
   HOLODECK_KEYBOARD_DIALS.forEach(dial=>keyboardDial(g,dial));
   for(const [key,range] of Object.entries(keyboardRanges))range.end=g[key].length;
-  for(const support of HOLODECK_CONSOLE_SUPPORTS)
+  for(const support of HOLODECK_CONSOLE_SUPPORTS){
+    const start=g.solidPositions.length/3;
     box(g,support.center,support.size,support.material==='metal'?METAL:CERAMIC);
+    const material=CONSOLE_PBR_MATERIALS[support.material];
+    if(material)consolePbrRanges.push(Object.freeze({start,end:g.solidPositions.length/3,material:support.material,id:material.id}));
+  }
   for(const side of [-1,1]) {
     line(g,[side*1.3,0.08,-4.734],[side*1.3,0.82,-4.734],CYAN);
   }
   endFurniture('keyboard');
-  if (gateRoomPreview===true) addCorridorEntrance(g, HOLODECK_ROOM);
+  const livingDeck=gateRoomPreview===true&&(livingDeckVisualPreview===true||livingDeckWorld===true)?createExpandedLivingDomePreview():null;
+  const landing=livingDeck?.landings[0].bounds;
+  if (gateRoomPreview===true) addCorridorEntrance(g, HOLODECK_ROOM, landing?{
+    z0:landing[2],z1:landing[5],landingX:landing[0],top:2.25
+  }:null);
+  const domeGlass={solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]};
+  const freightCar={solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[],positions:[],colors:[]};
+  if(livingDeck){
+    const freight=buildFreightGeometry(livingDeck,TRANSFORMED_GATE_ROOM);
+    const parked=freight.levelState({level:0,carY:0,speed:0,present:true,portalOpen:false,thresholdCovered:false});
+    for(const part of [...freight.meshParts(parked),...livingDeck.walls]){
+      const [x,y,z,X,Y,Z]=part.bounds;
+      const target=freightCarDynamic===true&&livingDeckWorld===true&&part.kind==='static-car-platform'?freightCar:g;
+      const color=part.kind==='upper-floor'?[.23,.29,.34]:part.kind.includes('guard')||part.kind.includes('rail')
+        ?[.44,.30,.13]:part.kind.endsWith('wall')?[.21,.27,.29]:[.35,.36,.37];
+      box(target,[(x+X)/2,(y+Y)/2,(z+Z)/2],[X-x,Y-y,Z-z],color);
+    }
+    for(let index=0;index<livingDeck.roof.length;index++){
+      const [a,b,c]=livingDeck.roof[index];
+      triangle(index<livingDeck.glassPanelCount?domeGlass:g,a,b,c,[.14,.23,.29]);
+    }
+    for(const [a,b] of livingDeck.frame)line(g,a,b,[.44,.61,.68]);
+  }
   const arrays=Object.fromEntries(Object.entries(g).map(([key,value])=>[key,new Float32Array(value)]));
   if(keyboardTilt!==0)tiltKeyboardArrays(arrays,arrays,keyboardRanges,keyboardTilt);
+  const materialClasses=new Uint8Array(g.solidPositions.length/3);
+  for(const range of consolePbrRanges)materialClasses.fill(range.id,range.start,range.end);
   return Object.freeze({
-    ...arrays,keyboardRanges,furnitureRanges,
+    ...arrays,keyboardRanges,furnitureRanges,materialClasses,consolePbrRanges:Object.freeze(consolePbrRanges),
+    ...(freightCar.solidPositions.length?{freightCar:Object.fromEntries(Object.entries(freightCar).map(([k,v])=>[k,new Float32Array(v)]))}:{}),
+    ...(livingDeck?{domeGlass:Object.fromEntries(Object.entries(domeGlass).map(([k,v])=>[k,new Float32Array(v)]))}:{}),
     vertexCount:g.positions.length/3, solidVertexCount:g.solidPositions.length/3,
     primitive:'LINES', room:HOLODECK_ROOM, table:t, ideaCube:HOLODECK_CUBE, obstacles:gateRoomPreview===true?mergeCorridorObstacles(HOLODECK_OBSTACLES):HOLODECK_OBSTACLES,
   });
+}
+
+export function createFrameRateCubeMeter() {
+  let last=null, intervalMs=0, count=0, fps=null;
+  function reset(){last=null;intervalMs=0;count=0;fps=null;}
+  return {
+    reset,
+    read(time){return Number.isFinite(time)&&Number.isFinite(last)&&time>=last&&time-last<=250?fps:null;},
+    observe(time,rendered){
+      if(!rendered||!Number.isFinite(time)){reset();return;}
+      if(last===null||time<=last||time-last>250){reset();last=time;return;}
+      intervalMs+=time-last;count++;last=time;
+      if(intervalMs>=250&&count>=3){const measured=Math.round(1000*count/intervalMs);fps=measured>0&&measured<=999?measured:null;intervalMs=0;count=0;}
+    }
+  };
+}
+
+// Centre visible stroke bounds, not character cells. Idea Cube markings
+// share the object's local origin before applying its world transform.
+function centerCubeStrokes(strokes,axis) {
+  let min=Infinity,max=-Infinity;
+  for(const stroke of strokes)for(const p of stroke){min=Math.min(min,p[axis]);max=Math.max(max,p[axis]);}
+  const center=(min+max)/2;
+  for(const stroke of strokes)for(const p of stroke)p[axis]-=center;
+}
+
+export function frameRateCubeSegments(fps,size) {
+  const text=Number.isInteger(fps)&&fps>0&&fps<=999?String(fps):'---';
+  const digits=['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
+  const segments={a:[[-1,2],[1,2]],b:[[1,2],[1,0]],c:[[1,0],[1,-2]],d:[[-1,-2],[1,-2]],e:[[-1,0],[-1,-2]],f:[[-1,2],[-1,0]],g:[[-1,0],[1,0]]};
+  const result=[],scale=size*.105,z=0;
+  for(let i=0;i<text.length;i++){
+    const chars=text[i]==='-'?'g':digits[Number(text[i])];
+    for(const name of chars)result.push(segments[name].map(([x,y])=>[(x+(i-1)*3)*scale,y*scale-size*.10,z]));
+  }
+  centerCubeStrokes(result,0);
+  // Fixed literal FPS glyph; lines are geometry, never a DOM overlay.
+  const glyphs=[[[0,0],[0,2],[1,2]],[[0,1],[.8,1]],[[1.5,0],[1.5,2],[2.5,2],[2.5,1],[1.5,1]],[[4,2],[3,2],[3,1],[4,1],[4,0],[3,0]]];
+  const gs=size*.098;
+  for(const points of glyphs)for(let i=1;i<points.length;i++)result.push([points[i-1],points[i]].map(([x,y])=>[(x-2)*gs,y*gs+size*.15,z]));
+  centerCubeStrokes(result,0);
+  centerCubeStrokes(result,1);
+  return result;
+}
+
+// Low-poly rounded bare-hand visual proxy in controller-grip metres.
+// The grip button selects two authored poses; it does not infer finger joints.
+const HAND_SKIN=[.73,.49,.33];
+function handPart(g,a,b,rx,ry,color=HAND_SKIN) {
+  const delta=b.map((v,i)=>v-a[i]),length=Math.hypot(...delta),axis=delta.map(v=>v/length);
+  const cross=(u,v)=>[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+  const right=normalize3(cross(Math.abs(axis[1])<.9?[0,1,0]:[1,0,0],axis)),up=cross(axis,right),center=a.map((v,i)=>(v+b[i])/2);
+  const n=8,rings=[-.866,0,.866].map(z=>Array.from({length:n},(_,i)=>{
+    const t=i*2*Math.PI/n,k=Math.sqrt(1-z*z);
+    return center.map((v,j)=>v+axis[j]*z*length/2+right[j]*Math.cos(t)*k*rx+up[j]*Math.sin(t)*k*ry);
+  }));
+  for(let i=0;i<n;i++){
+    const j=(i+1)%n;
+    triangle(g,a,rings[0][j],rings[0][i],color);
+    for(let k=0;k<rings.length-1;k++)quad(g,rings[k][i],rings[k][j],rings[k+1][j],rings[k+1][i],color);
+    triangle(g,rings.at(-1)[i],rings.at(-1)[j],b,color);
+  }
+}
+export function createControllerVisualHandGeometry(side,grip=false) {
+  if(!['left','right'].includes(side))throw Error('Visual hand must have tracked handedness');
+  const g={solidPositions:[],solidColors:[],normals:[],emissions:[]};
+  handPart(g,[0,-.041,.085],[0,-.041,-.027],.039,.018);
+  handPart(g,[0,-.041,.112],[0,-.041,.057],.026,.016,[.69,.45,.30]);
+  for(const [i,x] of [-.027,-.009,.009,.027].entries()){
+    const length=[.060,.077,.083,.066][i],start=[x,-.041,-.012];
+    const middle=grip?[x,-.037,-.045]:[x,-.041,-.012-length*.58];
+    const tip=grip?[x,-.018,-.032]:[x,-.042,-.012-length];
+    handPart(g,start,[middle[0],middle[1],middle[2]-.004],.0085,.009);
+    handPart(g,[middle[0],middle[1],middle[2]+.004],tip,.0075,.008,[.75,.51,.35]);
+  }
+  const thumb=1;
+  handPart(g,[thumb*.026,-.042,.014],[thumb*.052,-.036,-.015],.012,.010);
+  handPart(g,[thumb*.050,-.036,-.011],grip?[thumb*.035,-.016,-.028]:[thumb*.064,-.040,-.041],.010,.009,[.75,.51,.35]);
+  // Reflect the complete left anatomy, not just thumb/finger roots. Reflection
+  // reverses orientation, so reverse each triangle AND reflect its normals;
+  // vertex colors/emissions follow the same corrected winding.
+  if(side==='right'){
+    for(const key of ['solidPositions','normals'])for(let i=0;i<g[key].length;i+=3)g[key][i]*=-1;
+    for(const [key,stride] of [['solidPositions',3],['normals',3],['solidColors',3],['emissions',1]])
+      for(let i=0;i<g[key].length;i+=3*stride)for(let j=0;j<stride;j++){
+        const a=i+stride+j,b=i+2*stride+j,tmp=g[key][a];g[key][a]=g[key][b];g[key][b]=tmp;
+      }
+  }
+  return Object.fromEntries(Object.entries(g).map(([k,v])=>[k,new Float32Array(v)]));
 }
 
 export function createHolodeckCubeGeometry(state={}) {
@@ -398,6 +542,8 @@ export function createHolodeckCubeGeometry(state={}) {
   const world=corners.map(p=>add3(position,rotate3(p,orientation)));
   for(const [a,b] of [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]])
     line(g,world[a],world[b],state.targeted||state.heldBy?ICE:[0.29,0.53,0.61]);
+  if(state.id==='large')for(const [a,b] of frameRateCubeSegments(state.frameRateSample,size))
+    line(g,add3(position,rotate3(a,orientation)),add3(position,rotate3(b,orientation)),ICE);
   for(const pointer of state.pointers??[]) {
     const distance=pointer.targeted?pointer.distance:Math.min(pointer.distance,1.5);
     const end=add3(pointer.origin,scale3(pointer.direction,distance));
@@ -427,6 +573,7 @@ function createProgram(gl) {
     attribute vec3 aColor;
     attribute vec3 aNormal;
     attribute float aEmission;
+    attribute float aMaterialClass;
     attribute vec2 aTexCoord; // UV coordinates for texture mapping
     uniform mat4 uProjection;
     uniform mat4 uView;
@@ -434,9 +581,10 @@ function createProgram(gl) {
     varying vec3 vNormal;
     varying vec3 vWorld;
     varying float vEmission;
+    varying float vMaterialClass;
     varying vec2 vTexCoord; // Pass UVs to fragment shader
     void main() {
-      vColor=aColor; vNormal=aNormal; vWorld=aPosition; vEmission=aEmission;
+      vColor=aColor; vNormal=aNormal; vWorld=aPosition; vEmission=aEmission; vMaterialClass=aMaterialClass;
       vTexCoord = aTexCoord; // Forward texture coordinates
       gl_Position=uProjection*uView*vec4(aPosition,1.0);
     }
@@ -456,6 +604,7 @@ function createProgram(gl) {
     varying vec3 vNormal;
     varying vec3 vWorld;
     varying float vEmission;
+    varying float vMaterialClass;
     varying vec2 vTexCoord;
 
     // Lighting function
@@ -465,16 +614,40 @@ function createProgram(gl) {
       return tint*max(dot(normal,normalize(delta)),0.0)/(1.0+0.10*distanceSquared);
     }
 
+    // Same direct GGX / Smith / Schlick terms as the validated isolated
+    // material swatch; geometric normals only. No image-based reflection.
+    vec3 consolePbrLight(vec3 base,float roughness,float metalness,vec3 N,vec3 V,vec3 lamp,vec3 tint){
+      vec3 d=lamp-vWorld;
+      float dist2=dot(d,d);
+      if(dist2<.00006104)return vec3(0.0);
+      vec3 L=d*inversesqrt(dist2);
+      float nl=max(0.0,dot(N,L)),nv=max(0.0,dot(N,V));
+      if(nl<=0.0||nv<=0.0)return vec3(0.0);
+      vec3 hv=L+V;float hh=dot(hv,hv);
+      if(hh<.00006104)return vec3(0.0);
+      vec3 H=hv*inversesqrt(hh);
+      float nh=clamp(dot(N,H),0.0,1.0),vh=clamp(dot(V,H),0.0,1.0);
+      float a=roughness*roughness,a2=a*a,z=nh*nh*(a2-1.0)+1.0;
+      float D=a2/max(.00006104,3.14159265*z*z);
+      float G=4.0*nl*nv/((nl+sqrt(a2+(1.0-a2)*nl*nl))*(nv+sqrt(a2+(1.0-a2)*nv*nv)));
+      vec3 F0=mix(vec3(.04),base,metalness),F=F0+(1.0-F0)*pow(1.0-vh,5.0);
+      vec3 diffuse=(1.0-F)*(1.0-metalness)*base/3.14159265;
+      vec3 specular=F*(D*G/max(.00006104,4.0*nl*nv));
+      return (diffuse+specular)*tint*nl/(1.0+.10*dist2);
+    }
     void main() {
       // Clip from the actual per-eye camera to the exact fixed window opening.
       if (abs(uSideAperture.w)>0.5) {
-            float direction=vWorld.x-uEyePosition.x;
+        bool axial=abs(uSideAperture.w)>1.5;
+        float direction=axial?vWorld.z-uEyePosition.z:vWorld.x-uEyePosition.x;
         if(direction*uSideAperture.w<=0.0)discard;
-        float toward=(uSideAperture.x-uEyePosition.x)/direction;
+        float planeDelta=axial?uSideAperture.z-uEyePosition.z:uSideAperture.x-uEyePosition.x;
+        float toward=planeDelta/direction;
         if(toward<=0.0||toward>=1.0)discard;
         vec3 apertureHit=mix(uEyePosition,vWorld,toward);
+        float lateral=axial?apertureHit.x-uSideAperture.x:apertureHit.z-uSideAperture.z;
         if(abs(apertureHit.y-uSideAperture.y)>uSideHalfSize.x ||
-           abs(apertureHit.z-uSideAperture.z)>uSideHalfSize.y)discard;
+           abs(lateral)>uSideHalfSize.y)discard;
       }
       // Only viewport surfaces carry emission 0.4. Lights use 1.0 and keep
       // their original emissive colors instead of sampling the viewport image.
@@ -490,6 +663,12 @@ function createProgram(gl) {
       if (uGlass>0.5) {
         vec3 viewDirection=normalize(uEyePosition-vWorld);
         float fresnel=pow(1.0-abs(dot(normal,viewDirection)),4.0);
+        if(uGlass>1.5){
+          // Static canopy pilot: thin tinted glass, no refraction, sky map or PBR transport.
+          vec3 tint=mix(vec3(0.20,0.49,0.56),vec3(0.62,0.87,0.94),fresnel);
+          gl_FragColor=vec4(tint,0.13+0.28*fresnel);
+          return;
+        }
         vec3 reflection=reflect(-viewDirection,normal);
         vec3 color=vec3(0.32,0.58,0.67)+fresnel*vec3(0.36,0.37,0.33);
         float highlight=0.0;
@@ -500,6 +679,20 @@ function createProgram(gl) {
         }
         color=mix(color,vec3(0.92,0.98,1.0),highlight*0.85);
         gl_FragColor=vec4(color,0.10+0.42*fresnel+0.34*highlight);
+        return;
+      }
+      if(vMaterialClass>.5){
+        float roughness=vMaterialClass<1.5?${CONSOLE_PBR_MATERIALS.metal.roughness.toFixed(2)}:${CONSOLE_PBR_MATERIALS.ceramic.roughness.toFixed(2)};
+        float metalness=vMaterialClass<1.5?${CONSOLE_PBR_MATERIALS.metal.metalness.toFixed(2)}:${CONSOLE_PBR_MATERIALS.ceramic.metalness.toFixed(2)};
+        vec3 eyeDelta=uEyePosition-vWorld;float eyeLength=dot(eyeDelta,eyeDelta);
+        vec3 V=eyeLength>.00006104?eyeDelta*inversesqrt(eyeLength):normal;
+        vec3 base=clamp(vColor,0.0,1.0);
+        // Diffuse-only ambient floor, not a fabricated reflected environment.
+        vec3 direct=base*(1.0-metalness)*.05;
+        direct+=consolePbrLight(base,roughness,metalness,normal,V,vec3(-2.6,3.05,-2.0),vec3(.72,.88,1.0));
+        direct+=consolePbrLight(base,roughness,metalness,normal,V,vec3(2.6,3.05,-1.0),vec3(1.0,.88,.70));
+        direct+=consolePbrLight(base,roughness,metalness,normal,V,vec3(0.0,1.8,-2.2),vec3(.12,.43,.52));
+        gl_FragColor=vec4(pow(clamp(direct,0.0,1.0),vec3(1.0/2.2)),1.0);
         return;
       }
       vec3 illumination=vec3(0.36,0.40,0.44);
@@ -539,11 +732,13 @@ function previewMatrices(width,height,eye,target) {
   return {view,projection};
 }
 
-export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null,gateRoomPreview=false}={}) {
+export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,furniture=null,textureImage=null,gateRoomPreview=false,livingDeckVisualPreview=false,livingDeckWorld=false}={}) {
   if (!gl) throw new Error('WebGL context required');
-  const geometry=createHolodeckRoomGeometry({gateRoomPreview}),program=createProgram(gl),buffers=[];
+  const previewOnly=gateRoomPreview===true&&livingDeckVisualPreview===true;
+  const worldMode=gateRoomPreview===true&&livingDeckWorld===true&&!previewOnly;
+  const geometry=createHolodeckRoomGeometry({gateRoomPreview,livingDeckVisualPreview:previewOnly,livingDeckWorld:worldMode,freightCarDynamic:worldMode}),program=createProgram(gl),buffers=[];
   const display=screen?createHolodeckDisplayRenderer({gl,screen,comfort,furniture}):null;
-  const attributes=Object.fromEntries(['Position','Color','Normal','Emission'].map(name=>[name,gl.getAttribLocation(program,`a${name}`)]));
+  const attributes=Object.fromEntries(['Position','Color','Normal','Emission','MaterialClass'].map(name=>[name,gl.getAttribLocation(program,`a${name}`)]));
   const texCoordLocation = gl.getAttribLocation(program, 'aTexCoord'); // UV coordinate attribute
   const projectionLocation=gl.getUniformLocation(program,'uProjection'),viewLocation=gl.getUniformLocation(program,'uView');
   const glassLocation=gl.getUniformLocation(program,'uGlass'),eyeLocation=gl.getUniformLocation(program,'uEyePosition');
@@ -576,25 +771,45 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     const handle=gl.createBuffer(); buffers.push(handle); gl.bindBuffer(gl.ARRAY_BUFFER,handle);
     gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW); return handle;
   }
+  let companionBatch=null;
+  function clearStaticCompanions(){const old=companionBatch;companionBatch=null;if(old)for(const handle of old.handles)gl.deleteBuffer(handle);}
+  function setStaticCompanions(geometry){
+    if(geometry==null){clearStaticCompanions();return true;}
+    const n=geometry.solidPositions?.length/3;
+    const fields=[['Position','solidPositions',3],['Color','solidColors',3],['Normal','normals',3],['Emission','emissions',1],['TexCoord','texCoords',2]];
+    if(!Number.isInteger(n)||n<3||n%3||n>180000||fields.some(([,k,stride])=>!(geometry[k] instanceof Float32Array)||geometry[k].length!==n*stride||!geometry[k].every(Number.isFinite)))throw Error('Invalid static companion geometry');
+    const staged={count:n,handles:[]};try{for(const [key,k] of fields){const handle=gl.createBuffer();if(!handle)throw Error('Companion GPU allocation');staged.handles.push(handle);gl.bindBuffer(gl.ARRAY_BUFFER,handle);gl.bufferData(gl.ARRAY_BUFFER,geometry[k],gl.STATIC_DRAW);if(gl.getError()!=gl.NO_ERROR)throw Error('Companion GPU upload');staged[key]=handle;}}catch(error){for(const handle of staged.handles)gl.deleteBuffer(handle);throw error;}
+    clearStaticCompanions();companionBatch=staged;return true;
+  }
   const solid={Position:buffer(geometry.solidPositions),Color:buffer(geometry.solidColors),
-    Normal:buffer(geometry.normals),Emission:buffer(geometry.emissions)};
+    Normal:buffer(geometry.normals),Emission:buffer(geometry.emissions),MaterialClass:buffer(geometry.materialClasses)};
   // Each solid vertex owns a UV pair; non-viewport surfaces use (0,0).
   const texCoords = geometry.texCoords ? buffer(geometry.texCoords) : null;
   const lines={Position:buffer(geometry.positions),Color:buffer(geometry.colors)};
   // Line vertices have a separate layout and never consume the solid UV buffer.
   if (texCoords) solid.TexCoord = texCoords;
+  const freightBatch=geometry.freightCar?(()=>{const g=geometry.freightCar,position=gl.createBuffer();buffers.push(position);gl.bindBuffer(gl.ARRAY_BUFFER,position);gl.bufferData(gl.ARRAY_BUFFER,g.solidPositions,gl.DYNAMIC_DRAW);return {Position:position,Color:buffer(g.solidColors),Normal:buffer(g.normals),Emission:buffer(g.emissions),TexCoord:buffer(g.texCoords),count:g.solidPositions.length/3,base:g.solidPositions,updated:g.solidPositions.slice(),height:0};})():null;
+  function updateFreightCar(height){
+    if(!freightBatch)return;
+    closedFreightPlatformBounds(height);
+    if(height===freightBatch.height)return;
+    freightBatch.updated.set(freightBatch.base);
+    for(let i=1;i<freightBatch.updated.length;i+=3)freightBatch.updated[i]+=height;
+    gl.bindBuffer(gl.ARRAY_BUFFER,freightBatch.Position);gl.bufferSubData(gl.ARRAY_BUFFER,0,freightBatch.updated);
+    freightBatch.height=height;
+  }
   const roomArrays=Object.fromEntries(['positions','solidPositions','normals']
     .map(key=>[key,geometry[key].slice()]));
   let roomVersion='';
   function updateRoom() {
     const tilt=comfort?.getState().keyboardTilt??0;
     const offsets=furniture?.getState?.()??{table:[0,0,0],keyboard:[0,0,0]};
-    const version=JSON.stringify([tilt,offsets.table,offsets.keyboard]);
+    const version=JSON.stringify([tilt,offsets.table,offsets.keyboard,offsets.display]);
     if(version===roomVersion)return;
     roomVersion=version;
     for(const key of ['positions','solidPositions','normals'])roomArrays[key].set(geometry[key]);
     tiltKeyboardArrays(geometry,roomArrays,geometry.keyboardRanges,tilt);
-    for(const id of ['table','keyboard']) {
+    for(const id of ['table','keyboard','display']) {
       const offset=offsets[id]??[0,0,0];
       for(const key of ['positions','solidPositions']) {
         const range=geometry.furnitureRanges[id][key];
@@ -606,8 +821,20 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
       gl.bindBuffer(gl.ARRAY_BUFFER,handle);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);
     }
   }
+  const canopy=(previewOnly||worldMode)?(()=>{
+    const g=geometry.domeGlass,centres=[];
+    const index=gl.createBuffer(); buffers.push(index);
+    for(let i=0;i<g.solidPositions.length;i+=9){
+      centres.push([(g.solidPositions[i]+g.solidPositions[i+3]+g.solidPositions[i+6])/3,
+        (g.solidPositions[i+1]+g.solidPositions[i+4]+g.solidPositions[i+7])/3,
+        (g.solidPositions[i+2]+g.solidPositions[i+5]+g.solidPositions[i+8])/3]);
+    }
+    return {Position:buffer(g.solidPositions),Color:buffer(g.solidColors),Normal:buffer(g.normals),
+      Emission:buffer(g.emissions),TexCoord:buffer(g.texCoords),centres,index};
+  })():null;
   const gatePreview=gateRoomPreview===true ? (()=>{
-    const g=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle');
+    const g=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle',previewOnly||worldMode);
+    if(worldMode)appendVirtualPrinterScenery(g);
     const make=data=>buffer(new Float32Array(data));
     return {Position:make(g.solidPositions),Color:make(g.solidColors),Normal:make(g.normals),
       Emission:make(g.emissions),TexCoord:make(g.texCoords),count:g.solidPositions.length/3};
@@ -617,10 +844,11 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     const make=data=>buffer(new Float32Array(data));
     // Only upload triangles which can cross the corresponding wall plane.
     // The shader still clips the intersection to the actual window.
-    return [ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right].map(viewport=>{
-      const x=viewport.position[0],sign=Math.sign(x),p=[],c=[];
+    return [ONEILL_CYLINDER_VIEWPORTS.left,ONEILL_CYLINDER_VIEWPORTS.right,ONEILL_CYLINDER_VIEWPORTS.center].map(viewport=>{
+      const axis=viewport.id==='oneill-center'?2:0,plane=viewport.position[axis];
+      const sign=axis===2?-1:Math.sign(plane),p=[],c=[];
       for(let i=0;i<positions.length;i+=9){
-        if(![positions[i],positions[i+3],positions[i+6]].some(v=>(v-x)*sign>0))continue;
+        if(![positions[i+axis],positions[i+3+axis],positions[i+6+axis]].some(v=>(v-plane)*sign>0))continue;
         p.push(...positions.slice(i,i+9));c.push(...colors.slice(i,i+9));
       }
       return {viewport,Position:make(p),Color:make(c),count:p.length/3};
@@ -631,7 +859,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   const cubeLines={Position:buffer(new Float32Array()),Color:buffer(new Float32Array())};
   function updateCube(state) {
     const states=state?.cubes??(state?[state]:HOLODECK_CUBES.map(c=>({...c,position:c.center})));
-    const parts=states.map((cube,i)=>createHolodeckCubeGeometry({...cube,pointers:i===0?state?.pointers:[]}));
+    const parts=states.map((cube,i)=>createHolodeckCubeGeometry({...cube,frameRateSample:state?.frameRateSample,pointers:i===0?state?.pointers:[]}));
     const g=Object.fromEntries(['positions','colors','solidPositions','solidColors','normals','emissions']
       .map(key=>[key,new Float32Array(parts.flatMap(part=>Array.from(part[key])))]));
     g.vertexCount=g.positions.length/3;
@@ -642,14 +870,44 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     }
     return g;
   }
+  // Four local authored meshes, two stable GPU slots, one upload per XR frame,
+  // then the same opaque depth-tested batch is drawn in both actual eye passes.
+  let visualHandBatch=null;
+  function updateVisualHands(hands) {
+    const valid=[];
+    for(const side of ['left','right']){
+      const found=(hands??[]).filter(h=>h?.side===side&&h.position?.length===3&&h.orientation?.length===4&&[...h.position,...h.orientation].every(Number.isFinite)&&Math.abs(Math.hypot(...h.orientation)-1)<1e-3);
+      if(found.length===1)valid.push(found[0]);
+    }
+    if(!valid.length)return null;
+    if(!visualHandBatch){
+      const meshes=Object.fromEntries(['left','right'].flatMap(side=>[false,true].map(grip=>[side+grip,createControllerVisualHandGeometry(side,grip)])));
+      const first=meshes.leftfalse,n=first.solidPositions.length,positions=new Float32Array(n*2),normals=new Float32Array(n*2);
+      const twice=data=>{const result=new Float32Array(data.length*2);result.set(data);result.set(data,data.length);return result;};
+      const dynamic=data=>{const handle=gl.createBuffer();buffers.push(handle);gl.bindBuffer(gl.ARRAY_BUFFER,handle);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);return handle;};
+      visualHandBatch={meshes,n,positions,normals,Position:dynamic(positions),Normal:dynamic(normals),Color:buffer(twice(first.solidColors)),Emission:buffer(twice(first.emissions)),count:0};
+    }
+    const batch=visualHandBatch;
+    for(const [slot,h] of valid.entries()){
+      const mesh=batch.meshes[h.side+(h.grip===true)], [x,y,z,w]=h.orientation, [px,py,pz]=h.position;
+      const rotateInto=(source,dest,translate)=>{for(let i=0;i<source.length;i+=3){
+        const a=source[i],b=source[i+1],c=source[i+2],u=2*(y*c-z*b),v=2*(z*a-x*c),t=2*(x*b-y*a),j=slot*batch.n+i;
+        dest[j]=a+w*u+y*t-z*v+(translate?px:0);dest[j+1]=b+w*v+z*u-x*t+(translate?py:0);dest[j+2]=c+w*t+x*v-y*u+(translate?pz:0);
+      }};
+      rotateInto(mesh.solidPositions,batch.positions,true);rotateInto(mesh.normals,batch.normals,false);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER,batch.Position);gl.bufferSubData(gl.ARRAY_BUFFER,0,batch.positions);
+    gl.bindBuffer(gl.ARRAY_BUFFER,batch.Normal);gl.bufferSubData(gl.ARRAY_BUFFER,0,batch.normals);
+    batch.count=valid.length*batch.n/3;return batch;
+  }
   function bind(batch) {
     for (const [name,location] of Object.entries(attributes)) {
       if (batch[name]) {
         gl.bindBuffer(gl.ARRAY_BUFFER,batch[name]); gl.enableVertexAttribArray(location);
-        gl.vertexAttribPointer(location,name==='Emission'?1:3,gl.FLOAT,false,0,0);
+        gl.vertexAttribPointer(location,name==='Emission'||name==='MaterialClass'?1:3,name==='MaterialClass'?gl.UNSIGNED_BYTE:gl.FLOAT,false,0,0);
       } else {
         gl.disableVertexAttribArray(location);
-        if (name==='Emission') gl.vertexAttrib1f(location,1); else gl.vertexAttrib3f(location,0,1,0);
+        if (name==='Emission') gl.vertexAttrib1f(location,1); else if(name==='MaterialClass')gl.vertexAttrib1f(location,0); else gl.vertexAttrib3f(location,0,1,0);
       }
     }
     // Bind texture coordinates if available
@@ -668,7 +926,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0.06,0.10,0.14,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT); gl.useProgram(program);
   }
-  function draw(projection,view,cube) {
+  function draw(projection,view,cube,hands=null) {
     gl.uniformMatrix4fv(projectionLocation,false,projection); gl.uniformMatrix4fv(viewLocation,false,view);
     const eye=[-view[0]*view[12]-view[1]*view[13]-view[2]*view[14],
       -view[4]*view[12]-view[5]*view[13]-view[6]*view[14],-view[8]*view[12]-view[9]*view[13]-view[10]*view[14]];
@@ -689,10 +947,12 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
       bind(gatePreview);gl.drawArrays(gl.TRIANGLES,0,gatePreview.count);
       gl.uniform1i(gateLightingLocation,0);
     }
+    if(freightBatch){bind(freightBatch);gl.drawArrays(gl.TRIANGLES,0,freightBatch.count);}
+    if(companionBatch){bind(companionBatch);gl.drawArrays(gl.TRIANGLES,0,companionBatch.count);}
     // Visibility follows the eye ray and opaque scene depth, not room membership.
     for(const batch of sideCylinder){
       const {position:[x,y,z],size:[,height,width]}=batch.viewport;
-      gl.uniform4f(sideApertureLocation,x,y,z,Math.sign(x));
+      gl.uniform4f(sideApertureLocation,x,y,z,batch.viewport.id==='oneill-center'?-2:Math.sign(x));
       gl.uniform2f(sideHalfSizeLocation,height/2,width/2);
       bind(batch);gl.drawArrays(gl.TRIANGLES,0,batch.count);
     }
@@ -701,6 +961,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     display?.draw(projection,view);
     gl.useProgram(program);
 
+    if(hands){bind(hands);gl.drawArrays(gl.TRIANGLES,0,hands.count);}
     gl.uniform1f(glassLocation,1);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);gl.enable(gl.CULL_FACE);bind(cubeSolid);
     // Sort transparent bodies for each eye, drawing each one's back faces first.
@@ -711,30 +972,45 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     }
     gl.disable(gl.CULL_FACE);gl.disable(gl.BLEND);gl.depthMask(true);gl.uniform1f(glassLocation,0);
     bind(cubeLines);gl.drawArrays(gl.LINES,0,cube.vertexCount);
+    if(canopy){
+      const depth=([x,y,z])=>view[2]*x+view[6]*y+view[10]*z;
+      const order=canopy.centres.map((centre,i)=>({i,z:depth(centre)})).sort((a,b)=>a.z-b.z||a.i-b.i);
+      const indices=Uint16Array.from(order.flatMap(({i})=>[3*i,3*i+1,3*i+2]));
+      bind(canopy);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,canopy.index);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.DYNAMIC_DRAW);
+      gl.uniform1f(glassLocation,2);gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+      gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0);
+      gl.depthMask(true);gl.disable(gl.BLEND);gl.uniform1f(glassLocation,0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,null);
+    }
   }
   const locomotionView=new Float32Array(16);
-  function drawFrame(frame,referenceSpace,{pose=frame.getViewerPose(referenceSpace),navigation,cube:state}={}) {
+  function drawFrame(frame,referenceSpace,{pose,navigation,cube:state,hands}={}) {
+    if(previewOnly)throw new Error('Living deck geometry is restricted to static preview');
+    if(worldMode)throw new Error('Living deck world is restricted to desktop walking');
+    if(pose===undefined)pose=frame.getViewerPose(referenceSpace);
     updateRoom();
     display?.update();
     const layer=frame.session.renderState.baseLayer; begin(layer.framebuffer);
     if (!pose) return {poseAvailable:false,viewCount:0};
-    const cube=updateCube(state);
+    const cube=updateCube(state), handBatch=updateVisualHands(hands);
     for (const view of pose.views) {
       const viewport=layer.getViewport(view); gl.viewport(viewport.x,viewport.y,viewport.width,viewport.height);
-      draw(view.projectionMatrix,navigation?applyHolodeckLocomotionToView(view.transform.inverse.matrix,navigation,locomotionView):view.transform.inverse.matrix,cube);
+      draw(view.projectionMatrix,navigation?applyHolodeckLocomotionToView(view.transform.inverse.matrix,navigation,locomotionView):view.transform.inverse.matrix,cube,handBatch);
     }
     return {poseAvailable:true,viewCount:pose.views.length};
   }
-  function drawPreview({width=gl.drawingBufferWidth,height=gl.drawingBufferHeight,eye=[3.4,2.35,2.1],target=[0,1.15,-2.2],cube:state}={}) {
-    updateRoom();
+  function drawPreview({width=gl.drawingBufferWidth,height=gl.drawingBufferHeight,eye=[3.4,2.35,2.1],target=[0,1.15,-2.2],cube:state,freightHeight=0}={}) {
+    updateRoom();updateFreightCar(freightHeight);
     display?.update();
     const {projection,view}=previewMatrices(Math.max(1,width),Math.max(1,height),eye,target);
     begin(null); gl.viewport(0,0,width,height); draw(projection,view,updateCube(state));
   }
   function dispose() {
-    display?.dispose();buffers.forEach(handle=>gl.deleteBuffer(handle));
+    clearStaticCompanions();display?.dispose();buffers.forEach(handle=>gl.deleteBuffer(handle));
     if (viewportTexture) gl.deleteTexture(viewportTexture);
     gl.deleteProgram(program);
   }
-  return Object.freeze({geometry,drawFrame,drawPreview,dispose});
+  return Object.freeze({geometry,drawFrame,drawPreview,setStaticCompanions,dispose});
 }

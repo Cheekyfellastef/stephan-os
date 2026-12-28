@@ -1,9 +1,9 @@
 // One physical extent contract serves motion, rendering and checkpoint validation.
 import { HOLODECK_TABLE, HOLODECK_TABLE_SURFACE, HOLODECK_TABLE_BASE,
   HOLODECK_CONSOLE, HOLODECK_CONSOLE_TRAY, HOLODECK_CONSOLE_SUPPORTS,
-  HOLODECK_KEYCAP_RISE_METRES, HOLODECK_ROOM } from './holodeck-layout-v1.mjs';
+  HOLODECK_KEYCAP_RISE_METRES, HOLODECK_DISPLAY, HOLODECK_ROOM } from './holodeck-layout-v1.mjs';
 import { HOLODECK_KEYBOARD_HINGE, HOLODECK_KEYBOARD_DIALS } from './holodeck-comfort-v1.mjs';
-const targets=Object.freeze(['table','keyboard']);
+const targets=Object.freeze(['table','keyboard','display']);
 const frozenBounds = axes => Object.freeze(axes.map(axis => Object.freeze(axis)));
 const c=HOLODECK_CONSOLE, t=HOLODECK_TABLE;
 const supportExtents=axis=>HOLODECK_CONSOLE_SUPPORTS.flatMap(part=>[
@@ -29,6 +29,7 @@ export const FURNITURE_PHYSICAL_EXTENTS=Object.freeze({
     [HOLODECK_TABLE_BASE.bottom,HOLODECK_TABLE_SURFACE.top],
     [t.center[2]-t.halfDepth,t.center[2]+t.halfDepth]]),
   keyboard:keyboardExtents,
+  display:frozenBounds([[-4.02,4.02],[0.60,3.08],[HOLODECK_DISPLAY.z-0.18,HOLODECK_DISPLAY.z+0.02]]),
 });
 const roomExtents=[[-HOLODECK_ROOM.halfWidth,HOLODECK_ROOM.halfWidth],
   [0,HOLODECK_ROOM.height],[HOLODECK_ROOM.frontZ,HOLODECK_ROOM.backZ]];

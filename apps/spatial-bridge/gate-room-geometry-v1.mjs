@@ -1,6 +1,8 @@
-import { DHD, GATE_PLANE, GATE_ROOM } from './holodeck-gate-room-v1.mjs';
+import { appendVirtualPrinterScenery } from './spatial-virtual-printer-placed-v1.mjs';
+import { DHD, GATE_PLANE, GATE_ROOM, GATE_WINDOW } from './holodeck-gate-room-v1.mjs';
 import { gateRoomPointToWorld } from './holodeck-multi-region-collision-v1.mjs';
 import { CORRIDOR_PASSAGE } from './holodeck-corridor-integration-v1.mjs';
+import { HOLODECK_ROOM } from './holodeck-layout-v1.mjs';
 
 export const dialVertices = () => {
   const {x,y,z,halfWidth:w,halfHeight:h}=DHD;
@@ -10,7 +12,7 @@ export const dialVertices = () => {
 
 // Gate-local coordinates for the far axial pressure-window model.
 export const HABITAT_ENDCAP_VIEW = Object.freeze({
-  shellRadius:24, axisY:23.30, nearZ:-7.1, axialStep:2.45, sections:15,
+  shellRadius:24, axisY:23.30, nearZ:GATE_ROOM.frontZ-.10, axialStep:2.45, sections:15,
   rimInset:.64, spaceDepth:5.75, earthRadius:3.05,
   earthX:-4.4, earthY:5.75, earthDepth:3.43,
 });
@@ -169,11 +171,13 @@ export function sharedCylinderViewportGeometry() {
     for(const [i,j,k,n,f] of [[0,1,2,3,.68],[4,5,6,7,1],[0,4,7,3,.76],[1,5,6,2,.81],[3,2,6,7,1.22],[0,1,5,4,.58]])
       quad(p[i],p[j],p[k],p[n],c.map(v=>v*f));
   };
-  drawCylinderInterior({quad,tri,box},-15);
+  const startZ=gateRoomPointToWorld(0,0,HABITAT_ENDCAP_VIEW.nearZ)[2];
+  const firstSection=Math.min(-15,Math.floor((HOLODECK_ROOM.frontZ-30-startZ)/HABITAT_ENDCAP_VIEW.axialStep));
+  drawCylinderInterior({quad,tri,box},firstSection);
   return {positions,colors};
 }
 
-export function gateRoomGeometry(phase, emissionMarks) {
+export function gateRoomGeometry(phase, emissionMarks, previewShaft=false) {
   const a=[];
   let emission=0;
   const tri=(p,q,r,c)=>{
@@ -212,25 +216,27 @@ export function gateRoomGeometry(phase, emissionMarks) {
   // The tiny room-side setback keeps the header face off the coplanar edge
   // of the recessed passage cornice without reducing the clear opening.
   entranceWall(-doorwayHalf,doorwayHalf,doorwayTop,height,backZ-.01);
-  box(0,-.06,(frontZ+backZ)/2,roomW*2,.1,backZ-frontZ,[.17,.24,.29]);
-  box(0,height+.04,(frontZ+backZ)/2,roomW*2,.1,backZ-frontZ,[.13,.20,.25]);
+  if(!previewShaft)box(0,-.06,(frontZ+backZ)/2,roomW*2,.1,backZ-frontZ,[.17,.24,.29]);
+  if(!previewShaft)box(0,height+.04,(frontZ+backZ)/2,roomW*2,.1,backZ-frontZ,[.13,.20,.25]);
+  const roomMidZ=(frontZ+backZ)/2, roomLength=backZ-frontZ;
   for(const sign of [-1,1]) {
-    box(sign*roomW,1.7,-2.5,.13,3.4,9,[.14,.22,.28]);
-    box(sign*3.93,1.08,-3.5,.09,.032,7,[.25,.59,.66]);
-    box(sign*3.93,.20,-2.5,.08,.18,9,[.075,.11,.13]);
-    box(sign*3.61,3.32,-3,.05,.035,6,[.42,.67,.69]);
-    for(let i=0;i<4;i++) box(sign*3.85,1.7,-i*2,.08,3.40,.24,[.09,.15,.18]);
+    box(sign*roomW,1.7,roomMidZ,.13,3.4,roomLength,[.14,.22,.28]);
+    box(sign*(roomW-.07),1.08,-3.5,.09,.032,7,[.25,.59,.66]);
+    box(sign*(roomW-.07),.20,roomMidZ,.08,.18,roomLength,[.075,.11,.13]);
+    box(sign*(roomW-.39),3.32,-3,.05,.035,6,[.42,.67,.69]);
+    for(let i=0;i<4;i++) box(sign*(roomW-.15),1.7,-i*2,.08,3.40,.24,[.09,.15,.18]);
   }
   // A closed room front with one genuinely open 3D viewport. The solid
   // surround, sill and mullions depth-occlude the exterior when you sidestep.
-  const windowHalf=3.40, sill=.54, head=3.04, windowZ=-6.89;
+  const {halfWidth:windowHalf,sill,head,z:windowZ}=GATE_WINDOW;
+  const mullionZ=windowZ+.15;
   const front=[.12,.22,.29];
   box(-(roomW+windowHalf)/2,height/2,windowZ,roomW-windowHalf,height,.14,front);
   box((roomW+windowHalf)/2,height/2,windowZ,roomW-windowHalf,height,.14,front);
   box(0,sill/2,windowZ,windowHalf*2,sill,.14,front);
   box(0,(height+head)/2,windowZ,windowHalf*2,height-head,.14,front);
-  for(const x of [-3.4,-1.72,1.72,3.4])box(x,(head+sill)/2,-6.74,.075,head-sill,.12,[.22,.39,.45]);
-  box(0,sill,-6.74,6.92,.11,.23,[.20,.36,.43]);box(0,head,-6.74,6.92,.10,.18,[.20,.36,.43]);
+  for(const x of [-windowHalf,-windowHalf/2,0,windowHalf/2,windowHalf])box(x,(head+sill)/2,mullionZ,.075,head-sill,.12,[.22,.39,.45]);
+  box(0,sill,mullionZ,windowHalf*2+.12,.11,.23,[.20,.36,.43]);box(0,head,mullionZ,windowHalf*2+.12,.10,.18,[.20,.36,.43]);
 
   emission=1;
   drawCylinderInterior({quad,tri,box});
@@ -243,12 +249,12 @@ export function gateRoomGeometry(phase, emissionMarks) {
     box(x,3.19,-2.55,.16,.025,7.55,[.63,.89,1.0]);
     emission=0;
   }
-  for(const x of [-3.38,3.38]){
-    box(x,1.76,-6.68,.14,2.6,.14,[.15,.27,.35]);
-    emission=1;box(x,1.76,-6.59,.045,2.25,.02,[.30,.71,.90]);emission=0;
+  for(const x of [-windowHalf+.02,windowHalf-.02]){
+    box(x,1.76,frontZ+.32,.14,2.6,.14,[.15,.27,.35]);
+    emission=1;box(x,1.76,frontZ+.41,.045,2.25,.02,[.30,.71,.90]);emission=0;
   }
   for(let i=0;i<14;i++){
-    const zz=-.45-i*.44;
+    const zz=backZ-.65+(z+.48-(backZ-.65))*i/13;
     for(const x of [-1.04,1.04]) box(x,.007,zz,.045,.006,.22,[.63,.40,.16]);
   }
   ring(1.61,1.31,z+.1,z-.12,[.43,.51,.55]);
@@ -276,9 +282,9 @@ export function gateRoomGeometry(phase, emissionMarks) {
 
 // Convert the original interleaved preview triangles into the existing room
 // buffer layout. The same bounded geometry is shared by desktop and both eyes.
-export function appendGateRoomToHolodeckGeometry(g, phase='idle') {
+export function appendGateRoomToHolodeckGeometry(g, phase='idle', previewShaft=false) {
   const lightMarks=[];
-  const mesh=gateRoomGeometry(phase==='armed'?'armed':'idle',lightMarks);
+  const mesh=gateRoomGeometry(phase==='armed'?'armed':'idle',lightMarks,previewShaft===true);
   if (mesh.length%18!==0) throw new Error('Gate Room triangle stride mismatch');
   for(let at=0;at<mesh.length;at+=18){
     const vertices=[0,6,12].map(i=>gateRoomPointToWorld(mesh[at+i],mesh[at+i+1],mesh[at+i+2]));
@@ -293,5 +299,6 @@ export function appendGateRoomToHolodeckGeometry(g, phase='idle') {
       g.normals.push(...n.map(x=>x/size));g.emissions.push(lightMarks[at/6+i]);g.texCoords.push(0,0);
     }
   }
+  if(!previewShaft) appendVirtualPrinterScenery(g);
   return g;
 }
