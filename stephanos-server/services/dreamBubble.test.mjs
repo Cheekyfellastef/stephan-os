@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { collect, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
+import { sampleDelay, collect, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
 
 const time = Date.parse('2026-12-28T12:01:00Z');
 function snapshot(now=time) {
@@ -90,4 +90,14 @@ test('procedural history is never counted as a local model save',async t=>{
   try { db.exec("UPDATE ideas SET record=json_set(record,'$.source','procedural')"); }
   finally { db.close(); }
   assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time,local:0,localMatching:0});
+});
+
+test('sampling rotates through quiet gaps without accepting sustained CPU pressure',()=>{
+  const windows = Array.from({length:53},(_,i)=>sampleDelay(i));
+  assert.equal(new Set(windows).size,53);
+  assert.ok(windows.every(x=>x>=0 && x<=52000));
+  assert.equal(sampleDelay(53),0);
+  const accepts = busyMs => windows.some(ms=>quiet([[0,0]],[[ms<busyMs?40:95,100]]));
+  assert.ok(accepts(20000));
+  assert.equal(accepts(60000),false);
 });
