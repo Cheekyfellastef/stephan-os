@@ -731,3 +731,168 @@ export function adjudicateQualifiedSpecialistReview(input = {}) {
     blockers: Object.freeze([]),
   });
 }
+
+// #1574: temporary provider selection only. No eligibility for this policy,
+// #3778, another revision, non-Windows findings, merge or machine actions.
+
+const targets=[
+  {
+    "prNumber": 3779,
+    "branch": "codex/reviewer-attended-first-install-1574",
+    "sourceHead": "5d52c073e8b76a7c4d31ae111cf85b46b823f371",
+    "path": "scripts/windows/confirm-sovereign-reviewer-first-install.ps1",
+    "files": [
+      "scripts/sovereign-commander-reviewer-install.mjs",
+      "scripts/sovereign-windows-review-calibration-v1.test.mjs",
+      "scripts/tests/reviewer-first-install.test.mjs",
+      "scripts/windows/confirm-sovereign-reviewer-first-install.ps1"
+    ]
+  },
+  {
+    "prNumber": 3780,
+    "branch": "codex/1574-independent-specialist-signing-v1",
+    "sourceHead": "a33802581dd03cf5fc6491b723c97f3adf306f49",
+    "path": "scripts/windows/install-sovereign-signer-deposit-v1.ps1",
+    "files": [
+      "scripts/windows/install-sovereign-signer-deposit-v1.ps1",
+      "shared/agents/fixtures/sovereign-qualified-specialist-fixture-v1.mjs",
+      "shared/agents/localReviewCapabilityExamV1.test.mjs",
+      "shared/agents/sovereignQualifiedSpecialistReviewV1.mjs",
+      "shared/agents/sovereignQualifiedSpecialistReviewV1.test.mjs",
+      "shared/agents/sovereignSpecialistAuthorityClosureV1.json",
+      "shared/agents/sovereignSpecialistSigningV1.mjs",
+      "shared/agents/sovereignWindowsSignerStoreV1.mjs",
+      "shared/agents/sovereignWindowsSignerStoreV1.test.mjs"
+    ]
+  },
+  {
+    "prNumber": 3781,
+    "branch": "codex/1574-first-commissioning-audit",
+    "sourceHead": "59d32f5daa2e4ad5bd543a40d4805214b3819e28",
+    "path": "scripts/windows/ReviewerReleaseServiceV1.cs",
+    "files": [
+      "scripts/reviewer-release-service.mjs",
+      "scripts/sovereign-reviewer-first-commissioning.mjs",
+      "scripts/sovereign-reviewer-first-commissioning.test.mjs",
+      "scripts/windows/ReviewerReleaseServiceV1.cs",
+      "shared/agents/sovereignCalibrationV1.test.mjs"
+    ]
+  },
+  {
+    "prNumber": 3782,
+    "branch": "codex/1574-protected-deployment-attestation",
+    "sourceHead": "202980db1e9dc3299841c53f7b4397ec8fac4c77",
+    "path": "scripts/windows/reviewer-operator-receipt.ps1",
+    "files": [
+      ".github/workflows/reviewer-deployment-approval.yml",
+      "scripts/tests/reviewer-deployment-approval.test.py",
+      "scripts/windows/reviewer-operator-receipt.ps1"
+    ]
+  }
+];
+const start=Date.parse('2026-12-27T20:25:00Z');
+const end=Date.parse('2026-12-30T20:25:00Z');
+
+export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,branch,analysis,files,integration}) {
+  const target=targets.find(t=>t.prNumber===prNumber);
+  if(!target || repository!=='Cheekyfellastef/stephan-os' || branch!==target.branch ||
+    (sourceHead!==target.sourceHead && !verifiedIntegration(integration,prNumber,sourceHead,baseSha)) || !gitId(baseSha) ||
+    !Array.isArray(files) || files.some(f=>!f?.filename || f.previous_filename) ||
+    JSON.stringify(files.map(f=>f.filename).sort())!==JSON.stringify(target.files)) return null;
+  const findings=analysis?.findings;
+  if(!Array.isArray(findings) || findings.length!==1 || findings[0]?.severity!=='P0' ||
+     findings[0].code!=='unsupported-high-risk-surface' || findings[0].path!==target.path) return null;
+  return ['@codex review','','#1574 one-time qualified Windows-authority specialist review for #'+prNumber+'.',
+    'Review the complete exact-head diff including fixed executable custody, signer separation and fail-closed behavior.',
+    'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+    'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+}
+
+// Use the original validator with its app, identity, causality, finding,
+// digest and ambiguity checks. Do not accept legacy unbound review bodies.
+export function adjudicateFirstInstall(input) {
+  const original=adjudicateQualifiedSpecialistReview({...input,codexRequired:false});
+  const now=Date.now();
+  if(!original.required || original.valid || !(now>=start && now<end)) return original;
+  const request=firstInstallRequest(input);
+  if(!request || !Array.isArray(input.comments)) return original;
+  const matches=input.comments.filter(c=>c?.body===request);
+  if(matches.length!==1)return original;
+  const owner=matches[0];
+  if(!Number.isSafeInteger(owner.id) || owner.id<=0 || owner.user?.login!=='Cheekyfellastef' || owner.user.id!==267490109 ||
+     owner.user.type!=='User' || owner.author_association!=='OWNER' ||
+     owner.created_at!==owner.updated_at || !(Date.parse(owner.created_at)>=start))return original;
+  const checked=adjudicateQualifiedSpecialistReview({...input,reviews:[],codexRequired:true});
+  const artifact=checked.artifact;
+  if(!checked.valid || artifact?.request?.id!==owner.id ||
+     artifact.request.body!==request || artifact.response?.resolvedCommitId!==input.sourceHead ||
+     !(Date.parse(artifact.response.createdAtUtc)<=now))return original;
+  return checked;
+}
+
+// An approved PR branch can fast-forward to a merge of the fixed source
+// and live main. Never use ancestry alone as proof of identical changes.
+const integrationProofs = new WeakSet();
+const qualificationBase = '487e524322210174a5aeff3acb017baa6f7ff5b5';
+const gitId = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+const sameEntry = (a,b) => a?.sha === b?.sha && a?.type === b?.type && a?.mode === b?.mode;
+
+export async function verifyFirstInstallIntegration(input, readGit) {
+  const {prNumber, sourceHead, baseSha} = input;
+  const target = targets.find(t => t.prNumber === prNumber);
+  if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
+      sourceHead === target.sourceHead || sourceHead === baseSha ||
+      !firstInstallRequest({...input, sourceHead:target.sourceHead, integration:null})) return null;
+  const cache = new Map();
+  async function read(kind,id) {
+    if (!gitId(id)) throw new Error('invalid Git object identity');
+    const key = kind + '/' + id;
+    if (!cache.has(key)) cache.set(key,Promise.resolve(readGit(key)));
+    const value = await cache.get(key);
+    if (value?.sha !== id) throw new Error('unbound Git object');
+    return value;
+  }
+  async function directory(id) {
+    const result = await read('trees',id);
+    if (result.truncated !== false || !Array.isArray(result.tree)) throw new Error('incomplete tree');
+    const entries = new Map();
+    for (const e of result.tree) {
+      if (!gitId(e?.sha) || !e.path || e.path.includes('/') || entries.has(e.path)) throw new Error('invalid tree');
+      entries.set(e.path,e);
+    }
+    return entries;
+  }
+  async function verifyDirectory(prefix,roots) {
+    const [prior,pinned,base,head] = await Promise.all(roots.map(directory));
+    const expected = new Set(target.files.filter(f=>f.startsWith(prefix)).map(f=>f.slice(prefix.length).split('/')[0]));
+    for (const name of new Set([...base.keys(),...head.keys(),...expected])) {
+      const path = prefix + name;
+      const a=prior.get(name), b=pinned.get(name), c=base.get(name), d=head.get(name);
+      if (!expected.has(name)) {
+        if (!sameEntry(c,d)) return false;
+      } else if (target.files.includes(path)) {
+        if (!sameEntry(a,c) || !sameEntry(b,d) || sameEntry(c,d) ||
+            d?.type !== 'blob' || d.mode !== '100644') return false;
+      } else {
+        const children = [a,b,c,d];
+        if (!children.every(e=>e?.type==='tree' && e.mode==='040000') ||
+            !await verifyDirectory(path+'/',children.map(e=>e.sha))) return false;
+      }
+    }
+    return true;
+  }
+  try {
+    const commits = await Promise.all([qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
+    const parents = commits[3].parents;
+    if (parents?.length !== 2 || parents[0]?.sha !== target.sourceHead || parents[1]?.sha !== baseSha ||
+        !await verifyDirectory('',commits.map(c=>c.tree.sha))) return null;
+    const proof = Object.freeze({prNumber,sourceHead,baseSha});
+    integrationProofs.add(proof);
+    return proof;
+  } catch { return null; }
+}
+
+function verifiedIntegration(proof,prNumber,sourceHead,baseSha) {
+  return integrationProofs.has(proof) && proof.prNumber === prNumber &&
+    proof.sourceHead === sourceHead && proof.baseSha === baseSha;
+}
