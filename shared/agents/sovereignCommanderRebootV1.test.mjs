@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkNativeInventory, windowsBootInstaller, services, preflightReboot, requestRebootOnce, verifyReturn, commissionPrelogin, matchesNativeBoot } from './sovereignCommanderRebootV1.mjs';
@@ -51,15 +52,35 @@ test('last-minute work and replay are blocked before OS dispatch',async()=>{
     return run({readAuthenticatedGrant:()=>grant,readLiveSnapshot:()=>({...sample(),workSettled:++reads===1}),
       consumeAndPersistOnce:()=>{if(used)return false; used=true; return true;}});
   }};
-  assert.equal((await requestRebootOnce(grant.requestId,owner)).blocker,'REBOOT_QUIESCENCE_UNPROVEN');
+  assert.deepEqual(await requestRebootOnce(grant.requestId,owner),{
+    state:'BLOCKED',blocker:'REBOOT_QUIESCENCE_UNPROVEN',consumed:true,osAttempted:false,retryAllowed:false
+  });
   assert.equal((await requestRebootOnce(grant.requestId,owner)).blocker,'CLAIM_UNPROVEN');
+});
+function accepted() {
+  const digest = x => createHash('sha256').update(JSON.stringify(x)).digest('hex');
+  return {grant,consumedMs:now-10500,terminal:{...identity,state:'RESTART_REQUESTED',
+    grantDigest:digest(grant),snapshotDigest:digest(sample()),bootMs:grant.bootMs,consumed:true,osAttempted:true,retryAllowed:false,invokedMs:now-9000}};
+}
+test('unrelated subsequent boot cannot settle a refused or unproven reboot',()=>{
+  const after={...sample(now-8000,now-2000),noLogonSinceBootVerified:true,correlatedReturnVerified:true};
+  const good=accepted();
+  for(const record of [undefined,{}, {...good,grant:{...grant,oneUse:false}},
+      {...good,consumedMs:now-5000}, {...good,consumedMs:grant.issuedMs-1},
+      ...[{state:'BLOCKED'},{state:'UNKNOWN'},{grantDigest:''},{snapshotDigest:''},{osAttempted:false},{consumed:false},
+        {retryAllowed:true},{requestId:'other-reboot-001'},{bootMs:1},{invokedMs:now-1000},
+        {invokedMs:now-11000},{taskSetHash:'a'.repeat(64)}].map(delta=>({
+          ...good,terminal:{...good.terminal,...delta}}))])
+    assert.notEqual(verifyReturn(sample(),after,now,record).state,'RETURN_VERIFIED');
+  for (const k of ['workSettled','noInteractiveSessions','updatesIdle','gamingIdleVerified','powerStable'])
+    assert.equal(verifyReturn({...sample(),[k]:false},after,now,good).state,'BLOCKED');
 });
 test('only a newer boot with verified unattended return qualifies, never worker pickup',()=>{
   const after={...sample(now-8000,now-2000),noLogonSinceBootVerified:true,correlatedReturnVerified:true};
-  assert.deepEqual(verifyReturn(sample(),after,now),{state:'RETURN_VERIFIED',forgePickupProven:false});
+  assert.deepEqual(verifyReturn(sample(),after,now,accepted()),{state:'RETURN_VERIFIED',forgePickupProven:false});
   for(const delta of [{...sample()},{correlatedReturnVerified:false},{noLogonSinceBootVerified:false},
       {machineHash:'f'.repeat(64)},{requestId:'other-reboot-001'},{noInteractiveSessions:false}])
-    assert.equal(verifyReturn(sample(),{...after,...delta},now).state,'BLOCKED');
+    assert.equal(verifyReturn(sample(),{...after,...delta},now,accepted()).state,'BLOCKED');
 });
 
 function fixture(overrides={}) {
@@ -116,7 +137,7 @@ for (const change of [{machineHash:'f'.repeat(64)}, {requestId:'wrong-request-01
     const after = {...sample(now-8000, now-2000), noLogonSinceBootVerified:true,
       correlatedReturnVerified:true};
     Object.assign(after.services[0], change);
-    assert.equal(verifyReturn(sample(), after, now).state, 'BLOCKED');
+    assert.equal(verifyReturn(sample(), after, now,accepted()).state, 'BLOCKED');
   });
 }
 
@@ -142,7 +163,7 @@ function journalFixture(failure) {
       return true;
     },commitOnce:()=>true,
   };
-  return {writes,state,installer:windowsBootInstaller({withExclusiveBootJournal:(_,run)=>run(journal)})};
+  return {writes,state,journal,installer:windowsBootInstaller({withExclusiveBootJournal:(_,run)=>run(journal)})};
 }
 test('journal applies all six tasks only after backup',async()=>{
   const f=journalFixture();
@@ -177,4 +198,33 @@ test('native inventory matches six distinct services and never grants reboot',()
     assert.equal(checkNativeInventory(head,{...r,...delta}).state,'BLOCKED');
   r.tasks[0].migrationHold='OPENCLAW_WORKING_DIRECTORY_MIGRATION_REQUIRED';
   assert.deepEqual(checkNativeInventory(head,r).holds,['openclaw-gateway']);
+});
+
+test('boot journal suppresses commit if canonical task changes after postflight readback',async()=>{
+  const f=journalFixture();
+  let authorizationReads=0, commits=0;
+  f.journal.verifyApprovedSourceAndOwner=()=>{
+    if (++authorizationReads===services.length+2) f.state.set(services[0],'f'.repeat(64));
+    return true;
+  };
+  f.journal.commitOnce=()=>{commits++;return true;};
+  assert.deepEqual(await commissionPrelogin(identity.sourceHead,f.installer),{state:'UNKNOWN',retryAllowed:false});
+  assert.equal(commits,0);
+  assert.deepEqual(f.writes,services);
+  assert.equal(f.state.get(services[0]),'f'.repeat(64));
+});
+
+test('boot journal receives all exact candidate digests at commit',async()=>{
+  const f=journalFixture();
+  let commits=0;
+  f.journal.commitOnce=(head,expected)=>{
+    commits++;
+    assert.equal(head,identity.sourceHead);
+    assert.deepEqual(Object.keys(expected),services);
+    assert.equal(Object.isFrozen(expected),true);
+    for (const id of services) assert.equal(expected[id],f.state.get(id));
+    return true;
+  };
+  assert.equal((await commissionPrelogin(identity.sourceHead,f.installer)).state,'TASKS_CONFIGURED');
+  assert.equal(commits,1);
 });

@@ -1,5 +1,6 @@
 // Internal adapter for the maintenance owner. Never accept proof, ports or callbacks
 // from a mailbox body. Missing native adapters leave reboot unavailable.
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
@@ -56,6 +57,9 @@ export function preflightReboot(grant, s, now) {
   return { state: 'ELIGIBLE' };
 }
 
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const heldAfterClaim = result => ({...result,consumed:true,osAttempted:false,retryAllowed:false});
+
 // The existing owner must freeze admissions, read live state and durably consume
 // the authorization in its own ledger BEFORE a single OS call. No local retry.
 export async function requestRebootOnce(requestId, owner) {
@@ -71,37 +75,63 @@ export async function requestRebootOnce(requestId, owner) {
       const before = await custody.readLiveSnapshot();
       const first = preflightReboot(grant, before, Date.now());
       if (first.state !== 'ELIGIBLE') return first;
-      if (await custody.consumeAndPersistOnce(grant, before) !== true) return denied('CLAIM_UNPROVEN');
+      if (await custody.consumeAndPersistOnce(grant, before) !== true) return {...denied('CLAIM_UNPROVEN'),retryAllowed:false};
       const recheck = preflightReboot(grant, await custody.readLiveSnapshot(), Date.now());
-      if (recheck.state !== 'ELIGIBLE') return recheck;
+      if (recheck.state !== 'ELIGIBLE') return heldAfterClaim(recheck);
       // Re-read canonical Git and the local Windows boot identity. Neither a
       // caller projection nor a previous-session grant is sufficient.
-      if (process.platform !== 'win32') return denied('WINDOWS_REQUIRED');
+      if (process.platform !== 'win32') return heldAfterClaim(denied('WINDOWS_REQUIRED'));
       const native = await import('../../scripts/sovereign-maintenance-custody-store-v1.mjs');
       const current = native.readMaintenanceRecoverySourceV1();
       const witness = native.readMaintenanceBootWitnessV1();
       const last = await custody.readLiveSnapshot();
       const now = Date.now();
-      if (!matchesNativeBoot(grant,witness,current,now)) return denied('NATIVE_IDENTITY_CHANGED');
+      if (!matchesNativeBoot(grant,witness,current,now)) return heldAfterClaim(denied('NATIVE_IDENTITY_CHANGED'));
       const final = preflightReboot(grant,last,now);
-      if (final.state !== 'ELIGIBLE') return final;
+      if (final.state !== 'ELIGIBLE') return heldAfterClaim(final);
+      const lineage = {requestId, machineHash:last.machineHash, taskSetHash:last.taskSetHash,
+        sourceHead:last.sourceHead, bootMs:last.bootMs, consumed:true, osAttempted:true,
+        grantDigest:digest(grant), snapshotDigest:digest(last), retryAllowed:false};
+      const invokedMs = Date.now();
+      const check = preflightReboot(grant,last,invokedMs);
+      if (check.state !== 'ELIGIBLE') return heldAfterClaim(check);
+      if (!matchesNativeBoot(grant,witness,current,invokedMs))
+        return heldAfterClaim(denied('NATIVE_IDENTITY_CHANGED'));
       // An explicit zero timeout avoids the implied force of a positive timeout.
       const result = spawnSync('C:\\Windows\\System32\\shutdown.exe', ['/r','/t','0'], {
         windowsHide:true, shell:false, stdio:'ignore', timeout:10000,
       });
-      if (result.error || result.signal || !Number.isInteger(result.status)) return ambiguous();
-      return result.status === 0 ? { state:'RESTART_REQUESTED', retryAllowed:false } : denied('WINDOWS_REFUSED');
+      const outcome = result.error || result.signal || !Number.isInteger(result.status)
+        ? ambiguous() : result.status === 0 ? {state:'RESTART_REQUESTED'} : denied('WINDOWS_REFUSED');
+      return {...outcome,...lineage,invokedMs};
     });
   } catch { return ambiguous(); }
 }
 
 // Invoked by the owner on the original consumed record after reconnection.
-export function verifyReturn(before, after, now) {
+// before is the final eligible snapshot, not the first observation. The
+// private owner must supply its own immutable journal, never caller data.
+// These digests bind the exact stored JSON. They are not authentication.
+export function verifyReturn(before, after, now, record) {
   if (!snapshot(before, before?.observedMs) || !snapshot(after,now)
       || !same(before,after) || after.bootMs <= before.observedMs
       || after.noInteractiveSessions !== true || after.sessionInventoryComplete !== true
       || after.noLogonSinceBootVerified !== true || after.correlatedReturnVerified !== true)
     return denied('UNATTENDED_RETURN_UNPROVEN');
+  const {grant,terminal,consumedMs} = record ?? {};
+  if (terminal?.state === 'UNKNOWN') return ambiguous();
+  const hold = {...denied('ORIGINAL_REBOOT_UNPROVEN'),retryAllowed:false};
+  try {
+    if (terminal?.state !== 'RESTART_REQUESTED' || terminal.consumed !== true ||
+        terminal.osAttempted !== true || terminal.retryAllowed !== false ||
+        !same(terminal,before) || terminal.bootMs !== before.bootMs ||
+        !Number.isSafeInteger(consumedMs) || consumedMs < grant.issuedMs ||
+        consumedMs > before.observedMs || !Number.isSafeInteger(terminal.invokedMs) ||
+        terminal.invokedMs >= after.bootMs ||
+        preflightReboot(grant,before,terminal.invokedMs).state !== 'ELIGIBLE' ||
+        terminal.grantDigest !== digest(grant) || terminal.snapshotDigest !== digest(before))
+      return hold;
+  } catch { return hold; }
   return { state:'RETURN_VERIFIED', forgePickupProven:false };
 }
 
@@ -193,7 +223,14 @@ export function windowsBootInstaller(owner) {
             for (const id of services) if (!await matches(id,'original')) ok = false;
             return ok;
           },
-          commitOnce: () => journal.commitOnce(head),
+          async commitOnce() {
+            // The exclusive journal owns the atomic commit/compare boundary.
+            // A stale postflight readback cannot publish a commit receipt.
+            if (!await authorized()) return false;
+            for (const id of services) if (!await matches(id,'candidate')) return false;
+            const expected = Object.freeze(Object.fromEntries(services.map(id => [id,rows.get(id).candidate])));
+            return journal.commitOnce(head,expected);
+          },
         });
       });
     },
