@@ -524,6 +524,17 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/sovereign-installed-reviewer-loader-v1.mjs',
   'scripts/build-sovereign-reviewer-installation-v1.mjs',
   'scripts/sovereign-reviewer-preflight.mjs',
+  // #1574 attended deployment inputs, on-demand tools and offline test.
+  // Sync must never install, sign, enrol or launch the separate release service.
+  'scripts/sovereign-commander-reviewer-install.mjs',
+  'scripts/windows/confirm-sovereign-reviewer-first-install.ps1',
+  'scripts/windows/install-sovereign-signer-deposit-v1.ps1',
+  'scripts/reviewer-release-service.mjs',
+  'scripts/sovereign-reviewer-first-commissioning.mjs',
+  'scripts/windows/ReviewerReleaseServiceV1.cs',
+  'scripts/tests/reviewer-deployment-approval.test.py',
+  'scripts/windows/reviewer-operator-receipt.ps1',
+  'scripts/prepare-reviewer-policy-pin.mjs',
   'shared/agents/sovereignInstalledReviewerProfileV1.mjs',
   'scripts/windows/SovereignReviewerProfileV1.cs',
   'scripts/windows/SovereignReviewerHostV1.cs',
