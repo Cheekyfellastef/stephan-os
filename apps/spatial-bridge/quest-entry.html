@@ -190,6 +190,7 @@
       <div class="status-card"><span class="label">Device</span><span class="value" id="device-status">browser</span></div>
       <div class="status-card"><span class="label">VR Lab</span><span class="value" id="vr-lab-status">network route · checking</span></div>
       <div class="status-card"><span class="label">Telemetry</span><span class="value" id="telemetry-status">Shared Workspace · waiting</span></div>
+      <div class="status-card"><span class="label">O’Neill · Gate window</span><span class="value" id="gate-exterior-status">Waiting for room</span></div>
       <div class="status-card"><span class="label">Frame Rate Cube · app callbacks</span><span class="value" id="frame-rate-cube-status">Unavailable · browser preview</span></div>
       <div class="status-card"><span class="label">Command Deck</span><span class="value" id="command-deck-status">network route · checking</span></div>
     </section>
@@ -206,6 +207,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
 
 <script type="module">
     import { createHolodeckEntryLifecycle, enterHolodeckBaseline, createHolodeckCapabilityObserver, createHolodeckNavigationObstacles, createFrameRateCubeDiagnostic } from './holodeck-baseline-v0.mjs';
+    import {createGateExteriorOwner} from './gate-exterior-owner.mjs';
     import { createHolodeckRoomRenderer, createFrameRateCubeMeter } from './holodeck-room-v1.mjs';
     import { createClosedFreightDemo } from './living-deck-closed-freight-demo-v1.mjs';
     import { createLivingDeckWorld, livingDeckDesktopAllowed } from './living-deck-world-v1.mjs';
@@ -235,7 +237,8 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     const pingButton = document.getElementById('ping-stephanos');
     const canvas = document.getElementById('holodeck-canvas');
     let lastCapability = null;
-    let previewRenderer = null;
+    let previewRenderer = null,previewGateExterior=null;
+    function showGateExterior(state){const node=document.getElementById('gate-exterior-status'),text=({'loading':'Preparing exact cylinder geometry','rendered-unverified':'Geometry render returned · physical display unverified','unavailable':'Real cylinder view unavailable','stopped':'View stopped','not-yet-drawn':'Awaiting render view'})[state]??'Not admitted';if(node.textContent!==text)node.textContent=text;}
     let companionGeneration=0,companionVisible=null,companionPending=false;
     const companionInput=document.getElementById('companion-originals'),companionShow=document.getElementById('companion-show'),companionHide=document.getElementById('companion-hide'),companionStatus=document.getElementById('companion-status');
     let previewReady = false;
@@ -605,8 +608,22 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       walkPosition=walkPosition?null:startWalk();
       previewControls.reset();describeWalk();refreshPreviewControls();drawPreview();
     });
+    function observeGateExteriorSettlement(owner,renderer){
+      const settle=()=>{
+        // Renderer and owner identity live longer than transient preview RAF generations.
+        // Actual retirement clears both identities; animated frames observe state themselves.
+        // An eligible resting preview gets one synchronous redraw, never a new RAF.
+        if(owner!==previewGateExterior||renderer!==previewRenderer||
+           !canDrawPreview()||previewFrame!==null)return;
+        const state=owner.getState();
+        if(state!=='ready'&&state!=='unavailable')return;
+        try{drawPreview();}catch{showGateExterior('unavailable');}
+      };
+      void owner.settled.then(settle,settle);
+    }
     function discardDeckRenderer(dispose=true){
       const renderer=previewRenderer;previewRenderer=null;
+      previewGateExterior?.dispose();previewGateExterior=null;
       if(dispose)renderer?.dispose();
     }
     function leaveLivingDeck(dispose=true){
@@ -657,7 +674,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       stopPreviewFrame();
       // Loss already invalidated these GL handles. Keep the shared scene and
       // input owners intact; only a restored context may build new resources.
-      previewRenderer = null;
+      discardDeckRenderer(false);showGateExterior('unavailable');
       document.getElementById('preview-status').textContent = 'Room preview unavailable: graphics context lost; waiting for restoration.';
     }
     canvas.addEventListener('webglcontextlost', event => {
@@ -689,7 +706,12 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           console.warn('⚠️ Previous WebGL error:', lastError);
         }
 
-        previewRenderer ??= createHolodeckRoomRenderer({ gl, screen, comfort, furniture, textureImage: viewportTextureImage, gateRoomPreview:true,livingDeckWorld:!!livingWorld });
+        if(!previewRenderer){
+          const owner=createGateExteriorOwner(gl);previewGateExterior=owner;
+          try{previewRenderer=createHolodeckRoomRenderer({gl,screen,comfort,furniture,textureImage:viewportTextureImage,gateRoomPreview:true,livingDeckWorld:!!livingWorld,gateExterior:owner});}
+          catch(error){owner.dispose();previewGateExterior=null;throw error;}
+          observeGateExteriorSettlement(owner,previewRenderer);
+        }
         const scale = Math.min(window.devicePixelRatio || 1, 2);
         const width = Math.max(1, Math.round(canvas.clientWidth * scale));
         const height = Math.max(1, Math.round(canvas.clientHeight * scale));
@@ -703,6 +725,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         const frameCamera = previewControls.getCamera(walkPosition?walkCamera():camera);
         previewRenderer.drawPreview({ cube:{cubes,frameRateSample}, ...frameCamera,freightHeight:freightDemo?.snapshot().height??0 });
         if (gl.isContextLost()) { suspendLostPreview(); return false; }
+        showGateExterior(previewRenderer.getGateExteriorStatus());
 
         // Check for rendering errors
         const renderError = gl.getError();
@@ -726,6 +749,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         gatePreviewSound.pause();
         if(livingWorld){leaveLivingDeck();drawPreview();return false;}
         console.error('❌ Preview failed:', error.message || error);
+        showGateExterior('unavailable');
         document.getElementById('preview-status').textContent = `Room preview unavailable: ${error.message || 'WebGL error'}`;
         canvas.style.border = '2px solid #ff6b6b';
         return false;
@@ -765,7 +789,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       if (document.hidden) { gatePreviewSound.pause();hideCompanions();leaveLivingDeck();comfort.flush();furniture.flush();stopMicTest();cubeScene.stop();stopPreviewFrame(); }
       else if (!immersiveActive) playPreview();
     });
-    window.addEventListener('pagehide', event => {previewPageHidden=true;hideCompanions();leaveLivingDeck();if(event.persisted)gatePreviewSound.pause();else gatePreviewSound.dispose();stopPreviewFrame();workspaceEntry.stop();comfort.flush();furniture.flush();stopMicTest();cubeScene.stop();void client.pagehide(event);});
+    window.addEventListener('pagehide', event => {previewPageHidden=true;hideCompanions();leaveLivingDeck();discardDeckRenderer();showGateExterior('stopped');if(event.persisted)gatePreviewSound.pause();else gatePreviewSound.dispose();stopPreviewFrame();workspaceEntry.stop();comfort.flush();furniture.flush();stopMicTest();cubeScene.stop();void client.pagehide(event);});
     window.addEventListener('pageshow', event => {previewPageHidden=false;if(event.persisted&&!immersiveActive)playPreview();});
     document.getElementById('preview-cube').addEventListener('change', playPreview);
     for (const [id,action] of Object.entries({
@@ -819,8 +843,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           gatePreviewSound.pause();
           stopPreviewFrame();
           for (const id of ['cube-drop','cube-throw','cube-reset','cube-inspect','preview-cube']) document.getElementById(id).disabled = true;
-          previewRenderer?.dispose();
-          previewRenderer = null;
+          discardDeckRenderer();showGateExterior('loading');
           return;
         }
         if (state === 'active') {
@@ -852,7 +875,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       // The adapter calls requestSession now, within this click. Remote telemetry
       // and its timeouts never precede or delay the browser's user-activation gate.
       void workspaceEntry.enter({
-        canvas, cubeScene,screen,comfort,furniture, textureImage: viewportTextureImage, gateRoomPreview: true,
+        canvas, cubeScene,screen,comfort,furniture, textureImage: viewportTextureImage, gateRoomPreview: true,gateExteriorEnabled:true,onGateExteriorStatus:showGateExterior,
         onFrameRateSample:(value,time,state)=>value===null?frameRateDiagnostic.clear('immersive',state):frameRateDiagnostic.publish('immersive',value,time),
         onEntryProgress: progress=>{entryDiagnostic=progress;sessionReason.textContent=progress.detail;
           if(progress.stage==='frame-render'&&progress.state==='failed')sessionStatus.textContent='stopping';},
