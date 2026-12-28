@@ -57,23 +57,28 @@ try {
         'Stephanos Battle Bridge GitHub Command Mailbox'='github-command-mailbox'
         'Stephanos Battle Bridge Outbound Health Beacon'='outbound-health-beacon'
     }
+    $script:fixtureBoot = ''
     function Get-ScheduledTask {
         [CmdletBinding()]param($TaskPath,$TaskName)
         if (!$script:slotsByName.ContainsKey($TaskName)) { throw 'UNKNOWN_TASK' }
+        $items = @([pscustomobject]@{CimClass=[pscustomobject]@{CimClassName='MSFT_TaskLogonTrigger'}})
+        if ($script:fixtureBoot) {
+            $items += [pscustomobject]@{Enabled=$true;CimClass=[pscustomobject]@{CimClassName='MSFT_TaskBootTrigger'}}
+        }
         [pscustomobject]@{
             TaskName=$TaskName; TaskPath=$TaskPath
             Settings=[pscustomobject]@{Enabled=$true;MultipleInstances='IgnoreNew'}
             Principal=[pscustomobject]@{UserId=$script:fixtureSid;RunLevel='Limited';LogonType='Interactive'}
             Actions=@([pscustomobject]@{Execute='C:\Windows\System32\wscript.exe'
                 Arguments='//B //NoLogo "'+$script:fixtureLauncher+'" '+$script:slotsByName[$TaskName];WorkingDirectory=''})
-            Triggers=@([pscustomobject]@{CimClass=[pscustomobject]@{CimClassName='MSFT_TaskLogonTrigger'}})
+            Triggers=$items
         }
     }
     function Export-ScheduledTask {
         [CmdletBinding()]param($TaskPath,$TaskName)
         $entry = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName
         $arg = [Security.SecurityElement]::Escape($entry.Actions[0].Arguments)
-        "<Task xmlns='http://schemas.microsoft.com/windows/2004/02/mit/task'><Triggers><LogonTrigger/></Triggers><Principals><Principal><UserId>$script:fixtureSid</UserId><LogonType>InteractiveToken</LogonType><RunLevel>$script:fixtureLevel</RunLevel></Principal></Principals>$script:fixtureSettings<Actions><Exec><Command>C:\Windows\System32\wscript.exe</Command><Arguments>$arg</Arguments></Exec></Actions></Task>"
+        "<Task xmlns='http://schemas.microsoft.com/windows/2004/02/mit/task'><Triggers><LogonTrigger/>$script:fixtureBoot</Triggers><Principals><Principal><UserId>$script:fixtureSid</UserId><LogonType>InteractiveToken</LogonType><RunLevel>$script:fixtureLevel</RunLevel></Principal></Principals>$script:fixtureSettings<Actions><Exec><Command>C:\Windows\System32\wscript.exe</Command><Arguments>$arg</Arguments></Exec></Actions></Task>"
     }
     function New-ScheduledTaskTrigger { param([switch]$AtStartup) [pscustomobject]@{Delay=''} }
     function New-ScheduledTaskPrincipal { param($UserId,$LogonType,$RunLevel) [pscustomobject]@{UserId=$UserId;LogonType=$LogonType;RunLevel=$RunLevel} }
@@ -97,6 +102,17 @@ try {
         $script:fixtureSettings = '<Settings>' + $bad + '</Settings>'
         try { $null = Get-SovereignBootInventoryV1; throw 'EXPECTED_SETTINGS_REFUSAL' }
         catch { if ($_.Exception.Message -cne 'TASK_SETTINGS_CHANGED') { throw } }
+    }
+    $script:fixtureSettings = ''
+    foreach ($valid in @('', '<Enabled>true</Enabled>', '<Enabled>1</Enabled>')) {
+        $script:fixtureBoot = '<BootTrigger>' + $valid + '</BootTrigger>'
+        if (@(Get-SovereignBootInventoryV1).Count -ne 6) { throw 'EXPECTED_ENABLED_BOOT' }
+    }
+    foreach ($bad in @('<Enabled>false</Enabled>', '<Enabled>0</Enabled>',
+        '<Enabled>true</Enabled><Enabled>false</Enabled>')) {
+        $script:fixtureBoot = '<BootTrigger>' + $bad + '</BootTrigger>'
+        try { $null = Get-SovereignBootInventoryV1; throw 'EXPECTED_TRIGGER_REFUSAL' }
+        catch { if ($_.Exception.Message -cne 'BOOT_TRIGGER_CHANGED') { throw } }
     }
     'PRELOGIN_FIXTURE_PASS'
 } finally {

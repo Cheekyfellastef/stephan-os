@@ -109,7 +109,17 @@ function Get-SovereignBootInventoryV1 {
         if ($boot.Count -gt 1 -or ($boot.Count -eq 1 -and $boot[0].Enabled -ne $true)) {
             throw 'BOOT_TRIGGER_CONFLICT'
         }
-        if ($triggerList.SelectNodes('t:BootTrigger',$ns).Count -ne $boot.Count) { throw 'TASK_TRIGGERS_CHANGED' }
+        $exportedBoot = $triggerList.SelectNodes('t:BootTrigger',$ns)
+        if ($document.SelectNodes('/t:Task/t:Triggers',$ns).Count -ne 1 -or $exportedBoot.Count -ne $boot.Count) {
+            throw 'TASK_TRIGGERS_CHANGED'
+        }
+        if ($exportedBoot.Count -eq 1) {
+            # Task Scheduler defaults an absent trigger Enabled element to true.
+            $flags = $exportedBoot[0].SelectNodes('t:Enabled',$ns)
+            if ($flags.Count -gt 1 -or ($flags.Count -eq 1 -and $flags[0].InnerText -cnotin @('true','1'))) {
+                throw 'BOOT_TRIGGER_CHANGED'
+            }
+        }
         if ($boot.Count -eq 0) {
             $bootNode = $document.CreateElement('BootTrigger',$document.DocumentElement.NamespaceURI)
             $delayNode = $document.CreateElement('Delay',$document.DocumentElement.NamespaceURI)
