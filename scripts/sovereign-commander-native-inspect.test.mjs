@@ -1153,3 +1153,14 @@ test('observation remains outside the immutable native execution closure', () =>
   assert.ok(Number.isSafeInteger(maximumMembers) && maximumMembers >= 40);
   assert.ok(closure.paths.length >= 40 && closure.paths.length <= maximumMembers);
 });
+
+test('Windows parses attended boot installer and validates six synthetic pre-login tasks', {
+  skip: process.platform !== 'win32',
+}, () => {
+  const fixture = fileURLToPath(new URL('./windows/prepare-sovereign-prelogin-v1.test.ps1', import.meta.url));
+  const r = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-File', fixture],
+    {encoding:'utf8', shell:false, windowsHide:true, timeout:30000});
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'PRELOGIN_FIXTURE_PASS');
+});
