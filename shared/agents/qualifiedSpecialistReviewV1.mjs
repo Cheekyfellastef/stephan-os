@@ -790,18 +790,48 @@ const targets=[
     ]
   }
 ];
+// #3699 needs a separately reviewed merge of the pinned patch and trusted main.
+const rebootTarget={
+  "prNumber": 3699,
+  "branch": "patch-escrow/issue-2573-0dbce371554d",
+  "sourceHead": "1b2abba1a1ec7b78a3e58d659bf2a95889021cfb",
+  "qualificationBase": "a61fb194cbdd0412a00f57bc3d2d408f955930ce",
+  "files": [
+    "scripts/sovereign-commander-native-inspect.test.mjs",
+    "scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1",
+    "scripts/windows/prepare-sovereign-prelogin-v1.ps1",
+    "scripts/windows/prepare-sovereign-prelogin-v1.test.ps1",
+    "shared/agents/sovereignCommanderRebootV1.mjs",
+    "shared/agents/sovereignCommanderRebootV1.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1",
+    "scripts/windows/prepare-sovereign-prelogin-v1.ps1",
+    "scripts/windows/prepare-sovereign-prelogin-v1.test.ps1"
+  ]
+};
+const rebootSubject='#1574 one-time qualified Windows-authority specialist review for #3699.';
+const targetFor = number => number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
 export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,branch,analysis,files,integration}) {
-  const target=targets.find(t=>t.prNumber===prNumber);
+  const target=targetFor(prNumber);
   if(!target || repository!=='Cheekyfellastef/stephan-os' || branch!==target.branch ||
     (sourceHead!==target.sourceHead && !verifiedIntegration(integration,prNumber,sourceHead,baseSha)) || !gitId(baseSha) ||
     !Array.isArray(files) || files.some(f=>!f?.filename || f.previous_filename) ||
     JSON.stringify(files.map(f=>f.filename).sort())!==JSON.stringify(target.files)) return null;
   const findings=analysis?.findings;
-  if(!Array.isArray(findings) || findings.length!==1 || findings[0]?.severity!=='P0' ||
-     findings[0].code!=='unsupported-high-risk-surface' || findings[0].path!==target.path) return null;
+  const paths=target===rebootTarget ? target.paths : [target.path];
+  if(!Array.isArray(findings) || findings.length!==paths.length ||
+     !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
+       f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===rebootTarget) {
+    return ['@codex review','',rebootSubject,
+      'Review the complete exact-head diff including fixed executable custody, least privilege, startup, rollback and reboot safety.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
   return ['@codex review','','#1574 one-time qualified Windows-authority specialist review for #'+prNumber+'.',
     'Review the complete exact-head diff including fixed executable custody, signer separation and fail-closed behavior.',
     'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
@@ -816,6 +846,12 @@ export function adjudicateFirstInstall(input) {
   if(!original.required || original.valid || !(now>=start && now<end)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(input.prNumber===3699) {
+    // Only one owner invocation across bases. Rechecking that same receipt is idempotent.
+    if(!verifiedIntegration(input.integration,3699,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+rebootSubject)).length!==1) return original;
+  }
   const matches=input.comments.filter(c=>c?.body===request);
   if(matches.length!==1)return original;
   const owner=matches[0];
@@ -839,7 +875,7 @@ const sameEntry = (a,b) => a?.sha === b?.sha && a?.type === b?.type && a?.mode =
 
 export async function verifyFirstInstallIntegration(input, readGit) {
   const {prNumber, sourceHead, baseSha} = input;
-  const target = targets.find(t => t.prNumber === prNumber);
+  const target = targetFor(prNumber);
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
       !firstInstallRequest({...input, sourceHead:target.sourceHead, integration:null})) return null;
@@ -882,7 +918,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
     return true;
   }
   try {
-    const commits = await Promise.all([qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
+    const commits = await Promise.all([target.qualificationBase ?? qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
     const parents = commits[3].parents;
     if (parents?.length !== 2 || parents[0]?.sha !== target.sourceHead || parents[1]?.sha !== baseSha ||
         !await verifyDirectory('',commits.map(c=>c.tree.sha))) return null;
