@@ -39,6 +39,7 @@ const SOURCE_PATHS = [
   'scripts/windows/starfield2vr-title-observer.ps1',
   'scripts/windows/starfield2vr-title-process-exit-witness.cs',
   'scripts/windows/starfield2vr-title-screen-adapter.ps1',
+  'shared/agents/vrTransportEvidenceV1.mjs',
   'shared/agents/starfield2VrTitleScreenAdmissionV1.mjs',
 ];
 const INSTALLER_SOURCE = readFileSync(new URL('../../scripts/windows/install-starfield-vr-desktop-shortcut.ps1', import.meta.url), 'utf8');

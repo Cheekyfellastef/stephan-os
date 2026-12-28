@@ -42,6 +42,7 @@ const SHORTCUT_SOURCE_PATHS = Object.freeze([
   'scripts/windows/starfield2vr-title-observer.ps1',
   'scripts/windows/starfield2vr-title-process-exit-witness.cs',
   'scripts/windows/starfield2vr-title-screen-adapter.ps1',
+  'shared/agents/vrTransportEvidenceV1.mjs',
   'shared/agents/starfield2VrTitleScreenAdmissionV1.mjs',
 ]);
 const DECISION_RELATIVE_PATH = 'scripts/starfield-vr-launch-decision.mjs';
