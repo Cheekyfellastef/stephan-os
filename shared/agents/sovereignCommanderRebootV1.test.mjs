@@ -1,7 +1,10 @@
+import { mkdtempSync, realpathSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkNativeInventory, windowsBootInstaller, services, preflightReboot, requestRebootOnce, verifyReturn, commissionPrelogin, matchesNativeBoot } from './sovereignCommanderRebootV1.mjs';
+import { nativeBootJournalOwner, checkNativeInventory, windowsBootInstaller, services, preflightReboot, requestRebootOnce, verifyReturn, commissionPrelogin, matchesNativeBoot } from './sovereignCommanderRebootV1.mjs';
 
 const now = Date.now();
 const identity = { requestId:'test-reboot-0001', machineHash:'a'.repeat(64),
@@ -228,11 +231,6 @@ test('boot journal receives all exact candidate digests at commit',async()=>{
   assert.equal((await commissionPrelogin(identity.sourceHead,f.installer)).state,'TASKS_CONFIGURED');
   assert.equal(commits,1);
 });
-
-import { nativeBootJournalOwner } from './sovereignCommanderRebootV1.mjs';
-import { mkdtempSync, realpathSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
 function stagedBoot(t) {
   const root=realpathSync.native(mkdtempSync(join(tmpdir(),'boot-journal-')));
