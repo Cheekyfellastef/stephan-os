@@ -305,3 +305,19 @@ test('Virtual Air Link acceptance delivery is fully classified for bounded post-
   assert.equal(plan.unsafePathCount, 0);
   assert.equal(plan.automaticExecutionAllowed, true);
 });
+
+test('#1574 attended approval is inert on sync and leaves unrelated refresh work intact', () => {
+  const tool = 'scripts/sovereign-commander-reviewer-approval.mjs';
+  const files = [tool, 'scripts/tests/commander-reviewer-approval.test.mjs'];
+  const plan = classifyPostSyncRefresh(files);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.equal(plan.noRuntimePathCount, 2);
+  assert.deepEqual(plan.targetIds, []);
+  const coordinator = 'shared/agents/postSyncRuntimeRefreshCoordinator.mjs';
+  const mixed = classifyPostSyncRefresh([...files, coordinator]);
+  assert.equal(mixed.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(mixed.targetIds, classifyPostSyncRefresh([coordinator]).targetIds);
+  const unknown = classifyPostSyncRefresh([...files, tool.replace('.mjs', '-copy.mjs')]);
+  assert.equal(unknown.unknownPathCount, 1);
+  assert.equal(unknown.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+});
