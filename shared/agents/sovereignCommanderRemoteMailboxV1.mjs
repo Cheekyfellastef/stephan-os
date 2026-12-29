@@ -3012,6 +3012,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
 
 export function isTerminalizableSovereignCommanderRemoteBlocker(value) {
   return new Set([
+    'GOVERNOR_OBSERVER_REQUEST_INVALID',
     'SOVEREIGN_COMMANDER_REMOTE_FIELD_NOT_ALLOWED',
     'SOVEREIGN_COMMANDER_REMOTE_EXPECTED_HEAD_REQUIRED',
     'SOVEREIGN_COMMANDER_REMOTE_ACTION_NOT_ALLOWED',

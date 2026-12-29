@@ -16,7 +16,8 @@ import { STEPHANOS_EXECUTION_SURFACE, buildStephanosExecutionCommandEnvelopeV1,
 import { checkpointTerminalMailboxReceipt, createSanitizedMailboxReceiptProjection,
   createWindowsSafeMailboxReceiptFilename, readMailboxReceipt,
   serializeBoundedReceiptJson } from '../../scripts/battle-bridge-github-command-mailbox.mjs';
-import { executeBattleBridgeGitHubCommand, buildBattleBridgeGitHubCommandReceipt }
+import { executeBattleBridgeGitHubCommand, buildBattleBridgeGitHubCommandReceipt,
+  selectNextBattleBridgeGitHubCommand, BATTLE_BRIDGE_GITHUB_COMMAND_MARKER }
   from './battleBridgeGitHubCommandMailbox.mjs';
 import { projectBoundedRemoteControllerLaneStatus } from '../../scripts/sovereign-controller-lane-status.mjs';
 import { collectBattleBridgeObservation } from '../../scripts/battle-bridge-observation.mjs';
@@ -5642,4 +5643,20 @@ test('observer refuses a foreign head before prompting and never uses the generi
   });
   assert.equal(blocked.blocker,'SOVEREIGN_COMMANDER_REMOTE_HEAD_MISMATCH');
   if(process.platform!=='win32') assert.equal(launchGovernorObserver(c).blocker,'GOVERNOR_OBSERVER_WINDOWS_X64_REQUIRED');
+});
+
+test('delayed observer poll records one terminal denial without launching or replaying',()=>{
+  const now=new Date();
+  const c={...observerFixture(),expiresAt:new Date(now.getTime()+180000).toISOString()};
+  const comment={id:501,created_at:new Date(now.getTime()-420000).toISOString(),
+    html_url:'https://github.com/Cheekyfellastef/stephan-os/issues/'+activeMailboxIssueForTest+'#issuecomment-501',
+    user:{login:'Cheekyfellastef'},
+    body:'```'+BATTLE_BRIDGE_GITHUB_COMMAND_MARKER+'\n'+JSON.stringify(c)+'\n```'};
+  const result=selectNextBattleBridgeGitHubCommand([comment],{now});
+  assert.equal(result.verdict,'NO_COMMAND_READY');
+  assert.equal(result.terminalRejections.length,1);
+  assert.equal(result.terminalRejections[0].blocker,'GOVERNOR_OBSERVER_REQUEST_INVALID');
+  const next=selectNextBattleBridgeGitHubCommand([comment],{now,consumedRequestIds:new Set([c.requestId])});
+  assert.equal(next.verdict,'NO_COMMAND_READY');
+  assert.equal(next.terminalRejections.length,0);
 });
