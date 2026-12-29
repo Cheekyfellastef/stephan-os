@@ -2061,3 +2061,22 @@ test('Session 0 rejects user-owned, writable, inherited and extra observer ACLs'
     $out|ConvertTo-Json -Compress`,[caretaker]);
   assert.deepEqual(result,[true,false,false,false,false]);
 });
+
+test('attended observer request parses in Windows PowerShell without launching or elevating',{skip:!windows},async()=>{
+  const {governorConsentProgram}=await import('../shared/agents/sovereignCommanderRemoteMailboxV1.mjs');
+  const outer=governorConsentProgram(1900000000000);
+  const args=outer.match(/\$start\.Arguments='-NoProfile -NonInteractive -Command "([\s\S]+)"'/);
+  assert.ok(args);
+  const elevated=args[1].replaceAll("''","'");
+  const check=String.raw`
+    $ErrorActionPreference='Stop'
+    $tokens=$null;$errors=$null
+    $null=[Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(),[ref]$tokens,[ref]$errors)
+    if($errors.Count){[Console]::Error.WriteLine($errors[0].Message);exit 1}
+    exit 0
+  `;
+  for(const input of [outer,elevated]){
+    const parsed=spawnSync(ps,['-NoProfile','-NonInteractive','-Command',check],{input,encoding:'utf8',timeout:10000});
+    assert.equal(parsed.status,0,parsed.stderr);
+  }
+});
