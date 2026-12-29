@@ -155,6 +155,16 @@ test('shared native identity adapter requests only limited read rights and retai
   assert.doesNotMatch(source, /\b(?:AdjustTokenPrivileges|ReadProcessMemory|WriteProcessMemory|TerminateProcess|CreateProcess|SetTokenInformation)\b|0x1[Ff]0[Ff][Ff][Ff]/);
 });
 
+test('only Tailscale drops synchronization access and requires fresh thread evidence', () => {
+  const source = readFileSync(ownerScript, 'utf8');
+  assert.ok(source.includes('tailnet ? OpenProcess(0x1000, false, pid) : OpenProcess(0x101000, false, pid)'));
+  assert.equal(source.split('CheckLive(process, tailnet)').length, 3);
+  assert.ok(source.includes('GetExitCodeProcess(process, out status)'));
+  assert.ok(source.includes('WaitForSingleObject(process, 0)'));
+  assert.ok(source.includes('$after[0].ThreadCount -isnot [uint32]'));
+  assert.ok(source.includes('$after[0].CreationDate.ToUniversalTime().Ticks -ne $tailBirth'));
+});
+
 test('listener refusals retain closed diagnostic codes without changing historical receipts', () => {
   const source = readFileSync(ownerScript, 'utf8');
   const details = [
@@ -229,9 +239,10 @@ function Get-StephanosCanonicalNodeImageHashV1 { return ('b'*64) }
 $script:row=[pscustomobject]@{Name='node.exe';ProcessId=10;CreationDate=[datetime]::UtcNow.AddMinutes(-1);ExecutablePath=$null;
  CommandLine='"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Stephan Callear\\Documents\\GitHub\\stephan-os\\scripts\\sovereign-commander-http.mjs"'}
 $script:connections=@([pscustomobject]@{OwningProcess=10;LocalAddress='127.0.0.1'})
-$script:tailRow=[pscustomobject]@{Name='tailscaled.exe';ProcessId=20;CreationDate=[datetime]::UtcNow.AddMinutes(-2);
+$script:tailRow=[pscustomobject]@{Name='tailscaled.exe';ProcessId=20;ThreadCount=[uint32]3;CreationDate=[datetime]::UtcNow.AddMinutes(-2);
  ExecutablePath='C:\\Program Files\\Tailscale\\tailscaled.exe'}
 $script:queryFailure=''
+$script:afterMode=''
 function Get-CimInstance {
  param($Namespace,$ClassName,$Filter)
  $script:reads++
@@ -242,7 +253,24 @@ function Get-CimInstance {
  }
  if($ClassName -cne 'Win32_Process'){throw 'WRONG_PROCESS_QUERY'}
  if($script:queryFailure -eq 'process'){throw 'PRIVATE_ERROR'}
- if($Filter -ceq 'ProcessId=20'){return $script:tailRow}
+ if($Filter -ceq 'ProcessId=20'){
+   if($script:afterMode){
+     $script:tailReads++
+     if($script:tailReads -eq 2){
+       $changed=$script:tailRow.PSObject.Copy()
+       switch($script:afterMode){
+         'exited' { $changed.ThreadCount=[uint32]0 }
+         'missing' { return }
+         'reused' { $changed.CreationDate=$changed.CreationDate.AddSeconds(1) }
+         'duplicate' { return @($changed,$changed) }
+         'wrongImage' { $changed.ExecutablePath='C:\\wrong.exe' }
+         'error' { throw 'PRIVATE_ERROR' }
+       }
+       return $changed
+     }
+   }
+   return $script:tailRow
+ }
  if($Filter -cne 'ProcessId=10'){throw 'WRONG_PROCESS_QUERY'}
  return $script:row
 }
@@ -285,6 +313,17 @@ $nativeTailValid=Get-SovereignMaintenanceNativeOwnerV2
 if($nativeTailValid.pid -ne 10 -or [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCalls -ne 2){
  throw 'TAILSCALE_NATIVE_FALLBACK_NOT_BOUND'
 }
+foreach($mode in @('exited','missing','reused','duplicate','wrongImage','error')){
+ $script:tailReads=0
+ $script:afterMode=$mode
+ if($mode -eq 'error'){Assert-Held 'OWNER_CIM_PROCESS_QUERY_FAILED'}
+ elseif($mode -eq 'wrongImage'){Assert-Held 'OWNER_TAILNET_IMAGE_MISMATCH'}
+ else{Assert-Held 'OWNER_TAILNET_PROCESS_UNPROVEN'}
+}
+$script:afterMode=''
+$script:tailRow.ThreadCount=[uint32]0
+Assert-Held 'OWNER_TAILNET_PROCESS_UNPROVEN'
+$script:tailRow.ThreadCount=[uint32]3
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_PROCESS_BIRTH_UNAVAILABLE'
 Assert-Held 'OWNER_TAILNET_PROCESS_BIRTH_UNAVAILABLE'
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_ACCESS_DENIED'
@@ -363,6 +402,10 @@ if($image -cne 'OWNER_NATIVE_IMAGE_MISMATCH'){throw ('WRONG_REAL_IMAGE_RESULT:'+
 $wrongBirth=$birth.AddSeconds(-1).Ticks
 $reuse=[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::Observe([uint32]$PID,[long]$wrongBirth)
 if($reuse -cne 'OWNER_NATIVE_BIRTH_MISMATCH'){throw 'PID_REUSE_NOT_HELD'}
+$tail=[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::ObserveTailscale([uint32]$PID,[long]$birth.Ticks)
+if($tail -cne 'OWNER_NATIVE_IMAGE_MISMATCH'){throw ('WRONG_TAIL_IMAGE_RESULT:'+ $tail)}
+$reused=[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::ObserveTailscale([uint32]$PID,[long]$wrongBirth)
+if($reused -cne 'OWNER_NATIVE_BIRTH_MISMATCH'){throw 'TAIL_PID_REUSE_NOT_HELD'}
 Write-Output 'OWNER_NATIVE_QUERY_RIGHTS_PASS'
 `;
     const result = runPowerShell(script);
