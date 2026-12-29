@@ -1444,6 +1444,45 @@ try {
     assert.deepEqual(result.blockedRequests, [], 'No requests outside static resources and the closed synthetic fixture are allowed.');
     return { pageErrors: result.pageErrors.length, resourceErrors: result.badResponses.length, consoleErrors: result.consoleErrors.length };
   });
+  await check('optional Gate sound 404 cannot break normal entry, movement or return', async()=>{
+    // Isolated fresh page, exact nonessential module only; ordinary page's
+    // no-error assertion above remains unchanged. No native connection.
+    const probe=await context.newPage();
+    const errors=[];let cueRequests=0;
+    const optionalUrl=new URL('./gate-local-sound-pilot.mjs',url).href;
+    probe.setDefaultTimeout(5000);probe.setDefaultNavigationTimeout(20000);
+    probe.on('pageerror',error=>errors.push(String(error)));
+    await probe.route(optionalUrl,async route=>{
+      cueRequests++;
+      return route.fulfill({status:404,contentType:'text/plain',body:'Optional cue absent in isolated fixture'});
+    });
+    try{
+      assert.equal((await probe.goto(url,{waitUntil:'domcontentloaded'})).status(),200);
+      await probe.waitForFunction(()=>document.querySelector('#comfort-save-status')?.textContent.length>0,{},{timeout:20000});
+      await probe.waitForFunction(()=>document.querySelector('#preview-walk-mode')?.disabled===false,{},{timeout:20000});
+      assert.equal(cueRequests,0,'optional module cannot be requested during cold room initialization');
+      await probe.locator('#preview-walk-mode').click();
+      assert.match(await probe.locator('#preview-walk-location').innerText(),/^Holodeck/);
+      // Walk the existing authored corridor using the real preview buttons.
+      // Limit the test to the same bounded 36 cm steps used by the app.
+      for(let i=0;i<20;i++){
+        if((await probe.locator('#preview-walk-location').innerText()).startsWith('Gate Room'))break;
+        await probe.locator('[data-step="forward"]').click();
+      }
+      assert.match(await probe.locator('#preview-walk-location').innerText(),/^Gate Room/);
+      await probe.waitForFunction(()=>document.querySelector('#gate-preview-sound-status')?.textContent.includes('unavailable'));
+      assert.equal(cueRequests,1,'one optional request after physical room entry');
+      assert.equal(await probe.locator('#gate-preview-sound-once').isDisabled(),true);
+      assert.equal(await probe.locator('[data-step="back"]').isEnabled(),true);
+      await probe.locator('[data-step="back"]').click();
+      await probe.locator('#preview-view-reset').click();
+      assert.match(await probe.locator('#preview-walk-location').innerText(),/^Holodeck/);
+      await probe.locator('#preview-walk-mode').click();
+      assert.equal(await probe.locator('#preview-walk-mode').getAttribute('aria-pressed'),'false');
+      assert.deepEqual(errors,[],'expected module 404 must not produce an uncaught exception');
+      return {coldCueRequests:0,gateCueRequests:cueRequests,roomEntry:true,returnToHolodeck:true,muted:true};
+    }finally{await probe.close();}
+  });
   await context.close();
 } catch (error) {
   result.fatalError = String(error.stack || error);

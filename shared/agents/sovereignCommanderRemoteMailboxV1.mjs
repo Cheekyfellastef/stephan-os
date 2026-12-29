@@ -4462,6 +4462,7 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
         || typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash)
         || execution.status !== 0 || execution.signal || execution.errorCode) {
       return fail('REVIEWER_PREFLIGHT_UNPROVEN', { remoteAction: shape.command.remoteAction,
+        finalVerdict: reviewerPreflightFailureV1(actionCall.body?.result?.structuredContent, envelope, shape.expectedHead),
         publicReceiptSafe: true, secretMaterialReturned: false });
     }
     const result = Object.freeze({ ok: true, finalVerdict: 'REVIEWER_SOURCE_RECONSTRUCTED',
@@ -5516,4 +5517,37 @@ export function parseReviewerPreflightV1(stdout, expectedHead) {
       installedByAction: false, approvalGranted: false, enrolledByAction: false };
     return JSON.stringify(safe) === line ? Object.freeze(safe) : null;
   } catch { return null; }
+}
+
+// Called only after the existing acceptance checks failed. Never forward child text.
+export function reviewerPreflightFailureV1(raw, envelope, expectedHead) {
+  const action = 'reviewer-install-preflight';
+  if (!envelope?.command?.plan) {
+    // A prelaunch refusal has no integer exit status, so the execution finder skips it.
+    let row = raw;
+    for (let depth = 0; depth < 5 && row && typeof row === 'object' && !Array.isArray(row); depth++) {
+      if (row.command?.plan) {
+        if (row.command.plan.processId !== action || row.command.plan.expectedMain !== expectedHead)
+          return 'REVIEWER_PREFLIGHT_BINDING_UNPROVEN';
+        if (row.ok === false && row.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED') {
+          if (row.blocker === 'REVIEWER_PREFLIGHT_CUSTODY_UNPROVEN') return 'REVIEWER_PREFLIGHT_CUSTODY_UNPROVEN';
+          if (row.blocker === 'SOVEREIGN_MAINTENANCE_OWNER_BUSY') return 'REVIEWER_PREFLIGHT_OWNER_BUSY';
+          return 'REVIEWER_PREFLIGHT_OWNER_BLOCKED';
+        }
+        break;
+      }
+      row = row.structuredContent;
+    }
+    return 'REVIEWER_PREFLIGHT_ENVELOPE_UNPROVEN';
+  }
+  const plan = envelope.command.plan;
+  if (plan.processId !== action || plan.expectedMain !== expectedHead)
+    return 'REVIEWER_PREFLIGHT_BINDING_UNPROVEN';
+  const run = envelope.structuredContent;
+  if (run?.signal || run?.errorCode || run?.status !== 0) return 'REVIEWER_PREFLIGHT_PROCESS_FAILED';
+  if (envelope.ok !== true || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED')
+    return 'REVIEWER_PREFLIGHT_COMPLETION_UNPROVEN';
+  if (typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash))
+    return 'REVIEWER_PREFLIGHT_PROOF_UNPROVEN';
+  return 'REVIEWER_PREFLIGHT_OUTPUT_UNPROVEN';
 }

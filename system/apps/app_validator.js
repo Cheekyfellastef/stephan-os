@@ -412,17 +412,29 @@ async function validateEntryExists(path, issues) {
   return exists;
 }
 
-async function validateHtmlReferences(basePath, html, issues, label) {
-  const refs = extractLocalHtmlReferences(html);
-
-  for (const ref of refs) {
-    const absolute = toRuntimePath(basePath, ref);
-    const exists = await fileExists(absolute);
-
-    if (!exists) {
-      issues.push(`${label} missing referenced asset: ${ref}`);
+// These fixed, app-local HEAD checks only return existence booleans. Keep the
+// existing app/phase sequence and issue order; bound independent reads to four.
+async function validateAssetPaths(values, pathFor, issueFor, issues) {
+  const maxConcurrentReads = 4;
+  for (let index = 0; index < values.length; index += maxConcurrentReads) {
+    const batch = values.slice(index, index + maxConcurrentReads);
+    const exists = await Promise.all(batch.map(value => fileExists(pathFor(value))));
+    for (let offset = 0; offset < batch.length; offset++) {
+      if (!exists[offset]) {
+        issues.push(issueFor(batch[offset]));
+      }
     }
   }
+}
+
+async function validateHtmlReferences(basePath, html, issues, label) {
+  const refs = extractLocalHtmlReferences(html);
+  await validateAssetPaths(
+    refs,
+    ref => toRuntimePath(basePath, ref),
+    ref => `${label} missing referenced asset: ${ref}`,
+    issues
+  );
 }
 
 async function validateViteApp(entryPath, issues) {
@@ -443,13 +455,12 @@ async function validateClassicStaticApp(appRoot, entryPath, manifest, issues) {
     ? manifest.requiredPaths.filter((value) => typeof value === "string" && value.trim().length > 0)
     : [];
 
-  for (const requiredPath of requiredPaths) {
-    const exists = await fileExists(`${appRoot}/${requiredPath}`);
-
-    if (!exists) {
-      issues.push(`Missing required path: ${requiredPath}`);
-    }
-  }
+  await validateAssetPaths(
+    requiredPaths,
+    requiredPath => `${appRoot}/${requiredPath}`,
+    requiredPath => `Missing required path: ${requiredPath}`,
+    issues
+  );
 
   if (!entryPath.endsWith(".html")) {
     return;

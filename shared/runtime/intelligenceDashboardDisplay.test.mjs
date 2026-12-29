@@ -18,9 +18,9 @@ const known=(patterns=0,sessions=1)=>({learning:{patterns,available:2},memory:{s
 test('60 unchanged samples preserve the initial accessible tile children',()=>{
   const node=tile();
   assert.equal(renderIntelligenceSummary(node,known()),true);
-  assert.match(node.innerHTML,/Learning patterns<\/span><strong>0<\/strong>/);
-  assert.match(node.innerHTML,/Remembered sessions<\/span><strong>1<\/strong>/);
-  assert.match(node.innerHTML,/Knowledge sharing<\/span><strong>Awaiting data<\/strong>/);
+  assert.match(node.innerHTML,/Browser learning patterns<\/span><strong>0<\/strong>/);
+  assert.match(node.innerHTML,/Browser remembered sessions<\/span><strong>1<\/strong>/);
+  assert.match(node.innerHTML,/Project knowledge sharing<\/span><strong>Awaiting data<\/strong>/);
   for(let i=0;i<60;i++)assert.equal(renderIntelligenceSummary(node,known()),false);
   assert.equal(node.writes,1);
   assert.match(node.innerHTML,/🧠/);
@@ -28,9 +28,9 @@ test('60 unchanged samples preserve the initial accessible tile children',()=>{
 
 test('loading, unknown, zero, known and failure each change the real rendered state once',()=>{
   const node=tile();
-  const states=[ [{loading:true,error:'old'},/Loading local metrics/], [{},/Learning patterns<\/span><strong>Not available/],
-    [known(0,0),/Remembered sessions<\/span><strong>0/], [known(1,2),/Learning patterns<\/span><strong>1/],
-    [{error:'failed'},/Metrics temporarily unavailable/], [known(-1,1.5),/Remembered sessions<\/span><strong>Not available/] ];
+  const states=[ [{loading:true,error:'old'},/Loading local metrics/], [{},/Browser learning patterns<\/span><strong>Not available/],
+    [known(0,0),/Browser remembered sessions<\/span><strong>0/], [known(1,2),/Browser learning patterns<\/span><strong>1/],
+    [{error:'failed'},/Metrics temporarily unavailable/], [known(-1,1.5),/Browser remembered sessions<\/span><strong>Not available/] ];
   for(const [state,expected] of states){assert.equal(renderIntelligenceSummary(node,state),true);assert.match(node.innerHTML,expected);assert.equal(renderIntelligenceSummary(node,state),false);}
   assert.equal(node.writes,states.length);
 });
@@ -61,4 +61,18 @@ test('ordinary launcher still samples every 15 seconds and keeps the aria-live s
   assert.match(source,/body\.setAttribute\('aria-live','polite'\)/);
   assert.match(source,/renderIntelligenceSummary\(dashboard,metrics\)/);
   assert.match(source,/if\(node\)updateIntelligenceMetricText\(node,val\)/);
+});
+
+test('unavailable local storage is not a known-zero browser metric',()=>{
+  const node=tile();
+  renderIntelligenceSummary(node,{learning:null,memory:null});
+  assert.match(node.innerHTML,/Browser learning patterns<\/span><strong>Not available/);
+  assert.match(node.innerHTML,/Browser remembered sessions<\/span><strong>Not available/);
+  assert.match(node.innerHTML,/Project knowledge sharing<\/span><strong>Awaiting data/);
+  renderIntelligenceSummary(node,known(0,0));
+  assert.match(node.innerHTML,/Browser learning patterns<\/span><strong>0/);
+  assert.match(node.innerHTML,/Browser remembered sessions<\/span><strong>0/);
+  const source=readFileSync(new URL('./unifiedIntelligenceDashboard.mjs',import.meta.url),'utf8');
+  assert.match(source,/flywheelLearningEngine\.storageLoadState === 'READABLE'/);
+  assert.match(source,/conversationMemory\.storageLoadState === 'READABLE'/);
 });
