@@ -181,6 +181,12 @@ test('listener refusals retain closed diagnostic codes without changing historic
     'OWNER_TAILNET_PROCESS_BIRTH_UNAVAILABLE',
     'OWNER_TAILNET_DENIED_SERVICE_QUERY_FAILED',
     'OWNER_TAILNET_DENIED_SERVICE_UNBOUND',
+    'OWNER_TAILNET_DENIED_SERVICE_ABSENT',
+    'OWNER_TAILNET_DENIED_SERVICE_MULTIPLE',
+    'OWNER_TAILNET_DENIED_SERVICE_NAME_UNPROVEN',
+    'OWNER_TAILNET_DENIED_SERVICE_STATE_UNPROVEN',
+    'OWNER_TAILNET_DENIED_SERVICE_PID_UNAVAILABLE',
+    'OWNER_TAILNET_DENIED_SERVICE_PID_MISMATCH',
     'OWNER_TAILNET_DENIED_ACCOUNT_UNPROVEN',
     'OWNER_TAILNET_DENIED_CONFIG_IMAGE_UNPROVEN',
     'OWNER_TAILNET_DENIED_RECHECK_FAILED',
@@ -349,7 +355,22 @@ $script:svcFail=$true
 Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_QUERY_FAILED'
 $script:svcFail=$false
 $script:svc=[pscustomobject]@{Name='Tailscale';State='Running';ProcessId=21;StartName='Other';PathName='C:\\wrong.exe'}
-Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_UNBOUND'
+$row=$script:svc
+$script:svc=$null
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_ABSENT'
+$script:svc=@($row,$row)
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_MULTIPLE'
+$script:svc=$row
+$row.Name='Other'
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_NAME_UNPROVEN'
+$row.Name='Tailscale'
+$row.State='Stopped'
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_STATE_UNPROVEN'
+$row.State='Running'
+$row.ProcessId=0
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_PID_UNAVAILABLE'
+$row.ProcessId=21
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_PID_MISMATCH'
 $script:svc.ProcessId=20
 Assert-Held 'OWNER_TAILNET_DENIED_ACCOUNT_UNPROVEN'
 $script:svc.StartName='LocalSystem'
