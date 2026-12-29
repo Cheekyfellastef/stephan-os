@@ -109,13 +109,19 @@ export function readDreamCounts(file, head) {
   const db = new DatabaseSync(file, {readOnly:true});
   try {
     db.exec('PRAGMA trusted_schema=OFF');
-    const rows = db.prepare('SELECT slot,record FROM ideas WHERE record IS NOT NULL ORDER BY slot DESC LIMIT 48').all();
+    const rows = db.prepare('SELECT slot,record FROM ideas WHERE record IS NOT NULL ORDER BY slot DESC').iterate();
+    let total=0,totalLocal=0,lastLocal=null;
     let saved = 0, matching = 0, latest = null, local = 0, localMatching = 0;
     for (const {slot,record} of rows) {
-      const entry = JSON.parse(record);
+      let entry;
+      try { entry = JSON.parse(record); } catch { continue; }
+      if (!entry) continue;
       const at = Date.parse(entry.createdAt);
       if (!Number.isSafeInteger(slot) || Math.floor(at/period) !== slot || entry.id !== 'DB-3790-' + slot
         || entry.status !== 'concept' || !['procedural', MODEL].includes(entry.source) || !entry.interaction || !entry.test) continue;
+      total++;
+      if (entry.source === MODEL) { totalLocal++; lastLocal ??= at; }
+      if (saved >= 48) continue;
       saved++;
       if (entry.source === MODEL) {
         local++;
@@ -123,12 +129,52 @@ export function readDreamCounts(file, head) {
       }
       if (entry.head === head) { matching++; latest ??= at; }
     }
-    return {saved,matching,latest,local,localMatching};
+    return {saved,matching,latest,local,localMatching,total,totalLocal,lastLocal};
   } finally { db.close(); }
+}
+
+// Reuse a verified snapshot only for an unchanged journal on the same build.
+// Do not create the database on an idle hold or export proposal text.
+let cache;
+export async function journalCounts(dir,head) {
+  const file=join(dir,'spatial-dream-bubble-v1.sqlite');
+  const maybe = path => lstat(path,{bigint:true}).catch(e=>{
+    if (e.code !== 'ENOENT') throw e;
+  });
+  const parent=await maybe(dir);
+  if (parent && (!parent.isDirectory() || parent.isSymbolicLink())) throw Error('unsafe directory');
+  const stat=await maybe(file);
+  if (!stat) return {saved:0,matching:0,local:0,localMatching:0,total:0,totalLocal:0};
+  if (!stat.isFile() || stat.nlink !== 1n) throw Error('unsafe journal');
+  const key=[file,head,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join('|');
+  const wal=await maybe(file+'-wal');
+  if (!wal && cache?.key===key) return cache.counts;
+  const counts=readDreamCounts(file,head);
+  cache=wal ? undefined : {key,counts};
+  return counts;
+}
+
+export function governorHold(g) {
+  if (g?.active===true || g?.prepareLeaseActive===true) return 'GAME';
+  if (g?.nativeProbeCustodyHeld===true) return 'PROBE';
+  const age=Date.now()-Date.parse(g?.updatedAtUtc);
+  if (!Number.isFinite(age) || age<0 || age>30000) return 'STALE_GOVERNOR';
+  if (g.overrideMode!=='AUTO') return 'OVERRIDE';
+  if (g.dependencyObservationKnown!==true) return 'DEPENDENCY';
+  if (g.gpuAfter?.utilizationGpuPercent>=20 || g.vramPressure===true || g.gpuAfter?.memoryFreeMiB<4096) return 'GPU';
+  return 'GOVERNOR';
 }
 
 async function report(root,head,state,counts) {
   const path = join(root,'status','spatial-dream-bubble-v1.json');
+  // Preserve the previous tally as explicitly historical on a read error.
+  if (!counts) {
+    try {
+      const prior=JSON.parse(await readFile(path,'utf8'));
+      const {total,totalLocal,lastLocal}=prior;
+      counts={total,totalLocal,lastLocal,countAt:prior.countAt ?? prior.at};
+    } catch { /* no verified prior tally */ }
+  }
   const temp = path + '.' + randomUUID();
   await writeFile(temp,JSON.stringify({head,state,at:Date.now(),...counts}),{flag:'wx'});
   try { await rename(temp,path); }
@@ -145,10 +191,11 @@ export async function offerDream({ root, head, signal, workerIdle }) {
   if (running || signal.aborted || Date.now() < next || process.platform !== 'win32') return;
   running = true;
   next = Date.now() + 120000;
-  let state = 'HELD', counts;
+  let state = 'HELD', verifiedDir, counts;
   try {
     const dir = getRuntimePath('dreams');
     if (resolve(root,'memory') !== dir) { state='ROOT'; return; }
+    verifiedDir = dir;
     const delay = sampleDelay(sampleIndex++);
     if (delay) await sleep(delay, null, {signal});
     if (signal.aborted) return;
@@ -160,44 +207,56 @@ export async function offerDream({ root, head, signal, workerIdle }) {
       if (os.freemem() < 4 * 1024 ** 3) { state='RAM'; return null; }
       if (!quiet(previous,current)) { state='CPU'; return null; }
       if (!await workerIdle()) { state='WORKER'; return null; }
-      state = 'GOVERNOR';
-      const g = JSON.parse((await readFile(join(root,'vr','vr-resource-governor-current.json'),'utf8')).replace(/^\uFEFF/,''));
-      if (!isParallelSeedLocalWorkAllowedV1(g)) {
-        const age = Date.now()-Date.parse(g?.updatedAtUtc);
-        if (!Number.isFinite(age) || age < 0 || age > 30000) state = 'STALE_GOVERNOR';
-        else if (g?.active === true || g?.prepareLeaseActive === true) state = 'GAME';
-      } else if (!eligible(g) && (g?.gpuAfter?.utilizationGpuPercent >= 20 || g?.vramPressure === true)) {
-        state = 'GPU';
-      }
+      state = 'GOVERNOR_READ';
+      let g;
+      try {
+        g = JSON.parse((await readFile(join(root,'vr','vr-resource-governor-current.json'),'utf8')).replace(/^\uFEFF/,''));
+      } catch { return null; }
+      state = governorHold(g);
       return g;
     };
-    await sleep(1500, null, {signal});
-    let initial = await check();
-    // A brief startup burst should not waste the entire idle window. Each
-    // retry samples again under unchanged limits and checks the worker.
-    for (let i=0; i<2 && state==='CPU' && !signal.aborted; i++) {
-      await sleep(2000,null,{signal});
-      initial = await check();
-    }
-    if (!eligible(initial)) return;
-    state = 'JOURNAL';
-    await mkdir(dir,{recursive:true});
-    const file = join(dir,'spatial-dream-bubble-v1.sqlite');
-    const stat = await lstat(file).catch(e => { if (e.code !== 'ENOENT') throw e; });
-    if ((await lstat(dir)).isSymbolicLink() || (stat && (!stat.isFile() || stat.nlink !== 1))) return;
-    let first = true;
-    const verdict = await collect({ file, head, signal, check:async () => {
-      if (first) { first = false; return initial; }
+    // Sample discrete windows. Never average a busy interval into a quiet
+    // interval or carry a grant over from an earlier attempt.
+    for (let attempt=0; attempt<16; attempt++) {
+      if (attempt) {
+        await sleep(1700,null,{signal});
+        last=cpu();
+      }
       await sleep(1500,null,{signal});
-      return check();
-    } });
-    counts = readDreamCounts(file,head);
-    if (verdict !== 'held') state = verdict.startsWith('saved ') ? 'SAVED'
-      : verdict === 'duplicate' ? 'DUPLICATE' : 'SLOT_USED';
-    if (verdict !== 'held') next = (Math.floor(Date.now()/period)+1)*period;
-    if (verdict !== 'already attempted') console.info('Dream Bubble',verdict);
+      const initial=await check();
+      if (!eligible(initial)) {
+        if (['CPU','PROBE','GOVERNOR_READ'].includes(state) && !signal.aborted) continue;
+        return;
+      }
+      state = 'JOURNAL';
+      await mkdir(dir,{recursive:true});
+      const file = join(dir,'spatial-dream-bubble-v1.sqlite');
+      const stat = await lstat(file).catch(e => { if (e.code !== 'ENOENT') throw e; });
+      if ((await lstat(dir)).isSymbolicLink() || (stat && (!stat.isFile() || stat.nlink !== 1))) return;
+      let first = true;
+      const verdict = await collect({ file, head, signal, check:async () => {
+        if (first) { first = false; return initial; }
+        await sleep(1500,null,{signal});
+        return check();
+      } });
+      if (verdict==='held' && ['CPU','PROBE','GOVERNOR_READ'].includes(state) && !signal.aborted) continue;
+      cache=undefined;
+      if (verdict !== 'held') {
+        state = verdict.startsWith('saved ') ? 'SAVED'
+          : verdict === 'duplicate' ? 'DUPLICATE' : 'SLOT_USED';
+        next = (Math.floor(Date.now()/period)+1)*period;
+      }
+      if (verdict !== 'already attempted') console.info('Dream Bubble',verdict);
+      return;
+    }
   } finally {
-    try { if (!signal.aborted) await report(root,head,state,counts); }
+    try {
+      if (verifiedDir && !signal.aborted) {
+        try { counts=await journalCounts(verifiedDir,head); }
+        catch { state='JOURNAL'; }
+      }
+      if (!signal.aborted) await report(root,head,state,counts);
+    }
     finally { running = false; }
   }
 }
