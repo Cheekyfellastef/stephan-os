@@ -1,3 +1,4 @@
+import { GOVERNOR_OBSERVER_ACTION, observerCommandValid, launchGovernorObserver } from './sovereignGovernorObserverLaunchV1.mjs';
 import { projectSovereignCapabilityCatalogTruth } from './sovereignCommanderCapabilityParityV1.mjs';
 import { SPATIAL_PREPARE_ACTION, parseSpatialPreparationOutputV1 } from './sovereignSpatialWorkspaceV1.mjs';
 import { createHash } from 'node:crypto';
@@ -29,6 +30,7 @@ const UI_HEALTH_SNAPSHOT_ACTION = 'ui-health-snapshot';
 export const SOVEREIGN_COMMANDER_REMOTE_OPERATION = 'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION';
 export const SOVEREIGN_COMMANDER_REMOTE_PLAN_MAX_STEPS = 6;
 export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS = Object.freeze([
+  GOVERNOR_OBSERVER_ACTION,
   'status',
   'private-mcp-parity-proof',
   'search-project',
@@ -2688,6 +2690,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
     }
     const invalidAction = remotePlan.find((actionId) => (
       actionId === 'status'
+      || actionId === GOVERNOR_OBSERVER_ACTION
       || actionId === 'reviewer-install-preflight'
       || actionId === SPATIAL_PREPARE_ACTION
       || actionId === 'sovereign-windows-reviewer-calibration'
@@ -2731,6 +2734,9 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
       requested: true,
       remoteAction,
     });
+  }
+  if (remoteAction === GOVERNOR_OBSERVER_ACTION && !observerCommandValid(command)) {
+    return fail('GOVERNOR_OBSERVER_REQUEST_INVALID', { requested: true });
   }
   // Only the fixed reviewed calibration may accept per-review identity.
   // The outer authenticated mailbox HEAD and repository must agree; a
@@ -3467,6 +3473,10 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     });
   }
 
+
+  if (shape.command.remoteAction === GOVERNOR_OBSERVER_ACTION) {
+    return launchGovernorObserver(shape.command);
+  }
 
   if (shape.command.remoteAction === CANONICAL_GIT_WORKTREE_CONFIG_INSPECT_ACTION) {
     const inspection = inspectCanonicalGitWorktreeConfigV1({

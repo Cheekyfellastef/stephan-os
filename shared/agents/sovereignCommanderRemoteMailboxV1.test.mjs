@@ -5592,3 +5592,55 @@ test('Starfield resource preflight requires a genuinely numeric native child exi
   assert.equal(failed.ok, false);
   assert.equal(failed.status, 2);
 });
+
+import { governorConsentProgram, observerCommandValid, launchGovernorObserver } from './sovereignGovernorObserverLaunchV1.mjs';
+
+const observerFixture = () => ({
+  schemaVersion:'stephanos.battle-bridge-github-command.v1',
+  requestId:'governor-observer-0123456789-01',operation:'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION',
+  repository:'Cheekyfellastef/stephan-os',issueNumber:3552,branch:'main',
+  operatorApproval:'operator-approved',expectedHead:'a'.repeat(40),
+  expiresAt:new Date(Date.now()+600000).toISOString(),remoteAction:'governor-observer',
+});
+test('attended governor observer requires a bounded, exact, standalone owner request',()=>{
+  const c=observerFixture();
+  assert.equal(observerCommandValid(c),true);
+  assert.equal(validateSovereignCommanderRemoteCommandShape(c).ok,true);
+  for(const field of Object.keys(c)){
+    const clone={...c};delete clone[field];
+    assert.equal(observerCommandValid(clone),false,field);
+  }
+  for(const change of [{requestId:'governor-observer-$(test)'},{issueNumber:1},{branch:'dev'},
+    {repository:'elsewhere'},{operatorApproval:'pending'},{schemaVersion:'v2'},
+    {expectedHead:'HEAD'},{expiresAt:'never'},{expiresAt:new Date(Date.now()+60000).toISOString()},
+    {expiresAt:new Date(Date.now()+3600000).toISOString()},{searchQuery:'x'},{targetHead:'a'.repeat(40)},
+    {command:'unused'},{pid:2},{observerPath:'other'},{path:'other'},{reviewIdentity:{}},
+    {remotePlan:['governor-observer']},{remoteAction:'',remotePlan:['governor-observer']}]){
+    const bad={...c,...change};
+    assert.equal(validateSovereignCommanderRemoteCommandShape(bad).ok,false,JSON.stringify(change));
+    assert.equal(launchGovernorObserver(bad).blocker,'GOVERNOR_OBSERVER_REQUEST_INVALID');
+  }
+});
+test('observer consent uses only fixed reviewed source and no caller command, credential or scheduler',async()=>{
+  const source=await readFile(new URL('../../scripts/windows/GovernorSessionZeroWitnessV1.cs',import.meta.url),'utf8');
+  const hash=createHash('sha256').update(source.replaceAll('\r\n','\n')).digest('hex');
+  const code=governorConsentProgram(1900000000000);
+  assert.ok(code.includes(hash));
+  assert.match(code,/Verb='runas'/);
+  assert.ok(code.indexOf('ComputeHash')<code.indexOf('WriteAllBytes'));
+  assert.ok(code.indexOf('WriteAllBytes')<code.indexOf('csc.exe'));
+  assert.ok(code.indexOf('csc.exe')<code.indexOf('& $exe'));
+  assert.equal(code.split('"').length,3);
+  assert.equal(code.replace('1900000000000','1'),governorConsentProgram(1));
+  assert.doesNotMatch(code,/ExecutionPolicy|Invoke-Expression|EncodedCommand|Add-MpPreference|Register-ScheduledTask|Stop-Process|FromBase64String|DownloadString|WindowStyle|Set-Acl|Set-ExecutionPolicy/i);
+  for(const bad of [0,-1,NaN,Infinity,1.5,'12;test',{},null])assert.throws(()=>governorConsentProgram(bad));
+});
+test('observer refuses a foreign head before prompting and never uses the generic HTTP command lane',async()=>{
+  const c=observerFixture();
+  const blocked=await executeSovereignCommanderRemoteOnBattleBridge(c,{
+    spawnSyncFn:(_exe,args)=>({status:0,stdout:args.includes('branch')?'main':'b'.repeat(40)}),
+    fetchFn:()=>assert.fail('unexpected HTTP call'),
+  });
+  assert.equal(blocked.blocker,'SOVEREIGN_COMMANDER_REMOTE_HEAD_MISMATCH');
+  if(process.platform!=='win32') assert.equal(launchGovernorObserver(c).blocker,'GOVERNOR_OBSERVER_WINDOWS_X64_REQUIRED');
+});
