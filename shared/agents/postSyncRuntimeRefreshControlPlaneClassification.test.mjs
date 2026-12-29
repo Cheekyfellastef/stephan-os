@@ -11,6 +11,8 @@ import {
 const invocationOnlyRecoveryPaths = [
   'scripts/qwen35-canary.mjs',
   'scripts/windows/read-sovereign-maintenance-owner-v2.ps1',
+  // #3826 compiles this source only during an explicit, attended observer request.
+  'scripts/windows/GovernorSessionZeroWitnessV1.cs',
   'scripts/windows/stephanos-core-process-observation.ps1',
   'scripts/sovereign-fixed-runtime-empty-version-quarantine-v1.mjs',
   'scripts/windows/quarantine-sovereign-fixed-runtime-empty-version-v1.ps1',
@@ -36,7 +38,7 @@ test('exact invocation-only recovery source uses only the established natural-ad
   for (const path of invocationOnlyRecoveryPaths) {
     const plan = classifyPostSyncRefresh([path]);
     assert.deepEqual(plan.targetIds, [POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD], path);
-    const unknown = classifyPostSyncRefresh([path.replace(/\.(?:mjs|ps1)$/, '-unreviewed$&')]);
+    const unknown = classifyPostSyncRefresh([path.replace(/\.(?:mjs|ps1|cs)$/, '-unreviewed$&')]);
     assert.equal(unknown.unknownPathCount, 1, 'no family-wide allow rule: ' + path);
   }
 });
