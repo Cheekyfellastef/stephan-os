@@ -216,7 +216,6 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     import { createHolodeckComfort } from './holodeck-comfort-v1.mjs';
     import { createHolodeckFurniture } from './holodeck-furniture-v1.mjs';
     import { createHolodeckAudioControls } from './holodeck-audio-v1.mjs';
-    import { attachGateSoundPreview } from './gate-local-sound-pilot.mjs';
     import { createSpatialWorkspaceTelemetryRecorderV1 } from './spatial-telemetry-client.mjs';
     import { attachPreviewCameraControls } from './preview-camera-controls.mjs';
     import { getCorridorGuidance, resolveHolodeckMultiRegionMovement } from './holodeck-multi-region-collision-v1.mjs';
@@ -385,10 +384,33 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     const audio=createHolodeckAudioControls({onChange:refreshAudioUI});
     refreshAudioUI(audio.getState());
     const stopMicTest=()=>audio.stopMicrophone();
-    const gatePreviewSound=attachGateSoundPreview({
-      button: document.getElementById('gate-preview-sound-once'),
-      status: document.getElementById('gate-preview-sound-status'),
-    });
+    const gatePreviewSound=(()=>{
+      const button=document.getElementById('gate-preview-sound-once');
+      const status=document.getElementById('gate-preview-sound-status');
+      let control=null, disposed=false, requested=false;
+      button.disabled=true;
+      function requestSound(){
+        if(disposed||requested)return;
+        requested=true;
+        status.textContent='Muted. Loading optional Gate Room sound.';
+        void import('./gate-local-sound-pilot.mjs').then(module=>{
+          if(disposed)return;
+          control=module.attachGateSoundPreview({button,status});
+        }).catch(()=>{
+          if(disposed)return;
+          button.disabled=true;
+          status.textContent='Optional Gate Room sound unavailable. Room and movement remain available.';
+        });
+      }
+      return Object.freeze({
+        updateFrame(camera,inGateRoom){
+          if(inGateRoom===true)requestSound();
+          return control?.updateFrame(camera,inGateRoom)??false;
+        },
+        pause(){control?.pause();},
+        dispose(){disposed=true;control?.dispose();control=null;},
+      });
+    })();
     function refreshConnectionStatus(state){
       const connection=state.status==='live'
         ?'Interactive window connected: '+state.title+'. Select the centre panel, then click the app field before typing.'

@@ -1,4 +1,5 @@
 // Renderer-neutral presentation identities. No authority, geometry, or live claims.
+export const AVATAR_SELECTION_LIMIT = 256;
 export const AVATAR_STORAGE_KEY = 'stephanos.agents.avatar-appearance.v1';
 const design = (id, label, silhouette, material, color) => Object.freeze({ id, label, silhouette, material, color });
 const group = (label, choices) => Object.freeze({ label, choices: Object.freeze(choices) });
@@ -43,11 +44,15 @@ export function avatarIdentity(agent, agents = []) {
   const id = agent?.agentId;
   return validAgentId(id) && avatarRole(agent) !== 'generic' && agents.filter(item => item?.agentId === id).length === 1 ? id : null;
 }
+export function exceedsAvatarSelectionLimit(value) {
+  const records=value?.selections;
+  return !!records && typeof records==='object' && !Array.isArray(records) && Object.keys(records).length>AVATAR_SELECTION_LIMIT;
+}
 export function normalizeAvatarPreferences(value) {
   const selections = {};
   const records = value?.selections;
   if (records && typeof records === 'object' && !Array.isArray(records)) {
-    for (const [id, option] of Object.entries(records).slice(0, 256)) {
+    for (const [id, option] of Object.entries(records).slice(0, AVATAR_SELECTION_LIMIT)) {
       if (validAgentId(id) && allOptions.some(design => design.id === option)) selections[id] = option;
     }
   }
@@ -65,7 +70,7 @@ export function readAvatarPreferences(storage) {
 }
 export function saveAvatarPreferences(storage, value) {
   try {
-    if (!storage) return false;
+    if (!storage || exceedsAvatarSelectionLimit(value)) return false;
     storage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(normalizeAvatarPreferences(value)));
     return true;
   } catch { return false; }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AVATAR_ROLES, avatarRole, avatarIdentity, selectedAvatarDesign, normalizeAvatarPreferences, readAvatarPreferences, saveAvatarPreferences, AVATAR_STORAGE_KEY } from './agentAvatarPreferences.mjs';
+import { AVATAR_ROLES, avatarRole, avatarIdentity, selectedAvatarDesign, normalizeAvatarPreferences, readAvatarPreferences, saveAvatarPreferences, AVATAR_STORAGE_KEY, AVATAR_SELECTION_LIMIT, exceedsAvatarSelectionLimit } from './agentAvatarPreferences.mjs';
 
 test('stable unique renderer-neutral designs have no claimed model binding', () => {
   const options = Object.values(AVATAR_ROLES).flatMap(group => group.choices);
@@ -148,4 +148,23 @@ test('unselected renderer and role-choice labels use honest neutral state withou
   assert.match(canvas,/Refined full-body/);
   assert.match(canvas,/Choose avatar: no appearance has been selected/);
   assert.match(canvas,/Legacy portrait/);
+});
+
+test('full preference store refuses new identities without evicting any saved selection; replacement and motion remain allowed',()=>{
+  for(const prefix of ['agent-','']){
+    const selections=Object.fromEntries(Array.from({length:AVATAR_SELECTION_LIMIT},(_,i)=>[prefix+(i+1),'builder.fabricator.v1']));
+    let raw=JSON.stringify({motion:true,selections}),writes=0;
+    const storage={getItem:()=>raw,setItem(_key,value){writes++;raw=value;}};
+    const old=raw;
+    const attempted={motion:true,selections:{[prefix+(AVATAR_SELECTION_LIMIT+1)]:'builder.crawler.v2',...selections}};
+    assert.equal(exceedsAvatarSelectionLimit(attempted),true);
+    assert.equal(saveAvatarPreferences(storage,attempted),false);
+    assert.equal(writes,0);assert.equal(raw,old);
+    const updated={motion:false,selections:{...selections,[prefix+'1']:'builder.crawler.v2'}};
+    assert.equal(exceedsAvatarSelectionLimit(updated),false);
+    assert.equal(saveAvatarPreferences(storage,updated),true);
+    assert.equal(writes,1);assert.equal(Object.keys(readAvatarPreferences(storage).selections).length,AVATAR_SELECTION_LIMIT);
+    assert.equal(readAvatarPreferences(storage).selections[prefix+'1'],'builder.crawler.v2');
+    assert.equal(readAvatarPreferences(storage).motion,false);
+  }
 });

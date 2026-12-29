@@ -155,6 +155,61 @@ test('shared native identity adapter requests only limited read rights and retai
   assert.doesNotMatch(source, /\b(?:AdjustTokenPrivileges|ReadProcessMemory|WriteProcessMemory|TerminateProcess|CreateProcess|SetTokenInformation)\b|0x1[Ff]0[Ff][Ff][Ff]/);
 });
 
+test('only Tailscale drops synchronization access and requires fresh thread evidence', () => {
+  const source = readFileSync(ownerScript, 'utf8');
+  assert.ok(source.includes('tailnet ? OpenProcess(0x1000, false, pid) : OpenProcess(0x101000, false, pid)'));
+  assert.equal(source.split('CheckLive(process, tailnet)').length, 3);
+  assert.ok(source.includes('GetExitCodeProcess(process, out status)'));
+  assert.ok(source.includes('WaitForSingleObject(process, 0)'));
+  assert.ok(source.includes('$after[0].ThreadCount -isnot [uint32]'));
+  assert.ok(source.includes('$after[0].CreationDate.ToUniversalTime().Ticks -ne $tailBirth'));
+});
+
+test('the exact helper fits Core’s 16 KiB limit with LF or CRLF', () => {
+  const lf = readFileSync(ownerScript, 'utf8').replaceAll('\r\n', '\n');
+  for (const source of [lf, lf.replaceAll('\n', '\r\n')]) {
+    assert.ok(Buffer.byteLength(source, 'utf8') <= 16384);
+  }
+});
+
+test('listener refusals retain closed diagnostic codes without changing historical receipts', () => {
+  const source = readFileSync(ownerScript, 'utf8');
+  const details = [
+    'OWNER_LOOPBACK_IDENTITY_UNPROVEN', 'OWNER_LOOPBACK_CHANGED',
+    'OWNER_TAILNET_PID_CONFLICT', 'OWNER_TAILNET_PROCESS_UNPROVEN',
+    'OWNER_TAILNET_IMAGE_MISMATCH', 'OWNER_TAILNET_LIMITED_TOKEN_REQUIRED',
+    'OWNER_TAILNET_PROCESS_BIRTH_UNAVAILABLE',
+    'OWNER_TAILNET_DENIED_SERVICE_QUERY_FAILED',
+    'OWNER_TAILNET_DENIED_SERVICE_UNBOUND',
+    'OWNER_TAILNET_DENIED_SERVICE_ABSENT',
+    'OWNER_TAILNET_DENIED_SERVICE_MULTIPLE',
+    'OWNER_TAILNET_DENIED_SERVICE_NAME_UNPROVEN',
+    'OWNER_TAILNET_DENIED_SERVICE_STATE_UNPROVEN',
+    'OWNER_TAILNET_DENIED_SERVICE_PID_UNAVAILABLE',
+    'OWNER_TAILNET_DENIED_SERVICE_PID_MISMATCH',
+    'OWNER_TAILNET_DENIED_ACCOUNT_UNPROVEN',
+    'OWNER_TAILNET_DENIED_CONFIG_IMAGE_UNPROVEN',
+    'OWNER_TAILNET_DENIED_RECHECK_FAILED',
+    'OWNER_TAILNET_DENIED_CONFIG_AND_SYSTEM_SID_MATCH',
+    'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN',
+    'OWNER_TAILNET_NATIVE_OPEN_FAILED',
+    'OWNER_TAILNET_NATIVE_PROCESS_EXITED',
+    'OWNER_TAILNET_NATIVE_QUERY_UNAVAILABLE',
+    'OWNER_TAILNET_NATIVE_BIRTH_UNPROVEN',
+    'OWNER_TAILNET_NATIVE_BIRTH_MISMATCH',
+    'OWNER_TAILNET_NATIVE_IMAGE_UNPROVEN',
+    'OWNER_TAILNET_NATIVE_IMAGE_MISMATCH',
+    'OWNER_TAILNET_NATIVE_UNPROVEN',
+  ];
+  for (const code of details) {
+    assert.ok(source.includes("throw '" + code + "'"), code);
+    assert.equal(maintenanceNativeOwnerDiagnosticCodeV2(code), code);
+  }
+  assert.equal(maintenanceNativeOwnerDiagnosticCodeV2('OWNER_TAILNET_NATIVE_ACCESS_DENIED'), 'OWNER_TAILNET_NATIVE_ACCESS_DENIED');
+  assert.equal(maintenanceNativeOwnerDiagnosticCodeV2('OWNER_LISTENER_UNPROVEN'), 'OWNER_LISTENER_UNPROVEN');
+  assert.equal(maintenanceNativeOwnerDiagnosticCodeV2('OWNER_TAILNET_PRIVATE'), 'OWNER_OBSERVER_INVALID_RECEIPT');
+});
+
 function runPowerShell(script) {
   return spawnSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand',
     Buffer.from(script, 'utf16le').toString('base64')],
@@ -204,9 +259,10 @@ function Get-StephanosCanonicalNodeImageHashV1 { return ('b'*64) }
 $script:row=[pscustomobject]@{Name='node.exe';ProcessId=10;CreationDate=[datetime]::UtcNow.AddMinutes(-1);ExecutablePath=$null;
  CommandLine='"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Stephan Callear\\Documents\\GitHub\\stephan-os\\scripts\\sovereign-commander-http.mjs"'}
 $script:connections=@([pscustomobject]@{OwningProcess=10;LocalAddress='127.0.0.1'})
-$script:tailRow=[pscustomobject]@{Name='tailscaled.exe';ProcessId=20;CreationDate=[datetime]::UtcNow.AddMinutes(-2);
+$script:tailRow=[pscustomobject]@{Name='tailscaled.exe';ProcessId=20;ThreadCount=[uint32]3;CreationDate=[datetime]::UtcNow.AddMinutes(-2);
  ExecutablePath='C:\\Program Files\\Tailscale\\tailscaled.exe'}
 $script:queryFailure=''
+$script:afterMode=''
 function Get-CimInstance {
  param($Namespace,$ClassName,$Filter)
  $script:reads++
@@ -215,9 +271,30 @@ function Get-CimInstance {
    if($script:queryFailure -eq 'listener'){throw 'PRIVATE_ERROR'}
    return $script:connections
  }
+ if($ClassName -ceq 'Win32_Service'){
+   if($Filter -cne "Name='Tailscale'" -or $script:svcFail){throw 'PRIVATE'}
+   return $script:svc
+ }
  if($ClassName -cne 'Win32_Process'){throw 'WRONG_PROCESS_QUERY'}
  if($script:queryFailure -eq 'process'){throw 'PRIVATE_ERROR'}
- if($Filter -ceq 'ProcessId=20'){return $script:tailRow}
+ if($Filter -ceq 'ProcessId=20'){
+   if($script:afterMode){
+     $script:tailReads++
+     if($script:tailReads -eq 2){
+       $changed=$script:tailRow.PSObject.Copy()
+       switch($script:afterMode){
+         'exited' { $changed.ThreadCount=[uint32]0 }
+         'missing' { return }
+         'reused' { $changed.CreationDate=$changed.CreationDate.AddSeconds(1) }
+         'duplicate' { return @($changed,$changed) }
+         'wrongImage' { $changed.ExecutablePath='C:\\wrong.exe' }
+         'error' { throw 'PRIVATE_ERROR' }
+       }
+       return $changed
+     }
+   }
+   return $script:tailRow
+ }
  if($Filter -cne 'ProcessId=10'){throw 'WRONG_PROCESS_QUERY'}
  return $script:row
 }
@@ -238,16 +315,19 @@ foreach($code in @('OWNER_NATIVE_ACCESS_DENIED','OWNER_NATIVE_OPEN_FAILED','OWNE
 }
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::Code=''
 $script:row.ProcessId=11; Assert-Held 'OWNER_PROCESS_UNPROVEN'; $script:row.ProcessId=10
-$script:connections=@(); Assert-Held 'OWNER_LISTENER_UNPROVEN'
+$script:connections=@(); Assert-Held 'OWNER_LOOPBACK_IDENTITY_UNPROVEN'
 $script:connections=@([pscustomobject]@{OwningProcess=10;LocalAddress='0.0.0.0'}); Assert-Held 'OWNER_LISTENER_NOT_PRIVATE'
 $script:connections=@([pscustomobject]@{OwningProcess=10;LocalAddress='::'}); Assert-Held 'OWNER_LISTENER_NOT_PRIVATE'
-$script:connections=@([pscustomobject]@{OwningProcess=10;LocalAddress='127.0.0.1'},[pscustomobject]@{OwningProcess=11;LocalAddress='::1'}); Assert-Held 'OWNER_LISTENER_UNPROVEN'
+$script:connections=@([pscustomobject]@{OwningProcess=10;LocalAddress='127.0.0.1'},[pscustomobject]@{OwningProcess=11;LocalAddress='::1'}); Assert-Held 'OWNER_LOOPBACK_IDENTITY_UNPROVEN'
 # Genuine Tailscale Serve uses distinct tailnet-specific sockets, not 127.0.0.1.
 $script:connections=@(
  [pscustomobject]@{OwningProcess=10;LocalAddress='127.0.0.1'},
  [pscustomobject]@{OwningProcess=20;LocalAddress='100.116.99.92'},
  [pscustomobject]@{OwningProcess=20;LocalAddress='fd7a:115c:a1e0::f01:63ab'}
 )
+$script:connections[1].OwningProcess=10
+Assert-Held 'OWNER_TAILNET_PID_CONFLICT'
+$script:connections[1].OwningProcess=20
 $tailValid=Get-SovereignMaintenanceNativeOwnerV2
 if($tailValid.pid -ne 10 -or $tailValid.imageSha256 -cne ('b'*64)){throw 'TAILSCALE_LOOPBACK_OWNER_NOT_BOUND'}
 # A limited token can read the owner birth/name through CIM but not the
@@ -257,14 +337,80 @@ $nativeTailValid=Get-SovereignMaintenanceNativeOwnerV2
 if($nativeTailValid.pid -ne 10 -or [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCalls -ne 2){
  throw 'TAILSCALE_NATIVE_FALLBACK_NOT_BOUND'
 }
+foreach($mode in @('exited','missing','reused','duplicate','wrongImage','error')){
+ $script:tailReads=0
+ $script:afterMode=$mode
+ if($mode -eq 'error'){Assert-Held 'OWNER_CIM_PROCESS_QUERY_FAILED'}
+ elseif($mode -eq 'wrongImage'){Assert-Held 'OWNER_TAILNET_IMAGE_MISMATCH'}
+ else{Assert-Held 'OWNER_TAILNET_PROCESS_UNPROVEN'}
+}
+$script:afterMode=''
+$script:tailRow.ThreadCount=[uint32]0
+Assert-Held 'OWNER_TAILNET_PROCESS_UNPROVEN'
+$script:tailRow.ThreadCount=[uint32]3
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_PROCESS_BIRTH_UNAVAILABLE'
+Assert-Held 'OWNER_TAILNET_PROCESS_BIRTH_UNAVAILABLE'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_ACCESS_DENIED'
+$script:svcFail=$true
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_QUERY_FAILED'
+$script:svcFail=$false
+$script:svc=[pscustomobject]@{Name='Tailscale';State='Running';ProcessId=21;StartName='Other';PathName='C:\\wrong.exe'}
+$row=$script:svc
+$script:svc=@()
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_ABSENT'
+$script:svc=@($row,$row)
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_MULTIPLE'
+$script:svc=$row
+$row.Name='Other'
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_NAME_UNPROVEN'
+$row.Name='Tailscale'
+$row.State='Stopped'
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_STATE_UNPROVEN'
+$row.State='Running'
+$row.ProcessId=0
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_PID_UNAVAILABLE'
+$row.ProcessId=21
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_PID_MISMATCH'
+$script:svc.ProcessId=20
+Assert-Held 'OWNER_TAILNET_DENIED_ACCOUNT_UNPROVEN'
+$script:svc.StartName='LocalSystem'
+Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_IMAGE_UNPROVEN'
+$script:svc.PathName='"C:\\Program Files\\Tailscale\\tailscaled.exe" /service'
+function Invoke-CimMethod {
+ param($InputObject,$MethodName)
+ if($InputObject.ProcessId -ne 20 -or $MethodName -cne 'GetOwnerSid'){throw 'PRIVATE'}
+ return [pscustomobject]@{ReturnValue=$script:rc;Sid='S-1-5-18'}
+}
+$script:rc=2
+Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN'
+$script:rc=0
+Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_AND_SYSTEM_SID_MATCH'
+$script:afterMode='reused'
+$script:tailReads=0
+Assert-Held 'OWNER_TAILNET_DENIED_RECHECK_FAILED'
+$script:afterMode=''
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_OPEN_FAILED'
+Assert-Held 'OWNER_TAILNET_NATIVE_OPEN_FAILED'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_PROCESS_EXITED'
+Assert-Held 'OWNER_TAILNET_NATIVE_PROCESS_EXITED'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_QUERY_UNAVAILABLE'
+Assert-Held 'OWNER_TAILNET_NATIVE_QUERY_UNAVAILABLE'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_BIRTH_UNPROVEN'
+Assert-Held 'OWNER_TAILNET_NATIVE_BIRTH_UNPROVEN'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_BIRTH_MISMATCH'
+Assert-Held 'OWNER_TAILNET_NATIVE_BIRTH_MISMATCH'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_IMAGE_UNPROVEN'
+Assert-Held 'OWNER_TAILNET_NATIVE_IMAGE_UNPROVEN'
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_IMAGE_MISMATCH'
-Assert-Held 'OWNER_LISTENER_UNPROVEN'
+Assert-Held 'OWNER_TAILNET_NATIVE_IMAGE_MISMATCH'
+[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='unexpected raw response'
+Assert-Held 'OWNER_TAILNET_NATIVE_UNPROVEN'
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode=''
 $script:tailRow.ExecutablePath='C:\\Program Files\\Tailscale\\tailscaled.exe'
-$script:tailRow.Name='imposter.exe'; Assert-Held 'OWNER_LISTENER_UNPROVEN'; $script:tailRow.Name='tailscaled.exe'
-$script:tailRow.ExecutablePath='C:\\Users\\Public\\tailscaled.exe'; Assert-Held 'OWNER_LISTENER_UNPROVEN'
+$script:tailRow.Name='imposter.exe'; Assert-Held 'OWNER_TAILNET_PROCESS_UNPROVEN'; $script:tailRow.Name='tailscaled.exe'
+$script:tailRow.ExecutablePath='C:\\Users\\Public\\tailscaled.exe'; Assert-Held 'OWNER_TAILNET_IMAGE_MISMATCH'
 $script:tailRow.ExecutablePath='C:\\Program Files\\Tailscale\\tailscaled.exe'
-$script:tailRow.CreationDate=$null; Assert-Held 'OWNER_LISTENER_UNPROVEN'
+$script:tailRow.CreationDate=$null; Assert-Held 'OWNER_TAILNET_PROCESS_UNPROVEN'
 $script:tailRow.CreationDate=[datetime]::UtcNow.AddMinutes(-2)
 $script:connections=@(
  [pscustomobject]@{OwningProcess=10;LocalAddress='127.0.0.1'},
@@ -317,6 +463,10 @@ if($image -cne 'OWNER_NATIVE_IMAGE_MISMATCH'){throw ('WRONG_REAL_IMAGE_RESULT:'+
 $wrongBirth=$birth.AddSeconds(-1).Ticks
 $reuse=[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::Observe([uint32]$PID,[long]$wrongBirth)
 if($reuse -cne 'OWNER_NATIVE_BIRTH_MISMATCH'){throw 'PID_REUSE_NOT_HELD'}
+$tail=[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::ObserveTailscale([uint32]$PID,[long]$birth.Ticks)
+if($tail -cne 'OWNER_NATIVE_IMAGE_MISMATCH'){throw ('WRONG_TAIL_IMAGE_RESULT:'+ $tail)}
+$reused=[Stephanos.ReadOnlyCanonicalNodeIdentityV1]::ObserveTailscale([uint32]$PID,[long]$wrongBirth)
+if($reused -cne 'OWNER_NATIVE_BIRTH_MISMATCH'){throw 'TAIL_PID_REUSE_NOT_HELD'}
 Write-Output 'OWNER_NATIVE_QUERY_RIGHTS_PASS'
 `;
     const result = runPowerShell(script);

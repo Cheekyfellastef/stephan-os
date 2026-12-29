@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useState } from 'react';
 import AgentRoleAvatar from './AgentRoleAvatar';
-import { AVATAR_ROLES, avatarRole, avatarIdentity, selectedAvatarDesign, readAvatarPreferences, saveAvatarPreferences, normalizeAvatarPreferences } from './agentAvatarPreferences.mjs';
+import { AVATAR_ROLES, avatarRole, avatarIdentity, selectedAvatarDesign, readAvatarPreferences, saveAvatarPreferences, normalizeAvatarPreferences, exceedsAvatarSelectionLimit } from './agentAvatarPreferences.mjs';
 
 // Core dimension labels for capability vector
 const DIMENSION_LABELS = Object.freeze({
@@ -476,6 +476,7 @@ function AgentAppearance({ agent, identity, preferences, onChange, saved }) {
       onChange={event => onChange({ ...preferences, motion: event.target.checked })} /> Animate avatar appearance</label>
     <small>System reduced-motion preference always wins. Selection is local to this browser.</small>
     {saved === false && <p role="status">Browser storage unavailable; this choice is temporary.</p>}
+    {saved === 'capacity' && <p role="status">Avatar selection limit reached. Your existing choices are unchanged; you can still change an existing selection.</p>}
   </section>;
 }
 
@@ -496,6 +497,7 @@ export default function AgentsWorkspaceCanvas({
   const [avatarSaved, setAvatarSaved] = useState(null);
   const designFor = agent => selectedAvatarDesign(agent, avatarIdentity(agent, agents), avatarPreferences);
   const changeAppearance = value => {
+    if (exceedsAvatarSelectionLimit(value)) { setAvatarSaved('capacity'); return; }
     const next = normalizeAvatarPreferences(value);
     setAvatarPreferences(next);
     setAvatarSaved(saveAvatarPreferences(avatarStorage(), next));

@@ -33,7 +33,7 @@ import {
   projectSovereignRepairBeaconFacts,
   projectSovereignRepairContinuity,
   projectSovereignCommanderBeaconFacts,
-  projectMailboxGuardBeaconFacts,
+  projectMailboxGuardBeaconFacts, projectDreamSummary,
   readSovereignRepairCycleTail,
   mirrorBattleBridgeCompleteStateToSharedWorkspace,
 } from './battle-bridge-outbound-health-beacon.mjs';
@@ -1617,7 +1617,7 @@ test('complete sovereign local telemetry is saved before an external publication
       projectPublicGoalGateObservatoryV1: () => ({}),
       readCommissionedGateLedger: () => null,
       projectSovereignRepairContinuity, readSovereignRepairCycleTail, projectSovereignCommanderBeaconFacts,
-      projectMailboxGuardBeaconFacts,
+      projectMailboxGuardBeaconFacts, projectDreamSummary,
       options: {
         env: { USERPROFILE: root, STEPHANOS_SHARED_AGENT_WORKSPACE: workspace },
         mirror: mirrorBattleBridgeCompleteStateToSharedWorkspace,
@@ -1638,4 +1638,62 @@ test('complete sovereign local telemetry is saved before an external publication
       + '\nrunBattleBridgeOutboundHealthBeacon(options)', context), /GITHUB_UNAVAILABLE_TEST/);
     assert.equal(JSON.parse(readFileSync(join(workspace, 'status', 'battle-bridge-complete-state-current.json'), 'utf8')).sourceHead, HEAD);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Dream Bubble reports only fresh counts for this revision without private text', () => {
+  const now = Date.now();
+  const value = { head: HEAD, at: now, state: 'SAVED', saved: 2, matching: 1, latest: now, title: 'private' };
+  assert.deepEqual(projectDreamSummary(value,HEAD,now), { state:'SAVED',
+    observedAtUtc:new Date(now).toISOString(), recentProcedural:2,
+    currentHeadCount:1, latestSavedUtc:new Date(now).toISOString() });
+  for (const change of [{head:'wrong'}, {state:'private'}, {at:now+1}, {at:now-3600000}])
+    assert.equal(projectDreamSummary({...value,...change},HEAD,now),null);
+});
+
+test('procedural and model evidence remain distinct',()=>{
+  const at=Date.now();
+  const v={head:HEAD,at,state:'SAVED',saved:4,matching:2,local:3,localMatching:1,latest:at};
+  const r=projectDreamSummary(v,HEAD,at);
+  assert.equal(r.recentProcedural,1);
+  assert.equal(r.currentHeadLocalTrigram,1);
+  assert.equal(r.recentLocalTrigram,3);
+  assert.equal(projectDreamSummary({...v,localMatching:4},HEAD,at),null);
+});
+
+test('idle holds show all-time totals, stale totals never certify a live save',()=>{
+  const at=Date.now();
+  const v={head:HEAD,at,state:'CPU',saved:48,matching:0,local:48,localMatching:0,total:80,totalLocal:76,lastLocal:at-1,idea:'private'};
+  const r=projectDreamSummary(v,HEAD,at);
+  assert.equal(r.totalIdeas,80);
+  assert.equal(r.totalProcedural,4);
+  assert.equal(r.currentHeadLocalTrigram,0);
+  assert.equal(r.idea,undefined);
+  for (const old of [projectDreamSummary(v,HEAD,at+3600000),projectDreamSummary(v,'f'.repeat(40),at)]) {
+    assert.equal(old.state,'HISTORICAL');
+    assert.equal(old.totalLocalTrigram,76);
+    assert.equal(old.currentHeadLocalTrigram,undefined);
+  }
+});
+
+test('journal read errors retain only the dated tally, never fresh model proof',()=>{
+  const at=Date.now();
+  const countAt=at-7200000;
+  const prior={head:HEAD,at,state:'JOURNAL',total:90,totalLocal:82,countAt,lastLocal:countAt-1};
+  const result=projectDreamSummary(prior,HEAD,at);
+  assert.equal(result.countsObservedUtc,new Date(countAt).toISOString());
+  assert.equal(result.totalLocalTrigram,82);
+  assert.equal(result.currentHeadLocalTrigram,undefined);
+  for(const change of [{totalLocal:91},{countAt:at+1},{total:-1},{total:1.25}])
+    assert.equal(projectDreamSummary({...prior,...change},HEAD,at).totalIdeas,undefined);
+});
+
+test('CPU hold diagnostics publish only closed metrics',()=>{
+  const at=Date.now(),stats={samples:16,quietSamples:3,minMean:18,minPeak:44,observations:2,inventoryHold:'private',text:'private'};
+  const value={state:'CPU',head:HEAD,at,stats};
+  const r=projectDreamSummary(value,HEAD,at);
+  assert.equal(r.cpuSamples,16);
+  assert.equal(r.quietSamples,3);
+  assert.equal(JSON.stringify(r).includes('private'),false);
+  stats.observations=3;
+  assert.equal(projectDreamSummary(value,HEAD,at).cpuSamples,undefined);
 });
