@@ -864,7 +864,25 @@ const tailQueryTarget={
   ]
 };
 const tailQuerySubject='#1574 integrated Tailscale query qualified Windows-authority specialist review for #3805.';
-const targetFor = number => number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const serviceCheckTarget={
+  "prNumber": 3807,
+  "branch": "codex/1574-tailnet-service-observation",
+  "sourceHead": "947a9669d2f8b78a66265502647fb644b1bf4d0e",
+  "qualificationBase": "f8e45e255aa3dc4cdde71e3c9c4c0481cd53d84f",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const serviceCheckSubject='#1574 integrated Tailscale service qualified Windows-authority specialist review for #3807.';
+const targetFor = number => number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -879,6 +897,12 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===serviceCheckTarget) {
+    return ['@codex review','',serviceCheckSubject,
+      'Review the complete exact-head diff including fixed executable custody, service identity, read-only SID query, PID reuse, closed refusals, Core digest and Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
   if(target===tailQueryTarget) {
     return ['@codex review','',tailQuerySubject,
       'Review the complete exact-head diff including fixed executable custody, Tailscale query-only rights, process liveness, PID reuse, image and birth checks, Core digest and Windows fixtures.',
@@ -917,6 +941,11 @@ export function adjudicateFirstInstall(input) {
   if(!original.required || original.valid || !(now>=start && now<end)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(input.prNumber===3807) {
+    if(!verifiedIntegration(input.integration,3807,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+serviceCheckSubject)).length!==1) return original;
+  }
   if(input.prNumber===3805) {
     if(!verifiedIntegration(input.integration,3805,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
