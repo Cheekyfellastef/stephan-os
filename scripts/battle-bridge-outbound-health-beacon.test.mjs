@@ -1659,3 +1659,30 @@ test('procedural and model evidence remain distinct',()=>{
   assert.equal(r.recentLocalTrigram,3);
   assert.equal(projectDreamSummary({...v,localMatching:4},HEAD,at),null);
 });
+
+test('idle holds show all-time totals, stale totals never certify a live save',()=>{
+  const at=Date.now();
+  const v={head:HEAD,at,state:'CPU',saved:48,matching:0,local:48,localMatching:0,total:80,totalLocal:76,lastLocal:at-1,idea:'private'};
+  const r=projectDreamSummary(v,HEAD,at);
+  assert.equal(r.totalIdeas,80);
+  assert.equal(r.totalProcedural,4);
+  assert.equal(r.currentHeadLocalTrigram,0);
+  assert.equal(r.idea,undefined);
+  for (const old of [projectDreamSummary(v,HEAD,at+3600000),projectDreamSummary(v,'f'.repeat(40),at)]) {
+    assert.equal(old.state,'HISTORICAL');
+    assert.equal(old.totalLocalTrigram,76);
+    assert.equal(old.currentHeadLocalTrigram,undefined);
+  }
+});
+
+test('journal read errors retain only the dated tally, never fresh model proof',()=>{
+  const at=Date.now();
+  const countAt=at-7200000;
+  const prior={head:HEAD,at,state:'JOURNAL',total:90,totalLocal:82,countAt,lastLocal:countAt-1};
+  const result=projectDreamSummary(prior,HEAD,at);
+  assert.equal(result.countsObservedUtc,new Date(countAt).toISOString());
+  assert.equal(result.totalLocalTrigram,82);
+  assert.equal(result.currentHeadLocalTrigram,undefined);
+  for(const change of [{totalLocal:91},{countAt:at+1},{total:-1},{total:1.25}])
+    assert.equal(projectDreamSummary({...prior,...change},HEAD,at).totalIdeas,undefined);
+});
