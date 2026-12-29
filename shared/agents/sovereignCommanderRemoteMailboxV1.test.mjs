@@ -24,6 +24,7 @@ import { SPATIAL_PREPARE_ACTION, SPATIAL_PREPARE_SCHEMA, SPATIAL_PREPARE_MARKER,
   spatialPrepareBlockedV1 } from './sovereignSpatialWorkspaceV1.mjs';
 
 import {
+  governorConsentProgram, observerCommandValid, launchGovernorObserver,
   SOVEREIGN_COMMANDER_REMOTE_OPERATION,
   SOVEREIGN_COMMANDER_REMOTE_PLAN_MAX_STEPS,
   SOVEREIGN_COMMANDER_REMOTE_NETWORK_TIMEOUT_MS,
@@ -5592,8 +5593,6 @@ test('Starfield resource preflight requires a genuinely numeric native child exi
   assert.equal(failed.ok, false);
   assert.equal(failed.status, 2);
 });
-
-import { governorConsentProgram, observerCommandValid, launchGovernorObserver } from './sovereignGovernorObserverLaunchV1.mjs';
 
 const observerFixture = () => ({
   schemaVersion:'stephanos.battle-bridge-github-command.v1',
