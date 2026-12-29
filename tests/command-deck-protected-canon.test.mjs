@@ -534,3 +534,58 @@ test('autonomous agents panel has independent layout and toggle state', async ()
   assert.match(panel[0], /togglePanel\('autonomousAgentsPanel'\)/);
   assert.match(panel[0], /<AutonomousAgentsTile\b/);
 });
+
+// The shared stylesheet serves the protected Command Deck as well as Agents.
+// Prove that avatar decoration has an isolated selector and animation estate.
+function assertScopedAvatarDecoration(styles) {
+  const marker = '/* Decorative role avatars only: no activity or proof selectors and no global layout edits. */';
+  const at = styles.indexOf(marker);
+  assert.ok(at >= 0, 'avatar decoration section exists');
+  assert.equal(styles.lastIndexOf(marker), at, 'one avatar decoration section');
+  const section = styles.slice(at + marker.length);
+  const reducedMotion = /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.uplift-workspace--deluxe \.agent-role-avatar--motion \.agent-role-avatar__orbit\s*\{\s*animation:\s*none;\s*\}\s*\}/;
+  const reduced = section.match(reducedMotion);
+  assert.ok(reduced, 'reduced motion targets only the decorative orbit');
+  const end = reduced.index + reduced[0].length;
+  const decoration = section.slice(0, end);
+  const unrelated = styles.slice(0, at) + section.slice(end);
+  assert.doesNotMatch(unrelated, /\.agent-role-avatar(?:[\s\w-]|[.#:[>+~{])|\.agent-appearance(?:[\s\w-]|[.#:[>+~{])|agents-avatar-appearance-orbit/, 'avatar styles and animation must stay in their isolated section');
+  const keyframe = /@keyframes\s+agents-avatar-appearance-orbit\s*\{\s*to\s*\{\s*transform:\s*rotate\(360deg\);\s*\}\s*\}/;
+  assert.match(decoration, keyframe);
+  assert.equal((decoration.match(/@keyframes\b/g) || []).length, 1);
+  assert.equal((decoration.match(/agents-avatar-appearance-orbit\b/g) || []).length, 2, 'one declaration, one consumer');
+  const leaves = decoration.replace(reducedMotion, '').replace(keyframe, '').trim();
+  const leafPattern = /([^{}]+)\{([^{}]*)\}/g;
+  const rules = [...leaves.matchAll(leafPattern)];
+  assert.equal(leaves.replace(leafPattern, '').trim(), '', 'no unparsed selector or nested rule');
+  const scope = '.uplift-workspace--deluxe ';
+  const expected = ['.agent-deluxe-card__avatar', '.agent-role-avatar', '.agent-role-avatar svg',
+    '.agent-deluxe-node__core .agent-role-avatar', '.agent-role-avatar__orbit',
+    '.agent-role-avatar--motion .agent-role-avatar__orbit', '.agent-appearance', '.agent-appearance h5',
+    '.agent-appearance p', '.agent-appearance__choices', '.agent-appearance__choice',
+    '.agent-appearance__choice[aria-pressed="true"]', '.agent-appearance__choice:focus-visible',
+    '.agent-appearance__choice .agent-role-avatar', '.agent-appearance__motion'].map(selector => scope + selector);
+  const selectors = rules.map(rule => rule[1].trim());
+  assert.deepEqual(selectors.sort(), expected.sort(), 'every declaration targets only the intended Agents decoration or appearance control');
+  const animation = rules.filter(rule => /\banimation\s*:/.test(rule[2]));
+  assert.equal(animation.length, 1, 'motion opt-in has a single animated selector');
+  assert.equal(animation[0][1].trim(), scope + '.agent-role-avatar--motion .agent-role-avatar__orbit');
+  assert.match(animation[0][2], /^\s*animation:\s*agents-avatar-appearance-orbit 12s linear infinite;\s*$/);
+  assert.doesNotMatch(decoration, /!important|url\s*\(|@import|\bposition\s*:\s*fixed|\bz-index\s*:/i, 'no external resource or overlay that could cover the Command Deck');
+}
+
+test('protected canon: decorative avatar styles cannot alter global or Command Deck selectors', async () => {
+  const styles = await read(stylesPath);
+  assertScopedAvatarDecoration(styles);
+  // Negative controls prove the scope check detects accidental broad selectors,
+  // an unrelated reduced-motion override and a competing animation definition.
+  const rule = '.uplift-workspace--deluxe .agent-appearance__choice {';
+  const broadened = styles.replace(rule, '.uplift-workspace--deluxe .agent-appearance__choice, .mission-console__composer {');
+  assert.notEqual(broadened, styles);
+  assert.throws(() => assertScopedAvatarDecoration(broadened));
+  const broadMotion = styles.replace('.uplift-workspace--deluxe .agent-role-avatar--motion .agent-role-avatar__orbit { animation: none; }', '.mission-console__composer { animation: none; }');
+  assert.notEqual(broadMotion, styles);
+  assert.throws(() => assertScopedAvatarDecoration(broadMotion));
+  const duplicateKeyframe = styles + '\n@keyframes agents-avatar-appearance-orbit { to { opacity: 0; } }\n';
+  assert.throws(() => assertScopedAvatarDecoration(duplicateKeyframe));
+});

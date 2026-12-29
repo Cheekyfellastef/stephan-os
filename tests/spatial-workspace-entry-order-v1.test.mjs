@@ -1,5 +1,5 @@
 import { appendGateRoomToHolodeckGeometry } from '../apps/spatial-bridge/gate-room-geometry-v1.mjs';
-import { createHolodeckRoomGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
+import { createHolodeckRoomGeometry, createFrameRateCubeMeter } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
 import { addCorridorEntrance, CORRIDOR_ENTRANCE, CORRIDOR_PASSAGE } from '../apps/spatial-bridge/holodeck-corridor-integration-v1.mjs';
 import { TRANSFORMED_GATE_ROOM } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
 import { HOLODECK_ROOM } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
@@ -9,10 +9,13 @@ import { getCorridorGuidance, resolveHolodeckMultiRegionMovement } from '../apps
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { createLivingDeckWorld, livingDeckDesktopAllowed } from '../apps/spatial-bridge/living-deck-world-v1.mjs';
+import { createClosedFreightDemo } from '../apps/spatial-bridge/living-deck-closed-freight-demo-v1.mjs';
 import { attachPreviewCameraControls } from '../apps/spatial-bridge/preview-camera-controls.mjs';
 import { attachGateSoundPreview, createGateLocalSoundPilot, GATE_SOUND_ANCHOR } from '../apps/spatial-bridge/gate-local-sound-pilot.mjs';
 import {
   createHolodeckEntryLifecycle,
+  createFrameRateCubeDiagnostic,
   createHolodeckCapabilityObserver,
   enterHolodeckBaseline,
 } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
@@ -107,6 +110,9 @@ function previewFixture() {
   const start = html.indexOf('    const selectedCube = ');
   const end = html.indexOf("    document.getElementById('preview-cube').addEventListener", start);
   assert.ok(start > 0 && end > start);
+  const companionStart=html.indexOf('    let companionGeneration=');
+  const companionEnd=html.indexOf('    let previewReady = false;',companionStart);
+  assert.ok(companionStart>0&&companionEnd>companionStart);
   const walkStart = html.indexOf('    let walkPosition = null;');
   const walkEnd = html.indexOf('    function refreshComfortUI(', walkStart);
   assert.ok(walkStart > 0 && walkEnd > walkStart);
@@ -119,7 +125,8 @@ function previewFixture() {
     { id: 'large', position: [1, 1, 0], sleeping: true },
   ];
   const makeRenderer = () => {
-    const renderer = { disposed: 0, draws: 0,
+    const renderer = { disposed: 0, draws: 0, companionClears:0,
+      setStaticCompanions(geometry){assert.equal(geometry,null,'ordinary preview fixture never opts in to private files');this.companionClears++;},
       drawPreview(camera) { this.draws++; this.camera=camera; calls.draws++; onDraw(); },
       dispose() { this.disposed++; } };
     renderers.push(renderer);
@@ -139,10 +146,12 @@ function previewFixture() {
   const walkButtons = ['forward','back','left','right'].map(step=>Object.assign(new EventTarget(),{dataset:{step}}));
   Object.assign(document, { hidden: false, querySelectorAll: selector => selector==='[data-step]'?walkButtons:[],
     getElementById: id => {
-      if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), { value: 'small', disabled: false, setAttribute(name,value){this[name]=value;} }));
+      if (!elements.has(id)) elements.set(id, Object.assign(new EventTarget(), { value: 'small', disabled: false, files: [], setAttribute(name,value){this[name]=value;} }));
       return elements.get(id);
     } });
   const window = new EventTarget(); window.devicePixelRatio = 1;
+  const pointerMedia=Object.assign(new EventTarget(),{matches:true});
+  window.matchMedia=query=>{assert.equal(query,'(hover: hover) and (pointer: fine)');return pointerMedia;};
   document.defaultView = window;
   canvas.ownerDocument = document;
   canvas.focus = () => { document.activeElement = canvas; };
@@ -157,9 +166,13 @@ function previewFixture() {
   const workspaceEntry = { isBusy: () => busy, stop() { calls.stops++; } };
   const client = { pagehide() { calls.pagehides++; } };
   const sound = gateSoundFixture(document);
-  const context = vm.createContext({ canvas, document, window, comfort, furniture,
-    cubeScene, workspaceEntry, client, gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
-    attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles,
+  let fpsNow=0;
+  const fpsWrites=[],frameRateDiagnostic=createFrameRateCubeDiagnostic({write:text=>fpsWrites.push(text),now:()=>fpsNow,setTimeoutRef:()=>1,clearTimeoutRef:()=>{}});
+  const context = vm.createContext({ canvas, document, window, comfort, furniture,frameRateDiagnostic,
+    cubeScene, workspaceEntry, client, navigator:{userAgent:'desktop fixture',platform:'Win32',maxTouchPoints:0},
+    enterButton:document.getElementById('enter-holodeck'), lastCapability:{immersiveSupported:true},
+    createLivingDeckWorld,livingDeckDesktopAllowed,createClosedFreightDemo,gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
+    attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles, createFrameRateCubeMeter,
     previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
     screen: { render() {} }, stopMicTest() { calls.micStops++; },
     refreshCapabilities() { calls.capabilities++; return onCapabilityRefresh(); },
@@ -168,7 +181,7 @@ function previewFixture() {
     cancelAnimationFrame(id) { scheduled.delete(id); },
     console: { warn() {}, error(...args) { errors.push(args); } },
   });
-  vm.runInContext(html.slice(walkStart,walkEnd) + '\n' + html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
+  vm.runInContext(html.slice(companionStart,companionEnd) + '\n' + html.slice(walkStart,walkEnd) + '\n' + html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
     ' draw: drawPreview, play: playPreview, renderer: () => previewRenderer\n};', context);
   const event = (target, type, fields = {}) => {
     const value = new Event(type, { cancelable: type === 'webglcontextlost' });
@@ -176,17 +189,17 @@ function previewFixture() {
   };
   return { canvas, document, window, gl, status, calls, renderers, errors, cubes,
     comfort, furniture, cubeScene, workspaceEntry, client, scheduled, initialRenderer,
-    owner: context.previewOwner, walkButtons, sound,
+    owner: context.previewOwner, walkButtons, sound,fpsWrites,
     ownership(value, active = false) { busy = value; context.immersiveActive = active; },
     onDraw(callback) { onDraw = callback; }, setLost(value) { lost = value; },
     onCapabilityRefresh(callback) { onCapabilityRefresh = callback; },
     lose() { lost = true; return event(canvas, 'webglcontextlost'); },
     restore() { lost = false; return event(canvas, 'webglcontextrestored'); },
     event,
-    next() {
+    next(time) {
       const next = scheduled.entries().next().value;
       assert.ok(next, 'the actual owner must schedule a frame');
-      const [id, callback] = next; scheduled.delete(id); callback(id * 16);
+      const [id, callback] = next; scheduled.delete(id);fpsNow=time??id*16;callback(fpsNow);
     },
   };
 }
@@ -346,13 +359,15 @@ test('the actual Enter handler requests XR in the click before any telemetry wor
   const start = html.indexOf("    enterButton.addEventListener('click'");
   const end = html.indexOf("    pingButton.addEventListener('click'", start);
   assert.ok(start > 0 && end > start);
-  vm.runInNewContext(html.slice(start, end), {
-    workspaceEntry: h.entry, canvas: h.canvas,
+  const pageContext={
+    workspaceEntry: h.entry, canvas: h.canvas, livingWorld:null,
     cubeScene: undefined, screen: undefined, comfort: undefined, furniture: undefined,
-    lastCapability: { device: 'Quest/browser' }, controllerStatus: {}, viewportTextureImage,
+    lastCapability: { device: 'Quest/browser' }, controllerStatus: {}, viewportTextureImage, entryDiagnostic:null,sessionReason:{},
     document: { getElementById: () => ({}) },
     enterButton: { addEventListener: (_name, callback) => { click = callback; } },
-  });
+  };
+  vm.runInNewContext(html.slice(start,end),pageContext);
+  pageContext.livingWorld={};click();assert.deepEqual(h.events,[],'upper mode must not request XR');pageContext.livingWorld=null;
   activated = true;
   click();
   activated = false;
@@ -382,7 +397,7 @@ test('pending and active entries reject overlapping clicks, including a late cap
   assert.equal((await h.entry.enter()).busy, true);
   const enterButton = { disabled: false };
   const source = html.slice(html.indexOf('    function applyCapabilities('), html.indexOf('    async function refreshCapabilities('));
-  const context = vm.createContext({ workspaceEntry: h.entry, enterButton, lastCapability: null,
+  const context = vm.createContext({ workspaceEntry: h.entry, enterButton, lastCapability: null, livingWorld:null,
     webxrStatus: {}, deviceStatus: {}, sessionReason: {} });
   vm.runInContext(source + '\napply = applyCapabilities;', context);
   const observer = createHolodeckCapabilityObserver({
@@ -412,13 +427,16 @@ test('actual pagehide invalidates a pending request and closes a late grant with
   const sound = gateSoundFixture();
   assert.equal(sound.control.updateFrame(inGateCamera(), true), true);
   assert.equal(sound.button.disabled, false);
+  const cleanup=[];
   vm.runInNewContext(source, {
     previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control,
+    hideCompanions(){cleanup.push('hide');},leaveLivingDeck(){cleanup.push('leave');},
     workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
     stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
     window: { addEventListener: (_name, callback) => { pagehide = callback; } },
   });
   pagehide({ persisted: true });
+  assert.deepEqual(cleanup,['hide','leave']);
   assert.equal(sound.button.disabled, true);
   assert.equal(sound.contextRequests(), 0);
   assert.equal(h.entry.isBusy(), true);
@@ -675,13 +693,16 @@ test('stop, actual pagehide and external end cancel delayed texture decode witho
       assert.ok(source);
       const sound = gateSoundFixture();
       assert.equal(sound.control.updateFrame(inGateCamera(), true), true);
+      const cleanup=[];
       vm.runInNewContext(source, {
         previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control,
+        hideCompanions(){cleanup.push('hide');},leaveLivingDeck(){cleanup.push('leave');},
         workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
         stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
         window: { addEventListener: (_name, callback) => { pagehide = callback; } },
       });
       pagehide({ persisted: true });
+      assert.deepEqual(cleanup,['hide','leave']);
       assert.equal(sound.button.disabled, true);
       assert.equal(sound.contextRequests(), 0);
     }
@@ -787,4 +808,156 @@ test('corridor side has two non-degenerate triangles and the roof stays out of t
   assert.equal(roofs.length,2);
   assert(roofs.every(a=>close(a,right*CORRIDOR_PASSAGE.length)));
   assert.deepEqual(overlaps,[],'no other triangles should share the roof depth before the exit');
+});
+
+test('XR entry diagnostics wait for a visible returned view, then report it once', async () => {
+  const h=fixture(), progress=[];
+  const pending=h.entry.enter({onEntryProgress: value=>progress.push(value)});
+  assert.deepEqual(h.events,['request'],'diagnostic never precedes the trusted immersive request');
+  assert.equal((await pending).ok,true);
+  assert.deepEqual(progress.map(p=>p.stage),['session-granted','graphics-layer','reference-space','first-frame']);
+  assert.equal(progress.at(-1).state,'waiting');
+  h.renderers[0].drawFrame=()=>({poseAvailable:false,viewCount:0});
+  h.session.frame(0,{session:h.session,getViewerPose:()=>null});
+  assert.equal(progress.at(-1).stage,'first-frame');
+  h.renderers[0].drawFrame=()=>({poseAvailable:true,viewCount:2});
+  h.session.visibilityState='hidden';
+  h.session.frame(16,frame(h.session));
+  assert.equal(progress.at(-1).stage,'first-frame');
+  h.session.visibilityState='visible';
+  h.session.frame(32,frame(h.session));
+  h.session.frame(48,frame(h.session));
+  assert.equal(progress.filter(p=>p.stage==='first-view').length,1);
+  assert.match(progress.at(-1).detail,/2 views.*physical display remains unverified/);
+  await h.session.end();
+});
+
+test('XR frame failure reports actual error without rearming or retrying, then genuine end allows re-entry',async()=>{
+  const first=sessionFixture(),second=sessionFixture();let selected=first;
+  const h=fixture({session:first,request:()=>Promise.resolve(selected)}),one=[],two=[];
+  assert.equal((await h.entry.enter({onEntryProgress:p=>one.push(p)})).ok,true);
+  h.renderers[0].drawFrame=()=>{throw Error('fixture frame draw failure');};
+  const oldFrame=first.frame,before=first.frameRequests,closing=deferred();
+  first.end=()=>{first.endCalls++;return closing.promise;};
+  const requestsBefore=h.events.filter(e=>e==='request').length;
+  assert.doesNotThrow(()=>oldFrame(0,frame(first)));
+  assert.equal(first.frameRequests,before);
+  assert.equal(one.at(-1).stage,'frame-render');
+  assert.equal(one.at(-1).state,'failed');
+  assert.match(one.at(-1).detail,/fixture frame draw failure/);
+  assert.equal(first.endCalls,1,'request closure of exactly the owned session');
+  assert.equal(h.entry.isBusy(),true);
+  oldFrame(8,frame(first));
+  assert.equal(first.frameRequests,before);assert.equal(first.endCalls,1);
+  assert.equal(h.renderers[0].disposed,1);
+  assert.equal((await h.entry.enter()).busy,true);
+  assert.equal(h.events.filter(e=>e==='request').length,requestsBefore);
+  assert.notEqual(h.states.at(-1).state,'ended');
+  closing.resolve();await flush();
+  assert.equal(h.entry.isBusy(),false);
+  assert.equal(h.states.at(-1).state,'ended');
+  assert.match(one.at(-1).detail,/fixture frame draw failure.*XR session closed/);
+  selected=second;
+  assert.equal((await h.entry.enter({onEntryProgress:p=>two.push(p)})).ok,true);
+  const oldCount=one.length;
+  oldFrame(16,frame(first));
+  assert.equal(one.length,oldCount,'obsolete callback cannot report against new entry');
+  assert.equal(two.at(-1).stage,'first-frame');
+  second.frame(0,frame(second));
+  assert.equal(two.at(-1).stage,'first-view');
+  await second.end();
+});
+
+test('XR rejected frame-close remains owner-held until native end, with no retry',async()=>{
+  const session=sessionFixture({endError:new Error('fixture close rejection')}),events=[];
+  const h=fixture({session});
+  assert.equal((await h.entry.enter({onEntryProgress:p=>events.push(p)})).ok,true);
+  h.renderers[0].drawFrame=()=>{throw Error('fixture draw failed');};
+  const frameCallback=session.frame,before=session.frameRequests;
+  frameCallback(0,frame(session));await flush();
+  assert.equal(session.endCalls,1);assert.equal(h.entry.isBusy(),true);
+  assert.match(events.at(-1).detail,/fixture draw failed.*fixture close rejection.*Waiting/);
+  h.entry.stop();frameCallback(16,frame(session));await flush();
+  assert.equal(session.endCalls,1);assert.equal(session.frameRequests,before);
+  assert.equal((await h.entry.enter()).busy,true);
+  assert.notEqual(h.states.at(-1).state,'ended');
+  session.dispatchEvent(new Event('end'));await flush();
+  assert.equal(h.entry.isBusy(),false);assert.equal(h.states.at(-1).state,'ended');
+  assert.match(events.at(-1).detail,/fixture draw failed.*XR session closed/);
+});
+
+test('page retains actual frame diagnostic after ending and only reports returned views',()=>{
+  assert.match(html,/onEntryProgress: progress=>\{entryDiagnostic=progress;sessionReason\.textContent=progress\.detail;\s*if\(progress\.stage==='frame-render'&&progress\.state==='failed'\)sessionStatus\.textContent='stopping';\}/);
+  assert.match(html,/entryDiagnostic\?\.stage==='frame-render'&&entryDiagnostic\.state==='failed'\?entryDiagnostic\.detail/);
+});
+
+
+test('first-open entry remains visibly disabled until bound capability is ready',()=>{
+  assert.match(html,/<button type="button" id="enter-holodeck" disabled aria-describedby="session-reason">Preparing Spatial Workspace…<\/button>/);
+  const listener=html.indexOf("    enterButton.addEventListener('click'"), start=html.indexOf('    void capabilityObserver.start();');
+  assert.ok(listener>0&&start>listener,'capability admission must follow actual click binding');
+  let busy=false;
+  const enterButton={disabled:true,textContent:'Preparing Spatial Workspace…'}, sessionReason={};
+  const source=html.slice(html.indexOf('    function applyCapabilities('),html.indexOf('    async function refreshCapabilities('));
+  const context=vm.createContext({workspaceEntry:{isBusy:()=>busy},enterButton,lastCapability:null,livingWorld:null,
+    webxrStatus:{},deviceStatus:{},sessionReason});
+  vm.runInContext(source+'\napply=applyCapabilities;',context);
+  context.apply({immersiveSupported:false,webxrAvailable:true,device:'Quest/browser',reason:'waiting for headset'});
+  assert.equal(enterButton.disabled,true);
+  assert.equal(sessionReason.textContent,'waiting for headset');
+  context.apply({immersiveSupported:true,webxrAvailable:true,device:'Quest/browser',reason:'supported'});
+  assert.equal(enterButton.disabled,false);
+  assert.equal(enterButton.textContent,'Enter Spatial Workspace');
+  busy=true;
+  context.apply({immersiveSupported:true,webxrAvailable:true,device:'Quest/browser',reason:'supported'});
+  assert.equal(enterButton.disabled,true);
+});
+
+test('Cube diagnostic mirrors only admitted integer samples, deduplicates writes and expires without a new frame',()=>{
+  let now=100,serial=0;const scheduled=new Map(),writes=[];
+  const mirror=createFrameRateCubeDiagnostic({write:x=>writes.push(x),now:()=>now,
+    setTimeoutRef:fn=>{const id=++serial;scheduled.set(id,fn);return id;},clearTimeoutRef:id=>scheduled.delete(id)});
+  mirror.publish('preview',90,100);assert.deepEqual(writes,['90 fps · browser preview']);assert.equal(scheduled.size,1);
+  for(let i=0;i<20;i++){now+=10;mirror.publish('preview',90,now);}
+  assert.equal(writes.length,1);assert.equal(serial,1,'same value does not create a timer per frame');
+  const [id,first]=scheduled.entries().next().value;scheduled.delete(id);now=351;first();
+  assert.equal(writes.length,1);assert.equal(scheduled.size,1,'existing deadline follows last successful callback');
+  const [next,expiry]=scheduled.entries().next().value;scheduled.delete(next);now=551;expiry();
+  assert.equal(writes.at(-1),'Stale · browser preview');
+  mirror.publish('preview',NaN,now);assert.equal(writes.at(-1),'Unavailable · browser preview');
+  mirror.publish('preview',120,now);const queued=[...scheduled.values()][0];
+  mirror.select('immersive');mirror.publish('preview',90,now);assert.equal(writes.at(-1),'Unavailable · immersive app');
+  mirror.publish('immersive',90,now);queued();assert.equal(writes.at(-1),'90 fps · immersive app');
+  mirror.publish('immersive',1000,now);assert.equal(writes.at(-1),'Unavailable · immersive app');
+  mirror.publish('immersive',90,now-251);assert.equal(writes.at(-1),'Stale · immersive app');
+  mirror.clear('immersive','stopped');assert.equal(writes.at(-1),'Stopped · immersive app');assert.equal(scheduled.size,0);
+});
+
+test('XR diagnostic receives the very same value passed to the Cube, not the independent telemetry frame',async()=>{
+  const first=sessionFixture(),second=sessionFixture();let selected=first;
+  const h=fixture({session:first,request:()=>Promise.resolve(selected)}),samples=[],drawn=[],telemetryFrames=[];
+  assert.equal((await h.entry.enter({onFrameRateSample:(...args)=>samples.push(args),onFrame:f=>telemetryFrames.push(f)})).ok,true);
+  h.renderers[0].drawFrame=(_frame,_space,{cube})=>{drawn.push(cube.frameRateSample);return {poseAvailable:true,viewCount:2};};
+  for(let i=0;i<32;i++)h.session.frame(100+i*1000/90,frame(h.session));
+  assert.deepEqual(samples.map(sample=>sample[0]),drawn);assert.ok(drawn.includes(90));
+  assert.ok(telemetryFrames.every(f=>!Object.hasOwn(f,'frameRateSample')));
+  h.session.frame(800,frame(h.session));assert.equal(drawn.at(-1),null);assert.equal(samples.at(-1)[0],null);
+  h.session.visibilityState='hidden';h.session.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(samples.at(-1)[0],null);
+  const old=h.session.frame;await h.session.end();assert.deepEqual(samples.at(-1),[null,null,'stopped']);
+  const count=samples.length,newSamples=[];selected=second;
+  assert.equal((await h.entry.enter({onFrameRateSample:(...args)=>newSamples.push(args)})).ok,true);
+  second.frame(900,frame(second));assert.equal(newSamples.at(-1)[0],null);
+  const newCount=newSamples.length;old(1000,frame(h.session));assert.equal(samples.length,count);assert.equal(newSamples.length,newCount);
+  await second.end();
+});
+
+test('ordinary preview diagnostic matches the clean Cube render and stops when the Cube rests',()=>{
+  const h=previewFixture();h.cubes[1].sleeping=false;h.owner.play();
+  for(let i=0;i<32;i++)h.next(100+i*1000/90);
+  assert.equal(h.initialRenderer.camera.cube.frameRateSample,90);
+  assert.equal(h.fpsWrites.at(-1),'90 fps · browser preview');
+  h.cubes[1].sleeping=true;h.next(500);
+  assert.equal(h.initialRenderer.camera.cube.frameRateSample,null);
+  assert.equal(h.fpsWrites.at(-1),'Stopped · browser preview');assert.equal(h.scheduled.size,0);
 });

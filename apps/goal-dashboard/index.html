@@ -1113,8 +1113,21 @@
         setText('cv-boundary',data.truthBoundary||'Waiting for the canonical backend overview. No status inferred from static or remote fallback.');
         setText('cv-head','Cycle: '+(trace?.cycleId||'not published')+' · source head '+(trace?.sourceHead||'not published')+'. Signed checkpoint head: '+(data.sourceHead||'unavailable')+'.');
       }
-      function refreshConveyorAge() { if(conveyorOverviewObservation)renderConveyorOverview({goalBuildConveyorOverview:conveyorOverviewObservation});window.setTimeout(refreshConveyorAge,5000); }
-      window.setTimeout(refreshConveyorAge,5000);
+      let conveyorAgeTimer=null;
+      function pauseConveyorAge(){ if(conveyorAgeTimer!==null)window.clearTimeout(conveyorAgeTimer);conveyorAgeTimer=null; }
+      function queueConveyorAge(){ if(conveyorAgeTimer===null&&!dashboardPageHidden&&document.visibilityState!=='hidden')conveyorAgeTimer=window.setTimeout(refreshConveyorAge,5000); }
+      function refreshConveyorAge(){
+        conveyorAgeTimer=null;
+        if(dashboardPageHidden||document.visibilityState==='hidden')return;
+        if(conveyorOverviewObservation)renderConveyorOverview({goalBuildConveyorOverview:conveyorOverviewObservation});
+        queueConveyorAge();
+      }
+      function resumeConveyorAge(){
+        if(conveyorAgeTimer!==null||dashboardPageHidden||document.visibilityState==='hidden')return;
+        // Recompute retained expiry before a new asynchronous feed read.
+        if(conveyorOverviewObservation)renderConveyorOverview({goalBuildConveyorOverview:conveyorOverviewObservation});
+        queueConveyorAge();
+      }
       function renderGoalBuildConveyor(goals, projection) {
         const root=byId('goal-conveyor-board');if(!root)return;
         const journeys=(goals||[]).map(goal=>({goal,journey:goalBuildJourney(goal)}));
@@ -1509,11 +1522,12 @@
         }catch{markStatic('BACKEND_UNAVAILABLE_STATIC_SEED_ONLY');}
         finally{dashboardRunning=false;queueDashboardRefresh();}
       }
-      document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')pauseDashboardPolling();else void refresh();});
-      window.addEventListener('pagehide',()=>{dashboardPageHidden=true;pauseDashboardPolling();});
-      window.addEventListener('pageshow',()=>{if(dashboardPageHidden){dashboardPageHidden=false;void refresh();}});
+      document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){pauseDashboardPolling();pauseConveyorAge();}else{resumeConveyorAge();void refresh();}});
+      window.addEventListener('pagehide',()=>{dashboardPageHidden=true;pauseDashboardPolling();pauseConveyorAge();});
+      window.addEventListener('pageshow',()=>{if(dashboardPageHidden){dashboardPageHidden=false;resumeConveyorAge();void refresh();}});
       initializeDashboardNavigation();
       markStatic('BACKEND_UNAVAILABLE_STATIC_SEED_ONLY');
+      resumeConveyorAge();
       refresh();
     </script>
   </main>

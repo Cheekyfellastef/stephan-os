@@ -74,6 +74,31 @@ function latestMatching(records, identity) {
       - (timestampMs(left.timestampUtc || left.checkedAtUtc || left.publishedAtUtc || left.createdAt) || 0))[0] || null;
 }
 
+// One bounded, request-local proof selection for the same visible goal cards.
+// Preserve all six existing aliases, timestamp fallbacks and stable first ties.
+function indexLatestProofByIdentity(records, wantedIdentities) {
+  const latest = new Map();
+  if (!wantedIdentities.size) return latest;
+  try {
+    for (const record of list(records)) {
+      const keys = [record.relatedGoal, record.relatedIssue, record.issue, record.issueNumber, record.goalId, record.correlationId];
+      const matches = keys.map(canonicalIdentity).filter(identity => wantedIdentities.has(identity));
+      if (!matches.length) continue;
+      const time = timestampMs(record.timestampUtc || record.checkedAtUtc || record.publishedAtUtc || record.createdAt) || 0;
+      for (const identity of matches) {
+        const prior = latest.get(identity);
+        if (!prior || time > prior.time) latest.set(identity, { record, time });
+      }
+    }
+  } catch {
+    // A malformed JSON alias can throw only when actually coerced. Legacy
+    // matching short-circuits after an earlier matching alias, so fall back
+    // to its exact per-card selection/error order rather than broaden errors.
+    return null;
+  }
+  return latest;
+}
+
 function uniqueLatestGoalRecords(records) {
   const seen = new Set();
   const sorted = [...list(records)].sort((left, right) => (timestampMs(right.timestampUtc || right.createdAt) || 0)
@@ -89,10 +114,10 @@ function uniqueLatestGoalRecords(records) {
   return out;
 }
 
-function workspaceGoalCard(record, input, options) {
+function workspaceGoalCard(record, proofRecords, latestProofByIdentity, options) {
   const identity = goalIdentity(record) || 'workspace-goal';
   const statusFreshness = freshness(record.timestampUtc || record.checkedAtUtc || record.createdAt, options.nowMs, options.staleAfterMs);
-  const proofRecord = latestMatching(input.proofRecords, identity);
+  const proofRecord = latestProofByIdentity ? latestProofByIdentity.get(identity)?.record || null : latestMatching(proofRecords, identity);
   const proofFreshness = proofRecord
     ? freshness(proofRecord.timestampUtc || proofRecord.checkedAtUtc || proofRecord.publishedAtUtc || proofRecord.createdAt, options.nowMs, options.staleAfterMs)
     : { truth: UNKNOWN, ageMs: null };
@@ -263,9 +288,10 @@ export function overlayGoalDashboardWithLivePortfolio(input = {}) {
       .map((pr) => githubPrCard(pr, githubFreshness, githubTelemetry.workflows))
     : [];
 
-  const workspaceCards = uniqueLatestGoalRecords(input.goalRecords)
-    .slice(0, 24)
-    .map((record) => workspaceGoalCard(record, input, { nowMs, staleAfterMs }));
+  const visibleWorkspaceGoals = uniqueLatestGoalRecords(input.goalRecords).slice(0, 24);
+  const latestProofByIdentity = indexLatestProofByIdentity(input.proofRecords, new Set(visibleWorkspaceGoals.map(goalIdentity)));
+  const workspaceCards = visibleWorkspaceGoals
+    .map((record) => workspaceGoalCard(record, input.proofRecords, latestProofByIdentity, { nowMs, staleAfterMs }));
 
   const livePrNumbers = new Set(githubCards.map((card) => card.prNumber).filter(Boolean));
   const dedupedWorkspaceCards = workspaceCards.filter((card) => {

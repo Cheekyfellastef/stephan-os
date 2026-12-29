@@ -1243,7 +1243,7 @@ test('#3687 source acquisition asks for the complete exact changed estate withou
   };
   assertAcquisition(input);
   const original = input.sourceHead;
-  const fresh = 'a'.repeat(40), base = 'b'.repeat(40);
+  const fresh = 'bb251f2095b9ad08f749599cb6c6c1fdc13b6273', base = '2cfdc37a05654650a3707afb8233cb20f90605cd';
   input.sourceHead = fresh;
   input.baseSha = base;
   Object.assign(input.lineageEvidence, {
@@ -1252,8 +1252,67 @@ test('#3687 source acquisition asks for the complete exact changed estate withou
   });
   Object.assign(input.lineageEvidence.comparison, { baseCommitSha: base, mergeBaseCommitSha: base });
   assertAcquisition(input);
+  const staleAnchorBypass = structuredClone(input);
+  const newerBase = 'b'.repeat(40);
+  staleAnchorBypass.sourceHead = 'a'.repeat(40);
+  staleAnchorBypass.baseSha = newerBase;
+  Object.assign(staleAnchorBypass.lineageEvidence, {sourceHead: staleAnchorBypass.sourceHead,
+    sourceCommitSha: staleAnchorBypass.sourceHead, baseSha: newerBase, liveMainBeforeSha: newerBase,
+    liveMainAfterSha: newerBase, parents: [original, newerBase]});
+  Object.assign(staleAnchorBypass.lineageEvidence.comparison, {baseCommitSha: newerBase, mergeBaseCommitSha: newerBase});
+  assert.equal(analyzeWindowsAuthoritySpecialistReview(staleAnchorBypass).eligible, false);
   input.lineageEvidence.parents.reverse();
   assert.equal(analyzeWindowsAuthoritySpecialistReview(input).eligible, false);
+});
+
+test('#3687 one exact preservation successor has only source acquisition authority', () => {
+  const input = commanderHandoffCandidateForTest();
+  const anchor = 'bb251f2095b9ad08f749599cb6c6c1fdc13b6273';
+  const head = 'c'.repeat(40), base = 'd'.repeat(40);
+  input.sourceHead = head;
+  input.baseSha = base;
+  Object.assign(input.lineageEvidence, {
+    sourceHead: head, sourceCommitSha: head, baseSha: base,
+    liveMainBeforeSha: base, liveMainAfterSha: base, parents: [anchor, base],
+  });
+  Object.assign(input.lineageEvidence.comparison, {
+    baseCommitSha: base, mergeBaseCommitSha: base,
+  });
+  const result = analyzeWindowsAuthoritySpecialistReview(input);
+  assert.equal(result.eligible, true);
+  assert.equal(result.clean, false);
+  assert.equal(result.findings[0].code, 'commander-handoff-source-estate-incomplete');
+  assert.equal(result.reviewedPaths.length, 22);
+  for (const key of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority'])
+    assert.equal(result[key], false);
+  for (const mutate of [
+    x => x.lineageEvidence.parents.reverse(),
+    x => { x.lineageEvidence.parents[0] = 'e'.repeat(40); },
+    x => { x.lineageEvidence.parents[0] = x.sourceHead; },
+    x => { x.lineageEvidence.sourceCommitSha = 'e'.repeat(40); },
+    x => { x.lineageEvidence.liveMainAfterSha = 'e'.repeat(40); },
+    x => { x.lineageEvidence.comparison.mergeBaseCommitSha = 'e'.repeat(40); },
+    x => { x.lineageEvidence.sourceTree = 'e'.repeat(40); },
+    x => { x.analysis.proofRefs[0] = 'proofs/changed-file/unknown.ps1'; },
+    x => { x.analysis.findings[0].code = 'real-code-finding'; },
+    x => { x.sourceHead = anchor; x.lineageEvidence.sourceHead = anchor; x.lineageEvidence.sourceCommitSha = anchor; },
+    x => { x.baseSha = '2cfdc37a05654650a3707afb8233cb20f90605cd'; Object.assign(x.lineageEvidence, { baseSha: x.baseSha, liveMainBeforeSha: x.baseSha, liveMainAfterSha: x.baseSha, parents: [anchor, x.baseSha] }); Object.assign(x.lineageEvidence.comparison, { baseCommitSha: x.baseSha, mergeBaseCommitSha: x.baseSha }); },
+  ]) {
+    const bad = structuredClone(input); mutate(bad);
+    const rejected = analyzeWindowsAuthoritySpecialistReview(bad);
+    assert.equal(rejected.eligible, false);
+    assert.equal(rejected.clean, false);
+    for (const key of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority'])
+      assert.equal(rejected[key], false);
+  }
+  input.sources = result.reviewedPaths.map(path => ({
+    schemaVersion: 'stephanos.windows-authority-source.v1', repository: input.repository,
+    path, ref: input.sourceHead, exists: true, size: 1, content: 'x',
+    blobSha: WINDOWS_AUTHORITY_COMMANDER_HANDOFF_BLOBS_V1[path],
+  }));
+  const wrongBlobs = analyzeWindowsAuthoritySpecialistReview(input);
+  assert.equal(wrongBlobs.clean, false);
+  assert.equal(wrongBlobs.findings[0].code, 'commander-handoff-exact-source-unproven');
 });
 
 test('#3687 rejects mismatched review data without consuming or cleaning other findings', () => {

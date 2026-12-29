@@ -1,3 +1,5 @@
+import { buildCapabilityProofDetails } from './capability-proof-details.mjs';
+
 const WORKSPACE_URL = '../../VR-Research-Lab/lab-workspace.json';
 const SOURCES_URL = '../../VR-Research-Lab/knowledge-sources.json';
 const READINESS_URL = '../../VR-Research-Lab/capability-readiness.json';
@@ -44,6 +46,7 @@ function mode(modeName) {
   document.querySelectorAll('[data-vr-mode]').forEach((button) => {
     button.classList.toggle('active', button.dataset.vrMode === modeName);
   });
+  renderLearningRiver();
 }
 
 function button(label, modeName) {
@@ -250,6 +253,26 @@ function renderInspector() {
   addMeta(meta, 'Notes', selected.notes);
   addMeta(meta, 'Related', Array.isArray(selected.related) ? selected.related.join(', ') : selected.related);
   addMeta(meta, 'Evidence', selected.path);
+
+  if (selected.kind === 'capability') {
+    const proof=buildCapabilityProofDetails(selected.raw,state.readiness);
+    const details=el('div','vr-inspector-meta');
+    details.style.overflowWrap='anywhere';
+    details.style.minWidth='0';
+    details.append(el('h3','','Canonical proof details'));
+    addMeta(details,'Record updated',proof.updatedAt);
+    addMeta(details,'Record freshness',proof.freshness);
+    addMeta(details,'Recorded source head',proof.sourceHead);
+    for(const stage of proof.stages) {
+      details.append(el('h4','',stage.label));
+      addMeta(details,'Status',stage.status);
+      addMeta(details,'Note',stage.note);
+      // Existing evidence references are displayed as text, not navigated or executed.
+      if(stage.evidence.length) stage.evidence.forEach(reference=>addMeta(details,'Evidence',reference));
+      else addMeta(details,'Evidence','No evidence reference recorded');
+    }
+    meta.append(details);
+  }
 
   const actions = el('div', 'vr-inspector-actions');
   const ask = el('button', '', 'Ask Stephanos');
@@ -458,10 +481,25 @@ function renderReadiness() {
   }
 }
 
+const learningRiverRenderState = new WeakMap();
+
+function spatialRiverSummary(spatial) {
+  const state = spatial?.state;
+  const evidence = spatial?.latest?.evidence;
+  if (!evidence || (state !== 'ready' && state !== 'stale')) {
+    return 'Spatial telemetry unavailable · estimated app fps unavailable';
+  }
+  const frame = evidence.frame;
+  const fps = Number.isInteger(frame?.count) && frame.count >= 2
+    && Number.isFinite(frame.estimatedFps) && frame.estimatedFps > 0 ? frame.estimatedFps : null;
+  const sample = state === 'stale' ? 'Historical Spatial telemetry' : 'Spatial telemetry present';
+  return sample + ' · ' + (fps === null ? 'estimated app fps unavailable' : fps.toFixed(1) + ' estimated app fps');
+}
+
 function renderLearningRiver() {
+  if (document.visibilityState === 'hidden' || document.body.classList.contains('vr-lab-deep-mode')) return;
   const river = document.querySelector('#vr-learning-river .vr-learning-river');
   if (!river) return;
-  clear(river);
   const feed = globalThis.__STEPHANOS_VR_PLAYTEST_LIVE_FEED__;
   const spatial = globalThis.__STEPHANOS_SPATIAL_WORKSPACE_TELEMETRY__;
   const latest = feed?.vrResearchLab?.latest;
@@ -487,16 +525,24 @@ function renderLearningRiver() {
       text: intelligence?.vrResearchAgent?.action
         ? 'VR Research Agent: ' + intelligence.vrResearchAgent.action + ' · corpus correlations ' + (intelligence.correlationCandidates?.length || 0)
         : spatial?.latest?.evidence
-          ? 'Spatial telemetry present · ' + Number(spatial.latest.evidence.frame?.estimatedFps || 0).toFixed(1) + ' fps observed'
+          ? spatialRiverSummary(spatial)
           : 'Stephanos compares the result against the canonical source corpus and proposes the next move.'
     },
   ];
 
-  for (const step of steps) {
+  const displayed = steps.map(step => ({ title: step.title, text: compact(step.text, 190) }));
+  const signature = JSON.stringify(displayed);
+  const previous = learningRiverRenderState.get(river);
+  // Keep identical rendered children. Compare real DOM serialization so an
+  // external modification or remount does not leave stale display content.
+  if (previous?.signature === signature && river.innerHTML === previous.serialized) return;
+  clear(river);
+  for (const step of displayed) {
     const box = el('div', 'vr-river-step');
-    box.append(el('strong', '', step.title), el('p', '', compact(step.text, 190)));
+    box.append(el('strong', '', step.title), el('p', '', step.text));
     river.append(box);
   }
+  learningRiverRenderState.set(river, { signature, serialized: river.innerHTML });
 }
 
 function renderKpis() {
@@ -554,6 +600,9 @@ loadCanonical().catch((error) => {
   }
 });
 
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden') renderLearningRiver();
+});
 setInterval(() => {
   renderLearningRiver();
 }, REFRESH_MS);

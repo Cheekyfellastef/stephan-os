@@ -362,6 +362,26 @@ test('target history rejects contradictory identities and never promotes a wrong
   assert.equal(mismatch.failures[0].failureKind, 'RESULT_UNPROVEN');
 });
 
+test('Commander handoff refusals survive the refresh checkpoint and retained history without accepting other strings', async () => {
+  for (const blocker of ['SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED',
+    'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN_PRIVATE',
+    'SOVEREIGN_COMMANDER_TRANSITION_BUSY', 'SOVEREIGN_COMMANDER_TRANSITION_BUSY_PRIVATE']) {
+    let history;
+    const outcome = await executePostSyncRefreshPlan({
+      beforeHead: A, afterHead: B, changedPaths: ['scripts/sovereign-commander-http.mjs'],
+      adapters: { refreshSovereignCommander: () => ({ ok: false, sourceHead: B, exactHeadProofOk: true, blocker }) },
+      onTargetComplete: (_, observation) => {
+        history = reducePostSyncTargetFailureHistory(null, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME, ...observation });
+      },
+    });
+    assert.equal(outcome.ok, false);
+    const retained = projectPostSyncTargetFailureHistory(history, { expectedSourceHead: B, nowMs: Date.parse(NEXT_OUTCOME_TIME) });
+    assert.equal(retained.failures.length, 1);
+    assert.equal(retained.failures[0].targetId, POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER);
+    assert.equal(retained.failures[0].blocker, blocker.endsWith('_PRIVATE') ? 'REFRESH_TARGET_PROOF_FAILED' : blocker);
+  }
+});
+
 test('target history is bounded closed-schema diagnostic data with no favorable-prefix selection', () => {
   const history = targetRefusal(null, POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER, {
     result: { ok: false, sourceHead: B, blocker: 'PRIVATE_ARBITRARY_UPPERCASE_SECRET', stdout: 'PRIVATE_STDOUT', stderr: 'PRIVATE_STDERR' },
@@ -926,6 +946,30 @@ test('classifies docs and tests as no-runtime changes', () => {
   assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
   assert.deepEqual(plan.targetIds, []);
   assert.equal(plan.noRuntimePathCount, 2);
+});
+
+test('Button Five Xbox launcher test is offline while exact launchers remain fresh-invocation only', () => {
+  const fixture = 'scripts/windows/test-starfield-vr-xbox-steam-profile.ps1';
+  const plan = classifyPostSyncRefresh([fixture]);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(plan.internal.noRuntimePaths, [fixture]);
+  assert.deepEqual(plan.targetIds, []);
+  const launchers = [
+    'scripts/windows/launch-starfield-vr-with-splash.ps1',
+    'scripts/windows/launch-starfield-vr.ps1',
+  ];
+  const delta = classifyPostSyncRefresh([...launchers, fixture]);
+  assert.equal(delta.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(delta.targetIds, [POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  assert.equal(delta.unknownPathCount, 0);
+  const sibling = fixture.replace('.ps1', '-v2.ps1');
+  const unknown = classifyPostSyncRefresh([...launchers, fixture, sibling]);
+  assert.equal(unknown.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  assert.deepEqual(unknown.internal.unknownPaths, [sibling]);
+  assert.equal(unknown.automaticExecutionAllowed, false);
+  const unsafe = classifyPostSyncRefresh([fixture, '../' + fixture]);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed, false);
 });
 
 test('one-shot PR estate source is no-runtime, but unregistered sibling scripts stay blocked', () => {
@@ -3135,4 +3179,57 @@ test('reviewer preflight loads on demand and preserves resident Commander refres
   const plan = classifyPostSyncRefresh([...resident, path]);
   assert.deepEqual(plan.targetIds, classifyPostSyncRefresh(resident).targetIds);
   assert.ok(plan.targetIds.includes('sovereign-commander'));
+});
+
+test('first release tools have no resident target and cannot clear unrelated refresh debt', () => {
+  const offline = [
+    'scripts/sovereign-commander-reviewer-install.mjs',
+    'scripts/windows/confirm-sovereign-reviewer-first-install.ps1',
+    'scripts/windows/install-sovereign-signer-deposit-v1.ps1',
+    'scripts/reviewer-release-service.mjs',
+    'scripts/sovereign-reviewer-first-commissioning.mjs',
+    'scripts/windows/ReviewerReleaseServiceV1.cs',
+    'scripts/tests/reviewer-deployment-approval.test.py',
+    'scripts/windows/reviewer-operator-receipt.ps1',
+    'scripts/prepare-reviewer-policy-pin.mjs',
+  ];
+  for (const path of offline) {
+    const plan = classifyPostSyncRefresh([path]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED, path);
+    assert.deepEqual(plan.targetIds, []);
+    const adjacent = classifyPostSyncRefresh([path, path.replace(/\.[^.]+$/, '-other$&')]);
+    assert.equal(adjacent.unknownPathCount, 1, path);
+    assert.equal(adjacent.automaticExecutionAllowed, false);
+  }
+  const resident = ['scripts/sovereign-commander-http.mjs'];
+  const mixed = classifyPostSyncRefresh([...offline, ...resident]);
+  assert.deepEqual(mixed.targetIds, classifyPostSyncRefresh(resident).targetIds);
+  assert.ok(mixed.targetIds.includes('sovereign-commander'));
+  const debt = classifyPostSyncRefresh(offline, { spatialAdoptionRequired: true });
+  assert.equal(debt.spatialAdoptionRequired, true);
+  assert.deepEqual(debt.targetIds, classifyPostSyncRefresh([], { spatialAdoptionRequired: true }).targetIds);
+});
+
+test('launcher diagnostics and Knowledge Graph use UI proof without claiming Spatial or unregistered neighbors', () => {
+  const launcher = [
+    'modules/knowledge-graph/knowledge-graph.js',
+    'system/agents/agent_runtime.js',
+    'system/agents/self_repair_agent/self_repair_agent.js',
+    'system/core/event_bus.js',
+    'system/module_diagnostic_batch.js',
+  ];
+  for (const path of launcher) {
+    const plan = classifyPostSyncRefresh([path]);
+    assert.deepEqual(plan.targetIds, ['stephanos-ui-4173'], path);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+    const neighbor = classifyPostSyncRefresh([path, path.replace(/\.js$/, '-unknown.js')]);
+    assert.equal(neighbor.unknownPathCount, 1);
+    assert.equal(neighbor.automaticExecutionAllowed, false);
+  }
+  const mixed = classifyPostSyncRefresh([...launcher, 'system/module_loader.js',
+    'scripts/spatial-window-host.mjs', 'shared/vr/spatialDesktopSurfaceContractV1.mjs']);
+  assert.deepEqual(mixed.targetIds, ['stephanos-ui-4173']);
+  assert.equal(mixed.spatialAdoptionRequired, true);
+  assert.equal(mixed.spatialAdoptionPathCount, 2);
+  assert.equal(mixed.unknownPathCount, 0);
 });
