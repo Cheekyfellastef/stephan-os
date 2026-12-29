@@ -898,9 +898,27 @@ const serviceRefusalTarget={
     "scripts/windows/stephanos-core-process-observation.ps1"
   ]
 };
+const parentPidTarget={
+  "prNumber": 3814,
+  "branch": "codex/2573-tailnet-parent-observation",
+  "sourceHead": "aed97c1d998b4e10baaa57d6e991e12bc3239814",
+  "qualificationBase": "df790b889994f114162fa49a13f0dd7ba1e8e07f",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
 const serviceCheckSubject='#1574 integrated Tailscale service qualified Windows-authority specialist review for #3807.';
 const serviceRefusalSubject='#1574 integrated Tailscale service refusal qualified Windows-authority specialist review for #3811.';
-const targetFor = number => number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const parentPidSubject='#1574 integrated Tailscale parent PID observation qualified Windows-authority specialist review for #3814.';
+const targetFor = number => number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -924,6 +942,12 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(target===serviceRefusalTarget) {
     return ['@codex review','',serviceRefusalSubject,
       'Review the complete exact-head diff including fixed executable custody, service identity, read-only SID query, PID reuse, closed refusals, Core digest and Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
+  if(target===parentPidTarget) {
+    return ['@codex review','',parentPidSubject,
+      'Review the complete exact-head diff including fixed executable custody, service identity, untrusted parent PID, read-only SID query, PID reuse, closed refusals, Core digest and Windows fixtures.',
       'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
       'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
   }
@@ -974,6 +998,11 @@ export function adjudicateFirstInstall(input) {
     if(!verifiedIntegration(input.integration,3811,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
          c.body.startsWith('@codex review\n\n'+serviceRefusalSubject)).length!==1) return original;
+  }
+  if(input.prNumber===3814) {
+    if(!verifiedIntegration(input.integration,3814,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+parentPidSubject)).length!==1) return original;
   }
   if(input.prNumber===3805) {
     if(!verifiedIntegration(input.integration,3805,input.sourceHead,input.baseSha) ||
