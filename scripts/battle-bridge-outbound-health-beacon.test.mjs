@@ -1674,3 +1674,15 @@ test('idle holds show all-time totals, stale totals never certify a live save',(
     assert.equal(old.currentHeadLocalTrigram,undefined);
   }
 });
+
+test('journal read errors retain only the dated tally, never fresh model proof',()=>{
+  const at=Date.now();
+  const countAt=at-7200000;
+  const prior={head:HEAD,at,state:'JOURNAL',total:90,totalLocal:82,countAt,lastLocal:countAt-1};
+  const result=projectDreamSummary(prior,HEAD,at);
+  assert.equal(result.countsObservedUtc,new Date(countAt).toISOString());
+  assert.equal(result.totalLocalTrigram,82);
+  assert.equal(result.currentHeadLocalTrigram,undefined);
+  for(const change of [{totalLocal:91},{countAt:at+1},{total:-1},{total:1.25}])
+    assert.equal(projectDreamSummary({...prior,...change},HEAD,at).totalIdeas,undefined);
+});
