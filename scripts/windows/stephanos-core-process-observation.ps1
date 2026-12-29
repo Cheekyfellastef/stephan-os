@@ -104,7 +104,7 @@ function Get-StephanosCoreProcessObservation {
                         try {
                             $sourceDigest = ([BitConverter]::ToString($digest.ComputeHash($canonicalBytes))).Replace('-', '').ToLowerInvariant()
                         } finally { $digest.Dispose() }
-                        if ($sourceDigest -cne 'ab6bed824be1bb4ef47f52cb17833777aa1091a5cbc999c1e5c75fb9c0be3941') {
+                        if ($sourceDigest -cne 'a54e69c9da0cd73ef9495ebcc9b23974f21dc6c8e6e9df30de7c3f93d3046a55') {
                             throw 'CORE_PROCESS_NATIVE_HELPER_SOURCE_UNPROVEN'
                         }
                         . ([ScriptBlock]::Create($canonicalSource))

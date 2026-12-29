@@ -187,6 +187,8 @@ test('listener refusals retain closed diagnostic codes without changing historic
     'OWNER_TAILNET_DENIED_SERVICE_STATE_UNPROVEN',
     'OWNER_TAILNET_DENIED_SERVICE_PID_UNAVAILABLE',
     'OWNER_TAILNET_DENIED_SERVICE_PID_MISMATCH',
+    'OWNER_TAILNET_DENIED_PARENT_PID_MATCH_SYSTEM_SID',
+    'OWNER_TAILNET_DENIED_PARENT_PID_MATCH_SID_UNPROVEN',
     'OWNER_TAILNET_DENIED_ACCOUNT_UNPROVEN',
     'OWNER_TAILNET_DENIED_CONFIG_IMAGE_UNPROVEN',
     'OWNER_TAILNET_DENIED_RECHECK_FAILED',
@@ -259,7 +261,7 @@ function Get-StephanosCanonicalNodeImageHashV1 { return ('b'*64) }
 $script:row=[pscustomobject]@{Name='node.exe';ProcessId=10;CreationDate=[datetime]::UtcNow.AddMinutes(-1);ExecutablePath=$null;
  CommandLine='"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Stephan Callear\\Documents\\GitHub\\stephan-os\\scripts\\sovereign-commander-http.mjs"'}
 $script:connections=@([pscustomobject]@{OwningProcess=10;LocalAddress='127.0.0.1'})
-$script:tailRow=[pscustomobject]@{Name='tailscaled.exe';ProcessId=20;ThreadCount=[uint32]3;CreationDate=[datetime]::UtcNow.AddMinutes(-2);
+$script:tailRow=[pscustomobject]@{Name='tailscaled.exe';ProcessId=20;ParentProcessId=[uint32]22;ThreadCount=[uint32]3;CreationDate=[datetime]::UtcNow.AddMinutes(-2);
  ExecutablePath='C:\\Program Files\\Tailscale\\tailscaled.exe'}
 $script:queryFailure=''
 $script:afterMode=''
@@ -385,6 +387,12 @@ $script:rc=2
 Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN'
 $script:rc=0
 Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_AND_SYSTEM_SID_MATCH'
+$script:svc.ProcessId=22
+Assert-Held 'OWNER_TAILNET_DENIED_PARENT_PID_MATCH_SYSTEM_SID'
+$script:rc=2
+Assert-Held 'OWNER_TAILNET_DENIED_PARENT_PID_MATCH_SID_UNPROVEN'
+$script:rc=0
+$script:svc.ProcessId=20
 $script:afterMode='reused'
 $script:tailReads=0
 Assert-Held 'OWNER_TAILNET_DENIED_RECHECK_FAILED'
