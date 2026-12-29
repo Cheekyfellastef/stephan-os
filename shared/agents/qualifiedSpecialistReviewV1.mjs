@@ -881,8 +881,26 @@ const serviceCheckTarget={
     "scripts/windows/stephanos-core-process-observation.ps1"
   ]
 };
+const serviceRefusalTarget={
+  "prNumber": 3811,
+  "branch": "fix/2573-service-binding-diagnostics-20261229",
+  "sourceHead": "ebddb6642e5badd144aeb30ae6e8dd2682662b1d",
+  "qualificationBase": "6efca373160d60cff5aff57b57fad06ad0576e28",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
 const serviceCheckSubject='#1574 integrated Tailscale service qualified Windows-authority specialist review for #3807.';
-const targetFor = number => number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const serviceRefusalSubject='#1574 integrated Tailscale service refusal qualified Windows-authority specialist review for #3811.';
+const targetFor = number => number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -899,6 +917,12 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
   if(target===serviceCheckTarget) {
     return ['@codex review','',serviceCheckSubject,
+      'Review the complete exact-head diff including fixed executable custody, service identity, read-only SID query, PID reuse, closed refusals, Core digest and Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
+  if(target===serviceRefusalTarget) {
+    return ['@codex review','',serviceRefusalSubject,
       'Review the complete exact-head diff including fixed executable custody, service identity, read-only SID query, PID reuse, closed refusals, Core digest and Windows fixtures.',
       'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
       'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
@@ -945,6 +969,11 @@ export function adjudicateFirstInstall(input) {
     if(!verifiedIntegration(input.integration,3807,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
          c.body.startsWith('@codex review\n\n'+serviceCheckSubject)).length!==1) return original;
+  }
+  if(input.prNumber===3811) {
+    if(!verifiedIntegration(input.integration,3811,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+serviceRefusalSubject)).length!==1) return original;
   }
   if(input.prNumber===3805) {
     if(!verifiedIntegration(input.integration,3805,input.sourceHead,input.baseSha) ||
