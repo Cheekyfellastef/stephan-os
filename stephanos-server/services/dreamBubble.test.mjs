@@ -1,4 +1,4 @@
-import { generateDream, examples, MODEL } from './dreamLanguage.mjs';
+import { generateDream, examples, MODEL, cylinderExamples, hasCylinderVocabulary } from './dreamLanguage.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -77,9 +77,12 @@ test('read-only journal proof binds counts to source without returning idea text
 
 test('offline trigram sampling generates novel text and respects recent history',()=>{
   const seen = new Set();
+  const triggers = new Set(cylinderExamples.map(sentence=>sentence.split(',')[0]));
   for (let slot=999100; slot<999600; slot++) {
     const idea = generateDream(slot,'orchard',seen);
     assert.ok(idea && !examples.includes(idea.interaction) && !seen.has(idea.interaction));
+    assert.ok(hasCylinderVocabulary(idea.interaction));
+    assert.ok(triggers.has(idea.interaction.split(',')[0]));
     seen.add(idea.interaction);
   }
 });
@@ -154,4 +157,16 @@ test('only the tiny CPU sampler can use a majority-free multicore window',()=>{
   assert.equal(room(30,30),false);
   assert.equal(room(10,10,10,10),'quiet');
   assert.equal(room(NaN,0,0,0),false);
+});
+
+
+test('cylinder corpus includes Earth orbit, workplace and possible destinations without depending on labels',()=>{
+  const corpus=cylinderExamples.join('\n');
+  for (const word of ['Earth','orbit','cylinder','factory','stargate','asteroid','Mars','Venus','Mercury','Europa','partner gate']) {
+    assert.ok(corpus.includes(word),word);
+  }
+  assert.equal(hasCylinderVocabulary('When two shadows meet, a map appears.'),false);
+  const first=generateDream(999100,'unrelated label');
+  assert.ok(first && hasCylinderVocabulary(first.interaction));
+  assert.ok(cylinderExamples.some(sentence=>sentence.split(',')[0]===first.interaction.split(',')[0]));
 });
