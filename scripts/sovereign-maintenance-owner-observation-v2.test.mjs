@@ -165,6 +165,13 @@ test('only Tailscale drops synchronization access and requires fresh thread evid
   assert.ok(source.includes('$after[0].CreationDate.ToUniversalTime().Ticks -ne $tailBirth'));
 });
 
+test('the exact helper fits Core’s 16 KiB limit with LF or CRLF', () => {
+  const lf = readFileSync(ownerScript, 'utf8').replaceAll('\r\n', '\n');
+  for (const source of [lf, lf.replaceAll('\n', '\r\n')]) {
+    assert.ok(Buffer.byteLength(source, 'utf8') <= 16384);
+  }
+});
+
 test('listener refusals retain closed diagnostic codes without changing historical receipts', () => {
   const source = readFileSync(ownerScript, 'utf8');
   const details = [
@@ -172,7 +179,13 @@ test('listener refusals retain closed diagnostic codes without changing historic
     'OWNER_TAILNET_PID_CONFLICT', 'OWNER_TAILNET_PROCESS_UNPROVEN',
     'OWNER_TAILNET_IMAGE_MISMATCH', 'OWNER_TAILNET_LIMITED_TOKEN_REQUIRED',
     'OWNER_TAILNET_PROCESS_BIRTH_UNAVAILABLE',
-    'OWNER_TAILNET_NATIVE_ACCESS_DENIED',
+    'OWNER_TAILNET_DENIED_SERVICE_QUERY_FAILED',
+    'OWNER_TAILNET_DENIED_SERVICE_UNBOUND',
+    'OWNER_TAILNET_DENIED_ACCOUNT_UNPROVEN',
+    'OWNER_TAILNET_DENIED_CONFIG_IMAGE_UNPROVEN',
+    'OWNER_TAILNET_DENIED_RECHECK_FAILED',
+    'OWNER_TAILNET_DENIED_CONFIG_AND_SYSTEM_SID_MATCH',
+    'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN',
     'OWNER_TAILNET_NATIVE_OPEN_FAILED',
     'OWNER_TAILNET_NATIVE_PROCESS_EXITED',
     'OWNER_TAILNET_NATIVE_QUERY_UNAVAILABLE',
@@ -186,6 +199,7 @@ test('listener refusals retain closed diagnostic codes without changing historic
     assert.ok(source.includes("throw '" + code + "'"), code);
     assert.equal(maintenanceNativeOwnerDiagnosticCodeV2(code), code);
   }
+  assert.equal(maintenanceNativeOwnerDiagnosticCodeV2('OWNER_TAILNET_NATIVE_ACCESS_DENIED'), 'OWNER_TAILNET_NATIVE_ACCESS_DENIED');
   assert.equal(maintenanceNativeOwnerDiagnosticCodeV2('OWNER_LISTENER_UNPROVEN'), 'OWNER_LISTENER_UNPROVEN');
   assert.equal(maintenanceNativeOwnerDiagnosticCodeV2('OWNER_TAILNET_PRIVATE'), 'OWNER_OBSERVER_INVALID_RECEIPT');
 });
@@ -250,6 +264,10 @@ function Get-CimInstance {
    if($Namespace -cne 'root/StandardCimv2' -or $Filter -cne 'LocalPort = 18791 AND State = 2'){throw 'WRONG_LISTENER_QUERY'}
    if($script:queryFailure -eq 'listener'){throw 'PRIVATE_ERROR'}
    return $script:connections
+ }
+ if($ClassName -ceq 'Win32_Service'){
+   if($Filter -cne "Name='Tailscale'" -or $script:svcFail){throw 'PRIVATE'}
+   return $script:svc
  }
  if($ClassName -cne 'Win32_Process'){throw 'WRONG_PROCESS_QUERY'}
  if($script:queryFailure -eq 'process'){throw 'PRIVATE_ERROR'}
@@ -327,7 +345,29 @@ $script:tailRow.ThreadCount=[uint32]3
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_PROCESS_BIRTH_UNAVAILABLE'
 Assert-Held 'OWNER_TAILNET_PROCESS_BIRTH_UNAVAILABLE'
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_ACCESS_DENIED'
-Assert-Held 'OWNER_TAILNET_NATIVE_ACCESS_DENIED'
+$script:svcFail=$true
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_QUERY_FAILED'
+$script:svcFail=$false
+$script:svc=[pscustomobject]@{Name='Tailscale';State='Running';ProcessId=21;StartName='Other';PathName='C:\\wrong.exe'}
+Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_UNBOUND'
+$script:svc.ProcessId=20
+Assert-Held 'OWNER_TAILNET_DENIED_ACCOUNT_UNPROVEN'
+$script:svc.StartName='LocalSystem'
+Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_IMAGE_UNPROVEN'
+$script:svc.PathName='"C:\\Program Files\\Tailscale\\tailscaled.exe" /service'
+function Invoke-CimMethod {
+ param($InputObject,$MethodName)
+ if($InputObject.ProcessId -ne 20 -or $MethodName -cne 'GetOwnerSid'){throw 'PRIVATE'}
+ return [pscustomobject]@{ReturnValue=$script:rc;Sid='S-1-5-18'}
+}
+$script:rc=2
+Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN'
+$script:rc=0
+Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_AND_SYSTEM_SID_MATCH'
+$script:afterMode='reused'
+$script:tailReads=0
+Assert-Held 'OWNER_TAILNET_DENIED_RECHECK_FAILED'
+$script:afterMode=''
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_OPEN_FAILED'
 Assert-Held 'OWNER_TAILNET_NATIVE_OPEN_FAILED'
 [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::TailCode='OWNER_NATIVE_PROCESS_EXITED'
