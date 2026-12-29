@@ -176,7 +176,15 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
 							$imageBound = $accountBound -and $services[0].PathName -is [string] -and
 								$services[0].PathName -match '\A(?:"C:\\Program Files\\Tailscale\\tailscaled\.exe"(?:[ \t]+[^\r\n]*)?|C:\\Program Files\\Tailscale\\tailscaled\.exe)\z'
 						} catch { throw 'OWNER_TAILNET_DENIED_SERVICE_QUERY_FAILED' }
-						if (-not $serviceBound) { throw 'OWNER_TAILNET_DENIED_SERVICE_UNBOUND' }
+						if (-not $serviceBound) {
+							if ($services.Count -eq 0) { throw 'OWNER_TAILNET_DENIED_SERVICE_ABSENT' }
+							if ($services.Count -gt 1) { throw 'OWNER_TAILNET_DENIED_SERVICE_MULTIPLE' }
+							if ($services[0].Name -cne 'Tailscale') { throw 'OWNER_TAILNET_DENIED_SERVICE_NAME_UNPROVEN' }
+							if ($services[0].State -cne 'Running') { throw 'OWNER_TAILNET_DENIED_SERVICE_STATE_UNPROVEN' }
+							if ([long]$services[0].ProcessId -le 0) { throw 'OWNER_TAILNET_DENIED_SERVICE_PID_UNAVAILABLE' }
+							if ([long]$services[0].ProcessId -ne $tailPid) { throw 'OWNER_TAILNET_DENIED_SERVICE_PID_MISMATCH' }
+							throw 'OWNER_TAILNET_DENIED_SERVICE_UNBOUND'
+						}
 						if (-not $accountBound) { throw 'OWNER_TAILNET_DENIED_ACCOUNT_UNPROVEN' }
 						if (-not $imageBound) { throw 'OWNER_TAILNET_DENIED_CONFIG_IMAGE_UNPROVEN' }
 						$sidBound = $false
