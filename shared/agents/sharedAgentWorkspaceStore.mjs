@@ -1,4 +1,4 @@
-import { lstat, mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { buildClosedLoopLearningPlanV1 } from './closedLoopLearningV1.mjs';
@@ -405,7 +405,14 @@ export async function writeAtomicJson(rootInput, segments, record, options = {})
       try { await unlink(tempPath); } catch {}
       return { ok: false, reason: publicationAncestors.reason, path: publicationAncestors.path || resolved.path };
     }
-    await renameAtomicJsonWithRetry(tempPath, resolved.path, options);
+    if (options.createOnly === true) {
+      // Publish a fully flushed file without replacing another worker's claim.
+      // Filesystems without hard links must fail closed.
+      await link(tempPath, resolved.path);
+      await unlink(tempPath);
+    } else {
+      await renameAtomicJsonWithRetry(tempPath, resolved.path, options);
+    }
   } catch (error) {
     try { await unlink(tempPath); } catch {}
     throw error;

@@ -1110,7 +1110,15 @@ export async function runChatGptSharedWorkspaceGitHubRelay({
           deliveryStatus = 'WORKSPACE_SHARED_TURN_PASS';
         }
       } else if (existingTurn.reason === 'WORKSPACE_RECORD_NOT_FOUND') {
-        primaryWrite = await persistOnce({
+        if (request.boundedPayload?.requestedEntityId === 'openclaw') {
+          try {
+            primaryWrite = await writeAtomicJsonFn(paths.workspaceRoot, turnSegments, turnRecord, {
+              repoRoot: paths.repoRoot, nowMs, durable: true, createOnly: true,
+            });
+          } catch {
+            primaryWrite = { ok: false, reason: 'OPENCLAW_TURN_CREATION_UNPROVEN', bytes: 0 };
+          }
+        } else primaryWrite = await persistOnce({
           workspaceRoot: paths.workspaceRoot,
           repoRoot: paths.repoRoot,
           segments: turnSegments,
@@ -1199,6 +1207,26 @@ export async function runChatGptSharedWorkspaceGitHubRelay({
           routeId: SHARED_CONVERSATION_ROUTE_IDS.OPENCLAW_GATEWAY_RPC,
           failureDomain: 'openclaw-gateway', priority: 10, costClass: 'zero-cost',
           sendFn: async (envelope) => {
+            const hold = { disposition: 'uncertain', reason: 'OPENCLAW_SEND_REQUIRES_RECONCILIATION' };
+            // A previous process may have sent before crashing. Only the existing
+            // read-only reply resolver may settle a previously persisted turn.
+            if (existingTurn.ok || primaryWrite.resumed) return hold;
+            const eventId = 'chatgpt-send-' + digest(request.requestId).slice(0, 32);
+            const segments = ['events', eventId + '.json'];
+            const intent = createSharedWorkspaceEventRecord({
+              eventId, participantId: CHATGPT_BRIDGE_PARTICIPANT_ID, timestampUtc,
+              eventKind: 'status', summary: 'OpenClaw dispatch intent ' + digest(JSON.stringify(params)),
+            });
+            try {
+              const claim = await writeAtomicJsonFn(paths.workspaceRoot, segments, intent, {
+                repoRoot: paths.repoRoot, nowMs, durable: true, createOnly: true,
+              });
+              if (!claim.ok || claim.resumed) return hold;
+              const check = await readWorkspaceRecordFn({
+                workspaceRoot: paths.workspaceRoot, repoRoot: paths.repoRoot, segments, readFileFn,
+              });
+              if (!check.ok || !sameJson(check.record, intent)) return hold;
+            } catch { return hold; }
             let raw;
             try { raw = await openClawGatewayCallFn(params); }
             catch { return { disposition: 'uncertain', reason: 'OPENCLAW_GATEWAY_CALL_EXCEPTION' }; }
