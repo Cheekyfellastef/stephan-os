@@ -83,19 +83,26 @@ async function observeCpu(signal) {
 function cpu() {
   return os.cpus().map(({ times }) => [times.idle, Object.values(times).reduce((a,b) => a+b,0)]);
 }
-export function quiet(before, after, stats) {
+export function samplerCapacity(before, after, stats) {
   if (!before.length || before.length !== after.length) return false;
   const usage = after.map(([idle,total],i) => 1 - (idle-before[i][0])/(total-before[i][1]));
   if (!usage.every(x=>x>=0 && x<=1)) return false;
   const mean=usage.reduce((a,b)=>a+b,0)/usage.length;
   const peak=Math.max(...usage);
+  // Only the in-process word sampler can use a majority-free CPU. Keep
+  // the peak limit and require direct game admission for this tier.
+  const ordinary=peak<.75 && mean<.25;
+  const spare=peak<.75 && mean<.50 && usage.length>=4;
   if (stats) {
     stats.samples++;
     stats.minMean=Math.min(stats.minMean,Math.round(mean*100));
     stats.minPeak=Math.min(stats.minPeak,Math.round(peak*100));
-    if (mean<.25 && peak<.75) stats.quietSamples++;
+    if (ordinary || spare) stats.quietSamples++;
   }
-  return peak<.75 && mean<.25;
+  return ordinary ? 'quiet' : spare ? 'spare' : false;
+}
+export function quiet(before, after, stats) {
+  return samplerCapacity(before,after,stats)==='quiet';
 }
 
 // One durable slot per half hour, including across restarts and overlapping hosts.
@@ -241,14 +248,16 @@ export async function offerDream({ root, head, signal, workerIdle }) {
       last = current;
       if (signal.aborted) return null;
       if (os.freemem() < 4 * 1024 ** 3) { state='RAM'; return null; }
-      if (!quiet(previous,current,stats)) { state='CPU'; return null; }
+      const room=samplerCapacity(previous,current,stats);
+      if (!room) { state='CPU'; return null; }
       if (!await workerIdle()) { state='WORKER'; return null; }
       let g;
       try {
         g=JSON.parse((await readFile(join(root,'vr','vr-resource-governor-current.json'),'utf8')).replace(/^\uFEFF/,''));
       } catch { /* Direct CPU admission still requires a fresh, independent observation. */ }
-      if (eligible(g)) return g;
-      stats.inventoryHold=g ? governorHold(g) : 'GOVERNOR_READ';
+      if (eligible(g)) {
+        if (room==='quiet' && probes===0) return g;
+      } else stats.inventoryHold=g ? governorHold(g) : 'GOVERNOR_READ';
       const age=Date.now()-Date.parse(g?.updatedAtUtc);
       if (age>=0 && age<=30000) {
         if (g.active===true || g.prepareLeaseActive===true || ['GAMING','COOLDOWN','PREPARING'].includes(g.phase)) {
