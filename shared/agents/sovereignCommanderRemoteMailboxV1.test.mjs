@@ -5685,3 +5685,16 @@ test('daemon review shows changed lines only and rejects unsafe or overlarge inp
     assert.equal(daemonReviewPreview(base,candidate),null);
   }
 });
+
+test('daemon consent opens visibly with Cancel focused and no automatic publication',async()=>{
+  const source = await readFile(new URL('./sovereignCommanderRemoteMailboxV1.mjs',import.meta.url),'utf8');
+  const action = source.slice(source.indexOf('const daemonDialog ='),source.indexOf('export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS ='));
+  for (const guard of ['windowsHide:exe!==powershell,shell:false', '$form.ShowInTaskbar=$true',
+    '$form.TopMost=$true', '$form.Add_Shown({', '$form.BringToFront()', '$form.Activate()',
+    '$form.CancelButton=$cancel', '$cancel.Focus()', '$clock.Interval=90000',
+    '$clock.Add_Tick({$form.Close()})', "if($form.ShowDialog() -ne 'OK'){exit 3}"]) {
+    assert.ok(action.includes(guard),guard);
+  }
+  assert.doesNotMatch(action,/PerformClick|AcceptButton|SendKeys|WindowStyle Hidden/i);
+  assert.ok(action.indexOf('run(powershell,')>0 && action.indexOf('run(powershell,')<action.indexOf("api('git/trees',"));
+});
