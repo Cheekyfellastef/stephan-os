@@ -149,8 +149,8 @@ const serviceRefusal={
 const parentPid={
   "prNumber": 3814,
   "branch": "codex/2573-tailnet-parent-observation",
-  "sourceHead": "aed97c1d998b4e10baaa57d6e991e12bc3239814",
-  "qualificationBase": "df790b889994f114162fa49a13f0dd7ba1e8e07f",
+  "sourceHead": "0e53e3869d4a85da51eec281f795edb56f18f465",
+  "qualificationBase": "535d6a574b892b951278e0ef7ef6903d6e8eec9b",
   "files": [
     "scripts/sovereign-maintenance-owner-observation-v2.mjs",
     "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
