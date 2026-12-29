@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { firstInstallRequest,adjudicateFirstInstall,verifyFirstInstallIntegration } from '../shared/agents/qualifiedSpecialistReviewV1.mjs';
 const source=readFileSync(new URL('../shared/agents/qualifiedSpecialistReviewV1.mjs',import.meta.url),'utf8');
 const targets=JSON.parse(source.split('const targets=')[1].split(';')[0]);
-test('only the requested four revisions may opt into the existing specialist verifier',()=>{
+test('only the original four first-install revisions may opt into the existing specialist verifier',()=>{
   assert.deepEqual(targets.map(t=>[t.prNumber,t.sourceHead]),[[3779,"5d52c073e8b76a7c4d31ae111cf85b46b823f371"],[3780,"a33802581dd03cf5fc6491b723c97f3adf306f49"],[3781,"59d32f5daa2e4ad5bd543a40d4805214b3819e28"],[3782,"202980db1e9dc3299841c53f7b4397ec8fac4c77"]]);
 });
 for(const target of targets)test('isolated provider fixture #'+target.prNumber,t=>{
@@ -43,12 +43,117 @@ for(const target of targets)test('isolated provider fixture #'+target.prNumber,t
   assert.equal(run().valid,false);
 });
 
-for(const target of targets)test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async()=>{
-  const prior='487e524322210174a5aeff3acb017baa6f7ff5b5';
+const reboot={
+  "prNumber": 3699,
+  "branch": "patch-escrow/issue-2573-0dbce371554d",
+  "sourceHead": "1b2abba1a1ec7b78a3e58d659bf2a95889021cfb",
+  "qualificationBase": "a61fb194cbdd0412a00f57bc3d2d408f955930ce",
+  "files": [
+    "scripts/sovereign-commander-native-inspect.test.mjs",
+    "scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1",
+    "scripts/windows/prepare-sovereign-prelogin-v1.ps1",
+    "scripts/windows/prepare-sovereign-prelogin-v1.test.ps1",
+    "shared/agents/sovereignCommanderRebootV1.mjs",
+    "shared/agents/sovereignCommanderRebootV1.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1",
+    "scripts/windows/prepare-sovereign-prelogin-v1.ps1",
+    "scripts/windows/prepare-sovereign-prelogin-v1.test.ps1"
+  ]
+};
+const listener={
+  "prNumber": 3801,
+  "branch": "codex/1574-listener-refusal-detail",
+  "sourceHead": "0ac0c1433cb03f2196f131c312571860f886e86a",
+  "qualificationBase": "d45df010a2678ee008f171caecf439111f492a6e",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignCommanderWindows.test.mjs",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const nativeDiagnosis={
+  "prNumber": 3803,
+  "branch": "codex/1574-tailnet-native-reasons",
+  "sourceHead": "14d50faeabb8e72db1bb8b3034bb17c62b8df416",
+  "qualificationBase": "20c8728411733a6bc62c16d5f87c26b39cc96701",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const tailQuery={
+  "prNumber": 3805,
+  "branch": "codex/1574-tailnet-query-only",
+  "sourceHead": "5c1cc7e84bf4810aa43225b2253b968ea9dc9539",
+  "qualificationBase": "6f2c8f334f3c95435386c2e3db634561f4f2bc2d",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const serviceCheck={
+  "prNumber": 3807,
+  "branch": "codex/1574-tailnet-service-observation",
+  "sourceHead": "947a9669d2f8b78a66265502647fb644b1bf4d0e",
+  "qualificationBase": "f8e45e255aa3dc4cdde71e3c9c4c0481cd53d84f",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const serviceRefusal={
+  "prNumber": 3811,
+  "branch": "fix/2573-service-binding-diagnostics-20261229",
+  "sourceHead": "ebddb6642e5badd144aeb30ae6e8dd2682662b1d",
+  "qualificationBase": "6efca373160d60cff5aff57b57fad06ad0576e28",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck,serviceRefusal])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
+  const prior=target.qualificationBase ?? '487e524322210174a5aeff3acb017baa6f7ff5b5';
   const pinned=target.sourceHead, baseSha='b'.repeat(40), sourceHead='c'.repeat(40);
   const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,
     sourceHead,baseSha,files:target.files.map(filename=>({filename})),
-    analysis:{findings:[{severity:'P0',code:'unsupported-high-risk-surface',path:target.path}]}};
+    analysis:{schemaVersion:'stephanos.independent-security-analysis.v1',verdict:'findings',proofRefs:[],
+      finalVerdict:'INDEPENDENT_SECURITY_REVIEW_FINDINGS',counts:{P0:target.paths?.length ?? 1,P1:0,P2:0},
+      findings:(target.paths ?? [target.path]).map(path=>({severity:'P0',code:'unsupported-high-risk-surface',path}))}};
   let next=0;
   const objects=new Map(), id=()=>(++next).toString(16).padStart(40,'0');
   const tree=(prefix,withChanges,current)=>{
@@ -75,13 +180,39 @@ for(const target of targets)test('only a complete unchanged merge of #'+target.p
   assert.ok(firstInstallRequest({...scope,integration})?.includes('Head '+sourceHead));
   assert.equal(firstInstallRequest({...scope,integration:{...integration}}),null);
   assert.equal(firstInstallRequest({...scope,integration,baseSha:prior}),null);
+  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal) {
+    const {prNumber,branch,analysis}=scope;
+    const bound={...scope,integration};
+    const created_at='2026-12-28T00:00:00Z',answered='2026-12-28T00:01:00Z';
+    t.mock.method(Date,'now',()=>Date.parse(answered)+1000);
+    const owner={id:1,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
+      created_at,updated_at:created_at,body:firstInstallRequest(bound)};
+    const reply={id:2,user:{login:'chatgpt-codex-connector[bot]',type:'Bot',id:199175422},
+      performed_via_github_app:{id:1144995,slug:'chatgpt-codex-connector'},
+      created_at:answered,updated_at:answered,resolved_commit_id:sourceHead,
+      body:"Codex Review: Didn't find any major issues. Reviewed commit: "+sourceHead};
+    const run=(change={})=>adjudicateFirstInstall({...bound,comments:[owner,reply],...change});
+    assert.equal(run().valid,true);
+
+    const [a,b,c]=analysis.findings;
+    for(const findings of (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
+      assert.equal(firstInstallRequest({...bound,analysis:{...analysis,findings}}),null);
+    }
+    for(const change of [{prNumber:3778},{branch:branch+'x'},{files:scope.files.slice(1)},
+      {comments:[{...owner,updated_at:answered},reply]},
+      {integration:null},{sourceHead:pinned,integration:null},{comments:[owner,owner,reply]},
+      {comments:[{...owner,body:owner.body.replace(baseSha,prior)},owner,reply]},
+      {comments:[owner,{...reply,performed_via_github_app:null}]}])assert.equal(run(change).valid,false);
+    t.mock.method(Date,'now',()=>Date.parse('2026-12-30T20:25:00Z'));
+    assert.equal(run().valid,false);
+  }
   const head=read('commits/'+sourceHead), root=read('trees/'+head.tree.sha);
   head.parents.reverse();assert.equal(await run(),null);head.parents.reverse();
   root.truncated=true;assert.equal(await run(),null);root.truncated=false;
   root.tree.pop();assert.equal(await run(),null);
   root.tree.push({path:'unchanged',type:'blob',mode:'100644',sha:'8'.repeat(40)});
   let leaf=root;
-  for(const name of target.path.split('/')){
+  for(const name of (target.path ?? target.paths[0]).split('/')){
     leaf=leaf.tree.find(e=>e.path===name);
     if(leaf.type==='tree')leaf=read('trees/'+leaf.sha);
   }

@@ -527,6 +527,7 @@ const NO_RUNTIME_EXACT = new Set([
   // #1574 attended deployment inputs, on-demand tools and offline test.
   // Sync must never install, sign, enrol or launch the separate release service.
   'scripts/sovereign-commander-reviewer-install.mjs',
+  'scripts/sovereign-commander-reviewer-approval.mjs',
   'scripts/windows/confirm-sovereign-reviewer-first-install.ps1',
   'scripts/windows/install-sovereign-signer-deposit-v1.ps1',
   'scripts/reviewer-release-service.mjs',
@@ -609,7 +610,11 @@ const NO_RUNTIME_EXACT = new Set([
   // launcher or invokes inference; their existing installation gates remain.
   'scripts/sovereign-high-risk-advisory-launcher-v1.mjs',
   'scripts/sovereign-high-risk-advisory-v1.mjs',
+  // The existing elevated boot installer loads this exact preparation helper.
+  // Source sync does not run the installer, migrate tasks or authorize reboot.
   'scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1',
+  'scripts/windows/prepare-sovereign-prelogin-v1.ps1',
+  'scripts/windows/prepare-sovereign-prelogin-v1.test.ps1',
   // Exact test fixtures have no production caller. Do not generalize this
   // allowance to neighboring native sources or PowerShell scripts.
   'scripts/fixtures/sovereign-directory-package-fixture-v1.mjs',
