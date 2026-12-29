@@ -163,7 +163,21 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
             Initialize-StephanosCanonicalNodeIdentityV1
             $tailCode = [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::ObserveTailscale(
                 [uint32]$tailPid, [long]$tail[0].CreationDate.ToUniversalTime().Ticks)
-            if ($tailCode -cne '') { throw 'OWNER_TAILNET_NATIVE_UNPROVEN' }
+            if ($tailCode -cne '') {
+                # Keep every failure terminal. Never forward a raw native response.
+                switch -CaseSensitive ($tailCode) {
+                    'OWNER_PROCESS_BIRTH_UNAVAILABLE' { throw 'OWNER_TAILNET_PROCESS_BIRTH_UNAVAILABLE' }
+                    'OWNER_NATIVE_ACCESS_DENIED' { throw 'OWNER_TAILNET_NATIVE_ACCESS_DENIED' }
+                    'OWNER_NATIVE_OPEN_FAILED' { throw 'OWNER_TAILNET_NATIVE_OPEN_FAILED' }
+                    'OWNER_NATIVE_PROCESS_EXITED' { throw 'OWNER_TAILNET_NATIVE_PROCESS_EXITED' }
+                    'OWNER_NATIVE_QUERY_UNAVAILABLE' { throw 'OWNER_TAILNET_NATIVE_QUERY_UNAVAILABLE' }
+                    'OWNER_NATIVE_BIRTH_UNPROVEN' { throw 'OWNER_TAILNET_NATIVE_BIRTH_UNPROVEN' }
+                    'OWNER_NATIVE_BIRTH_MISMATCH' { throw 'OWNER_TAILNET_NATIVE_BIRTH_MISMATCH' }
+                    'OWNER_NATIVE_IMAGE_UNPROVEN' { throw 'OWNER_TAILNET_NATIVE_IMAGE_UNPROVEN' }
+                    'OWNER_NATIVE_IMAGE_MISMATCH' { throw 'OWNER_TAILNET_NATIVE_IMAGE_MISMATCH' }
+                }
+                throw 'OWNER_TAILNET_NATIVE_UNPROVEN'
+            }
         }
     }
     try { $rows = @(Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + [string]$owners[0])) }
