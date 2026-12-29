@@ -115,7 +115,7 @@ const tailQuery={
 const serviceCheck={
   "prNumber": 3807,
   "branch": "codex/1574-tailnet-service-observation",
-  "sourceHead": "4f5df6b4aae86b9ffb7f03e6d9fbd6d5fa88dcfd",
+  "sourceHead": "947a9669d2f8b78a66265502647fb644b1bf4d0e",
   "qualificationBase": "f8e45e255aa3dc4cdde71e3c9c4c0481cd53d84f",
   "files": [
     "scripts/sovereign-maintenance-owner-observation-v2.mjs",
