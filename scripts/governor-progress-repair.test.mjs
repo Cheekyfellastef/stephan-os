@@ -1977,3 +1977,68 @@ test('zero-byte governor recovery preserves exact unknown custody and requires a
   for(const row of result){assert.equal(row.recovered,false,row.mode);if(row.mode!=='valid'){assert.ok(row.length<=2,row.mode);assert.equal(row.second,false,row.mode)}}
   const valid=result.at(-1);assert.ok(valid.length>2);assert.equal(valid.firstCensuses,3);assert.equal(valid.held,true);assert.equal(valid.local,false);assert.equal(valid.heavy,false);assert.equal(valid.known,false);assert.equal(valid.history,'UNKNOWN');assert.equal(valid.emptyOriginal,true);assert.equal(valid.second,true);
 });
+
+const witnessPath=fileURLToPath(new URL('./windows/GovernorSessionZeroWitnessV1.cs',import.meta.url));
+test('Session 0 witness has only negative observation authority',async()=>{
+  const source=await readFile(witnessPath,'utf8');
+  assert.doesNotMatch(source,/Process\.Start|TerminateProcess|WriteProcessMemory|SetSecurityInfo|CreateOrOpen|Console\.|System\.IO\.File|AdjustTokenPrivileges|RegistryKey/);
+  for(const token of ['SessionId=0','OpenProcess(0x101000,false','prior.Command!=row.Command','!Match(pins[row.Pid],row)','MemoryMappedFile.CreateNew','args.Length!=0','ElapsedMilliseconds<120000']) assert.ok(source.includes(token),token);
+  const census=caretaker.slice(caretaker.indexOf('function Get-VrResourceGovernorProcesses {'),caretaker.indexOf('function Test-VrResourceGovernorProcessIdentity {'));
+  assert.match(census,/Test-GovernorSessionZeroAccessDeniedV1[\s\S]*Get-GovernorOpaquePowerShellRowV1[\s\S]*Assert-GovernorSessionZeroExclusionsV1[\s\S]*vrGovernorInventoryComplete = \$true/);
+  assert.match(caretaker,/if\(\$h -eq \[IntPtr\]::Zero\)\{return \(\$code -eq 5\)\}/);
+  assert.match(caretaker,/stamp -ne \$again[\s\S]*inverse -ne \(-bnot \$stamp\)[\s\S]*stamp -le \$Started[\s\S]*stamp -gt \$now/);
+});
+
+test('Session 0 witness compiles on Framework and refuses possible governor commands without starting the observer',{skip:!windows},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'governor-observer-'));
+  try {
+    const fixture=join(dir,'fixture.cs'),exe=join(dir,'fixture.exe');
+    await writeFile(fixture,String.raw`
+class WitnessFixture {
+  static int Main() {
+    foreach(string line in new[]{null,""," ","x\0y","RUN-VR-RESOURCE-GOVERNOR.PS1","c:\\run-vr-resource-governor -Action Watch",new string('x',32761)})
+      if(GovernorSessionZeroWitnessV1.Excluded(line)) return 1;
+    return GovernorSessionZeroWitnessV1.Excluded("powershell.exe -File Other.ps1")?0:2;
+  }
+}`);
+    const compile=spawnSync('C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe',
+      ['/nologo','/platform:x64','/r:System.Management.dll','/main:WitnessFixture','/out:'+exe,witnessPath,fixture],{encoding:'utf8',timeout:30000});
+    assert.equal(compile.status,0,compile.stdout+compile.stderr);
+    assert.equal(spawnSync(exe,[],{timeout:5000}).status,0);
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+test('Session 0 requires a fresh exclusion for every denied row and never adopts them',{skip:!windows},()=>{
+  const result=run(opaqueCensusNoEffects+String.raw`
+    $powershellExecutable='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+    $vrGovernorScriptPattern='run-vr-resource-governor'
+    function Get-CimInstance {
+      foreach($i in 42,43){[pscustomobject]@{ProcessId=[uint32]$i;Name='powershell.exe';CreationDate=[DateTime]::UtcNow.AddMinutes(-1);SessionId=[uint32]0;CommandLine=$null;ExecutablePath=$null}}
+    }
+    function Test-GovernorSessionZeroAccessDeniedV1 {param($Row) return ($Row.SessionId -eq 0)}
+    function Assert-GovernorSessionZeroExclusionsV1 {
+      param($Rows,$Observation,$Started)
+      $script:seen++
+      if($Rows.Count -ne 2 -or $Rows[0].ProcessId -ne 42 -or $Rows[1].ProcessId -ne 43 -or $Started -le 0 -or $script:seen -ne 2){throw 'UNPROVEN'}
+    }
+    $script:seen=0
+    $out=foreach($i in 1,2,3){
+      $found=@(Get-VrResourceGovernorProcesses)
+      [pscustomobject]@{complete=$script:vrGovernorInventoryComplete;count=$found.Count;calls=$script:seen}
+    }
+    $out|ConvertTo-Json -Compress`,[caretaker]);
+  assert.deepEqual(result,[{complete:false,count:0,calls:1},{complete:true,count:0,calls:2},{complete:false,count:0,calls:3}]);
+});
+
+test('Session 0 rejects user-owned, writable, inherited and extra observer ACLs',{skip:!windows},()=>{
+  const result=run(String.raw`
+    $reader='S-1-5-21-111-222-333-444'
+    $good='O:BAD:P(A;;0xf000f;;;BA)(A;;0x20004;;;'+$reader+')'
+    $out=foreach($sddl in @($good,$good.Replace('O:BA','O:'+$reader),$good.Replace('20004','20006'),$good.Replace('D:P','D:'),($good+'(A;;0x4;;;WD)'))){
+      $sec=[IO.MemoryMappedFiles.MemoryMappedFileSecurity]::new()
+      $sec.SetSecurityDescriptorSddlForm($sddl)
+      try {Assert-GovernorWitnessSecurityV1 $sec $reader; $true}catch{$false}
+    }
+    $out|ConvertTo-Json -Compress`,[caretaker]);
+  assert.deepEqual(result,[true,false,false,false,false]);
+});
