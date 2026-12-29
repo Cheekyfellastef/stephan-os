@@ -163,6 +163,21 @@ const parentPid={
     "scripts/windows/stephanos-core-process-observation.ps1"
   ]
 };
+const witness={
+  "prNumber": 3824,
+  "branch": "codex/1574-session-zero-governor-witness",
+  "sourceHead": "e015aa83cfe0685ef61eebc3e85f6d92aaa90569",
+  "qualificationBase": "dfc64450d585c3e9561e3beb19e0a4543fbb1a6f",
+  "files": [
+    "scripts/governor-progress-repair.test.mjs",
+    "scripts/windows/GovernorSessionZeroWitnessV1.cs",
+    "scripts/windows/run-sovereign-commander-hidden.ps1"
+  ],
+  "paths": [
+    "scripts/windows/GovernorSessionZeroWitnessV1.cs",
+    "scripts/windows/run-sovereign-commander-hidden.ps1"
+  ]
+};
 const governor={
   "prNumber": 3740,
   "branch": "fix/issue-2961-zero-byte-governor-custody-20261224",
@@ -190,7 +205,7 @@ const sharedRpc={
     "integrations/openclaw/stephanos-builder-provider/index.js"
   ]
 };
-for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck,serviceRefusal,parentPid,sharedRpc,governor])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
+for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck,serviceRefusal,parentPid,sharedRpc,governor,witness])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
   const prior=target.qualificationBase ?? '487e524322210174a5aeff3acb017baa6f7ff5b5';
   const pinned=target.sourceHead, baseSha='b'.repeat(40), sourceHead='c'.repeat(40);
   const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,
@@ -224,7 +239,7 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
   assert.ok(firstInstallRequest({...scope,integration})?.includes('Head '+sourceHead));
   assert.equal(firstInstallRequest({...scope,integration:{...integration}}),null);
   assert.equal(firstInstallRequest({...scope,integration,baseSha:prior}),null);
-  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===sharedRpc || target===governor) {
+  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===sharedRpc || target===governor || target===witness) {
     const {prNumber,branch,analysis}=scope;
     const bound={...scope,integration};
     const created_at='2026-12-28T00:00:00Z',answered='2026-12-28T00:01:00Z';
@@ -239,7 +254,7 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
     assert.equal(run().valid,true);
 
     const [a,b,c]=analysis.findings;
-    for(const findings of (target===sharedRpc || target===governor) ? [[],[a,a],[{...a,path:target.files.find(path=>path!==a.path)}],[{...a,severity:"P1"}],[{...a,code:"other"}]] : (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
+    for(const findings of (target===sharedRpc || target===governor) ? [[],[a,a],[{...a,path:target.files.find(path=>path!==a.path)}],[{...a,severity:"P1"}],[{...a,code:"other"}]] : (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===witness) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
       assert.equal(firstInstallRequest({...bound,analysis:{...analysis,findings}}),null);
     }
     for(const change of [{prNumber:3778},{branch:branch+'x'},{files:scope.files.slice(1)},
