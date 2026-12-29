@@ -129,7 +129,24 @@ const serviceCheck={
     "scripts/windows/stephanos-core-process-observation.ps1"
   ]
 };
-for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
+const serviceRefusal={
+  "prNumber": 3811,
+  "branch": "fix/2573-service-binding-diagnostics-20261229",
+  "sourceHead": "ebddb6642e5badd144aeb30ae6e8dd2682662b1d",
+  "qualificationBase": "6efca373160d60cff5aff57b57fad06ad0576e28",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck,serviceRefusal])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
   const prior=target.qualificationBase ?? '487e524322210174a5aeff3acb017baa6f7ff5b5';
   const pinned=target.sourceHead, baseSha='b'.repeat(40), sourceHead='c'.repeat(40);
   const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,
@@ -163,7 +180,7 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
   assert.ok(firstInstallRequest({...scope,integration})?.includes('Head '+sourceHead));
   assert.equal(firstInstallRequest({...scope,integration:{...integration}}),null);
   assert.equal(firstInstallRequest({...scope,integration,baseSha:prior}),null);
-  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck) {
+  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal) {
     const {prNumber,branch,analysis}=scope;
     const bound={...scope,integration};
     const created_at='2026-12-28T00:00:00Z',answered='2026-12-28T00:01:00Z';
@@ -178,7 +195,7 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
     assert.equal(run().valid,true);
 
     const [a,b,c]=analysis.findings;
-    for(const findings of (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
+    for(const findings of (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
       assert.equal(firstInstallRequest({...bound,analysis:{...analysis,findings}}),null);
     }
     for(const change of [{prNumber:3778},{branch:branch+'x'},{files:scope.files.slice(1)},
