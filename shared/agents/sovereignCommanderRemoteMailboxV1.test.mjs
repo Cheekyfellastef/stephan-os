@@ -25,7 +25,7 @@ import { SPATIAL_PREPARE_ACTION, SPATIAL_PREPARE_SCHEMA, SPATIAL_PREPARE_MARKER,
   spatialPrepareBlockedV1 } from './sovereignSpatialWorkspaceV1.mjs';
 
 import {
-  governorConsentProgram, observerCommandValid, launchGovernorObserver,
+  daemonReviewPreview, governorConsentProgram, observerCommandValid, launchGovernorObserver,
   SOVEREIGN_COMMANDER_REMOTE_OPERATION,
   SOVEREIGN_COMMANDER_REMOTE_PLAN_MAX_STEPS,
   SOVEREIGN_COMMANDER_REMOTE_NETWORK_TIMEOUT_MS,
@@ -5659,4 +5659,29 @@ test('delayed observer poll records one terminal denial without launching or rep
   const next=selectNextBattleBridgeGitHubCommand([comment],{now,consumedRequestIds:new Set([c.requestId])});
   assert.equal(next.verdict,'NO_COMMAND_READY');
   assert.equal(next.terminalRejections.length,0);
+});
+
+
+test('daemon preservation admits only an exact standalone owner request', async () => {
+  const c = {...observerFixture(), remoteAction:'preserve-core-daemon', requestId:'preserve-core-daemon-0123456789-01'};
+  assert.equal(validateSovereignCommanderRemoteCommandShape(c).ok,true);
+  for (const mutation of [{path:'other'}, {branch:'dev'}, {requestId:'arbitrary'},
+    {operatorApproval:'pending'}, {remotePlan:['preserve-core-daemon']}, {expectedHead:'main'},
+    {expiresAt:new Date(Date.now()+90000).toISOString()}, {reviewIdentity:{}}, {command:'other'}]) {
+    assert.equal(validateSovereignCommanderRemoteCommandShape({...c,...mutation}).ok,false);
+  }
+  const denied = await executeSovereignCommanderRemoteOnBattleBridge(c,{
+    spawnSyncFn:(_exe,args)=>({status:0,stdout:args.includes('branch')?'main':'b'.repeat(40)}),
+    fetchFn:()=>assert.fail('no HTTP fallback'),
+  });
+  assert.equal(denied.blocker,'SOVEREIGN_COMMANDER_REMOTE_HEAD_MISMATCH');
+});
+
+test('daemon review shows changed lines only and rejects unsafe or overlarge input',()=>{
+  const base='existing\nbefore\nlast\n';
+  assert.equal(daemonReviewPreview(base,'existing\nafter\nlast\n'),'- 2  before\r\n+ 2  after');
+  for(const candidate of [base,'existing\nlast\n','a'.repeat(501)+'\n','no newline',
+    'a\n'.repeat(130),'token = value\n','path = C:\\Users\\Someone\n','unsafe\u202e\n','x\0y\n']) {
+    assert.equal(daemonReviewPreview(base,candidate),null);
+  }
 });

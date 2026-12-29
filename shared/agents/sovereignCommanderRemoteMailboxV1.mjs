@@ -5,7 +5,7 @@ import { types as uiHealthTypes } from 'node:util';
 import { projectMaintenanceCustodyVisibilityV1, maintenanceCustodyVisibilityLightV1 } from './maintenanceCustodyVisibilityV1.mjs';
 import { parseWindowsCalibrationRemoteV1 } from './sovereignWindowsCalibrationRemoteV1.mjs';
 import { validateSovereignWindowsReviewIdentityV1 } from './sovereignCommanderV1.mjs';
-import { readFileSync, existsSync, lstatSync, opendirSync } from 'node:fs';
+import { realpathSync, readFileSync, existsSync, lstatSync, opendirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
@@ -172,8 +172,165 @@ export function launchGovernorObserver(c) {
   } catch {return held('EXECUTION_UNPROVEN')}
 }
 
+// #2961. Only the locally reviewed daemon can leave this machine. The
+// authenticated mailbox owns replay protection. Protected merge stays separate.
+const PRESERVE_DAEMON = 'preserve-core-daemon';
+const daemonPath = 'scripts/stephanos-core-daemon.mjs';
+const daemonBaseBlob = 'edbe1141971c041f0c9dc011f872c4e630047a5c';
+function daemonRequestValid(c, now = Date.now()) {
+  if (c?.remoteAction !== PRESERVE_DAEMON || typeof c.requestId !== 'string' ||
+      !/^preserve-core-daemon-[a-z0-9-]{8,60}$/.test(c.requestId)) return false;
+  return observerCommandValid({ ...c, remoteAction: GOVERNOR_OBSERVER_ACTION,
+    requestId: 'governor-observer-' + c.requestId.slice('preserve-core-daemon-'.length) }, now);
+}
+
+const daemonBlob = bytes => createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+export function daemonReviewPreview(base, candidate) {
+  if (typeof base !== 'string' || typeof candidate !== 'string' ||
+      base === candidate || candidate.length > 100000 || !candidate.endsWith('\n') ||
+      /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\p{Cf}]/u.test(candidate)) return null;
+  const a = base.split('\n'), b = candidate.split('\n');
+  if (a.length > 2000 || b.length > 2000) return null;
+  const table = Array.from({length:a.length+1}, () => new Uint16Array(b.length+1));
+  for (let i=a.length-1;i>=0;i--) for (let j=b.length-1;j>=0;j--)
+    table[i][j] = a[i]===b[j] ? table[i+1][j+1]+1 : Math.max(table[i+1][j],table[i][j+1]);
+  const lines = [], added = [];
+  for (let i=0,j=0;i<a.length || j<b.length;) {
+    if (i<a.length && j<b.length && a[i]===b[j]) { i++; j++; continue; }
+    if (j===b.length || (i<a.length && table[i+1][j]>=table[i][j+1])) {
+      lines.push('- '+(i+1)+'  '+a[i++]);
+    } else {
+      added.push(b[j]);
+      lines.push('+ '+(j+1)+'  '+b[j++]);
+    }
+  }
+  if (!added.length || lines.length>120 || lines.some(l=>l.length>500) ||
+      /(?:private key|bearer\s|password|api[_-]?key|secret|token|authorization|[A-Za-z0-9+/_=-]{48,}|[A-Z]:\\Users\\|updatedAtUtc\s*[:=].*new Date.*governor)/i.test(added.join('\n'))) return null;
+  const preview = lines.join('\r\n');
+  return preview.length<=16000 ? preview : null;
+}
+
+const daemonDialog = String.raw`
+$ErrorActionPreference='Stop'
+if(-not [Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0){exit 2}
+$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){exit 2}
+Add-Type -AssemblyName System.Windows.Forms
+$view=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+$form=New-Object Windows.Forms.Form
+$form.Text='Stephanos | Review core daemon changes before public release'
+$form.Width=940
+$form.Height=660
+$form.StartPosition='CenterScreen'
+$box=New-Object Windows.Forms.TextBox
+$box.Multiline=$true
+$box.ReadOnly=$true
+$box.ScrollBars='Vertical'
+$box.Dock='Fill'
+$box.Text=$view
+$buttons=New-Object Windows.Forms.FlowLayoutPanel
+$buttons.Dock='Bottom'
+$buttons.Height=54
+$cancel=New-Object Windows.Forms.Button
+$cancel.Text='Cancel'
+$cancel.DialogResult='Cancel'
+$publish=New-Object Windows.Forms.Button
+$publish.AutoSize=$true
+$publish.Text='I reviewed the changes. Publish only this file to a public GitHub branch'
+$publish.DialogResult='OK'
+$buttons.Controls.Add($cancel)
+$buttons.Controls.Add($publish)
+$form.Controls.Add($box)
+$form.Controls.Add($buttons)
+$form.CancelButton=$cancel
+$form.ActiveControl=$cancel
+$clock=New-Object Windows.Forms.Timer
+$clock.Interval=90000
+$clock.Add_Tick({$form.Close()})
+$clock.Start()
+try {if($form.ShowDialog() -ne 'OK'){exit 3}} finally {$clock.Dispose();$form.Dispose()}
+exit 0
+`;
+
+function preserveCoreDaemon(c) {
+  const held = reason => Object.freeze({ok:false, verdict:'BLOCKED', operation:c.operation,
+    requestId:c.requestId, blocker:'DAEMON_PRESERVATION_'+reason});
+  if (process.platform!=='win32' || !daemonRequestValid(c)) return held('NOT_ADMITTED');
+  let phase='SOURCE_UNPROVEN';
+  try {
+    const repo=resolve(process.env.USERPROFILE,'Documents','GitHub','stephan-os');
+    if (!/^C:\\Users\\[^\\]+\\Documents\\GitHub\\stephan-os$/i.test(repo)) return held('ROOT_INVALID');
+    const env=createBattleBridgeMinimalChildEnvironment(process.env);
+    const gitEnv=createBattleBridgeMinimalChildEnvironment(process.env,{git:true});
+    const run=(exe,args,input='',timeout=9000)=>{
+      if (Date.now()+timeout>=Date.parse(c.expiresAt)) throw Error();
+      const r=spawnSync(exe,args,{input,cwd:root,env:exe===git?gitEnv:env,
+        timeout,maxBuffer:1024*1024,windowsHide:true,shell:false});
+      if (r.status!==0 || r.error || r.signal) throw Error();
+      return r.stdout;
+    };
+    const readGit=args=>run(git,['-C',repo,...args]);
+    const api=(path,body)=>JSON.parse(run('C:\\Program Files\\GitHub CLI\\gh.exe',
+      ['api','--hostname','github.com','repos/Cheekyfellastef/stephan-os/'+path,
+        ...(body?['--method','POST','--input','-']:[])],body?JSON.stringify(body):'').toString());
+    const main=c.expectedHead;
+    const base=readGit(['cat-file','blob',main+':'+daemonPath]);
+    if (daemonBlob(base)!==daemonBaseBlob) return held('BASE_CHANGED');
+    const read=()=>{
+      for (const path of [resolve(repo,'..','..','..'),resolve(repo,'..','..'),resolve(repo,'..'),repo,resolve(repo,'scripts')]) {
+        const d=lstatSync(path);
+        if (!d.isDirectory() || d.isSymbolicLink() || realpathSync.native(path)!==path) throw Error();
+      }
+      const path=resolve(repo,daemonPath);
+      const st=lstatSync(path);
+      if (!st.isFile() || st.nlink!==1 || st.size>110000 || realpathSync.native(path)!==path) throw Error();
+      const bytes=readFileSync(path);
+      if (!Buffer.from(bytes.toString()).equals(bytes)) throw Error();
+      if (readGit(['symbolic-ref','HEAD']).toString().trim()!=='refs/heads/main' ||
+          readGit(['rev-parse','HEAD']).toString().trim()!==main ||
+          readGit(['ls-files','--stage','--',daemonPath]).toString()!=='100644 '+daemonBaseBlob+' 0\t'+daemonPath+'\n') throw Error();
+      return bytes.toString().replaceAll('\r\n','\n');
+    };
+    const candidate=read(), preview=daemonReviewPreview(base.toString(),candidate);
+    if (!preview) return held('DIFF_NOT_ELIGIBLE');
+    const blob=daemonBlob(Buffer.from(candidate)), branch='repair/2961-core-'+blob;
+    const check=()=>{
+      if (read()!==candidate || api('git/ref/heads/main').object.sha!==main) throw Error();
+    };
+    check();
+    if (api('git/matching-refs/heads/'+branch).length!==0) return held('BRANCH_EXISTS');
+    const display=['Cheekyfellastef/stephan-os (PUBLIC)',daemonPath,'Base '+main,
+      'Candidate '+blob,'Cancel if any private data, unrelated changes or artificial freshness edits appear.',
+      'No merge, restart or local checkout change.','',preview].join('\r\n');
+    phase='LOCAL_REVIEW_NOT_CONFIRMED';
+    run(powershell,['-NoProfile','-NonInteractive','-STA','-Command',daemonDialog],
+      Buffer.from(display).toString('base64'),100000);
+    phase='SOURCE_CHANGED';
+    check();
+    const parent=api('git/commits/'+main);
+    if (parent.sha!==main || !SHA_PATTERN.test(parent.tree.sha)) throw Error();
+    phase='PUBLICATION_UNPROVEN';
+    const tree=api('git/trees',{base_tree:parent.tree.sha,
+      tree:[{path:daemonPath,mode:'100644',type:'blob',content:candidate}]});
+    if (!SHA_PATTERN.test(tree.sha) || tree.sha===parent.tree.sha) throw Error();
+    const commit=api('git/commits',{tree:tree.sha,parents:[main],message:'Preserve reviewed Battle Bridge daemon edits (#2961)'});
+    if (!SHA_PATTERN.test(commit.sha) || commit.tree.sha!==tree.sha || commit.parents.length!==1 ||
+        commit.parents[0].sha!==main || api('contents/'+daemonPath+'?ref='+commit.sha).sha!==blob) throw Error();
+    check();
+    phase='BRANCH_OUTCOME_UNKNOWN';
+    const ref=api('git/refs',{ref:'refs/heads/'+branch,sha:commit.sha});
+    if (ref.ref!=='refs/heads/'+branch || ref.object.sha!==commit.sha ||
+        api('git/ref/heads/'+branch).object.sha!==commit.sha) throw Error();
+    return Object.freeze({ok:true,verdict:'COMMAND_EXECUTION_COMPLETE',operation:c.operation,requestId:c.requestId,
+      result:{ok:true,remoteAction:PRESERVE_DAEMON,sourceHead:main,finalVerdict:'DAEMON_REVIEW_BRANCH_PRESERVED',
+        proofHash:hash(JSON.stringify([c.requestId,main,blob,commit.sha])),publicReceiptSafe:true,
+        vendorMeterRequired:false,mergeAuthority:false,sourceMutationAllowed:false,secretMaterialReturned:false}});
+  } catch {return held(phase);}
+}
+
 export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS = Object.freeze([
   GOVERNOR_OBSERVER_ACTION,
+  PRESERVE_DAEMON,
   'status',
   'private-mcp-parity-proof',
   'search-project',
@@ -2834,6 +2991,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
     const invalidAction = remotePlan.find((actionId) => (
       actionId === 'status'
       || actionId === GOVERNOR_OBSERVER_ACTION
+      || actionId === PRESERVE_DAEMON
       || actionId === 'reviewer-install-preflight'
       || actionId === SPATIAL_PREPARE_ACTION
       || actionId === 'sovereign-windows-reviewer-calibration'
@@ -2877,6 +3035,9 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
       requested: true,
       remoteAction,
     });
+  }
+  if (remoteAction === PRESERVE_DAEMON && !daemonRequestValid(command)) {
+    return fail('DAEMON_PRESERVATION_REQUEST_INVALID', { requested: true });
   }
   if (remoteAction === GOVERNOR_OBSERVER_ACTION && !observerCommandValid(command)) {
     return fail('GOVERNOR_OBSERVER_REQUEST_INVALID', { requested: true });
@@ -3012,6 +3173,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
 
 export function isTerminalizableSovereignCommanderRemoteBlocker(value) {
   return new Set([
+    'DAEMON_PRESERVATION_REQUEST_INVALID',
     'GOVERNOR_OBSERVER_REQUEST_INVALID',
     'SOVEREIGN_COMMANDER_REMOTE_FIELD_NOT_ALLOWED',
     'SOVEREIGN_COMMANDER_REMOTE_EXPECTED_HEAD_REQUIRED',
@@ -3618,6 +3780,7 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
   }
 
 
+  if (shape.command.remoteAction === PRESERVE_DAEMON) return preserveCoreDaemon(shape.command);
   if (shape.command.remoteAction === GOVERNOR_OBSERVER_ACTION) {
     return launchGovernorObserver(shape.command);
   }
