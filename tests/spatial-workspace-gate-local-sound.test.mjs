@@ -277,10 +277,15 @@ test('missing optional Gate cue does not block entry; delayed import cannot atta
   for(const mode of ['missing','normal','late']){
     let resolve,reject;const pending=new Promise((a,b)=>{resolve=a;reject=b;});
     const button={disabled:false},status={textContent:''};
-    let attached=0,frames=0,paused=0,disposed=0;
-    const adapter=instantiate({getElementById:id=>id.endsWith('once')?button:status},()=>pending);
+    let loads=0,attached=0,frames=0,paused=0,disposed=0;
+    const adapter=instantiate({getElementById:id=>id.endsWith('once')?button:status},()=>{loads++;return pending;});
     assert.equal(button.disabled,true);
+    assert.equal(loads,0,'optional module must not compete with startup');
+    assert.equal(adapter.updateFrame(camera,false),false);
+    assert.equal(loads,0,'outside Gate Room never starts the optional loader');
     assert.equal(adapter.updateFrame(camera,true),false);
+    assert.equal(adapter.updateFrame(camera,true),false);
+    assert.equal(loads,1,'one load only on first actual Gate frame');
     if(mode==='late')adapter.dispose();
     if(mode==='missing')reject(Error('missing optional module'));
     else resolve({attachGateSoundPreview(){attached++;return {updateFrame(){frames++;return true;},pause(){paused++;},dispose(){disposed++;}};}});
