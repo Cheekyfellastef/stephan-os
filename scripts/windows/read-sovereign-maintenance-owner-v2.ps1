@@ -183,7 +183,37 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
                 # Keep every failure terminal. Never forward a raw native response.
                 switch -CaseSensitive ($tailCode) {
                     'OWNER_PROCESS_BIRTH_UNAVAILABLE' { throw 'OWNER_TAILNET_PROCESS_BIRTH_UNAVAILABLE' }
-                    'OWNER_NATIVE_ACCESS_DENIED' { throw 'OWNER_TAILNET_NATIVE_ACCESS_DENIED' }
+                    'OWNER_NATIVE_ACCESS_DENIED' {
+                        # Diagnostic only. Never use service configuration as a substitute
+                        # for a native process handle, or disclose a path, SID or PID.
+                        try {
+                            $services = @(Get-CimInstance -ClassName Win32_Service -Filter "Name='Tailscale'" -ErrorAction Stop)
+                            $serviceBound = $services.Count -eq 1 -and $services[0].Name -ceq 'Tailscale' -and
+                                $services[0].State -ceq 'Running' -and [long]$services[0].ProcessId -eq $tailPid
+                            $accountBound = $serviceBound -and $services[0].StartName -in @('LocalSystem','NT AUTHORITY\SYSTEM')
+                            $imageBound = $accountBound -and $services[0].PathName -is [string] -and
+                                $services[0].PathName -match '\A(?:"C:\\Program Files\\Tailscale\\tailscaled\.exe"(?:[ \t]+[^\r\n]*)?|C:\\Program Files\\Tailscale\\tailscaled\.exe)\z'
+                        } catch { throw 'OWNER_TAILNET_DENIED_SERVICE_QUERY_FAILED' }
+                        if (-not $serviceBound) { throw 'OWNER_TAILNET_DENIED_SERVICE_UNBOUND' }
+                        if (-not $accountBound) { throw 'OWNER_TAILNET_DENIED_ACCOUNT_UNPROVEN' }
+                        if (-not $imageBound) { throw 'OWNER_TAILNET_DENIED_CONFIG_IMAGE_UNPROVEN' }
+                        $sidBound = $false
+                        try {
+                            $ownerSid = Invoke-CimMethod -InputObject $tail[0] -MethodName GetOwnerSid -ErrorAction Stop
+                            $sidBound = $null -ne $ownerSid.ReturnValue -and $ownerSid.ReturnValue -eq 0 -and $ownerSid.Sid -ceq 'S-1-5-18'
+                        } catch { $sidBound = $false }
+                        try {
+                            $last = @(Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + [string]$tailPid) -ErrorAction Stop)
+                            $stable = $last.Count -eq 1 -and [long]$last[0].ProcessId -eq $tailPid -and
+                                $last[0].Name -ceq 'tailscaled.exe' -and $last[0].CreationDate -is [datetime] -and
+                                $last[0].CreationDate.ToUniversalTime().Ticks -eq $tailBirth -and
+                                $last[0].ThreadCount -is [uint32] -and $last[0].ThreadCount -gt 0 -and
+                                (-not $last[0].ExecutablePath -or $last[0].ExecutablePath -ieq 'C:\Program Files\Tailscale\tailscaled.exe')
+                        } catch { throw 'OWNER_TAILNET_DENIED_RECHECK_FAILED' }
+                        if (-not $stable) { throw 'OWNER_TAILNET_DENIED_RECHECK_FAILED' }
+                        if ($sidBound) { throw 'OWNER_TAILNET_DENIED_CONFIG_AND_SYSTEM_SID_MATCH' }
+                        throw 'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN'
+                    }
                     'OWNER_NATIVE_OPEN_FAILED' { throw 'OWNER_TAILNET_NATIVE_OPEN_FAILED' }
                     'OWNER_NATIVE_PROCESS_EXITED' { throw 'OWNER_TAILNET_NATIVE_PROCESS_EXITED' }
                     'OWNER_NATIVE_QUERY_UNAVAILABLE' { throw 'OWNER_TAILNET_NATIVE_QUERY_UNAVAILABLE' }
