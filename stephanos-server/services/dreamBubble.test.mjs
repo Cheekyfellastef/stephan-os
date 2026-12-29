@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sampleDelay, collect, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
+import { journalCounts, governorHold, sampleDelay, collect, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
 
 const time = Date.parse('2026-12-28T12:01:00Z');
 function snapshot(now=time) {
@@ -71,8 +71,8 @@ test('enough distinct combinations for a full year of half-hour slots',()=>{
 test('read-only journal proof binds counts to source without returning idea text',async t=>{
   const opts=await setup(t);
   await collect(opts);
-  assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time,local:1,localMatching:1});
-  assert.deepEqual(readDreamCounts(opts.file,'b'.repeat(40)),{saved:1,matching:0,latest:null,local:1,localMatching:0});
+  assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time,local:1,localMatching:1,total:1,totalLocal:1,lastLocal:time});
+  assert.deepEqual(readDreamCounts(opts.file,'b'.repeat(40)),{saved:1,matching:0,latest:null,local:1,localMatching:0,total:1,totalLocal:1,lastLocal:time});
 });
 
 test('offline trigram sampling generates novel text and respects recent history',()=>{
@@ -89,7 +89,7 @@ test('procedural history is never counted as a local model save',async t=>{
   const db = new DatabaseSync(opts.file);
   try { db.exec("UPDATE ideas SET record=json_set(record,'$.source','procedural')"); }
   finally { db.close(); }
-  assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time,local:0,localMatching:0});
+  assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time,local:0,localMatching:0,total:1,totalLocal:0,lastLocal:null});
 });
 
 test('sampling rotates through quiet gaps without accepting sustained CPU pressure',()=>{
@@ -100,4 +100,29 @@ test('sampling rotates through quiet gaps without accepting sustained CPU pressu
   const accepts = busyMs => windows.some(ms=>quiet([[0,0]],[[ms<busyMs?40:95,100]]));
   assert.ok(accepts(20000));
   assert.equal(accepts(60000),false);
+});
+
+test('held journal readback survives restart, revision change and more than 48 slots',async t=>{
+  const opts=await setup(t);
+  const dir=join(opts.file,'..');
+  opts.file=join(dir,'spatial-dream-bubble-v1.sqlite');
+  assert.equal((await journalCounts(dir,opts.head)).total,0);
+  for (let i=0;i<51;i++){
+    const now=()=>time+i*1800000;
+    await collect({...opts,now,check:async()=>snapshot(now())});
+    if (!i) assert.equal((await journalCounts(dir,opts.head)).total,1);
+  }
+  const counts=await journalCounts(dir,'c'.repeat(40));
+  assert.equal(counts.total,51);
+  assert.equal(counts.totalLocal,51);
+  assert.equal(counts.saved,48);
+  assert.equal(counts.matching,0);
+  assert.equal(counts.lastLocal,time+50*1800000);
+});
+test('temporary native probe and active game remain blocked',()=>{
+  for (const [change,reason] of [[{nativeProbeCustodyHeld:true},'PROBE'],[{active:true},'GAME'],[{dependencyObservationKnown:false},'DEPENDENCY']]){
+    const g={...snapshot(Date.now()),...change};
+    assert.equal(eligible(g),false);
+    assert.equal(governorHold(g),reason);
+  }
 });
