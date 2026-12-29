@@ -97,7 +97,22 @@ const nativeDiagnosis={
     "scripts/windows/stephanos-core-process-observation.ps1"
   ]
 };
-for(const target of [...targets,reboot,listener,nativeDiagnosis])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
+const tailQuery={
+  "prNumber": 3805,
+  "branch": "codex/1574-tailnet-query-only",
+  "sourceHead": "5c1cc7e84bf4810aa43225b2253b968ea9dc9539",
+  "qualificationBase": "6f2c8f334f3c95435386c2e3db634561f4f2bc2d",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
   const prior=target.qualificationBase ?? '487e524322210174a5aeff3acb017baa6f7ff5b5';
   const pinned=target.sourceHead, baseSha='b'.repeat(40), sourceHead='c'.repeat(40);
   const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,
@@ -131,7 +146,7 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis])test('only a co
   assert.ok(firstInstallRequest({...scope,integration})?.includes('Head '+sourceHead));
   assert.equal(firstInstallRequest({...scope,integration:{...integration}}),null);
   assert.equal(firstInstallRequest({...scope,integration,baseSha:prior}),null);
-  if(target===reboot || target===listener || target===nativeDiagnosis) {
+  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery) {
     const {prNumber,branch,analysis}=scope;
     const bound={...scope,integration};
     const created_at='2026-12-28T00:00:00Z',answered='2026-12-28T00:01:00Z';
@@ -146,7 +161,7 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis])test('only a co
     assert.equal(run().valid,true);
 
     const [a,b,c]=analysis.findings;
-    for(const findings of (target===listener || target===nativeDiagnosis) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
+    for(const findings of (target===listener || target===nativeDiagnosis || target===tailQuery) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
       assert.equal(firstInstallRequest({...bound,analysis:{...analysis,findings}}),null);
     }
     for(const change of [{prNumber:3778},{branch:branch+'x'},{files:scope.files.slice(1)},
