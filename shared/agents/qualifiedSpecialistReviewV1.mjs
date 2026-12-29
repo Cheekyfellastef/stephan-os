@@ -830,7 +830,25 @@ const listenerTarget={
   ]
 };
 const listenerSubject='#1574 integrated listener qualified Windows-authority specialist review for #3801.';
-const targetFor = number => number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const nativeDiagnosisTarget={
+  "prNumber": 3803,
+  "branch": "codex/1574-tailnet-native-reasons",
+  "sourceHead": "14d50faeabb8e72db1bb8b3034bb17c62b8df416",
+  "qualificationBase": "20c8728411733a6bc62c16d5f87c26b39cc96701",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const nativeDiagnosisSubject='#1574 integrated native diagnosis qualified Windows-authority specialist review for #3803.';
+const targetFor = number => number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -845,6 +863,12 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===nativeDiagnosisTarget) {
+    return ['@codex review','',nativeDiagnosisSubject,
+      'Review the complete exact-head diff including fixed executable custody, native failure mapping, unchanged hold behavior, Core digest and Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
   if(target===listenerTarget) {
     return ['@codex review','',listenerSubject,
       'Review the complete exact-head diff including fixed executable custody, listener identity, token checks, observer digest and fixture isolation.',
@@ -871,6 +895,11 @@ export function adjudicateFirstInstall(input) {
   if(!original.required || original.valid || !(now>=start && now<end)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(input.prNumber===3803) {
+    if(!verifiedIntegration(input.integration,3803,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+nativeDiagnosisSubject)).length!==1) return original;
+  }
   if(input.prNumber===3801) {
     if(!verifiedIntegration(input.integration,3801,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
