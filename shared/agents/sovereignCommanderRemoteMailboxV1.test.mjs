@@ -25,7 +25,7 @@ import { SPATIAL_PREPARE_ACTION, SPATIAL_PREPARE_SCHEMA, SPATIAL_PREPARE_MARKER,
   spatialPrepareBlockedV1 } from './sovereignSpatialWorkspaceV1.mjs';
 
 import {
-  governorConsentProgram, observerCommandValid, launchGovernorObserver,
+  daemonReviewPreview, governorConsentProgram, observerCommandValid, launchGovernorObserver,
   SOVEREIGN_COMMANDER_REMOTE_OPERATION,
   SOVEREIGN_COMMANDER_REMOTE_PLAN_MAX_STEPS,
   SOVEREIGN_COMMANDER_REMOTE_NETWORK_TIMEOUT_MS,
@@ -5661,7 +5661,6 @@ test('delayed observer poll records one terminal denial without launching or rep
   assert.equal(next.terminalRejections.length,0);
 });
 
-import { daemonReviewPreview } from './sovereignCommanderRemoteMailboxV1.mjs';
 
 test('daemon preservation admits only an exact standalone owner request', async () => {
   const c = {...observerFixture(), remoteAction:'preserve-core-daemon', requestId:'preserve-core-daemon-0123456789-01'};
