@@ -101,8 +101,8 @@ function input(overrides = {}) {
 test('router preserves exact governor specialist source pin after metadata fail-closed correction', async () => {
   const reviewerSource = await readFile(new URL('./windowsAuthorityVrResourceGovernorReviewV1.mjs', import.meta.url), 'utf8');
   const routerSource = await readFile(new URL('./windowsAuthoritySpecialistReviewV1.mjs', import.meta.url), 'utf8');
-  assert.equal(gitBlobSha(reviewerSource), 'facf85d88fe8b3369c08068980a31a2e1cf74771');
-  assert.ok(routerSource.includes("const VR_RESOURCE_GOVERNOR_BLOB_SHA = 'facf85d88fe8b3369c08068980a31a2e1cf74771';"));
+  assert.equal(gitBlobSha(reviewerSource), 'b1dc335860bc0088bba8decd89756b85b340fa3a');
+  assert.ok(routerSource.includes("const VR_RESOURCE_GOVERNOR_BLOB_SHA = 'b1dc335860bc0088bba8decd89756b85b340fa3a';"));
   assert.ok(reviewerSource.includes('counts.P0 === 1'));
   assert.ok(reviewerSource.includes("analysis.verdict === 'findings'"));
 });
@@ -196,7 +196,7 @@ test('registry source pins the current bounded mailbox recovery blobs and grants
   assert.match(source, /2c4bcfe69f030071e0bbd278f7fd55b7da9a0cba/);
   assert.match(source, /b86ac43ed02f9742bc3213b1e847707f79a6153f/);
   assert.match(source, /f66cc26ef865bb840522b16cbb53f830f9499838/);
-  assert.match(source, /facf85d88fe8b3369c08068980a31a2e1cf74771/);
+  assert.match(source, /b1dc335860bc0088bba8decd89756b85b340fa3a/);
   assert.match(source, /1b103fda85c371a218f38f20fe5163ca3f5042bf/);
   assert.match(source, /sourceMutationAllowed:\s*false/);
   assert.match(source, /mergeAuthority:\s*false/);
@@ -997,9 +997,9 @@ test('specialist preflight rejects executable analysis P0 identity getters befor
   assert.notEqual(outcome.finalVerdict, verdict, 'benign extension does not force an unrelated rejection');
 });
 
-test('router admits the separately registered RDR2 #3710 governor source without granting runtime authority', async () => {
+for (const fixture of ['rdr2-3710', 'empty-3740']) test('router admits only registered governor source without runtime authority: ' + fixture, async () => {
   const path = 'scripts/windows/run-vr-resource-governor.ps1';
-  const content = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/rdr2-3710.ps1', import.meta.url), 'utf8');
+  const content = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/' + fixture + '.ps1', import.meta.url), 'utf8');
   const repository = 'Cheekyfellastef/stephan-os';
   const claim = {
     repository,
