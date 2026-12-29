@@ -1,6 +1,9 @@
 import { generateDream, MODEL } from './dreamLanguage.mjs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 import { mkdir, readFile, lstat, rename, writeFile, unlink } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -54,26 +57,58 @@ export function eligible(g, now = Date.now()) {
     && gpu.utilizationGpuPercent < 20 && Array.isArray(g.loadedModelsAfter);
 }
 
+// This lane is only for the in-process word sampler. An observation never
+// grants GPU use, model loading, controller actions or workspace changes.
+const observations = new WeakSet();
+export function idleObservation(value, now=Date.now()) {
+  const age=now-Date.parse(value?.observedAtUtc);
+  return value?.schemaVersion==='stephanos.gaming-resource-admission-observation.v1'
+    && value.readOnly===true && value.signalActive===false && value.preparePending===false
+    && value.overrideMode==='AUTO' && age>=0 && age<10000;
+}
+function permitted(value,now) {
+  return eligible(value,now) || (observations.has(value) && idleObservation(value,now));
+}
+const runFile=promisify(execFile);
+async function observeCpu(signal) {
+  const executable=join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+  const script=fileURLToPath(new URL('../../scripts/windows/run-vr-resource-governor.ps1',import.meta.url));
+  const {stdout}=await runFile(executable,['-NoProfile','-NonInteractive','-File',script,'-Action','ObserveAdmission'],
+    {windowsHide:true,timeout:10000,maxBuffer:8192,signal});
+  const observation=JSON.parse(stdout.replace(/^\uFEFF/,'').trim());
+  if (idleObservation(observation)) observations.add(Object.freeze(observation));
+  return observation;
+}
+
 function cpu() {
   return os.cpus().map(({ times }) => [times.idle, Object.values(times).reduce((a,b) => a+b,0)]);
 }
-export function quiet(before, after) {
+export function quiet(before, after, stats) {
   if (!before.length || before.length !== after.length) return false;
   const usage = after.map(([idle,total],i) => 1 - (idle-before[i][0])/(total-before[i][1]));
-  return usage.every(x => x >= 0 && x < .75) && usage.reduce((a,b) => a+b,0)/usage.length < .25;
+  if (!usage.every(x=>x>=0 && x<=1)) return false;
+  const mean=usage.reduce((a,b)=>a+b,0)/usage.length;
+  const peak=Math.max(...usage);
+  if (stats) {
+    stats.samples++;
+    stats.minMean=Math.min(stats.minMean,Math.round(mean*100));
+    stats.minPeak=Math.min(stats.minPeak,Math.round(peak*100));
+    if (mean<.25 && peak<.75) stats.quietSamples++;
+  }
+  return peak<.75 && mean<.25;
 }
 
 // One durable slot per half hour, including across restarts and overlapping hosts.
 // All generated text is inert. No commands, world writes, network fallback or publishing.
 export async function collect({ file, head, check, signal, now = Date.now }) {
   const initial = await check();
-  if (!eligible(initial, now()) || signal.aborted) return 'held';
+  if (!permitted(initial, now()) || signal.aborted) return 'held';
   const db = new DatabaseSync(file);
   const slot = Math.floor(now()/period);
   try {
     db.exec('CREATE TABLE IF NOT EXISTS ideas(slot INTEGER PRIMARY KEY, identity TEXT UNIQUE, record TEXT)');
     if (!db.prepare('INSERT OR IGNORE INTO ideas(slot) VALUES (?)').run(slot).changes) return 'already attempted';
-    // No outside inference, child processes or GPU allocation. Avoid the latest
+    // No outside inference or GPU allocation. Admission uses read-only observations. Avoid the latest
     // saved sentences. The unique identity index protects the full history.
     const n = db.prepare('SELECT count(*) AS n FROM ideas').get().n - 1;
     const category = categories[n % categories.length];
@@ -90,7 +125,7 @@ export async function collect({ file, head, check, signal, now = Date.now }) {
     source = idea ? MODEL : 'procedural';
     idea ??= seed(n);
     const final = await check();
-    if (!eligible(final, now()) || signal.aborted || Math.floor(now()/period) !== slot) {
+    if (!permitted(final, now()) || signal.aborted || Math.floor(now()/period) !== slot) {
       // This invocation inserted the reservation. Release only an empty slot
       // so a later eligible tick can resume without deleting saved concepts.
       db.prepare('DELETE FROM ideas WHERE slot=? AND identity IS NULL AND record IS NULL').run(slot);
@@ -161,11 +196,11 @@ export function governorHold(g) {
   if (!Number.isFinite(age) || age<0 || age>30000) return 'STALE_GOVERNOR';
   if (g.overrideMode!=='AUTO') return 'OVERRIDE';
   if (g.dependencyObservationKnown!==true) return 'DEPENDENCY';
-  if (g.gpuAfter?.utilizationGpuPercent>=20 || g.vramPressure===true || g.gpuAfter?.memoryFreeMiB<4096) return 'GPU';
+  if (g.gpuAfter?.utilizationGpuPercent>=20 || g.vramPressure===true || (Number.isFinite(g.gpuAfter?.memoryFreeMiB) && g.gpuAfter.memoryFreeMiB<4096)) return 'GPU';
   return 'GOVERNOR';
 }
 
-async function report(root,head,state,counts) {
+async function report(root,head,state,counts,stats) {
   const path = join(root,'status','spatial-dream-bubble-v1.json');
   // Preserve the previous tally as explicitly historical on a read error.
   if (!counts) {
@@ -176,7 +211,7 @@ async function report(root,head,state,counts) {
     } catch { /* no verified prior tally */ }
   }
   const temp = path + '.' + randomUUID();
-  await writeFile(temp,JSON.stringify({head,state,at:Date.now(),...counts}),{flag:'wx'});
+  await writeFile(temp,JSON.stringify({head,state,at:Date.now(),...counts,stats}),{flag:'wx'});
   try { await rename(temp,path); }
   finally { await unlink(temp).catch(()=>{}); }
 }
@@ -192,6 +227,7 @@ export async function offerDream({ root, head, signal, workerIdle }) {
   running = true;
   next = Date.now() + 120000;
   let state = 'HELD', verifiedDir, counts;
+  const stats={samples:0,quietSamples:0,minMean:100,minPeak:100,observations:0};
   try {
     const dir = getRuntimePath('dreams');
     if (resolve(root,'memory') !== dir) { state='ROOT'; return; }
@@ -199,21 +235,47 @@ export async function offerDream({ root, head, signal, workerIdle }) {
     const delay = sampleDelay(sampleIndex++);
     if (delay) await sleep(delay, null, {signal});
     if (signal.aborted) return;
-    let last = cpu();
+    let last = cpu(), probes=0;
     const check = async () => {
       const current = cpu(), previous = last;
       last = current;
       if (signal.aborted) return null;
       if (os.freemem() < 4 * 1024 ** 3) { state='RAM'; return null; }
-      if (!quiet(previous,current)) { state='CPU'; return null; }
+      if (!quiet(previous,current,stats)) { state='CPU'; return null; }
       if (!await workerIdle()) { state='WORKER'; return null; }
-      state = 'GOVERNOR_READ';
       let g;
       try {
-        g = JSON.parse((await readFile(join(root,'vr','vr-resource-governor-current.json'),'utf8')).replace(/^\uFEFF/,''));
-      } catch { return null; }
-      state = governorHold(g);
-      return g;
+        g=JSON.parse((await readFile(join(root,'vr','vr-resource-governor-current.json'),'utf8')).replace(/^\uFEFF/,''));
+      } catch { /* Direct CPU admission still requires a fresh, independent observation. */ }
+      if (eligible(g)) return g;
+      stats.inventoryHold=g ? governorHold(g) : 'GOVERNOR_READ';
+      const age=Date.now()-Date.parse(g?.updatedAtUtc);
+      if (age>=0 && age<=30000) {
+        if (g.active===true || g.prepareLeaseActive===true || ['GAMING','COOLDOWN','PREPARING'].includes(g.phase)) {
+          state='GAME'; return null;
+        }
+        if (g.overrideMode && g.overrideMode!=='AUTO') { state='OVERRIDE'; return null; }
+        if (g.vramPressure===true || g.gpuAfter?.utilizationGpuPercent>=20 || (Number.isFinite(g.gpuAfter?.memoryFreeMiB) && g.gpuAfter.memoryFreeMiB<4096)) {
+          state='GPU'; return null;
+        }
+      }
+      // A watcher file can be unavailable during a model inventory probe.
+      // Use the governor's own fresh CPU observation, never simulated GPU data.
+      state='GOVERNOR';
+      if (probes>=2 || signal.aborted) return null;
+      probes++;
+      stats.observations++;
+      let observation;
+      try { observation=await observeCpu(signal); }
+      catch { state='GOVERNOR_READ'; return null; }
+      if (observation?.signalActive===true || observation?.preparePending===true) {
+        state='GAME'; return null;
+      }
+      if (!idleObservation(observation) || signal.aborted) return null;
+      if (!await workerIdle()) { state='WORKER'; return null; }
+      if (os.freemem()<4*1024**3) { state='RAM'; return null; }
+      last=cpu();
+      return observation;
     };
     // Sample discrete windows. Never average a busy interval into a quiet
     // interval or carry a grant over from an earlier attempt.
@@ -224,8 +286,8 @@ export async function offerDream({ root, head, signal, workerIdle }) {
       }
       await sleep(1500,null,{signal});
       const initial=await check();
-      if (!eligible(initial)) {
-        if (['CPU','PROBE','GOVERNOR_READ'].includes(state) && !signal.aborted) continue;
+      if (!permitted(initial,Date.now())) {
+        if (state==='CPU' && !signal.aborted) continue;
         return;
       }
       state = 'JOURNAL';
@@ -236,10 +298,16 @@ export async function offerDream({ root, head, signal, workerIdle }) {
       let first = true;
       const verdict = await collect({ file, head, signal, check:async () => {
         if (first) { first = false; return initial; }
-        await sleep(1500,null,{signal});
-        return check();
+        // A burst immediately after the first observation must not cause
+        // more process launches. Re-sample before the second observation.
+        for (let i=0;i<5;i++) {
+          await sleep(1500,null,{signal});
+          const final=await check();
+          if (final || state!=='CPU' || signal.aborted) return final;
+        }
+        return null;
       } });
-      if (verdict==='held' && ['CPU','PROBE','GOVERNOR_READ'].includes(state) && !signal.aborted) continue;
+      if (verdict==='held' && state==='CPU' && probes===0 && !signal.aborted) continue;
       cache=undefined;
       if (verdict !== 'held') {
         state = verdict.startsWith('saved ') ? 'SAVED'
@@ -255,7 +323,7 @@ export async function offerDream({ root, head, signal, workerIdle }) {
         try { counts=await journalCounts(verifiedDir,head); }
         catch { state='JOURNAL'; }
       }
-      if (!signal.aborted) await report(root,head,state,counts);
+      if (!signal.aborted) await report(root,head,state,counts,stats);
     }
     finally { running = false; }
   }

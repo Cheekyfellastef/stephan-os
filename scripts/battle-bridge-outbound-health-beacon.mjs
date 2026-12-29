@@ -116,6 +116,18 @@ export function projectDreamSummary(value,head,now) {
     return history.countsObservedUtc ? {state:'HISTORICAL',...history} : null;
   if (!['ROOT','HELD','RAM','CPU','WORKER','PROBE','GOVERNOR_READ','DEPENDENCY','OVERRIDE','GOVERNOR','STALE_GOVERNOR','GAME','GPU','JOURNAL','SAVED','DUPLICATE','SLOT_USED'].includes(value.state)) return null;
   const result = {state:value.state,observedAtUtc:new Date(value.at).toISOString(),...history};
+  const stats=value.stats;
+  if (stats && [stats.samples,stats.quietSamples,stats.minMean,stats.minPeak,stats.observations]
+    .every(n=>Number.isInteger(n) && n>=0 && n<=100) && stats.samples>0
+    && stats.quietSamples<=stats.samples && stats.observations<=2) {
+    result.cpuSamples=stats.samples;
+    result.quietSamples=stats.quietSamples;
+    result.minimumMeanPercent=stats.minMean;
+    result.minimumPeakPercent=stats.minPeak;
+    result.directObservations=stats.observations;
+    if (['PROBE','DEPENDENCY','OVERRIDE','GAME','GPU','GOVERNOR_READ','GOVERNOR','STALE_GOVERNOR'].includes(stats.inventoryHold))
+      result.inventoryHold=stats.inventoryHold;
+  }
   if (Number.isInteger(value.saved) && value.saved >= 0 && value.saved <= 48
     && Number.isInteger(value.matching) && value.matching >= 0 && value.matching <= value.saved) {
     const local = value.local ?? 0;
