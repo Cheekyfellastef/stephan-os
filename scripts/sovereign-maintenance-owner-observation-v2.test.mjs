@@ -165,6 +165,13 @@ test('only Tailscale drops synchronization access and requires fresh thread evid
   assert.ok(source.includes('$after[0].CreationDate.ToUniversalTime().Ticks -ne $tailBirth'));
 });
 
+test('the exact helper fits Core’s 16 KiB limit with LF or CRLF', () => {
+  const lf = readFileSync(ownerScript, 'utf8').replaceAll('\r\n', '\n');
+  for (const source of [lf, lf.replaceAll('\n', '\r\n')]) {
+    assert.ok(Buffer.byteLength(source, 'utf8') <= 16384);
+  }
+});
+
 test('listener refusals retain closed diagnostic codes without changing historical receipts', () => {
   const source = readFileSync(ownerScript, 'utf8');
   const details = [
