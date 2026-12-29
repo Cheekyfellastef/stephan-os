@@ -69,12 +69,12 @@ internal static class GovernorSessionZeroWitnessV1 {
             String.Equals(path.ToString(),Image,StringComparison.OrdinalIgnoreCase) &&
             GetProcessId(h)==row.Pid && WaitForSingleObject(h,0)==258;
     }
-    static MemoryMappedFile PublishChannel(string name, SecurityIdentifier reader) {
+    internal static MemoryMappedFile PublishChannel(string name, SecurityIdentifier reader) {
         var acl=new MemoryMappedFileSecurity();
         acl.SetOwner(Admin);
         acl.SetAccessRuleProtection(true,false);
-        acl.AddAccessRule(new MemoryMappedFileAccessRule(Admin,MemoryMappedFileRights.FullControl,AccessControlType.Allow));
-        acl.AddAccessRule(new MemoryMappedFileAccessRule(reader,MemoryMappedFileRights.Read|MemoryMappedFileRights.ReadPermissions,AccessControlType.Allow));
+        acl.AddAccessRule(new AccessRule<MemoryMappedFileRights>(Admin,MemoryMappedFileRights.FullControl,AccessControlType.Allow));
+        acl.AddAccessRule(new AccessRule<MemoryMappedFileRights>(reader,MemoryMappedFileRights.Read|MemoryMappedFileRights.ReadPermissions,AccessControlType.Allow));
         // CreateNew rejects a pre-existing name. Never write into a client's object.
         return MemoryMappedFile.CreateNew(name,16,MemoryMappedFileAccess.ReadWrite,MemoryMappedFileOptions.None,acl,System.IO.HandleInheritability.None);
     }

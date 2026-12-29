@@ -1994,17 +1994,36 @@ test('Session 0 witness compiles on Framework and refuses possible governor comm
   try {
     const fixture=join(dir,'fixture.cs'),exe=join(dir,'fixture.exe');
     await writeFile(fixture,String.raw`
+using System;
+using System.IO.MemoryMappedFiles;
+using System.Security.Principal;
 class WitnessFixture {
   static int Main() {
     foreach(string line in new[]{null,""," ","x\0y","RUN-VR-RESOURCE-GOVERNOR.PS1","c:\\run-vr-resource-governor -Action Watch",new string('x',32761)})
       if(GovernorSessionZeroWitnessV1.Excluded(line)) return 1;
-    return GovernorSessionZeroWitnessV1.Excluded("powershell.exe -File Other.ps1")?0:2;
+    if(!GovernorSessionZeroWitnessV1.Excluded("powershell.exe -File Other.ps1")) return 2;
+    using(var id=WindowsIdentity.GetCurrent()) {
+      if(!new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator)) return 0;
+      string name=@"Local\Stephanos.TEST."+Guid.NewGuid().ToString("N");
+      using(var channel=GovernorSessionZeroWitnessV1.PublishChannel(name,id.User))
+      using(var writer=channel.CreateViewAccessor(0,16,MemoryMappedFileAccess.Write))
+      using(var reader=MemoryMappedFile.OpenExisting(name,MemoryMappedFileRights.Read|MemoryMappedFileRights.ReadPermissions))
+      using(var view=reader.CreateViewAccessor(0,16,MemoryMappedFileAccess.Read)) {
+        var security=reader.GetAccessControl();
+        if(!security.AreAccessRulesProtected || security.GetOwner(typeof(SecurityIdentifier)).Value!="S-1-5-32-544") return 3;
+        writer.Write(0,1234L);
+        writer.Write(8,~1234L);
+        if(view.ReadInt64(0)!=1234L || view.ReadInt64(8)!=~1234L) return 4;
+      }
+    }
+    return 0;
   }
 }`);
     const compile=spawnSync('C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe',
       ['/nologo','/platform:x64','/r:System.Management.dll','/main:WitnessFixture','/out:'+exe,witnessPath,fixture],{encoding:'utf8',timeout:30000});
     assert.equal(compile.status,0,compile.stdout+compile.stderr);
-    assert.equal(spawnSync(exe,[],{timeout:5000}).status,0);
+    const check=spawnSync(exe,[],{encoding:'utf8',timeout:5000});
+    assert.equal(check.status,0,check.stderr);
   } finally {await rm(dir,{recursive:true,force:true});}
 });
 
