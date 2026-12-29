@@ -901,8 +901,8 @@ const serviceRefusalTarget={
 const parentPidTarget={
   "prNumber": 3814,
   "branch": "codex/2573-tailnet-parent-observation",
-  "sourceHead": "aed97c1d998b4e10baaa57d6e991e12bc3239814",
-  "qualificationBase": "df790b889994f114162fa49a13f0dd7ba1e8e07f",
+  "sourceHead": "0e53e3869d4a85da51eec281f795edb56f18f465",
+  "qualificationBase": "535d6a574b892b951278e0ef7ef6903d6e8eec9b",
   "files": [
     "scripts/sovereign-maintenance-owner-observation-v2.mjs",
     "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
@@ -917,8 +917,23 @@ const parentPidTarget={
 };
 const serviceCheckSubject='#1574 integrated Tailscale service qualified Windows-authority specialist review for #3807.';
 const serviceRefusalSubject='#1574 integrated Tailscale service refusal qualified Windows-authority specialist review for #3811.';
-const parentPidSubject='#1574 integrated Tailscale parent PID observation qualified Windows-authority specialist review for #3814.';
-const targetFor = number => number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const parentPidSubject='#1574 renewed Tailscale parent PID observation qualified Windows-authority specialist review for #3814.';
+const sharedRpcTarget={
+  "prNumber": 3819,
+  "branch": "fix/1506-shared-rpc-20261229",
+  "sourceHead": "d0c447ec1f4d38b51f769a2c1b23d457a89852ba",
+  "qualificationBase": "a60ed8dd9a2de80f6eb309c4cd96d346e7bebd80",
+  "files": [
+    "integrations/openclaw/stephanos-builder-provider/index.js",
+    "scripts/chatgpt-shared-workspace-github-relay-core.mjs",
+    "shared/agents/chatGptParticipantBridgeV1.shared-conversation-relay.test.mjs"
+  ],
+  "paths": [
+    "integrations/openclaw/stephanos-builder-provider/index.js"
+  ]
+};
+const sharedRpcSubject='#1506 integrated OpenClaw RPC qualified Windows-authority specialist review for #3819.';
+const targetFor = number => number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -933,6 +948,12 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===sharedRpcTarget) {
+    return ['@codex review','',sharedRpcSubject,
+      'Review the complete exact-head diff including fixed executable and task authority, SDK callback, authentication, Windows exclusive publication, restart and concurrency safety, response correlation and no replay.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No live dispatch, deployment or authority change.'].join('\n');
+  }
   if(target===serviceCheckTarget) {
     return ['@codex review','',serviceCheckSubject,
       'Review the complete exact-head diff including fixed executable custody, service identity, read-only SID query, PID reuse, closed refusals, Core digest and Windows fixtures.',
@@ -989,6 +1010,11 @@ export function adjudicateFirstInstall(input) {
   if(!original.required || original.valid || !(now>=start && now<end)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(input.prNumber===3819) {
+    if(!verifiedIntegration(input.integration,3819,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+sharedRpcSubject)).length!==1) return original;
+  }
   if(input.prNumber===3807) {
     if(!verifiedIntegration(input.integration,3807,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
