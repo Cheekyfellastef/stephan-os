@@ -901,8 +901,8 @@ const serviceRefusalTarget={
 const parentPidTarget={
   "prNumber": 3814,
   "branch": "codex/2573-tailnet-parent-observation",
-  "sourceHead": "aed97c1d998b4e10baaa57d6e991e12bc3239814",
-  "qualificationBase": "df790b889994f114162fa49a13f0dd7ba1e8e07f",
+  "sourceHead": "0e53e3869d4a85da51eec281f795edb56f18f465",
+  "qualificationBase": "535d6a574b892b951278e0ef7ef6903d6e8eec9b",
   "files": [
     "scripts/sovereign-maintenance-owner-observation-v2.mjs",
     "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
@@ -917,7 +917,7 @@ const parentPidTarget={
 };
 const serviceCheckSubject='#1574 integrated Tailscale service qualified Windows-authority specialist review for #3807.';
 const serviceRefusalSubject='#1574 integrated Tailscale service refusal qualified Windows-authority specialist review for #3811.';
-const parentPidSubject='#1574 integrated Tailscale parent PID observation qualified Windows-authority specialist review for #3814.';
+const parentPidSubject='#1574 renewed Tailscale parent PID observation qualified Windows-authority specialist review for #3814.';
 const sharedRpcTarget={
   "prNumber": 3819,
   "branch": "fix/1506-shared-rpc-20261229",
