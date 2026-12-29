@@ -356,7 +356,7 @@ Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_QUERY_FAILED'
 $script:svcFail=$false
 $script:svc=[pscustomobject]@{Name='Tailscale';State='Running';ProcessId=21;StartName='Other';PathName='C:\\wrong.exe'}
 $row=$script:svc
-$script:svc=$null
+$script:svc=@()
 Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_ABSENT'
 $script:svc=@($row,$row)
 Assert-Held 'OWNER_TAILNET_DENIED_SERVICE_MULTIPLE'
