@@ -1686,3 +1686,14 @@ test('journal read errors retain only the dated tally, never fresh model proof',
   for(const change of [{totalLocal:91},{countAt:at+1},{total:-1},{total:1.25}])
     assert.equal(projectDreamSummary({...prior,...change},HEAD,at).totalIdeas,undefined);
 });
+
+test('CPU hold diagnostics publish only closed metrics',()=>{
+  const at=Date.now(),stats={samples:16,quietSamples:3,minMean:18,minPeak:44,observations:2,inventoryHold:'private',text:'private'};
+  const value={state:'CPU',head:HEAD,at,stats};
+  const r=projectDreamSummary(value,HEAD,at);
+  assert.equal(r.cpuSamples,16);
+  assert.equal(r.quietSamples,3);
+  assert.equal(JSON.stringify(r).includes('private'),false);
+  stats.observations=3;
+  assert.equal(projectDreamSummary(value,HEAD,at).cpuSamples,undefined);
+});

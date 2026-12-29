@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { journalCounts, governorHold, sampleDelay, collect, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
+import { idleObservation, journalCounts, governorHold, sampleDelay, collect, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
 
 const time = Date.parse('2026-12-28T12:01:00Z');
 function snapshot(now=time) {
@@ -125,4 +125,22 @@ test('temporary native probe and active game remain blocked',()=>{
     assert.equal(eligible(g),false);
     assert.equal(governorHold(g),reason);
   }
+});
+
+test('CPU admission requires fresh automatic game, headset and launch clearance',async t=>{
+  const idle={schemaVersion:'stephanos.gaming-resource-admission-observation.v1',observedAtUtc:new Date(time).toISOString(),
+    readOnly:true,signalActive:false,preparePending:false,overrideMode:'AUTO'};
+  assert.ok(idleObservation(idle,time));
+  for (const change of [{readOnly:false},{signalActive:true},{preparePending:true},{overrideMode:'FORCE_OFF'},
+    {signalActive:undefined},{overrideMode:'FORCE_ON'},{schemaVersion:'wrong'}])
+    assert.equal(idleObservation({...idle,...change},time),false);
+  for(const offset of [-1,10000]) assert.equal(idleObservation(idle,time+offset),false);
+  // An arbitrary receipt passed by a caller cannot substitute for the native probe.
+  assert.equal(await collect({...await setup(t),check:async()=>idle}),'held');
+});
+test('CPU diagnostics retain the original busy limits',()=>{
+  const stats={samples:0,quietSamples:0,minMean:100,minPeak:100};
+  assert.equal(quiet([[0,0]],[[75,100]],stats),false);
+  assert.equal(quiet([[0,0]],[[81,100]],stats),true);
+  assert.deepEqual(stats,{samples:2,quietSamples:1,minMean:19,minPeak:19});
 });
