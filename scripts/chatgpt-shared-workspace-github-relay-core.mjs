@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { link, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -43,6 +43,7 @@ import {
   listLatestSharedWorkspaceParticipantStatuses,
   resolveSharedWorkspacePath,
   validateSharedWorkspaceRecord,
+  validateSharedWorkspaceWriteAncestors,
   writeAtomicJson,
 } from '../shared/agents/sharedAgentWorkspaceStore.mjs';
 import {
@@ -758,6 +759,29 @@ function compactWriteResult(result = {}) {
   });
 }
 
+// Only new OpenClaw turns and send intents require create-only publication.
+async function createDispatchRecord(root, segments, record, options) {
+  const validation = validateSharedWorkspaceRecord(record, options);
+  if (!validation.valid) return { ok: false, reason: validation.refusalReason };
+  const target = resolveSharedWorkspacePath({ root, segments, repoRoot: options.repoRoot });
+  if (!target.ok) return { ok: false, reason: target.reason };
+  await mkdir(path.dirname(target.path), { recursive: true });
+  const initial = await validateSharedWorkspaceWriteAncestors(target);
+  if (!initial.ok) return initial;
+  const temp = target.path + '.' + randomUUID() + '.tmp';
+  const data = JSON.stringify(record) + '\n';
+  await writeFile(temp, data, { flag: 'wx', mode: 0o600, flush: true });
+  try {
+    const checked = await validateSharedWorkspaceWriteAncestors(target);
+    if (!checked.ok) return checked;
+    // A competing claim or unsupported hard links must never trigger a send.
+    await link(temp, target.path);
+    return { ok: true, reason: 'DISPATCH_RECORD_CREATED', bytes: Buffer.byteLength(data) };
+  } finally {
+    await unlink(temp);
+  }
+}
+
 async function persistOnce({
   workspaceRoot,
   repoRoot,
@@ -843,6 +867,7 @@ export async function runChatGptSharedWorkspaceGitHubRelay({
   paths = resolveChatGptSharedWorkspaceRelayPaths({ env }),
   adapter = createFixedChatGptSharedWorkspaceGitHubAdapter(),
   receiptExistsFn = defaultReceiptExists,
+  createDispatchRecordFn = createDispatchRecord,
   recordExistsFn = defaultWorkspaceRecordExists,
   readWorkspaceRecordFn = defaultWorkspaceRecordRead,
   readFileFn = readFile,
@@ -1112,8 +1137,8 @@ export async function runChatGptSharedWorkspaceGitHubRelay({
       } else if (existingTurn.reason === 'WORKSPACE_RECORD_NOT_FOUND') {
         if (request.boundedPayload?.requestedEntityId === 'openclaw') {
           try {
-            primaryWrite = await writeAtomicJsonFn(paths.workspaceRoot, turnSegments, turnRecord, {
-              repoRoot: paths.repoRoot, nowMs, durable: true, createOnly: true,
+            primaryWrite = await createDispatchRecordFn(paths.workspaceRoot, turnSegments, turnRecord, {
+              repoRoot: paths.repoRoot, nowMs,
             });
           } catch {
             primaryWrite = { ok: false, reason: 'OPENCLAW_TURN_CREATION_UNPROVEN', bytes: 0 };
@@ -1218,8 +1243,8 @@ export async function runChatGptSharedWorkspaceGitHubRelay({
               eventKind: 'status', summary: 'OpenClaw dispatch intent ' + digest(JSON.stringify(params)),
             });
             try {
-              const claim = await writeAtomicJsonFn(paths.workspaceRoot, segments, intent, {
-                repoRoot: paths.repoRoot, nowMs, durable: true, createOnly: true,
+              const claim = await createDispatchRecordFn(paths.workspaceRoot, segments, intent, {
+                repoRoot: paths.repoRoot, nowMs,
               });
               if (!claim.ok || claim.resumed) return hold;
               const check = await readWorkspaceRecordFn({

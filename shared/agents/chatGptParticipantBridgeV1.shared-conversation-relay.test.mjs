@@ -105,6 +105,7 @@ function relayOptions(workspace, request, writeResponse = () => ({ ok: true, rea
     recordExistsFn: workspace.recordExistsFn,
     readWorkspaceRecordFn: workspace.readWorkspaceRecordFn,
     writeAtomicJsonFn: workspace.writeAtomicJsonFn,
+    createDispatchRecordFn: workspace.writeAtomicJsonFn,
   };
 }
 
