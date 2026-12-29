@@ -18,6 +18,8 @@ namespace Stephanos {
         [DllImport("kernel32.dll", SetLastError=true)]
         static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
         [DllImport("kernel32.dll", SetLastError=true)]
+        static extern bool GetExitCodeProcess(IntPtr process, out uint status);
+        [DllImport("kernel32.dll", SetLastError=true)]
         static extern bool CloseHandle(IntPtr handle);
         public static string Observe(uint pid, long expectedCreatedUtcTicks) {
             return ObserveExact(pid, expectedCreatedUtcTicks, @"C:\Program Files\nodejs\node.exe");
@@ -27,18 +29,30 @@ namespace Stephanos {
         public static string ObserveTailscale(uint pid, long expectedCreatedUtcTicks) {
             return ObserveExact(pid, expectedCreatedUtcTicks, @"C:\Program Files\Tailscale\tailscaled.exe");
         }
+        private static string CheckLive(IntPtr process, bool tailnet) {
+            if (tailnet) {
+                // STILL_ACTIVE alone is ambiguous. The caller also rechecks a live
+                // thread count on the exact CIM birth after the native query.
+                uint status;
+                if (!GetExitCodeProcess(process, out status)) return "OWNER_NATIVE_QUERY_UNAVAILABLE";
+                return status == 259 ? "" : "OWNER_NATIVE_PROCESS_EXITED";
+            }
+            uint state = WaitForSingleObject(process, 0);
+            if (state == 0) return "OWNER_NATIVE_PROCESS_EXITED";
+            return state == 258 ? "" : "OWNER_NATIVE_QUERY_UNAVAILABLE";
+        }
         private static string ObserveExact(uint pid, long expectedCreatedUtcTicks, string expectedImage) {
             if (pid == 0 || pid > Int32.MaxValue || expectedCreatedUtcTicks <= 0 || expectedCreatedUtcTicks > DateTime.UtcNow.Ticks)
                 return "OWNER_PROCESS_BIRTH_UNAVAILABLE";
-            // Query-limited information and a zero-time liveness wait only.
-            // No debug privilege, VM read, termination, token or write access.
-            IntPtr process = OpenProcess(0x101000, false, pid);
+            // Only the fixed Tailscale service uses query-only access. Node
+            // still requires SYNCHRONIZE and both zero-time waits.
+            bool tailnet = expectedImage == @"C:\Program Files\Tailscale\tailscaled.exe";
+            IntPtr process = tailnet ? OpenProcess(0x1000, false, pid) : OpenProcess(0x101000, false, pid);
             if (process == IntPtr.Zero || process == new IntPtr(-1))
                 return Marshal.GetLastWin32Error() == 5 ? "OWNER_NATIVE_ACCESS_DENIED" : "OWNER_NATIVE_OPEN_FAILED";
             try {
-                uint state = WaitForSingleObject(process, 0);
-                if (state == 0) return "OWNER_NATIVE_PROCESS_EXITED";
-                if (state != 258) return "OWNER_NATIVE_QUERY_UNAVAILABLE";
+                string before = CheckLive(process, tailnet);
+                if (before != "") return before;
                 long created, exited, kernel, user;
                 if (!GetProcessTimes(process, out created, out exited, out kernel, out user))
                     return "OWNER_NATIVE_BIRTH_UNPROVEN";
@@ -51,9 +65,7 @@ namespace Stephanos {
                     return "OWNER_NATIVE_IMAGE_UNPROVEN";
                 if (!String.Equals(image.ToString(), expectedImage, StringComparison.OrdinalIgnoreCase))
                     return "OWNER_NATIVE_IMAGE_MISMATCH";
-                state = WaitForSingleObject(process, 0);
-                if (state == 0) return "OWNER_NATIVE_PROCESS_EXITED";
-                return state == 258 ? "" : "OWNER_NATIVE_QUERY_UNAVAILABLE";
+                return CheckLive(process, tailnet);
             } catch { return "OWNER_NATIVE_QUERY_UNAVAILABLE"; }
             finally { CloseHandle(process); }
         }
@@ -160,6 +172,10 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
             if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
                 throw 'OWNER_TAILNET_LIMITED_TOKEN_REQUIRED'
             }
+            $tailBirth = $tail[0].CreationDate.ToUniversalTime().Ticks
+            if ($tail[0].ThreadCount -isnot [uint32] -or $tail[0].ThreadCount -eq 0) {
+                throw 'OWNER_TAILNET_PROCESS_UNPROVEN'
+            }
             Initialize-StephanosCanonicalNodeIdentityV1
             $tailCode = [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::ObserveTailscale(
                 [uint32]$tailPid, [long]$tail[0].CreationDate.ToUniversalTime().Ticks)
@@ -177,6 +193,20 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
                     'OWNER_NATIVE_IMAGE_MISMATCH' { throw 'OWNER_TAILNET_NATIVE_IMAGE_MISMATCH' }
                 }
                 throw 'OWNER_TAILNET_NATIVE_UNPROVEN'
+            }
+            # A terminated process can return exit code 259. Require a fresh,
+            # unambiguous live process with the same identity after both checks.
+            try { $after = @(Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + [string]$tailPid) -ErrorAction Stop) }
+            catch { throw 'OWNER_CIM_PROCESS_QUERY_FAILED' }
+            if ($after.Count -ne 1 -or [long]$after[0].ProcessId -ne $tailPid -or
+                [string]$after[0].Name -cne 'tailscaled.exe' -or
+                $after[0].CreationDate -isnot [datetime] -or
+                $after[0].CreationDate.ToUniversalTime().Ticks -ne $tailBirth -or
+                $after[0].ThreadCount -isnot [uint32] -or $after[0].ThreadCount -eq 0) {
+                throw 'OWNER_TAILNET_PROCESS_UNPROVEN'
+            }
+            if ($after[0].ExecutablePath -and $after[0].ExecutablePath -ine 'C:\Program Files\Tailscale\tailscaled.exe') {
+                throw 'OWNER_TAILNET_IMAGE_MISMATCH'
             }
         }
     }
