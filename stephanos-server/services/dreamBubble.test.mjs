@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { idleObservation, journalCounts, governorHold, sampleDelay, collect, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
+import { samplerCapacity, idleObservation, journalCounts, governorHold, sampleDelay, collect, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
 
 const time = Date.parse('2026-12-28T12:01:00Z');
 function snapshot(now=time) {
@@ -143,4 +143,15 @@ test('CPU diagnostics retain the original busy limits',()=>{
   assert.equal(quiet([[0,0]],[[75,100]],stats),false);
   assert.equal(quiet([[0,0]],[[81,100]],stats),true);
   assert.deepEqual(stats,{samples:2,quietSamples:1,minMean:19,minPeak:19});
+});
+
+test('only the tiny CPU sampler can use a majority-free multicore window',()=>{
+  const room=(...loads)=>samplerCapacity(loads.map(()=>[0,0]),loads.map(load=>[100-load,100]));
+  assert.equal(room(29,28,28,31),'spare');
+  assert.equal(room(49,49,49,49),'spare');
+  assert.equal(room(50,50,50,50),false);
+  assert.equal(room(75,10,10,10),false);
+  assert.equal(room(30,30),false);
+  assert.equal(room(10,10,10,10),'quiet');
+  assert.equal(room(NaN,0,0,0),false);
 });
