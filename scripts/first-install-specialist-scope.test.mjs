@@ -163,6 +163,20 @@ const parentPid={
     "scripts/windows/stephanos-core-process-observation.ps1"
   ]
 };
+const selector={
+  "prNumber": 3858,
+  "branch": "dot/1574-native-profile-selector-disabled-20261230",
+  "sourceHead": "98f18f9c50efba6bc5d603edfa72dd6917dab953",
+  "qualificationBase": "76f867956dcbad962b9324feb69f9eb8735c6fca",
+  "path": "scripts/windows/ReviewerReleaseServiceV1.cs",
+  "files": [
+    "scripts/reviewer-release-service.mjs",
+    "scripts/sovereign-reviewer-first-commissioning.mjs",
+    "scripts/tests/ReviewerNativeProfileSelectorV1.test.mjs",
+    "scripts/windows/ReviewerReleaseServiceV1.cs",
+    "shared/agents/sovereignCalibrationV1.test.mjs"
+  ]
+};
 const witness={
   "prNumber": 3824,
   "branch": "codex/1574-session-zero-governor-witness",
@@ -205,7 +219,7 @@ const sharedRpc={
     "integrations/openclaw/stephanos-builder-provider/index.js"
   ]
 };
-for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck,serviceRefusal,parentPid,sharedRpc,governor,witness])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
+for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck,serviceRefusal,parentPid,sharedRpc,governor,witness,selector])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
   const prior=target.qualificationBase ?? '487e524322210174a5aeff3acb017baa6f7ff5b5';
   const pinned=target.sourceHead, baseSha='b'.repeat(40), sourceHead='c'.repeat(40);
   const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,
@@ -239,10 +253,10 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
   assert.ok(firstInstallRequest({...scope,integration})?.includes('Head '+sourceHead));
   assert.equal(firstInstallRequest({...scope,integration:{...integration}}),null);
   assert.equal(firstInstallRequest({...scope,integration,baseSha:prior}),null);
-  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===sharedRpc || target===governor || target===witness) {
+  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===sharedRpc || target===governor || target===witness || target===selector) {
     const {prNumber,branch,analysis}=scope;
     const bound={...scope,integration};
-    const created_at='2026-12-28T00:00:00Z',answered='2026-12-28T00:01:00Z';
+    const [created_at,answered]=target===selector?['2026-12-30T22:00:00Z','2026-12-30T22:01:00Z']:['2026-12-28T00:00:00Z','2026-12-28T00:01:00Z'];
     t.mock.method(Date,'now',()=>Date.parse(answered)+1000);
     const owner={id:1,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
       created_at,updated_at:created_at,body:firstInstallRequest(bound)};
@@ -254,7 +268,7 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
     assert.equal(run().valid,true);
 
     const [a,b,c]=analysis.findings;
-    for(const findings of (target===sharedRpc || target===governor) ? [[],[a,a],[{...a,path:target.files.find(path=>path!==a.path)}],[{...a,severity:"P1"}],[{...a,code:"other"}]] : (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===witness) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
+    for(const findings of (target===selector || target===sharedRpc || target===governor) ? [[],[a,a],[{...a,path:target.files.find(path=>path!==a.path)}],[{...a,severity:"P1"}],[{...a,code:"other"}]] : (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===witness) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
       assert.equal(firstInstallRequest({...bound,analysis:{...analysis,findings}}),null);
     }
     for(const change of [{prNumber:3778},{branch:branch+'x'},{files:scope.files.slice(1)},
@@ -262,7 +276,7 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
       {integration:null},{sourceHead:pinned,integration:null},{comments:[owner,owner,reply]},
       {comments:[{...owner,body:owner.body.replace(baseSha,prior)},owner,reply]},
       {comments:[owner,{...reply,performed_via_github_app:null}]}])assert.equal(run(change).valid,false);
-    t.mock.method(Date,'now',()=>Date.parse('2026-12-30T20:25:00Z'));
+    t.mock.method(Date,'now',()=>Date.parse(target===selector?'2026-12-31T21:35:00Z':'2026-12-30T20:25:00Z'));
     assert.equal(run().valid,false);
   }
   const head=read('commits/'+sourceHead), root=read('trees/'+head.tree.sha);

@@ -137,7 +137,12 @@ const fixtureHead = 'b'.repeat(40);
 function validateStatus(fields, { actualHead = fixtureHead, ancestor = fixtureBase, baseSha = fixtureBase } = {}) {
   return validatePostSyncPrChangedPaths({
     baseSha, headSha: fixtureHead,
-    execGit: (_git, args) => {
+    execGit: (git, args, options) => {
+      assert.equal(git, 'git');
+      assert.equal(options.timeout, 15_000);
+      assert.equal(options.maxBuffer, 4 * 1024 * 1024);
+      assert.equal(options.killSignal, 'SIGKILL');
+      assert.equal(options.shell, false);
       if (args[1] === 'rev-parse') return Buffer.from(actualHead + '\n');
       if (args[1] === 'merge-base') return Buffer.from(ancestor + '\n');
       assert.deepEqual(args, ['--no-replace-objects', 'diff', '--name-status', '-z', '--find-renames', baseSha, fixtureHead, '--']);
@@ -261,4 +266,29 @@ test('actual Git exact-base and head fixture keeps deletion and both rename path
     const wrong = validatePostSyncPrChangedPaths({ baseSha, headSha: baseSha, cwd: root }, postSyncContract);
     assert.equal(wrong.blocker, 'POST_SYNC_PR_HEAD_MISMATCH');
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('exact PR classifier refuses bounded Git timeouts without another invocation or authority', () => {
+  for (const failAt of [1, 2, 3]) {
+    let calls = 0;
+    const r = validatePostSyncPrChangedPaths({
+      baseSha: fixtureBase, headSha: fixtureHead,
+      execGit: (git, args, options) => {
+        calls++;
+        assert.equal(git, 'git');
+        assert.equal(options.timeout, 15_000);
+        assert.equal(options.maxBuffer, 4 * 1024 * 1024);
+        assert.equal(options.killSignal, 'SIGKILL');
+        assert.equal(options.shell, false);
+        if (calls === failAt) throw Object.assign(new Error('fixture timeout'), { code: 'ETIMEDOUT' });
+        if (args[1] === 'rev-parse') return Buffer.from(fixtureHead + '\n');
+        if (args[1] === 'merge-base') return Buffer.from(fixtureBase + '\n');
+        throw new Error('unexpected subsequent call');
+      },
+    }, postSyncContract);
+    assert.equal(r.ok, false);
+    assert.equal(r.blocker, 'POST_SYNC_PR_DIFF_READ_FAILED');
+    assert.equal(r.runtimeAuthority, false);
+    assert.equal(calls, failAt);
+  }
 });

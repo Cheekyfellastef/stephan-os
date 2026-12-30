@@ -135,7 +135,8 @@ export function validatePostSyncPrChangedPaths({ baseSha, headSha, cwd = process
   const sha = /^[a-f0-9]{40}$/;
   if (typeof baseSha !== 'string' || typeof headSha !== 'string' || !sha.test(baseSha) || !sha.test(headSha)) return fail('POST_SYNC_PR_IDENTITY_INVALID');
   const git = (...args) => execGit('git', ['--no-replace-objects', ...args], {
-    cwd, encoding: 'buffer', maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd, encoding: 'buffer', maxBuffer: 4 * 1024 * 1024,
+    timeout: 15_000, killSignal: 'SIGKILL', shell: false, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const readSha = (...args) => {
     const value = git(...args);

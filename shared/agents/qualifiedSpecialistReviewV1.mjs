@@ -918,6 +918,21 @@ const parentPidTarget={
 const serviceCheckSubject='#1574 integrated Tailscale service qualified Windows-authority specialist review for #3807.';
 const serviceRefusalSubject='#1574 integrated Tailscale service refusal qualified Windows-authority specialist review for #3811.';
 const parentPidSubject='#1574 renewed Tailscale parent PID observation qualified Windows-authority specialist review for #3814.';
+const selectorTarget={
+  "prNumber": 3858,
+  "branch": "dot/1574-native-profile-selector-disabled-20261230",
+  "sourceHead": "98f18f9c50efba6bc5d603edfa72dd6917dab953",
+  "qualificationBase": "76f867956dcbad962b9324feb69f9eb8735c6fca",
+  "path": "scripts/windows/ReviewerReleaseServiceV1.cs",
+  "files": [
+    "scripts/reviewer-release-service.mjs",
+    "scripts/sovereign-reviewer-first-commissioning.mjs",
+    "scripts/tests/ReviewerNativeProfileSelectorV1.test.mjs",
+    "scripts/windows/ReviewerReleaseServiceV1.cs",
+    "shared/agents/sovereignCalibrationV1.test.mjs"
+  ]
+};
+const selectorSubject='#1574 integrated native profile selector qualified Windows-authority specialist review for #3858.';
 const witnessTarget={
   "prNumber": 3824,
   "branch": "codex/1574-session-zero-governor-witness",
@@ -963,7 +978,7 @@ const sharedRpcTarget={
   ]
 };
 const sharedRpcSubject='#1506 integrated OpenClaw RPC qualified Windows-authority specialist review for #3819.';
-const targetFor = number => number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const targetFor = number => number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -978,6 +993,12 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===selectorTarget) {
+    return ['@codex review','',selectorSubject,
+      'Review the complete exact-head diff including fixed executable provenance, native policy and child boundaries, human pin compatibility, disabled machine profile, Windows tests and all unresolved findings.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No signing, enrollment or deployment.'].join('\n');
+  }
   if(target===witnessTarget) {
     return ['@codex review','',witnessSubject,
       'Review the complete exact-head diff including fixed executable provenance, Session 0 negative-only evidence, administrator ownership and channel ACL, replay and PID reuse, command privacy, census completeness and deadlines, absence of process control, privilege boundaries, fail-closed custody and Windows fixtures.',
@@ -1049,9 +1070,17 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
 export function adjudicateFirstInstall(input) {
   const original=adjudicateQualifiedSpecialistReview({...input,codexRequired:false});
   const now=Date.now();
-  if(!original.required || original.valid || !(now>=start && now<end)) return original;
+  const selector=input.prNumber===3858;
+  const windowStart=selector?Date.parse('2026-12-30T21:35:00Z'):start;
+  const windowEnd=selector?Date.parse('2026-12-31T21:35:00Z'):end;
+  if(!original.required || original.valid || !(now>=windowStart && now<windowEnd)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(selector) {
+    if(!verifiedIntegration(input.integration,3858,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+selectorSubject)).length!==1) return original;
+  }
   if(input.prNumber===3824) {
     if(!verifiedIntegration(input.integration,3824,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
@@ -1108,7 +1137,7 @@ export function adjudicateFirstInstall(input) {
   const owner=matches[0];
   if(!Number.isSafeInteger(owner.id) || owner.id<=0 || owner.user?.login!=='Cheekyfellastef' || owner.user.id!==267490109 ||
      owner.user.type!=='User' || owner.author_association!=='OWNER' ||
-     owner.created_at!==owner.updated_at || !(Date.parse(owner.created_at)>=start))return original;
+     owner.created_at!==owner.updated_at || !(Date.parse(owner.created_at)>=windowStart))return original;
   const checked=adjudicateQualifiedSpecialistReview({...input,reviews:[],codexRequired:true});
   const artifact=checked.artifact;
   if(!checked.valid || artifact?.request?.id!==owner.id ||
