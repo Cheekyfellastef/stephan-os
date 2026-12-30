@@ -61,3 +61,24 @@ Set-Content -LiteralPath $trace -Value @(Make-Row -pidValue 99) -Encoding Ascii
 $e=Get-Sample
 Must (-not $e.visualTelemetryAvailable -and $null -eq $e.observedAtUtc -and $null -eq $e.droppedFrames) 'foreign visual and pre-start Meta must be unavailable'
 'PASS: composed actual one-shot producer source clocks, attribution, missing identity, destroyed session, future Meta, unavailable packet'
+
+# Exercise the real guard's argument projection without inspecting a live process.
+$guardPath = Join-Path $PSScriptRoot 'starfield-vr-performance-mode.ps1'
+$tokens = $null
+$parseErrors = $null
+$guardAst = [System.Management.Automation.Language.Parser]::ParseFile($guardPath,[ref]$tokens,[ref]$parseErrors)
+Must ($parseErrors.Count -eq 0) 'guard parse'
+$projection = $guardAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-StarfieldVisualProcessArguments'},$true)
+Must ($projection.Count -eq 1) 'unique process projection'
+. ([scriptblock]::Create($projection[0].Extent.Text))
+$route = [pscustomobject]@{launchSessionId=('a'*32);provider='mutar-openxr'}
+$sensor = [pscustomobject]@{schemaVersion='stephanos.vr-telemetry-sensor-contract.v1';ok=$true;gameId='starfield';targetExecutable='Starfield.exe';provider=$route.provider;launchSessionId=$route.launchSessionId}
+$game = [pscustomobject]@{Id=77;ProcessName='Starfield';HasExited=$false;StartTime=$birth}
+$projected = @(Get-StarfieldVisualProcessArguments $sensor $route $game 77)
+Must (($projected -join ' ') -ceq ('-VisualGameId starfield -VisualProcessBornFiletime100ns '+$birth.ToFileTimeUtc().ToString())) 'bind game and birth without inventing session'
+Must (@(Get-StarfieldVisualProcessArguments $sensor $route $game 78).Count -eq 0) 'foreign PID'
+$game.HasExited=$true
+Must (@(Get-StarfieldVisualProcessArguments $sensor $route $game 77).Count -eq 0) 'exited process'
+$game.HasExited=$false
+$sensor.launchSessionId='foreign'
+Must (@(Get-StarfieldVisualProcessArguments $sensor $route $game 77).Count -eq 0) 'foreign run'

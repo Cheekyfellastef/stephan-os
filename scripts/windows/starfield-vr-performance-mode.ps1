@@ -889,6 +889,25 @@ if ($Action -eq 'Restore') {
     exit 0
 }
 
+# Derive identity independently of the recorded visual frames. An XR serial
+# still requires a separate runtime witness. Never default it to session one.
+function Get-StarfieldVisualProcessArguments {
+    param($Sensor, $Route, $Game, [int]$ExpectedId)
+    if ($null -eq $Sensor -or $null -eq $Route -or $null -eq $Game -or $ExpectedId -le 0) { return }
+    try {
+        if ($Sensor.schemaVersion -cne 'stephanos.vr-telemetry-sensor-contract.v1' -or
+            $Sensor.ok -isnot [bool] -or -not $Sensor.ok -or
+            $Sensor.gameId -cne 'starfield' -or $Sensor.targetExecutable -cne 'Starfield.exe' -or
+            $Sensor.provider -cne 'mutar-openxr' -or $Route.provider -cne $Sensor.provider -or
+            $Route.launchSessionId -cnotmatch '^[a-f0-9]{32}$' -or
+            $Sensor.launchSessionId -cne $Route.launchSessionId -or
+            $Game.Id -ne $ExpectedId -or $Game.ProcessName -ine 'Starfield' -or $Game.HasExited) { return }
+        $born = $Game.StartTime.ToUniversalTime().ToFileTimeUtc()
+        if ($born -le 0 -or $Game.HasExited) { return }
+        @('-VisualGameId', 'starfield', '-VisualProcessBornFiletime100ns', $born.ToString([Globalization.CultureInfo]::InvariantCulture))
+    } catch { return }
+}
+
 if ($GameProcessId -le 0) { throw 'Guard requires GameProcessId.' }
 if ([string]::IsNullOrWhiteSpace($WorkspaceRoot)) { throw 'Guard requires the session WorkspaceRoot.' }
 $startedAt = Get-Date
@@ -936,6 +955,8 @@ try {
         '-SessionStartedAtUtc', ('"{0}"' -f [string]$session.enteredAtUtc),
         '-GameProcessId', [string]$currentGameProcessId
     )
+    $visualGame = Get-Process -Id $currentGameProcessId -ErrorAction SilentlyContinue
+    $producerArgs += @(Get-StarfieldVisualProcessArguments -Sensor $session.visualTelemetry -Route $session.routeIdentity -Game $visualGame -ExpectedId $currentGameProcessId)
     if ($session.visualTelemetry -and [string]$session.visualTelemetry.providerTelemetryPath) {
         $producerArgs += @('-ProviderTelemetryPath', ('"{0}"' -f [string]$session.visualTelemetry.providerTelemetryPath))
     }
