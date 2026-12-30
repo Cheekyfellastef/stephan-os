@@ -314,6 +314,46 @@ export function evaluateConstructionLaneAdmission(candidateInput, snapshot = {},
   return evaluateConstructionLaneAdmissionInternal(candidateInput, snapshot, options);
 }
 
+// Read-only compare projection for the incumbent reservation commit adapter.
+// This deliberately returns no admission decision/token and never issues a
+// lease. The trusted native host must supply a fresh complete inventory from
+// its canonical transaction and compare this exact fingerprint before commit.
+export function projectConstructionReservationInventory(candidateInput, snapshot = {}) {
+  const held = reasonCodes => freeze({
+    ok:false, reasonCodes, inventoryFingerprint:null, activeLaneCount:null,
+    leaseIssueAllowed:false, mergeAuthority:false, deploymentAuthority:false,
+    approvalAuthority:false, leaseSeizureAllowed:false, runtimeMutationAllowed:false,
+  });
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)
+      || !Object.hasOwn(snapshot, 'constructionLanes') || !denseArray(snapshot.constructionLanes)
+      || !Object.hasOwn(snapshot, 'integrationLane')
+      || !Object.hasOwn(snapshot, 'completedGoalIds') || !denseArray(snapshot.completedGoalIds)
+      || snapshot.completedGoalIds.some(value => typeof value !== 'string' || !value.trim() || value !== value.trim())
+      || !Object.hasOwn(snapshot, 'maxLanes') || !Number.isSafeInteger(snapshot.maxLanes) || snapshot.maxLanes <= 0)
+    return held(['CANONICAL_COMMIT_INVENTORY_INCOMPLETE']);
+  if (!sha(candidateInput?.headSha))
+    return held(['CANONICAL_COMMIT_SOURCE_HEAD_REQUIRED']);
+  // Evaluate the exact existing admission algorithm, with NO authority token.
+  // The private fingerprint is read from that same decision; it is not
+  // reconstructed by a second inventory normalizer or returned as a grant.
+  const maxLanes=snapshot.maxLanes;
+  const admission = evaluateConstructionLaneAdmissionInternal(candidateInput, snapshot, { maxLanes });
+  if (admission.status !== 'ADMITTED') return held(admission.reasonCodes);
+  const observed = ADMITTED_DECISIONS.get(admission);
+  if (!observed || observed.authorityToken !== null || !observed.inventoryFingerprint)
+    return held(['CANONICAL_COMMIT_PROJECTION_UNPROVEN']);
+  // Count from the exact normalized snapshot covered by the fingerprint,
+  // avoiding a second read/normalisation of potentially movable host input.
+  const committed = JSON.parse(observed.inventoryFingerprint);
+  return freeze({
+    ok:true, reasonCodes:[], inventoryFingerprint:observed.inventoryFingerprint,
+    activeLaneCount:committed.lanes.filter(activeLane).length,
+    maxLanes:committed.maxLanes,
+    leaseIssueAllowed:false, mergeAuthority:false, deploymentAuthority:false,
+    approvalAuthority:false, leaseSeizureAllowed:false, runtimeMutationAllowed:false,
+  });
+}
+
 function validAdmittedDecision(admission) {
   const ownership = normalizeOwnership({
     paths:admission?.details?.[0]?.ownedPaths,
