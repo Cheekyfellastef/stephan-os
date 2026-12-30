@@ -120,6 +120,70 @@ async function check(name, task) {
   catch (error) { result.checks.push({ name, status: 'FAIL', error: String(error.stack || error) }); }
 }
 
+// Initial comfort storage resolution is a DOM status, not a rendered frame.
+const INITIAL_COMFORT_TIMEOUT_MS = 5000;
+function waitForInitialComfortStatus(target, timeout = INITIAL_COMFORT_TIMEOUT_MS) {
+  return target.waitForFunction(() => document.querySelector('#comfort-save-status')?.textContent.length > 0,
+    undefined, { polling: 50, timeout });
+}
+// Test-only evidence: observe the first nonempty status without changing the
+// application, and stop observing as soon as the existing predicate is true.
+function installInitialComfortObservation() {
+  let firstNonemptyMs = null;
+  let firstReadyState = null;
+  let observing = true;
+  const sample = () => {
+    if (!observing) return;
+    const status = document.querySelector('#comfort-save-status');
+    if (firstNonemptyMs === null && status?.textContent.length > 0) {
+      firstNonemptyMs = performance.now();
+      firstReadyState = document.readyState;
+      observing = false;
+      observer.disconnect();
+    }
+  };
+  const observer = new MutationObserver(sample);
+  observer.observe(document, { childList: true, subtree: true, characterData: true });
+  sample();
+  globalThis.__spatialInitialComfortObservation = () => {
+    // Retire on the first snapshot even after a genuine timeout. Do not turn
+    // a late DOM mutation into evidence that the original gate passed.
+    observing = false;
+    observer.disconnect();
+    return {
+      firstNonemptyMs, firstReadyState, observedAtMs: performance.now(),
+      readyState: document.readyState,
+      statusExists: Boolean(document.querySelector('#comfort-save-status')),
+      statusLength: document.querySelector('#comfort-save-status')?.textContent.length ?? 0,
+      domContentLoadedMs: performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd ?? null,
+    };
+  };
+}
+async function observeInitialComfortStatus(target) {
+  return target.evaluate(() => globalThis.__spatialInitialComfortObservation?.() ?? null);
+}
+async function assertInitialComfortPollingRegression(context) {
+  const fixture = await context.newPage();
+  try {
+    await fixture.setContent('<p id="comfort-save-status">ready</p>');
+    await fixture.evaluate(() => {
+      globalThis.requestAnimationFrame = () => 1;
+      globalThis.__fixtureFrameFired = false;
+      requestAnimationFrame(() => { globalThis.__fixtureFrameFired = true; });
+    });
+    await waitForInitialComfortStatus(fixture, 500);
+    assert.equal(await fixture.evaluate(() => globalThis.__fixtureFrameFired), false);
+    await fixture.setContent('<p id="comfort-save-status"></p>');
+    await assert.rejects(waitForInitialComfortStatus(fixture, 100), error => error.name === 'TimeoutError');
+    await fixture.evaluate(() => {
+      setTimeout(() => { document.querySelector('#comfort-save-status').textContent = 'late'; }, 5000);
+    });
+    await assert.rejects(waitForInitialComfortStatus(fixture, 100), error => error.name === 'TimeoutError');
+    return { synthetic: true, normalStatusWithoutAnimation: true, uninitializedRejected: true, delayedRejected: true,
+      productionTimeoutMs: INITIAL_COMFORT_TIMEOUT_MS, pollingMs: 50 };
+  } finally { await fixture.close(); }
+}
+
 // A response event proves headers only; do not retire the synthetic fixture
 // until the exact legitimate disconnect POST and response body have finished.
 async function disconnectSyntheticWindow(page, syntheticNativeOrigin, fixtureReport) {
@@ -347,10 +411,20 @@ try {
   });
   page.on('requestfailed', request => result.failedRequests.push({ url: request.url(), error: request.failure()?.errorText }));
   page.on('response', response => { if (response.status() >= 400) result.badResponses.push({ url: response.url(), status: response.status() }); });
+  await page.addInitScript(installInitialComfortObservation);
   await check('page initializes all comfort controls', async () => {
     const response = await page.goto(url, { waitUntil: 'networkidle' });
     assert.equal(response.status(), 200);
-    await page.waitForFunction(() => document.querySelector('#comfort-save-status')?.textContent.length > 0);
+    try {
+      await waitForInitialComfortStatus(page);
+    } catch (error) {
+      // A diagnostic observation after timeout never converts failure to pass.
+      result.initialComfortReadiness = { state: 'timeout-or-error',
+        observation: await observeInitialComfortStatus(page).catch(() => null) };
+      throw error;
+    }
+    result.initialComfortReadiness = { state: 'predicate-observed',
+      observation: await observeInitialComfortStatus(page).catch(() => null) };
     assert.equal(await page.title(), 'Stephanos Spatial Workspace');
     for (const id of ['comfort-seated', 'comfort-standing', 'comfort-height', 'comfort-tilt', 'comfort-reset', 'comfort-preview']) {
       assert.equal(await page.locator(`#${id}`).count(), 1, id);
@@ -1696,6 +1770,7 @@ try {
     const limited=await probeRoute(true),unified=await probeRoute(false);
     return { ...limited, limited, unified };
   });
+  await check('initial comfort readiness remains bounded without animation frames', () => assertInitialComfortPollingRegression(context));
   await context.close();
 } catch (error) {
   result.fatalError = String(error.stack || error);
