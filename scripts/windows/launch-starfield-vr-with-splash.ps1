@@ -88,6 +88,23 @@ $monitorBridgePath = Join-Path $PSScriptRoot 'starfield-native-monitor\splash_mo
 $monitorBridgeSha256 = '16802388bbd1bdd76e6d098128d5dc1ce356e90f0a9c792028586d9a7868fdb5'
 $monitorRunnerSha256 = '55dc2ac8938a64038bc22c3b17a71725436c9ba4c91bf69c3c5ddb785ca58e6d'
 $monitorProtocol = 'stephanos.native-eye-output.splash.v1'
+$processState = [pscustomobject]@{
+    AttendedOperation = $null
+    TitleRollback = $null
+    TitleRestoreRequired = $false
+    TitleRestoreAttempted = $false
+    TitleLaunchAttempted = $false
+    TitleTransactionId = ''
+    Slot = $null
+    Readiness = $null
+    Launch = $null
+    Provider = ''
+    ProfilePath = ''
+    Mode = 'BASELINE'
+    ProviderBusy = $false
+    CloseRequested = $false
+}
+
 $monitorState = [pscustomobject]@{
     Process = $null
     Pipe = $null
@@ -1852,23 +1869,6 @@ $checkTimer.Add_Tick({
     $width = [Math]::Min(850, 82 + ($stageIndex * 170))
     $progressFill.Width = $width
 })
-
-$processState = [pscustomobject]@{
-    AttendedOperation = $null
-    TitleRollback = $null
-    TitleRestoreRequired = $false
-    TitleRestoreAttempted = $false
-    TitleLaunchAttempted = $false
-    TitleTransactionId = ''
-    Slot = $null
-    Readiness = $null
-    Launch = $null
-    Provider = ''
-    ProfilePath = ''
-    Mode = 'BASELINE'
-    ProviderBusy = $false
-    CloseRequested = $false
-}
 
 $focusRetryTimer = New-Object System.Windows.Forms.Timer
 $focusRetryTimer.Interval = 1200

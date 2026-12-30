@@ -155,3 +155,53 @@ test('learning is derived only from the same attended run and independent receip
  assert.equal(refused.learning,undefined);
  assert.equal(refused.reason,'ATTENDED_GAME_EXIT_UNPROVEN');
 });
+
+import {spawn} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+test('splash initializes idle state before constructing the attended card',()=>{
+ const source=readFileSync(new URL('./windows/launch-starfield-vr-with-splash.ps1',import.meta.url),'utf8');
+ const init=source.indexOf('$processState = [pscustomobject]@{');
+ const card=source.indexOf('Enabled = (Test-Starfield2VrFourthCardUiEnabled)');
+ assert.ok(init>=0 && init<card);
+ assert.match(source.slice(init,card),/ProviderBusy = \$false/);
+ assert.equal(source.lastIndexOf('$processState = [pscustomobject]@{'),init);
+});
+for (const size of [128, 48000, 0]) test('framed worker distinguishes trace budget from malformed data '+size,{timeout:15000},async()=>{
+ const f=fixture();
+ const child=spawn(process.execPath,[fileURLToPath(new URL('./windows/starfield2vr-attended-composition-worker.mjs',import.meta.url))]);
+ const exit=new Promise(resolve=>child.once('exit',resolve));
+ const id='a'.repeat(32);
+ function send(frame){
+  const body=Buffer.from(JSON.stringify(frame)), header=Buffer.alloc(4);
+  header.writeUInt32LE(body.length);
+  child.stdin.write(Buffer.concat([header,body]));
+ }
+ const [ready,created,first]=f.trace.toString().trim().split('\n').map(JSON.parse);
+ let pending=JSON.stringify(ready)+'\n'+JSON.stringify(created)+'\n', frame=0, chunks=0;
+ f.h.nextTraceChunk=()=>{
+  chunks++;
+  if (!size) return '!!!';
+  while(pending.length<size) pending+=JSON.stringify({...first,frame:++frame})+'\n';
+  const part=pending.slice(0,size);
+  pending=pending.slice(size);
+  return Buffer.from(part).toString('base64');
+ };
+ f.h.launchForOperator=()=>({process:f.proc,nativeTraceAvailable:true});
+ f.h.readPostExitRestoreAuthority=()=>({...f.proc,...f.grant,...f.tx,receiptSha256:'d'.repeat(64),
+   state:'VERIFIED_EXACT_NATIVE_EXIT_RESTORE_ONLY',cleanRetainedHandleExit:true,xrCustodyReleased:true,launchAllowed:false});
+ let buffer=Buffer.alloc(0), result;
+ try {
+  send({type:'start',version:1,id});
+  for await(const part of child.stdout){
+   buffer=Buffer.concat([buffer,part]);
+   if(buffer.length<4 || buffer.length<4+buffer.readUInt32LE())continue;
+   const row=JSON.parse(buffer.subarray(4));buffer=Buffer.alloc(0);
+   if(row.type==='done'){result=row.result;break;}
+   send({type:'answer',id,seq:row.seq,value:await f.h[row.port](...row.args)});
+  }
+  assert.equal(await exit,size?0:2);
+  assert.equal(chunks,size===128?512:size?350:1);
+  assert.deepEqual(f.effects,size?['slot','restore']:['slot']);
+  if(size)assert.equal(result.telemetry,'INCOMPLETE_NOT_INFERRED');
+ }finally{child.kill();}
+});

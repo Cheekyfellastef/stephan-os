@@ -74,13 +74,15 @@ try {
         if (row === null) return;
         if (typeof row !== 'string' || row.length > 65536) { fault=true; throw Error('transport-trace-frame'); }
         const raw = Buffer.from(row,'base64');
-        if (!raw.length || raw.toString('base64') !== row || (used += raw.length) > MAX_TRACE) {
+        if (!raw.length || raw.toString('base64') !== row) {
           fault=true; throw Error('transport-trace-bound');
         }
+        // A local recording limit leaves the framed channel intact for independent exit proof.
+        used += raw.length;
+        if (used > MAX_TRACE) throw Error('trace-byte-limit');
         yield raw;
       }
-      fault=true;
-      throw Error('transport-trace-bound');
+      throw Error('trace-chunk-limit');
     }
     return {...data, traceStream:traceStream()};
   };

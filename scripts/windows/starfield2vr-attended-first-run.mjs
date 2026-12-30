@@ -33,7 +33,7 @@ export async function runStarfield2VrAttendedFirstRun(host) {
         !Number.isSafeInteger(raw.expiresAt) || raw.expiresAt<=time() || raw.expiresAt-time()>120000 ||
         raw.policy?.saveHandling!=='OPERATOR_ONLY' || raw.policy?.steamCloud!=='UNCHANGED_NORMAL_BEHAVIOR' ||
         raw.policy?.allowUnattended!==false) return hold('ATTENDED_TRIAL_NOT_ADMITTED');
-    const ticket=Object.freeze(Object.fromEntries(['scope','expiresAt','uiChallenge','profileSha256',...bindings].map(k=>[k,raw[k]])));
+    const ticket=Object.freeze(Object.fromEntries(['scope','expiresAt','uiChallenge','profileSha256','reviewReceiptSha256','xrRoute',...bindings].map(k=>[k,raw[k]])));
     const original=await host.readExactEstate();
     if (!same(ticket,original,bindings.slice(1)) || original.provider!=='mutar-openxr' || !validFiles(original.files))
       return hold('EXACT_PREVIOUS_PROVIDER_NOT_OBSERVED');

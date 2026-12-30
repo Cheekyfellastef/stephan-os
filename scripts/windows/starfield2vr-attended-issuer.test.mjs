@@ -197,3 +197,23 @@ test('stale route blocks apply but never blocks independently proven cleanup',as
   assert.equal(f.state.signed,0);
   assert.equal((await f.issue.issueRestore({binding:f.binding,live:f.restore})).payload.action,'restore');
 });
+
+import {runStarfield2VrAttendedFirstRun} from './starfield2vr-attended-first-run.mjs';
+test('real runner passes the reviewed route and receipt to the issuer before slot application', async () => {
+  const f = fixture();
+  const now = Date.now();
+  f.state.at = now;
+  for (const row of [f.trial, f.record]) {
+    Object.assign(row, {reviewedAt:now-8000, expiresAt:now+112000});
+  }
+  f.trial.xrObserved.observedAt = now;
+  Object.assign(f.record, {consumedAt:now, launchExpiresAt:f.trial.expiresAt});
+  const files = ['injection-proxy','openxr-loader'].map((role,i)=>({role,sha256:f.record.before[i]}));
+  const result = await runStarfield2VrAttendedFirstRun({
+    ...f.issue, readExactEstate:()=>({...f.trial,provider:'mutar-openxr',files}),
+    takeNativeButtonPress:()=>f.press, applyVerifiedSlot:()=>null,
+    launchForOperator:assert.fail, restoreVerifiedSlot:assert.fail, readRestoredSlot:assert.fail
+  });
+  assert.equal(result.reason,'ATTENDED_SLOT_UNPROVEN_NO_LAUNCH');
+  assert.equal(f.state.spent,true);
+});
