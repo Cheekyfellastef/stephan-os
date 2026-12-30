@@ -201,7 +201,21 @@ export function createProgrammeConstructionExecutionHostV1(registration = {}, op
     token:options.token, fetchImpl:ownedEffect(options.fetchImpl === undefined ? globalThis.fetch : options.fetchImpl),
     workspaceRoot:options.root,
     now:options.now || (() => new Date(registration.nowMs()).toISOString()),
-    authority,
+    authority:{
+      evaluateAdmission:(...args) => authority.evaluateAdmission(...args),
+      async issueLease(admission, request) {
+        // The authenticated assignment fixes issuance. The authority independently
+        // checks it against its live clock and the current reservation.
+        const assignment = await inside();
+        if (assignment.missionId !== request.laneId || assignment.expiresAt !== request.expiresAt)
+          stop('PROGRAMME_CONSTRUCTION_TASK_ASSIGNMENT_MISMATCH');
+        try {
+          return await authority.issueLease(admission, {...request, issuedAt:assignment.issuedAt});
+        } finally {
+          assertOwned();
+        }
+      },
+    },
     readCustody:async context => { await checkTask(context.task); return registration.readCustody(context); },
     verifyReservation:async context => {
       const assignment = await checkTask(context.task);

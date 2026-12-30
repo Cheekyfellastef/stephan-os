@@ -1,3 +1,7 @@
+import { useEffect, useReducer, useState } from 'react';
+import AgentRoleAvatar from './AgentRoleAvatar';
+import { AVATAR_ROLES, avatarRole, avatarIdentity, selectedAvatarDesign, readAvatarPreferences, saveAvatarPreferences, normalizeAvatarPreferences } from './agentAvatarPreferences.mjs';
+
 // Core dimension labels for capability vector
 const DIMENSION_LABELS = Object.freeze({
   'reasoning-quality': 'Reason',
@@ -23,8 +27,7 @@ const countLabel = value => Number.isInteger(value) && value >= 0 ? value : 'UNK
 const evidenceCountLabel = (value, truth) => !Number.isInteger(value) || (value === 0 && !['CURRENT','EVIDENCED'].includes(truth)) ? 'UNKNOWN' : countLabel(value);
 
 // Animated constellation node component
-function AgentConstellationNode({ agent, isSelected, isActing, onClick, index }) {
-  const avatar = String(agent.displayName || agent.agentId).slice(0, 2).toUpperCase();
+function AgentConstellationNode({ agent, isSelected, isActing, onClick, index, design }) {
 
   return (
     <button
@@ -35,7 +38,7 @@ function AgentConstellationNode({ agent, isSelected, isActing, onClick, index })
       data-agent-id={agent.agentId}
       aria-pressed={isSelected}
     >
-      <span className="agent-deluxe-node__core">{avatar}</span>
+      <span className="agent-deluxe-node__core"><AgentRoleAvatar agent={agent} design={design} /></span>
       {isActing && <span className="agent-deluxe-node__pulse" />}
       <span className="agent-deluxe-node__label">{agent.displayName}</span>
       <span className={`agent-deluxe-node__badge ${truthClass(agent.sharedWorkspaceTruth)}`}>
@@ -46,7 +49,7 @@ function AgentConstellationNode({ agent, isSelected, isActing, onClick, index })
 }
 
 // Agent card component for detailed view
-function AgentCard({ agent, isSelected, onClick }) {
+function AgentCard({ agent, isSelected, onClick, design, motion }) {
   return (
     <article
       className={`agent-deluxe-card ${isSelected ? 'selected' : ''} ${truthClass(agent.sharedWorkspaceTruth)}`}
@@ -63,7 +66,7 @@ function AgentCard({ agent, isSelected, onClick }) {
     >
       <header className="agent-deluxe-card__header">
         <div className="agent-deluxe-card__avatar">
-          {String(agent.displayName || agent.agentId).slice(0, 2).toUpperCase()}
+          <AgentRoleAvatar agent={agent} design={design} animated={isSelected && motion} />
         </div>
         <div className="agent-deluxe-card__identity">
           <h4>{agent.displayName}</h4>
@@ -179,6 +182,95 @@ export function readAgentsProgrammeEvidence(feed, now = Date.now()) {
   };
 }
 
+/** Earliest inclusive evidence expiry plus one millisecond; display refresh only. */
+export function nextAgentsProgrammeRefreshAt(feed, now = Date.now()) {
+  const evidence = readAgentsProgrammeEvidence(feed, now);
+  if (!evidence?.current) return null;
+  const overview = feed.projection.goalBuildConveyorOverview;
+  const globalExpiry = time(overview.generatedAtUtc) + overview.maxAgeMs;
+  const deadlines = [globalExpiry];
+  for (const stage of overview.stages) {
+    if (['PROVEN', 'BLOCKED'].includes(stage.state)) deadlines.push(time(stage.expiresAtUtc));
+    else if (stage.operational?.truth === 'CURRENT') deadlines.push(time(stage.operational.expiresAtUtc));
+  }
+  if (evidence.currentBlocker) {
+    deadlines.push(Number.isInteger(overview.bottleneck.gateId)
+      ? time(overview.bottleneck.expiresAtUtc) : time(overview.buildExpiresAtUtc));
+  }
+  const earliest = Math.min(...deadlines.filter(deadline => Number.isFinite(deadline)
+    && deadline >= now && deadline <= globalExpiry));
+  return Number.isFinite(earliest) ? Math.floor(earliest) + 1 : null;
+}
+
+// A browser document retains only the newest qualified display generation, not
+// payloads or private data. Key by the source timestamp, not object identity:
+// polling, an equivalent object, or a route remount cannot revive expired truth.
+let latestProgrammeDisplayClock = null;
+function observedProgrammeDisplayNow(feed) {
+  const wallNow = Date.now();
+  // No mutable clock shared between server-side renders or pure fixture calls.
+  if (typeof window === 'undefined') return wallNow;
+  const monotonicNow = performance.now();
+  const generation = time(feed?.projection?.goalBuildConveyorOverview?.generatedAtUtc);
+  const previous = latestProgrammeDisplayClock;
+  const elapsedNow = previous
+    ? previous.wallAt + Math.floor(Math.max(0, monotonicNow - previous.monotonicAt))
+    : wallNow;
+  const retainedNow = Math.max(wallNow, elapsedNow);
+
+  // Accept a genuinely newer generation only at a valid local wall observation.
+  // Do not let malformed or future-dated payloads advance the display clock.
+  if (!previous || generation > previous.generation) {
+    if (!readAgentsProgrammeEvidence(feed, wallNow)) return wallNow;
+    latestProgrammeDisplayClock = { generation, wallAt: wallNow, monotonicAt: monotonicNow };
+    return wallNow;
+  }
+  if (!readAgentsProgrammeEvidence(feed, retainedNow)) return wallNow;
+  if (generation < previous.generation) {
+    // The older generation has been superseded, so it can only be historical.
+    // 600000 is the existing maximum accepted overview age.
+    return Math.max(retainedNow, generation + 600001);
+  }
+
+  // Clock corrections cannot move a retained generation backward. Monotonic
+  // elapsed time also ensures subsequent timers progress after a wall rollback.
+  if (wallNow > elapsedNow) {
+    latestProgrammeDisplayClock = { generation, wallAt: wallNow, monotonicAt: monotonicNow };
+  }
+  return retainedNow;
+}
+
+function useProgrammeEvidenceRefresh(feed) {
+  const [, refresh] = useReducer(revision => revision + 1, 0);
+  useEffect(() => {
+    let timer = null;
+    let disposed = false;
+    const schedule = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      if (disposed) return;
+      const now = observedProgrammeDisplayNow(feed);
+      const deadline = nextAgentsProgrammeRefreshAt(feed, now);
+      if (deadline !== null) timer = setTimeout(recheck, Math.max(1, deadline - now));
+    };
+    const recheck = () => {
+      if (disposed) return;
+      refresh();
+      schedule();
+    };
+    // Refresh now in case a hidden/background tab missed a timer or the feed changed.
+    recheck();
+    document.addEventListener('visibilitychange', recheck);
+    window.addEventListener('focus', recheck);
+    return () => {
+      disposed = true;
+      if (timer !== null) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', recheck);
+      window.removeEventListener('focus', recheck);
+    };
+  }, [feed]);
+  return observedProgrammeDisplayNow(feed);
+}
 function CanonicalProgrammeStages({ evidence }) {
   const hasCounts = evidence.classifications.some(metric => metric.count !== null);
   return (
@@ -355,6 +447,34 @@ function ExecutiveOverview({ stats, summary, programmeEvidence }) {
   );
 }
 
+// User-selected decorative design, retained locally by projected stable agent ID.
+function avatarStorage() {
+  try { return typeof window !== 'undefined' ? window.localStorage : null; }
+  catch { return null; }
+}
+function AgentAppearance({ agent, identity, preferences, onChange, saved }) {
+  const role = avatarRole(agent);
+  const selectedDesign = selectedAvatarDesign(agent, identity, preferences);
+  return <section className="agent-appearance" aria-label="Avatar appearance">
+    <h5>Avatar design</h5>
+    <p>Decorative {AVATAR_ROLES[role].label.toLowerCase()} concept only. Motion is not an activity signal; no 3D model is assigned.</p>
+    {!identity && <p>Unknown or ambiguous identity: designs are previews only.</p>}
+    <div className="agent-appearance__choices">
+      {AVATAR_ROLES[role].choices.map(design => <button key={design.id} type="button"
+        className="agent-appearance__choice" aria-pressed={design.id === selectedDesign.id}
+        disabled={!identity} onClick={() => onChange({ ...preferences, selections: { [identity]: design.id,
+          ...Object.fromEntries(Object.entries(preferences.selections).filter(([id]) => id !== identity)) } })}>
+        <AgentRoleAvatar agent={agent} design={design} animated={preferences.motion && design.id === selectedDesign.id} />
+        <strong>{design.label}</strong><small>{design.silhouette} · {design.material}</small>
+      </button>)}
+    </div>
+    <label className="agent-appearance__motion"><input type="checkbox" checked={preferences.motion}
+      onChange={event => onChange({ ...preferences, motion: event.target.checked })} /> Animate avatar appearance</label>
+    <small>System reduced-motion preference always wins. Selection is local to this browser.</small>
+    {saved === false && <p role="status">Browser storage unavailable; this choice is temporary.</p>}
+  </section>;
+}
+
 // Main component with deluxe animated interface
 export default function AgentsWorkspaceCanvas({
   view,
@@ -368,9 +488,19 @@ export default function AgentsWorkspaceCanvas({
     || agents[0]
     || null;
   const stats = view?.stats || {};
+  const [avatarPreferences, setAvatarPreferences] = useState(() => readAvatarPreferences(avatarStorage()));
+  const [avatarSaved, setAvatarSaved] = useState(null);
+  const designFor = agent => selectedAvatarDesign(agent, avatarIdentity(agent, agents), avatarPreferences);
+  const changeAppearance = value => {
+    const next = normalizeAvatarPreferences(value);
+    setAvatarPreferences(next);
+    setAvatarSaved(saveAvatarPreferences(avatarStorage(), next));
+  };
+
 
   // Extract deluxe data from view
-  const programmeEvidence = readAgentsProgrammeEvidence(dashboardFeed);
+  const programmeNow = useProgrammeEvidenceRefresh(dashboardFeed);
+  const programmeEvidence = readAgentsProgrammeEvidence(dashboardFeed, programmeNow);
   const blockers = Array.isArray(view?.blockers) ? view.blockers : null;
   const proofs = Array.isArray(view?.proofs) ? view.proofs : null;
   const timelineEvents = Array.isArray(view?.timeline) ? view.timeline : [];
@@ -387,6 +517,7 @@ export default function AgentsWorkspaceCanvas({
             isActing={agent.acting === true}
             onClick={() => onSelectAgent?.(agent.agentId)}
             index={i}
+            design={designFor(agent)}
           />
         ))}
       </div>
@@ -426,6 +557,8 @@ export default function AgentsWorkspaceCanvas({
                 agent={agent}
                 isSelected={selected?.agentId === agent.agentId}
                 onClick={() => onSelectAgent?.(agent.agentId)}
+                  design={designFor(agent)}
+                  motion={avatarPreferences.motion}
               />
             ))}
           </div>
@@ -503,6 +636,9 @@ export default function AgentsWorkspaceCanvas({
               {selected.sharedWorkspaceTruth}
             </span>
           </header>
+
+            <AgentAppearance agent={selected} identity={avatarIdentity(selected, agents)} preferences={avatarPreferences}
+              onChange={changeAppearance} saved={avatarSaved} />
 
           <div className="agent-detail-grid">
             <dl className="agent-detail-info">

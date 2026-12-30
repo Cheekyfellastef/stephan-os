@@ -418,3 +418,22 @@ test('task JSON cannot replace assignment, callback, mission or a grant',async t
   assert.equal(result.blocker,'PROGRAMME_CONSTRUCTION_EXECUTION_ID_INVALID');
   assert.equal(f.counts().reserveCalls,0);
 });
+
+test('receipt clock drift does not replace the authenticated assignment issuance',async t=>{
+  const f=await fixture(t);
+  const result=await f.run();
+  assert.equal(result.verdict,'PR_OPEN');
+  const execution=await f.registration.readExecution({commentId:123456});
+  assert.equal(execution.lease.issuedAt,NOW);
+  assert.equal(execution.lease.expiresAt,EXPIRES);
+  assert.equal(f.counts().reserveCalls,1);
+});
+
+test('stale assignment issuance cannot be refreshed by the receipt clock',async t=>{
+  const f=await fixture(t);
+  f.assignments.get('chatgpt-123456').issuedAt='2026-12-16T11:58:00.000Z';
+  const result=await f.run();
+  assert.equal(result.verdict,'HELD');
+  assert.equal(f.counts().reserveCalls,0);
+  assert.equal(f.counts().commitCount,0);
+});

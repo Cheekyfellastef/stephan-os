@@ -103,7 +103,7 @@ test('same storage key imports legacy poses and persists wider room through a fr
   assert.equal(storage.getItem(CUBE_STORAGE_KEY),prior);
 });
 
-test('v25 warm install precaches real shared room modules before v24 is retired',async()=>{
+test('v41 warm install precaches real shared room modules before v24, v29, v30, v31, v32, v33, v34, v35, v36, v37, v38, v39 and v40 are retired',async()=>{
   const handler={},calls=[];
   const listeners={
     self:{location:{href:'https://fixture.invalid/apps/spatial-bridge/service-worker.js',origin:'https://fixture.invalid'},
@@ -111,16 +111,16 @@ test('v25 warm install precaches real shared room modules before v24 is retired'
       skipWaiting:()=>calls.push('skip'),clients:{claim:()=>calls.push('claim')}},
     URL,
     caches:{open:async name=>({addAll:async assets=>calls.push([name,Array.from(assets)]),add:async()=>{}}),
-      keys:async()=>['stephanos-spatial-workspace-v1-preview-camera-v24','unrelated'],
+      keys:async()=>['stephanos-spatial-workspace-v1-preview-camera-v24','stephanos-spatial-workspace-v1-preview-camera-v29','stephanos-spatial-workspace-v1-preview-camera-v30','stephanos-spatial-workspace-v1-preview-camera-v31','stephanos-spatial-workspace-v1-preview-camera-v32','stephanos-spatial-workspace-v1-preview-camera-v33','stephanos-spatial-workspace-v1-preview-camera-v34','stephanos-spatial-workspace-v1-preview-camera-v35','stephanos-spatial-workspace-v1-preview-camera-v36','stephanos-spatial-workspace-v1-preview-camera-v37','stephanos-spatial-workspace-v1-preview-camera-v38','stephanos-spatial-workspace-v1-preview-camera-v39','stephanos-spatial-workspace-v1-preview-camera-v40','unrelated'],
       delete:async name=>calls.push(['delete',name])}
   };
   runInNewContext(readFileSync(new URL('../apps/spatial-bridge/service-worker.js',import.meta.url),'utf8'),listeners);
   const waitEvent=name=>new Promise(resolve=>handler[name]({waitUntil:resolve}));
   await waitEvent('install'); await waitEvent('activate');
   const [name,assets]=calls[0];
-  assert.ok(name.endsWith('-v25'));
-  for(const path of ['quest-entry.html','holodeck-room-v1.mjs','holodeck-layout-v1.mjs','holodeck-cube-store-v1.mjs','gate-room-geometry-v1.mjs']) assert.ok(assets.includes('./'+path));
-  assert.deepEqual(calls.slice(1),['skip',['delete','stephanos-spatial-workspace-v1-preview-camera-v24'],'claim']);
+  assert.equal(name,'stephanos-spatial-workspace-v1-preview-camera-v41');
+  for(const path of ['quest-entry.html','holodeck-baseline-v0.mjs','holodeck-room-v1.mjs','holodeck-layout-v1.mjs','holodeck-cube-store-v1.mjs','gate-room-geometry-v1.mjs','gate-exterior-owner.mjs','gate-exterior-batch.mjs','oneill-pass-plan.mjs','procedural-oneill.mjs']) assert.ok(assets.includes('./'+path));
+  assert.deepEqual(calls.slice(1),['skip',['delete','stephanos-spatial-workspace-v1-preview-camera-v24'],['delete','stephanos-spatial-workspace-v1-preview-camera-v29'],['delete','stephanos-spatial-workspace-v1-preview-camera-v30'],['delete','stephanos-spatial-workspace-v1-preview-camera-v31'],['delete','stephanos-spatial-workspace-v1-preview-camera-v32'],['delete','stephanos-spatial-workspace-v1-preview-camera-v33'],['delete','stephanos-spatial-workspace-v1-preview-camera-v34'],['delete','stephanos-spatial-workspace-v1-preview-camera-v35'],['delete','stephanos-spatial-workspace-v1-preview-camera-v36'],['delete','stephanos-spatial-workspace-v1-preview-camera-v37'],['delete','stephanos-spatial-workspace-v1-preview-camera-v38'],['delete','stephanos-spatial-workspace-v1-preview-camera-v39'],['delete','stephanos-spatial-workspace-v1-preview-camera-v40'],'claim']);
 });
 
 test('actual furniture and cube moved beyond old limits restore together in fresh room',()=>{
