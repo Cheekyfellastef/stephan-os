@@ -2016,6 +2016,10 @@ test('private plugin host proof refuses absent stale revoked and contradictory p
     adapters: { refreshSovereignCommander: () => pass(), verifySovereignPluginHost: () => proof } });
   const valid = authenticatedHostProof();
   assert.equal((await run(valid)).ok, true, 'inert synthetic well-formed receipt only');
+  const now = Date.now();
+  const futureObservedAtUtc = new Date(now + 1_200).toISOString();
+  assert.equal((await run({ ...valid, observedAtUtc: futureObservedAtUtc,
+    expiresAtUtc: new Date(now + 10_000).toISOString() })).ok, true, 'valid future observation with later expiry');
   const bad = [
     { ...valid, sessionId: '' },
     { ...valid, hostProcessId: 0 },
@@ -2025,15 +2029,15 @@ test('private plugin host proof refuses absent stale revoked and contradictory p
     { ...valid, hostProcessBirthVerified: false },
     { ...valid, loadedManifestSha256: 'e'.repeat(64) },
     { ...valid, manifestDigestVerified: false },
-    { ...valid, observedAtUtc: new Date(Date.now() - 60_000).toISOString() },
-    { ...valid, expiresAtUtc: new Date(Date.now() - 100).toISOString() },
+    { ...valid, observedAtUtc: new Date(now - 60_000).toISOString() },
+    { ...valid, expiresAtUtc: new Date(now - 100).toISOString() },
     // A future-dated observation must not accept an earlier expiry, even if
     // both timestamps individually sit within their wall-clock allowances.
-    { ...valid, observedAtUtc: new Date(Date.now() + 1_500).toISOString(),
-      expiresAtUtc: new Date(Date.now() + 1_000).toISOString() },
-    { ...valid, observedAtUtc: new Date(Date.now() + 1_200).toISOString(),
-      expiresAtUtc: new Date(Date.now() + 1_200).toISOString() },
-    { ...valid, hostProcessStartedAtUtc: new Date(Date.now() + 60_000).toISOString() },
+    { ...valid, observedAtUtc: new Date(now + 1_500).toISOString(),
+      expiresAtUtc: new Date(now + 1_000).toISOString() },
+    { ...valid, observedAtUtc: futureObservedAtUtc,
+      expiresAtUtc: futureObservedAtUtc },
+    { ...valid, hostProcessStartedAtUtc: new Date(now + 60_000).toISOString() },
     { ...valid, schemaVersion: 'foreign.proof.v1' },
   ];
   for (const [index, receipt] of bad.entries()) {
