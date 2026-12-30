@@ -51,7 +51,24 @@ foreach ($case in @(
     $settingsBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($settings))
     try {
         if ($script:scenario -eq 'busy') { [IO.File]::WriteAllText($marker,'owned') }
-        try { $actual = Invoke-ChatRecovery $fixture } catch { $actual = $_.Exception.Message }
+        try { $actual = Invoke-ChatRecovery $fixture } catch {
+            $actual = $_.Exception.Message
+            if ($case[0] -in @('dispose-before','dispose-after')) {
+                # PowerShell wraps ScriptMethod exceptions; normalize only the
+                # exact injected fixture failure, not a different native error.
+                $cause = $_.Exception
+                while ($null -ne $cause) {
+                    if ($cause.Message -ceq 'FIXTURE_GATE_DISPOSE_FAILED') {
+                        $actual = $cause.Message
+                        break
+                    }
+                    $cause = $cause.InnerException
+                }
+                if ($actual -ceq 'Exception calling "Dispose" with "0" argument(s): "FIXTURE_GATE_DISPOSE_FAILED"') {
+                    $actual = 'FIXTURE_GATE_DISPOSE_FAILED'
+                }
+            }
+        }
         if ($actual -cne $case[1] -or $script:calls -ne $case[2]) { throw "Failed $script:scenario ($actual)" }
         $expectedDisposals = if ($script:scenario -in @('ready','running','absent','busy')) {0} else {1}
         if ($script:gateDisposals -ne $expectedDisposals) { throw "Unexpected gate disposal count ($script:scenario)" }
