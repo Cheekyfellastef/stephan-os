@@ -93,9 +93,11 @@ test('actual fixed route code rejects machine and unknown compiled variants befo
   const start=source.indexOf("const releaseProfileKind = 'HUMAN_V1';"),end=source.indexOf("const policyModulus = '';");
   assert.ok(start>=0&&end>start);
   const actual=source.slice(start,end);
-  const stub=`
-    import { createHash } from 'node:crypto';
-    import { types } from 'node:util';
+  // Use the coordinator's actual built-in imports for each isolated module.
+  const builtinImports=source.split('\n').filter(line=>
+    /^import \{ [\w, ]+ \} from 'node:(crypto|util)';$/.test(line));
+  assert.equal(builtinImports.length,2);
+  const stub=builtinImports.join('\n')+'\n'+`
     const digest=b=>createHash('sha256').update(b).digest('hex');
     const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
     const check=(ok,c)=>{if(!ok)throw Error(c)};
