@@ -1,5 +1,6 @@
 import { validateCatalog, filterCards, TOPICS } from './catalog.mjs';
 import { FEEDBACK_KEY, readFeedback, changeFeedback } from './feedback.mjs';
+import { recommendNext } from './recommendation.mjs';
 const buttonList = [...document.querySelectorAll('button[data-filter]')];
 const search = document.getElementById('search');
 const status = document.getElementById('status');
@@ -8,6 +9,8 @@ let topic = 'all';
 let catalogue = [];
 let catalogueAvailable = false;
 const feedbackStatus = document.getElementById('feedback-status');
+const nextCard = document.getElementById('next-card');
+const nextRecommendation = document.getElementById('next-recommendation');
 let feedback;
 try { feedback = readFeedback(localStorage.getItem(FEEDBACK_KEY)); } catch { feedback = readFeedback(null); feedbackStatus.textContent = 'Browser storage is unavailable. Feedback cannot be saved here.'; }
 
@@ -16,6 +19,19 @@ function element(tag, value, className) {
   if (value !== undefined) node.textContent = value;
   if (className) node.className = className;
   return node;
+}
+function renderRecommendation() {
+  const next = recommendNext(catalogue, feedback);
+  nextCard.hidden = false;
+  if (!next) {
+    nextRecommendation.replaceChildren(element('p', 'All current cards have been watched or rated. More curated research will arrive when available.'));
+    return;
+  }
+  const link = element('a', next.title + ' ↗');
+  link.href = next.watchUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  nextRecommendation.replaceChildren(element('p', next.reason), link);
 }
 function render() {
   if (!catalogueAvailable) return;
@@ -53,7 +69,7 @@ function render() {
         try {
           const next = changeFeedback(feedback, card.videoId, action);
           localStorage.setItem(FEEDBACK_KEY,JSON.stringify(next));
-          feedback = next; syncButtons();
+          feedback = next; syncButtons(); renderRecommendation();
           feedbackStatus.textContent = 'Saved privately in this browser. No feedback was sent to another service.';
         } catch { feedbackStatus.textContent = 'Feedback could not be saved; your previous selection is unchanged.'; }
       });
@@ -79,6 +95,7 @@ try {
   catalogue = validateCatalog(JSON.parse(data));
   catalogueAvailable = true;
   render();
+  renderRecommendation();
 } catch {
   status.textContent = 'The curated catalogue is unavailable or failed validation. No cards have been loaded.';
 }
