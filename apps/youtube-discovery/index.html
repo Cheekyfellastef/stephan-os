@@ -34,6 +34,9 @@
     .meta { font-size:.84rem; color:#acc1d9; }
     .reason { flex:1; }
     .action { display:inline-flex; align-items:center; justify-content:center; min-height:2.75rem; padding:.65rem .8rem; border:1px solid #53738d; border-radius:.45rem; font-weight:700; margin-top:auto; }
+    .next-card { border:1px solid #53738d; border-radius:.65rem; background:#10243b; padding:1rem; margin:1rem 0; }
+    .next-card h2 { margin:0 0 .45rem; font-size:1.1rem; }
+    .next-card a { display:inline-flex; min-height:2.75rem; align-items:center; }
     .feedback { display:flex; flex-wrap:wrap; gap:.4rem; border-top:1px solid #354b67; padding-top:.65rem; }
     .feedback button { padding:.45rem .6rem; font-size:.84rem; }
     aside { margin-top:1.5rem; padding:1rem; border-left:3px solid #76d9ef; background:#0c1728; }
@@ -59,6 +62,10 @@
     </div>
     <p id="status" role="status" aria-live="polite">Loading the curated catalogue…</p>
     <p id="feedback-status" role="status" aria-live="polite">Feedback is saved in this browser only when you select a button. Nothing is sent to another service.</p>
+    <section class="next-card" id="next-card" aria-labelledby="next-label" hidden>
+      <h2 id="next-label">Recommended next · This browser</h2>
+      <div id="next-recommendation" aria-live="polite"></div>
+    </section>
     <div class="cards" id="cards"></div>
     <noscript><p>JavaScript is needed to filter the cards; the <a href="cards.json">reviewed catalogue</a> remains available.</p></noscript>
     <aside>
