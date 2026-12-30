@@ -36,6 +36,105 @@ const gamingTile = await readFile(new URL('../../stephanos-ui/src/components/Gam
 const aiClient = await readFile(new URL('../../stephanos-ui/src/ai/aiClient.js', import.meta.url), 'utf8');
 const app = await readFile(new URL('../../stephanos-ui/src/App.jsx', import.meta.url), 'utf8');
 
+
+// The real Windows sharing fixture is imported above, but this small portable
+// guard also detects removal or displacement of its cold-start warmup and
+// fail-closed assertions before a hosted runner exercises the native handles.
+// Source checking alone does not qualify native Windows behavior.
+function governorSharingFixtureContract(source) {
+  const start = "test('real concurrent readers cannot strand short BOUND writes and persistent readers preserve PREPARING custody'";
+  const end = "test('state write retries preserve the original cycle deadline";
+  if (source.split(start).length !== 2 || source.split(end).length !== 2) return false;
+  const from = source.indexOf(start), to = source.indexOf(end);
+  if (to <= from) return false;
+  const fixture = source.slice(from, to);
+  const ordered = (text, tokens) => {
+    let pos = 0;
+    for (const token of tokens) {
+      if (text.split(token).length !== 2) return false;
+      const next = text.indexOf(token, pos);
+      if (next < 0) return false;
+      pos = next + token.length;
+    }
+    return true;
+  };
+  const loop = "foreach($mode in @('short','persistent')){";
+  const split = fixture.indexOf(loop);
+  if (split < 0 || fixture.split(loop).length !== 2) return false;
+  const before = fixture.slice(0, split), measured = fixture.slice(split);
+  return fixture.includes("{ skip: !windows }") &&
+    ordered(before, [
+      "$script:fixtureReader=[IO.FileStream]::new($statePath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)",
+      "if($script:fixtureReaderMode -eq 'short' -and $null -ne $script:fixtureReader)",
+      "if($frame.Command -eq 'Write-GovernorOwnedStateJsonV1')",
+      "$script:fixtureFirstRetryAtMs=$script:governorNativeClock.Elapsed.TotalMilliseconds",
+      "$script:fixtureReader.Dispose();$script:fixtureReader=$null;$script:fixtureReleasedAfterRetry=$true",
+      "$script:fixtureReaderReleaseAtMs=$script:governorNativeClock.Elapsed.TotalMilliseconds",
+      "[Threading.Thread]::Sleep($Milliseconds)",
+      "$warmPath=Join-Path $stateRoot 'private-sharing-warmup.json'",
+      "[IO.File]::WriteAllText($warmPath,$warmBytes,[Text.UTF8Encoding]::new($false))",
+      "$warmReader=[IO.FileStream]::new($warmPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)",
+      "[IO.File]::WriteAllText($warmPath,'fixture competing write',[Text.UTF8Encoding]::new($false))",
+      "catch{$warmCode=Read-FixtureIOExceptionCode $_}",
+      "if($warmCode -ne 32){throw 'FIXTURE_SHARING_WARMUP_UNPROVEN'}",
+      "finally{$warmReader.Dispose()}",
+      "if([IO.File]::ReadAllText($warmPath) -cne $warmBytes){throw 'FIXTURE_SHARING_WARMUP_CHANGED'}",
+      "$null=@(Get-PSCallStack)",
+      "[Threading.Thread]::Sleep(1)",
+    ]) &&
+    !before.includes("$script:governorNativeClock=[Diagnostics.Stopwatch]::StartNew()") &&
+    !measured.includes("$warmPath") &&
+    ordered(measured, [
+      "$script:fixtureFirstRetryAtMs=-1.0;$script:fixtureReaderReleaseAtMs=-1.0",
+      "$script:governorNativeClock=[Diagnostics.Stopwatch]::StartNew()",
+      "Set-GovernorNativeCustodyHold -Held $true -Operation OllamaInventory",
+      "$elapsed=$script:governorNativeClock.Elapsed.TotalMilliseconds",
+      "firstRetryCycleElapsedMs=$script:fixtureFirstRetryAtMs;readerReleaseCycleElapsedMs=$script:fixtureReaderReleaseAtMs",
+      "assert.equal(short.completed, true, JSON.stringify(short))",
+      "assert.equal(short.releasedAfterRetry, true,",
+      "assert.equal(short.phase, 'BOUND')",
+      "assert.equal(short.owned, true)",
+      "assert.equal(persistent.completed, false, JSON.stringify(persistent))",
+      "assert.equal(persistent.releasedAfterRetry, false,",
+      "assert.equal(persistent.code, 32)",
+      "assert.equal(persistent.phase, 'PREPARING')",
+      "assert.equal(persistent.owned, false)",
+      "assert.equal(persistent.originalPreparingPreserved, true)",
+      "assert.ok(persistent.elapsedMs < 550, JSON.stringify(persistent))",
+      "assert.equal(row.held, true)",
+      "assert.equal(row.localAllowed, false)",
+      "assert.equal(row.heavyAllowed, false)",
+    ]);
+}
+test('hosted governor sharing contract retains actual warmup outside measured writes and both custody outcomes', async () => {
+  const source = await readFile(new URL('../../scripts/governor-progress-repair.test.mjs', import.meta.url), 'utf8');
+  assert.equal(governorSharingFixtureContract(source), true);
+  const changes = [
+    ["$warmPath=Join-Path $stateRoot 'private-sharing-warmup.json'", "$warmPath=$statePath"],
+    ["if($warmCode -ne 32)", "if($warmCode -ne 33)"],
+    ["finally{$warmReader.Dispose()}", "finally{}"],
+    ["$null=@(Get-PSCallStack)", "$script:governorNativeClock=[Diagnostics.Stopwatch]::StartNew()"],
+    ["[Threading.Thread]::Sleep($Milliseconds)", "[Threading.Thread]::Sleep(0)"],
+    ["if($frame.Command -eq 'Write-GovernorOwnedStateJsonV1')", "if($true)"],
+    ["firstRetryCycleElapsedMs=$script:fixtureFirstRetryAtMs;readerReleaseCycleElapsedMs=$script:fixtureReaderReleaseAtMs", "firstRetryCycleElapsedMs=0"],
+    ["assert.equal(short.completed, true, JSON.stringify(short))", "assert.ok(short.completed || !short.completed)"],
+    ["assert.equal(persistent.code, 32)", "assert.equal(persistent.code, 33)"],
+    ["assert.equal(persistent.originalPreparingPreserved, true)", "assert.ok(true)"],
+    ["assert.ok(persistent.elapsedMs < 550, JSON.stringify(persistent))", "assert.ok(persistent.elapsedMs < 551)"],
+    ["assert.equal(row.heavyAllowed, false)", "assert.ok(true)"],
+  ];
+  for (const [expected, malformed] of changes) {
+    // Limit mutation to the named actual fixture, not another independent
+    // sharing test which happens to use the same assertion.
+    const begin = source.indexOf("test('real concurrent readers cannot strand short BOUND");
+    const finish = source.indexOf("test('state write retries preserve", begin);
+    const fixture = source.slice(begin, finish);
+    assert.ok(fixture.includes(expected), expected);
+    const changed = source.slice(0, begin) + fixture.replace(expected, malformed) + source.slice(finish);
+    assert.equal(governorSharingFixtureContract(changed), false, expected);
+  }
+});
+
 test('existing hosted governor entry exercises actual inference and capacity consumers', () => {
   const files = [
     '../../stephanos-server/tests/ollama-provider.test.js',
