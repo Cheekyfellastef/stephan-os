@@ -279,3 +279,246 @@ test('release plan covers Git custody before either worker receives signing mate
   assert.match(job,/CheckGitPath\(\);[^]*using\(var git=File\.Open\(GitExe,FileMode\.Open,FileAccess\.Read,FileShare\.Read\)\) \{\s*CheckGitPath\(\);\s*RunVerifiedJob\(git\);\s*\}/);
   assert.match(job,/Approval\(Root,true\);[^]*Require\(approvedPlan\.Contains\("\\n"\+GitBinding\(git\)\)\);[^]*child\.Start\(\)[^]*secret=Open\([^]*Drain\(job\)/);
 });
+
+test('machine-separated plan evidence remains held even for a plausible exact review',async()=>{
+  const {inspectMachineSeparatedReleasePlanV1:inspectMachine}=await import('./tests/ReviewerMachineEvidenceFixtureV1.mjs');
+  const {buildIndependentReviewArtifact}=await import('../shared/agents/operatorMergeReviewArtifactV1.mjs');
+  const plan={route:'MACHINE_SEPARATED_PLAN_EVIDENCE',repository:'Cheekyfellastef/stephan-os',
+    repositoryId:'1179385578',mode:'PROVISION',sourceHead:'a'.repeat(40),sourceTree:'b'.repeat(40),
+    planSha256:'c'.repeat(64),qualificationSha256:'d'.repeat(64),statementSha256:'e'.repeat(64),
+    nonceSha256:'f'.repeat(64),machineIdentitySha256:'7'.repeat(64),packageSha256:'8'.repeat(64),
+    verifierRevision:'9'.repeat(40),expiresAtUtc:new Date(Date.now()+60000).toISOString()};
+  const current={repository:plan.repository,repositoryId:plan.repositoryId,sourceHead:plan.sourceHead,sourceTree:plan.sourceTree,machineIdentitySha256:plan.machineIdentitySha256,packageSha256:plan.packageSha256,
+    verifierRevision:plan.verifierRevision};
+  const run={repository:plan.repository,repositoryId:plan.repositoryId,conclusion:'success',
+    sourceTree:plan.sourceTree,headSha:'1'.repeat(40),baseSha:'2'.repeat(40),id:31,attempt:1,
+    prNumber:41,branch:'fixture/exact'};
+  const artifact=buildIndependentReviewArtifact({repository:run.repository,prNumber:run.prNumber,
+    branch:run.branch,sourceHead:run.headSha,baseSha:run.baseSha,workflowRunId:run.id,
+    workflowRunAttempt:run.attempt,analysis:{schemaVersion:'stephanos.independent-security-analysis.v1',
+      findings:[],counts:{P0:0,P1:0,P2:0},verdict:'clean',proofRefs:['proofs/diff/complete'],
+      finalVerdict:'INDEPENDENT_SECURITY_REVIEW_CLEAN'}});
+  run.payloadSha256=artifact.payloadSha256;
+  const exact={plan,current,run,artifact};
+  const canonical=o=>o===null||typeof o!=='object'?JSON.stringify(o):Array.isArray(o)?
+    '['+o.map(canonical).join(',')+']':'{'+Object.keys(o).sort().map(k=>JSON.stringify(k)+':'+canonical(o[k])).join(',')+'}';
+  const held=(fixture,blocker,raw=false)=>{
+    const r=inspectMachine(raw||fixture===undefined?fixture:Buffer.from(canonical(fixture)));
+    assert.equal(r.state,'HOLD');
+    assert.equal(r.structurallyValidReview,false);
+    for(const key of ['independenceFromSoleAdministrator','independentApproval','nativeSignaturesVerified',
+      'durableNonceClaimed','mergeAuthority','installationAuthority','enrolled','qualified',
+      'operatorApprovalGranted','reviewPerformed','authenticatedReviewProven','authenticatedNativePlanProven',
+      'protectedAnchorEnrolled','authenticatedNativeCustody']) assert.equal(r[key],false,key);
+    assert.ok(r.blockers.includes('MACHINE_RELEASE_POLICY_UNENROLLED'));
+    assert.ok(r.blockers.includes('NATIVE_SERVICE_AND_POLICY_PINS_REQUIRED'));
+    assert.ok(r.blockers.includes(blocker),r.blockers.join(','));
+    assert.ok(Object.isFrozen(r)&&Object.isFrozen(r.blockers));
+  };
+  held(exact,'QUALIFIED_EXACT_REVIEW_ARTIFACT_REQUIRED'); // genuine primitive, generic clean is not specialist
+  let accesses=0;
+  held({get plan(){accesses++;throw Error('forbidden')}},'MACHINE_PLAN_SCOPE_INVALID',true);
+  held(new Proxy({}, {ownKeys(){accesses++;throw Error('forbidden')}}),'MACHINE_PLAN_SCOPE_INVALID',true);
+  held(Buffer.from('{\"plan\":{},\"plan\":{}}'),'MACHINE_PLAN_SCOPE_INVALID',true);
+  assert.equal(accesses,0);
+  for (const fixture of [null,undefined,{},'OPERATOR_RECEIPT']) held(fixture,'MACHINE_PLAN_SCOPE_INVALID');
+  for(const key of ['route','repository','repositoryId','mode','sourceHead','sourceTree','planSha256',
+    'qualificationSha256','statementSha256','nonceSha256','machineIdentitySha256','packageSha256','verifierRevision']){
+    held({...exact,plan:{...plan,[key]:'x'}},'MACHINE_PLAN_SCOPE_INVALID');
+  }
+  for(const expiresAtUtc of ['invalid',{toString:null,valueOf:null},new Date(0).toISOString(),new Date(Date.now()+7200000).toISOString()]){
+    held({...exact,plan:{...plan,expiresAtUtc}},'MACHINE_PLAN_EXPIRY_INVALID');
+  }
+  for(const key of Object.keys(current)) held({...exact,current:{...current,[key]:'x'}},'CURRENT_RELEASE_SCOPE_UNPROVEN');
+  for(const key of ['repository','repositoryId','conclusion','sourceTree','headSha','baseSha','id','attempt','prNumber','branch','payloadSha256']){
+    held({...exact,run:{...run,[key]:null}},'EXACT_REVIEW_RUN_SCOPE_UNPROVEN');
+  }
+  held({...exact,artifact:{...artifact,sourceHead:'9'.repeat(40)}},'QUALIFIED_EXACT_REVIEW_ARTIFACT_REQUIRED');
+  held({...exact,artifact:{valid:true,specialist:{valid:true}}},'QUALIFIED_EXACT_REVIEW_ARTIFACT_REQUIRED');
+  held({...exact,policyEnabled:true,independenceFromSoleAdministrator:true,installationAuthority:true,
+    nativeSignaturesVerified:true,providerAuthenticated:true},'AUTHENTICATED_NATIVE_EVIDENCE_VERIFIER_REQUIRED');
+});
+
+
+
+test('machine cryptographic evidence fixture verifies both native purposes, never authority',async()=>{
+  const {verifyMachineSeparatedEvidenceBytesV1:verifyEvidence}=await import('./tests/ReviewerMachineEvidenceFixtureV1.mjs');
+  const {buildIndependentReviewArtifact}=await import('../shared/agents/operatorMergeReviewArtifactV1.mjs');
+  const {generateKeyPairSync,createHash,sign}=await import('node:crypto');
+  const hash=x=>createHash('sha256').update(x).digest('hex');
+  const canonical=o=>o===null||typeof o!=='object'?JSON.stringify(o):Array.isArray(o)?
+    '['+o.map(canonical).join(',')+']':'{'+Object.keys(o).sort().map(k=>JSON.stringify(k)+':'+canonical(o[k])).join(',')+'}';
+  const bytes=o=>Buffer.from(canonical(o));
+  const wire=o=>bytes(Object.fromEntries(Object.entries(o).map(([k,v])=>[k,Buffer.isBuffer(v)?v.toString('base64'):v])));
+  const kp=Object.fromEntries(['evidence','nativePolicy','operator'].map(k=>[k,generateKeyPairSync('rsa',{modulusLength:3072,publicExponent:65537})]));
+  const roles=Object.fromEntries(['operator','independent'].map(k=>{
+    const pair=generateKeyPairSync('ed25519');
+    return [k,{principalSha256:hash('fixture-'+k),spki:pair.publicKey.export({format:'pem',type:'spki'})}];
+  }));
+  const machineName='FIXTURE-MACHINE',machineIdentitySha256=hash('Stephanos.MachineIdentity.v1\n'+machineName),
+    serviceSid='S-1-5-80-1-2-3-4-5';
+  const anchor={verifierRevision:'a'.repeat(40),verifierSha256:hash('fixture-protected-verifier'),
+    serviceSid,serviceIdentitySha256:hash('Stephanos.MachineServiceIdentity.v1\n'+machineIdentitySha256+'\n'+serviceSid),
+    reviewWorkflowId:711,reviewWorkflowRevision:'c'.repeat(40),reviewWorkflowSha256:hash('fixture protected review workflow'),
+    rosterOperator:roles.operator,rosterIndependent:roles.independent};
+  for(const role of Object.keys(kp)){
+    anchor[role+'Spki']=kp[role].publicKey.export({format:'pem',type:'spki'});
+    anchor[role+'SpkiSha256']=hash(kp[role].publicKey.export({format:'der',type:'spki'}));
+  }
+  const repository='Cheekyfellastef/stephan-os',reviewHead='b'.repeat(40),baseSha='c'.repeat(40),
+    reviewRun=713,reviewAttempt=1,reviewPr=89,reviewBranch='fixture/immutable';
+  const artifact=buildIndependentReviewArtifact({repository,prNumber:reviewPr,branch:reviewBranch,
+    sourceHead:reviewHead,baseSha,workflowRunId:reviewRun,workflowRunAttempt:reviewAttempt,
+    analysis:{schemaVersion:'stephanos.independent-security-analysis.v1',findings:[],
+      counts:{P0:0,P1:0,P2:0},verdict:'clean',proofRefs:['proofs/diff/complete'],
+      finalVerdict:'INDEPENDENT_SECURITY_REVIEW_CLEAN'}});
+  const reviewArtifactBytes=Buffer.from(JSON.stringify(artifact,null,2)+'\n'),reviewArchiveBytes=Buffer.from('fixture archive only; not GitHub ZIP');
+  const reviewTitle='stephanos-independent-review-pr-'+reviewPr+'-head-'+reviewHead+'-binding-legacy-pull-request-target';
+  const reviewRunMetadata={id:reviewRun,run_attempt:reviewAttempt,workflow_id:anchor.reviewWorkflowId,
+    name:reviewTitle,display_title:reviewTitle,path:'.github/workflows/independent-merge-security-review.yml',
+    event:'pull_request_target',repository:{id:1179385578,full_name:repository},status:'completed',conclusion:'success',
+    pull_requests:[{number:reviewPr,head:{sha:reviewHead,ref:reviewBranch},base:{sha:baseSha,ref:'main'}}]};
+  const reviewJobs=[{name:'independent-security-review',run_attempt:reviewAttempt,status:'completed',conclusion:'success',
+    run_url:'https://api.github.com/repos/'+repository+'/actions/runs/'+reviewRun}];
+  const reviewArtifactSet={total_count:1,artifacts:[{id:21,name:'stephanos-independent-review-'+reviewRun+'-attempt-'+reviewAttempt,
+    size_in_bytes:reviewArchiveBytes.length,expired:false,workflow_run:{id:reviewRun},digest:'sha256:'+hash(reviewArchiveBytes)}]};
+  const issued=new Date(Math.floor(Date.now()/1000)*1000),expiry=new Date(+issued+600000);
+  const sourceHead='d'.repeat(40),sourceTree='e'.repeat(40);
+  const planFor=mode=>Buffer.from(['Stephanos.FirstReleaseSigner.v1',repository,machineName,mode,
+    sourceHead,String(+expiry/1000),'fixture-only native module list',''].join('\n'));
+  const nativeSign=b=>sign('sha256',b,kp.nativePolicy.privateKey);
+  const signed=(evidence,patch={})=>{
+    const envelopeBytes=bytes({...evidence,...patch});
+    return {envelopeBytes,evidenceSignature:sign('sha256',Buffer.concat([
+      Buffer.from('Stephanos.MachineSeparatedEvidence.v1\n'),envelopeBytes]),kp.evidence.privateKey)};
+  };
+  const make=mode=>{
+    const nativePlanBytes=planFor(mode),statementSha256=hash('fixture statement-'+mode);
+    const rosterBytes=mode==='COUNTERSIGN'?bytes({statementSha256,...roles}):null;
+    const rosterSignature=rosterBytes?nativeSign(Buffer.concat([Buffer.from('Stephanos.FirstReleaseRoster.v1\n'),rosterBytes])):null;
+    const e={schemaVersion:'stephanos.machine-separated-evidence.v1',repository,repositoryId:'1179385578',
+      route:'MACHINE_SEPARATED_PLAN_EVIDENCE',mode,sourceHead,sourceTree,baseSha,reviewHead,reviewTree:sourceTree,reviewPr,
+      reviewWorkflowPath:'.github/workflows/independent-merge-security-review.yml',reviewWorkflowId:anchor.reviewWorkflowId,reviewWorkflowRevision:anchor.reviewWorkflowRevision,
+      reviewWorkflowSha256:anchor.reviewWorkflowSha256,reviewEvent:'pull_request_target',reviewConclusion:'success',reviewP0:0,reviewP1:0,
+      reviewRunMetadataSha256:hash(bytes(reviewRunMetadata)),reviewJobsSha256:hash(bytes(reviewJobs)),reviewArtifactSetSha256:hash(bytes(reviewArtifactSet)),
+      reviewBranch,reviewRun,reviewAttempt,reviewAppId:1144995,reviewBotId:199175422,reviewArtifactId:21,
+      reviewArchiveSha256:hash(reviewArchiveBytes),reviewArtifactBytesSha256:hash(reviewArtifactBytes),
+      reviewPayloadSha256:artifact.payloadSha256,verifierRevision:anchor.verifierRevision,
+      verifierSha256:anchor.verifierSha256,serviceIdentitySha256:anchor.serviceIdentitySha256,serviceSid,
+      machineIdentitySha256,
+      nativePolicySpkiSha256:anchor.nativePolicySpkiSha256,evidenceSpkiSha256:anchor.evidenceSpkiSha256,
+      operatorSpkiSha256:anchor.operatorSpkiSha256,packageSha256:hash('fixture package'),
+      planSha256:hash(nativePlanBytes),qualificationSha256:hash('fixture qualification'),statementSha256,
+      rosterSha256:rosterBytes?hash(rosterBytes):null,nonceSha256:hash('fixture same nonce'),revocationEpoch:1,
+      issuedAtUtc:issued.toISOString(),expiresAtUtc:expiry.toISOString(),decision:'PLAN_EVIDENCE_ONLY'};
+    const input={...signed(e),nativePlanBytes,nativePlanSignature:nativeSign(nativePlanBytes),
+      rosterBytes,rosterSignature,reviewArchiveBytes,reviewArtifactBytes,reviewRunMetadata,reviewJobs,reviewArtifactSet,anchor,
+      current:{...e},expected:{...e,machineName},
+      revocation:{epoch:1,revoked:false,nonceSha256:e.nonceSha256,alreadyClaimed:false}};
+    return {e,input};
+  };
+  let getterCalled=false,proxyCalled=false;
+  const noAuthority=r=>{
+    for(const k of ['independenceFromSoleAdministrator','independentApproval','durableNonceClaimed',
+      'mergeAuthority','installationAuthority','enrolled','qualified','operatorApprovalGranted','reviewPerformed','authenticatedReviewProven','authenticatedNativePlanProven',
+      'protectedAnchorEnrolled','authenticatedNativeCustody'])assert.equal(r[k],false,k);
+  };
+  const badGetter={get envelopeBytes(){getterCalled=true;throw Error('forbidden')}};
+  const badProxy=new Proxy({}, {ownKeys(){proxyCalled=true;throw Error('forbidden')}});
+  for(const hostile of [badGetter,badProxy]){const r=verifyEvidence(hostile);assert.equal(r.state,'MACHINE_EVIDENCE_HELD');
+    assert.equal(r.reason,'MACHINE_OBSERVATION_NOT_DATA');noAuthority(r);}
+  assert.equal(getterCalled,false);assert.equal(proxyCalled,false);
+  const claims=[];
+  for(const mode of ['PROVISION','COUNTERSIGN']){
+    const {e,input}=make(mode),ok=verifyEvidence(wire(input));
+    assert.equal(ok.state,'MACHINE_FIXTURE_CRYPTOGRAPHY_CHECKED',JSON.stringify(ok));
+    assert.equal(ok.cryptographicEvidenceVerified,true);
+    assert.equal(ok.structurallyQualifiedReview,false); // actual generic clean, NOT qualified specialist
+    noAuthority(ok);claims.push(ok.requiredClaim);
+    const held=(changes,reason)=>{
+      const r=verifyEvidence(wire({...input,...changes}));
+      assert.equal(r.state,'MACHINE_EVIDENCE_HELD',JSON.stringify(r));
+      assert.equal(r.cryptographicEvidenceVerified,false);noAuthority(r);
+      assert.equal(r.reason,reason,JSON.stringify(r));
+    };
+    held(signed(e,{decision:'APPROVE'}),'MACHINE_EVIDENCE_PURPOSE');
+    held(signed(e,{reviewBotId:267490109}),'MACHINE_REVIEW_PROVIDER_UNRECOGNIZED');
+    held(signed(e,{reviewWorkflowPath:'other'}),'MACHINE_REVIEW_WORKFLOW_SCOPE_INVALID');
+    held(signed(e,{reviewEvent:'workflow_dispatch'}),'MACHINE_DISPATCH_HANDOFF_VERIFIER_UNENROLLED');
+    held(signed(e,{reviewEvent:'pull_request'}),'MACHINE_REVIEW_WORKFLOW_SCOPE_INVALID');
+    held({reviewRunMetadata:{...reviewRunMetadata,event:'pull_request'}},'MACHINE_REVIEW_WORKFLOW_METADATA_MISMATCH');
+    const falseRun={...reviewRunMetadata,pull_requests:[{...reviewRunMetadata.pull_requests[0],head:{sha:'0'.repeat(40),ref:reviewBranch}}]};
+    const falseRunDigest=hash(bytes(falseRun));
+    held({...signed(e,{reviewRunMetadataSha256:falseRunDigest}),reviewRunMetadata:falseRun,
+      expected:{...input.expected,reviewRunMetadataSha256:falseRunDigest}},'MACHINE_REVIEW_WORKFLOW_RUNTIME_INVALID');
+    const noJobs=[],noJobsDigest=hash(bytes(noJobs));
+    held({...signed(e,{reviewJobsSha256:noJobsDigest}),reviewJobs:noJobs,expected:{...input.expected,reviewJobsSha256:noJobsDigest}},
+      'MACHINE_REVIEW_WORKFLOW_RUNTIME_INVALID');
+    const falseSet={...reviewArtifactSet,artifacts:[{...reviewArtifactSet.artifacts[0],expired:true}]};
+    const falseSetDigest=hash(bytes(falseSet));
+    held({...signed(e,{reviewArtifactSetSha256:falseSetDigest}),reviewArtifactSet:falseSet,
+      expected:{...input.expected,reviewArtifactSetSha256:falseSetDigest}},'MACHINE_REVIEW_ARTIFACT_SET_INVALID');
+    held(signed(e,{reviewP0:1}),'MACHINE_REVIEW_WORKFLOW_SCOPE_INVALID');
+    held(signed(e,{reviewP1:1}),'MACHINE_REVIEW_WORKFLOW_SCOPE_INVALID');
+    held(signed(e,{reviewTree:'0'.repeat(40)}),'MACHINE_REVIEW_WORKFLOW_SCOPE_INVALID');
+    held(signed(e,{serviceSid:'S-1-5-80-9-2-3-4-5'}),'MACHINE_SERVICE_IDENTITY_INVALID');
+    held(signed(e,{reviewRun:e.reviewRun+1}),'MACHINE_CURRENT_SCOPE_MISMATCH');
+    held(signed(e,{reviewHead:'0'.repeat(40)}),'MACHINE_CURRENT_SCOPE_MISMATCH');
+    held(signed(e,{packageSha256:hash('another')}),'MACHINE_CURRENT_SCOPE_MISMATCH');
+    held({current:{...input.current,verifierRevision:'f'.repeat(40)}},'MACHINE_CURRENT_SCOPE_MISMATCH');
+    held({current:{...input.current,verifierSha256:hash('changed verifier')}},'MACHINE_CURRENT_SCOPE_MISMATCH');
+    held({anchor:{...anchor,verifierSha256:hash('replaced verifier')}},'MACHINE_TRUST_ANCHOR_MISMATCH');
+    held({revocation:{...input.revocation,revoked:true}},'MACHINE_EVIDENCE_REVOKED_OR_REPLAYED');
+    held({revocation:{...input.revocation,alreadyClaimed:true}},'MACHINE_EVIDENCE_REVOKED_OR_REPLAYED');
+    held({revocation:{...input.revocation,epoch:2}},'MACHINE_EVIDENCE_REVOKED_OR_REPLAYED');
+    held({evidenceSignature:sign('sha256',input.envelopeBytes,kp.operator.privateKey)},'MACHINE_EVIDENCE_SIGNATURE_INVALID');
+    held({nativePlanSignature:sign('sha256',input.nativePlanBytes,kp.operator.privateKey)},'MACHINE_NATIVE_PLAN_SIGNATURE_INVALID');
+    held({nativePlanBytes:Buffer.from('changed native plan')},'MACHINE_NATIVE_PLAN_SIGNATURE_INVALID');
+    held({reviewArchiveBytes:Buffer.from('changed archive')},'MACHINE_REVIEW_ARCHIVE_MISMATCH');
+    held({reviewArtifactBytes:Buffer.from('changed review file')},'MACHINE_REVIEW_ARCHIVE_MISMATCH');
+    held({envelopeBytes:Buffer.from(JSON.stringify(e))},'MACHINE_EVIDENCE_NONCANONICAL');
+    const prior=new Date(+issued-7200000).toISOString();
+    held({...signed(e,{issuedAtUtc:prior} )},'MACHINE_EVIDENCE_EXPIRED');
+    // An operator-authenticated envelope is not the protected service evidence key.
+    held({anchor:{...anchor,evidenceSpki:anchor.operatorSpki}},'MACHINE_RSA_PIN_INVALID');
+    held({anchor:{...anchor,evidenceSpki:kp.evidence.privateKey.export({format:'pem',type:'pkcs8'})}},'MACHINE_RSA_PIN_INVALID');
+    const wrongPlan=Buffer.from(input.nativePlanBytes.toString().replace(machineName,'NOT-THE-MACHINE'));
+    const wrongDigest=hash(wrongPlan);
+    held({...signed(e,{planSha256:wrongDigest}),nativePlanBytes:wrongPlan,nativePlanSignature:nativeSign(wrongPlan),
+      current:{...input.current,planSha256:wrongDigest},expected:{...input.expected,planSha256:wrongDigest}},
+      'MACHINE_NATIVE_PLAN_SCOPE_INVALID');
+    const badArtifactBytes=Buffer.from(JSON.stringify({...artifact,sourceHead:'0'.repeat(40)},null,2)+'\n'),badArtifactHash=hash(badArtifactBytes);
+    held({...signed(e,{reviewArtifactBytesSha256:badArtifactHash}),reviewArtifactBytes:badArtifactBytes,
+      expected:{...input.expected,reviewArtifactBytesSha256:badArtifactHash}},'MACHINE_REVIEW_ARTIFACT_INVALID');
+    if(mode==='COUNTERSIGN') {
+      held({rosterBytes:Buffer.from('changed roster')},'MACHINE_NATIVE_ROSTER_SIGNATURE_INVALID');
+      held({rosterSignature:sign('sha256',input.rosterBytes,kp.operator.privateKey)},'MACHINE_NATIVE_ROSTER_SIGNATURE_INVALID');
+      held({anchor:{...anchor,rosterIndependent:roles.operator}},'MACHINE_NATIVE_ROSTER_ROLE_INVALID');
+    }else held({rosterBytes:Buffer.from('unexpected')},'MACHINE_UNEXPECTED_PROVISION_ROSTER');
+  }
+  assert.equal(claims.length,2);assert.equal(claims[0].claimKeySha256,claims[1].claimKeySha256);
+  assert.notEqual(claims[0].bindingSha256,claims[1].bindingSha256); // cross-mode nonce collision, never reusable
+});
+
+// Native claim fixture only: no installed modules, no live identity, no signature authority.
+// Existing reviewer custody workflow invokes this test via sovereignCalibrationV1.test.mjs
+// on windows-latest, and retains normal explicit skip on Linux.
+test('Windows fixture-only machine release claim: process race, restart, lost ACK, replacement and stale input',
+  {skip:process.platform!=='win32'},()=>{
+    const source=fileURLToPath(new URL('./tests/ReviewerMachineClaimFixtureV1.cs',import.meta.url));
+    const dir=mkdtempSync(join(tmpdir(),'reviewer-machine-claim-build-'));
+    try{
+      const code=`
+        $ErrorActionPreference='Stop'
+        $src=[IO.File]::ReadAllText($env:CS_SOURCE)
+        $exe=Join-Path $env:FIXTURE_BUILD_DIR 'MachineClaimFixture.exe'
+        Add-Type -TypeDefinition $src -ReferencedAssemblies System.dll,System.Core.dll -OutputAssembly $exe -OutputType ConsoleApplication
+        & $exe
+        if($LASTEXITCODE -ne 0){throw 'FIXTURE_PROCESS_CONTROLS_FAILED'}
+      `;
+      const result=spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+        ['-NoProfile','-NonInteractive','-Command',code],{env:{...process.env,CS_SOURCE:source,FIXTURE_BUILD_DIR:dir},encoding:'utf8',timeout:60000});
+      assert.equal(result.status,0,result.stderr);
+      assert.match(result.stdout,/^FIXTURE_ONLY_MACHINE_CLAIM_PROCESS_CONTROLS_PASSED\s*$/m);
+    } finally{rmSync(dir,{recursive:true,force:true});}
+  });
