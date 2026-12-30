@@ -105,6 +105,7 @@ function relayOptions(workspace, request, writeResponse = () => ({ ok: true, rea
     recordExistsFn: workspace.recordExistsFn,
     readWorkspaceRecordFn: workspace.readWorkspaceRecordFn,
     writeAtomicJsonFn: workspace.writeAtomicJsonFn,
+    createDispatchRecordFn: workspace.writeAtomicJsonFn,
   };
 }
 
@@ -322,4 +323,102 @@ test('OpenClaw conversation RPC fails closed on Windows when only a .cmd shim is
   assert.equal(response.success, false);
   assert.equal(response.blocker, 'OPENCLAW_CONVERSATION_SAFE_WINDOWS_RUNNER_UNAVAILABLE');
   assert.equal(spawned, false);
+});
+
+function addressedTurn() {
+  const turnRecord = canonicalTurn({ senderParticipantId: 'chatgpt-bridge' });
+  const request = requestFor(turnRecord);
+  request.boundedPayload.requestedEntityId = 'openclaw';
+  return request;
+}
+
+test('an uncertain send is never repeated on a later watchdog invocation', async () => {
+  const workspace = fakeWorkspace();
+  const request = addressedTurn();
+  let calls = 0;
+  for (let poll = 0; poll < 3; poll++) {
+    const result = await runChatGptSharedWorkspaceGitHubRelay({
+      ...relayOptions(workspace, request),
+      openClawGatewayCallFn: async () => { calls++; throw new Error('lost reply'); },
+    });
+    assert.equal(result.ok, false);
+  }
+  assert.equal(calls, 1);
+});
+
+test('missing intent readback prevents the first send', async () => {
+  const workspace = fakeWorkspace();
+  const read = workspace.readWorkspaceRecordFn;
+  let calls = 0;
+  await runChatGptSharedWorkspaceGitHubRelay({
+    ...relayOptions(workspace, addressedTurn()),
+    readWorkspaceRecordFn: async input => input.segments[1].startsWith('chatgpt-send-')
+      ? { ok: false } : read(input),
+    openClawGatewayCallFn: async () => { calls++; },
+  });
+  assert.equal(calls, 0);
+});
+
+test('concurrent polls, a cold poll and request reuse do not duplicate gateway delivery', async t => {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const workspaceRoot = await mkdtemp(join(tmpdir(), 'relay-claim-'));
+  t.after(() => rm(workspaceRoot, { recursive: true, force: true }));
+  let calls = 0;
+  const poll = request => runChatGptSharedWorkspaceGitHubRelay({
+    paths: { workspaceRoot, repoRoot: process.cwd() }, now: NOW,
+    adapter: relayOptions(fakeWorkspace(), request).adapter,
+    openClawGatewayCallFn: async () => { calls++; throw new Error('lost reply'); },
+  });
+  const request = addressedTurn();
+  await Promise.all([poll(request), poll(request)]);
+  await poll(request);
+  assert.equal(calls, 1);
+  const changed = addressedTurn();
+  changed.boundedPayload.turnRecord = canonicalTurn({ senderParticipantId: 'chatgpt-bridge', turnId: 'different' });
+  await poll(changed);
+  assert.equal(calls, 1);
+});
+
+test('registered read method extracts only RPC params and returns exactly one scoped result', async t => {
+  const { registerHooks } = await import('node:module');
+  const entry = new URL('../../integrations/openclaw/stephanos-builder-provider/index.js', import.meta.url);
+  const dependencies = new Map([
+    ['openclaw/plugin-sdk/plugin-entry', 'export const definePluginEntry = spec => spec;'],
+    ['./lib/oc1-repository-scout.mjs', 'export let OPENCLAW_OC1_COMMAND, renderOpenClawBuilderHelp, resolveOpenClawBuilderCommand, runOpenClawOc1RepositoryScout;'],
+    ['./lib/oc1-gateway-provider.mjs', 'export const OPENCLAW_OC1_GATEWAY_METHOD = "oc1"; export let executeOpenClawOc1GatewayRequest;'],
+    ['./lib/oc2-gateway-provider.mjs', 'export const OPENCLAW_OC2_GATEWAY_METHOD = "oc2"; export let executeOpenClawOc2GatewayRequest;'],
+  ]);
+  const hooks = registerHooks({
+    resolve(name, context, next) {
+      if (context.parentURL !== entry.href || !dependencies.has(name)) return next(name, context);
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(dependencies.get(name)) };
+    },
+  });
+  t.after(() => hooks.deregister());
+  const plugin = (await import(entry.href)).default;
+  const methods = new Map();
+  plugin.register({
+    registerGatewayMethod(name, handler, options) { methods.set(name, { handler, options }); },
+    registerCommand() {},
+  });
+  const { handler, options } = methods.get('stephanos-builder-provider.sharedConversation');
+  assert.equal(options.scope, 'operator.read');
+  const params = {
+    schemaVersion: 'stephanos.openclaw-shared-conversation-gateway.v1',
+    requestId: 'rpc-read', messageId: 'inbound-1', threadId: 'thread-1', turnId: 'turn-1',
+    relatedIssue: '#1506', text: 'Hello', issuedAtUtc: new Date().toISOString(),
+    expiresAtUtc: new Date(Date.now() + 60000).toISOString(),
+  };
+  const replies = [];
+  const respond = (ok, body) => { assert.equal(ok, true); replies.push(body); };
+  await handler({ params, respond, req: { id: 'wrapper' } });
+  await handler({ params: { ...params, extra: true }, respond });
+  assert.equal(replies.length, 2);
+  assert.equal(replies[0].requestId, params.requestId);
+  assert.equal(replies[0].success, true);
+  assert.equal(replies[0].modelResponseProven, false);
+  assert.equal(replies[1].success, false);
+  assert.equal(replies[1].blocker, 'OPENCLAW_CONVERSATION_ENVELOPE_INVALID');
 });

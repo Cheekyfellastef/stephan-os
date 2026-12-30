@@ -286,6 +286,8 @@ const NATURAL_EXACT = new Set([
   // grants no canary, process, administrator or native execution authority.
   'scripts/qwen35-canary.mjs',
   'scripts/windows/read-sovereign-maintenance-owner-v2.ps1',
+  // #3826 compiles this source only during an explicit, attended observer request.
+  'scripts/windows/GovernorSessionZeroWitnessV1.cs',
   'scripts/windows/stephanos-core-process-observation.ps1',
   'scripts/sovereign-fixed-runtime-empty-version-quarantine-v1.mjs',
   'scripts/windows/quarantine-sovereign-fixed-runtime-empty-version-v1.ps1',
@@ -475,6 +477,11 @@ const NO_RUNTIME_EXACT = new Set([
   // neither run the Pillow generator nor open its standalone canvas preview.
   'media/generate_preview.py',
   'media/preview-oneill-cylinder.html',
+  // This exact #3693 fixture parses the launcher and substitutes inert mocks;
+  // source adoption must never run it, start Steam or change the game profile.
+  'scripts/windows/test-starfield-vr-xbox-steam-profile.ps1',
+  // #3732 passive on-demand workspace entry check; no resident runtime imports.
+  'scripts/workspace-entry-smoke.mjs',
   'scripts/windows/Test-StarfieldMonitorSplash.ps1',
   'scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py',
   'scripts/windows/starfield-native-monitor/test_run_native_eye_output_monitor.py',
@@ -519,6 +526,18 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/sovereign-installed-reviewer-loader-v1.mjs',
   'scripts/build-sovereign-reviewer-installation-v1.mjs',
   'scripts/sovereign-reviewer-preflight.mjs',
+  // #1574 attended deployment inputs, on-demand tools and offline test.
+  // Sync must never install, sign, enrol or launch the separate release service.
+  'scripts/sovereign-commander-reviewer-install.mjs',
+  'scripts/sovereign-commander-reviewer-approval.mjs',
+  'scripts/windows/confirm-sovereign-reviewer-first-install.ps1',
+  'scripts/windows/install-sovereign-signer-deposit-v1.ps1',
+  'scripts/reviewer-release-service.mjs',
+  'scripts/sovereign-reviewer-first-commissioning.mjs',
+  'scripts/windows/ReviewerReleaseServiceV1.cs',
+  'scripts/tests/reviewer-deployment-approval.test.py',
+  'scripts/windows/reviewer-operator-receipt.ps1',
+  'scripts/prepare-reviewer-policy-pin.mjs',
   'shared/agents/sovereignInstalledReviewerProfileV1.mjs',
   'scripts/windows/SovereignReviewerProfileV1.cs',
   'scripts/windows/SovereignReviewerHostV1.cs',
@@ -565,6 +584,9 @@ const NO_RUNTIME_EXACT = new Set([
   // runtime, so it cannot obstruct independent Backend/Mission Worker reload.
   // The two Spatial resident paths retain their independent adoption hold.
   'scripts/exact-head-qualified-escalation-v1.mjs',
+  // The deterministic review engine is invoked by the already admitted hosted
+  // review tools and their tests; it does not adopt any resident runtime.
+  'scripts/exact-head-review.mjs',
   'scripts/exact-head-review-dispatch.mjs',
   'scripts/exact-head-review-current-main-admission-v1.mjs',
   'scripts/bind-independent-review-handoff-provenance-v1.mjs',
@@ -593,7 +615,11 @@ const NO_RUNTIME_EXACT = new Set([
   // launcher or invokes inference; their existing installation gates remain.
   'scripts/sovereign-high-risk-advisory-launcher-v1.mjs',
   'scripts/sovereign-high-risk-advisory-v1.mjs',
+  // The existing elevated boot installer loads this exact preparation helper.
+  // Source sync does not run the installer, migrate tasks or authorize reboot.
   'scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1',
+  'scripts/windows/prepare-sovereign-prelogin-v1.ps1',
+  'scripts/windows/prepare-sovereign-prelogin-v1.test.ps1',
   // Exact test fixtures have no production caller. Do not generalize this
   // allowance to neighboring native sources or PowerShell scripts.
   'scripts/fixtures/sovereign-directory-package-fixture-v1.mjs',
@@ -650,6 +676,13 @@ const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
   'main.js',
   'style.css',
   'modules/command-deck/command-deck.js',
+  // #1722 launcher diagnostic graph and initial Knowledge Graph rendering.
+  // Use the same UI refresh and proof as the loader, never a directory wildcard.
+  'modules/knowledge-graph/knowledge-graph.js',
+  'system/agents/agent_runtime.js',
+  'system/agents/self_repair_agent/self_repair_agent.js',
+  'system/core/event_bus.js',
+  'system/module_diagnostic_batch.js',
   'system/module_loader.js',
   'system/workspace.js',
 ]);
@@ -975,6 +1008,8 @@ const TARGET_FAILURE_CODES = new Set([
   'SOVEREIGN_COMMANDER_OPERATOR_CONTEXT_UNPROVEN', 'SOVEREIGN_COMMANDER_NORMAL_OPERATOR_REQUIRED',
   'SOVEREIGN_COMMANDER_CONTINUOUS_REPAIR_TIMEOUT_CUSTODY_UNPROVEN', 'SOVEREIGN_MAINTENANCE_OWNER_BUSY',
   'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN', 'SOVEREIGN_COMMANDER_SERVER_SCRIPT_MISSING',
+  'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED',
+  'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN', 'SOVEREIGN_COMMANDER_TRANSITION_BUSY',
   'SOVEREIGN_COMMANDER_TOKEN_MISSING', 'SOVEREIGN_COMMANDER_CANONICAL_NODE_MISSING',
   'SOVEREIGN_COMMANDER_STALE_CONTRACT_RECYCLE_FAILED', 'SOVEREIGN_COMMANDER_START_FAILED',
   'SOVEREIGN_COMMANDER_NOT_HEALTHY', 'SOVEREIGN_COMMANDER_REFRESH_RECEIPT_INVALID',

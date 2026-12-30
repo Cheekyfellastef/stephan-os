@@ -5,6 +5,7 @@ param(
     [string]$ExpectedHead,
 
     [switch]$OperatorApproved,
+    [switch]$InspectPrelogin,
     [switch]$ElevatedChild
 )
 
@@ -221,6 +222,38 @@ function Get-BootTaskProof {
         preLoginExecutionProven = $false
         bootSafe = [bool]$bootSafe
     }
+}
+
+if ($InspectPrelogin) {
+    if ($ElevatedChild -or $OperatorApproved -or (Test-Administrator)) {
+        throw 'INSPECTION_REQUIRES_UNELEVATED_READ_ONLY_MODE'
+    }
+    $relativeHelper = 'scripts/windows/prepare-sovereign-prelogin-v1.ps1'
+    $fixedSourcePaths += $relativeHelper
+    Assert-CanonicalSource
+    $helper = Join-Path $repoRoot $relativeHelper
+    $expectedBlob = ((Invoke-Fixed -Executable $gitExe -Arguments @('-C', $repoRoot, 'rev-parse', ('HEAD:' + $relativeHelper))).Output -join '').Trim()
+    $localBlob = ((Invoke-Fixed -Executable $gitExe -Arguments @('-C', $repoRoot, 'hash-object', '--', $relativeHelper)).Output -join '').Trim()
+    if ($expectedBlob -cne $localBlob -or $expectedBlob -cnotmatch '^[0-9a-f]{40}$') { throw 'PRELOGIN_HELPER_MISMATCH' }
+    . $helper
+    $inventory = @(Get-SovereignBootInventoryV1)
+    if ($inventory.Count -ne 6) { throw 'PRELOGIN_INVENTORY_INCOMPLETE' }
+    $summary = foreach ($row in $inventory) {
+        [ordered]@{
+            slot = $row.Slot
+            migrationHold = [string]$row.MigrationHold
+            changeRequired = [bool]$row.ChangeRequired
+        }
+    }
+    Assert-CanonicalSource
+    [ordered]@{
+        schema = 'stephanos.prelogin.inspection.v1'
+        head = $expectedHeadLower
+        tasks = @($summary)
+        preloginProven = $false
+        rebootAllowed = $false
+    } | ConvertTo-Json -Depth 4 -Compress
+    exit 0
 }
 
 Assert-CanonicalSource

@@ -1621,9 +1621,7 @@ async function startStephanos() {
 
   const boot = document.getElementById("boot-screen");
   if (boot) {
-    setTimeout(() => {
-      boot.style.display = "none";
-    }, 1200);
+    boot.style.display = "none";
   }
 }
 

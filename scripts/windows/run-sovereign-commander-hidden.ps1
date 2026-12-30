@@ -369,6 +369,87 @@ function Get-DesktopCommanderRemoteProcesses {
     )
 }
 
+# #1574 / #2961. Additional negative evidence only for a hidden Session 0
+# PowerShell row denied by Windows. Never adopt a process from this channel.
+function Test-GovernorSessionZeroAccessDeniedV1 {
+    param($Row)
+    if($Row.SessionId -isnot [uint32] -or $Row.SessionId -ne 0 -or
+       -not [string]::IsNullOrWhiteSpace($Row.CommandLine) -or
+       (-not [string]::IsNullOrEmpty($Row.ExecutablePath) -and
+        -not [string]::Equals($Row.ExecutablePath,$powershellExecutable,[StringComparison]::OrdinalIgnoreCase))){return $false}
+    $api=Get-GovernorNativeMetadataApiV1
+    $h=$api::OpenProcess(0x101000,$false,[uint32]$Row.ProcessId)
+    $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    if($h -eq [IntPtr]::Zero){return ($code -eq 5)}
+    if($h -eq [IntPtr](-1)){throw 'GOVERNOR_CENSUS_IDENTITY_UNPROVEN'}
+    if(-not $api::CloseHandle($h)){throw 'GOVERNOR_CENSUS_CLEANUP_UNPROVEN'}
+    return $false
+}
+
+function Assert-GovernorWitnessSecurityV1 {
+    param($Security,[string]$Reader)
+    $sid=[Security.Principal.SecurityIdentifier]
+    $admin='S-1-5-32-544'
+    if($Reader -cnotmatch '^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-[0-9]+$' -or
+       $Security.GetOwner($sid).Value -cne $admin -or -not $Security.AreAccessRulesProtected){
+        throw 'GOVERNOR_WITNESS_OWNER_UNPROVEN'
+    }
+    $descriptor=[Security.AccessControl.RawSecurityDescriptor]::new($Security.GetSecurityDescriptorBinaryForm(),0)
+    $acl=$descriptor.DiscretionaryAcl
+    if($null -eq $acl -or $acl.Count -ne 2){throw 'GOVERNOR_WITNESS_ACL_UNPROVEN'}
+    $expected=@{}
+    $expected[$admin]=[int][IO.MemoryMappedFiles.MemoryMappedFileRights]::FullControl
+    $expected[$Reader]=[int][IO.MemoryMappedFiles.MemoryMappedFileRights]::Read -bor [int][IO.MemoryMappedFiles.MemoryMappedFileRights]::ReadPermissions
+    foreach($ace in $acl){
+        if($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback -or
+           $ace.AceType -ne [Security.AccessControl.AceType]::AccessAllowed -or [int]$ace.AceFlags -ne 0 -or
+           -not $expected.ContainsKey($ace.SecurityIdentifier.Value) -or
+           $ace.AccessMask -ne $expected[$ace.SecurityIdentifier.Value]){throw 'GOVERNOR_WITNESS_ACL_UNPROVEN'}
+        $expected.Remove($ace.SecurityIdentifier.Value)
+    }
+    if($expected.Count -ne 0){throw 'GOVERNOR_WITNESS_ACL_UNPROVEN'}
+}
+
+function Assert-GovernorSessionZeroExclusionsV1 {
+    param($Rows,$Observation,[long]$Started)
+    if($Rows.Count -lt 1 -or $Rows.Count -gt 128 -or $Started -le 0){throw 'GOVERNOR_WITNESS_COUNT_UNPROVEN'}
+    $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+    try {$reader=$identity.User.Value} finally {$identity.Dispose()}
+    $rights=[IO.MemoryMappedFiles.MemoryMappedFileRights]::Read -bor [IO.MemoryMappedFiles.MemoryMappedFileRights]::ReadPermissions
+    $pending=@($Rows)
+    while($pending.Count -gt 0){
+        $retry=@()
+        foreach($row in $pending){
+            Assert-GovernorCensusDeadlineV1 $Observation
+            $birth=$row.CreationDate.ToFileTimeUtc()
+            if($row.SessionId -isnot [uint32] -or $row.SessionId -ne 0 -or $birth%10 -ne 0){throw 'GOVERNOR_WITNESS_ROW_UNPROVEN'}
+            $name=[string]::Format([Globalization.CultureInfo]::InvariantCulture,'Local\Stephanos.Governor.Excluded.V1.{0}.{1}',$row.ProcessId,$birth)
+            try {$map=[IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting($name,$rights)}
+            catch [IO.FileNotFoundException] {throw 'GOVERNOR_WITNESS_MISSING'}
+            try {
+                Assert-GovernorWitnessSecurityV1 ($map.GetAccessControl()) $reader
+                $view=$map.CreateViewAccessor(0,16,[IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+                try {
+                    $stamp=$view.ReadInt64(0)
+                    [Threading.Thread]::MemoryBarrier()
+                    $inverse=$view.ReadInt64(8)
+                    [Threading.Thread]::MemoryBarrier()
+                    $again=$view.ReadInt64(0)
+                    $now=[Diagnostics.Stopwatch]::GetTimestamp()
+                    if($stamp -ne $again -or $inverse -ne (-bnot $stamp) -or $stamp -le $Started -or
+                       $stamp -gt $now -or ($now-$stamp) -gt 2*[Diagnostics.Stopwatch]::Frequency){$retry+=,$row}
+                } finally {$view.Dispose()}
+            } finally {$map.Dispose()}
+        }
+        $pending=@($retry)
+        if($pending.Count -gt 0){
+            if($Observation.clock.ElapsedMilliseconds -ge 3000){throw 'GOVERNOR_WITNESS_UNPROVEN'}
+            Start-Sleep -Milliseconds 75
+        }
+    }
+    Assert-GovernorCensusDeadlineV1 $Observation
+}
+
 function Get-VrResourceGovernorProcesses {
     $script:vrGovernorInventoryComplete = $false
     try {
@@ -377,7 +458,7 @@ function Get-VrResourceGovernorProcesses {
         $rows = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -OperationTimeoutSec 5 -ErrorAction Stop)
         Assert-GovernorCensusDeadlineV1 $observation
         if($rows.Count -gt 4096){return @()}
-        $originalRows=@();$seen=@{}
+        $originalRows=@();$seen=@{};$denied=@()
         # Capture and account for every original row before any native fallback.
         # Duplicate, malformed or ambiguous rows never establish absence.
         foreach($row in $rows){
@@ -395,17 +476,24 @@ function Get-VrResourceGovernorProcesses {
             $birth=$row.CreationDate.ToUniversalTime()
             if($birth.Year -lt 2020 -or $birth -gt [DateTime]::UtcNow){return @()}
             $seen[[string]$row.ProcessId]=$true
+            $session=if($null -ne $row.PSObject.Properties['SessionId']){$row.SessionId}else{$null}
             $originalRows+=,[pscustomobject]@{
+                SessionId=$session
                 ProcessId=[uint32]$row.ProcessId;Name=$row.Name;CreationDate=$birth
                 ExecutablePath=$row.ExecutablePath;CommandLine=$row.CommandLine
             }
         }
+        $witnessStart=[Diagnostics.Stopwatch]::GetTimestamp()
         $governorMatches = @()
         foreach ($row in $originalRows) {
             Assert-GovernorCensusDeadlineV1 $observation
             # Read only this original PID with the existing normal-token native
-            # metadata seam. Any denied, exited or changed process throws.
+            # metadata seam. Session 0 access refusals require separate live exclusion.
             if ([string]::IsNullOrWhiteSpace($row.CommandLine)) {
+                if(Test-GovernorSessionZeroAccessDeniedV1 $row){
+                    $denied+=,$row
+                    continue
+                }
                 $row=Get-GovernorOpaquePowerShellRowV1 -Process $row -Observation $observation -ExpectedImage $powershellExecutable
             }
             Assert-GovernorCensusDeadlineV1 $observation
@@ -413,6 +501,10 @@ function Get-VrResourceGovernorProcesses {
                 if (-not (Test-VrResourceGovernorProcessIdentity -Process $row)) { return @() }
                 $governorMatches += $row
             }
+        }
+        Assert-GovernorCensusDeadlineV1 $observation
+        if($denied.Count -gt 0){
+            Assert-GovernorSessionZeroExclusionsV1 $denied $observation $witnessStart
         }
         Assert-GovernorCensusDeadlineV1 $observation
         $script:vrGovernorInventoryComplete = $true
@@ -741,6 +833,83 @@ function Invoke-VrResourceGovernorObservedLifecycle {
     return $result
 }
 
+function Get-CommanderCheckoutHead {
+    $head = [string](& $gitExe -C $repoRoot rev-parse --verify HEAD)
+    if ($LASTEXITCODE -ne 0 -or $head -cnotmatch '^[a-f0-9]{40}$') { throw 'COMMANDER_CHECKOUT_UNPROVEN' }
+    return $head
+}
+
+function Request-CommanderIdleHandoff {
+    param($Candidate, $Offer, [string]$Target)
+    # The loopback listener never receives the bearer. Bind a short-lived
+    # one-use MAC to this process instance and the new canonical checkout.
+    try {
+        if ($null -eq $Offer -or $Offer.version -ne 1 -or
+            $Offer.pid -ne $Candidate.ProcessId -or $Candidate.ExecutablePath -ne $canonicalNode -or
+            $Candidate.CommandLine -notmatch $serverScriptPattern -or
+            $Offer.instance -cnotmatch '^[a-f0-9-]{36}$' -or $Offer.installed -cnotmatch '^[a-f0-9]{40}$') { return $false }
+        if ($target -ceq $Offer.installed -or $target -cne (Get-CommanderCheckoutHead)) { return $false }
+        $owner = Get-Process -Id $Candidate.ProcessId -ErrorAction Stop
+        $null = $owner.Handle
+        $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop)
+        if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or
+            $listeners[0].OwningProcess -ne $owner.Id -or $owner.HasExited) { return $false }
+        $secret = [IO.File]::ReadAllText($tokenPath).Trim()
+        if ($secret.Length -lt 32) { return $false }
+        $expires = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 20000
+        $message = @('commander-retire-v1', $owner.Id, $Offer.instance, $Offer.installed, $target, $expires) -join '|'
+        $key = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($secret))
+        try {
+            $mac = [BitConverter]::ToString($key.ComputeHash([Text.Encoding]::UTF8.GetBytes($message))).Replace('-', '').ToLowerInvariant()
+        } finally { $key.Dispose() }
+        $body = @{ mac = $mac; target = $target; expires = $expires } | ConvertTo-Json -Compress
+        $reply = Invoke-RestMethod -Uri "http://127.0.0.1:$port/watchdog/retire-idle" -Method Post -ContentType 'application/json' -Body $body -MaximumRedirection 0 -TimeoutSec 22
+        if ($reply.frozen -ne $true -or $reply.instance -cne $Offer.instance -or $reply.target -cne $target -or
+            $reply.pid -ne $owner.Id -or -not $owner.WaitForExit(10000) -or $owner.ExitCode -ne 0) { return $false }
+        $remaining = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop |
+            Where-Object { -not $_.CommandLine -or $_.CommandLine -match $serverScriptPattern })
+        $bound = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq $port })
+        if (-not ($remaining.Count -eq 0 -and $bound.Count -eq 0)) { return $false }
+        return [pscustomobject]@{
+            PSTypeName = 'Stephanos.CommanderRetirement.V1'
+            target = [string]$target
+            retiredInstance = [string]$Offer.instance
+            retiredPid = [int]$owner.Id
+        }
+    } catch { return $false }
+}
+
+function Test-CommanderSuccessor {
+    param($Retirement, $StartedProcess, $Health)
+    try {
+        if ($Retirement.PSObject.TypeNames[0] -cne 'Stephanos.CommanderRetirement.V1' -or
+            $StartedProcess.Id -eq $Retirement.retiredPid -or
+            $Health.handoff.Value.instance -eq $Retirement.retiredInstance) { return $false }
+        return (Test-CommanderResident -ExpectedHead $Retirement.target -StartedProcess $StartedProcess -Health $Health)
+    } catch { return $false }
+}
+
+function Test-CommanderResident {
+    param([string]$ExpectedHead, $StartedProcess, $Health)
+    try {
+        if (-not $Health.healthy -or $Health.timeoutCustodyHeld -or $StartedProcess.HasExited) { return $false }
+        $offer = $Health.handoff.Value
+        $expectedId = [int]$StartedProcess.Id
+        if ($expectedId -le 0 -or
+            $offer.version -ne 1 -or $offer.pid -ne $expectedId -or
+            $offer.instance -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' -or
+            $offer.installed -cne $ExpectedHead) { return $false }
+        $nodes = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop |
+            Where-Object { -not $_.CommandLine -or $_.CommandLine -match $serverScriptPattern })
+        $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop)
+        if ($nodes.Count -ne 1 -or $nodes[0].ProcessId -ne $expectedId -or
+            $nodes[0].ExecutablePath -ne $canonicalNode -or $nodes[0].CommandLine -notmatch $serverScriptPattern -or
+            $listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or
+            $listeners[0].OwningProcess -ne $expectedId) { return $false }
+        return ((Get-CommanderCheckoutHead) -ceq $ExpectedHead -and -not $StartedProcess.HasExited)
+    } catch { return $false }
+}
+
 function Get-SovereignCommanderHealth {
     try {
         $health = Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:$port/health" -TimeoutSec 3
@@ -775,6 +944,7 @@ function Get-SovereignCommanderHealth {
         )
         return [pscustomobject]@{
             healthy = [bool]($basicHealthy -and $capabilitySatisfied -and $continuousRepairSatisfied)
+            handoff = $health.PSObject.Properties['handoff']
             basicHealthy = [bool]$basicHealthy
             capabilitySatisfied = [bool]$capabilitySatisfied
             continuousRepairSatisfied = [bool]$continuousRepairSatisfied
@@ -836,6 +1006,39 @@ $authenticatedInBandParentProof = [bool](
 $blocker = ''
 $startRequested = $false
 $startedPid = 0
+# Direct and scheduled invocations must not race through the no-listener
+# interval. Never wait on a blocked in-band parent or infer abandoned custody.
+$transition = $null
+$transitionOwned = $false
+$transitionAbandoned = $false
+try {
+    try {
+        $transition = [Threading.Mutex]::new($false, 'Global\Stephanos.SovereignCommander.18791.Transition.V1')
+        $transitionOwned = $transition.WaitOne(0)
+    } catch [System.Threading.AbandonedMutexException] {
+        # Windows transferred the mutex, not custody. Release it in finally
+        # without entering the process or listener lifecycle.
+        $transitionAbandoned = $true
+    } catch {
+        $transitionOwned = $false
+    }
+    if (-not $transitionOwned) {
+        [pscustomobject]@{
+            schemaVersion = 'stephanos.sovereign-commander-watchdog.v1'
+            taskName = 'Stephanos Sovereign Commander'
+            healthy = $false
+            daemonHealthy = $false
+            handoffCompleted = $false
+            handoffDisposition = 'NO_HANDOFF_PROOF'
+            blocker = 'SOVEREIGN_COMMANDER_TRANSITION_BUSY'
+            runtimeActivationGranted = $false
+            sourceMutationAllowed = $false
+            arbitraryShellAllowed = $false
+            pcRestartAllowed = $false
+            finalVerdict = 'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED'
+        } | ConvertTo-Json -Compress
+        exit 2
+    }
 $before = @(Get-SovereignCommanderProcesses)
 $healthBefore = if ($authenticatedInBandParentProof -and $before.Count -ge 1) {
     [pscustomobject]@{
@@ -904,6 +1107,23 @@ $desktopCommanderCrossHealOk = $false
 $desktopCommanderCrossHealBlocker = ''
 $desktopCommanderRemoteProcessCount = 0
 
+$handoffCompleted = $false
+$residentProven = $false
+$retirement = $null
+$retired = $false
+if (-not $authenticatedInBandParentProof -and $before.Count -eq 1 -and $healthBefore.basicHealthy -and
+    -not $healthBefore.timeoutCustodyHeld -and -not $healthBefore.maintenanceInFlight -and
+    $null -ne $healthBefore.handoff -and (Test-Path -LiteralPath $serverScript -PathType Leaf) -and
+    (Test-Path -LiteralPath $canonicalNode -PathType Leaf)) {
+    $expectedTarget = Get-CommanderCheckoutHead
+    if ($healthBefore.handoff.Value.installed -cne $expectedTarget) {
+        $retirement = Request-CommanderIdleHandoff -Candidate $before[0] -Offer $healthBefore.handoff.Value -Target $expectedTarget
+        $retired = $retirement -and $retirement.PSObject.TypeNames[0] -ceq 'Stephanos.CommanderRetirement.V1' -and
+            $retirement.target -ceq $expectedTarget
+        if (-not $retired) { $blocker = 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN' }
+    }
+}
+
 if ($healthBefore.timeoutCustodyHeld -eq $true) {
     # A held process is the current custody owner, even when its capability
     # version is stale. Recycling it would erase the guardian's timeout fence.
@@ -911,32 +1131,21 @@ if ($healthBefore.timeoutCustodyHeld -eq $true) {
     $blocker = 'SOVEREIGN_COMMANDER_CONTINUOUS_REPAIR_TIMEOUT_CUSTODY_UNPROVEN'
 } elseif ($healthBefore.maintenanceInFlight -eq $true) {
     $blocker = 'SOVEREIGN_MAINTENANCE_OWNER_BUSY'
-} elseif (($before.Count -gt 0 -or $healthBefore.basicHealthy) -and -not $healthyBefore -and -not $authenticatedInBandParentProof) {
+} elseif (($before.Count -gt 0 -or $healthBefore.basicHealthy) -and -not $healthyBefore -and -not $authenticatedInBandParentProof -and -not $retired) {
     # A health snapshot is not an atomic maintenance drain/reservation. Legacy
     # daemons also omit custody fields. Never kill an existing owner to refresh
     # its contract until a separate admitted handoff proves terminal custody.
-    $blocker = 'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN'
+    if (-not $blocker) { $blocker = 'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN' }
 } elseif (-not (Test-Path -LiteralPath $serverScript -PathType Leaf)) {
     $blocker = 'SOVEREIGN_COMMANDER_SERVER_SCRIPT_MISSING'
 } elseif (-not (Test-Path -LiteralPath $tokenPath -PathType Leaf)) {
     $blocker = 'SOVEREIGN_COMMANDER_TOKEN_MISSING'
-} elseif ($before.Count -eq 0 -or -not $healthyBefore) {
+} elseif ($before.Count -eq 0 -or $retired) {
     if (-not (Test-Path -LiteralPath $canonicalNode -PathType Leaf)) {
         $blocker = 'SOVEREIGN_COMMANDER_CANONICAL_NODE_MISSING'
+    } elseif ($retired -and (Get-CommanderCheckoutHead) -cne $retirement.target) {
+        $blocker = 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED'
     } else {
-        if ($staleDaemonContract -and $before.Count -gt 0) {
-            $staleCapabilityRecycleRequested = [bool]$staleCapability
-            $staleContinuousRepairRecycleRequested = [bool]$staleContinuousRepair
-            try {
-                foreach ($process in $before) {
-                    Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop
-                    $stoppedPidCount += 1
-                }
-                Start-Sleep -Milliseconds 500
-            } catch {
-                $blocker = 'SOVEREIGN_COMMANDER_STALE_CONTRACT_RECYCLE_FAILED'
-            }
-        }
         if (-not $blocker) {
             $startRequested = $true
             try {
@@ -966,8 +1175,36 @@ $healthAfter = if ($authenticatedInBandParentProof -and $after.Count -ge 1) {
     Wait-SovereignCommanderHealth
 }
 $healthyAfter = [bool]$healthAfter.healthy
-$ok = ($after.Count -ge 1 -and $healthyAfter)
+$ok = ($after.Count -ge 1 -and $healthyAfter -and -not $blocker)
+if ($retired) {
+    $handoffCompleted = $ok -and $after.Count -eq 1 -and $after[0].ProcessId -eq $startedPid -and
+        $startedPid -gt 0 -and (Test-CommanderSuccessor -Retirement $retirement -StartedProcess $started -Health $healthAfter)
+    $ok = $handoffCompleted
+    $residentProven = $handoffCompleted
+    if (-not $ok -and -not $blocker) { $blocker = 'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN' }
+} elseif ($ok -and -not $authenticatedInBandParentProof -and $after.Count -eq 1 -and $null -ne $healthAfter.handoff) {
+    # Observe a current owner independently. Never reuse an earlier target or
+    # turn ordinary service health into a successful retirement receipt.
+    try {
+        $observed = if ($startRequested) { $started } else { Get-Process -Id $after[0].ProcessId -ErrorAction Stop }
+        $residentProven = $observed.Id -eq $after[0].ProcessId -and
+            (Test-CommanderResident -ExpectedHead (Get-CommanderCheckoutHead) -StartedProcess $observed -Health $healthAfter)
+    } catch { $residentProven = $false }
+}
 if (-not $ok -and -not $blocker) { $blocker = 'SOVEREIGN_COMMANDER_NOT_HEALTHY' }
+# A later cold start or healthy observation cannot complete a previous
+# retirement. Only the launch and successor proof in this invocation count.
+$handoffDisposition = if ($handoffCompleted) { 'VERIFIED_THIS_INVOCATION' }
+    elseif ($retired) { 'RETIRED_WITHOUT_SUCCESSOR_PROOF' }
+    elseif ($null -ne $retirement) { 'RETIREMENT_UNPROVEN' }
+    else { 'NO_HANDOFF_PROOF' }
+} finally {
+    if ($null -ne $transition) {
+        try {
+            if ($transitionOwned -or $transitionAbandoned) { $transition.ReleaseMutex() }
+        } finally { $transition.Dispose() }
+    }
+}
 
 # Remote Desktop Commander is an optional peer, not a Sovereign health dependency.
 # Repair it only when absent. Route recovery through the canonical scheduled task
@@ -1234,6 +1471,13 @@ $overallBlocker = if (-not $ok) {
 [pscustomobject]@{
     schemaVersion = 'stephanos.sovereign-commander-watchdog.v1'
     taskName = 'Stephanos Sovereign Commander'
+    previousOwnerRetired = [bool]$retired
+    handoffDisposition = $handoffDisposition
+    residentIdentityProven = [bool]$residentProven
+    residentHead = $(if ($residentProven) { [string]$healthAfter.handoff.Value.installed } else { '' })
+    residentPid = $(if ($residentProven) { [int]$healthAfter.handoff.Value.pid } else { 0 })
+    handoffTarget = $(if ($retired) { $retirement.target } else { '' })
+    handoffCompleted = [bool]$handoffCompleted
     beforeProcessCount = $before.Count
     afterProcessCount = $after.Count
     healthyBefore = [bool]$healthyBefore

@@ -101,6 +101,7 @@ function fixedRun(command, args, { cwd, timeout = 180_000, maxBuffer = 1024 * 10
   });
   return Object.freeze({
     ok: !result?.error && result?.status === 0,
+    exitedNormally: !result?.error && result?.signal == null && Number.isInteger(result?.status),
     status: result?.status ?? null,
     stdout: String(result?.stdout ?? ''),
     stderr: String(result?.stderr ?? '').slice(0, 1000),
@@ -243,26 +244,44 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
     },
     refreshSovereignCommander({ afterHead, paths, requireSovereignRelayProof = false, requireGovernorProof = false }) {
       const runnerPath = path.resolve(paths.repoRoot, 'scripts', 'windows', 'run-sovereign-commander-hidden.ps1');
+      const requiredCapabilityVersion = '2026-10-18-island-action-contract-v6';
       const result = fixedRun('powershell.exe', [
         '-NoProfile',
         '-NonInteractive',
         '-ExecutionPolicy', 'Bypass',
         '-File', runnerPath,
-        '-RequireCapabilityVersion', '2026-10-18-island-action-contract-v6',
+        '-RequireCapabilityVersion', requiredCapabilityVersion,
       ], { cwd: paths.repoRoot, spawnSyncFn, timeout: 120_000 });
       const payload = parseJsonOutput(result.stdout);
       const current = fixedRun(gitCommand, ['rev-parse', 'HEAD'], { cwd: paths.repoRoot, spawnSyncFn });
       const sourceHead = text(current.stdout).toLowerCase();
-      const exactHeadProofOk = current.ok && sourceHead === text(afterHead).toLowerCase();
-      const requiredCapabilityVersion = text(payload?.requiredCapabilityVersion);
-      const capabilityVersionAfter = text(payload?.capabilityVersionAfter);
+      const disposition = payload?.handoffDisposition;
+      const handoffDisposition = ['VERIFIED_THIS_INVOCATION', 'NO_HANDOFF_PROOF',
+        'RETIRED_WITHOUT_SUCCESSOR_PROOF', 'RETIREMENT_UNPROVEN'].includes(disposition) ? disposition : '';
+      const residentBound = payload?.residentIdentityProven === true && payload.afterProcessCount === 1
+        && Number.isSafeInteger(payload.residentPid) && payload.residentPid > 0
+        && payload.residentHead === sourceHead && /^[a-f0-9]{40}$/.test(sourceHead);
+      const launched = payload?.startRequested === true && payload.startedPid === payload.residentPid;
+      const verifiedHandoff = handoffDisposition === 'VERIFIED_THIS_INVOCATION'
+        && payload.previousOwnerRetired === true && payload.handoffCompleted === true
+        && payload.handoffTarget === sourceHead && launched && payload.beforeProcessCount === 1;
+      const ordinary = handoffDisposition === 'NO_HANDOFF_PROOF'
+        && payload.previousOwnerRetired === false && payload.handoffCompleted === false && payload.handoffTarget === ''
+        && ((launched && payload.beforeProcessCount === 0)
+          || (payload.startRequested === false && payload.startedPid === 0 && payload.beforeProcessCount === 1));
+      const checkoutMatches = current.ok && current.exitedNormally && sourceHead === text(afterHead).toLowerCase();
+      const capabilityVersionAfter = typeof payload?.capabilityVersionAfter === 'string' ? payload.capabilityVersionAfter : '';
+      // Exit 2 is Commander failure. Only the unrelated fleet, governor and
+      // Core exits (3/4/5) can accompany an otherwise valid Commander receipt.
       const receiptValid = Boolean(
-        payload
+        result.exitedNormally && [0, 3, 4, 5].includes(result.status)
+        && residentBound && (verifiedHandoff || ordinary)
+        && payload
         && payload.schemaVersion === 'stephanos.sovereign-commander-watchdog.v1'
         && payload.taskName === 'Stephanos Sovereign Commander'
         && payload.daemonHealthy === true
         && payload.healthyAfter === true
-        && requiredCapabilityVersion
+        && payload.requiredCapabilityVersion === requiredCapabilityVersion
         && capabilityVersionAfter === requiredCapabilityVersion
         && payload.vendorMeterRequired === false
         && payload.externalSaasRelayRequired === false
@@ -270,15 +289,8 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
         && payload.pcRestartAllowed === false
         && payload.visiblePowerShellRequired === false
       );
-      // The watchdog also checks VR governor, Core and fleet-supervisor health.
-      // Their closed exit codes 3/4/5 must not invalidate an independently
-      // healthy exact-head Relay. Exit 2 is Commander-health failure and remains
-      // ineligible because receiptValid requires daemonHealthy/healthyAfter.
-      const relayWatchdogReceiptSucceeded = Boolean(
-        receiptValid
-        && Number.isInteger(result.status)
-        && [0, 3, 4, 5].includes(result.status)
-      );
+      const exactHeadProofOk = receiptValid && checkoutMatches;
+      const relayWatchdogReceiptSucceeded = receiptValid;
       const relayObservationInput = {
         schemaVersion: POST_SYNC_SOVEREIGN_RELAY_OBSERVATION_SCHEMA,
         watchdogSucceeded: relayWatchdogReceiptSucceeded,
@@ -322,7 +334,9 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
                 : governorProofOk ? '' : 'SOVEREIGN_GOVERNOR_REFRESH_PROOF_UNPROVEN',
         sourceHead,
         exactHeadProofOk,
-        freshProcessLoaded: receiptValid && relayProofOk && governorProofOk,
+        handoffDisposition,
+        handoffCompleted: exactHeadProofOk && verifiedHandoff,
+        freshProcessLoaded: exactHeadProofOk && relayProofOk && governorProofOk,
         governorProof,
         sovereignRelayProof,
         sovereignRelayObservation,

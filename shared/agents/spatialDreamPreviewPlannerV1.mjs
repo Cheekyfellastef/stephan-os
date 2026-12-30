@@ -1,0 +1,323 @@
+// Bounded proof-of-concept compiler: typed recipes, no arbitrary commands or live world changes.
+// Actual saved journal is passed read-only. The only eligible destination is the existing holodeck tabletop preview.
+import { createHash } from 'node:crypto';
+import { validateSpatialBuildOrder } from './spatialWorldFoundryContractsV1.mjs';
+import { HOLODECK_TABLE_SURFACE } from '../../apps/spatial-bridge/holodeck-layout-v1.mjs';
+
+const hash=s=>createHash('sha256').update(s).digest('hex');
+const origin=[-.66,HOLODECK_TABLE_SURFACE.top,-2.2],target=[origin[0],origin[1]+.20,origin[2]];
+const triggers=new Map([['Each time you study the greenhouse glass','gaze-at-greenhouse-frame']]);
+const effects=new Map([['a colony of fireflies reveals the shape of ','firefly-outline'],['a cloud of pollen follows the path of ','pollen-path']]);
+const targets=new Map([['a lake that remembers every crossing','memory-lake-model'],['the oldest tree in the valley','mature-tree-model']]);
+const held=(reason)=>({status:'HELD',reason,previewOnly:true,liveMutationAllowed:false});
+function compileTyped(record,binding){
+ if(!record||typeof record!=='object'||record.status!=='concept'||record.source!=='local-trigram-v1'||!/^(DB-3790-)[0-9]+$/.test(record.id)||record.slot!==Number(record.id.slice(8))||typeof record.interaction!=='string'||record.interaction.length>512||!Number.isFinite(Date.parse(record.createdAt)))return held('RECORD_INVALID');
+ const {sourceHead:SOURCE,rendererHead:RENDERER}=binding;
+ if(record.head!==SOURCE || !Number.isSafeInteger(record.slot) || Math.floor(Date.parse(record.createdAt)/1800000)!==record.slot)return held('SOURCE_HEAD_OR_SLOT_UNBOUND');
+ const parts=record.interaction.split(', ');if(parts.length!==2||!parts[1].endsWith('.'))return held('UNSUPPORTED_GRAMMAR');
+ const trigger=triggers.get(parts[0]);if(!trigger)return held('UNSUPPORTED_TRIGGER');
+ const clause=parts[1].slice(0,-1),effectEntry=[...effects].find(([prefix])=>clause.startsWith(prefix));if(!effectEntry)return held('UNSUPPORTED_EFFECT');
+ const effect=effectEntry[1],subject=targets.get(clause.slice(effectEntry[0].length));if(!subject)return held('UNSUPPORTED_SUBJECT');
+ if((effect==='firefly-outline'&&subject!=='memory-lake-model')||(effect==='pollen-path'&&subject!=='mature-tree-model'))return held('MECHANISM_SUBJECT_MISMATCH');
+ const fingerprint=hash(JSON.stringify([record.id,record.head,record.createdAt,record.interaction,'recipe-v1']));
+ const root='db-'+fingerprint.slice(0,20),buildOrder={
+ schemaVersion:'stephanos.spatial-build-order.v1',spatialBuildOrderId:root,intentId:root+'-intent',missionId:'dream-bubble-3790',planetId:'oneill-cylinder',regionId:'holodeck-table-preview',objectIds:[],operatorRequest:'Build one isolated tabletop preview from a retained dream.',interpretationSummary:trigger+' '+effect+' '+subject,designGenomeVersion:'dream-recipe-v1',researchRefs:['goal:3790','goal:1717'],requiredOutcome:'One bounded mathematical tabletop prototype, no live mutation.',assetClasses:['mesh'],codeClasses:[],dependencies:[],ownedResourceScopes:['region:oneill-cylinder/holodeck-table-preview'],allowedOperations:['GENERATE_ASSET','WRITE_SANDBOX','RUN_VALIDATION'],forbiddenOperations:['MERGE','DEPLOY','RUNTIME_MUTATE'],requiredAgents:['mesh'],performanceBudget:{frameTimeMs:11.1},comfortBudget:{flashingAllowed:false},licenceAndProvenanceRequirements:'Generated mathematical geometry; explicit preview-only source provenance.',previewRequirement:'REQUIRED',verificationContract:'Validate persistent identities, before/after trigger, stereo preview.',approvalRequirement:'OPERATOR_REQUIRED',rollbackTarget:{scope:'REGION',snapshotId:null,targetId:'holodeck-table-preview'},status:'DRAFT',createdAtUtc:record.createdAt};
+ const validated=validateSpatialBuildOrder(buildOrder);if(!validated.valid)return held('BUILD_ORDER_INVALID:'+validated.errors.join(';'));
+ const objects=[],seed=parseInt(fingerprint.slice(0,8),16),s=(seed%997)/997;
+ function add(name,p,size,color,emission=0,reveal=false){
+  const position=p.map((v,i)=>v+origin[i]);
+  if(!p.every(Number.isFinite)||!size.every(v=>Number.isFinite(v)&&v>0&&v<=.82)||Math.abs(p[0])+size[0]/2>.42||p[1]-size[1]/2<0||p[1]+size[1]/2>.40||Math.abs(p[2])+size[2]/2>.31)throw Error('OUTSIDE_TABLE_MODEL');
+  objects.push({id:root+'-'+name,p:position,size,color,emission,reveal});
+ }
+ add('base',[0,.025,0],[.82,.05,.60],[.12,.20,.23]);
+ for(const x of [-.36,.36])for(const z of [-.25,.25])add('column-'+x+'-'+z,[x,.19,z],[.022,.34,.022],[.26,.55,.57]);
+ for(const z of [-.25,.25]){for(const x of [-.21,0,.21])add('glass-mullion-'+z+'-'+x,[x,.18,z],[.009,.23,.012],[.12,.38,.40]);add('header-'+z,[0,.35,z],[.75,.025,.025],[.60,.75,.72]);}
+ for(const x of [-.36,.36])add('roof-'+x,[x,.35,0],[.025,.025,.52],[.60,.75,.72]);
+ if(subject==='memory-lake-model'){
+  add('memory-lake',[0,.062,0],[.46,.022,.33],[.04,.30,.46],.08);
+  for(let i=0;i<32;i++){const a=i*Math.PI/16,r=1+.13*Math.sin(3*a+s);add('firefly-'+i,[.24*r*Math.cos(a),.161+.007*Math.sin(5*a),.14*r*Math.sin(a)],[.021,.021,.021],[1,.72,.14],1,true);}
+ }else{
+  add('soil',[0,.061,0],[.49,.022,.36],[.18,.22,.11]);add('trunk',[0,.14,0],[.065,.16,.06],[.34,.23,.09]);add('crown',[0,.235,0],[.24,.105,.19],[.17,.43,.18]);
+  for(let i=0;i<32;i++){const a=i*Math.PI/16,r=.16+.05*i/32;add('pollen-'+i,[r*Math.cos(a+s),.10+.17*i/32,r*.75*Math.sin(a+s)],[.022,.022,.022],[1,.72,.14],1,true);}
+ }
+ if(new Set(objects.map(x=>x.id)).size!==objects.length||objects.length>64)return held('INVALID_OBJECT_IDENTITIES');
+ buildOrder.objectIds=objects.map(o=>o.id);
+ const bound=validateSpatialBuildOrder(buildOrder);if(!bound.valid)return held('OBJECT_BINDING_INVALID:'+bound.errors.join(';'));
+ return {status:'PREVIEW_PLANNED',recipeVersion:'v1',dreamId:record.id,sourceHead:record.head,rendererHead:RENDERER,sourceRecordHash:fingerprint,anchor:'existing-holodeck-table',trigger,effect,subject,target,objects,buildOrder,previewOnly:true,liveMutationAllowed:false,physics:'tabletop-model-only',glass:'open-frame-proxy',siteBinding:'preview anchor only; original title not live world placement'};
+}
+
+
+const scope='region:oneill-cylinder/holodeck-table-preview';
+const sha=/^[0-9a-f]{40}$/;
+const exactSha=value=>typeof value==='string'&&sha.test(value);
+// The owner passes bounded plain JSON only. Accessors/prototypes/cycles are not evidence.
+function plainEvidence(value,depth=0,seen=new WeakSet()){
+ if(value===null||typeof value==='string'||typeof value==='boolean')return true;
+ if(typeof value==='number')return Number.isFinite(value);
+ if(!value||typeof value!=='object'||depth>8||seen.has(value))return false;
+ const proto=Object.getPrototypeOf(value);const isArray=Array.isArray(value);if(isArray?proto!==Array.prototype:proto!==Object.prototype&&proto!==null)return false;
+ const descriptors=Object.getOwnPropertyDescriptors(value),keys=Reflect.ownKeys(descriptors);
+ if(keys.length>128||keys.some(key=>typeof key!=='string'||!Object.hasOwn(descriptors[key],'value')))return false;
+ if(isArray&&(value.length>127||keys.length!==value.length+1||!Array.from({length:value.length},(_,i)=>String(i)).every(k=>Object.hasOwn(descriptors,k))))return false;
+ seen.add(value);const ok=keys.every(key=>plainEvidence(descriptors[key].value,depth+1,seen));seen.delete(value);return ok;
+}
+const expectedProducerBlobs=Object.freeze({
+  "bootstrap": "7389cbd588f648b325f1aff75f4744ef11c919a1",
+  "loader": "2db560951a3464f525f5acb20ffae69f9b049717",
+  "publisher": "5872fd5f40c3d74b04675cae74ac1d490f78be5f",
+  "dream": "11eb6af75541fb1c996d49fc58f8c84ba65a9bdb",
+  "language": "ed376fef1c5de5c907de2eeede517ca417494c42"
+});
+const expectedRendererBlobs=Object.freeze(Object.fromEntries([
+  [
+    "apps/spatial-bridge/companion-static-geometry-v1.mjs",
+    "881e55007930cb58546cd3180b3d2f38a73b81e4"
+  ],
+  [
+    "apps/spatial-bridge/gate-exterior-batch.mjs",
+    "42f12f0c5a1909d68824df8c481ea75799c2f750"
+  ],
+  [
+    "apps/spatial-bridge/gate-exterior-owner.mjs",
+    "a6fdca418f05d3e5937dfffc231814357bb8c420"
+  ],
+  [
+    "apps/spatial-bridge/gate-local-sound-pilot.mjs",
+    "6802c6961b91fdb58ac5a1f712a5beb96eec12fa"
+  ],
+  [
+    "apps/spatial-bridge/gate-room-geometry-v1.mjs",
+    "fdc7ab8f8432ad8c83e062496ae26313146c51fc"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-audio-v1.mjs",
+    "398f170950022e7a87daaa354efd5aafedbcbd40"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-baseline-v0.mjs",
+    "617676f221e41d7289e67ab8ff54a2754ce92e77"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-collision-v1.mjs",
+    "04d0320eb9c3ba9d86872291136188f5ca416bef"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-comfort-v1.mjs",
+    "f97ff8c53da2e82b78146b607faa27c23e1be671"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-corridor-integration-v1.mjs",
+    "e1882c95b293289be50bf5e1c2b4932e6795ad79"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-cube-interaction-v1.mjs",
+    "610e69e8e626503459505535e687953c80cd7dd0"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-cube-physics-v1.mjs",
+    "10fef1a53cf9938adf501b4f1f95835fd0c041e3"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-cube-scene-v1.mjs",
+    "78ff883d3c1b200cf3649662600fd0fb601c0441"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-cube-store-v1.mjs",
+    "f14a28f417618f0cad72d6091611362fb4b609c0"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-display-renderer-v1.mjs",
+    "f0747716f39de976a098479e53c13074ab2a3ef7"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-furniture-bounds-v1.mjs",
+    "ced4b97d780d93cb5aa589826bbc10f5a5e048b9"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-furniture-v1.mjs",
+    "2079853ed8d52426de5da5fce6440b973f9b5321"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-gate-room-v1.mjs",
+    "82ca0776435471637148ddad37d6fcb76fd95034"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-keycaps-v1.mjs",
+    "b4dcdc0038f160f7f7b75e2020676b8570f7cf9c"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-layout-v1.mjs",
+    "474b80cca36684dc67253869150cb6d26461213c"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-locomotion-v1.mjs",
+    "9a5e3e59723249680c269fbb52012e5a125fca5a"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs",
+    "a617b03ecefa50f1c3b6f586f16fce65d1e4d216"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-panels-v1.mjs",
+    "90fb305bf2bc2da81d455a07b52ef3caeac3d849"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-room-v1.mjs",
+    "d2194ad8a5aeb993d02cedcae0d6d45a00d85aee"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-screen-input-v1.mjs",
+    "4e94b5aed33ac35743d867fd3e0a75f616aef164"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-screen-v1.mjs",
+    "c7263ad9a03ae5fc03437e1dc5f026d12f9f9be9"
+  ],
+  [
+    "apps/spatial-bridge/holodeck-window-client-v1.mjs",
+    "95798b3bddd72bf067cd7bb64953be4243f52e1e"
+  ],
+  [
+    "apps/spatial-bridge/living-deck-closed-freight-demo-v1.mjs",
+    "351b8cd47caf56c47674f3ba725c5207ada47449"
+  ],
+  [
+    "apps/spatial-bridge/living-deck-expanded-dome-preview.mjs",
+    "7effb5e402981f0d72a8d662e1f78248e1e5ca41"
+  ],
+  [
+    "apps/spatial-bridge/living-deck-freight-shaft-prototype.mjs",
+    "f138515e83c879feeb7b83bad7b91f7607ffffd1"
+  ],
+  [
+    "apps/spatial-bridge/living-deck-geometry-prototype.mjs",
+    "a7934a481dad2b3dd4ee849b6b0328508d6408e8"
+  ],
+  [
+    "apps/spatial-bridge/living-deck-side-aperture-prototype.mjs",
+    "fde0a19efbf5b17672cb789e7e93c02d650a409b"
+  ],
+  [
+    "apps/spatial-bridge/living-deck-support-prototype.mjs",
+    "fd852b33eae135dead7284748f7f0ceb7f1d9033"
+  ],
+  [
+    "apps/spatial-bridge/living-deck-swept-body-prototype.mjs",
+    "7839f9f3804a728e866fdfc2e452ccb8be1849e3"
+  ],
+  [
+    "apps/spatial-bridge/living-deck-world-v1.mjs",
+    "85257f7258a33610545cf0204fe5afbdcc549593"
+  ],
+  [
+    "apps/spatial-bridge/living-dome-preview-entry.mjs",
+    "0320da271544c39d42372562cc075d3a77c77ccb"
+  ],
+  [
+    "apps/spatial-bridge/oneill-pass-plan.mjs",
+    "1c3f1b2368508154d6d7b5ea0863d4cc7b30643f"
+  ],
+  [
+    "apps/spatial-bridge/preview-camera-controls.mjs",
+    "5c6e10c6c57e9fca1c55217f183dc368e65096a7"
+  ],
+  [
+    "apps/spatial-bridge/procedural-oneill.mjs",
+    "ec88bace561a5553d2430d5a03b1c99ba4b28a0b"
+  ],
+  [
+    "apps/spatial-bridge/quest-entry.html",
+    "76cf85f694068eae1a65bb520d863f46f8c892b0"
+  ],
+  [
+    "apps/spatial-bridge/service-worker.js",
+    "91143ee3efa5c51e802366737e2fd3e0e28431bd"
+  ],
+  [
+    "apps/spatial-bridge/spatial-telemetry-client.mjs",
+    "80ce8313aaa272cb780918b4d7224fd8b65cc24c"
+  ],
+  [
+    "apps/spatial-bridge/spatial-virtual-printer-bay-shell.mjs",
+    "90f61bc53555060387afda04a86a8f3174b5eb7d"
+  ],
+  [
+    "apps/spatial-bridge/spatial-virtual-printer-placed-v1.mjs",
+    "ccc1dca0bcaeb4554b2ba428ab412bb6393ff60e"
+  ],
+  [
+    "shared/runtime/backendClient.mjs",
+    "9619ee8460930b0a4fb0e59a0660bbe9a49a64ae"
+  ],
+  [
+    "shared/runtime/commandDeckDestination.mjs",
+    "60c01977e0e789da9a3e75362bf320d3a265d0c5"
+  ],
+  [
+    "shared/runtime/commandDeckReturnButton.mjs",
+    "40781067288ddcc27845131bf7acc1ac345c5596"
+  ],
+  [
+    "shared/runtime/commandDeckReturnControls.mjs",
+    "5ba6129a8763c2c2511c098fc12f895894d4f12c"
+  ],
+  [
+    "shared/runtime/stephanosHomeNode.mjs",
+    "4e28395f19114301257b698cbd6dab0247115130"
+  ],
+  [
+    "shared/vr/spatialWorkspaceTelemetryContractV1.mjs",
+    "0295ba34b3daf01eaba51b6ec04d5cf7b810cb72"
+  ]
+]));
+const exactMap=(supplied,expected)=>!!supplied&&typeof supplied==='object'&&!Array.isArray(supplied)&&Object.keys(supplied).length===Object.keys(expected).length&&Object.keys(expected).every(k=>Object.hasOwn(supplied,k)&&supplied[k]===expected[k]);
+// Input must be real evidence already authenticated by the incumbent owner.
+// This checks tuple consistency, exact source compatibility, and a single saved
+// record, not signatures, authority, or the authenticity of caller-provided JSON.
+export function checkDreamPreviewEvidence(record,producer,renderer){
+ if(!plainEvidence(record)||!record||!exactSha(record.head)||typeof record.createdAt!=='string'||!Number.isFinite(Date.parse(record.createdAt)))return held('RECORD_INVALID');
+ if(!plainEvidence(producer)||!plainEvidence(renderer))return held('EVIDENCE_NOT_PLAIN_DATA');
+ const h=record.head, at=Date.parse(record.createdAt), p=producer?.listener, r=producer?.dreamReport, b=producer?.beacon, i=producer?.runtimeIdentity;
+ const start=Date.parse(p?.startedUtc), observed=Date.parse(producer?.observedUtc), commandObserved=Date.parse(p?.canonicalCommandObservedUtc), beaconObserved=Date.parse(b?.observedAtUtc);
+ const reportWritten=Date.parse(r?.fileLastWriteUtc);
+ if(producer?.head!==h||producer?.healthSchema!=='stephanos.backend-health.v1'||
+    i?.schemaVersion!=='stephanos.backend-runtime-identity.v1'||i?.runtimeId!=='stephanos-battle-bridge-backend'||i.sourceHead!==h||
+    p?.canonicalExecutable!==true||p?.canonicalProcessBoundBootstrapCommand!==true||p.name!=='node'||!Number.isSafeInteger(p.id)||p.id<=0||
+    ![start,observed,commandObserved,beaconObserved,reportWritten].every(Number.isFinite)||start>at||
+    commandObserved<observed||commandObserved-observed>60_000||
+    r?.head!==h||r?.state!=='SAVED'||r.latest!==at||!Number.isSafeInteger(r.at)||r.at<at||r.at!==reportWritten||r.at>observed||
+    !Number.isSafeInteger(r.matching)||!Number.isSafeInteger(r.localMatching)||r.localMatching<=0||r.matching<r.localMatching||
+    !Number.isSafeInteger(r.totalLocal)||!Number.isSafeInteger(r.total)||r.totalLocal<r.localMatching||r.total<r.totalLocal||
+    b?.postSyncBackendExactHeadProof!==true||!Number.isSafeInteger(b.currentHeadLocalTrigram)||b.currentHeadLocalTrigram!==r.localMatching||
+    Date.parse(b.latestSavedUtc)!==at||beaconObserved<r.at||beaconObserved>observed||
+    !exactMap(producer.code,expectedProducerBlobs))return held('PRODUCER_EVIDENCE_UNBOUND');
+ if(!renderer||!exactSha(renderer.head)||!exactMap(renderer.blobs,expectedRendererBlobs))return held('RENDERER_SOURCE_UNBOUND');
+ return {status:'EVIDENCE_COMPATIBLE_DRAFT_ONLY',sourceHead:h,rendererHead:renderer.head,sourceEvidenceAuthenticityChecked:false,staticRendererOnly:true,liveMutationAllowed:false};
+}
+const planned=new WeakSet();
+function freezeDeep(x){if(x&&typeof x==='object'&&!Object.isFrozen(x)){for(const v of Object.values(x))freezeDeep(v);Object.freeze(x)}return x}
+export function planDreamPreview(record,producerEvidence,rendererEvidence){
+ const binding=checkDreamPreviewEvidence(record,producerEvidence,rendererEvidence);
+ if(binding.status!=='EVIDENCE_COMPATIBLE_DRAFT_ONLY')return binding;
+ const descriptor=compileTyped(record,binding);
+ if(descriptor.status==='PREVIEW_PLANNED'){
+   descriptor.evidenceClass=binding.status;
+   descriptor.sourceEvidenceAuthenticityChecked=false;
+   descriptor.staticRendererOnly=true;
+   freezeDeep(descriptor);
+   planned.add(descriptor);
+ }
+ return descriptor;
+}
+// Desired state only: caller must independently resolve existing canonical lane
+// reservation and renderer release and retire/release prior scope before replacement.
+export function planDreamPreviewSelection(active,next){
+ if(active!==null&&active!==undefined&&!planned.has(active))return {status:'HELD_ACTIVE_IDENTITY_UNPROVEN',active};
+ if(!planned.has(next)||next.status!=='PREVIEW_PLANNED'||next.previewOnly!==true||next.liveMutationAllowed!==false||
+ !next.buildOrder||next.buildOrder.ownedResourceScopes.length!==1||next.buildOrder.ownedResourceScopes[0]!==scope||
+ !validateSpatialBuildOrder(next.buildOrder).valid||JSON.stringify(next.buildOrder.objectIds)!==JSON.stringify(next.objects.map(o=>o.id)))
+ return {status:'HELD_UNCHANGED',active};
+ if(active?.sourceRecordHash===next.sourceRecordHash&&active.rendererHead===next.rendererHead)return {status:'DUPLICATE_NOOP',active};
+ if(active)return {status:'WAITING_RETIRE_AND_CANONICAL_LEASE',active,next};
+ return {status:'WAITING_CANONICAL_LEASE',active:null,next};
+}

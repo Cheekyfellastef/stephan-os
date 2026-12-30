@@ -140,7 +140,7 @@
     },
     {
       "path": "shared/agents/windowsAuthoritySpecialistReviewV1.mjs",
-      "sourceSha256": "b64e8f2c46aad573158129ca0d8d32b2c7687c1efcd369e32e3b6987cdc8e883",
+      "sourceSha256": "ca1a7d74ae3ae7defdf638457248ce2c8af1f65914d0770de3803426eb6aac1b",
       "kind": "pinned-local-switchboard",
       "targets": [
         "shared/agents/windowsAuthorityCanonicalMailboxNativeEvidenceReviewV1.mjs",
@@ -209,10 +209,15 @@
     ".github/workflows/independent-merge-security-review.yml",
     ".github/workflows/operator-merge-approval-gate-test.yml",
     "scripts/fixtures/sovereign-specialist-authority-closure-v1.mjs",
+    "scripts/windows/install-sovereign-signer-deposit-v1.ps1",
+    "shared/agents/fixtures/sovereign-qualified-specialist-fixture-v1.mjs",
     "shared/agents/sovereignExactCommitLoaderV1.mjs",
     "shared/agents/sovereignQualifiedSpecialistReviewV1.test.mjs",
     "shared/agents/sovereignQualifiedSpecialistSourceV1.test.mjs",
     "shared/agents/sovereignSpecialistAuthorityClosureV1.json",
-    "shared/agents/sovereignSpecialistAuthorityClosureV1.test.mjs"
+    "shared/agents/sovereignSpecialistAuthorityClosureV1.test.mjs",
+    "shared/agents/sovereignSpecialistSigningV1.mjs",
+    "shared/agents/sovereignWindowsSignerStoreV1.mjs",
+    "shared/agents/sovereignWindowsSignerStoreV1.test.mjs"
   ]
 }

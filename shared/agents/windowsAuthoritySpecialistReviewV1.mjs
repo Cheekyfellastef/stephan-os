@@ -31,7 +31,7 @@ const MAILBOX_CADENCE_BLOB_SHA = 'd1319d542b219c786a36e8063f4080369f1f9a51';
 const IGNITION_CONVERGENCE_BLOB_SHA = '8115a382c5c7b9a0bfe5611d4931fcbd969d1162';
 const MISSION_WORKER_CLEANUP_BLOB_SHA = 'aba7123d16a26aa736ccd52be8e04ef2ecc4534e';
 const STEPHANOS_CORE_DAEMON_BLOB_SHA = '074eab1b76e480f10c78d052188ba88764f4ad37';
-const VR_RESOURCE_GOVERNOR_BLOB_SHA = 'facf85d88fe8b3369c08068980a31a2e1cf74771';
+const VR_RESOURCE_GOVERNOR_BLOB_SHA = 'b1dc335860bc0088bba8decd89756b85b340fa3a';
 const SOVEREIGN_FIXED_RUNTIME_BLOB_SHA = 'c935439e0d45e6cdf9a90792c4f051b481de04f7';
 const SOVEREIGN_REVIEWER_PROFILE_BLOB_SHA = '2882eaf285c6125a394670ed014028fbde8cebdb';
 const CANONICAL_MAILBOX_NATIVE_BLOB_SHA = '1b103fda85c371a218f38f20fe5163ca3f5042bf';
@@ -1239,6 +1239,13 @@ const COMMANDER_HANDOFF_RUNNER = 'scripts/windows/run-sovereign-commander-hidden
 const COMMANDER_HANDOFF_HEAD = '7d86be89ecfeb5a7e0d88c28310f0bf614314c9f';
 const COMMANDER_HANDOFF_BASE = '6460658ac7e49d9f3372799dac3f0c29771a8713';
 const COMMANDER_HANDOFF_PARENT = 'd81e078e55ce0e0a538fc1ee46b6c53870d1299c';
+// Exact independently reviewed prior reconciliation. The only permitted new
+// pin preserves #3735's passive checker classification; no generic lineage
+// relaxation, new Windows execution authority, or self-qualification.
+const COMMANDER_HANDOFF_RECONCILED_HEAD = 'bb251f2095b9ad08f749599cb6c6c1fdc13b6273';
+const COMMANDER_HANDOFF_RECONCILED_BASE = '2cfdc37a05654650a3707afb8233cb20f90605cd';
+const COMMANDER_HANDOFF_SUCCESSOR_COORDINATOR = 'a0fefe92f7d8f6b78eaef3b9fcc53316dc237f40';
+
 
 
 const COMMANDER_HANDOFF_BASE_BINDINGS = Object.freeze({
@@ -1335,13 +1342,18 @@ function commanderHandoffLineage(input) {
     || comparison.behindBy !== 0 || comparison.baseCommitSha !== baseSha
     || comparison.mergeBaseCommitSha !== baseSha) return false;
   if (sourceHead === COMMANDER_HANDOFF_HEAD) return baseSha === COMMANDER_HANDOFF_BASE
-    && ignitionDesktopArray(lineage.parents, 1) && lineage.parents[0] === COMMANDER_HANDOFF_PARENT;
-  // One direct protected-main reconciliation after bootstrap, no unreviewed
-  // implementation commits. The full changed inventory and every blob are
-  // checked separately, including Git's new base/current-main equality.
-  return baseSha !== COMMANDER_HANDOFF_BASE && baseSha !== COMMANDER_HANDOFF_HEAD
-    && ignitionDesktopArray(lineage.parents, 2)
-    && lineage.parents[0] === COMMANDER_HANDOFF_HEAD && lineage.parents[1] === baseSha;
+    && ignitionDesktopArray(lineage.parents, 1) && lineage.parents[0] === COMMANDER_HANDOFF_PARENT ? 'original' : false;
+  // Preserve the original direct reconciliation profile exactly. Only the
+  // already reviewed bb251f... anchor has one further preservation successor.
+  if (!ignitionDesktopArray(lineage.parents, 2) || lineage.parents[1] !== baseSha
+    || baseSha === COMMANDER_HANDOFF_BASE || baseSha === COMMANDER_HANDOFF_HEAD) return false;
+  if (lineage.parents[0] === COMMANDER_HANDOFF_HEAD)
+    return sourceHead === COMMANDER_HANDOFF_RECONCILED_HEAD && baseSha === COMMANDER_HANDOFF_RECONCILED_BASE ? 'original' : false;
+  if (lineage.parents[0] !== COMMANDER_HANDOFF_RECONCILED_HEAD
+    || sourceHead === COMMANDER_HANDOFF_RECONCILED_HEAD
+    || baseSha === COMMANDER_HANDOFF_RECONCILED_HEAD
+    || baseSha === COMMANDER_HANDOFF_RECONCILED_BASE) return false;
+  return 'preservation-successor';
 }
 
 function analyzeCommanderHandoffExactSuccessor(input) {
@@ -1369,8 +1381,13 @@ function analyzeCommanderHandoffExactSuccessor(input) {
     || analysis.findings[0].path !== COMMANDER_HANDOFF_RUNNER)
     return result('commander-handoff-generic-findings-preserved', false, Object.freeze([]));
 
-  if (repository !== 'Cheekyfellastef/stephan-os' || !commanderHandoffLineage(input))
+  const lineageProfile = commanderHandoffLineage(input);
+  if (repository !== 'Cheekyfellastef/stephan-os' || !lineageProfile)
     return result('commander-handoff-lineage-unproven', false, Object.freeze([]));
+  const sourcePins = lineageProfile === 'preservation-successor' ? Object.freeze({
+    ...COMMANDER_HANDOFF_SOURCE_PINS,
+    'shared/agents/postSyncRuntimeRefreshCoordinator.mjs': COMMANDER_HANDOFF_SUCCESSOR_COORDINATOR,
+  }) : COMMANDER_HANDOFF_SOURCE_PINS;
   if (!ignitionDesktopArray(analysis.proofRefs, COMMANDER_HANDOFF_PATHS.length)
     || new Set(analysis.proofRefs).size !== COMMANDER_HANDOFF_PATHS.length
     || COMMANDER_HANDOFF_PATHS.some(path => !analysis.proofRefs.includes('proofs/changed-file/' + path)))
@@ -1385,7 +1402,7 @@ function analyzeCommanderHandoffExactSuccessor(input) {
       || typeof source.path !== 'string' || !remaining.delete(source.path)
       || typeof source.content !== 'string' || !Number.isSafeInteger(source.size)
       || source.size <= 0 || source.size > 262144 || source.size !== Buffer.byteLength(source.content)
-      || source.blobSha !== COMMANDER_HANDOFF_SOURCE_PINS[source.path]
+      || source.blobSha !== sourcePins[source.path]
       || gitBlobSha(source.content) !== source.blobSha) return result('commander-handoff-exact-source-unproven');
     contents[source.path] = source.content;
   }

@@ -63,3 +63,52 @@ test('actual display buffer translation matches hit UVs while console vertices r
   assert.ok(displayHit([d.halfWidth+0.2,...center.slice(1)],[0,0,-1],offset));
   render.dispose();
 });
+
+import {createHolodeckRoomGeometry,createHolodeckRoomRenderer} from '../apps/spatial-bridge/holodeck-room-v1.mjs';
+
+test('all four original luminous display tabs translate with the screen on repeated desktop and stereo draws',()=>{
+  const g=createHolodeckRoomGeometry({gateRoomPreview:true});
+  const range=g.furnitureRanges.display.solidPositions;
+  const near=(a,b)=>Math.abs(a-b)<1e-5;
+  const tabs=[];
+  for(const x of [-3.6,-2.4,2.4,3.6]){
+    const indices=[];
+    for(let i=0;i<g.solidPositions.length;i+=3){
+      const a=g.solidPositions;
+      if((near(a[i],x-.04)||near(a[i],x+.04))&&(
+        near(a[i+1],.4)&&near(a[i+2],d.z-.24)||
+        near(a[i+1],.58)&&near(a[i+2],d.z)))indices.push(i);
+    }
+    assert.equal(indices.length,6,'original luminous tab is two triangles');
+    tabs.push(...indices);
+  }
+  assert.equal(tabs.length,24);
+  assert.ok(tabs.every(i=>i>=range.start&&i<range.end),'all four tabs belong to the moving display');
+  const f=createHolodeckFurniture({storage:setup().storage});
+  let bound;const writes=new Map(),viewports=[];
+  const mock={drawingBufferWidth:800,drawingBufferHeight:400,createBuffer:()=>({}),
+    bindBuffer(_target,handle){bound=handle;},bufferData(_target,data){writes.set(bound,Float32Array.from(data));},
+    getShaderParameter:()=>true,getProgramParameter:()=>true,
+    getAttribLocation:(_p,name)=>name,getUniformLocation:(_p,name)=>name,
+    viewport(...args){viewports.push(args);}};
+  const gl=new Proxy(mock,{get(t,k){return k in t?t[k]:/^[A-Z_0-9]+$/.test(String(k))?String(k):()=>({});}});
+  const renderer=createHolodeckRoomRenderer({gl,furniture:f,gateRoomPreview:true});
+  const [solidHandle]=[...writes].find(([,data])=>data.length===g.solidPositions.length&&data.every((v,i)=>v===g.solidPositions[i]));
+  const check=()=>{
+    const actual=writes.get(solidHandle),offset=f.getOffset('display');
+    for(let i=0;i<actual.length;i++){
+      const translated=i>=range.start&&i<range.end;
+      assert.ok(near(actual[i],g.solidPositions[i]+(translated?offset[i%3]:0)),'no cumulative shift or detached tab at '+i);
+    }
+  };
+  f.setOffset('display',[.4,.05,.1]);renderer.drawPreview();check();
+  f.setOffset('display',[-.45,.12,.3]);
+  const matrix=(x=0)=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,-1.7,-12,1]);
+  const views=[-.032,.032].map((x,eye)=>({eye,projectionMatrix:matrix(),transform:{inverse:{matrix:matrix(x)}}}));
+  const frame={session:{renderState:{baseLayer:{framebuffer:{},getViewport:v=>({x:v.eye*400,y:0,width:400,height:400})}}}};
+  viewports.length=0;
+  assert.deepEqual(renderer.drawFrame(frame,{}, {pose:{views}}),{poseAvailable:true,viewCount:2});
+  assert.deepEqual(viewports,[[0,0,400,400],[400,0,400,400]]);check();
+  f.setOffset('display',[.1,.02,.2]);renderer.drawPreview();check();
+  renderer.dispose();
+});
