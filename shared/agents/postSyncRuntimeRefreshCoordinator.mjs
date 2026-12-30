@@ -584,6 +584,9 @@ const NO_RUNTIME_EXACT = new Set([
   // runtime, so it cannot obstruct independent Backend/Mission Worker reload.
   // The two Spatial resident paths retain their independent adoption hold.
   'scripts/exact-head-qualified-escalation-v1.mjs',
+  // The deterministic review engine is invoked by the already admitted hosted
+  // review tools and their tests; it does not adopt any resident runtime.
+  'scripts/exact-head-review.mjs',
   'scripts/exact-head-review-dispatch.mjs',
   'scripts/exact-head-review-current-main-admission-v1.mjs',
   'scripts/bind-independent-review-handoff-provenance-v1.mjs',
