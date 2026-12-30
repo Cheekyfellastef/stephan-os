@@ -6,7 +6,7 @@ on:
       route:
         description: Record operator intent or request an independent decision
         type: choice
-        options: [OPERATOR_RECEIPT, INDEPENDENT_APPROVAL]
+        options: [OPERATOR_RECEIPT, INDEPENDENT_APPROVAL, MACHINE_SEPARATED_PLAN_EVIDENCE]
         required: true
       public_modulus:
         description: Public RSA modulus for operator receipt only
@@ -178,3 +178,16 @@ jobs:
           predicate-type: https://github.com/Cheekyfellastef/stephan-os/attestations/operator-request/v1
           predicate-path: receipt.json
           create-storage-record: false
+  machine-evidence:
+    if: inputs.route == 'MACHINE_SEPARATED_PLAN_EVIDENCE'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      # Explicitly fail closed; no attestation, checkout, signing or deployment.
+      # Native service identity, evidence verifier and policy pins are unenrolled.
+      - name: Hold machine-separated plan evidence until protected enrollment
+        shell: bash
+        run: |
+          echo 'MACHINE_RELEASE_POLICY_UNENROLLED' >&2
+          exit 1
