@@ -53,24 +53,22 @@ function deriveLauncherShellUrl(windowRef = globalThis.window) {
   }
 }
 
-export function resolveCommandDeckDestinationPath(windowRef = globalThis.window) {
-  const launcherMetaUrl = readLauncherMetaUrl(windowRef);
-  if (launcherMetaUrl) {
-    try {
-      return new URL(launcherMetaUrl, windowRef?.location?.href || '').href;
-    } catch {
-      // fall through to query/path-derived launcher path
-    }
+function resolveExplicitHttpLauncherUrl(value, windowRef) {
+  if (!value) return '';
+  try {
+    const parsed = new URL(value, windowRef?.location?.href || '');
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : '';
+  } catch {
+    return '';
   }
+}
 
-  const launcherQueryUrl = readLauncherQueryUrl(windowRef);
-  if (launcherQueryUrl) {
-    try {
-      return new URL(launcherQueryUrl, windowRef?.location?.href || '').href;
-    } catch {
-      // fall through to path-derived launcher path
-    }
-  }
+export function resolveCommandDeckDestinationPath(windowRef = globalThis.window) {
+  const launcherMetaUrl = resolveExplicitHttpLauncherUrl(readLauncherMetaUrl(windowRef), windowRef);
+  if (launcherMetaUrl) return launcherMetaUrl;
+
+  const launcherQueryUrl = resolveExplicitHttpLauncherUrl(readLauncherQueryUrl(windowRef), windowRef);
+  if (launcherQueryUrl) return launcherQueryUrl;
 
   return deriveLauncherShellUrl(windowRef);
 }
