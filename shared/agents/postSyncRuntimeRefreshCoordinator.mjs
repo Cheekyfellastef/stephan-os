@@ -542,6 +542,10 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/sovereign-reviewer-first-commissioning.mjs',
   'scripts/windows/ReviewerReleaseServiceV1.cs',
   'scripts/tests/reviewer-deployment-approval.test.py',
+  // #3852 commissioning fixtures are imported/compiled only by the offline test.
+  // Source sync never runs them and grants no native or signing authority.
+  'scripts/tests/ReviewerMachineClaimFixtureV1.cs',
+  'scripts/tests/ReviewerMachineEvidenceFixtureV1.mjs',
   'scripts/windows/reviewer-operator-receipt.ps1',
   'scripts/prepare-reviewer-policy-pin.mjs',
   'shared/agents/sovereignInstalledReviewerProfileV1.mjs',
