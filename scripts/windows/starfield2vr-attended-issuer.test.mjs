@@ -1,3 +1,4 @@
+import {runStarfield2VrAttendedFirstRun} from './starfield2vr-attended-first-run.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -198,7 +199,6 @@ test('stale route blocks apply but never blocks independently proven cleanup',as
   assert.equal((await f.issue.issueRestore({binding:f.binding,live:f.restore})).payload.action,'restore');
 });
 
-import {runStarfield2VrAttendedFirstRun} from './starfield2vr-attended-first-run.mjs';
 test('real runner passes the reviewed route and receipt to the issuer before slot application', async () => {
   const f = fixture();
   const now = Date.now();

@@ -1,5 +1,5 @@
-import {spawnSync} from 'node:child_process';
-import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {spawn,spawnSync} from 'node:child_process';
+import {readFileSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
@@ -156,8 +156,6 @@ test('learning is derived only from the same attended run and independent receip
  assert.equal(refused.reason,'ATTENDED_GAME_EXIT_UNPROVEN');
 });
 
-import {spawn} from 'node:child_process';
-import {readFileSync} from 'node:fs';
 test('splash initializes idle state before constructing the attended card',()=>{
  const source=readFileSync(new URL('./windows/launch-starfield-vr-with-splash.ps1',import.meta.url),'utf8');
  const init=source.indexOf('$processState = [pscustomobject]@{');
