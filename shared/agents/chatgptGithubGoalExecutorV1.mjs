@@ -3,7 +3,7 @@ import { guardGitHubFetch, GithubFetchGuardError } from './githubApiFetchGuardV1
 // Host adapters are authority dependencies, never fields from a goal/comment.
 import { createHash } from 'node:crypto';
 import { lstat, open, realpath } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { resolveSharedWorkspacePath, validateSharedWorkspaceWriteAncestors } from './sharedAgentWorkspaceStore.mjs';
 import { readChatgptGithubGoalEstateV1 } from './chatgptGithubAuthenticatedDiscoveryV1.mjs';
 import { planChatgptGithubGoalCandidatesV1 } from './chatgptGithubGoalPickerV1.mjs';
@@ -64,9 +64,15 @@ async function observeHistoryIdentity(workspaceRoot) {
   } catch(error) { return {ok:false,observation:error?.code==='ENOENT'?'HISTORY_UNOBSERVED':'HISTORY_HELD'}; }
 }
 async function readExactOriginalClaimProof(workspaceRoot, proofRef, expectedBytes) {
-  const segments=proofRef.split('/');
-  const resolved=resolveSharedWorkspacePath({root:workspaceRoot,segments});
-  if(!resolved.ok || !(await validateSharedWorkspaceWriteAncestors(resolved)).ok)return false;
+  const match=typeof proofRef==='string' && proofRef.match(/^proofs\/(chatgpt-[1-9][0-9]{0,15}-1-[a-f0-9]{64}\.json)$/);
+  if(!match)return false;
+  // Existing checkpoint basenames include a full SHA-256 (longer than the
+  // generic segment limit). Resolve only the incumbent proofs directory and
+  // bind the one closed, derived basename; never broaden generic path rules.
+  const directory=resolveSharedWorkspacePath({root:workspaceRoot,segments:['proofs']});
+  if(!directory.ok)return false;
+  const resolved={...directory,path:join(directory.path,match[1])};
+  if(!(await validateSharedWorkspaceWriteAncestors(resolved)).ok)return false;
   let handle;
   try {
     const before=await lstat(resolved.path,{bigint:true});
@@ -88,18 +94,23 @@ function collectRetainedChatgptClaims(history) {
   if(history?.ok!==true || !Array.isArray(history.receipts))return null;
   const groups=new Map();
   for(const receipt of history.receipts) {
-    const intent=typeof receipt?.phase==='string' && (receipt.phase.startsWith('PRE_PR_RESERVATION_INTENT/chatgpt-')
-      || (receipt.workerId==='programme-authority' && receipt.phase.startsWith('PRE_PR_RESERVATION_INTENT')
-        && String(receipt.branch??'').startsWith('chatgpt/goal-')));
-    const github=receipt?.workerId==='chatgpt-github' || String(receipt?.executionId??'').startsWith('chatgpt-')
-      || String(receipt?.leaseKey??'').startsWith('chatgpt-');
+    const starts=(value,prefix)=>typeof value==='string' && value.startsWith(prefix);
+    const canonicalChatgptBranch=receipt?.workerId==='programme-authority' && starts(receipt.branch,'chatgpt/goal-');
+    if(canonicalChatgptBranch && typeof receipt.phase!=='string')return null;
+    const intent=starts(receipt?.phase,'PRE_PR_RESERVATION_INTENT/chatgpt-')
+      || (canonicalChatgptBranch && starts(receipt.phase,'PRE_PR_RESERVATION_INTENT'));
+    const github=receipt?.workerId==='chatgpt-github' || starts(receipt?.executionId,'chatgpt-')
+      || starts(receipt?.leaseKey,'chatgpt-');
     if(!intent && !github)continue;
-    const match=intent ? INTENT_ID.exec(receipt.phase) : CLAIM_ID.exec(receipt.executionId);
+    // Fixed-pattern text matching only. Never coerce an unknown receipt value.
+    const identityText=intent ? receipt.phase : receipt.executionId;
+    const match=typeof identityText==='string' ? identityText.match(intent ? INTENT_ID : CLAIM_ID) : null;
     const commentId=Number(match?.[1]);
     const revision=Number(intent?match?.[2]:0);
     const expectedIntentId=intent && positive(commentId) && positive(revision)
       ? 'prepr-'+hash(JSON.stringify([REPO,'chatgpt-'+commentId,revision])) : null;
     if(!match || !positive(commentId) || receipt.repository!==REPO || !positive(receipt.issueNumber)
+      || !starts(receipt.branch,'chatgpt/goal-'+receipt.issueNumber+'-')
       || receipt.prNumber!==0 || (intent ? receipt.workerId!=='programme-authority'
           || receipt.workerType!=='orchestration-engine' || !expectedIntentId
           || receipt.executionId!==expectedIntentId || receipt.leaseKey!==expectedIntentId

@@ -380,6 +380,7 @@ test('known quota rejection during POST reports persistence failure rather than 
 
 test('observer binds retained scope to original owner comment and exact on-disk claim proof, even after expiry',async t=>{
   const h=await harness(t);assert.equal((await h.run()).verdict,'PR_OPEN');
+  assert.ok(h.receipts[0].proofRefs[0].split('/')[1].length>81,'incumbent checkpoint name exceeds generic segment limit');
   const before=h.calls.length, expiryClock='2026-10-18T19:00:00.000Z';
   const restarted=create({...h.host,now:()=>expiryClock});
   const observed=await restarted.observeRetainedClaimScopes();
@@ -465,4 +466,22 @@ test('redirected retained history cannot become a trusted claim inventory',async
   const r=await h.executor.observeRetainedClaimScopes();
   assert.equal(r.observation,'HISTORY_HELD');assert.equal(r.completeAtomicInventoryProven,false);
   assert.equal(r.leaseReleaseAllowed,false);
+});
+
+test('malformed ChatGPT execution ID or canonical pre-PR intent is held, never treated as unclaimed',async t=>{
+  for(const kind of ['execution-id','intent-id']){
+    const h=await harness(t),isIntent=kind==='intent-id';
+    const receipt=createExecutionReceipt({
+      repository:REPO,issueNumber:1574,prNumber:0,branch:'chatgpt/goal-1574-bounded-test',sourceHead:MAIN,
+      workerId:isIntent?'programme-authority':'chatgpt-github',workerType:isIntent?'orchestration-engine':'github-first',
+      executionId:isIntent?'prepr-malformed-fixture':'chatgpt-notnumeric',
+      leaseKey:isIntent?'prepr-malformed-fixture':'chatgpt-notnumeric',
+      sequence:1,state:'queued',phase:isIntent?'PRE_PR_RESERVATION_INTENT/malformed':'CANONICAL_CLAIMED',
+      timestampUtc:NOW,proofRefs:['proofs/fixture-claim.json'],expectedNextAction:'Retain original source scope.',
+    });
+    assert.equal((await appendExecutionReceipt(h.root,receipt)).ok,true);
+    const observed=await h.executor.observeRetainedClaimScopes();
+    assert.equal(observed.observation,'HISTORY_HELD');assert.equal(observed.completeAtomicInventoryProven,false);
+    assert.equal(h.calls.length,0);
+  }
 });
