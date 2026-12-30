@@ -12,11 +12,14 @@ namespace Stephanos.Starfield2Vr
         internal const string Scope = "starfield2vr-attended-playtest-v1";
         internal readonly string AttemptId, Challenge, HostId, SourceTree, Package, Game, Previous,
             ObserverReceipt, ObserverDll, Profile, GameRoot;
+        private readonly string reviewReceipt;
+        private readonly Dictionary<string,string> reviewedRoute;
         internal readonly int Session;
         internal readonly long ExpiresMs;
         internal AttendedNativeTrialIdentity(string exactGameRoot, string attemptId, string challenge,
             string hostId, int session, long expiresMs, string sourceTree, string package, string game,
-            string previous, string observerReceipt, string observerDll, string profile)
+            string previous, string observerReceipt, string observerDll, string profile,
+            string reviewReceiptSha256, Dictionary<string,string> authenticatedRoute)
         {
             if (!CanonV4(attemptId) || !CanonV4(challenge) || attemptId == challenge ||
                 String.IsNullOrWhiteSpace(hostId) || hostId.Length > 128 || session <= 0 || expiresMs <= 0 ||
@@ -28,6 +31,26 @@ namespace Stephanos.Starfield2Vr
             if (normalized.StartsWith(@"\\",StringComparison.Ordinal) ||
                 !String.Equals(normalized,exactGameRoot,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("attended-native-game-root-not-canonical");
+            if (!Hex(reviewReceiptSha256,64) || authenticatedRoute == null)
+                throw new InvalidDataException("attended-native-review-binding");
+            reviewReceipt = reviewReceiptSha256;
+            reviewedRoute = new Dictionary<string,string>(authenticatedRoute, StringComparer.Ordinal);
+            string[] keys = { "transport", "openxrRuntime", "transportSessionId", "manifestSha256",
+                "librarySha256", "proxySha256", "controller", "stereoMode", "inputMode",
+                "profileSha256", "packageSha256", "gameSha256" };
+            foreach (string key in keys)
+                if (!reviewedRoute.ContainsKey(key) || String.IsNullOrEmpty(reviewedRoute[key]))
+                    throw new InvalidDataException("attended-native-route-key");
+            string transport = reviewedRoute["transport"], runtime = reviewedRoute["openxrRuntime"];
+            if (reviewedRoute.Count != keys.Length || reviewedRoute["profileSha256"] != profile ||
+                reviewedRoute["packageSha256"] != package || reviewedRoute["gameSha256"] != game ||
+                !Hex(reviewedRoute["manifestSha256"],64) || !Hex(reviewedRoute["librarySha256"],64) ||
+                !Hex(reviewedRoute["proxySha256"],64) || reviewedRoute["controller"] != "physical-xbox" ||
+                reviewedRoute["inputMode"] != "gamepad" || reviewedRoute["stereoMode"] != "full-stereo" ||
+                !System.Text.RegularExpressions.Regex.IsMatch(reviewedRoute["transportSessionId"],@"\A[A-Za-z0-9_.:-]{1,128}\z") ||
+                !((transport == "virtual-desktop" && (runtime == "vdxr" || runtime == "steamvr")) ||
+                  (transport == "meta-air-link" && runtime == "meta")))
+                throw new InvalidDataException("attended-native-route-binding");
             GameRoot=normalized; AttemptId=attemptId; Challenge=challenge; HostId=hostId; Session=session;
             ExpiresMs=expiresMs; SourceTree=sourceTree; Package=package; Game=game; Previous=previous;
             ObserverReceipt=observerReceipt; ObserverDll=observerDll; Profile=profile;
@@ -60,7 +83,14 @@ namespace Stephanos.Starfield2Vr
         internal bool MatchesTicket(object untrustedProjection)
         {
             var d = untrustedProjection as Dictionary<string,object>;
-            return d != null && d.Count == 13 && EqualsValue(d,"scope",Scope) &&
+            object route;
+            if (d == null || d.Count != 15 || !EqualsValue(d,"reviewReceiptSha256",reviewReceipt) ||
+                !d.TryGetValue("xrRoute",out route)) return false;
+            var r = route as Dictionary<string,object>;
+            if (r == null || r.Count != reviewedRoute.Count) return false;
+            foreach (var entry in reviewedRoute)
+                if (!EqualsValue(r,entry.Key,entry.Value)) return false;
+            return EqualsValue(d,"scope",Scope) &&
                 EqualsValue(d,"attemptId",AttemptId) && EqualsValue(d,"uiChallenge",Challenge) &&
                 EqualsValue(d,"hostId",HostId) && EqualsValue(d,"userSessionId",Session) &&
                 EqualsValue(d,"expiresAt",ExpiresMs) && EqualsValue(d,"sourceTree",SourceTree) &&

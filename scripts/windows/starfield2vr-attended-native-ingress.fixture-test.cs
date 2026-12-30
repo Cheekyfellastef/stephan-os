@@ -44,9 +44,14 @@ internal static class AttendedIngressFixture
         File.WriteAllText(proxy,"fixture proxy");
         File.WriteAllText(loader,"fixture loader");
         var a=new string('a',64); var b=new string('b',64); var c=new string('c',64);
+        var route = new Dictionary<string,string>{
+            {"transport","virtual-desktop"},{"openxrRuntime","vdxr"},{"transportSessionId","fixture-session"},
+            {"manifestSha256",a},{"librarySha256",b},{"proxySha256",c},{"controller","physical-xbox"},
+            {"stereoMode","full-stereo"},{"inputMode","gamepad"},{"profileSha256",a},{"packageSha256",a},{"gameSha256",Hash(game)}
+        };
         var tr=new AttendedNativeTrialIdentity(root,Guid.NewGuid().ToString("D"),Guid.NewGuid().ToString("D"),"test-host",2,
             (long)(DateTime.UtcNow-new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc)).TotalMilliseconds+60000,
-            new string('a',40),a,Hash(game),b,c,c,a);
+            new string('a',40),a,Hash(game),b,c,c,a,b,route);
         var ticket=new Dictionary<string,object>{
             {"scope",AttendedNativeTrialIdentity.Scope},{"attemptId",tr.AttemptId},{"uiChallenge",tr.Challenge},
             {"expiresAt",tr.ExpiresMs},{"hostId",tr.HostId},{"userSessionId",tr.Session},{"sourceTree",tr.SourceTree},
@@ -61,6 +66,25 @@ internal static class AttendedIngressFixture
         string r=codec.Serialize(Call(p,AttendedPort.ReadExactEstate,press));
         Check(reader.Hits==1 && r.Contains(Hash(proxy)) && r.Contains(Hash(loader)) && r.Contains(Hash(game)),
             "locked MutaR witness and independently read exact game and provider file bytes");
+        Check(!tr.MatchesTicket(ticket),"legacy ticket rejected");
+        ticket["reviewReceiptSha256"]=b;
+        ticket["xrRoute"]=route;
+        ticket=(Dictionary<string,object>)codec.DeserializeObject(codec.Serialize(ticket));
+        Check(tr.MatchesTicket(ticket),"serialized reviewed route and receipt accepted");
+        ticket["reviewReceiptSha256"]=c;
+        Check(Refused(()=>Call(p,AttendedPort.TakeNativeButtonPress,press,ticket)),"foreign review denied");
+        ticket["reviewReceiptSha256"]=b;
+        var projected=(Dictionary<string,object>)ticket["xrRoute"];
+        foreach (var item in route) {
+            projected[item.Key]="foreign";
+            Check(!tr.MatchesTicket(ticket),"wrong route field "+item.Key);
+            projected[item.Key]=item.Value;
+        }
+        route["openxrRuntime"]="steamvr";
+        Check(tr.MatchesTicket(ticket),"trusted route snapshot immutable");
+        projected["extra"]="foreign";
+        Check(!tr.MatchesTicket(ticket),"unknown route field rejected");
+        projected.Remove("extra");
         ticket["userSessionId"]=3;
         Check(Refused(()=>Call(p,AttendedPort.TakeNativeButtonPress,press,ticket)),"wrong session denies without consuming correct press");
         ticket["userSessionId"]=2;
