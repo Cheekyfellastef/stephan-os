@@ -548,6 +548,8 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/tests/ReviewerMachineEvidenceFixtureV1.mjs',
   'scripts/windows/reviewer-operator-receipt.ps1',
   'scripts/prepare-reviewer-policy-pin.mjs',
+  // Pure standalone plan comparator; not a native release-service entry.
+  'scripts/reviewer-native-plan-evidence-v1.mjs',
   'shared/agents/sovereignInstalledReviewerProfileV1.mjs',
   'scripts/windows/SovereignReviewerProfileV1.cs',
   'scripts/windows/SovereignReviewerHostV1.cs',
