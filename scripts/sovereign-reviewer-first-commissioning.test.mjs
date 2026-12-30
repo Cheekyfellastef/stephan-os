@@ -503,7 +503,7 @@ test('machine cryptographic evidence fixture verifies both native purposes, neve
 // Native claim fixture only: no installed modules, no live identity, no signature authority.
 // Existing reviewer custody workflow invokes this test via sovereignCalibrationV1.test.mjs
 // on windows-latest, and retains normal explicit skip on Linux.
-test('Windows fixture-only machine release claim: process race, restart, lost ACK, replacement and stale input', 
+test('Windows fixture-only machine release claim: process race, restart, lost ACK, replacement and stale input',
   {skip:process.platform!=='win32'},()=>{
     const source=fileURLToPath(new URL('./tests/ReviewerMachineClaimFixtureV1.cs',import.meta.url));
     const dir=mkdtempSync(join(tmpdir(),'reviewer-machine-claim-build-'));
