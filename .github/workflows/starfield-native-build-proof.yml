@@ -185,6 +185,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP ('vr-evidence-' + [guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $root | Out-Null
-          & ./scripts/windows/test-starfield-vr-button-two-splash-chain.ps1
+          # The final negative binder case deliberately rejects a child process.
+          # Check the fixture's own process result separately from that child.
+          & "$PSHOME\powershell.exe" -NoProfile -NonInteractive -File ./scripts/windows/test-starfield-vr-button-two-splash-chain.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Button Two splash fixture failed' }
           & ./scripts/windows/test-starfield-vr-meta-window-evidence.ps1 -FixtureRoot $root
           & ./scripts/windows/test-starfield-vr-visual-identity-evidence.ps1 -FixtureRoot (Join-Path $root 'visual')
