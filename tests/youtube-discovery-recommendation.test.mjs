@@ -40,3 +40,16 @@ test('invalid persisted data fails neutral and inputs are not changed',()=>{
   assert.deepEqual(recommendNext(cards,feedback),recommendNext(cards,empty));
   assert.equal(JSON.stringify(feedback),before);
 });
+
+test('new world-generation card is eligible from explicit reversible local feedback',()=>{
+  const earlier = cards.find(card=>card.videoId==='WumyfLEa6bU');
+  const appended = cards.find(card=>card.videoId==='sCRzxEEcO2Y');
+  assert.ok(earlier && appended);
+  const before=JSON.stringify(empty);
+  const rated=changeFeedback(empty,earlier.videoId,'useful');
+  const result=recommendNext(cards,rated);
+  assert.equal(result.videoId,appended.videoId);
+  assert.match(result.reason,/marked 1 World generation video useful/);
+  assert.deepEqual(recommendNext(cards,changeFeedback(rated,earlier.videoId,'useful')),recommendNext(cards,empty));
+  assert.equal(JSON.stringify(empty),before);
+});
