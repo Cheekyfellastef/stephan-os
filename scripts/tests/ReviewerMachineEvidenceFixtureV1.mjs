@@ -298,4 +298,3 @@ export function inspectMachineSeparatedReleasePlanV1(input) {
     authenticatedNativePlanProven:false,protectedAnchorEnrolled:false,authenticatedNativeCustody:false,
     ...noAuthority});
 }
-
