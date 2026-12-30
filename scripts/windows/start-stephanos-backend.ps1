@@ -13,31 +13,35 @@ $canonicalBootstrapEval = "import('data:text/javascript;base64,'+process.env.STE
 $runtimeMemoryPath = 'stephanos-server/data/memory/durable-memory.json'
 $runtimeDistPrefix = 'apps/stephanos/dist/'
 
-function Get-BackendHealthResponseState {
-    param([int]$StatusCode, [object]$Body, [string]$ExpectedSourceHead)
-    $canonicalResponse = $StatusCode -eq 200 `
-        -and [string]$Body.schemaVersion -eq 'stephanos.backend-health.v1' `
-        -and [string]$Body.backendIdentity.runtimeId -eq 'stephanos-battle-bridge-backend'
-    if (-not $canonicalResponse) { return 'UNPROVEN' }
-    $observedSourceHead = ([string]$Body.backendIdentity.sourceHead).ToLowerInvariant()
-    if ($observedSourceHead -eq $ExpectedSourceHead) { return 'CURRENT' }
-    if ($observedSourceHead -match '^[0-9a-f]{40}$') { return 'STALE_CANONICAL_RESPONSE' }
-    return 'UNPROVEN'
-}
-
-function Get-BackendHealthState {
+function Test-BackendHealth {
     param([string]$Url, [string]$ExpectedSourceHead)
     try {
         $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 5 -MaximumRedirection 0
         $body = $response.Content | ConvertFrom-Json
-        return (Get-BackendHealthResponseState -StatusCode $response.StatusCode -Body $body -ExpectedSourceHead $ExpectedSourceHead)
+        return $response.StatusCode -eq 200 `
+            -and [string]$body.schemaVersion -eq 'stephanos.backend-health.v1' `
+            -and [string]$body.backendIdentity.runtimeId -eq 'stephanos-battle-bridge-backend' `
+            -and ([string]$body.backendIdentity.sourceHead).ToLowerInvariant() -eq $ExpectedSourceHead
     }
-    catch { return 'UNPROVEN' }
+    catch { return $false }
 }
 
-function Test-BackendHealth {
+# This observation can only refuse an ordinary start. It is not positive
+# health, listener identity, or permission to replace an existing process.
+function Test-BackendStaleResponse {
     param([string]$Url, [string]$ExpectedSourceHead)
-    return (Get-BackendHealthState -Url $Url -ExpectedSourceHead $ExpectedSourceHead) -eq 'CURRENT'
+    try {
+        $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 5 -MaximumRedirection 0
+        $body = $response.Content | ConvertFrom-Json
+        $observedSourceHead = ([string]$body.backendIdentity.sourceHead).ToLowerInvariant()
+        return $response.StatusCode -eq 200 `
+            -and [string]$body.schemaVersion -eq 'stephanos.backend-health.v1' `
+            -and [string]$body.backendIdentity.runtimeId -eq 'stephanos-battle-bridge-backend' `
+            -and $observedSourceHead -match '^[0-9a-f]{40}$' `
+            -and $ExpectedSourceHead -match '^[0-9a-f]{40}$' `
+            -and $observedSourceHead -ne $ExpectedSourceHead
+    }
+    catch { return $false }
 }
 
 function Test-CanonicalBackendCommandLine {
@@ -455,9 +459,7 @@ Write-Log "Backend health endpoint: $healthUrl"
 Write-Log ("Runtime memory dirt tolerated: {0}" -f $runtimeMemoryDirty)
 Write-Log ("Runtime UI dist dirt tolerated: {0}" -f $runtimeDistDirty)
 Write-Log 'Frontend/dist server not started by this backend script (port 4173).'
-# A stale response is negative evidence only; it does not prove listener
-# identity or authorize replacement. Leave recovery to the existing owner.
-if ((Get-BackendHealthState -Url $healthUrl -ExpectedSourceHead $headSha) -eq 'STALE_CANONICAL_RESPONSE') {
+if (Test-BackendStaleResponse -Url $healthUrl -ExpectedSourceHead $headSha) {
     Write-Log 'BLOCKED_BACKEND_STALE_RESPONSE: existing response is not exact-head; ordinary startup deferred to the approved recovery owner.'
     exit 1
 }
@@ -474,13 +476,7 @@ catch {
     Write-Log 'WARNING: Continuing backend startup. OpenClaw execution remains disabled.'
 }
 
-# Re-observe after adapter work; a response can change during that work.
-$backendHealthState = Get-BackendHealthState -Url $healthUrl -ExpectedSourceHead $headSha
-if ($backendHealthState -eq 'STALE_CANONICAL_RESPONSE') {
-    Write-Log 'BLOCKED_BACKEND_STALE_RESPONSE: existing response is not exact-head; ordinary startup deferred to the approved recovery owner.'
-    exit 1
-}
-$existingListener = if ($backendHealthState -eq 'CURRENT') {
+$existingListener = if (Test-BackendHealth -Url $healthUrl -ExpectedSourceHead $headSha) {
     Get-VerifiedBackendListener
 } else { $null }
 if ($existingListener) {
@@ -488,6 +484,13 @@ if ($existingListener) {
     Publish-VerifiedBackendRuntimeReceipt -Listener $existingListener -WorkspaceRoot $workspaceRoot -Branch $branch -HeadSha $headSha -HealthUrl $healthUrl -RuntimeMemoryDirty $runtimeMemoryDirty -RuntimeDistDirty $runtimeDistDirty
     Write-Log 'Backend already healthy; exact listener receipt refreshed without starting a new process.'
     exit 0
+}
+
+# Recheck immediately before attempting a new launch; the existing exact-head
+# positive health and verified-listener path above remains unchanged.
+if (Test-BackendStaleResponse -Url $healthUrl -ExpectedSourceHead $headSha) {
+    Write-Log 'BLOCKED_BACKEND_STALE_RESPONSE: existing response is not exact-head; ordinary startup deferred to the approved recovery owner.'
+    exit 1
 }
 
 $arguments = @('--input-type=module', '--eval', "`"$canonicalBootstrapEval`"")

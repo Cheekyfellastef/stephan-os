@@ -70,19 +70,19 @@ test('backend source assessment keeps policy and its own executable changes bloc
 });
 
 test('ordinary backend start refuses a stale canonical response before adapter ensure and again before launching', () => {
-  const beforeAdapter = startBackendPs1.indexOf("if ((Get-BackendHealthState -Url $healthUrl -ExpectedSourceHead $headSha) -eq 'STALE_CANONICAL_RESPONSE')");
+  const beforeAdapter = startBackendPs1.indexOf("if (Test-BackendStaleResponse -Url $healthUrl -ExpectedSourceHead $headSha)");
   const ensure = startBackendPs1.indexOf("Assert-ExpectedHeadImmediatelyBeforeMutation -Mutation 'OpenClaw readonly adapter ensure'");
-  const afterAdapter = startBackendPs1.indexOf("if ($backendHealthState -eq 'STALE_CANONICAL_RESPONSE')");
+  const afterAdapter = startBackendPs1.indexOf("if (Test-BackendStaleResponse -Url $healthUrl -ExpectedSourceHead $headSha)", beforeAdapter + 1);
   const launch = startBackendPs1.indexOf("Assert-ExpectedHeadImmediatelyBeforeMutation -Mutation 'backend process start'");
   assert.ok(beforeAdapter >= 0 && beforeAdapter < ensure && ensure < afterAdapter && afterAdapter < launch);
   assert.match(startBackendPs1.slice(beforeAdapter, ensure), /BLOCKED_BACKEND_STALE_RESPONSE:[^\n]+\n    exit 1/);
   assert.match(startBackendPs1.slice(afterAdapter, launch), /BLOCKED_BACKEND_STALE_RESPONSE:[^\n]+\n    exit 1/);
-  assert.match(startBackendPs1.slice(afterAdapter, launch), /if \(\$backendHealthState -eq 'CURRENT'\) \{\s*Get-VerifiedBackendListener/);
-  assert.match(startBackendPs1, /function Test-BackendHealth[\s\S]*return \(Get-BackendHealthState[^)]+\) -eq 'CURRENT'/);
+  assert.match(startBackendPs1.slice(ensure, afterAdapter), /if \(Test-BackendHealth -Url \$healthUrl -ExpectedSourceHead \$headSha\) \{\s*Get-VerifiedBackendListener/);
+  assert.match(startBackendPs1, /function Test-BackendHealth[\s\S]*return \$response\.StatusCode -eq 200/);
   assert.doesNotMatch(startBackendPs1, /Stop-Process|taskkill|wmic\s+process/i);
 });
 
-test('backend health classification separates exact, stale, and unproven responses on Windows', { skip: process.platform !== 'win32' }, () => {
+test('backend health refusal distinguishes exact, stale, and unproven responses on Windows', { skip: process.platform !== 'win32' }, () => {
   const sourcePathBase64 = Buffer.from(fileURLToPath(new URL('../windows/start-stephanos-backend.ps1', import.meta.url))).toString('base64');
   const proof = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', [
     '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', [
@@ -91,7 +91,7 @@ test('backend health classification separates exact, stale, and unproven respons
       "$tokens = $null; $errors = $null",
       "$ast = [Management.Automation.Language.Parser]::ParseFile($sourcePath, [ref]$tokens, [ref]$errors)",
       "if ($errors.Count) { throw 'Backend source parse failed' }",
-      "foreach ($functionName in @('Get-BackendHealthResponseState', 'Get-BackendHealthState', 'Test-BackendHealth')) {",
+      "foreach ($functionName in @('Test-BackendHealth', 'Test-BackendStaleResponse')) {",
       "  $functionAst = $ast.Find({ param($entry) $entry -is [Management.Automation.Language.FunctionDefinitionAst] -and $entry.Name -eq $functionName }, $false)",
       "  if (-not $functionAst) { throw 'Required health function missing' }",
       "  . ([ScriptBlock]::Create($functionAst.Extent.Text))",
@@ -110,23 +110,23 @@ test('backend health classification separates exact, stale, and unproven respons
       "$results = @($cases | ForEach-Object {",
       "  $body = @{ schemaVersion = $_.schema; backendIdentity = @{ runtimeId = $_.runtime; sourceHead = $_.observed } }",
       "  $script:fixture = @{ StatusCode = $_.status; Content = ($body | ConvertTo-Json -Compress) }",
-      "  [PSCustomObject]@{ name = $_.name; state = (Get-BackendHealthState -Url 'fixture' -ExpectedSourceHead $head); healthy = (Test-BackendHealth -Url 'fixture' -ExpectedSourceHead $head) }",
+      "  [PSCustomObject]@{ name = $_.name; stale = (Test-BackendStaleResponse -Url 'fixture' -ExpectedSourceHead $head); healthy = (Test-BackendHealth -Url 'fixture' -ExpectedSourceHead $head) }",
       "})",
       "$script:unavailable = $true",
-      "$results += [PSCustomObject]@{ name = 'unavailable'; state = (Get-BackendHealthState -Url 'fixture' -ExpectedSourceHead $head); healthy = (Test-BackendHealth -Url 'fixture' -ExpectedSourceHead $head) }",
+      "$results += [PSCustomObject]@{ name = 'unavailable'; stale = (Test-BackendStaleResponse -Url 'fixture' -ExpectedSourceHead $head); healthy = (Test-BackendHealth -Url 'fixture' -ExpectedSourceHead $head) }",
       "$results | ConvertTo-Json -Depth 4 -Compress",
     ].join("\n"),
   ], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
   assert.equal(proof.status, 0, proof.stderr || proof.stdout || String(proof.error || 'PowerShell proof failed'));
   const result = JSON.parse(proof.stdout);
-  assert.deepEqual(result.map(({ name, state, healthy }) => [name, state, healthy]), [
-    ['exact', 'CURRENT', true],
-    ['stale', 'STALE_CANONICAL_RESPONSE', false],
-    ['uppercase-stale', 'STALE_CANONICAL_RESPONSE', false],
-    ['foreign', 'UNPROVEN', false],
-    ['wrong-schema', 'UNPROVEN', false],
-    ['unhealthy-http', 'UNPROVEN', false],
-    ['malformed-head', 'UNPROVEN', false],
-    ['unavailable', 'UNPROVEN', false],
+  assert.deepEqual(result.map(({ name, stale, healthy }) => [name, stale, healthy]), [
+    ['exact', false, true],
+    ['stale', true, false],
+    ['uppercase-stale', true, false],
+    ['foreign', false, false],
+    ['wrong-schema', false, false],
+    ['unhealthy-http', false, false],
+    ['malformed-head', false, false],
+    ['unavailable', false, false],
   ]);
 });
