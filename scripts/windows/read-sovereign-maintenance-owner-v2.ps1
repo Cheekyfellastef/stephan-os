@@ -169,16 +169,26 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
 					'OWNER_PROCESS_BIRTH_UNAVAILABLE' { throw 'OWNER_TAILNET_PROCESS_BIRTH_UNAVAILABLE' }
 					'OWNER_NATIVE_ACCESS_DENIED' {
 						try {
-							$services = @(Get-CimInstance -ClassName Win32_Service -Filter "Name='Tailscale'" -ErrorAction Stop)
-							$serviceBound = $services.Count -eq 1 -and $services[0].Name -ceq 'Tailscale' -and
-								$services[0].State -ceq 'Running' -and [long]$services[0].ProcessId -eq $tailPid
-							$accountBound = $serviceBound -and $services[0].StartName -in @('LocalSystem','NT AUTHORITY\SYSTEM')
-							$imageBound = $accountBound -and $services[0].PathName -is [string] -and
-								$services[0].PathName -match '\A(?:"C:\\Program Files\\Tailscale\\tailscaled\.exe"(?:[ \t]+[^\r\n]*)?|C:\\Program Files\\Tailscale\\tailscaled\.exe)\z'
+							$svc = @(Get-CimInstance -ClassName Win32_Service -Filter "Name='Tailscale'" -ErrorAction Stop)
+							$running = $svc.Count -eq 1 -and $svc[0].Name -ceq 'Tailscale' -and
+								$svc[0].State -ceq 'Running' -and [long]$svc[0].ProcessId -gt 0
+							$system = $running -and $svc[0].StartName -in @('LocalSystem','NT AUTHORITY\SYSTEM')
+							$configured = $system -and $svc[0].PathName -is [string] -and
+								$svc[0].PathName -match '\A(?:"C:\\Program Files\\Tailscale\\tailscaled\.exe"(?:[ \t]+[^\r\n]*)?|C:\\Program Files\\Tailscale\\tailscaled\.exe)\z'
 						} catch { throw 'OWNER_TAILNET_DENIED_SERVICE_QUERY_FAILED' }
-						if (-not $serviceBound) { throw 'OWNER_TAILNET_DENIED_SERVICE_UNBOUND' }
-						if (-not $accountBound) { throw 'OWNER_TAILNET_DENIED_ACCOUNT_UNPROVEN' }
-						if (-not $imageBound) { throw 'OWNER_TAILNET_DENIED_CONFIG_IMAGE_UNPROVEN' }
+						if (-not $running) {
+							if ($svc.Count -eq 0) { throw 'OWNER_TAILNET_DENIED_SERVICE_ABSENT' }
+							if ($svc.Count -gt 1) { throw 'OWNER_TAILNET_DENIED_SERVICE_MULTIPLE' }
+							if ($svc[0].Name -cne 'Tailscale') { throw 'OWNER_TAILNET_DENIED_SERVICE_NAME_UNPROVEN' }
+							if ($svc[0].State -cne 'Running') { throw 'OWNER_TAILNET_DENIED_SERVICE_STATE_UNPROVEN' }
+							if ([long]$svc[0].ProcessId -le 0) { throw 'OWNER_TAILNET_DENIED_SERVICE_PID_UNAVAILABLE' }
+							throw 'OWNER_TAILNET_DENIED_SERVICE_UNBOUND'
+						}
+						$sp = [long]$svc[0].ProcessId
+						$child = $sp -ne $tailPid
+						if ($child -and $tail[0].ParentProcessId -ne $sp) { throw 'OWNER_TAILNET_DENIED_SERVICE_PID_MISMATCH' }
+						if (-not $system) { throw 'OWNER_TAILNET_DENIED_ACCOUNT_UNPROVEN' }
+						if (-not $configured) { throw 'OWNER_TAILNET_DENIED_CONFIG_IMAGE_UNPROVEN' }
 						$sidBound = $false
 						try {
 							$ownerSid = Invoke-CimMethod -InputObject $tail[0] -MethodName GetOwnerSid -ErrorAction Stop
@@ -193,6 +203,11 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
 								(-not $last[0].ExecutablePath -or $last[0].ExecutablePath -ieq 'C:\Program Files\Tailscale\tailscaled.exe')
 						} catch { throw 'OWNER_TAILNET_DENIED_RECHECK_FAILED' }
 						if (-not $stable) { throw 'OWNER_TAILNET_DENIED_RECHECK_FAILED' }
+						if ($child) {
+							if ($last[0].ParentProcessId -ne $sp) { throw 'OWNER_TAILNET_DENIED_RECHECK_FAILED' }
+							if ($sidBound) { throw 'OWNER_TAILNET_DENIED_PARENT_PID_MATCH_SYSTEM_SID' }
+							throw 'OWNER_TAILNET_DENIED_PARENT_PID_MATCH_SID_UNPROVEN'
+						}
 						if ($sidBound) { throw 'OWNER_TAILNET_DENIED_CONFIG_AND_SYSTEM_SID_MATCH' }
 						throw 'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN'
 					}
