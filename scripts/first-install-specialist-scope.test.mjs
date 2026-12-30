@@ -149,8 +149,8 @@ const serviceRefusal={
 const parentPid={
   "prNumber": 3814,
   "branch": "codex/2573-tailnet-parent-observation",
-  "sourceHead": "aed97c1d998b4e10baaa57d6e991e12bc3239814",
-  "qualificationBase": "df790b889994f114162fa49a13f0dd7ba1e8e07f",
+  "sourceHead": "0e53e3869d4a85da51eec281f795edb56f18f465",
+  "qualificationBase": "535d6a574b892b951278e0ef7ef6903d6e8eec9b",
   "files": [
     "scripts/sovereign-maintenance-owner-observation-v2.mjs",
     "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
@@ -163,7 +163,49 @@ const parentPid={
     "scripts/windows/stephanos-core-process-observation.ps1"
   ]
 };
-for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck,serviceRefusal,parentPid])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
+const witness={
+  "prNumber": 3824,
+  "branch": "codex/1574-session-zero-governor-witness",
+  "sourceHead": "e015aa83cfe0685ef61eebc3e85f6d92aaa90569",
+  "qualificationBase": "dfc64450d585c3e9561e3beb19e0a4543fbb1a6f",
+  "files": [
+    "scripts/governor-progress-repair.test.mjs",
+    "scripts/windows/GovernorSessionZeroWitnessV1.cs",
+    "scripts/windows/run-sovereign-commander-hidden.ps1"
+  ],
+  "paths": [
+    "scripts/windows/GovernorSessionZeroWitnessV1.cs",
+    "scripts/windows/run-sovereign-commander-hidden.ps1"
+  ]
+};
+const governor={
+  "prNumber": 3740,
+  "branch": "fix/issue-2961-zero-byte-governor-custody-20261224",
+  "sourceHead": "ea8b7e709828402f8811ba444ef4053de5d28747",
+  "qualificationBase": "f1a8be43613a1ba35686e574920d20051bd79dec",
+  "files": [
+    "scripts/governor-progress-repair.test.mjs",
+    "scripts/windows/run-vr-resource-governor.ps1"
+  ],
+  "paths": [
+    "scripts/windows/run-vr-resource-governor.ps1"
+  ]
+};
+const sharedRpc={
+  "prNumber": 3819,
+  "branch": "fix/1506-shared-rpc-20261229",
+  "sourceHead": "d0c447ec1f4d38b51f769a2c1b23d457a89852ba",
+  "qualificationBase": "a60ed8dd9a2de80f6eb309c4cd96d346e7bebd80",
+  "files": [
+    "integrations/openclaw/stephanos-builder-provider/index.js",
+    "scripts/chatgpt-shared-workspace-github-relay-core.mjs",
+    "shared/agents/chatGptParticipantBridgeV1.shared-conversation-relay.test.mjs"
+  ],
+  "paths": [
+    "integrations/openclaw/stephanos-builder-provider/index.js"
+  ]
+};
+for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck,serviceRefusal,parentPid,sharedRpc,governor,witness])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
   const prior=target.qualificationBase ?? '487e524322210174a5aeff3acb017baa6f7ff5b5';
   const pinned=target.sourceHead, baseSha='b'.repeat(40), sourceHead='c'.repeat(40);
   const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,
@@ -197,7 +239,7 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
   assert.ok(firstInstallRequest({...scope,integration})?.includes('Head '+sourceHead));
   assert.equal(firstInstallRequest({...scope,integration:{...integration}}),null);
   assert.equal(firstInstallRequest({...scope,integration,baseSha:prior}),null);
-  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid) {
+  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===sharedRpc || target===governor || target===witness) {
     const {prNumber,branch,analysis}=scope;
     const bound={...scope,integration};
     const created_at='2026-12-28T00:00:00Z',answered='2026-12-28T00:01:00Z';
@@ -212,7 +254,7 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
     assert.equal(run().valid,true);
 
     const [a,b,c]=analysis.findings;
-    for(const findings of (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
+    for(const findings of (target===sharedRpc || target===governor) ? [[],[a,a],[{...a,path:target.files.find(path=>path!==a.path)}],[{...a,severity:"P1"}],[{...a,code:"other"}]] : (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===witness) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
       assert.equal(firstInstallRequest({...bound,analysis:{...analysis,findings}}),null);
     }
     for(const change of [{prNumber:3778},{branch:branch+'x'},{files:scope.files.slice(1)},

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   requestStephanosBackend,
   resolveStephanosBackendClientTarget,
@@ -14,7 +14,7 @@ function effectiveDestination(runtimeContext) {
   }
 }
 
-export function useSharedWorkspaceDashboardFeed(runtimeContext, { scope, timeoutMs, intervalMs }) {
+export function useSharedWorkspaceDashboardFeed(runtimeContext, { scope, timeoutMs, intervalMs, enabled = true }) {
   const path = scope === 'full-history'
     ? '/api/shared-workspace/dashboard-feed?scope=full-history'
     : '/api/shared-workspace/dashboard-feed';
@@ -22,19 +22,33 @@ export function useSharedWorkspaceDashboardFeed(runtimeContext, { scope, timeout
   const [routeRevision, recheckRoute] = useReducer(revision => revision + 1, 0);
   // A new object for every distinct route/scope generation, including A→B→A.
   // Equivalent status objects must not restart an unchanged effective route.
-  const generation = useMemo(() => ({ destination, path }), [destination, path, timeoutMs, intervalMs, routeRevision]);
+  const generation = useMemo(() => ({ destination, path, enabled }), [destination, path, timeoutMs, intervalMs, routeRevision, enabled]);
   const latestContext = useRef(runtimeContext);
+  const committedGeneration = useRef(null);
+  const activeObservation = useRef(null);
   const [result, setResult] = useState(null);
+
+  // Commit synchronously retires the previous observer, before passive
+  // cleanup or any old response, focus event, or timer can admit work.
+  useLayoutEffect(() => {
+    committedGeneration.current = generation;
+    return () => {
+      if (committedGeneration.current === generation) committedGeneration.current = null;
+      if (activeObservation.current?.generation === generation) activeObservation.current.retire();
+    };
+  }, [generation]);
 
   useEffect(() => { latestContext.current = runtimeContext; }, [runtimeContext]);
   useEffect(() => {
+    if (committedGeneration.current !== generation) return;
+    setResult(null);
+    if (!generation.enabled) return;
     let disposed = false;
     let timer = null;
     const lifetime = new AbortController();
-    setResult(null);
 
     const routeStillCurrent = () => {
-      if (disposed || lifetime.signal.aborted) return false;
+      if (disposed || lifetime.signal.aborted || committedGeneration.current !== generation) return false;
       if (effectiveDestination(latestContext.current) === generation.destination) return true;
       // No stale payload survives while React commits the replacement generation.
       lifetime.abort();
@@ -71,20 +85,25 @@ export function useSharedWorkspaceDashboardFeed(runtimeContext, { scope, timeout
       }
     };
 
+    const observation = { generation, retire: () => {
+      if (disposed) return;
+      disposed = true;
+      lifetime.abort();
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', routeStillCurrent);
+        window.removeEventListener('storage', routeStillCurrent);
+      }
+      if (activeObservation.current === observation) activeObservation.current = null;
+    } };
+    activeObservation.current = observation;
     void refresh();
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', routeStillCurrent);
       window.addEventListener('storage', routeStillCurrent);
     }
-    return () => {
-      disposed = true;
-      lifetime.abort();
-      if (timer !== null) clearTimeout(timer);
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('focus', routeStillCurrent);
-        window.removeEventListener('storage', routeStillCurrent);
-      }
-    };
+    return observation.retire;
   }, [generation, timeoutMs, intervalMs]);
 
   const current = result?.generation === generation ? result : null;
