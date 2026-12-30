@@ -79,7 +79,7 @@ jobs:
           $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           $fixture = Join-Path $root 'IngressFixture.exe'
           $sources = @('host','composition','provider-estate','native-ingress','native-ingress.fixture-test') |
-            ForEach-Object { "scripts/windows/starfield2vr-attended-$_.cs" }
+            ForEach-Object { Join-Path $env:GITHUB_WORKSPACE "scripts\windows\starfield2vr-attended-$($_).cs" }
           & $compiler /nologo /target:exe /main:AttendedIngressFixture "/out:$fixture" /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll $sources
           if ($LASTEXITCODE -ne 0) { throw 'Attended ingress fixture compilation failed' }
           & $fixture $root
