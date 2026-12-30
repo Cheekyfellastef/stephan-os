@@ -47,7 +47,7 @@ function text(value) {
 export { projectGoalBuilderChildBlockerV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
 
 const CHAT_RECOVERY_ID = 'repair-openclaw-chat-tunnel';
-const CHAT_RECOVERY_PIN = '41e835f2ea9583375739e22aa22092a94f84e2ccc30022e7efd8f79cece3a876';
+const CHAT_RECOVERY_PIN = '0e2a422ad01952270b59daa95da48d0f40c55fbee621e452cd7403c1a482085b';
 
 // The installed alias owner controls the persistent client. Only the
 // fixed, pinned helper runs as a child of the maintenance guardian.
@@ -72,7 +72,7 @@ export function chatRecoveryPlanMatchesV1(plan, repoRoot, current) {
 // the installed owner and its terminal evidence are independently reconciled.
 export function isConclusiveChatRecoveryReceiptV1(result) {
   const execution = result?.structuredContent;
-  if (typeof execution?.stdout !== 'string') return false;
+  if (typeof execution?.stdout !== 'string' || execution.signal || execution.errorCode) return false;
   const marker = execution.stdout.trim();
   if (execution.status === 0 && result?.ok === true
       && /^OPENCLAW_CHAT_TUNNEL_V1=LOCAL_(ALREADY_READY|RECOVERED)$/.test(marker)) return true;

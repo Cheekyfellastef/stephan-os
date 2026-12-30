@@ -338,10 +338,22 @@ $rows | ConvertTo-Json -Compress
   }
 });
 
-test('task registration proof rejects legacy or altered Commander context without claiming runtime admission', { skip: process.platform !== 'win32' }, () => {
+function bootTaskProofFixture() {
   const start = elevatedBootstrap.indexOf('function Get-BootTaskProof {');
-  const end = elevatedBootstrap.indexOf('\nAssert-CanonicalSource', start);
+  const end = elevatedBootstrap.indexOf('\nif ($InspectPrelogin) {', start);
   assert.ok(start > 0 && end > start);
+  const definition = elevatedBootstrap.slice(start, end);
+  assert.deepEqual(definition.split(/\r?\n/).filter(line => /^\S/.test(line)), [
+    'function Get-BootTaskProof {', '}',
+  ]);
+  return definition;
+}
+
+test('task registration fixture includes only the proof function and no installer actions', () => {
+  assert.doesNotMatch(bootTaskProofFixture(), /\$InspectPrelogin|Assert-CanonicalSource/);
+});
+
+test('task registration proof rejects legacy or altered Commander context without claiming runtime admission', { skip: process.platform !== 'win32' }, () => {
   const script = `
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -361,7 +373,7 @@ function Export-ScheduledTask {
  $level=if($script:case -eq 'highest'){'HighestAvailable'}else{'LeastPrivilege'}
  '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Principals><Principal><UserId>'+ $user +'</UserId><LogonType>'+ $type +'</LogonType><RunLevel>'+ $level +'</RunLevel></Principal></Principals><Triggers><BootTrigger/><LogonTrigger><UserId>'+ $logonUser +'</UserId></LogonTrigger></Triggers><Settings><Hidden>true</Hidden><StartWhenAvailable>true</StartWhenAvailable><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><RestartOnFailure><Count>3</Count><Interval>PT1M</Interval></RestartOnFailure></Settings></Task>'
 }
-${elevatedBootstrap.slice(start, end)}
+${bootTaskProofFixture()}
 $rows=@()
 foreach($script:case in @('normal-registration','normal-account-name','foreign-account-name','legacy-s4u','wrong-user','wrong-logon-user','highest','wrong-action','extra-action','other-existing-s4u')) {
  $interactive=$script:case -ne 'other-existing-s4u'

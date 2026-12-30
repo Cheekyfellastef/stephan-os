@@ -790,18 +790,254 @@ const targets=[
     ]
   }
 ];
+// #3699 needs a separately reviewed merge of the pinned patch and trusted main.
+const rebootTarget={
+  "prNumber": 3699,
+  "branch": "patch-escrow/issue-2573-0dbce371554d",
+  "sourceHead": "1b2abba1a1ec7b78a3e58d659bf2a95889021cfb",
+  "qualificationBase": "a61fb194cbdd0412a00f57bc3d2d408f955930ce",
+  "files": [
+    "scripts/sovereign-commander-native-inspect.test.mjs",
+    "scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1",
+    "scripts/windows/prepare-sovereign-prelogin-v1.ps1",
+    "scripts/windows/prepare-sovereign-prelogin-v1.test.ps1",
+    "shared/agents/sovereignCommanderRebootV1.mjs",
+    "shared/agents/sovereignCommanderRebootV1.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1",
+    "scripts/windows/prepare-sovereign-prelogin-v1.ps1",
+    "scripts/windows/prepare-sovereign-prelogin-v1.test.ps1"
+  ]
+};
+const rebootSubject='#1574 one-time qualified Windows-authority specialist review for #3699.';
+const listenerTarget={
+  "prNumber": 3801,
+  "branch": "codex/1574-listener-refusal-detail",
+  "sourceHead": "0ac0c1433cb03f2196f131c312571860f886e86a",
+  "qualificationBase": "d45df010a2678ee008f171caecf439111f492a6e",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignCommanderWindows.test.mjs",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const listenerSubject='#1574 integrated listener qualified Windows-authority specialist review for #3801.';
+const nativeDiagnosisTarget={
+  "prNumber": 3803,
+  "branch": "codex/1574-tailnet-native-reasons",
+  "sourceHead": "14d50faeabb8e72db1bb8b3034bb17c62b8df416",
+  "qualificationBase": "20c8728411733a6bc62c16d5f87c26b39cc96701",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const nativeDiagnosisSubject='#1574 integrated native diagnosis qualified Windows-authority specialist review for #3803.';
+const tailQueryTarget={
+  "prNumber": 3805,
+  "branch": "codex/1574-tailnet-query-only",
+  "sourceHead": "5c1cc7e84bf4810aa43225b2253b968ea9dc9539",
+  "qualificationBase": "6f2c8f334f3c95435386c2e3db634561f4f2bc2d",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const tailQuerySubject='#1574 integrated Tailscale query qualified Windows-authority specialist review for #3805.';
+const serviceCheckTarget={
+  "prNumber": 3807,
+  "branch": "codex/1574-tailnet-service-observation",
+  "sourceHead": "947a9669d2f8b78a66265502647fb644b1bf4d0e",
+  "qualificationBase": "f8e45e255aa3dc4cdde71e3c9c4c0481cd53d84f",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const serviceRefusalTarget={
+  "prNumber": 3811,
+  "branch": "fix/2573-service-binding-diagnostics-20261229",
+  "sourceHead": "ebddb6642e5badd144aeb30ae6e8dd2682662b1d",
+  "qualificationBase": "6efca373160d60cff5aff57b57fad06ad0576e28",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const parentPidTarget={
+  "prNumber": 3814,
+  "branch": "codex/2573-tailnet-parent-observation",
+  "sourceHead": "0e53e3869d4a85da51eec281f795edb56f18f465",
+  "qualificationBase": "535d6a574b892b951278e0ef7ef6903d6e8eec9b",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+};
+const serviceCheckSubject='#1574 integrated Tailscale service qualified Windows-authority specialist review for #3807.';
+const serviceRefusalSubject='#1574 integrated Tailscale service refusal qualified Windows-authority specialist review for #3811.';
+const parentPidSubject='#1574 renewed Tailscale parent PID observation qualified Windows-authority specialist review for #3814.';
+const witnessTarget={
+  "prNumber": 3824,
+  "branch": "codex/1574-session-zero-governor-witness",
+  "sourceHead": "e015aa83cfe0685ef61eebc3e85f6d92aaa90569",
+  "qualificationBase": "dfc64450d585c3e9561e3beb19e0a4543fbb1a6f",
+  "files": [
+    "scripts/governor-progress-repair.test.mjs",
+    "scripts/windows/GovernorSessionZeroWitnessV1.cs",
+    "scripts/windows/run-sovereign-commander-hidden.ps1"
+  ],
+  "paths": [
+    "scripts/windows/GovernorSessionZeroWitnessV1.cs",
+    "scripts/windows/run-sovereign-commander-hidden.ps1"
+  ]
+};
+const witnessSubject='#1574 attended Session 0 governor exclusion qualified Windows-authority specialist review for #3824.';
+const governorTarget={
+  "prNumber": 3740,
+  "branch": "fix/issue-2961-zero-byte-governor-custody-20261224",
+  "sourceHead": "ea8b7e709828402f8811ba444ef4053de5d28747",
+  "qualificationBase": "f1a8be43613a1ba35686e574920d20051bd79dec",
+  "files": [
+    "scripts/governor-progress-repair.test.mjs",
+    "scripts/windows/run-vr-resource-governor.ps1"
+  ],
+  "paths": [
+    "scripts/windows/run-vr-resource-governor.ps1"
+  ]
+};
+const governorSubject='#2961 integrated empty governor state qualified Windows-authority specialist review for #3740.';
+const sharedRpcTarget={
+  "prNumber": 3819,
+  "branch": "fix/1506-shared-rpc-20261229",
+  "sourceHead": "d0c447ec1f4d38b51f769a2c1b23d457a89852ba",
+  "qualificationBase": "a60ed8dd9a2de80f6eb309c4cd96d346e7bebd80",
+  "files": [
+    "integrations/openclaw/stephanos-builder-provider/index.js",
+    "scripts/chatgpt-shared-workspace-github-relay-core.mjs",
+    "shared/agents/chatGptParticipantBridgeV1.shared-conversation-relay.test.mjs"
+  ],
+  "paths": [
+    "integrations/openclaw/stephanos-builder-provider/index.js"
+  ]
+};
+const sharedRpcSubject='#1506 integrated OpenClaw RPC qualified Windows-authority specialist review for #3819.';
+const targetFor = number => number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
 export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,branch,analysis,files,integration}) {
-  const target=targets.find(t=>t.prNumber===prNumber);
+  const target=targetFor(prNumber);
   if(!target || repository!=='Cheekyfellastef/stephan-os' || branch!==target.branch ||
     (sourceHead!==target.sourceHead && !verifiedIntegration(integration,prNumber,sourceHead,baseSha)) || !gitId(baseSha) ||
     !Array.isArray(files) || files.some(f=>!f?.filename || f.previous_filename) ||
     JSON.stringify(files.map(f=>f.filename).sort())!==JSON.stringify(target.files)) return null;
   const findings=analysis?.findings;
-  if(!Array.isArray(findings) || findings.length!==1 || findings[0]?.severity!=='P0' ||
-     findings[0].code!=='unsupported-high-risk-surface' || findings[0].path!==target.path) return null;
+  const paths=target.paths ?? [target.path];
+  if(!Array.isArray(findings) || findings.length!==paths.length ||
+     !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
+       f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===witnessTarget) {
+    return ['@codex review','',witnessSubject,
+      'Review the complete exact-head diff including fixed executable provenance, Session 0 negative-only evidence, administrator ownership and channel ACL, replay and PID reuse, command privacy, census completeness and deadlines, absence of process control, privilege boundaries, fail-closed custody and Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No live dispatch, deployment or authority change.'].join('\n');
+  }
+  if(target===governorTarget) {
+    return ['@codex review','',governorSubject,
+      'Review the complete exact-head diff including fixed executable and task authority, exclusive handle identity, owner and epoch, census completeness, durable UNKNOWN hold, restrictive readback, second-pass exclusion and Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No live dispatch, deployment or authority change.'].join('\n');
+  }
+  if(target===sharedRpcTarget) {
+    return ['@codex review','',sharedRpcSubject,
+      'Review the complete exact-head diff including fixed executable and task authority, SDK callback, authentication, Windows exclusive publication, restart and concurrency safety, response correlation and no replay.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No live dispatch, deployment or authority change.'].join('\n');
+  }
+  if(target===serviceCheckTarget) {
+    return ['@codex review','',serviceCheckSubject,
+      'Review the complete exact-head diff including fixed executable custody, service identity, read-only SID query, PID reuse, closed refusals, Core digest and Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
+  if(target===serviceRefusalTarget) {
+    return ['@codex review','',serviceRefusalSubject,
+      'Review the complete exact-head diff including fixed executable custody, service identity, read-only SID query, PID reuse, closed refusals, Core digest and Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
+  if(target===parentPidTarget) {
+    return ['@codex review','',parentPidSubject,
+      'Review the complete exact-head diff including fixed executable custody, service identity, untrusted parent PID, read-only SID query, PID reuse, closed refusals, Core digest and Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
+  if(target===tailQueryTarget) {
+    return ['@codex review','',tailQuerySubject,
+      'Review the complete exact-head diff including fixed executable custody, Tailscale query-only rights, process liveness, PID reuse, image and birth checks, Core digest and Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
+  if(target===nativeDiagnosisTarget) {
+    return ['@codex review','',nativeDiagnosisSubject,
+      'Review the complete exact-head diff including fixed executable custody, native failure mapping, unchanged hold behavior, Core digest and Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
+  if(target===listenerTarget) {
+    return ['@codex review','',listenerSubject,
+      'Review the complete exact-head diff including fixed executable custody, listener identity, token checks, observer digest and fixture isolation.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
+  if(target===rebootTarget) {
+    return ['@codex review','',rebootSubject,
+      'Review the complete exact-head diff including fixed executable custody, least privilege, startup, rollback and reboot safety.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge or deployment.'].join('\n');
+  }
   return ['@codex review','','#1574 one-time qualified Windows-authority specialist review for #'+prNumber+'.',
     'Review the complete exact-head diff including fixed executable custody, signer separation and fail-closed behavior.',
     'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
@@ -816,6 +1052,57 @@ export function adjudicateFirstInstall(input) {
   if(!original.required || original.valid || !(now>=start && now<end)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(input.prNumber===3824) {
+    if(!verifiedIntegration(input.integration,3824,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+witnessSubject)).length!==1) return original;
+  }
+  if(input.prNumber===3740) {
+    if(!verifiedIntegration(input.integration,3740,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+governorSubject)).length!==1) return original;
+  }
+  if(input.prNumber===3819) {
+    if(!verifiedIntegration(input.integration,3819,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+sharedRpcSubject)).length!==1) return original;
+  }
+  if(input.prNumber===3807) {
+    if(!verifiedIntegration(input.integration,3807,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+serviceCheckSubject)).length!==1) return original;
+  }
+  if(input.prNumber===3811) {
+    if(!verifiedIntegration(input.integration,3811,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+serviceRefusalSubject)).length!==1) return original;
+  }
+  if(input.prNumber===3814) {
+    if(!verifiedIntegration(input.integration,3814,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+parentPidSubject)).length!==1) return original;
+  }
+  if(input.prNumber===3805) {
+    if(!verifiedIntegration(input.integration,3805,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+tailQuerySubject)).length!==1) return original;
+  }
+  if(input.prNumber===3803) {
+    if(!verifiedIntegration(input.integration,3803,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+nativeDiagnosisSubject)).length!==1) return original;
+  }
+  if(input.prNumber===3801) {
+    if(!verifiedIntegration(input.integration,3801,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+listenerSubject)).length!==1) return original;
+  }
+  if(input.prNumber===3699) {
+    // Only one owner invocation across bases. Rechecking that same receipt is idempotent.
+    if(!verifiedIntegration(input.integration,3699,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+rebootSubject)).length!==1) return original;
+  }
   const matches=input.comments.filter(c=>c?.body===request);
   if(matches.length!==1)return original;
   const owner=matches[0];
@@ -839,7 +1126,7 @@ const sameEntry = (a,b) => a?.sha === b?.sha && a?.type === b?.type && a?.mode =
 
 export async function verifyFirstInstallIntegration(input, readGit) {
   const {prNumber, sourceHead, baseSha} = input;
-  const target = targets.find(t => t.prNumber === prNumber);
+  const target = targetFor(prNumber);
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
       !firstInstallRequest({...input, sourceHead:target.sourceHead, integration:null})) return null;
@@ -882,7 +1169,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
     return true;
   }
   try {
-    const commits = await Promise.all([qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
+    const commits = await Promise.all([target.qualificationBase ?? qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
     const parents = commits[3].parents;
     if (parents?.length !== 2 || parents[0]?.sha !== target.sourceHead || parents[1]?.sha !== baseSha ||
         !await verifyDirectory('',commits.map(c=>c.tree.sha))) return null;

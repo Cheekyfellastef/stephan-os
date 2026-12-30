@@ -55,10 +55,17 @@ function Invoke-ChatRecovery($Context) {
         $retain = $false
         return 'LOCAL_RECOVERED'
     } finally {
-        if ($null -ne $gate -and $gate.Active) { $gate.Dispose() }
-        if ($null -ne $lock) {
-            $lock.Dispose()
-            if (-not $retain) { [IO.File]::Delete($lockPath) }
+        try {
+            if ($null -ne $gate -and $gate.Active) { $gate.Dispose() }
+        } catch {
+            # Native settlement is not conclusive when gate disposal fails.
+            $retain = $true
+            throw
+        } finally {
+            if ($null -ne $lock) {
+                $lock.Dispose()
+                if (-not $retain) { [IO.File]::Delete($lockPath) }
+            }
         }
     }
 }
