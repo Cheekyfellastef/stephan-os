@@ -3180,3 +3180,56 @@ test('reviewer preflight loads on demand and preserves resident Commander refres
   assert.deepEqual(plan.targetIds, classifyPostSyncRefresh(resident).targetIds);
   assert.ok(plan.targetIds.includes('sovereign-commander'));
 });
+
+test('first release tools have no resident target and cannot clear unrelated refresh debt', () => {
+  const offline = [
+    'scripts/sovereign-commander-reviewer-install.mjs',
+    'scripts/windows/confirm-sovereign-reviewer-first-install.ps1',
+    'scripts/windows/install-sovereign-signer-deposit-v1.ps1',
+    'scripts/reviewer-release-service.mjs',
+    'scripts/sovereign-reviewer-first-commissioning.mjs',
+    'scripts/windows/ReviewerReleaseServiceV1.cs',
+    'scripts/tests/reviewer-deployment-approval.test.py',
+    'scripts/windows/reviewer-operator-receipt.ps1',
+    'scripts/prepare-reviewer-policy-pin.mjs',
+  ];
+  for (const path of offline) {
+    const plan = classifyPostSyncRefresh([path]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED, path);
+    assert.deepEqual(plan.targetIds, []);
+    const adjacent = classifyPostSyncRefresh([path, path.replace(/\.[^.]+$/, '-other$&')]);
+    assert.equal(adjacent.unknownPathCount, 1, path);
+    assert.equal(adjacent.automaticExecutionAllowed, false);
+  }
+  const resident = ['scripts/sovereign-commander-http.mjs'];
+  const mixed = classifyPostSyncRefresh([...offline, ...resident]);
+  assert.deepEqual(mixed.targetIds, classifyPostSyncRefresh(resident).targetIds);
+  assert.ok(mixed.targetIds.includes('sovereign-commander'));
+  const debt = classifyPostSyncRefresh(offline, { spatialAdoptionRequired: true });
+  assert.equal(debt.spatialAdoptionRequired, true);
+  assert.deepEqual(debt.targetIds, classifyPostSyncRefresh([], { spatialAdoptionRequired: true }).targetIds);
+});
+
+test('launcher diagnostics and Knowledge Graph use UI proof without claiming Spatial or unregistered neighbors', () => {
+  const launcher = [
+    'modules/knowledge-graph/knowledge-graph.js',
+    'system/agents/agent_runtime.js',
+    'system/agents/self_repair_agent/self_repair_agent.js',
+    'system/core/event_bus.js',
+    'system/module_diagnostic_batch.js',
+  ];
+  for (const path of launcher) {
+    const plan = classifyPostSyncRefresh([path]);
+    assert.deepEqual(plan.targetIds, ['stephanos-ui-4173'], path);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+    const neighbor = classifyPostSyncRefresh([path, path.replace(/\.js$/, '-unknown.js')]);
+    assert.equal(neighbor.unknownPathCount, 1);
+    assert.equal(neighbor.automaticExecutionAllowed, false);
+  }
+  const mixed = classifyPostSyncRefresh([...launcher, 'system/module_loader.js',
+    'scripts/spatial-window-host.mjs', 'shared/vr/spatialDesktopSurfaceContractV1.mjs']);
+  assert.deepEqual(mixed.targetIds, ['stephanos-ui-4173']);
+  assert.equal(mixed.spatialAdoptionRequired, true);
+  assert.equal(mixed.spatialAdoptionPathCount, 2);
+  assert.equal(mixed.unknownPathCount, 0);
+});

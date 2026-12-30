@@ -233,7 +233,7 @@ test('normal source retains preview renderer/controls; sound tracks one draw cam
   assert.match(entry,/if \(document.hidden\) \{ gatePreviewSound\.pause\(\)/);
   assert.match(entry,/if\(event.persisted\)gatePreviewSound\.pause\(\);else gatePreviewSound\.dispose\(\)/);
   assert.match(entry,/immersiveActive = true;\s*gatePreviewSound\.pause\(\)/);
-  assert.match(cache,/const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v37';/);
+  assert.match(cache,/const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v42';/);
   assert.match(cache,/'\.\/gate-local-sound-pilot\.mjs'/);
   assert.doesNotMatch(source,/getUserMedia|enumerateDevices|MediaRecorder|getDisplayMedia|\bfetch\(|getViewerPose|requestAnimationFrame/);
 });
@@ -266,4 +266,33 @@ test('render error branch pauses audio rather than publishing its pose, without 
   assert.match(branch[1],/if\(requireClean===true\)return false;/);
   assert.doesNotMatch(branch[1].replace('if(requireClean===true)return false;',''),/gatePreviewSound\.updateFrame|return false/);
   assert.match(branch[2],/gatePreviewSound\.updateFrame\(frameCamera,cameraInGateRoom\)/);
+});
+
+test('missing optional Gate cue does not block entry; delayed import cannot attach after disposal', async()=>{
+  const entry=await readFile(new URL('../apps/spatial-bridge/quest-entry.html',import.meta.url),'utf8');
+  assert.doesNotMatch(entry,/import\s*\{\s*attachGateSoundPreview\s*\}\s*from/);
+  const binding=entry.match(/const gatePreviewSound=\(\(\)=>\{[\s\S]*?\n    \}\)\(\);/);
+  assert.ok(binding,'entry contains the actual optional adapter');
+  const instantiate=new Function('document','load',binding[0].replace('const gatePreviewSound=','return ').replace("import('./gate-local-sound-pilot.mjs')","load()"));
+  for(const mode of ['missing','normal','late']){
+    let resolve,reject;const pending=new Promise((a,b)=>{resolve=a;reject=b;});
+    const button={disabled:false},status={textContent:''};
+    let loads=0,attached=0,frames=0,paused=0,disposed=0;
+    const adapter=instantiate({getElementById:id=>id.endsWith('once')?button:status},()=>{loads++;return pending;});
+    assert.equal(button.disabled,true);
+    assert.equal(loads,0,'optional module must not compete with startup');
+    assert.equal(adapter.updateFrame(camera,false),false);
+    assert.equal(loads,0,'outside Gate Room never starts the optional loader');
+    assert.equal(adapter.updateFrame(camera,true),false);
+    assert.equal(adapter.updateFrame(camera,true),false);
+    assert.equal(loads,1,'one load only on first actual Gate frame');
+    if(mode==='late')adapter.dispose();
+    if(mode==='missing')reject(Error('missing optional module'));
+    else resolve({attachGateSoundPreview(){attached++;return {updateFrame(){frames++;return true;},pause(){paused++;},dispose(){disposed++;}};}});
+    await pending.catch(()=>{});
+    await Promise.resolve();await Promise.resolve();
+    if(mode==='missing'){assert.equal(button.disabled,true);assert.match(status.textContent,/unavailable/);assert.equal(adapter.updateFrame(camera,true),false);}
+    if(mode==='late'){assert.equal(attached,0);assert.equal(adapter.updateFrame(camera,true),false);}
+    if(mode==='normal'){assert.equal(attached,1);assert.equal(adapter.updateFrame(camera,true),true);assert.equal(frames,1);adapter.pause();adapter.dispose();assert.equal(paused,1);assert.equal(disposed,1);assert.equal(adapter.updateFrame(camera,true),false);}
+  }
 });

@@ -33,8 +33,9 @@ function createTrackedGl() {
   gl.enableVertexAttribArray=location=>{enabled.add(location);record('enableVertexAttribArray',[location]);};
   gl.disableVertexAttribArray=location=>{enabled.delete(location);record('disableVertexAttribArray',[location]);};
   gl.vertexAttribPointer=(location,size,type,normalized,stride,offset)=>{
-    assert.equal(type,gl.FLOAT);
-    attributes.set(location,{buffer:boundBuffer,size,stride,offset});
+    assert.equal(type,location==='aMaterialClass'?gl.UNSIGNED_BYTE:gl.FLOAT);
+    if(location==='aMaterialClass'){assert.equal(size,1);assert.equal(normalized,false);}
+    attributes.set(location,{buffer:boundBuffer,size,stride,offset,componentBytes:type===gl.UNSIGNED_BYTE?1:4});
     record('vertexAttribPointer',[location,size,type,normalized,stride,offset]);
   };
   gl.uniform1i=(location,value)=>{if(location==='uUseTexture')useTexture=value;record('uniform1i',[location,value]);};
@@ -42,8 +43,8 @@ function createTrackedGl() {
     for(const location of enabled) {
       const attribute=attributes.get(location);
       assert.ok(attribute,`${location}: enabled attribute has no buffer binding`);
-      const {buffer,size,stride,offset}=attribute;
-      const required=count===0?0:offset+(first+count-1)*(stride||size*4)+size*4;
+      const {buffer,size,stride,offset,componentBytes}=attribute;
+      const required=count===0?0:offset+(first+count-1)*(stride||size*componentBytes)+size*componentBytes;
       assert.ok(sizes.get(buffer)>=required,
         `${primitive} ${location}: ${sizes.get(buffer)} bytes cannot cover ${first}+${count} vertices (${required} bytes)`);
     }
@@ -85,8 +86,8 @@ test('actual normal preview treats post-draw GL error as strict companion failur
  const a=entrySource.indexOf('    function drawPreview({requireClean=false,frameRateSample=null}={}) {'),b=entrySource.indexOf("    window.addEventListener('resize', drawPreview);",a);assert.ok(a>=0&&b>a);
  function sample(strict){let errors=0,logs=0,draws=0,pauses=0;
   const gl={NO_ERROR:0,getError:()=>++errors===1?0:1282,isContextLost:()=>false};
-  const ctx={livingWorld:null,freightDemo:null,MANUFACTURING_FLOOR:-8.4,canDrawPreview:()=>true,screen:null,canvas:{getContext:()=>gl,clientWidth:100,clientHeight:100,width:100,height:100,style:{}},window:{devicePixelRatio:1},previewRenderer:{drawPreview:()=>{draws++;}},cubeScene:{getStates:()=>[{position:[0,0,0]},{position:[1,1,1]}]},inspectKeyboard:false,inspectCube:false,comfort:{getState:()=>({heightOffset:0})},previewControls:{getCamera:x=>x},walkPosition:null,gatePreviewSound:{pause:()=>{pauses++;},updateFrame:()=>{}},console:{error:()=>{logs++;},warn:()=>{}},document:{getElementById:()=>({textContent:''})}};
-  const result=vm.runInNewContext(entrySource.slice(a,b)+'\ndrawPreview('+JSON.stringify({requireClean:strict})+')',ctx);return {result,logs,draws,pauses};
+  const ctx={livingWorld:null,freightDemo:null,MANUFACTURING_FLOOR:-8.4,canDrawPreview:()=>true,frameRateDiagnostic:{clear(){},publish(){}},previewTime:null,screen:null,canvas:{getContext:()=>gl,clientWidth:100,clientHeight:100,width:100,height:100,style:{}},window:{devicePixelRatio:1},previewRenderer:{drawPreview:()=>{draws++;},getGateExteriorStatus:()=> 'loading'},cubeScene:{getStates:()=>[{position:[0,0,0]},{position:[1,1,1]}]},inspectKeyboard:false,inspectCube:false,comfort:{getState:()=>({heightOffset:0})},previewControls:{getCamera:x=>x},walkPosition:null,gatePreviewSound:{pause:()=>{pauses++;},updateFrame:()=>{}},console:{error:()=>{logs++;},warn:()=>{}},document:{getElementById:()=>({textContent:''})}};
+  const result=vm.runInNewContext(entrySource.split('\n').find(line=>line.includes('function showGateExterior('))+'\n'+entrySource.slice(a,b)+'\ndrawPreview('+JSON.stringify({requireClean:strict})+')',ctx);return {result,logs,draws,pauses};
  }
  assert.deepEqual(sample(true),{result:false,logs:1,draws:1,pauses:1});assert.deepEqual(sample(false),{result:true,logs:1,draws:1,pauses:1});
 });

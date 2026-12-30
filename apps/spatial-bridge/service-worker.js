@@ -1,10 +1,14 @@
-const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v37';
+const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v42';
 const CACHE_PREFIX = 'stephanos-spatial-workspace-v1-';
 const CORE_ASSETS = [
   './',
   './quest-entry.html',
   './holodeck-baseline-v0.mjs',
   './holodeck-room-v1.mjs',
+  './gate-exterior-owner.mjs',
+  './gate-exterior-batch.mjs',
+  './oneill-pass-plan.mjs',
+  './procedural-oneill.mjs',
   './companion-static-geometry-v1.mjs',
   './tools/companion-offline-preview/holodeck-companions-3d-v1.mjs',
   './tools/companion-offline-preview/model-admission.mjs',
@@ -33,7 +37,6 @@ const CORE_ASSETS = [
   './holodeck-furniture-v1.mjs',
   './holodeck-furniture-bounds-v1.mjs',
   './holodeck-audio-v1.mjs',
-  './gate-local-sound-pilot.mjs',
   './holodeck-display-renderer-v1.mjs',
   './holodeck-locomotion-v1.mjs',
   './gate-room-geometry-v1.mjs',
@@ -61,13 +64,16 @@ const CORE_ASSETS = [
   '../../shared/runtime/stephanosHomeNode.mjs',
   '../../shared/vr/spatialWorkspaceTelemetryContractV1.mjs'
 ];
+const OPTIONAL_ASSETS = [
+  './gate-local-sound-pilot.mjs'
+];
 const GENERATED_PACKAGING_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];
 // Limit caching to audited public shell files. Same-origin app and private
 // desktop/window routes must never become offline captures.
-const STATIC_PATHS=new Set([...CORE_ASSETS,...GENERATED_PACKAGING_ASSETS]
+const STATIC_PATHS=new Set([...CORE_ASSETS,...OPTIONAL_ASSETS,...GENERATED_PACKAGING_ASSETS]
   .map(asset=>new URL(asset,self.location.href).pathname));
 
 self.addEventListener('install', (event) => {
@@ -75,7 +81,7 @@ self.addEventListener('install', (event) => {
     caches.open(CACHE_NAME)
       .then(async (cache) => {
         await cache.addAll(CORE_ASSETS);
-        await Promise.all(GENERATED_PACKAGING_ASSETS.map((asset) => cache.add(asset).catch(() => null)));
+        await Promise.all([...OPTIONAL_ASSETS,...GENERATED_PACKAGING_ASSETS].map((asset) => cache.add(asset).catch(() => null)));
       })
       .then(() => self.skipWaiting())
   );

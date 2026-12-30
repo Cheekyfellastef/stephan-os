@@ -15,12 +15,16 @@ import { attachPreviewCameraControls } from '../apps/spatial-bridge/preview-came
 import { attachGateSoundPreview, createGateLocalSoundPilot, GATE_SOUND_ANCHOR } from '../apps/spatial-bridge/gate-local-sound-pilot.mjs';
 import {
   createHolodeckEntryLifecycle,
+  createFrameRateCubeDiagnostic,
   createHolodeckCapabilityObserver,
   enterHolodeckBaseline,
 } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
 
 const html = readFileSync(new URL('../apps/spatial-bridge/quest-entry.html', import.meta.url), 'utf8');
 const flush = () => new Promise(resolve => setImmediate(resolve));
+const gateStatusSource=html.split('\n').find(line=>line.includes('function showGateExterior('));
+const gateDiscardSource=html.slice(html.indexOf('    function discardDeckRenderer('),html.indexOf('    function leaveLivingDeck('));
+assert.ok(gateStatusSource&&gateDiscardSource.includes('previewGateExterior?.dispose()'));
 function deferred() {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -126,11 +130,15 @@ function previewFixture({finePointer=true}={}) {
   const makeRenderer = () => {
     const renderer = { disposed: 0, draws: 0, companionClears:0,
       setStaticCompanions(geometry){assert.equal(geometry,null,'ordinary preview fixture never opts in to private files');this.companionClears++;},
+      getGateExteriorStatus(){return 'loading'},
       drawPreview(camera) { this.draws++; this.camera=camera; calls.draws++; onDraw(); },
       dispose() { this.disposed++; } };
     renderers.push(renderer);
     return renderer;
   };
+  const gateOwners=[];
+  const makeGateOwner=()=>{const o={disposed:0,settled:new Promise(()=>{}),getState(){return this.disposed?'disposed':'loading'},dispose(){this.disposed++}};gateOwners.push(o);return o};
+  const initialGateOwner=makeGateOwner();
   const initialRenderer = makeRenderer();
   const gl = { NO_ERROR: 0, getError: () => 0, isContextLost: () => lost };
   const canvas = new EventTarget();
@@ -165,38 +173,40 @@ function previewFixture({finePointer=true}={}) {
   const workspaceEntry = { isBusy: () => busy, stop() { calls.stops++; } };
   const client = { pagehide() { calls.pagehides++; } };
   const sound = gateSoundFixture(document);
-  const context = vm.createContext({ canvas, document, window, comfort, furniture,
+  let fpsNow=0;
+  const fpsWrites=[],frameRateDiagnostic=createFrameRateCubeDiagnostic({write:text=>fpsWrites.push(text),now:()=>fpsNow,setTimeoutRef:()=>1,clearTimeoutRef:()=>{}});
+  const context = vm.createContext({ canvas, document, window, comfort, furniture,frameRateDiagnostic,
     cubeScene, workspaceEntry, client, navigator:{userAgent:'desktop fixture',platform:'Win32',maxTouchPoints:0},
     enterButton:document.getElementById('enter-holodeck'), lastCapability:{immersiveSupported:true},
     createManufacturingUnifiedWorld,livingDeckDesktopAllowed,createClosedManufacturingFreightDemo,MANUFACTURING_FLOOR,gatePreviewSound: sound.control, previewReady: true, immersiveActive: false,
     attachPreviewCameraControls, previewControls: null, getCorridorGuidance, resolveHolodeckMultiRegionMovement, createHolodeckNavigationObstacles, createFrameRateCubeMeter,
-    previewRenderer: initialRenderer, inspectKeyboard: false, viewportTextureImage: {},
+    previewRenderer: initialRenderer, previewGateExterior: initialGateOwner, createGateExteriorOwner:makeGateOwner, inspectKeyboard: false, viewportTextureImage: {},
     screen: { render() {} }, stopMicTest() { calls.micStops++; },
     refreshCapabilities() { calls.capabilities++; return onCapabilityRefresh(); },
-    createHolodeckRoomRenderer() { calls.creates++; return makeRenderer(); },
+    createHolodeckRoomRenderer(options) { assert.equal(options.gateExterior,gateOwners.at(-1));calls.creates++; return makeRenderer(); },
     requestAnimationFrame(callback) { const id = ++nextFrame; scheduled.set(id, callback); return id; },
     cancelAnimationFrame(id) { scheduled.delete(id); },
     console: { warn() {}, error(...args) { errors.push(args); } },
   });
-  vm.runInContext(html.slice(companionStart,companionEnd) + '\n' + html.slice(walkStart,walkEnd) + '\n' + html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
+  vm.runInContext(gateStatusSource+'\n'+html.slice(companionStart,companionEnd) + '\n' + html.slice(walkStart,walkEnd) + '\n' + html.slice(start, end) + '\nglobalThis.previewOwner = {\n' +
     ' draw: drawPreview, play: playPreview, renderer: () => previewRenderer\n};', context);
   const event = (target, type, fields = {}) => {
     const value = new Event(type, { cancelable: type === 'webglcontextlost' });
     Object.assign(value, fields); target.dispatchEvent(value); return value;
   };
   return { canvas, document, window, gl, status, calls, renderers, errors, cubes,
-    comfort, furniture, cubeScene, workspaceEntry, client, scheduled, initialRenderer,
-    owner: context.previewOwner, walkButtons, sound,
+    comfort, furniture, cubeScene, workspaceEntry, client, scheduled, initialRenderer, gateOwners,
+    owner: context.previewOwner, walkButtons, sound,fpsWrites,
     ownership(value, active = false) { busy = value; context.immersiveActive = active; },
     onDraw(callback) { onDraw = callback; }, setLost(value) { lost = value; },
     onCapabilityRefresh(callback) { onCapabilityRefresh = callback; },
     lose() { lost = true; return event(canvas, 'webglcontextlost'); },
     restore() { lost = false; return event(canvas, 'webglcontextrestored'); },
     event,
-    next() {
+    next(time) {
       const next = scheduled.entries().next().value;
       assert.ok(next, 'the actual owner must schedule a frame');
-      const [id, callback] = next; scheduled.delete(id); callback(id * 16);
+      const [id, callback] = next; scheduled.delete(id);fpsNow=time??id*16;callback(fpsNow);
     },
   };
 }
@@ -216,6 +226,7 @@ test('actual preview loss cancels its frame and invalidates GL resources even wh
   assert.equal(h.calls.draws, 0);
   assert.equal(h.calls.creates, 0);
   assert.equal(h.initialRenderer.disposed, 0, 'invalid GL handles are not reused or disposed while lost');
+  assert.equal(h.gateOwners[0].disposed,1,'exterior owner retires even when handles are invalid');
   assert.deepEqual(h.errors, []);
 });
 
@@ -363,7 +374,7 @@ test('the actual Enter handler requests XR in the click before any telemetry wor
     document: { getElementById: () => ({}) },
     enterButton: { addEventListener: (_name, callback) => { click = callback; } },
   };
-  vm.runInNewContext(html.slice(start,end),pageContext);
+  vm.runInNewContext(gateStatusSource+'\n'+html.slice(start,end),pageContext);
   pageContext.livingWorld={};click();assert.deepEqual(h.events,[],'upper mode must not request XR');pageContext.livingWorld=null;
   activated = true;
   click();
@@ -425,15 +436,16 @@ test('actual pagehide invalidates a pending request and closes a late grant with
   assert.equal(sound.control.updateFrame(inGateCamera(), true), true);
   assert.equal(sound.button.disabled, false);
   const cleanup=[];
-  vm.runInNewContext(source, {
-    previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control,
+  vm.runInNewContext(gateStatusSource+'\n'+gateDiscardSource+'\n'+source, {
+    previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control, document:{getElementById:()=>({})},
+    previewGateExterior:{dispose(){cleanup.push('gate-owner')}},previewRenderer:{dispose(){cleanup.push('renderer')}},
     hideCompanions(){cleanup.push('hide');},leaveLivingDeck(){cleanup.push('leave');},
     workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
     stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
     window: { addEventListener: (_name, callback) => { pagehide = callback; } },
   });
   pagehide({ persisted: true });
-  assert.deepEqual(cleanup,['hide','leave']);
+  assert.deepEqual(cleanup,['hide','leave','gate-owner','renderer']);
   assert.equal(sound.button.disabled, true);
   assert.equal(sound.contextRequests(), 0);
   assert.equal(h.entry.isBusy(), true);
@@ -691,15 +703,16 @@ test('stop, actual pagehide and external end cancel delayed texture decode witho
       const sound = gateSoundFixture();
       assert.equal(sound.control.updateFrame(inGateCamera(), true), true);
       const cleanup=[];
-      vm.runInNewContext(source, {
-        previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control,
+      vm.runInNewContext(gateStatusSource+'\n'+gateDiscardSource+'\n'+source, {
+        previewPageHidden: false, stopPreviewFrame() {}, gatePreviewSound: sound.control, document:{getElementById:()=>({})},
+        previewGateExterior:{dispose(){cleanup.push('gate-owner')}},previewRenderer:{dispose(){cleanup.push('renderer')}},
         hideCompanions(){cleanup.push('hide');},leaveLivingDeck(){cleanup.push('leave');},
         workspaceEntry: h.entry, comfort: { flush() {} }, furniture: { flush() {} },
         stopMicTest() {}, cubeScene: { stop() {} }, client: { pagehide() {} },
         window: { addEventListener: (_name, callback) => { pagehide = callback; } },
       });
       pagehide({ persisted: true });
-      assert.deepEqual(cleanup,['hide','leave']);
+      assert.deepEqual(cleanup,['hide','leave','gate-owner','renderer']);
       assert.equal(sound.button.disabled, true);
       assert.equal(sound.contextRequests(), 0);
     }
@@ -925,4 +938,53 @@ test('normal supported desktop shows one unified walk entrance and the hidden li
   assert.equal(fallback.document.getElementById('living-deck-walk').hidden,true);
   const lower=fallback.document.getElementById('preview-walk-mode');
   assert.equal(lower.hidden,false);assert.equal(lower.textContent,'Walk lower rooms (limited preview)');
+});
+
+test('Cube diagnostic mirrors only admitted integer samples, deduplicates writes and expires without a new frame',()=>{
+  let now=100,serial=0;const scheduled=new Map(),writes=[];
+  const mirror=createFrameRateCubeDiagnostic({write:x=>writes.push(x),now:()=>now,
+    setTimeoutRef:fn=>{const id=++serial;scheduled.set(id,fn);return id;},clearTimeoutRef:id=>scheduled.delete(id)});
+  mirror.publish('preview',90,100);assert.deepEqual(writes,['90 fps · browser preview']);assert.equal(scheduled.size,1);
+  for(let i=0;i<20;i++){now+=10;mirror.publish('preview',90,now);}
+  assert.equal(writes.length,1);assert.equal(serial,1,'same value does not create a timer per frame');
+  const [id,first]=scheduled.entries().next().value;scheduled.delete(id);now=351;first();
+  assert.equal(writes.length,1);assert.equal(scheduled.size,1,'existing deadline follows last successful callback');
+  const [next,expiry]=scheduled.entries().next().value;scheduled.delete(next);now=551;expiry();
+  assert.equal(writes.at(-1),'Stale · browser preview');
+  mirror.publish('preview',NaN,now);assert.equal(writes.at(-1),'Unavailable · browser preview');
+  mirror.publish('preview',120,now);const queued=[...scheduled.values()][0];
+  mirror.select('immersive');mirror.publish('preview',90,now);assert.equal(writes.at(-1),'Unavailable · immersive app');
+  mirror.publish('immersive',90,now);queued();assert.equal(writes.at(-1),'90 fps · immersive app');
+  mirror.publish('immersive',1000,now);assert.equal(writes.at(-1),'Unavailable · immersive app');
+  mirror.publish('immersive',90,now-251);assert.equal(writes.at(-1),'Stale · immersive app');
+  mirror.clear('immersive','stopped');assert.equal(writes.at(-1),'Stopped · immersive app');assert.equal(scheduled.size,0);
+});
+
+test('XR diagnostic receives the very same value passed to the Cube, not the independent telemetry frame',async()=>{
+  const first=sessionFixture(),second=sessionFixture();let selected=first;
+  const h=fixture({session:first,request:()=>Promise.resolve(selected)}),samples=[],drawn=[],telemetryFrames=[];
+  assert.equal((await h.entry.enter({onFrameRateSample:(...args)=>samples.push(args),onFrame:f=>telemetryFrames.push(f)})).ok,true);
+  h.renderers[0].drawFrame=(_frame,_space,{cube})=>{drawn.push(cube.frameRateSample);return {poseAvailable:true,viewCount:2};};
+  for(let i=0;i<32;i++)h.session.frame(100+i*1000/90,frame(h.session));
+  assert.deepEqual(samples.map(sample=>sample[0]),drawn);assert.ok(drawn.includes(90));
+  assert.ok(telemetryFrames.every(f=>!Object.hasOwn(f,'frameRateSample')));
+  h.session.frame(800,frame(h.session));assert.equal(drawn.at(-1),null);assert.equal(samples.at(-1)[0],null);
+  h.session.visibilityState='hidden';h.session.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(samples.at(-1)[0],null);
+  const old=h.session.frame;await h.session.end();assert.deepEqual(samples.at(-1),[null,null,'stopped']);
+  const count=samples.length,newSamples=[];selected=second;
+  assert.equal((await h.entry.enter({onFrameRateSample:(...args)=>newSamples.push(args)})).ok,true);
+  second.frame(900,frame(second));assert.equal(newSamples.at(-1)[0],null);
+  const newCount=newSamples.length;old(1000,frame(h.session));assert.equal(samples.length,count);assert.equal(newSamples.length,newCount);
+  await second.end();
+});
+
+test('ordinary preview diagnostic matches the clean Cube render and stops when the Cube rests',()=>{
+  const h=previewFixture();h.cubes[1].sleeping=false;h.owner.play();
+  for(let i=0;i<32;i++)h.next(100+i*1000/90);
+  assert.equal(h.initialRenderer.camera.cube.frameRateSample,90);
+  assert.equal(h.fpsWrites.at(-1),'90 fps · browser preview');
+  h.cubes[1].sleeping=true;h.next(500);
+  assert.equal(h.initialRenderer.camera.cube.frameRateSample,null);
+  assert.equal(h.fpsWrites.at(-1),'Stopped · browser preview');assert.equal(h.scheduled.size,0);
 });
