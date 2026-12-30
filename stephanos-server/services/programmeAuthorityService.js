@@ -50,6 +50,7 @@ import {
   readExecutionReceiptHistory,
   createExecutionReceipt,
   acquireSharedWorkspaceOperationLock,
+  canonicalSourceClaimFenceDescriptorV1,
   readCurrentExecutionReceipt,
 } from '../../shared/agents/executionReceiptV1.mjs';
 import { buildCriticalBacklogProjection } from '../../shared/agents/criticalBacklogConveyor.mjs';
@@ -89,7 +90,6 @@ import { projectGoalAdmissionRequiredTestsV1 } from '../../shared/agents/goalAdm
 export const PROGRAMME_AUTHORITY_SERVICE_SCHEMA = 'stephanos.programme-authority-service.v1';
 export const SOURCE_MUTATION_LEASE_FILE = `${SOURCE_MUTATION_LEASE_STATUS_ID}.json`;
 export const PROGRAMME_CONTROLLER_HEARTBEAT_FILE = `${PROGRAMME_CONTROLLER_HEARTBEAT_STATUS_ID}.json`;
-const SOURCE_MUTATION_LEASE_OPERATION_GUARD_FILE = 'source-mutation-lease-operation.lock';
 const EXPLICIT_TIMEZONE = /(?:Z|[+-]\d{2}:\d{2})$/i;
 const SHA_40 = /^[0-9a-f]{40}$/i;
 const execFileAsync = promisify(execFile);
@@ -1401,16 +1401,9 @@ async function withSourceMutationLeaseOperationGuard({
   deps,
   failure,
 }, action) {
+  const descriptor=canonicalSourceClaimFenceDescriptorV1(repoRoot);
   const guard = await deps.acquireSharedWorkspaceOperationLock(
-    root,
-    ['status', SOURCE_MUTATION_LEASE_OPERATION_GUARD_FILE],
-    {
-      repoRoot,
-      operationLockTimeoutMs: 1_000,
-      operationLockRetryMs: 25,
-      operationStaleLockMs: 30_000,
-      operationLockHeartbeatMs: 5_000,
-    },
+    root, descriptor.segments, descriptor.options,
   );
   if (!guard.ok) {
     return Object.freeze({
