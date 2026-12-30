@@ -1625,43 +1625,58 @@ try {
     return { pageErrors: result.pageErrors.length, resourceErrors: result.badResponses.length, consoleErrors: result.consoleErrors.length };
   });
   await check('optional Gate sound 404 cannot break normal entry, movement or return', async()=>{
-    // Isolated fresh page, exact nonessential module only; ordinary page's
-    // no-error assertion above remains unchanged. No native connection.
-    const probe=await context.newPage();
-    const errors=[];let cueRequests=0;
-    const optionalUrl=new URL('./gate-local-sound-pilot.mjs',url).href;
-    probe.setDefaultTimeout(5000);probe.setDefaultNavigationTimeout(20000);
-    probe.on('pageerror',error=>errors.push(String(error)));
-    await probe.route(optionalUrl,async route=>{
-      cueRequests++;
-      return route.fulfill({status:404,contentType:'text/plain',body:'Optional cue absent in isolated fixture'});
-    });
-    try{
-      assert.equal((await probe.goto(url,{waitUntil:'domcontentloaded'})).status(),200);
-      await probe.waitForFunction(()=>document.querySelector('#comfort-save-status')?.textContent.length>0,{},{timeout:20000});
-      await probe.waitForFunction(()=>document.querySelector('#preview-walk-mode')?.disabled===false,{},{timeout:20000});
-      assert.equal(cueRequests,0,'optional module cannot be requested during cold room initialization');
-      await probe.locator('#preview-walk-mode').click();
-      assert.match(await probe.locator('#preview-walk-location').innerText(),/^Holodeck/);
-      // Walk the existing authored corridor using the real preview buttons.
-      // Limit the test to the same bounded 36 cm steps used by the app.
-      for(let i=0;i<20;i++){
-        if((await probe.locator('#preview-walk-location').innerText()).startsWith('Gate Room'))break;
-        await probe.locator('[data-step="forward"]').click();
-      }
-      assert.match(await probe.locator('#preview-walk-location').innerText(),/^Gate Room/);
-      await probe.waitForFunction(()=>document.querySelector('#gate-preview-sound-status')?.textContent.includes('unavailable'));
-      assert.equal(cueRequests,1,'one optional request after physical room entry');
-      assert.equal(await probe.locator('#gate-preview-sound-once').isDisabled(),true);
-      assert.equal(await probe.locator('[data-step="back"]').isEnabled(),true);
-      await probe.locator('[data-step="back"]').click();
-      await probe.locator('#preview-view-reset').click();
-      assert.match(await probe.locator('#preview-walk-location').innerText(),/^Holodeck/);
-      await probe.locator('#preview-walk-mode').click();
-      assert.equal(await probe.locator('#preview-walk-mode').getAttribute('aria-pressed'),'false');
-      assert.deepEqual(errors,[],'expected module 404 must not produce an uncaught exception');
-      return {coldCueRequests:0,gateCueRequests:cueRequests,roomEntry:true,returnToHolodeck:true,muted:true};
-    }finally{await probe.close();}
+    // Real browser pointer modes select distinct existing production routes.
+    // Both pages remain in the same closed interception context; no native connection.
+    async function probeRoute(coarse){
+      const probe=await context.newPage(),errors=[];let cueRequests=0,cdp=null;
+      const optionalUrl=new URL('./gate-local-sound-pilot.mjs',url).href;
+      const walkSelector=coarse?'#preview-walk-mode':'#living-deck-walk';
+      const otherSelector=coarse?'#living-deck-walk':'#preview-walk-mode';
+      probe.setDefaultTimeout(5000);probe.setDefaultNavigationTimeout(20000);
+      probe.on('pageerror',error=>errors.push(String(error)));
+      await probe.route(optionalUrl,async route=>{
+        cueRequests++;
+        return route.fulfill({status:404,contentType:'text/plain',body:'Optional cue absent in isolated fixture'});
+      });
+      try{
+        if(coarse){cdp=await context.newCDPSession(probe);await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});}
+        assert.equal((await probe.goto(url,{waitUntil:'domcontentloaded'})).status(),200);
+        const pointer=await probe.evaluate(()=>({fine:matchMedia('(hover: hover) and (pointer: fine)').matches,coarse:matchMedia('(pointer: coarse)').matches,touches:navigator.maxTouchPoints}));
+        assert.equal(pointer.fine,!coarse,'Require actual browser pointer qualification, not app predicate override');
+        if(coarse){assert.equal(pointer.coarse,true);assert.ok(pointer.touches>0);}
+        await probe.waitForFunction(()=>document.querySelector('#comfort-save-status')?.textContent.length>0,{},{timeout:20000});
+        await probe.waitForFunction(selector=>document.querySelector(selector)?.disabled===false,walkSelector,{timeout:20000});
+        assert.equal(await probe.locator(otherSelector).isHidden(),true,'Non-admitted walking route must stay hidden');
+        assert.equal(cueRequests,0,'optional module cannot be requested during cold room initialization');
+        await probe.locator(walkSelector).click();
+        assert.match(await probe.locator('#preview-walk-location').innerText(),/^Holodeck/);
+        // Walk the existing authored corridor using real preview controls and bounded 36 cm steps.
+        for(let i=0;i<20;i++){
+          if((await probe.locator('#preview-walk-location').innerText()).startsWith('Gate Room'))break;
+          await probe.locator('[data-step="forward"]').click();
+        }
+        assert.match(await probe.locator('#preview-walk-location').innerText(),/^Gate Room/);
+        if(coarse){
+          await probe.waitForFunction(()=>document.querySelector('#gate-preview-sound-status')?.textContent.includes('unavailable'));
+          assert.equal(cueRequests,1,'one optional request after physical room entry');
+          assert.equal(await probe.locator('#gate-preview-sound-once').isDisabled(),true);
+        }else{
+          // Unified mode intentionally keeps the limited preview cue disabled.
+          assert.equal(cueRequests,0,'desktop unified route must not fetch the unadmitted limited-preview cue');
+          assert.equal(await probe.locator('#gate-preview-sound-once').isDisabled(),true);
+        }
+        assert.equal(await probe.locator('[data-step="back"]').isEnabled(),true);
+        await probe.locator('[data-step="back"]').click();
+        await probe.locator('#preview-view-reset').click();
+        assert.match(await probe.locator('#preview-walk-location').innerText(),/^Holodeck/);
+        await probe.locator(walkSelector).click();
+        assert.equal(await probe.locator(walkSelector).getAttribute('aria-pressed'),'false');
+        assert.deepEqual(errors,[],'expected module 404 must not produce an uncaught exception');
+        return {pointer,coldCueRequests:0,gateCueRequests:cueRequests,roomEntry:true,returnToHolodeck:true,muted:true};
+      }finally{if(cdp)await cdp.detach().catch(()=>{});await probe.close();}
+    }
+    const limited=await probeRoute(true),unified=await probeRoute(false);
+    return { ...limited, limited, unified };
   });
   await context.close();
 } catch (error) {
