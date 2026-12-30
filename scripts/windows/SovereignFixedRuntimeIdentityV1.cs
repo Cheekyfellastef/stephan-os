@@ -32,7 +32,7 @@ namespace Stephanos.Sovereign {
     public int NodeExecutableLinkCount, GitExecutableLinkCount, PowerShellExecutableLinkCount;
   }
   sealed class FixedRuntimeIdentityPinsV1 : IDisposable {
-    internal string SourceHead, SourceTree, HelperSha256, ManifestSha256, MachineHash, BootStartedAtUtc;
+    internal string SourceHead, SourceTree, HelperSha256, ManifestSha256, MachineHash, BootStartedAtUtc, OperatorSid;
     internal string ExecutionHead, ExecutionTree, SourceProofSha256, GitClosureSha256;
     internal List<FileStream> Files = new List<FileStream>();
     internal List<Microsoft.Win32.SafeHandles.SafeFileHandle> Directories =
@@ -432,7 +432,7 @@ namespace Stephanos.Sovereign {
         pins.ExecutionHead=executionHead;pins.ExecutionTree=source==null?manifest.SourceTree:source.Tree;
         pins.SourceProofSha256=source==null?"":source.Digest;pins.GitClosureSha256=source==null?"":source.Closure;
         pins.HelperSha256=pending.HelperSha256; pins.ManifestSha256=manifestDigest;
-        pins.MachineHash=machine; pins.BootStartedAtUtc=boot.ToString("O");
+        pins.MachineHash=machine; pins.BootStartedAtUtc=boot.ToString("O"); pins.OperatorSid=pending.OperatorSid;
         return pins;
       } catch { pins.Dispose(); throw; }
     }
