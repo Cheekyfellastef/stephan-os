@@ -177,7 +177,7 @@ export function sharedCylinderViewportGeometry() {
   return {positions,colors};
 }
 
-export function gateRoomGeometry(phase, emissionMarks, previewShaft=false) {
+export function gateRoomGeometry(phase, emissionMarks, previewShaft=false, legacyAxial=true) {
   const a=[];
   let emission=0;
   const tri=(p,q,r,c)=>{
@@ -239,7 +239,7 @@ export function gateRoomGeometry(phase, emissionMarks, previewShaft=false) {
   box(0,sill,mullionZ,windowHalf*2+.12,.11,.23,[.20,.36,.43]);box(0,head,mullionZ,windowHalf*2+.12,.10,.18,[.20,.36,.43]);
 
   emission=1;
-  drawCylinderInterior({quad,tri,box});
+  if(legacyAxial!==false)drawCylinderInterior({quad,tri,box});
   emission=0;
 
   // Practical light housings and emissive strips, kept out of the viewport.
@@ -282,9 +282,9 @@ export function gateRoomGeometry(phase, emissionMarks, previewShaft=false) {
 
 // Convert the original interleaved preview triangles into the existing room
 // buffer layout. The same bounded geometry is shared by desktop and both eyes.
-export function appendGateRoomToHolodeckGeometry(g, phase='idle', previewShaft=false) {
+export function appendGateRoomToHolodeckGeometry(g, phase='idle', previewShaft=false, legacyAxial=true) {
   const lightMarks=[];
-  const mesh=gateRoomGeometry(phase==='armed'?'armed':'idle',lightMarks,previewShaft===true);
+  const mesh=gateRoomGeometry(phase==='armed'?'armed':'idle',lightMarks,previewShaft===true,legacyAxial);
   if (mesh.length%18!==0) throw new Error('Gate Room triangle stride mismatch');
   for(let at=0;at<mesh.length;at+=18){
     const vertices=[0,6,12].map(i=>gateRoomPointToWorld(mesh[at+i],mesh[at+i+1],mesh[at+i+2]));

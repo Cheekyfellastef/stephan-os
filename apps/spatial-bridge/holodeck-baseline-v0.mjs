@@ -1,3 +1,4 @@
+import {createGateExteriorOwner} from './gate-exterior-owner.mjs';
 import { createHolodeckRoomRenderer, createFrameRateCubeMeter } from './holodeck-room-v1.mjs';
 import { createHolodeckLocomotion, sampleHolodeckControls } from './holodeck-locomotion-v1.mjs';
 import { createHolodeckCubeScene } from './holodeck-cube-scene-v1.mjs';
@@ -175,6 +176,8 @@ export async function enterHolodeckBaseline({
   rendererFactory = createHolodeckRoomRenderer,
   textureImage = null,
   gateRoomPreview = false,
+  gateExteriorEnabled = false,
+  onGateExteriorStatus = () => {},
   onFrame = () => {},
   onFrameRateSample = () => {},
   onEntryProgress = () => {},
@@ -209,7 +212,10 @@ export async function enterHolodeckBaseline({
   let active = true, ended = false, sharedStateStopped = false, endPromise;
   let resolveClosed;
   const sessionClosed = new Promise(resolve => { resolveClosed = resolve; });
-  let renderer, cubeInteraction, screenInput, furnitureInput;
+  let renderer, cubeInteraction, screenInput, furnitureInput, gateExteriorOwner;
+  let lastGateExteriorStatus='';
+  function reportGate(state){if(!gateExteriorEnabled||state===lastGateExteriorStatus)return;lastGateExteriorStatus=state;try{onGateExteriorStatus(state)}catch{}}
+  function gateContextLost(event){event.preventDefault();reportGate('unavailable');void endSession();}
   const frameRateMeter=createFrameRateCubeMeter();
   const reportFrameRate=(value,time=null,state='unavailable')=>{try{onFrameRateSample(value,time,state);}catch{}};
   const clearFrameRateDiagnostic=()=>reportFrameRate(null);
@@ -221,6 +227,8 @@ export async function enterHolodeckBaseline({
     session.removeEventListener?.('visibilitychange',clearFrameRateDiagnostic);
     reportFrameRate(null,null,'stopped');
     active = false;
+    canvas?.removeEventListener?.('webglcontextlost',gateContextLost);
+    gateExteriorOwner?.dispose();gateExteriorOwner=null;reportGate('stopped');
     for (const value of [renderer, cubeInteraction, screenInput, furnitureInput]) {
       try { if (value === renderer) value?.dispose(); else value?.stop(); } catch {}
     }
@@ -311,8 +319,9 @@ export async function enterHolodeckBaseline({
     requireActive();
     entryStage='room-renderer';
     const gatePreviewEnabled = gateRoomPreview === true;
+    if(gatePreviewEnabled&&gateExteriorEnabled===true){gateExteriorOwner=createGateExteriorOwner(gl);canvas?.addEventListener?.('webglcontextlost',gateContextLost);reportGate('loading');}
     renderer = rendererFactory({ gl, screen, comfort, furniture, textureImage,
-      ...(gatePreviewEnabled ? {gateRoomPreview: true} : {}) });
+      ...(gatePreviewEnabled ? {gateRoomPreview: true} : {}),...(gateExteriorOwner?{gateExterior:gateExteriorOwner}:{}) });
     requireActive();
     entryStage='room-controls';
     const locomotion = createHolodeckLocomotion({ room: renderer.geometry.room,
@@ -378,6 +387,7 @@ export async function enterHolodeckBaseline({
       const hands=sampleControllerVisualHands({frame,referenceSpace,navigation,pose,visible:session.visibilityState==='visible'});
       const frameTruth = renderer.drawFrame(frame, referenceSpace, { pose, navigation, cube, hands })
         || { poseAvailable: false, viewCount: 0 };
+      if(gateExteriorOwner)reportGate(renderer.getGateExteriorStatus?.()??'unavailable');
       frameRateMeter.observe(time,session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0);
       if (!active) return;
       reportFrameRate(pose&&session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0?cube.frameRateSample:null,time);
@@ -470,6 +480,7 @@ export function createHolodeckEntryLifecycle({
         onSession: session => { run.session = session; },
         onSessionEnd: session => { if (session === run.session) onEnded(run); },
         onEntryProgress: progress => { if(owns(run)||(current===run&&!run.sessionEnded&&progress.stage==='frame-render')) notify(roomOptions.onEntryProgress,progress); },
+        onGateExteriorStatus: state => {if(owns(run))notify(roomOptions.onGateExteriorStatus,state);},
         onFrameRateSample: (value,time,state) => {
           if(owns(run)||(value===null&&current===run&&!run.sessionEnded))try{roomOptions.onFrameRateSample?.(value,time,state);}catch{}
         },
