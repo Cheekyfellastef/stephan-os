@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+
+const action = readFileSync(new URL('../windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1', import.meta.url), 'utf8');
+const bank = readFileSync(new URL('../windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1', import.meta.url), 'utf8');
+const slice = (start, end) => {
+  const from = action.indexOf(start);
+  const to = action.indexOf(end, from + start.length);
+  assert.ok(from >= 0 && to > from);
+  return action.slice(from, to);
+};
+const evidence = slice('function Test-RecentBackendWakeEvidence', 'function Test-BackendAutomaticWakeCoalescing');
+const observe = slice('function Test-BackendAutomaticWakeCoalescing', 'function Invoke-FixedWake');
+const wake = slice('function Invoke-FixedWake', 'function Invoke-RemoteAccessStackRecovery');
+
+test('automatic bank alone supplies advisory coalescing switch', () => {
+  assert.match(bank, /-File \$actionPath -Action RECOVER_REMOTE_ACCESS_STACK -AutomaticWakeCoalescing/);
+  assert.match(wake, /\$AutomaticWakeCoalescing -and \$Action -ceq 'RECOVER_REMOTE_ACCESS_STACK' -and\s+\$TaskName -ceq \$backendTask/);
+  assert.match(wake, /backendWakeCoalesced = \$true\s+listenerOwnershipVerified = \$false/);
+  assert.equal((wake.match(/Start-ScheduledTask -TaskName \$TaskName/g) || []).length, 1);
+  for (const blocker of ['CANONICAL_TASK_MISSING','CANONICAL_TASK_ACTION_IDENTITY_INVALID','CANONICAL_TASK_AUTHORITY_IDENTITY_INVALID']) {
+    assert.ok(wake.indexOf(blocker) < wake.indexOf('Test-BackendAutomaticWakeCoalescing $before'));
+  }
+});
+
+test('bounded optional lookup keeps existing authority checks and has no new WMI or process-start operation', () => {
+  assert.match(evidence, /TotalSeconds -gt 45/);
+  assert.match(evidence, /lastTaskResult -ne 0/);
+  assert.match(evidence, /proofUtc -lt \$runUtc/);
+  assert.match(observe, /http:\/\/127\.0\.0\.1:8787\/api\/health' -UseBasicParsing -TimeoutSec 2 -MaximumRedirection 0/);
+  assert.match(observe, /Get-TaskSnapshot -TaskName \$backendTask/);
+  assert.match(observe, /receiptPath 16384\) -cne \$receiptText/);
+  assert.match(action, /refs\\heads\\main/);
+  assert.match(action, /refs\\remotes\\origin\\main/);
+  assert.doesNotMatch(action, /Get-CimInstance|Get-NetTCPConnection|Start-Process|git\.exe|Invoke-Expression/i);
+  assert.match(action, /checkoutIndependentExecutor = \$true/);
+});
+
+const windowsOnly = { skip: process.platform !== 'win32' };
+function runPowerShell(source) {
+  const result = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],
+    { encoding:'utf8', timeout:20000, windowsHide:true });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+  return JSON.parse(result.stdout.trim());
+}
+
+test('native PowerShell receipt predicate refuses every stale, wrong, missing or unhealthy input', windowsOnly, () => {
+  const fixture = [
+    "$ErrorActionPreference='Stop';Set-StrictMode -Version Latest",
+    evidence,
+    "$now=[datetimeoffset]::Parse('2026-12-30T15:57:37Z');$head='a'*40",
+    "function New-Fixture { @{Task=[pscustomobject]@{taskName='Stephanos Battle Bridge Backend';present=$true;actionIdentityValid=$true;authorityIdentityValid=$true;state='Ready';lastTaskResult=0;lastRunTimeUtc='2026-12-30T15:57:09Z'};Receipt=[pscustomobject]@{schemaVersion='stephanos.backend-runtime.v1';taskName='Stephanos Battle Bridge Backend';branch='main';headSha=$head;healthUrl='loopback-backend-health';exactHeadProofOk=$true;sourceWorktreeClean=$true;arbitraryShellAllowed=$false;sourceMutationAllowed=$false;pid=1234;processStartTimeUtc='2026-12-30T15:39:36Z';timestampUtc='2026-12-30T15:57:12Z'};Process=[pscustomobject]@{pid=1234;creationUtc='2026-12-30T15:39:36Z';executable='C:\\Program Files\\nodejs\\node.exe'};Health=[pscustomobject]@{httpStatus=200;ok=$true;service='stephanos-server';schemaVersion='stephanos.backend-health.v1';backendIdentity=[pscustomobject]@{schemaVersion='stephanos.backend-runtime-identity.v1';runtimeId='stephanos-battle-bridge-backend';sourceHead=$head}}} }",
+    "$cases=@(",
+    "@{id='healthy';change={param($f)}},",
+    "@{id='stale';change={param($f)$f.Task.lastRunTimeUtc='2026-12-30T15:56:51Z';$f.Receipt.timestampUtc='2026-12-30T15:56:52Z'}},",
+    "@{id='future';change={param($f)$f.Receipt.timestampUtc='2026-12-30T15:57:38Z'}},",
+    "@{id='receipt-older-run';change={param($f)$f.Receipt.timestampUtc='2026-12-30T15:57:08Z'}},",
+    "@{id='failed-starter';change={param($f)$f.Task.lastTaskResult=1}},",
+    "@{id='unverified-task';change={param($f)$f.Task.actionIdentityValid=$false}},",
+    "@{id='wrong-authority';change={param($f)$f.Task.authorityIdentityValid=$false}},",
+    "@{id='wrong-head';change={param($f)$f.Receipt.headSha='b'*40}},",
+    "@{id='wrong-health-head';change={param($f)$f.Health.backendIdentity.sourceHead='b'*40}},",
+    "@{id='wrong-branch';change={param($f)$f.Receipt.branch='feature'}},",
+    "@{id='wrong-runtime';change={param($f)$f.Health.backendIdentity.runtimeId='foreign'}},",
+    "@{id='wrong-pid';change={param($f)$f.Process.pid=1235}},",
+    "@{id='reused-pid';change={param($f)$f.Process.creationUtc='2026-12-30T15:57:29Z'}},",
+    "@{id='wrong-executable';change={param($f)$f.Process.executable='C:\\Other\\node.exe'}},",
+    "@{id='unhealthy';change={param($f)$f.Health.ok=$false}},",
+    "@{id='non-200';change={param($f)$f.Health.httpStatus=503}},",
+    "@{id='no-receipt';change={param($f)$f.Receipt=$null}},",
+    "@{id='unproven-ownership';change={param($f)$f.Receipt.exactHeadProofOk=$false}},",
+    "@{id='source-dirty';change={param($f)$f.Receipt.sourceWorktreeClean=$false}}",
+    ")",
+    "$rows=@(foreach($c in $cases){$f=New-Fixture;& $c.change $f;$ok=Test-RecentBackendWakeEvidence $f.Task $f.Receipt $f.Process $f.Health $head $now;[pscustomobject]@{id=$c.id;ok=$ok}});ConvertTo-Json -InputObject $rows -Compress"
+  ].join('\n');
+  const rows = runPowerShell(fixture);
+  assert.equal(rows.length, 19);
+  for (const row of rows) assert.equal(row.ok, row.id === 'healthy', row.id);
+});
+
+test('native PowerShell actual fixed-wake branch skips only opted-in healthy automatic backend; manual and other tasks wake', windowsOnly, () => {
+  const fixture = [
+    "$ErrorActionPreference='Stop';Set-StrictMode -Version Latest",
+    wake,
+    "$backendTask='Stephanos Battle Bridge Backend';$Action='RECOVER_REMOTE_ACCESS_STACK';$script:starts=0;$script:proof=$true",
+    "function Get-TaskSnapshot($TaskName) {[pscustomobject]@{taskName=$TaskName;present=$true;actionIdentityValid=$true;authorityIdentityValid=$true;state='Ready';lastRunTimeUtc='2026-12-30T15:57:09Z';lastTaskResult=0}}",
+    "function Test-BackendAutomaticWakeCoalescing($Before){return $script:proof}",
+    "function Start-ScheduledTask($TaskName){$script:starts++}",
+    "function Start-Sleep($Milliseconds){}",
+    "$AutomaticWakeCoalescing=$true;$a=Invoke-FixedWake $backendTask;$script:proof=$false;$b=Invoke-FixedWake $backendTask;$script:proof=$true;$AutomaticWakeCoalescing=$false;$c=Invoke-FixedWake $backendTask;$AutomaticWakeCoalescing=$true;$d=Invoke-FixedWake 'Stephanos Battle Bridge Recovery Mesh';$Action='WAKE_CANONICAL_MAILBOX';$e=Invoke-FixedWake $backendTask",
+    "[pscustomobject]@{AutoHealthy=$a.startRequested;AutoUnproven=$b.startRequested;Manual=$c.startRequested;Other=$d.startRequested;OtherAction=$e.startRequested;Starts=$script:starts;Coalesced=$a.backendWakeCoalesced;ListenerClaim=$a.listenerOwnershipVerified}|ConvertTo-Json -Compress"
+  ].join('\n');
+  assert.deepEqual(runPowerShell(fixture), {AutoHealthy:false,AutoUnproven:true,Manual:true,Other:true,OtherAction:true,Starts:4,Coalesced:true,ListenerClaim:false});
+});

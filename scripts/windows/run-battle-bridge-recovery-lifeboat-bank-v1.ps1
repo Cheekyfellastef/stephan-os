@@ -58,7 +58,7 @@ $autoHealBlocker = ''
 $autoHealStartRequested = $false
 if (-not $SelfTestOnly -and $ok) {
     try {
-        $autoHealOutput = @(& $powershellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $actionPath -Action RECOVER_REMOTE_ACCESS_STACK 2>&1)
+        $autoHealOutput = @(& $powershellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $actionPath -Action RECOVER_REMOTE_ACCESS_STACK -AutomaticWakeCoalescing 2>&1)
         $autoHealExitCode = $LASTEXITCODE
         $autoHealText = $autoHealOutput -join [Environment]::NewLine
         $autoHeal = $null
