@@ -111,6 +111,7 @@ internal static class AttendedIngressFixture
         Check(Refused(()=>Call(p,AttendedPort.ReadExactEstate,press)),"missing writer callback rejected");
         reader.Mode=2;
         Check(Refused(()=>Call(p,AttendedPort.ReadExactEstate,press)),"swallowed duplicate writer callback still rejected");
-        Console.WriteLine(passes+"/12 passed (inert files, no launch/registry/real admission)");
+        if (passes != 29) throw new Exception("incomplete native ingress fixture");
+        Console.WriteLine(passes+"/29 passed (inert files, no launch/registry/real admission)");
     }
 }
