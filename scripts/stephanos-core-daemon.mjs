@@ -1460,7 +1460,12 @@ let startupComplete = false;
 const coordinateExit = createCoreExitCoordinator({
   identity: ownedLock.identity,
   closeOwnedLock: () => ownedLock.handle.close(),
-  readExactOwner: () => readExactCurrentLock(ownedLock.identity),
+  readExactOwner: async () => {
+    if (await readExactCurrentLock(ownedLock.identity)) {
+      return true;
+    }
+    return false;
+  },
   unlinkOwnedLock: () => unlink(lockPath),
   // Separate bounded diagnostic, never replace the ordinary heartbeat/proof.
   // The recorded process generation must be checked by any consumer.
