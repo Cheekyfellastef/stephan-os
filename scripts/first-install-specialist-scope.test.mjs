@@ -358,3 +358,137 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
   leaf.sha='1'.repeat(40);assert.equal(await run(),null);
   assert.equal(await verifyFirstInstallIntegration(scope,()=>{throw Error('offline')}),null);
 });
+
+
+// #3865 one successive integration only. All Git objects in this fixture are
+// synthetic; the pinned public historical owner/App comment bytes reproduce
+// the already independently sealed prior receipt, never a successor seal.
+test('only a non-force #3865 successor of the sealed reviewed integration qualifies',async t=>{
+  const priorHead='ad3895662ae77990b3ea010e5a9858aaf785e173';
+  const priorBase='77bd7963af29422ab553c064ffcb48573dfd1c33';
+  const prePolicyMain='18c5f3bb8958463f9c1196c0897c2a322550144d';
+  const baseSha='a'.repeat(40), sourceHead='b'.repeat(40);
+  const policyAt='2026-12-30T23:50:00Z', requestAt='2026-12-30T23:51:00Z', responseAt='2026-12-30T23:52:00Z';
+  t.mock.method(Date,'now',()=>Date.parse(responseAt)+1000);
+  const priorOwner={
+  "id": 8237940952,
+  "user": {
+    "login": "Cheekyfellastef",
+    "id": 267490109,
+    "type": "User"
+  },
+  "author_association": "OWNER",
+  "created_at": "2026-12-30T23:25:50Z",
+  "updated_at": "2026-12-30T23:25:50Z",
+  "body": "@codex review\n\n#2573 integrated bounded held Commander transition polling qualified Windows-authority specialist review for #3865.\nReview the complete exact-head diff including unchanged fixed executable provenance, existing held Commander transition ownership and refusal semantics, bounded polling intervals and deadline, unchanged native maintenance custody and actual Windows fixtures.\nHead ad3895662ae77990b3ea010e5a9858aaf785e173\nBase 77bd7963af29422ab553c064ffcb48573dfd1c33\n- scripts/windows/run-sovereign-commander-hidden.ps1\n- shared/agents/sovereignCommanderWindows.test.mjs\nSource review only. No live dispatch, lock retirement, process start or restart, installer, credential, trust change, merge or deployment."
+};
+  const priorReply={
+  "id": 8237960183,
+  "user": {
+    "login": "chatgpt-codex-connector[bot]",
+    "id": 199175422,
+    "type": "Bot"
+  },
+  "performed_via_github_app": {
+    "slug": "chatgpt-codex-connector",
+    "id": 1144995
+  },
+  "created_at": "2026-12-30T23:26:42Z",
+  "updated_at": "2026-12-30T23:26:42Z",
+  "body": "<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. :+1:\n\n**Reviewed commit:** `ad3895662a`\n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\n[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n- Open a pull request for review\n- Mark a draft as ready\n- Comment \"@codex review\".\n\nIf Codex has suggestions, it will comment; otherwise it will react with 👍.\n\n\n</details>",
+  "resolved_commit_id": "ad3895662ae77990b3ea010e5a9858aaf785e173"
+};
+  const changed=commanderPolling.files;
+  const preimages=['799e082af3e7dc4095cbe4645375915cc2e767a7','e331000e0d094771ee84760e67a8194e641181ce'];
+  const postimages=['37b96657222e5cb2d6c98b15f94d634d5458c301','3a4902b7cc07cd311baa1cfd56852a80eca14274'];
+  const policyPaths=['scripts/first-install-specialist-scope.test.mjs','shared/agents/qualifiedSpecialistReviewV1.mjs'];
+  let next=0; const id=()=>(++next).toString(16).padStart(40,'0');
+  const objects=new Map(), treeByEntries=new Map();
+  function tree(files,prefix=''){
+    const names=new Set(Object.keys(files).filter(p=>p.startsWith(prefix)).map(p=>p.slice(prefix.length).split('/')[0]));
+    const entries=[];
+    for(const name of names){
+      const path=prefix+name;
+      if(Object.hasOwn(files,path)) entries.push({path:name,type:'blob',mode:'100644',sha:files[path]});
+      else entries.push({path:name,type:'tree',mode:'040000',sha:tree(files,path+'/')});
+    }
+    entries.sort((a,b)=>a.path.localeCompare(b.path));
+    const key=JSON.stringify(entries);if(treeByEntries.has(key))return treeByEntries.get(key);
+    const sha=id();objects.set('trees/'+sha,{sha,truncated:false,tree:entries});treeByEntries.set(key,sha);return sha;
+  }
+  function estate({post=false,policy=false,later=false}={}){
+    return {...Object.fromEntries(changed.map((p,i)=>[p,(post?postimages:preimages)[i]])),
+      ...Object.fromEntries(policyPaths.map((p,i)=>[p,(policy?'4':'3').repeat(39)+(i+1)])),
+      'docs/retained.md':later?'5'.repeat(40):'6'.repeat(40)};
+  }
+  function commit(sha,files,parents=[],committerDate=policyAt){
+    const result={sha,tree:{sha:tree(files)},parents:parents.map(sha=>({sha})),committer:{date:committerDate}};
+    objects.set('commits/'+sha,result);return result;
+  }
+  commit(commanderPolling.qualificationBase,estate());
+  commit(commanderPolling.sourceHead,estate({post:true}));
+  commit(priorBase,estate({later:true}));
+  const prior=commit(priorHead,estate({post:true,later:true}),[commanderPolling.sourceHead,priorBase]);
+  commit(prePolicyMain,estate({later:true}),[priorBase]);
+  const policy=commit(baseSha,estate({policy:true,later:true}),[prePolicyMain]);
+  const head=commit(sourceHead,estate({post:true,policy:true,later:true}),[priorHead,baseSha]);
+  const scope={repository:'Cheekyfellastef/stephan-os',prNumber:3865,branch:commanderPolling.branch,sourceHead,baseSha,
+    files:changed.map(filename=>({filename})),analysis:{schemaVersion:'stephanos.independent-security-analysis.v1',verdict:'findings',
+      proofRefs:[],finalVerdict:'INDEPENDENT_SECURITY_REVIEW_FINDINGS',counts:{P0:1,P1:0,P2:0},
+      findings:[{severity:'P0',code:'unsupported-high-risk-surface',path:commanderPolling.paths[0]}]}};
+  const read=key=>objects.get(key);
+  const prove=(overrides={})=>verifyFirstInstallIntegration({...scope,...overrides},read);
+  const integration=await prove();
+  assert.ok(integration);
+  const bound={...scope,integration};
+  const body=firstInstallRequest(bound);
+  assert.match(body,/one-time non-force successor/);
+  assert.ok(body.includes('Head '+sourceHead)&&body.includes('Base '+baseSha));
+  assert.ok(!body.includes(priorHead)&&!body.includes(priorBase));
+  const successorOwner={id:8238000001,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
+    created_at:requestAt,updated_at:requestAt,body};
+  const successorReply={id:8238000002,user:{login:'chatgpt-codex-connector[bot]',type:'Bot',id:199175422},
+    performed_via_github_app:{id:1144995,slug:'chatgpt-codex-connector'},created_at:responseAt,updated_at:responseAt,
+    resolved_commit_id:sourceHead,body:"Codex Review: Didn't find any major issues. Reviewed commit: "+sourceHead};
+  const comments=[priorOwner,priorReply,successorOwner,successorReply];
+  const ready=(overrides={})=>adjudicateFirstInstall({...bound,comments,...overrides});
+  const sealed=ready();
+  assert.equal(sealed.valid,true);
+  assert.equal(sealed.artifact?.sourceHead,sourceHead);
+  assert.equal(sealed.artifact?.baseSha,baseSha);
+  assert.equal(sealed.artifact?.request?.id,successorOwner.id);
+  assert.equal(sealed.artifact?.response?.id,successorReply.id);
+  assert.deepEqual(sealed.analysis.findings,[]);
+  assert.notEqual(sealed.artifact?.payloadSha256,'35e7264f2dc1321d12dcd6c1b2718c43e9242e24d6aa01c19439dc36ffe5cb79');
+  for(const [label,overrides] of [
+    ['forged proof',{integration:{...integration}}],
+    ['missing historical owner',{comments:comments.slice(1)}],
+    ['missing historical App result',{comments:[priorOwner,successorOwner,successorReply]}],
+    ['historical owner altered',{comments:[{...priorOwner,updated_at:requestAt},...comments.slice(1)]}],
+    ['prior receipt body altered',{comments:[priorOwner,{...priorReply,body:priorReply.body+'\nchanged'},successorOwner,successorReply]}],
+    ['historical App impostor',{comments:[priorOwner,{...priorReply,performed_via_github_app:null},successorOwner,successorReply]}],
+    ['duplicate original',{comments:[...comments,{...priorOwner,id:8238000003}]}],
+    ['duplicate successor',{comments:[...comments,{...successorOwner,id:8238000004}]}],
+    ['no fresh result',{comments:comments.slice(0,3)}],
+    ['old result not successor',{comments:[priorOwner,priorReply,successorOwner,{...successorReply,resolved_commit_id:priorHead}]}],
+    ['new App impostor',{comments:[...comments.slice(0,3),{...successorReply,performed_via_github_app:null}]}],
+    ['new request before policy',{comments:[priorOwner,priorReply,{...successorOwner,created_at:'2026-12-30T23:49:00Z',updated_at:'2026-12-30T23:49:00Z'},successorReply]}],
+    ['new request equal policy commit second',{comments:[priorOwner,priorReply,{...successorOwner,created_at:policyAt,updated_at:policyAt},successorReply]}],
+    ['extra finding',{analysis:{...scope.analysis,findings:[...scope.analysis.findings,{severity:'P0',code:'other',path:changed[1]}],counts:{P0:2,P1:0,P2:0}}}],
+    ['wrong branch',{branch:scope.branch+'-other'}],
+    ['other PR',{prNumber:3864}],
+  ]) assert.equal(ready(overrides).valid,false,label);
+  const savedParents=head.parents;head.parents=[{sha:baseSha},{sha:priorHead}];assert.equal(await prove(),null);head.parents=[{sha:priorHead},{sha:baseSha},{sha:prePolicyMain}];assert.equal(await prove(),null);head.parents=savedParents;
+  const savedPrior=prior.parents;prior.parents=[{sha:priorBase},{sha:commanderPolling.sourceHead}];assert.equal(await prove(),null);prior.parents=savedPrior;
+  const savedPolicy=policy.parents;policy.parents=[{sha:priorBase}];assert.equal(await prove(),null);policy.parents=savedPolicy;
+  const savedPolicyAt=policy.committer.date;policy.committer.date='2026-12-31T23:05:53Z';assert.equal(await prove(),null);policy.committer.date=savedPolicyAt;
+  const validPolicyTree=policy.tree,validHeadTree=head.tree;
+  policy.tree={sha:tree({...estate({policy:true,later:true}),'docs/unrelated-policy-change.md':'7'.repeat(40)})};
+  head.tree={sha:tree({...estate({post:true,policy:true,later:true}),'docs/unrelated-policy-change.md':'7'.repeat(40)})};
+  assert.equal(await prove(),null,'unrelated change in would-be policy base');
+  policy.tree=validPolicyTree;head.tree=validHeadTree;
+  head.tree={sha:tree({...estate({post:true,policy:true,later:true}),[changed[0]]:'7'.repeat(40)})};assert.equal(await prove(),null,'changed target postimage');
+  head.tree={sha:tree({...estate({post:true,policy:true,later:true}),'docs/retained.md':'6'.repeat(40)})};assert.equal(await prove(),null,'reverted protected path');
+  head.tree=validHeadTree;assert.ok(await prove());
+  t.mock.method(Date,'now',()=>Date.parse('2026-12-31T23:05:53Z'));assert.equal(ready().valid,false,'unchanged original expiry');
+});
