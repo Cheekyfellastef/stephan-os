@@ -120,6 +120,28 @@ async function check(name, task) {
   catch (error) { result.checks.push({ name, status: 'FAIL', error: String(error.stack || error) }); }
 }
 
+// A response event proves headers only; do not retire the synthetic fixture
+// until the exact legitimate disconnect POST and response body have finished.
+async function disconnectSyntheticWindow(page, syntheticNativeOrigin, fixtureReport) {
+  const hasSession = await page.evaluate(() => Boolean(sessionStorage.getItem('stephanos.spatial-window.session.v1')));
+  if (hasSession) {
+    const isStop=request=>request.url()===syntheticNativeOrigin+'/stop'&&request.method()==='POST';
+    const [response,finished] = await Promise.all([
+      page.waitForResponse(response=>isStop(response.request())),
+      page.waitForEvent('requestfinished',{predicate:isStop}),
+      page.locator('#disconnect-window').click(),
+    ]);
+    assert.equal(finished,response.request(),'Exact disconnect request must reach terminal requestfinished');
+    assert.equal(await response.finished(),null,'Disconnect response must finish without abort');
+    assert.equal(response.status(),200);
+    assert.deepEqual(await response.json(),{status:'stopped'});
+    assert.equal(fixtureReport.requestsByPath['/stop'],1,'One legitimate fixture disconnect POST');
+    fixtureReport.stopReceipt={status:response.status(),body:{status:'stopped'},requestFinished:true,exactRequest:true};
+  } else await page.locator('#disconnect-window').click();
+  await page.waitForFunction(()=>!sessionStorage.getItem('stephanos.spatial-window.session.v1'));
+}
+
+
 // Invert the browser's observed drawImage crop, independently of the app's hit-test helper.
 // The expected source point is a fixed position in the explicitly synthetic image.
 function syntheticFixturePoint(drawing, point) {
@@ -529,12 +551,12 @@ try {
     const errors = [], syntheticTelemetry = { intercepted: [], nativeNetworkForwarding:false };
     // The real entry lifecycle emits telemetry. Fulfil only its closed protocol
     // in this fixture page, so no simulated session reaches the live backend.
-    await immersivePage.route('http://127.0.0.1:8787/**', async route => {
+    const installTelemetryRoute=(targetPage,telemetryProof)=>targetPage.route('http://127.0.0.1:8787/**', async route => {
       const request = route.request(), target = new URL(request.url());
       const health = target.pathname === '/api/health' && request.method() === 'GET';
       const telemetry = target.pathname === '/api/shared-workspace/spatial-telemetry'
         && ['POST','OPTIONS'].includes(request.method());
-      if (target.search || target.hash || !(health || telemetry) || syntheticTelemetry.intercepted.length >= 8)
+      if (target.search || target.hash || !(health || telemetry) || telemetryProof.intercepted.length >= 8)
         return route.fallback();
       let phase = null;
       if (request.method() === 'POST') {
@@ -542,7 +564,7 @@ try {
         if (!['start','end','sample','error'].includes(payload.phase)) return route.fallback();
         phase = payload.phase;
       }
-      syntheticTelemetry.intercepted.push({ path:target.pathname,method:request.method(),phase });
+      telemetryProof.intercepted.push({ path:target.pathname,method:request.method(),phase });
       return route.fulfill({ status:request.method() === 'OPTIONS' ? 204 : 200,
         headers:{ 'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'GET, POST, OPTIONS',
           'Access-Control-Allow-Headers':'Content-Type','Access-Control-Allow-Private-Network':'true' },
@@ -551,10 +573,11 @@ try {
           : { synthetic:true,reason:'SYNTHETIC_TEST_ONLY_NOT_PUBLISHED' }),
       });
     });
+    await installTelemetryRoute(immersivePage,syntheticTelemetry);
     immersivePage.on('pageerror', error => errors.push(error.message));
     immersivePage.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     try {
-      await immersivePage.addInitScript(() => {
+      const installFixture = ({localFloor}) => {
         const proof = { syntheticSession: true, physicalHeadsetVerified: false,
           requests: 0, ends: 0, frames: 0, userActivation: false, uploads: [], viewports: [] };
         const nativeUpload = WebGLRenderingContext.prototype.texImage2D;
@@ -613,7 +636,7 @@ try {
         const session = new EventTarget();
         Object.assign(session, { inputSources: [], visibilityState: 'visible', renderState: {},
           updateRenderState(value) { Object.assign(this.renderState, value); },
-          requestReferenceSpace() { return Promise.resolve({}); },
+          requestReferenceSpace(type) { (proof.referenceRequests??=[]).push(type); if(type==='local-floor'&&!localFloor)return Promise.reject(new Error('Synthetic local-floor unavailable')); return Promise.resolve({}); },
           requestAnimationFrame(next) { callback = next; return 1; },
           cancelAnimationFrame() { callback = null; },
           async end() { proof.ends++; this.dispatchEvent(new Event('end')); },
@@ -640,13 +663,14 @@ try {
             const near = .05, far = 50, f = 1 / Math.tan(Math.PI / 6);
             const projection = new Float32Array([f / (width / height),0,0,0,0,f,0,0,0,0,
               (far + near) / (near - far),-1,0,0,2 * far * near / (near - far),0]);
-            const side=wall==='left'?1:-1,gate=wall.startsWith('gate-');
+            const side=wall==='left'?1:-1,gate=wall.startsWith('gate-'),factory=wall.startsWith('factory-');
+            const factoryPos=wall==='factory-obstructed'?[0,1.6,-2]:wall==='factory-shifted'?[.08,1.6,0]:[0,1.6,0];
             const pos=wall==='gate-dhd'?[2.02,1.2,9]:[0,wall==='gate-near'?2.8:1.2,18];
             const views=[0,1].map(eye=>({eye,projectionMatrix:projection,transform:{inverse:{matrix:new Float32Array(gate
               ?[-1,0,0,0,0,1,0,0,0,0,-1,0,pos[0]+(eye===0?.032:-.032),-pos[1],pos[2],1]
-              :[0,0,side,0,0,1,0,0,-side,0,0,0,-2*side+(eye===0?.032:-.032),-1.6,0,1])}}}));
-            const pose={views,transform:{position:gate?{x:pos[0],y:pos[1],z:pos[2]}:{x:0,y:1.6,z:-2},
-              orientation:gate?{x:0,y:1,z:0,w:0}:{x:0,y:side*Math.SQRT1_2,z:0,w:Math.SQRT1_2}}};
+               :factory?[1,0,0,0,0,1,0,0,0,0,1,0,-factoryPos[0]+(eye===0?.032:-.032),-factoryPos[1],-factoryPos[2],1]:[0,0,side,0,0,1,0,0,-side,0,0,0,-2*side+(eye===0?.032:-.032),-1.6,0,1])}}}));
+            const pose={views,transform:{position:gate?{x:pos[0],y:pos[1],z:pos[2]}:factory?{x:factoryPos[0],y:factoryPos[1],z:factoryPos[2]}:{x:0,y:1.6,z:-2},
+              orientation:gate?{x:0,y:1,z:0,w:0}:factory?{x:0,y:0,z:0,w:1}:{x:0,y:side*Math.SQRT1_2,z:0,w:Math.SQRT1_2}}};
             const targets=wall==='gate-far'?[{label:'visible-far',p:[1,1.79,24.34]},{label:'gate-foreground',p:[0,1.79,24.34]},{label:'wall',p:[1,3.6,24.34]}]:
               wall==='gate-near'?[{label:'visible-near',p:[1,.75,24.34]}]:
               wall==='gate-dhd'?[{label:'DHD-foreground',p:[2.02,1.18,24.34]}]:[];
@@ -678,7 +702,9 @@ try {
               png: gate?null:canvas.toDataURL('image/png') };
           },
         };
-      });
+      };
+      // Keep all original cylinder witness poses on the supported lower-only fallback.
+      await immersivePage.addInitScript(installFixture,{localFloor:false});
       await immersivePage.goto(url, { waitUntil: 'networkidle' });
       await immersivePage.locator('#enter-holodeck').click();
       await immersivePage.waitForFunction(() => document.querySelector('#session-status').textContent === 'immersive-vr');
@@ -686,6 +712,7 @@ try {
       await immersivePage.waitForFunction(()=>window.__spatialImmersiveFixture.proof.immersiveExteriorProgram===true);
       const observed = await immersivePage.evaluate(() => window.__spatialImmersiveFixture.step('left'));
       const right = await immersivePage.evaluate(() => window.__spatialImmersiveFixture.step('right'));
+      assert.deepEqual(observed.referenceRequests,['local-floor','local']);
       assert.equal(observed.requests, 1);
       assert.equal(observed.userActivation, true, 'The real Enter click must request XR before losing browser activation.');
       assert.equal(observed.frames, 1);
@@ -729,7 +756,7 @@ try {
           assert.equal(pane.length,failed?0:1,'No Gate glass/legacy substitute on failed exterior');
           if(!failed){assert.ok(pane[0].depth&&!pane[0].depthWrite&&pane[0].blend);assert.ok(eye.indexOf(pane[0])>eye.indexOf(firstOpaque));}
           // No new axial miniature: actual stripped Gate batch count remains as reviewed.
-          const litGate=room.filter(x=>x.glass===0&&x.primitive==='triangles'&&x.gateLighting===1);assert.equal(litGate.length,1);assert.equal(litGate[0].count,11178);
+          const litGate=room.filter(x=>x.glass===0&&x.primitive==='triangles'&&x.gateLighting===1);assert.equal(litGate.length,1);assert.equal(litGate[0].count,9774,'Original Gate geometry minus 1,404 printer vertices now physically downstairs');
         }
         assert.match(frame.gateStatus,failed?/Real cylinder view unavailable/:/Geometry render returned/);
       }
@@ -824,6 +851,27 @@ try {
       result.immersiveCylinder = { ...detail, right:rightDetail, gateFrames, ends, errors, syntheticTelemetry, physicalHeadsetVerified:false,
         rightImage:{path:rightPath,sha256:digest(rightBytes)},
         image: { path,sha256:digest(bytes) } };
+      const factoryPage=await context.newPage(), factoryErrors=[], factoryTelemetry={intercepted:[],nativeNetworkForwarding:false};
+      try {
+        await installTelemetryRoute(factoryPage,factoryTelemetry);
+        factoryPage.on('pageerror',e=>factoryErrors.push(e.message));
+        factoryPage.on('console',m=>{if(m.type()==='error')factoryErrors.push(m.text());});
+        await factoryPage.addInitScript(installFixture,{localFloor:true});
+        await factoryPage.goto(url,{waitUntil:'networkidle'});
+        await factoryPage.locator('#enter-holodeck').click();
+        await factoryPage.waitForFunction(()=>document.querySelector('#session-status').textContent==='immersive-vr'&&window.__spatialImmersiveFixture.proof.immersiveExteriorProgram===true);
+        const step=mode=>factoryPage.evaluate(m=>window.__spatialImmersiveFixture.step(m),mode);
+        const safe=await step('factory-safe'),shift=await step('factory-shifted'),blocked=await step('factory-obstructed'),rearmed=await step('factory-shifted');
+        assert.deepEqual(safe.referenceRequests,['local-floor']);assert.equal(safe.requests,1);assert.equal(safe.userActivation,true);
+        for(const frame of [safe,shift,rearmed]){const ev=frame.frameTrace.events,select=ev.filter(e=>e.kind==='select');assert.deepEqual(select.map(e=>e.eye),[0,1]);assert.equal(ev.filter(e=>e.kind==='exterior').length,4);assert.equal(frame.glError,0);assert.equal(frame.eyes.length,2);assert.ok(ev.filter(e=>e.kind==='room').length>=2);}
+        assert.equal(blocked.frameTrace.events.filter(e=>e.kind==='select'||e.kind==='exterior'||e.kind==='room').length,0);assert.equal(blocked.glError,0);
+        const end=factoryPage.waitForResponse(response=>response.url()==='http://127.0.0.1:8787/api/shared-workspace/spatial-telemetry'&&response.request().method()==='POST'&&response.request().postDataJSON().phase==='end');
+        await factoryPage.evaluate(()=>window.__spatialImmersiveFixture.session.end());await end;
+        await factoryPage.waitForFunction(()=>document.querySelector('#session-status').textContent==='fallback');
+        assert.deepEqual(factoryErrors,[]);assert.equal(await factoryPage.evaluate(()=>window.__spatialImmersiveFixture.proof.ends),1);
+        assert.deepEqual(factoryTelemetry.intercepted.filter(item=>item.method==='POST').map(item=>item.phase),['start','end']);
+        result.immersiveCylinder.factoryLocalFloor={safe:{...safe,png:undefined},shift:{...shift,png:undefined},blocked:{...blocked,png:undefined},rearmed:{...rearmed,png:undefined},factoryTelemetry,physicalHeadsetVerified:false};
+      } finally {await factoryPage.close();}
       return result.immersiveCylinder;
     } finally { await immersivePage.close(); }
   });
@@ -1562,14 +1610,7 @@ try {
       return { synthetic: true, blocked, resumed, roomReloaded: false, image };
     });
   } finally {
-    const hasSession = await page.evaluate(() => Boolean(sessionStorage.getItem('stephanos.spatial-window.session.v1')));
-    if (hasSession) await Promise.all([
-      page.waitForResponse(response => response.url() === syntheticNativeOrigin + '/stop' &&
-        response.request().method() === 'POST'),
-      page.locator('#disconnect-window').click(),
-    ]);
-    else await page.locator('#disconnect-window').click();
-    await page.waitForFunction(() => !sessionStorage.getItem('stephanos.spatial-window.session.v1'));
+    await disconnectSyntheticWindow(page,syntheticNativeOrigin,fixtureReport);
     fixtureReport.mediaRequests = await page.evaluate(() => {
       const capture = window.__spatialSyntheticDrawCapture;
       capture.restore(); return capture.mediaRequests;
@@ -1588,6 +1629,9 @@ try {
         : input.kind === 'scroll' ? 'scroll:' + input.delta : input.kind), expectedGestures,
       'The complete fixture gesture order must match the independently checked actions.');
     }
+    await page.close();
+    if(fixtureReport.stopReceipt)assert.equal(fixtureReport.requestsByPath['/stop'],1,'No duplicate disconnect after page close');
+    assert.deepEqual(fixtureReport.unexpectedRequests,[],'No late fixture request during page close');
     desktopFixture = null;
   }
   await check('no JavaScript runtime errors throughout browser interactions', async () => {
@@ -1599,43 +1643,58 @@ try {
     return { pageErrors: result.pageErrors.length, resourceErrors: result.badResponses.length, consoleErrors: result.consoleErrors.length };
   });
   await check('optional Gate sound 404 cannot break normal entry, movement or return', async()=>{
-    // Isolated fresh page, exact nonessential module only; ordinary page's
-    // no-error assertion above remains unchanged. No native connection.
-    const probe=await context.newPage();
-    const errors=[];let cueRequests=0;
-    const optionalUrl=new URL('./gate-local-sound-pilot.mjs',url).href;
-    probe.setDefaultTimeout(5000);probe.setDefaultNavigationTimeout(20000);
-    probe.on('pageerror',error=>errors.push(String(error)));
-    await probe.route(optionalUrl,async route=>{
-      cueRequests++;
-      return route.fulfill({status:404,contentType:'text/plain',body:'Optional cue absent in isolated fixture'});
-    });
-    try{
-      assert.equal((await probe.goto(url,{waitUntil:'domcontentloaded'})).status(),200);
-      await probe.waitForFunction(()=>document.querySelector('#comfort-save-status')?.textContent.length>0,{},{timeout:20000});
-      await probe.waitForFunction(()=>document.querySelector('#preview-walk-mode')?.disabled===false,{},{timeout:20000});
-      assert.equal(cueRequests,0,'optional module cannot be requested during cold room initialization');
-      await probe.locator('#preview-walk-mode').click();
-      assert.match(await probe.locator('#preview-walk-location').innerText(),/^Holodeck/);
-      // Walk the existing authored corridor using the real preview buttons.
-      // Limit the test to the same bounded 36 cm steps used by the app.
-      for(let i=0;i<20;i++){
-        if((await probe.locator('#preview-walk-location').innerText()).startsWith('Gate Room'))break;
-        await probe.locator('[data-step="forward"]').click();
-      }
-      assert.match(await probe.locator('#preview-walk-location').innerText(),/^Gate Room/);
-      await probe.waitForFunction(()=>document.querySelector('#gate-preview-sound-status')?.textContent.includes('unavailable'));
-      assert.equal(cueRequests,1,'one optional request after physical room entry');
-      assert.equal(await probe.locator('#gate-preview-sound-once').isDisabled(),true);
-      assert.equal(await probe.locator('[data-step="back"]').isEnabled(),true);
-      await probe.locator('[data-step="back"]').click();
-      await probe.locator('#preview-view-reset').click();
-      assert.match(await probe.locator('#preview-walk-location').innerText(),/^Holodeck/);
-      await probe.locator('#preview-walk-mode').click();
-      assert.equal(await probe.locator('#preview-walk-mode').getAttribute('aria-pressed'),'false');
-      assert.deepEqual(errors,[],'expected module 404 must not produce an uncaught exception');
-      return {coldCueRequests:0,gateCueRequests:cueRequests,roomEntry:true,returnToHolodeck:true,muted:true};
-    }finally{await probe.close();}
+    // Real browser pointer modes select distinct existing production routes.
+    // Both pages remain in the same closed interception context; no native connection.
+    async function probeRoute(coarse){
+      const probe=await context.newPage(),errors=[];let cueRequests=0,cdp=null;
+      const optionalUrl=new URL('./gate-local-sound-pilot.mjs',url).href;
+      const walkSelector=coarse?'#preview-walk-mode':'#living-deck-walk';
+      const otherSelector=coarse?'#living-deck-walk':'#preview-walk-mode';
+      probe.setDefaultTimeout(5000);probe.setDefaultNavigationTimeout(20000);
+      probe.on('pageerror',error=>errors.push(String(error)));
+      await probe.route(optionalUrl,async route=>{
+        cueRequests++;
+        return route.fulfill({status:404,contentType:'text/plain',body:'Optional cue absent in isolated fixture'});
+      });
+      try{
+        if(coarse){cdp=await context.newCDPSession(probe);await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});}
+        assert.equal((await probe.goto(url,{waitUntil:'domcontentloaded'})).status(),200);
+        const pointer=await probe.evaluate(()=>({fine:matchMedia('(hover: hover) and (pointer: fine)').matches,coarse:matchMedia('(pointer: coarse)').matches,touches:navigator.maxTouchPoints}));
+        assert.equal(pointer.fine,!coarse,'Require actual browser pointer qualification, not app predicate override');
+        if(coarse){assert.equal(pointer.coarse,true);assert.ok(pointer.touches>0);}
+        await probe.waitForFunction(()=>document.querySelector('#comfort-save-status')?.textContent.length>0,{},{timeout:20000});
+        await probe.waitForFunction(selector=>document.querySelector(selector)?.disabled===false,walkSelector,{timeout:20000});
+        assert.equal(await probe.locator(otherSelector).isHidden(),true,'Non-admitted walking route must stay hidden');
+        assert.equal(cueRequests,0,'optional module cannot be requested during cold room initialization');
+        await probe.locator(walkSelector).click();
+        assert.match(await probe.locator('#preview-walk-location').innerText(),/^Holodeck/);
+        // Walk the existing authored corridor using real preview controls and bounded 36 cm steps.
+        for(let i=0;i<20;i++){
+          if((await probe.locator('#preview-walk-location').innerText()).startsWith('Gate Room'))break;
+          await probe.locator('[data-step="forward"]').click();
+        }
+        assert.match(await probe.locator('#preview-walk-location').innerText(),/^Gate Room/);
+        if(coarse){
+          await probe.waitForFunction(()=>document.querySelector('#gate-preview-sound-status')?.textContent.includes('unavailable'));
+          assert.equal(cueRequests,1,'one optional request after physical room entry');
+          assert.equal(await probe.locator('#gate-preview-sound-once').isDisabled(),true);
+        }else{
+          // Unified mode intentionally keeps the limited preview cue disabled.
+          assert.equal(cueRequests,0,'desktop unified route must not fetch the unadmitted limited-preview cue');
+          assert.equal(await probe.locator('#gate-preview-sound-once').isDisabled(),true);
+        }
+        assert.equal(await probe.locator('[data-step="back"]').isEnabled(),true);
+        await probe.locator('[data-step="back"]').click();
+        await probe.locator('#preview-view-reset').click();
+        assert.match(await probe.locator('#preview-walk-location').innerText(),/^Holodeck/);
+        await probe.locator(walkSelector).click();
+        assert.equal(await probe.locator(walkSelector).getAttribute('aria-pressed'),'false');
+        assert.deepEqual(errors,[],'expected module 404 must not produce an uncaught exception');
+        return {pointer,coldCueRequests:0,gateCueRequests:cueRequests,roomEntry:true,returnToHolodeck:true,muted:true};
+      }finally{if(cdp)await cdp.detach().catch(()=>{});await probe.close();}
+    }
+    const limited=await probeRoute(true),unified=await probeRoute(false);
+    return { ...limited, limited, unified };
   });
   await context.close();
 } catch (error) {
