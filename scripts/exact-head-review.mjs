@@ -41,9 +41,84 @@ function maskQuotedLiterals(source) {
   return output;
 }
 
+// Preserve the exact legacy /(^|prefix)\\/(?:escape|singleton)+\\/.../gm
+// replacement language, including its deliberately unchanged lexical limits.
+// The old escape and singleton branches overlap at a backslash, causing
+// exponential failed searches. Compute each greedy continuation once instead.
+// This is not a JavaScript lexer and does not qualify or change review policy.
+export function maskLegacyRegExpExecBounded(input) {
+  const source = String(input ?? '');
+  const length = source.length;
+  if (length > MAX_PATCH_BYTES) throw new RangeError('DYNAMIC_EXECUTION_EVIDENCE_BUDGET_EXHAUSTED');
+
+  // At each position, record the end of the first successful greedy
+  // continuation after a body token, or zero when no continuation matches.
+  // As in the old expression, a backslash may be an escape or a singleton.
+  const ends = new Int32Array(length + 2);
+  const lineTerminator = (char) => char === '\n' || char === '\r' || char === '\u2028' || char === '\u2029';
+  const whitespace = (char) => char !== undefined && /\s/.test(char);
+  const flag = (char) => char !== undefined && /[dgimsuvy]/.test(char);
+
+  function firstTokenAt(index) {
+    if (source[index] === '\\' && index + 1 < length && !lineTerminator(source[index + 1]) && ends[index + 2]) {
+      return ends[index + 2];
+    }
+    if (index < length && source[index] !== '/' && source[index] !== '\n' && ends[index + 1]) {
+      return ends[index + 1];
+    }
+    return 0;
+  }
+
+  function suffixAt(index) {
+    if (source[index] !== '/') return 0;
+    let cursor = index + 1;
+    while (flag(source[cursor])) cursor++;
+    if (!source.startsWith('.exec', cursor)) return 0;
+    cursor += 5;
+    while (whitespace(source[cursor])) cursor++;
+    return source[cursor] === '(' ? cursor + 1 : 0;
+  }
+
+  // Greedy repetition tries another body token before the suffix.
+  // The first-token requirement preserves the original "+" quantifier.
+  for (let index = length - 1; index >= 0; index--) {
+    ends[index] = firstTokenAt(index) || suffixAt(index);
+  }
+
+  const chunks = [];
+  let copied = 0;
+  for (let index = 0; index < length;) {
+    let slash = -1;
+    let end = 0;
+
+    // Preserve the original first, zero-width multiline-anchor alternative.
+    if ((index === 0 || lineTerminator(source[index - 1])) && source[index] === '/') {
+      end = firstTokenAt(index + 1);
+      if (end) slash = index;
+    }
+    if (!end && '=(:,['.includes(source[index])) {
+      let cursor = index + 1;
+      while (whitespace(source[cursor])) cursor++;
+      if (source[cursor] === '/') {
+        end = firstTokenAt(cursor + 1);
+        if (end) slash = cursor;
+      }
+    }
+    if (end) {
+      chunks.push(source.slice(copied, slash), 'REGEXP_EXEC(');
+      copied = end;
+      index = end;
+    } else {
+      index++;
+    }
+  }
+
+  chunks.push(source.slice(copied));
+  return chunks.join('');
+}
+
 function dynamicExecutionEvidence(patch) {
-  const added = addedPatchCode(patch)
-    .replace(/(^|[=(:,\[]\s*)\/(?:\\.|[^/\n])+\/[dgimsuvy]*\.exec\s*\(/gm, '$1REGEXP_EXEC(');
+  const added = maskLegacyRegExpExecBounded(addedPatchCode(patch));
   return maskQuotedLiterals(added);
 }
 
@@ -92,9 +167,16 @@ export function reviewExactHead({ repository, prNumber, baseSha, headSha, change
     if (/^\+\s*(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16})\s*$/m.test(patch)) {
       add('P0', 'SECRET_PATTERN', 'Potential credential or private key added.');
     }
-    const executableEvidence = dynamicExecutionEvidence(patch);
-    if (/(?:\beval\s*\(|\bnew\s+Function\s*\(|\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|fork)\s*\(|child_process\.(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|fork)\s*\(|shell:\s*true)/m.test(executableEvidence)) {
-      add('P2', 'DYNAMIC_EXECUTION', 'New dynamic or shell execution requires escalated review.');
+    try {
+      if (Buffer.byteLength(patch, 'utf8') > MAX_PATCH_BYTES) throw new RangeError('DYNAMIC_EXECUTION_EVIDENCE_BUDGET_EXHAUSTED');
+      const executableEvidence = dynamicExecutionEvidence(patch);
+      if (/(?:\beval\s*\(|\bnew\s+Function\s*\(|\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|fork)\s*\(|child_process\.(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|fork)\s*\(|shell:\s*true)/m.test(executableEvidence)) {
+        add('P2', 'DYNAMIC_EXECUTION', 'New dynamic or shell execution requires escalated review.');
+      }
+    } catch {
+      // Incomplete evidence cannot clear a finding. Keep the same P2 escalation
+      // class, in addition to any existing PATCH_TOO_LARGE or other findings.
+      add('P2', 'DYNAMIC_EXECUTION', 'Dynamic execution evidence could not be established within the bounded scanner; escalated review is required.');
     }
   }
 
