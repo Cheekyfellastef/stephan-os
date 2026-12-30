@@ -94,7 +94,7 @@ test('actual fixed route code rejects machine and unknown compiled variants befo
   assert.ok(start>=0&&end>start);
   const actual=source.slice(start,end);
   // Use the coordinator's actual built-in imports for each isolated module.
-  const builtinImports=source.split('\n').filter(line=>
+  const builtinImports=source.split(/\r?\n/).filter(line=>
     /^import \{ [\w, ]+ \} from 'node:(crypto|util)';$/.test(line));
   assert.equal(builtinImports.length,2);
   const stub=builtinImports.join('\n')+'\n'+`
