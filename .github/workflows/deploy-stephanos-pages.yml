@@ -190,8 +190,8 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: _site
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Deploy current main to GitHub Pages
         id: deployment
