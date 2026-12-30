@@ -115,3 +115,122 @@ test('decorative delay removed only after existing startup completion; tile fall
   assert.match(main, /await validateApps\(projects, validationContext\)[\s\S]*await loadModules\(context\)[\s\S]*markStartupSettled\(\)/);
   assert.doesNotMatch(main, /boot\.style\.display = "none";\s*\}, 1200\)/);
 });
+
+// Deterministic virtual fetch clock: no actual network or wall-clock speed claim.
+function virtualFixture(index, plan = {}, emitFailure = '') {
+  const calls = [], events = [], queue = [];
+  let now = 0, active = 0, maxActive = 0;
+  const response = (status, body) => ({ ok: status >= 200 && status < 300, status, statusText: '', text: async () => JSON.stringify(body) });
+  async function flush() { for (let i = 0; i < 30; i++) await Promise.resolve(); }
+  const fetch = (path, options = {}) => {
+    calls.push({ path, options, start: now });
+    if (path === './apps/index.json') return Promise.resolve(response(200, index));
+    const [, folder, leaf] = path.match(/^\.\/apps\/([^/]+)\/(.*)$/) || [];
+    assert.ok(folder, path);
+    const config = plan[folder] || {};
+    const duration = config.delay ?? 1;
+    active++;
+    maxActive = Math.max(maxActive, active);
+    return new Promise((resolve, reject) => {
+      queue.push({ due: now + duration, settle() {
+        active--;
+        if (leaf === 'app.json' && config.error) reject(new Error(config.error));
+        else if (leaf === 'app.json') resolve(response(200, { ...appManifest(folder), ...(config.manifest || {}) }));
+        else if (config.missingEntry && leaf === 'index.html') resolve(response(404, {}));
+        else resolve(response(200, {}));
+      } });
+    });
+  };
+  async function advance() {
+    await flush();
+    if (!queue.length) return false;
+    const next = Math.min(...queue.map(row => row.due));
+    now = next;
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (queue[i].due === next) queue.splice(i, 1)[0].settle();
+    }
+    await flush();
+    return true;
+  }
+  async function run() {
+    const oldFetch = globalThis.fetch, oldLog = console.log;
+    globalThis.fetch = fetch; console.log = () => {};
+    let result;
+    try {
+      const task = discoverApps({ eventBus: { emit: (kind, payload) => {
+        events.push([kind, payload]);
+        if (kind === emitFailure) throw new Error('fixture diagnostic sink failure');
+      } } })
+        .then(value => { result = { value, elapsed: now }; }, error => { result = { error, elapsed: now }; });
+      for (let i = 0; i < 100 && !result; i++) {
+        await advance();
+      }
+      assert.ok(result, 'virtual discovery completed');
+      await task;
+      // Let already-admitted independent reads settle before restoring globals.
+      for (let i = 0; i < 100 && (active || queue.length); i++) await advance();
+      assert.equal(active, 0);
+      return result;
+    } finally {
+      // Never restore real fetch while this fixture may still own unsettled reads.
+      for (let i = 0; i < 100 && (active || queue.length); i++) await advance();
+      await flush();
+      if (result && active === 0 && queue.length === 0) globalThis.fetch = oldFetch;
+      else globalThis.fetch = async () => { throw new Error('unsettled virtual discovery fixture'); };
+      console.log = oldLog;
+    }
+  }
+  return { run, calls, events, maxActive: () => maxActive };
+}
+
+test('rolling registrations fill idle slots before an unrelated slow registration completes', async () => {
+  const index = ['slow-a','b','c','d','slow-e','f','g','h'];
+  const h = virtualFixture(index, { 'slow-a': { delay: 20 }, 'slow-e': { delay: 20 } });
+  const result = await h.run();
+  assert.ok(result.value);
+  const folders = result.value.apps.filter(app => app.folder !== 'stephanos').map(app => app.folder);
+  assert.deepEqual(folders, index);
+  assert.equal(h.maxActive(), 4);
+  assert.equal(h.calls.length, 17, 'one index plus manifest and entry per app; no extra requests');
+  assert.equal(h.calls.find(call => call.path === './apps/slow-e/app.json').start, 2);
+  // Two long registrations would occupy separate 40-tick batches under the
+  // previous fixed barrier (80 ticks). The rolling pool overlaps them.
+  assert.equal(result.elapsed, 42);
+  assert.deepEqual(result.value.validationReport, { total: 8, loaded: 9, invalid: 0, issues: [] });
+  for (const folder of index) {
+    const manifest = h.calls.find(call => call.path === `./apps/${folder}/app.json`);
+    const entry = h.calls.find(call => call.path === `./apps/${folder}/index.html`);
+    assert.equal(manifest.options.cache, 'no-store');
+    assert.equal(manifest.options.headers['Cache-Control'], 'no-cache');
+    assert.equal(entry.options.method, 'HEAD');
+    assert.equal(entry.options.cache, 'no-store');
+  }
+});
+
+test('observed later rejection stops new admissions but preserves the first indexed fatal error', async () => {
+  const index = ['first-error','later-error','c','d','slow-e','slow-f','never-g','never-h'];
+  const h = virtualFixture(index, {
+    'first-error': { delay: 10, error: 'first indexed error' },
+    'later-error': { delay: 5, error: 'later observed first' },
+    'slow-e': { delay: 20 }, 'slow-f': { delay: 20 },
+  });
+  const result = await h.run();
+  assert.match(result.error?.message || '', /first indexed error/);
+  assert.equal(result.elapsed, 10);
+  assert.ok(h.calls.some(call => call.path === './apps/slow-e/app.json'));
+  assert.ok(!h.calls.some(call => call.path.includes('/never-')));
+  assert.ok(!h.events.some(([kind]) => kind === 'app:discovery_complete'));
+  assert.ok(h.maxActive() <= 4);
+});
+
+test('ordered diagnostic sink failure stops subsequent registration admission and preserves the original error', async () => {
+  const index = ['bad','slow-b','slow-c','slow-d','slow-e','never-f','never-g'];
+  const h = virtualFixture(index, {
+    bad: { missingEntry: true }, 'slow-b': { delay: 20 }, 'slow-c': { delay: 20 },
+    'slow-d': { delay: 20 }, 'slow-e': { delay: 20 },
+  }, 'app:diagnostic');
+  const result = await h.run();
+  assert.match(result.error?.message || '', /fixture diagnostic sink failure/);
+  assert.ok(!h.calls.some(call => call.path.includes('/never-')));
+  assert.ok(!h.events.some(([kind]) => kind === 'app:discovery_complete'));
+});

@@ -151,15 +151,16 @@ test('old owner, old renderer, pagehide, XR, busy, context loss, hidden and exis
 test('unexpected synchronous drawing failure reports unavailable without retry',async()=>{const f=fixture();f.ctx.drawPreview=()=>{f.ctx.draws.push('attempt');throw Error('draw')};await f.finish();assert.deepEqual(f.ctx.draws,['attempt']);assert.deepEqual(f.ctx.status,['unavailable']);assert.equal(f.scheduled(),0);});
 }
 
-test('v40 refuses activation after missing any exact Gate core asset, preserving v39 cache',async()=>{
+test('v41 refuses activation after missing any exact Gate core asset, preserving v39 and v40 caches',async()=>{
  const src=source('service-worker.js').toString('utf8'),names=['./gate-exterior-owner.mjs','./gate-exterior-batch.mjs','./oneill-pass-plan.mjs','./procedural-oneill.mjs'];
  for(const missing of names){
-  const listeners={},events=[],prior=new Map([['old-shell','retained-v39']]),stores=new Map([['stephanos-spatial-workspace-v1-preview-camera-v39',prior]]);
+  const listeners={},events=[],prior=new Map([['old-shell','retained-v39']]),prior40=new Map([['old-shell','retained-v40']]),stores=new Map([['stephanos-spatial-workspace-v1-preview-camera-v39',prior],['stephanos-spatial-workspace-v1-preview-camera-v40',prior40]]);
   vm.runInNewContext(src,{URL,self:{location:new URL('https://fixture.invalid/apps/spatial-bridge/service-worker.js'),addEventListener:(n,f)=>listeners[n]=f,skipWaiting(){events.push('skip')},clients:{claim(){events.push('claim')}}},
    caches:{keys:async()=>[...stores.keys()],delete:async n=>{events.push(n);return stores.delete(n)},open:async n=>{const candidate=new Map;stores.set(n,candidate);return {addAll:async a=>{for(const x of names)assert.ok(a.includes(x));if(a.includes(missing))throw Error('missing asset');for(const x of a)candidate.set(x,true)},add:async()=>{}}}}});
   let promise;listeners.install({waitUntil:p=>promise=p});await assert.rejects(promise,/missing asset/);
   assert.deepEqual(events,[]);assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v39'),prior);assert.equal(prior.get('old-shell'),'retained-v39');
-  assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v40').size,0);
+  assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v40'),prior40);assert.equal(prior40.get('old-shell'),'retained-v40');
+  assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v41').size,0);
  }
  assert.doesNotMatch(src,/\.f32le/);
 });
