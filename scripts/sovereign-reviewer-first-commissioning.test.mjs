@@ -281,7 +281,7 @@ test('release plan covers Git custody before either worker receives signing mate
 });
 
 test('machine-separated plan evidence remains held even for a plausible exact review',async()=>{
-  const {inspectMachineSeparatedReleasePlanV1:inspectMachine}=await import('./sovereign-reviewer-first-commissioning.mjs');
+  const {inspectMachineSeparatedReleasePlanV1:inspectMachine}=await import('./tests/ReviewerMachineEvidenceFixtureV1.mjs');
   const {buildIndependentReviewArtifact}=await import('../shared/agents/operatorMergeReviewArtifactV1.mjs');
   const plan={route:'MACHINE_SEPARATED_PLAN_EVIDENCE',repository:'Cheekyfellastef/stephan-os',
     repositoryId:'1179385578',mode:'PROVISION',sourceHead:'a'.repeat(40),sourceTree:'b'.repeat(40),
@@ -342,7 +342,7 @@ test('machine-separated plan evidence remains held even for a plausible exact re
 
 
 test('machine cryptographic evidence fixture verifies both native purposes, never authority',async()=>{
-  const {verifyMachineSeparatedEvidenceBytesV1:verifyEvidence}=await import('./sovereign-reviewer-first-commissioning.mjs');
+  const {verifyMachineSeparatedEvidenceBytesV1:verifyEvidence}=await import('./tests/ReviewerMachineEvidenceFixtureV1.mjs');
   const {buildIndependentReviewArtifact}=await import('../shared/agents/operatorMergeReviewArtifactV1.mjs');
   const {generateKeyPairSync,createHash,sign}=await import('node:crypto');
   const hash=x=>createHash('sha256').update(x).digest('hex');
