@@ -48,7 +48,7 @@ foreach ($case in @(
     $settings = Join-Path $folder 'fixture-nondefault-settings.json'
     $settingsText = '{"theme":"dark","alias":"fixture-existing-alias","timeout":31}'
     [IO.File]::WriteAllText($settings,$settingsText)
-    $settingsBefore = (Get-FileHash -LiteralPath $settings -Algorithm SHA256).Hash
+    $settingsBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($settings))
     try {
         if ($script:scenario -eq 'busy') { [IO.File]::WriteAllText($marker,'owned') }
         try { $actual = Invoke-ChatRecovery $fixture } catch { $actual = $_.Exception.Message }
@@ -74,7 +74,7 @@ foreach ($case in @(
         if ($script:scenario -in @('unknown','bad-readback')) {
             if ((Invoke-ChatRecovery $fixture) -cne 'CUSTODY_BUSY' -or $script:calls -ne 1) { throw 'duplicate' }
         }
-        if ((Get-FileHash -LiteralPath $settings -Algorithm SHA256).Hash -cne $settingsBefore -or
+        if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($settings)) -cne $settingsBefore -or
             [IO.File]::ReadAllText($settings) -cne $settingsText) { throw 'wrapper changed nondefault fixture settings' }
     } finally {
         [IO.File]::Delete($marker)
