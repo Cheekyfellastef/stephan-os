@@ -222,6 +222,9 @@ $form.Text='Stephanos | Review core daemon changes before public release'
 $form.Width=940
 $form.Height=660
 $form.StartPosition='CenterScreen'
+$form.ShowInTaskbar=$true
+$form.TopMost=$true
+$form.WindowState='Normal'
 $box=New-Object Windows.Forms.TextBox
 $box.Multiline=$true
 $box.ReadOnly=$true
@@ -244,6 +247,11 @@ $form.Controls.Add($box)
 $form.Controls.Add($buttons)
 $form.CancelButton=$cancel
 $form.ActiveControl=$cancel
+$form.Add_Shown({
+  $form.BringToFront()
+  $form.Activate()
+  [void]$cancel.Focus()
+})
 $clock=New-Object Windows.Forms.Timer
 $clock.Interval=90000
 $clock.Add_Tick({$form.Close()})
@@ -265,7 +273,7 @@ function preserveCoreDaemon(c) {
     const run=(exe,args,input='',timeout=9000)=>{
       if (Date.now()+timeout>=Date.parse(c.expiresAt)) throw Error();
       const r=spawnSync(exe,args,{input,cwd:root,env:exe===git?gitEnv:env,
-        timeout,maxBuffer:1024*1024,windowsHide:true,shell:false});
+        timeout,maxBuffer:1024*1024,windowsHide:exe!==powershell,shell:false});
       if (r.status!==0 || r.error || r.signal) throw Error();
       return r.stdout;
     };
