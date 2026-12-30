@@ -948,6 +948,18 @@ const commanderPollingTarget={
   ]
 };
 const commanderPollingSubject="#2573 integrated bounded held Commander transition polling qualified Windows-authority specialist review for #3865.";
+// One history-preserving successor of the already sealed #3865 only. Pins
+// refer to actual protected and independently reviewed objects, not aliases.
+const commanderPollingSuccessor=Object.freeze({
+  reviewedHead:'ad3895662ae77990b3ea010e5a9858aaf785e173',
+  reviewedBase:'77bd7963af29422ab553c064ffcb48573dfd1c33',
+  prePolicyMain:'18c5f3bb8958463f9c1196c0897c2a322550144d',
+  reviewedRequestId:8237940952,
+  reviewedResponseId:8237960183,
+  reviewedResponseAt:'2026-12-30T23:26:42Z',
+  specialistPayloadSha256:'35e7264f2dc1321d12dcd6c1b2718c43e9242e24d6aa01c19439dc36ffe5cb79',
+});
+const commanderPollingSuccessorSubject="#2573 one-time non-force successor held Commander transition polling qualified Windows-authority specialist review for #3865.";
 const selectorTarget={
   "prNumber": 3858,
   "branch": "dot/1574-native-profile-selector-disabled-20261230",
@@ -1036,7 +1048,7 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(target===commanderPollingTarget) {
     if((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
-    return ['@codex review','',commanderPollingSubject,
+    return ['@codex review','',commanderPollingSuccessorProofs.has(integration)?commanderPollingSuccessorSubject:commanderPollingSubject,
       'Review the complete exact-head diff including unchanged fixed executable provenance, existing held Commander transition ownership and refusal semantics, bounded polling intervals and deadline, unchanged native maintenance custody and actual Windows fixtures.',
       'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
       'Source review only. No live dispatch, lock retirement, process start or restart, installer, credential, trust change, merge or deployment.'].join('\n');
@@ -1126,9 +1138,21 @@ export function adjudicateFirstInstall(input) {
   if(!original.required || original.valid || !(now>=windowStart && now<windowEnd)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  const successor=commanderPolling?commanderPollingSuccessorProofs.get(input.integration):null;
   if(commanderPolling) {
-    if(!verifiedIntegration(input.integration,3865,input.sourceHead,input.baseSha) ||
-       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+    if(!verifiedIntegration(input.integration,3865,input.sourceHead,input.baseSha)) return original;
+    if(successor) {
+      // Reconstruct the exact previously sealed specialist payload from live
+      // authenticated GitHub comments via the unchanged adjudicator. It is
+      // historical evidence only; never reuse its clean analysis or authority.
+      const prior=adjudicateFirstInstall({...input,sourceHead:commanderPollingSuccessor.reviewedHead,
+        baseSha:commanderPollingSuccessor.reviewedBase,integration:successor.prior});
+      if(!prior.valid || prior.artifact?.payloadSha256!==commanderPollingSuccessor.specialistPayloadSha256 ||
+         prior.artifact?.request?.id!==commanderPollingSuccessor.reviewedRequestId ||
+         prior.artifact?.response?.id!==commanderPollingSuccessor.reviewedResponseId ||
+         input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+           c.body.startsWith('@codex review\n\n'+commanderPollingSuccessorSubject)).length!==1) return original;
+    } else if(input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
          c.body.startsWith('@codex review\n\n'+commanderPollingSubject)).length!==1) return original;
   }
   if(coreObserver) {
@@ -1198,17 +1222,21 @@ export function adjudicateFirstInstall(input) {
   if(!Number.isSafeInteger(owner.id) || owner.id<=0 || owner.user?.login!=='Cheekyfellastef' || owner.user.id!==267490109 ||
      owner.user.type!=='User' || owner.author_association!=='OWNER' ||
      owner.created_at!==owner.updated_at || !(Date.parse(owner.created_at)>=windowStart))return original;
+  if(successor && (owner.id<=commanderPollingSuccessor.reviewedResponseId ||
+      Date.parse(owner.created_at)<=successor.policyCommittedAtMs)) return original;
   const checked=adjudicateQualifiedSpecialistReview({...input,reviews:[],codexRequired:true});
   const artifact=checked.artifact;
   if(!checked.valid || artifact?.request?.id!==owner.id ||
      artifact.request.body!==request || artifact.response?.resolvedCommitId!==input.sourceHead ||
      !(Date.parse(artifact.response.createdAtUtc)<=now))return original;
+  if(successor && artifact.response.id<=commanderPollingSuccessor.reviewedResponseId) return original;
   return checked;
 }
 
 // An approved PR branch can fast-forward to a merge of the fixed source
 // and live main. Never use ancestry alone as proof of identical changes.
 const integrationProofs = new WeakSet();
+const commanderPollingSuccessorProofs = new WeakMap();
 const qualificationBase = '487e524322210174a5aeff3acb017baa6f7ff5b5';
 const gitId = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const sameEntry = (a,b) => a?.sha === b?.sha && a?.type === b?.type && a?.mode === b?.mode;
@@ -1258,13 +1286,47 @@ export async function verifyFirstInstallIntegration(input, readGit) {
     }
     return true;
   }
+  // Only a direct protected policy-only child of the pinned post-Core main
+  // may form the successor base. Other movement is a hold, not new authority.
+  async function verifyCommanderPolicyDirectory(prefix,roots) {
+    const [before,after]=await Promise.all(roots.map(directory));
+    const policyPaths=['scripts/first-install-specialist-scope.test.mjs','shared/agents/qualifiedSpecialistReviewV1.mjs'];
+    const expected=new Set(policyPaths.filter(f=>f.startsWith(prefix)).map(f=>f.slice(prefix.length).split('/')[0]));
+    for(const name of new Set([...before.keys(),...after.keys(),...expected])) {
+      const path=prefix+name, a=before.get(name), b=after.get(name);
+      if(!expected.has(name)) { if(!sameEntry(a,b)) return false; }
+      else if(policyPaths.includes(path)) {
+        if(a?.type!=='blob'||b?.type!=='blob'||a.mode!=='100644'||b.mode!=='100644'||sameEntry(a,b))return false;
+      } else {
+        if(![a,b].every(e=>e?.type==='tree'&&e.mode==='040000')||
+           !await verifyCommanderPolicyDirectory(path+'/',[a.sha,b.sha]))return false;
+      }
+    }
+    return true;
+  }
   try {
     const commits = await Promise.all([target.qualificationBase ?? qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
     const parents = commits[3].parents;
-    if (parents?.length !== 2 || parents[0]?.sha !== target.sourceHead || parents[1]?.sha !== baseSha ||
+    if (parents?.length !== 2 || parents[1]?.sha !== baseSha ||
         !await verifyDirectory('',commits.map(c=>c.tree.sha))) return null;
+    let successor=null;
+    if(parents[0]?.sha!==target.sourceHead) {
+      if(prNumber!==3865 || parents[0]?.sha!==commanderPollingSuccessor.reviewedHead ||
+         sourceHead===commanderPollingSuccessor.reviewedHead ||
+         commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==commanderPollingSuccessor.prePolicyMain) return null;
+      const policyCommittedAtMs=Date.parse(commits[2].committer?.date);
+      if(!Number.isFinite(policyCommittedAtMs) || policyCommittedAtMs<=Date.parse(commanderPollingSuccessor.reviewedResponseAt) ||
+         policyCommittedAtMs>=Date.parse('2026-12-31T23:05:53Z')) return null;
+      const prePolicy=await read('commits',commanderPollingSuccessor.prePolicyMain);
+      if(!await verifyCommanderPolicyDirectory('',[prePolicy.tree.sha,commits[2].tree.sha]))return null;
+      const prior=await verifyFirstInstallIntegration({...input,sourceHead:commanderPollingSuccessor.reviewedHead,
+        baseSha:commanderPollingSuccessor.reviewedBase},readGit);
+      if(!verifiedIntegration(prior,3865,commanderPollingSuccessor.reviewedHead,commanderPollingSuccessor.reviewedBase))return null;
+      successor=Object.freeze({prior,policyCommittedAtMs});
+    }
     const proof = Object.freeze({prNumber,sourceHead,baseSha});
     integrationProofs.add(proof);
+    if(successor) commanderPollingSuccessorProofs.set(proof,successor);
     return proof;
   } catch { return null; }
 }

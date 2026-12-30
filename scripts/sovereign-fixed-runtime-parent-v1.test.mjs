@@ -148,3 +148,191 @@ Write-Output 'RUNTIME_FRAME_ESCAPED_KEY_REGRESSION_PASS_6_OF_6'`;
     {cwd:fileURLToPath(new URL('../',import.meta.url)),encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:65536});
   assert.match(output,/RUNTIME_FRAME_ESCAPED_KEY_REGRESSION_PASS_6_OF_6/);
 });
+
+
+test('Core native orphan input prerequisite is private read-only and never dispatches recovery',()=>{
+  const host=readFileSync(fileURLToPath(new URL('./windows/SovereignFixedRuntimeHostV1.cs',import.meta.url)),'utf8');
+  const job=readFileSync(fileURLToPath(new URL('./windows/SovereignFixedRuntimeJobV1.cs',import.meta.url)),'utf8');
+  const identity=readFileSync(fileURLToPath(new URL('./windows/SovereignFixedRuntimeIdentityV1.cs',import.meta.url)),'utf8');
+  const from=job.indexOf('sealed class CoreOrphanLockRecordV1'),to=job.indexOf('static uint RuntimeConsoleCreationFlagV1(',from);
+  const idFrom=identity.indexOf('static string CoreOrphanFixedLockPathV1('),idTo=identity.indexOf('static DateTime RuntimeInstantV1(',idFrom);
+  assert.ok(from>0&&to>from&&idFrom>0&&idTo>idFrom);
+  // Reviewed helpers are relocated across two existing partial compile units.
+  // No change to the fixed Host or original 32KiB source admission limit.
+  for(const nativeSource of [host,job,identity])assert.ok(Buffer.byteLength(nativeSource,'utf8')<=32768);
+  const c=identity.slice(idFrom,idTo)+job.slice(from,to), rest=host+job.slice(0,from)+job.slice(to)+identity.slice(0,idFrom)+identity.slice(idTo);
+  assert.match(c,/static string CoreOrphanFixedLockPathV1\(FixedRuntimeIdentityPinsV1 installed\)[^]*RuntimeSourceRootV1[^]*AppData\\Local\\Stephanos\\stephanos-core-daemon\.lock\.json/);
+  assert.match(c,/principal.User.Value==installed.OperatorSid[^]*WindowsBuiltInRole\.Administrator[^]*ProfileList[^]*DoNotExpandEnvironmentNames/);
+  assert.match(identity,/principal.User.Value!=pending.OperatorSid[^]*RUNTIME_NORMAL_OPERATOR_REQUIRED[^]*pins.OperatorSid=pending.OperatorSid/);
+  assert.match(c,/ParseCoreOrphanLockRecordV1\(byte\[\] raw\)[^]*UTF8Encoding\(false,true\)[^]*\\A\\\{[^]*\\z/);
+  assert.match(c,/links==1[^]*sizeLow<=4096/);
+  assert.match(c,/RuntimePinParentsV1\(path,pins\)[^]*CreateFileW\(path,0x80000000u,1u,IntPtr.Zero,3,0x00200000,IntPtr.Zero\)/);
+  assert.match(c,/Process32FirstW\(snapshot,ref row\)[^]*Marshal.GetLastWin32Error\(\)==18/);
+  assert.match(c,/RuntimeOpenProcessV1\(0x101000,false,row.Key\)[^]*RuntimeProcessTimesV1[^]*WaitForSingleObject\(process,0\)==0x102/);
+  assert.match(c,/before.ContainsKey\(record.Pid\)[^]*after.ContainsKey\(record.Pid\)[^]*CoreOrphanCensusStableV1\(before,after\)/);
+  assert.match(c,/started<boot\|\|DateTime.FromFileTimeUtc\(first.creation\)<started/);
+  assert.match(c,/CoreOrphanFileStableV1\(first,second\)[^]*RuntimeHashV1\(raw\)!=RuntimeHashV1\(again\)/);
+  assert.match(c,/State="HOLD"/);
+  for(const flag of ['NativeEvidenceAuthenticated','HistoricalOwnerBirthAuthenticated','CoreAbsentProven','ExclusiveNativeFileCustodyProven','LockRetirementAllowed','CoreStartAllowed','RecoveryAuthority'])
+    assert.match(c,new RegExp(flag+'=false'));
+  assert.doesNotMatch(c,/\b(File\.Write|File\.Delete|File\.Move|Directory\.CreateDirectory|TerminateJobObject|CreateProcessW|SetFileInformationByHandle|WriteFile|RuntimePinFixedExecutableV1)\s*\(/);
+  assert.doesNotMatch(rest,/ObserveCoreOrphanInputsFromInstalledIdentityV1/);
+});
+test('Windows same-boot orphan source prerequisites refuse opaque malformed and unstable observations without live calls',{skip:process.platform!=='win32'},()=>{
+  const script=String.raw`$ErrorActionPreference='Stop'
+$root=(Get-Location).Path
+$names=@('SovereignCoreJobCustodyV1.cs','SovereignFixedRuntimeJobV1.cs','SovereignFixedRuntimeIdentityV1.cs','SovereignFixedRuntimeAuthorityV1.cs','SovereignFixedRuntimeHostV1.cs','SovereignFixedRuntimeSourceV1.cs')
+$src=($names|ForEach-Object{[IO.File]::ReadAllText((Join-Path $root ('scripts\windows\'+$_)))}) -join [Environment]::NewLine
+$fixtureBridge=@'
+public static class CoreOrphanNativeAncestorFixtureV1 {
+ public static void Check(string path,bool expectedHeld) {
+  var method=typeof(Stephanos.Sovereign.CoreJobCustodyV1).GetMethod("PinDirectoryChain",
+   System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+  if(method==null)throw new System.InvalidOperationException("FIXTURE_PIN_METHOD_MISSING");
+  var pins=new System.Collections.Generic.List<Microsoft.Win32.SafeHandles.SafeFileHandle>();
+  try {
+   bool held=false;
+   try{method.Invoke(null,new object[]{path,pins});}
+   catch(System.Reflection.TargetInvocationException e){
+    if(!(e.InnerException is System.IO.IOException)||e.InnerException.Message!="CORE_DIRECTORY_CUSTODY_UNAVAILABLE")throw;
+    held=true;
+   }
+   if(expectedHeld ? !held : held||pins.Count==0)
+    throw new System.InvalidOperationException(expectedHeld?"ACTUAL_REPARSE_ANCESTOR_ACCEPTED":"ACTUAL_ANCESTOR_PINS_ABSENT");
+  } finally{for(int i=pins.Count-1;i>=0;i--)pins[i].Dispose();}
+ }
+}
+'@
+Add-Type -TypeDefinition ($src + [Environment]::NewLine + $fixtureBridge) -ReferencedAssemblies 'System.Web.Extensions','System.Core','System.Management'
+$t=[Stephanos.Sovereign.CoreJobCustodyV1]
+$flags=[Reflection.BindingFlags]'NonPublic,Static'
+$parse=$t.GetMethod('ParseCoreOrphanLockRecordV1',$flags)
+$valid='{"schemaVersion":"stephanos.core-daemon-lock.v1","pid":4102,"sourceHead":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","startedAtUtc":"2026-01-02T03:04:05.006Z"}'
+function Parse([string]$s) { $params=[object[]]::new(1);$params[0]=[Text.Encoding]::UTF8.GetBytes($s);return $parse.Invoke($null,$params) }
+if($null -eq (Parse $valid)){throw 'EXACT_LOCK_REFUSED'}
+foreach($bad in @(
+ ($valid.Replace('"pid":4102','"pid":0'))
+ ($valid.Replace('"pid":4102','"pid":4294967296'))
+ ($valid.Replace('"pid":4102','"pid":4,"pid":4102'))
+ ($valid.Replace('T03:','T99:'))
+ ($valid+' ')
+ ($valid.Replace('"pid":4102','"pid":"4102"'))
+ ($valid.Replace('stephanos.core-daemon-lock.v1','other.schema'))
+ ($valid.Replace('2026-01-02','2026-02-31'))
+)){
+ if($null -ne (Parse $bad)){throw 'MALFORMED_LOCK_ACCEPTED'}
+}
+$shape=$t.GetMethod('CoreOrphanFileShapeV1',$flags)
+function Shape([uint32]$a,[uint32]$links,[uint32]$hi,[uint32]$lo,[uint32]$vol,[uint32]$idxHi,[uint32]$idxLo) {
+ return [bool]$shape.Invoke($null,[object[]]@($a,$links,$hi,$lo,$vol,$idxHi,$idxLo))
+}
+if(-not (Shape 32 1 0 156 123 0 45)){throw 'SINGLE_FILE_SHAPE_REFUSED'}
+if((Shape 32 2 0 156 123 0 45) -or (Shape 1024 1 0 156 123 0 45) -or (Shape 16 1 0 156 123 0 45) -or (Shape 32 1 0 4097 123 0 45) -or (Shape 32 1 0 156 123 0 0) -or (Shape 32 1 0 156 0 0 45)){throw 'UNSAFE_FILE_SHAPE_ACCEPTED'}
+$image=$t.GetMethod('CoreOrphanImageBirthShapeV1',$flags)
+function Image([string]$name,[string]$path,[long]$birth,[long]$boot,[long]$capture){
+ return [bool]$image.Invoke($null,[object[]]@($name,$path,$birth,$boot,$capture))
+}
+$fixed='C:\Program Files\nodejs\node.exe'
+if(-not (Image 'node.exe' $fixed 20 10 40)){throw 'FIXED_IMAGE_SHAPE_REFUSED'}
+if((Image 'node.exe' 'C:\Temp\node.exe' 20 10 40) -or (Image 'node.exe' $fixed 9 10 40) -or (Image 'node.exe' $fixed 41 10 40) -or (Image 'other.exe' $fixed 20 10 40) -or (Image 'node.exe' $fixed 0 10 40)){throw 'OPAQUE_OR_RACED_IMAGE_ACCEPTED'}
+$same=$t.GetMethod('CoreOrphanCensusStableV1',$flags)
+$a=[Collections.Generic.Dictionary[uint32,string]]::new();$a.Add(1,'node.exe');$a.Add(2,'other.exe')
+$b=[Collections.Generic.Dictionary[uint32,string]]::new();$b.Add(2,'other.exe');$b.Add(1,'node.exe')
+if(-not $same.Invoke($null,[object[]]@($a,$b))){throw 'STABLE_CENSUS_REFUSED'}
+$b[1]='renamed.exe';if($same.Invoke($null,[object[]]@($a,$b))){throw 'CHANGED_IMAGE_ACCEPTED'}
+$b.Remove(1)|Out-Null;if($same.Invoke($null,[object[]]@($a,$b))){throw 'CHANGED_MEMBERSHIP_ACCEPTED'}
+$nullObs=$t.GetMethod('ObserveCoreOrphanInputsFromInstalledIdentityV1',$flags).Invoke($null,[object[]]@(,$null))
+foreach($f in @('NativeEvidenceAuthenticated','HistoricalOwnerBirthAuthenticated','CoreAbsentProven','ExclusiveNativeFileCustodyProven','LockRetirementAllowed','CoreStartAllowed','RecoveryAuthority')){
+ if($nullObs.GetType().GetField($f,[Reflection.BindingFlags]'Instance,NonPublic').GetValue($nullObs)){throw 'AUTHORITY_MINTED'}
+}
+if($nullObs.GetType().GetField('Reason',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($nullObs) -cne 'CORE_NATIVE_INSTALLED_IDENTITY_REQUIRED'){throw 'NULL_IDENTITY_DID_NOT_HOLD'}
+# Actual isolated native file/ancestor handle witness. None of these paths is
+# the canonical Core path; never invoke the installed-profile observer.
+$create=$t.GetMethod('CreateFileW',$flags)
+$read=$t.GetMethod('ReadCoreOrphanLockPinnedV1',$flags)
+$stable=$t.GetMethod('CoreOrphanFileStableV1',$flags)
+function OpenFixtureLock([string]$name,[uint32]$access,[uint32]$share,[uint32]$attributes){
+ return $create.Invoke($null,[object[]]@($name,$access,$share,[IntPtr]::Zero,[uint32]3,$attributes,[IntPtr]::Zero))
+}
+function HasFixtureException($errorRecord,[type]$expectedType,[string]$message=''){
+ $e=$errorRecord.Exception
+ for($i=0;$null -ne $e -and $i -lt 8;$i++){
+  if($expectedType.IsAssignableFrom($e.GetType()) -and ($message -eq '' -or $e.Message -eq $message)){return $true}
+  $e=$e.InnerException
+ }
+ return $false
+}
+function ReadFixtureLock([IO.FileStream]$stream){
+ $p=[object[]]::new(2);$p[0]=$stream
+ $bytes=[byte[]]$read.Invoke($null,$p)
+ return [pscustomobject]@{Bytes=$bytes;Info=$p[1]}
+}
+$fixtureRoot=Join-Path ([IO.Path]::GetTempPath()) ('StephanosCoreNativeEvidenceFixture-'+[Guid]::NewGuid().ToString('N'))
+if([IO.Directory]::Exists($fixtureRoot)){throw 'TEMP_FIXTURE_COLLISION'}
+[IO.Directory]::CreateDirectory($fixtureRoot)|Out-Null
+$fixtureFile=Join-Path $fixtureRoot 'lock.json'
+$fixtureAlias=Join-Path $fixtureRoot 'link.json'
+$fixtureLeaf=[IO.Path]::Combine([string]$fixtureRoot,'leaf')
+$fixtureJunction=[IO.Path]::Combine([string]$fixtureRoot,'junction')
+try {
+ [IO.File]::WriteAllBytes($fixtureFile,[Text.Encoding]::UTF8.GetBytes($valid))
+ $h=OpenFixtureLock $fixtureFile 2147483648 1 2097152
+ try {
+  if($h.IsInvalid){throw 'ACTUAL_NATIVE_READ_PIN_FAILED'}
+  $stream=[IO.FileStream]::new($h,[IO.FileAccess]::Read,4096,$false)
+  try {
+   $first=ReadFixtureLock $stream;$second=ReadFixtureLock $stream
+   $expected=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($valid))
+   if([Convert]::ToBase64String($first.Bytes) -cne $expected -or [Convert]::ToBase64String($second.Bytes) -cne $expected -or
+      -not $stable.Invoke($null,[object[]]@($first.Info,$second.Info))){throw 'ACTUAL_NATIVE_READ_IDENTITY_FAILED'}
+   # Request a conflicting writer/DELETE handle only. Never write/delete.
+   $writerDenied=$false;$writer=$null
+   try{$writer=[IO.FileStream]::new($fixtureFile,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite)}
+   catch{if(-not (HasFixtureException $_ ([IO.IOException]))){throw};$writerDenied=$true}
+   finally{if($null -ne $writer){$writer.Dispose()}}
+   if(-not $writerDenied){throw 'PIN_DID_NOT_REFUSE_WRITER'}
+   $deleteHandle=OpenFixtureLock $fixtureFile 65536 7 2097152
+   try{if(-not $deleteHandle.IsInvalid){throw 'PIN_DID_NOT_REFUSE_DELETE_ACCESS'}}
+   finally{$deleteHandle.Dispose()}
+  } finally{$stream.Dispose()}
+ } finally{$h.Dispose()}
+ # Prove the earlier DELETE denial came from the held read share, not ACL.
+ $deleteBaseline=OpenFixtureLock $fixtureFile 65536 7 2097152
+ try{if($deleteBaseline.IsInvalid){throw 'UNPINNED_DELETE_ACCESS_BASELINE_REFUSED'}}
+ finally{$deleteBaseline.Dispose()}
+ $occupied=[IO.FileStream]::new($fixtureFile,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+ try{
+  $held=OpenFixtureLock $fixtureFile 2147483648 1 2097152
+  try{if(-not $held.IsInvalid){throw 'OCCUPIED_WRITER_ACCEPTED'}}
+  finally{$held.Dispose()}
+ } finally{$occupied.Dispose()}
+ New-Item -ItemType HardLink -Path $fixtureAlias -Target $fixtureFile|Out-Null
+ $hard=OpenFixtureLock $fixtureFile 2147483648 1 2097152
+ try{
+  if($hard.IsInvalid){throw 'HARDLINK_NATIVE_HANDLE_UNAVAILABLE'}
+  $hardStream=[IO.FileStream]::new($hard,[IO.FileAccess]::Read,4096,$false)
+  try{
+   $hardHeld=$false
+   try{ReadFixtureLock $hardStream|Out-Null}catch{if(-not (HasFixtureException $_ ([ComponentModel.Win32Exception]))){throw};$hardHeld=$true}
+   if(-not $hardHeld){throw 'ACTUAL_HARDLINK_ACCEPTED'}
+  } finally{$hardStream.Dispose()}
+ } finally{$hard.Dispose()}
+ [IO.Directory]::CreateDirectory($fixtureLeaf)|Out-Null
+ New-Item -ItemType Junction -Path $fixtureJunction -Target $fixtureLeaf|Out-Null
+ [CoreOrphanNativeAncestorFixtureV1]::Check([string]$fixtureLeaf,$false)
+ [CoreOrphanNativeAncestorFixtureV1]::Check([string]$fixtureJunction,$true)
+ if([Convert]::ToBase64String([IO.File]::ReadAllBytes($fixtureFile)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($valid))){throw 'FIXTURE_FILE_CHANGED'}
+} finally {
+ # Only exact test-created paths; no recursive removal or real Core action.
+ if([IO.Directory]::Exists($fixtureJunction)){[IO.Directory]::Delete($fixtureJunction,$false)}
+ if([IO.Directory]::Exists($fixtureLeaf)){[IO.Directory]::Delete($fixtureLeaf,$false)}
+ if([IO.File]::Exists($fixtureAlias)){[IO.File]::Delete($fixtureAlias)}
+ if([IO.File]::Exists($fixtureFile)){[IO.File]::Delete($fixtureFile)}
+ if([IO.Directory]::Exists($fixtureRoot)){[IO.Directory]::Delete($fixtureRoot,$false)}
+}
+Write-Output 'CORE_NATIVE_ORPHAN_INPUT_FIXTURES_PASS'`;
+  const output=execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',script],
+    {cwd:fileURLToPath(new URL('../',import.meta.url)),encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:65536});
+  assert.match(output,/CORE_NATIVE_ORPHAN_INPUT_FIXTURES_PASS/);
+});
