@@ -114,8 +114,8 @@ export const LOCAL_LAUNCHER_FRESH_ENTRY_PATHS = Object.freeze([
 ]);
 const TARGET_ORDER = Object.freeze([
   POST_SYNC_REFRESH_TARGETS.UI_4173,
-  POST_SYNC_REFRESH_TARGETS.VR_ATLAS_BROWSER_PROOF,
   POST_SYNC_REFRESH_TARGETS.BACKEND_8787,
+  POST_SYNC_REFRESH_TARGETS.VR_ATLAS_BROWSER_PROOF,
   POST_SYNC_REFRESH_TARGETS.MISSION_WORKER,
   POST_SYNC_REFRESH_TARGETS.GITHUB_MAILBOX,
   POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER,
@@ -286,6 +286,8 @@ const NATURAL_EXACT = new Set([
   // grants no canary, process, administrator or native execution authority.
   'scripts/qwen35-canary.mjs',
   'scripts/windows/read-sovereign-maintenance-owner-v2.ps1',
+  // #3826 compiles this source only during an explicit, attended observer request.
+  'scripts/windows/GovernorSessionZeroWitnessV1.cs',
   'scripts/windows/stephanos-core-process-observation.ps1',
   'scripts/sovereign-fixed-runtime-empty-version-quarantine-v1.mjs',
   'scripts/windows/quarantine-sovereign-fixed-runtime-empty-version-v1.ps1',
@@ -395,6 +397,10 @@ const OPENCLAW_APPROVAL_EXEMPT_EXACT = new Set([
   // The specialist review model is imported by backend-side protected merge
   // adapters; it is not the running OpenClaw gateway or its plugin bundle.
   'shared/agents/openClawBuilderProviderSpecialistReviewSuccessorV1.mjs',
+  // These unbound product modules are outside the fixed Gateway bundle.
+  // Preserve their existing backend/worker adoption routes.
+  'shared/agents/openclawAutoReplyIntegrationV1.mjs',
+  'shared/agents/openclawChatTunnelOwnershipHandoffV1.mjs',
   'scripts/windows/repair-openclaw-full-stack.ps1',
 ]);
 
@@ -412,6 +418,11 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // Imported or forked only by the automatic-reply test/fixture chain.
+  'shared/agents/fixtures/openclawAutoReplyCrashWorkerV1.mjs',
+  'shared/agents/fixtures/openclawAutoReplyTestFixturesV1.mjs',
+  // The GitHub Actions escrow steps import this exact helper; no resident target does.
+  'scripts/codex-patch-escrow-publisher.mjs',
   // Reviewed #3616 recovery support is not imported by an admitted live host.
   // These exact offline inputs and model tests confer no native recovery,
   // installation, process, lock, provider, capture or game-launch authority.
@@ -466,6 +477,11 @@ const NO_RUNTIME_EXACT = new Set([
   // neither run the Pillow generator nor open its standalone canvas preview.
   'media/generate_preview.py',
   'media/preview-oneill-cylinder.html',
+  // This exact #3693 fixture parses the launcher and substitutes inert mocks;
+  // source adoption must never run it, start Steam or change the game profile.
+  'scripts/windows/test-starfield-vr-xbox-steam-profile.ps1',
+  // #3732 passive on-demand workspace entry check; no resident runtime imports.
+  'scripts/workspace-entry-smoke.mjs',
   'scripts/windows/Test-StarfieldMonitorSplash.ps1',
   'scripts/windows/starfield-native-monitor/test_splash_monitor_bridge.py',
   'scripts/windows/starfield-native-monitor/test_run_native_eye_output_monitor.py',
@@ -509,6 +525,19 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/sovereign-installed-reviewer-v1.mjs',
   'scripts/sovereign-installed-reviewer-loader-v1.mjs',
   'scripts/build-sovereign-reviewer-installation-v1.mjs',
+  'scripts/sovereign-reviewer-preflight.mjs',
+  // #1574 attended deployment inputs, on-demand tools and offline test.
+  // Sync must never install, sign, enrol or launch the separate release service.
+  'scripts/sovereign-commander-reviewer-install.mjs',
+  'scripts/sovereign-commander-reviewer-approval.mjs',
+  'scripts/windows/confirm-sovereign-reviewer-first-install.ps1',
+  'scripts/windows/install-sovereign-signer-deposit-v1.ps1',
+  'scripts/reviewer-release-service.mjs',
+  'scripts/sovereign-reviewer-first-commissioning.mjs',
+  'scripts/windows/ReviewerReleaseServiceV1.cs',
+  'scripts/tests/reviewer-deployment-approval.test.py',
+  'scripts/windows/reviewer-operator-receipt.ps1',
+  'scripts/prepare-reviewer-policy-pin.mjs',
   'shared/agents/sovereignInstalledReviewerProfileV1.mjs',
   'scripts/windows/SovereignReviewerProfileV1.cs',
   'scripts/windows/SovereignReviewerHostV1.cs',
@@ -555,6 +584,9 @@ const NO_RUNTIME_EXACT = new Set([
   // runtime, so it cannot obstruct independent Backend/Mission Worker reload.
   // The two Spatial resident paths retain their independent adoption hold.
   'scripts/exact-head-qualified-escalation-v1.mjs',
+  // The deterministic review engine is invoked by the already admitted hosted
+  // review tools and their tests; it does not adopt any resident runtime.
+  'scripts/exact-head-review.mjs',
   'scripts/exact-head-review-dispatch.mjs',
   'scripts/exact-head-review-current-main-admission-v1.mjs',
   'scripts/bind-independent-review-handoff-provenance-v1.mjs',
@@ -583,7 +615,11 @@ const NO_RUNTIME_EXACT = new Set([
   // launcher or invokes inference; their existing installation gates remain.
   'scripts/sovereign-high-risk-advisory-launcher-v1.mjs',
   'scripts/sovereign-high-risk-advisory-v1.mjs',
+  // The existing elevated boot installer loads this exact preparation helper.
+  // Source sync does not run the installer, migrate tasks or authorize reboot.
   'scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1',
+  'scripts/windows/prepare-sovereign-prelogin-v1.ps1',
+  'scripts/windows/prepare-sovereign-prelogin-v1.test.ps1',
   // Exact test fixtures have no production caller. Do not generalize this
   // allowance to neighboring native sources or PowerShell scripts.
   'scripts/fixtures/sovereign-directory-package-fixture-v1.mjs',
@@ -640,6 +676,13 @@ const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
   'main.js',
   'style.css',
   'modules/command-deck/command-deck.js',
+  // #1722 launcher diagnostic graph and initial Knowledge Graph rendering.
+  // Use the same UI refresh and proof as the loader, never a directory wildcard.
+  'modules/knowledge-graph/knowledge-graph.js',
+  'system/agents/agent_runtime.js',
+  'system/agents/self_repair_agent/self_repair_agent.js',
+  'system/core/event_bus.js',
+  'system/module_diagnostic_batch.js',
   'system/module_loader.js',
   'system/workspace.js',
 ]);
@@ -735,6 +778,8 @@ function isUiPath(path) {
     // This exact stylesheet is imported by stephanos-ui/src/main.jsx.
     // Classify it as a UI reload, not no-runtime or a generic styles allowance.
     || path === 'shared/styles/stephanos-card-layout.css'
+    // CapabilityRadarTile.jsx statically imports this exact shared module.
+    || path === 'shared/capability-radar/capabilitySources.mjs'
   // Skill Forge modules are directly imported by stephanos-ui components:
   // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs
   // - They must trigger UI refresh to update browser-bundled projections.
@@ -963,6 +1008,8 @@ const TARGET_FAILURE_CODES = new Set([
   'SOVEREIGN_COMMANDER_OPERATOR_CONTEXT_UNPROVEN', 'SOVEREIGN_COMMANDER_NORMAL_OPERATOR_REQUIRED',
   'SOVEREIGN_COMMANDER_CONTINUOUS_REPAIR_TIMEOUT_CUSTODY_UNPROVEN', 'SOVEREIGN_MAINTENANCE_OWNER_BUSY',
   'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN', 'SOVEREIGN_COMMANDER_SERVER_SCRIPT_MISSING',
+  'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED',
+  'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN', 'SOVEREIGN_COMMANDER_TRANSITION_BUSY',
   'SOVEREIGN_COMMANDER_TOKEN_MISSING', 'SOVEREIGN_COMMANDER_CANONICAL_NODE_MISSING',
   'SOVEREIGN_COMMANDER_STALE_CONTRACT_RECYCLE_FAILED', 'SOVEREIGN_COMMANDER_START_FAILED',
   'SOVEREIGN_COMMANDER_NOT_HEALTHY', 'SOVEREIGN_COMMANDER_REFRESH_RECEIPT_INVALID',
@@ -976,6 +1023,35 @@ const TARGET_FAILURE_CODES = new Set([
 const strictHead = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 const strictTimestamp = value => typeof value === 'string' && value.length === 24
   && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+
+const UI_REFRESH_FAILURE_PHASES = new Set(['HEAD_CHECK', 'BUILD', 'VERIFY', 'HEALTH_PROBE',
+  'RESTART_REQUEST', 'STOP_WAIT', 'DETACHED_START', 'EXACT_HEAD_PROOF']);
+const UI_REFRESH_ERROR_CLASSES = new Set(['ERROR', 'TYPE_ERROR', 'RANGE_ERROR', 'SYNTAX_ERROR',
+  'REFERENCE_ERROR', 'URI_ERROR', 'EVAL_ERROR', 'AGGREGATE_ERROR']);
+const UI_PROOF_SAMPLE_FIELDS = Object.freeze(['healthOk', 'distOk', 'gitCommitMatches', 'runtimeMarkerMatches']);
+const UI_PROOF_SAMPLE_OUTCOMES = new Set(['NEGATIVE', 'THREW', 'NO_SAMPLE']);
+function ownDiagnosticField(value, key) {
+  if (!value || typeof value !== 'object' || nodeTypes.isProxy(value)) return undefined;
+  const field = Object.getOwnPropertyDescriptor(value, key);
+  return field && Object.hasOwn(field, 'value') ? field.value : undefined;
+}
+function projectUiProofSample(value) {
+  const outcome = nodeTypes.isProxy(value) || Array.isArray(value) ? undefined : ownDiagnosticField(value, 'outcome');
+  const sample = { outcome: UI_PROOF_SAMPLE_OUTCOMES.has(outcome) ? outcome : 'NO_SAMPLE' };
+  for (const key of UI_PROOF_SAMPLE_FIELDS) {
+    const field = sample.outcome === 'NEGATIVE' ? ownDiagnosticField(value, key) : undefined;
+    sample[key] = typeof field === 'boolean' ? field : null;
+  }
+  return Object.freeze(sample);
+}
+function projectUiRefreshFailure(value) {
+  const phase = ownDiagnosticField(value, 'phase');
+  const errorClass = ownDiagnosticField(value, 'errorClass');
+  const proofSample = phase === 'EXACT_HEAD_PROOF' ? ownDiagnosticField(value, 'proofSample') : undefined;
+  return Object.freeze({ phase: UI_REFRESH_FAILURE_PHASES.has(phase) ? phase : 'UNKNOWN',
+    errorClass: UI_REFRESH_ERROR_CLASSES.has(errorClass) ? errorClass : 'UNKNOWN',
+    ...(proofSample !== undefined ? { proofSample: projectUiProofSample(proofSample) } : {}) });
+}
 
 export function projectPostSyncTargetFailureHistory(value, { expectedSourceHead = '', nowMs } = {}) {
   if (!value || Array.isArray(value) || value.schemaVersion !== POST_SYNC_TARGET_FAILURE_HISTORY_SCHEMA
@@ -992,8 +1068,11 @@ export function projectPostSyncTargetFailureHistory(value, { expectedSourceHead 
       || (row.failureKind === 'INVOCATION_FAILED' && (row.blocker !== 'REFRESH_TARGET_INVOCATION_FAILED' || row.reportedSourceHead !== ''))
       || (row.failureKind === 'HANDLER_MISSING' && (row.blocker !== 'REFRESH_TARGET_HANDLER_MISSING' || row.reportedSourceHead !== ''))) return null;
     seen.add(row.targetId);
+    const uiFailure = row.targetId === POST_SYNC_REFRESH_TARGETS.UI_4173 && row.failureKind === 'INVOCATION_FAILED'
+      && Object.hasOwn(row, 'uiRefreshFailure')
+      ? { uiRefreshFailure: projectUiRefreshFailure(ownDiagnosticField(row, 'uiRefreshFailure')) } : {};
     failures.push(Object.freeze({ targetId: row.targetId, failureKind: row.failureKind,
-      observedAtUtc: row.observedAtUtc, reportedSourceHead: row.reportedSourceHead, blocker: row.blocker }));
+      observedAtUtc: row.observedAtUtc, reportedSourceHead: row.reportedSourceHead, blocker: row.blocker, ...uiFailure }));
   }
   return Object.freeze({ schemaVersion: POST_SYNC_TARGET_FAILURE_HISTORY_SCHEMA,
     expectedSourceHead: value.expectedSourceHead,
@@ -1006,7 +1085,7 @@ export function projectPostSyncTargetFailureHistory(value, { expectedSourceHead 
 // retires its own refusal; replayed/resumed rows never become new observations.
 // This memory is never an input to resultPass, resumable results or debt proof.
 export function reducePostSyncTargetFailureHistory(previous, {
-  expectedSourceHead, observedAtUtc, nowMs, targetId, result, failureKind = '',
+  expectedSourceHead, observedAtUtc, nowMs, targetId, result, failureKind = '', uiRefreshFailure,
 } = {}) {
   const retained = projectPostSyncTargetFailureHistory(previous, { expectedSourceHead, nowMs });
   if (!strictHead(expectedSourceHead) || !Number.isFinite(nowMs) || !strictTimestamp(observedAtUtc)
@@ -1029,7 +1108,8 @@ export function reducePostSyncTargetFailureHistory(previous, {
       : TARGET_FAILURE_CODES.has(result?.blocker) ? result.blocker : 'REFRESH_TARGET_PROOF_FAILED';
   failures.push({ targetId, failureKind, observedAtUtc,
     reportedSourceHead: failureKind === 'RESULT_UNPROVEN' && strictHead(result?.sourceHead) ? result.sourceHead : '',
-    blocker });
+    blocker, ...(targetId === POST_SYNC_REFRESH_TARGETS.UI_4173 && failureKind === 'INVOCATION_FAILED'
+      ? { uiRefreshFailure: projectUiRefreshFailure(uiRefreshFailure) } : {}) });
   return projectPostSyncTargetFailureHistory({ schemaVersion: POST_SYNC_TARGET_FAILURE_HISTORY_SCHEMA,
     expectedSourceHead, failures }, { expectedSourceHead, nowMs });
 }
@@ -1088,6 +1168,13 @@ export async function executePostSyncRefreshPlan({
     .filter((entry) => plan.targetIds.includes(entry?.targetId)
       && postSyncRefreshTargetResultPass(entry, { targetId: entry.targetId, plan, expectedHead: afterHead }))
     .map((entry) => [entry.targetId, Object.freeze({ ...entry, resumed: true })]));
+  // A pre-ordering checkpoint can contain Atlas proof taken against the
+  // previous Backend. Reuse it only if its required Backend passed first.
+  const backendId = POST_SYNC_REFRESH_TARGETS.BACKEND_8787;
+  const atlasId = POST_SYNC_REFRESH_TARGETS.VR_ATLAS_BROWSER_PROOF;
+  if (plan.targetIds.includes(backendId) && resumable.has(atlasId)
+    && (!resumable.has(backendId) || checkpointEntries.findIndex(row => row?.targetId === backendId)
+      > checkpointEntries.findIndex(row => row?.targetId === atlasId))) resumable.delete(atlasId);
   const results = [];
   const handlers = {
     [POST_SYNC_REFRESH_TARGETS.UI_4173]: adapters.refreshUi,
@@ -1135,13 +1222,16 @@ export async function executePostSyncRefreshPlan({
     try {
       result = await handler({ beforeHead, afterHead, targetId, plan });
     } catch (error) {
-      const publicationFailure = await checkpoint({ targetId, failureKind: 'INVOCATION_FAILED' });
+      const uiFailure = targetId === POST_SYNC_REFRESH_TARGETS.UI_4173
+        ? { uiRefreshFailure: projectUiRefreshFailure(ownDiagnosticField(error, 'uiRefreshFailure')) } : {};
+      const publicationFailure = await checkpoint({ targetId, failureKind: 'INVOCATION_FAILED', ...uiFailure });
       if (publicationFailure) return publicationFailure;
       return Object.freeze({
         ok: false,
         classification: POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_REFRESH_FAILED,
         blocker: `REFRESH_EXECUTION_FAILED:${targetId}`,
         error: error?.message || String(error),
+        ...uiFailure,
         plan,
         exactHeadProofOk: false,
         results: Object.freeze(results),

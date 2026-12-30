@@ -1,3 +1,4 @@
+import { atlasMediaManifestMatchesCatalog } from '../apps/vr-capability-atlas/atlas-concepts.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -22,12 +23,13 @@ import {
 const root = fileURLToPath(new URL('..', import.meta.url));
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-test('Media Asset Fabric publishes ten VR Atlas assets with 640/1920/3840 variants', () => {
+test('Media Asset Fabric lists fifteen Atlas views with standard fabric target sizes', () => {
   const manifest = getVrAtlasMediaManifest();
   assert.equal(manifest.schemaVersion, 'stephanos.media-asset-fabric.v1');
   assert.equal(manifest.collection, MEDIA_COLLECTION_VR_ATLAS);
-  assert.equal(manifest.assetCount, 10);
-  assert.equal(manifest.assets.length, 10);
+  assert.equal(manifest.assetCount, 15);
+  assert.equal(manifest.assets.length, 15);
+  assert.equal(manifest.assets.filter((asset) => asset.assetId.startsWith('oneill-')).length, 5);
   for (const asset of manifest.assets) {
     assert.deepEqual(
       Object.fromEntries(Object.entries(asset.variants).map(([name, value]) => [name, [value.width, value.height]])),
@@ -35,6 +37,21 @@ test('Media Asset Fabric publishes ten VR Atlas assets with 640/1920/3840 varian
     );
     assert.match(asset.variants.hero.url, new RegExp(`/api/media/vr-atlas/${asset.assetId}/hero$`));
   }
+});
+
+test('Atlas accepts the actual API producer contract but rejects bundled sizes and duplicate IDs', () => {
+  const manifest = getVrAtlasMediaManifest();
+  assert.equal(atlasMediaManifestMatchesCatalog(manifest), true);
+
+  const wrongSize = structuredClone(manifest);
+  const oneill = wrongSize.assets.find(({ assetId }) => assetId.startsWith('oneill-'));
+  oneill.variants.panel.width = 1280;
+  oneill.variants.panel.height = 720;
+  assert.equal(atlasMediaManifestMatchesCatalog(wrongSize), false);
+
+  const duplicateId = structuredClone(manifest);
+  duplicateId.assets[1].assetId = duplicateId.assets[0].assetId;
+  assert.equal(atlasMediaManifestMatchesCatalog(duplicateId), false);
 });
 
 test('vector-native fallback is resolution-independent, byte-verifiable and truth-labelled', () => {

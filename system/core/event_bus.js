@@ -32,11 +32,12 @@ export function createEventBus() {
     }
   }
 
-  function emit(eventName, data) {
+  function emit(eventName, data, metadata) {
     const handlers = listeners.get(eventName);
     if (handlers) {
       for (const handler of handlers) {
-        handler(data);
+        if (metadata === undefined) handler(data);
+        else handler(data, metadata);
       }
     }
 

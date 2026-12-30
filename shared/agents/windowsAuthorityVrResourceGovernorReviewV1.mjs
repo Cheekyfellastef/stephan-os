@@ -34,6 +34,11 @@ const CURRENT_GOVERNOR_SOURCE_CONTRACTS = Object.freeze([
   // its parent pin still require the separate protected bootstrap review.
   Object.freeze({ blobSha: '3abfb9a08a718efbffd67bc6e040da4f813725d7', size: 106099, nativeCustody: true }),
   Object.freeze({ blobSha: 'eca2e3fbcd18a53d7953a5fb8c8e7a1a830d7e23', size: 106166, nativeCustody: true, ollama0421: true }),
+  // #3710 keeps native custody and the 0.40.21 pins. Only the complete
+  // reviewed RDR2 runner and census implementation is eligible.
+  Object.freeze({ blobSha: '7c5970e7368fca4de736a7046c02db28e9869d9e', size: 116394, nativeCustody: true, ollama0421: true }),
+  // #3740 preserves an empty record as UNKNOWN until a separate owner pass.
+  Object.freeze({ blobSha: '0836554fa91c899ba289de4cf30c385f969766ea', size: 118491, nativeCustody: true, ollama0421: true, emptyRecovery: true }),
 ]);
 
 const finding = (code, summary = code) => Object.freeze({
@@ -240,7 +245,9 @@ function reviewNativeGovernor(source, findings, sourceContract) {
     ['Invoke-GovernorHeldProbeRecoveryV1', '[IO.FileMode]::CreateNew', 'native-recovery-audit-overwrite-allowed'],
     ['Invoke-GovernorHeldProbeRecoveryV1', '$audit.Flush($true)', 'native-recovery-durable-audit-missing'],
     ['Invoke-GovernorHeldProbeRecoveryV1', '(Get-GovernorBytesDigestV1 $check) -cne $digest', 'native-recovery-state-digest-missing'],
-    ['Invoke-GovernorHeldProbeRecoveryV1', "@('nativeProbeCustodyHeld',$false),@('heavyModelAllowed',$false),@('localModelAllowed',$false)", 'native-recovery-grants-model-authority'],
+    ['Invoke-GovernorHeldProbeRecoveryV1', (sourceContract.emptyRecovery === true
+      ? "@('nativeProbeCustodyHeld',[bool]$exactEmpty),@('heavyModelAllowed',$false),@('localModelAllowed',$false)"
+      : "@('nativeProbeCustodyHeld',$false),@('heavyModelAllowed',$false),@('localModelAllowed',$false)"), 'native-recovery-grants-model-authority'],
     ['Invoke-GovernorHeldProbeRecoveryV1', 'catch {return $false}', 'native-recovery-failure-open'],
     ['Start-GovernorCpuProbeContinuity', '$script:governorCpuPriorStateSha256', 'native-cpu-prior-publication-proof-missing'],
     ['Start-GovernorCpuProbeContinuity', "$Effective.phase -cne 'NORMAL'", 'native-cpu-nonidle-grant'],
@@ -291,6 +298,16 @@ function reviewNativeGovernor(source, findings, sourceContract) {
     ['Read-PrepareLease', '$created -gt $nowUtc.AddSeconds(5)', 'native-lease-creation-in-future'],
     ['Invoke-GovernorOneShot', 'Exit-GovernorMutationOwner -Owner $script:governorMutationOwner', 'native-owner-release-missing'],
   ];
+  if (sourceContract.emptyRecovery === true) {
+    for (const [literal, code] of [
+      ['$exactEmpty=$info.Length -eq 0', 'empty-length'],
+      ['Assert-GovernorRecoveryStateHandleV1 $stream -ExactEmpty:$exactEmpty', 'empty-handle'],
+      ["phase='UNKNOWN';active=$true", 'empty-phase'],
+      ['nativeProbeCustodyHeld=$true;heavyModelAllowed=$false;localModelAllowed=$false', 'empty-hold'],
+      ['emptyOriginalRecoveryReceiptSha256', 'empty-receipt'],
+      ['(Get-GovernorBytesDigestV1 $readback) -cne (Get-GovernorBytesDigestV1 $bytes)', 'empty-readback'],
+    ]) requirements.push(['Invoke-GovernorHeldProbeRecoveryV1', literal, 'native-recovery-' + code + '-missing']);
+  }
   for (const [name, literal, code] of requirements) {
     requireLiteral(findings, name ? governorFunction(source, name) : source, literal,
       'vr-governor-' + code, 'Registered native governor contract requires: ' + (name || 'entry point') + ': ' + code + '.');

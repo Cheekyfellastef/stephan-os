@@ -128,7 +128,10 @@ function gitBlob(content) {
 async function fixtureSources(prNumber, paths) {
   return Promise.all(paths.map(async path => {
     const name = path.slice(path.lastIndexOf('/') + 1);
-    const content = await readFile(new URL(`../../tests/fixtures/windows-authority-sovereign-fixed-runtime/${prNumber}/${name}.txt`, import.meta.url), 'utf8');
+    // Git's Windows checkout transport can CRLF-convert .txt fixtures. Recover
+    // canonical fixture text before the existing exact historical blob checks;
+    // production source evidence remains byte-exact and is never normalized.
+    const content = (await readFile(new URL(`../../tests/fixtures/windows-authority-sovereign-fixed-runtime/${prNumber}/${name}.txt`, import.meta.url), 'utf8')).replace(/\r\n/g,'\n');
     return { schemaVersion: 'stephanos.windows-authority-source.v1', repository: 'Cheekyfellastef/stephan-os',
       path, ref: HEAD, exists: true, size: Buffer.byteLength(content, 'utf8'), blobSha: gitBlob(content), content };
   }));
@@ -185,7 +188,7 @@ test('exact original-branch #3551 three-file continuation passes semantic review
 });
 
 test('#3551 mobile path-set pin commits to the actual 302-member closure including exactly the two OC2 modules', async () => {
-  const source = await readFile(new URL('../../tests/fixtures/windows-authority-sovereign-fixed-runtime/3551/runtime-source-closure.json.txt', import.meta.url), 'utf8');
+  const source = (await readFile(new URL('../../tests/fixtures/windows-authority-sovereign-fixed-runtime/3551/runtime-source-closure.json.txt', import.meta.url), 'utf8')).replace(/\r\n/g,'\n');
   assert.equal(gitBlob(source), 'b779788bbb00483a819e7aefa059a3523cb44cfa');
   const closure = JSON.parse(source);
   assert.equal(closure.schemaVersion, 'stephanos.fixed-runtime-source-closure.v1');
@@ -199,6 +202,27 @@ test('#3551 mobile path-set pin commits to the actual 302-member closure includi
     + [...closure.paths].sort().join('\n') + '\n').digest('hex');
   assert.equal(digest, '62dd881fd8f0a25dbc26f73c4750d3be047960acaccc8577e0f7a2c8220973f9');
   assert.ok(CURRENT_SOURCES.find(row => row.path === MOBILE).content.includes(`ExpectedPathSetSha256="${digest}"`));
+});
+
+test('current 303-member dependency correction cannot inherit historical 3551 review or qualification', async () => {
+  const closure=JSON.parse(await readFile(new URL('./sovereignFixedRuntimeSourceClosureV1.json',import.meta.url),'utf8'));
+  assert.equal(closure.paths.length,303);
+  assert.ok(closure.paths.includes('shared/agents/boundedParallelConstructionLanesV1.mjs'));
+  const digest=createHash('sha256').update('stephanos.mobile-install-release-path-set.v1\0'
+    + [...closure.paths].sort().join('\n')+'\n').digest('hex');
+  assert.equal(digest,'e05e6363f8fb9c38cd76f5c5bf9bd8e17c595f2199969723fbb54a1a814ef36b');
+  const row=closureInput();
+  row.sources=await Promise.all(NEW_PATHS.map(async path=>{
+    const content=(await readFile(new URL('../../'+path,import.meta.url),'utf8')).replace(/\r\n/g,'\n');
+    return {schemaVersion:'stephanos.windows-authority-source.v1',repository:row.repository,
+      path,ref:HEAD,exists:true,size:Buffer.byteLength(content,'utf8'),blobSha:gitBlob(content),content};
+  }));
+  assert.ok(row.sources.find(source=>source.path===MOBILE).content.includes(`ExpectedPathSetSha256="${digest}"`));
+  const result=analyzeWindowsAuthoritySovereignFixedRuntimeReviewV1(row);
+  assert.equal(result.clean,false);
+  assert.equal(result.findings.filter(f=>f.code==='fixed-runtime-specialist-exact-source-not-pinned').length,3);
+  assert.deepEqual(result.proofRefs,[]);
+  noAuthority(result);
 });
 
 for (const [name, mutate] of [
@@ -354,7 +378,7 @@ test('routes only the exact #3551 three-path continuation with pinned sources an
     counts: { P0: 3, P1: 0, P2: 0 } };
   row.sources = await Promise.all(paths.map(async path => {
     const name = path.slice(path.lastIndexOf('/') + 1);
-    const content = await readFile(new URL(`../../tests/fixtures/windows-authority-sovereign-fixed-runtime/3551/${name}.txt`, import.meta.url), 'utf8');
+    const content = (await readFile(new URL(`../../tests/fixtures/windows-authority-sovereign-fixed-runtime/3551/${name}.txt`, import.meta.url), 'utf8')).replace(/\r\n/g,'\n');
     return { schemaVersion: 'stephanos.windows-authority-source.v1', repository: row.repository,
       path, ref: HEAD, exists: true, size: Buffer.byteLength(content, 'utf8'), blobSha: gitBlob(content), content };
   }));

@@ -36,7 +36,7 @@ import {
   buildFullSovereigntySeedV1,
 } from './fullSovereigntySeedV1.mjs';
 import { GOAL_CONVEYOR_FLEET_CARE_MISSION_ID, GOAL_CONVEYOR_FLEET_CARE_ISSUE, GOAL_CONVEYOR_FLEET_CARE_OWNER_GOALS_V1, buildGoalConveyorFleetCareSeedV1 } from './goalConveyorFleetCareSeedV1.mjs';
-import { LAST_WORKING_STEPHANOS_SEED_V1 } from './lastWorkingStephanosSeedV1.mjs';
+import { LAST_WORKING_STEPHANOS_SEED_V1 } from '../project/seedGardenProjectionV1.mjs';
 
 export const UPLIFT_WORKSPACE_SCHEMA_V1 = 'stephanos.uplift-workspace.v1';
 

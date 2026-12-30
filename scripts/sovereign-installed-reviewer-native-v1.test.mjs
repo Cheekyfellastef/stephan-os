@@ -73,9 +73,12 @@ Require (-not [bool]$governor.Invoke($null,@([string]$raw,[DateTime]$now.AddSeco
 Require (-not [bool]$governor.Invoke($null,@([string]$raw,[DateTime]$now.AddSeconds(-6)))) 'FUTURE_GOVERNOR_ACCEPTED'
 $pins=Pins;$installation=[Stephanos.Sovereign.ReviewerInstallationV1]::new()
 $installation.ReviewerSid='S-1-5-21-111-222-333-1001'
+$installation.InstallerSid=$installation.ReviewerSid
 $pinsType.GetField('Installation',$instance).SetValue($pins,$installation)
 $pinsType.GetField('ActualSid',$instance).SetValue($pins,$installation.ReviewerSid)
 $principal=$type.GetMethod('ReviewerInferencePrincipalV1',$flags)
+Require (-not [bool]$principal.Invoke($null,@($pins))) 'INSTALLER_AS_REVIEWER_ACCEPTED'
+$installation.InstallerSid='S-1-5-21-111-222-333-1003'
 Require ([bool]$principal.Invoke($null,@($pins))) 'MATCHING_NONADMIN_POLICY_REFUSED'
 $pinsType.GetField('Administrator',$instance).SetValue($pins,$true)
 Require (-not [bool]$principal.Invoke($null,@($pins))) 'ELEVATED_PRINCIPAL_ACCEPTED'
@@ -204,12 +207,18 @@ $child=Child 'setTimeout(()=>{},20000);' 10000 $unsafe
 Require (-not [bool](Field $child 'Ok')) 'GAMING_CANCELLATION_ACCEPTED'
 Require ([bool](Field $child 'ZeroActive')) 'GAMING_JOB_NOT_DRAINED'
 $descendantMarker=[IO.Path]::Combine($area,'descendant-started.json');$rootMarker=[IO.Path]::Combine($area,'root-exited.json')
-$descendantCode='require("node:fs").writeFileSync('+[string]($descendantMarker|ConvertTo-Json -Compress)+',JSON.stringify({pid:process.pid}));setTimeout(()=>{},20000);'
+$descendantMarkerTemp=[IO.Path]::Combine($area,'descendant-started.tmp')
+$witnessAck=[IO.Path]::Combine($area,'descendant-witnessed.json');$witnessAckTemp=[IO.Path]::Combine($area,'descendant-witnessed.tmp')
+# Publish the child PID only after complete fixture JSON is written.
+$descendantCode='const fs=require("node:fs");fs.writeFileSync('+[string]($descendantMarkerTemp|ConvertTo-Json -Compress)+',JSON.stringify({pid:process.pid}));fs.renameSync('+[string]($descendantMarkerTemp|ConvertTo-Json -Compress)+','+[string]($descendantMarker|ConvertTo-Json -Compress)+');setTimeout(()=>{},20000);'
 # On Windows, detached skips Node/libuv's kill-on-parent-exit job. It does
 # not request CREATE_BREAKAWAY_FROM_JOB; our outer native Job still owns it.
-$descendant='const child=require("node:child_process").spawn(process.execPath,["-e",'+[string]($descendantCode|ConvertTo-Json -Compress)+'],{stdio:"ignore",detached:true});'
+$descendant='const fs=require("node:fs");const child=require("node:child_process").spawn(process.execPath,["-e",'+[string]($descendantCode|ConvertTo-Json -Compress)+'],{stdio:"ignore",detached:true});'
 $descendant+='child.once("error",()=>process.exit(91));child.once("spawn",()=>child.unref());'
-$descendant+='process.on("exit",()=>require("node:fs").writeFileSync('+[string]($rootMarker|ConvertTo-Json -Compress)+',JSON.stringify({pid:process.pid})));'
+# Keep only the fixture root alive until the guard has actually opened and
+# retained the live descendant handle. Timeout is a failing root exit, not proof.
+$descendant+='const ackPath='+[string]($witnessAck|ConvertTo-Json -Compress)+';const stopAt=process.hrtime.bigint()+6000000000n;const poll=setInterval(()=>{if(fs.existsSync(ackPath)){const ack=JSON.parse(fs.readFileSync(ackPath,"utf8"));if(ack.pid!==child.pid)process.exit(93);clearInterval(poll);child.unref();}else if(process.hrtime.bigint()>=stopAt)process.exit(92);},25);'
+$descendant+='process.on("exit",code=>fs.writeFileSync('+[string]($rootMarker|ConvertTo-Json -Compress)+',JSON.stringify({pid:process.pid,code})));'
 $script:descendantProcess=$null
 $observeDescendant=[Func[bool]]{
  if($null -eq $script:descendantProcess -and [IO.File]::Exists($descendantMarker)){
@@ -218,13 +227,21 @@ $observeDescendant=[Func[bool]]{
   [void]$process.Handle
   if($process.HasExited){$process.Dispose();return $false}
   $script:descendantProcess=$process
+  # Acknowledge only after the independent real process handle is held.
+  [IO.File]::WriteAllText($witnessAckTemp,(@{pid=$process.Id}|ConvertTo-Json -Compress))
+  [IO.File]::Move($witnessAckTemp,$witnessAck)
  }
  return $true
 }
 try{
- $child=Child $descendant 2000 $observeDescendant
+ # Fixture-only outer bound accommodates the six-second witness handshake
+ # and the existing native post-root five-second descendant drain grace.
+ $child=Child $descendant 15000 $observeDescendant
  Require ([IO.File]::Exists($rootMarker)) 'DESCENDANT_VECTOR_ROOT_DID_NOT_EXIT'
  Require ($null -ne $script:descendantProcess) 'LIVE_DESCENDANT_NOT_WITNESSED'
+ Require ([IO.File]::Exists($witnessAck)) 'LIVE_DESCENDANT_ACK_NOT_PUBLISHED'
+ $rootExitRecord=[IO.File]::ReadAllText($rootMarker)|ConvertFrom-Json
+ Require ($null -ne $rootExitRecord.code -and $rootExitRecord.code -eq 0 -and (Field $child 'ExitCode') -eq 0) 'DESCENDANT_VECTOR_ROOT_DID_NOT_EXIT_NATURALLY'
  Require (-not [bool](Field $child 'Ok')) 'LIVE_DESCENDANT_ACCEPTED'
  Require ([bool](Field $child 'ZeroActive')) 'DESCENDANT_JOB_NOT_DRAINED'
  # Windows signals terminated process handles asynchronously. Retain the
@@ -310,12 +327,21 @@ function FixedToolAclDiagnostics{
 }
 try{
  $created=$true
- & __PACKAGE__ -ReviewerSid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)|Out-Null
+ $package=__PACKAGE__
+ $sameSidRefused=$false
+ try { & $package -ReviewerSid ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)|Out-Null }
+ catch { if($_.Exception.Message -cne 'REVIEWER_INSTALL_DISTINCT_CANONICAL_PRINCIPAL_REQUIRED'){throw};$sameSidRefused=$true }
+ Require ($sameSidRefused -and -not (Test-Path -LiteralPath $root)) 'INSTALLER_IDENTITY_MUST_FAIL_BEFORE_WRITE'
+ # Disposable hosted VM only. An existing disabled identity exercises translation
+ # without logging in, enabling an account or granting it any permissions.
+ $disabled=@(Get-LocalUser -ErrorAction Stop | Where-Object { $_.Enabled -eq $false -and $_.SID.Value -match '^S-1-5-21-' })
+ Require ($disabled.Count -gt 0) 'HOSTED_DISABLED_FIXTURE_IDENTITY_MISSING'
+ & $package -ReviewerSid $disabled[0].SID.Value|Out-Null
  $hostPath=[IO.Path]::Combine($root,'host.exe');$version=[IO.Path]::Combine($root,'__HEAD__')
  $first=Inspect $hostPath
  Require ($null -ne $first -and $first.codeCustodyObserved -eq $true) 'REAL_PROTECTED_READER_NOT_OPERATIONAL'
  Require ($first.sourceHead -ceq '__HEAD__' -and $first.sourceFileCount -eq 26) 'PHYSICAL_CLOSURE_IDENTITY_CHANGED'
- Require ($first.principalMatchesProfile -eq $true) 'ACTUAL_PRINCIPAL_NOT_OBSERVED'
+ Require ($first.principalMatchesProfile -eq $false) 'ACTUAL_PRINCIPAL_NOT_OBSERVED'
  Require ($first.principalAdministrator -eq $true) 'HOSTED_ELEVATED_TOKEN_NOT_OBSERVED'
  Require ($first.independentPrincipalObserved -eq $false -and $first.qualified -eq $false -and $first.physicalCommissioningProven -eq $false) 'FIXTURE_BECAME_AUTHORITY'
  $raw=@(& $hostPath --advisory);Require ($LASTEXITCODE -ne 0) 'ELEVATED_INFERENCE_ACCEPTED'

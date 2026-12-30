@@ -11,7 +11,7 @@ import {
 import { validatePatchEscrowPublishAuthorization } from '../shared/agents/codexPatchEscrowAuthorization.mjs';
 
 const TRUSTED_CODEX_BOT = 'chatgpt-codex-connector[bot]';
-const REQUIRED_ISSUE_LABEL = 'codex';
+const PUBLISH_ISSUE_LABELS = Object.freeze(['source-escrow', 'codex']);
 const SHA_PATTERN = /^[a-f0-9]{40}$/;
 const SENSITIVE_ENV_PATTERN = /(token|secret|password|credential|private[_-]?key|authorization)/i;
 
@@ -95,7 +95,7 @@ export function validatePatchEscrowPublishEvent(event = {}) {
   if (!Number.isSafeInteger(commentId) || commentId < 1) blockers.push('invalid-publish-comment-id');
   if (event.issue?.pull_request) blockers.push('pull-request-comments-not-supported');
   if (actor !== ownerLogin) blockers.push('final-publish-request-must-be-authored-by-repository-owner');
-  if (!labels.includes(REQUIRED_ISSUE_LABEL)) blockers.push('issue-missing-codex-label');
+  if (!PUBLISH_ISSUE_LABELS.some((label) => labels.includes(label))) blockers.push('issue-missing-codex-label');
   if (!parsed || parsed.marker !== 'PATCH_ESCROW_PUBLISH_V1') blockers.push('invalid-publish-request');
   if (!authorization.valid) blockers.push(...authorization.blockers);
 

@@ -368,7 +368,12 @@ test('Flywheel learning panel renders without window and keeps its document-rela
 
   const rendered = renderApp();
 
-  assert.match(rendered, /title="OpenClaw Flywheel Learning Panel" src="\.\.\/\.\.\/flywheel\/flywheel-panel\.html"/);
+  const frameSource = /title="OpenClaw Flywheel Learning Panel" src="([^"]+)"/.exec(rendered)?.[1];
+  assert.equal(frameSource, '../../flywheel/learning-panel-v1.html');
+  for (const [documentUrl, expectedPath] of [
+    ['http://127.0.0.1:4173/apps/stephanos/dist/index.html?surface=flywheel', '/apps/flywheel/learning-panel-v1.html'],
+    ['https://example.invalid/stephan-os/apps/stephanos/dist/index.html?surface=flywheel', '/stephan-os/apps/flywheel/learning-panel-v1.html'],
+  ]) assert.equal(new URL(frameSource, documentUrl).pathname, expectedPath);
   assert.match(rendered, /Browser-local learning observations and suggestions/);
   assert.match(rendered, /All 23 gates remain unverified until the canonical feed publishes them/);
 });

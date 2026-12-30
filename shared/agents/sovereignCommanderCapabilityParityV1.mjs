@@ -178,9 +178,21 @@ export function projectSovereignCapabilityCatalogTruth(value) {
   if (value.retainedCapabilityCount !== value.parityPresentCount + value.buildableGapCount + value.boundaryHoldCount) return null;
   if (!['SOVEREIGN_COMMANDER_CAPABILITY_PARITY_GREEN', 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_GAPS_TRACKED',
     'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RUNTIME_UNPROVEN', 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_BOUNDARY_HOLD'].includes(value.finalVerdict)) return null;
+  const progress = value.selectionProgress;
+  let selectionProgress;
+  if (Object.hasOwn(value, 'selectionProgress')) {
+    if (!progress || typeof progress !== 'object' || Array.isArray(progress)) return null;
+    const { nextRound, sourceHealth, nativeCandidates, draftCount } = progress;
+    if (!Number.isSafeInteger(nextRound) || nextRound < 0
+      || !['VALIDATED', 'DEGRADED'].includes(sourceHealth)
+      || !Number.isSafeInteger(nativeCandidates) || nativeCandidates < 0 || nativeCandidates > 2
+      || !Number.isSafeInteger(draftCount) || draftCount < 0 || draftCount > 3) return null;
+    selectionProgress = Object.freeze({ nextRound, sourceHealth, nativeCandidates, draftCount });
+  }
   return Object.freeze({ canonicalOwnerGoal: '#2573',
     ...Object.fromEntries(keys.map(key => [key, value[key]])),
     ...catalogTruth(value.buildableGapCount, value.boundaryHoldCount),
+    ...(selectionProgress ? { selectionProgress } : {}),
   });
 }
 

@@ -40,7 +40,7 @@ function eventIdentity(record, nowMs) {
 
 export function extractSovereignNativeCapabilityGapsV1(events = [], {
   nowUtc = new Date().toISOString(),
-  priorGaps = [],
+  priorGaps = [], selectionRound = 0,
 } = {}) {
   const parsedNow = Date.parse(nowUtc);
   const nowMs = Number.isFinite(parsedNow) ? parsedNow : Date.now();
@@ -97,7 +97,10 @@ export function extractSovereignNativeCapabilityGapsV1(events = [], {
   // Compiler intake is deliberately capped at two per cycle. The durable
   // inventory stays separate so waiting proposals cannot evaporate as their
   // original seven-day discovery records age out.
-  const gaps = Object.freeze(retainedGaps.slice(0, SOVEREIGN_NATIVE_GAP_MAX_CANDIDATES));
+  const round = Number.isSafeInteger(selectionRound) && selectionRound >= 0 ? selectionRound : 0;
+  const start = round % (retainedGaps.length || 1);
+  const gaps = Object.freeze(retainedGaps.slice(start).concat(retainedGaps.slice(0, start))
+    .slice(0, SOVEREIGN_NATIVE_GAP_MAX_CANDIDATES));
   return Object.freeze({
     schemaVersion: SOVEREIGN_NATIVE_GAP_INTAKE_SCHEMA,
     observedEventCount: source.length,

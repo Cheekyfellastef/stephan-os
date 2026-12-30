@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildSeedGardenProjectionV1 } from './seedGardenProjectionV1.mjs';
-import { LAST_WORKING_STEPHANOS_SEED_V1 } from '../runtime/lastWorkingStephanosSeedV1.mjs';
+import { LAST_WORKING_STEPHANOS_SEED_V1 } from './seedGardenProjectionV1.mjs';
 
 test('projects high-level Flywheel seeds above the static capability baseline without pretending it is live', () => {
   const garden = buildSeedGardenProjectionV1({ observedAtUtc: '2026-10-04T19:00:00.000Z' });

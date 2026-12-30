@@ -543,6 +543,22 @@ async function acquireExecutionReceiptLeaseLock(root, leaseKey, options = {}) {
   }, options);
 }
 
+// Exact incumbent cooperative source-claim fence identity. Other writer
+// roles may participate only through their existing authenticated host paths.
+// This descriptor grants no source ownership, admission, eviction or release.
+export function canonicalSourceClaimFenceDescriptorV1(repoRoot) {
+  return Object.freeze({
+    segments:Object.freeze(['status','source-mutation-lease-operation.lock']),
+    options:Object.freeze({
+      repoRoot,
+      operationLockTimeoutMs: 1_000,
+      operationLockRetryMs: 25,
+      operationStaleLockMs: 30_000,
+      operationLockHeartbeatMs: 5_000,
+    }),
+  });
+}
+
 export async function acquireSharedWorkspaceOperationLock(root, segments, options = {}) {
   if (
     !Array.isArray(segments)

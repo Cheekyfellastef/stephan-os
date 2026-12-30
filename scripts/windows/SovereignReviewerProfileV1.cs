@@ -206,7 +206,8 @@ namespace Stephanos.Sovereign {
         protectedMergeAuthority=false,physicalCommissioningProven=false};
     }
     static bool ReviewerInferencePrincipalV1(ReviewerProfilePinsV1 pins) {
-      return pins.ActualSid==pins.Installation.ReviewerSid&&!pins.Administrator;
+      return pins.ActualSid==pins.Installation.ReviewerSid&&!pins.Administrator
+        &&pins.ActualSid!=pins.Installation.InstallerSid;
     }
     static bool ReviewerGovernorStateV1(string raw,DateTime now) {
       try {

@@ -34,18 +34,21 @@ function goalIdentity(record = {}) {
   return canonicalIdentity(record.relatedIssue || record.issue || record.issueNumber || record.relatedGoal || record.goalId);
 }
 
-function recordMatchesIdentity(record = {}, identity = '') {
-  const expected = canonicalIdentity(identity);
-  if (!expected) return false;
-  return [record.relatedGoal, record.relatedIssue, record.issue, record.issueNumber, record.goalId, record.correlationId]
-    .some((value) => canonicalIdentity(value) === expected);
-}
-
-function latestForIdentity(records, identity) {
-  return list(records)
-    .filter((record) => recordMatchesIdentity(record, identity))
-    .sort((left, right) => (timestampMs(right.timestampUtc || right.checkedAtUtc || right.publishedAtUtc || right.createdAt) || 0)
-      - (timestampMs(left.timestampUtc || left.checkedAtUtc || left.publishedAtUtc || left.createdAt) || 0))[0] || null;
+function indexLatestProofByIdentity(records, wantedIdentities) {
+  const latest = new Map();
+  for (const record of Array.isArray(records) ? records : []) {
+    if (!record) continue;
+    const keys = [record.relatedGoal, record.relatedIssue, record.issue, record.issueNumber, record.goalId, record.correlationId];
+    const time = timestampMs(record.timestampUtc || record.checkedAtUtc || record.publishedAtUtc || record.createdAt) || 0;
+    for (const key of keys) {
+      const identity = canonicalIdentity(key);
+      if (!wantedIdentities.has(identity)) continue;
+      const prior = latest.get(identity);
+      // Preserve the first matching record when sort keys tie.
+      if (!prior || time > prior.time) latest.set(identity, { record, time });
+    }
+  }
+  return latest;
 }
 
 function uniqueLatestGoalRecords(records) {
@@ -84,6 +87,7 @@ export function buildGoalDashboardEstateSummary(input = {}) {
   const nowMs = Number.isFinite(input.nowMs) ? input.nowMs : Date.now();
   const staleAfterMs = Number.isFinite(input.staleAfterMs) ? input.staleAfterMs : 60 * 60 * 1000;
   const latestGoalRecords = uniqueLatestGoalRecords(input.goalRecords);
+  const latestProofByIdentity = indexLatestProofByIdentity(input.proofRecords, new Set(latestGoalRecords.map(goalIdentity)));
   const stateCounts = { eligible: 0, active: 0, parked: 0, waitingDependency: 0, operatorReady: 0, unknown: 0 };
   const proofCounts = { current: 0, stale: 0, unknown: 0 };
 
@@ -93,7 +97,7 @@ export function buildGoalDashboardEstateSummary(input = {}) {
     const bucket = bucketForState(state);
     stateCounts[bucket] += 1;
     const statusTruth = recordTruth(record, nowMs, staleAfterMs);
-    const proofRecord = latestForIdentity(input.proofRecords, identity);
+    const proofRecord = latestProofByIdentity.get(identity)?.record;
     const proof = recordTruth(proofRecord, nowMs, staleAfterMs);
     proofCounts[proof.toLowerCase()] += 1;
     const nextAction = text(record.nextAction || record.exactNextAction, 'Continue through the existing bounded goal owner and refresh evidence after material movement.');

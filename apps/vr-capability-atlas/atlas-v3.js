@@ -1,4 +1,5 @@
 import {
+  atlasMediaManifestMatchesCatalog,
   chooseSelectedConceptId,
   CONCEPT_CATALOG,
   CONCEPT_LIMIT,
@@ -73,10 +74,13 @@ function mediaPicture(concept, { lightboxMode = false } = {}) {
   const sizes = lightboxMode
     ? '100vw'
     : '(min-width: 1840px) 1796px, (min-width: 900px) calc(100vw - 44px), calc(100vw - 28px)';
+  const panelWidth = concept.mediaDimensions?.panel.width || 1920;
+  const heroWidth = concept.mediaDimensions?.hero.width || 3840;
+  const heroHeight = concept.mediaDimensions?.hero.height || 2160;
   return `<picture data-media-asset="${esc(concept.id)}" data-media-fabric="v1">
     <source media="(min-width:1800px)" srcset="${hero}">
     <source media="(min-width:900px)" srcset="${panel} 1x, ${hero} 2x">
-    <img src="${panel}" srcset="${thumb} 640w, ${panel} 1920w, ${hero} 3840w" sizes="${sizes}" width="3840" height="2160" alt="${esc(concept.alt)}" decoding="async" fetchpriority="high" data-media-role="featured">
+    <img src="${panel}" srcset="${thumb} 640w, ${panel} ${panelWidth}w, ${hero} ${heroWidth}w" sizes="${sizes}" width="${heroWidth}" height="${heroHeight}" alt="${esc(concept.alt)}" decoding="async" fetchpriority="high" data-media-role="featured">
   </picture>`;
 }
 
@@ -224,7 +228,7 @@ async function hydrateMediaManifest() {
     const response = await fetch(`${MEDIA_ORIGIN}/api/media/vr-atlas/manifest`, { cache: 'no-store' });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
-    if (data?.schemaVersion !== 'stephanos.media-asset-fabric.v1' || Number(data?.assetCount) !== 10) throw new Error('manifest-invalid');
+    if (!atlasMediaManifestMatchesCatalog(data)) throw new Error('manifest-invalid');
     mediaManifest = data;
   } catch {
     mediaManifest = null;

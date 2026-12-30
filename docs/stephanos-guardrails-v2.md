@@ -103,6 +103,8 @@ When changing launcher/runtime/routing behavior, update tests/docs/law mappings 
 
 Apply the existing [project-wide no-faff law](stephanos-laws.md#project-wide-zero-faff-law) across tools, devices, project workflows and runtime surfaces. Normal work within verified standing approval should need zero operator steps. Reuse existing evidence, keep unrelated work moving, and send repeated manual steps back to the existing owner as automation debt. Use checks and specialist review proportionate to risk under the applicable protected policy. Preserve all applicable safety, custody, independent verification, release and approval boundaries. This guardrail is operating doctrine, not permission or proof.
 
+- **Action first, reporting after.** Take the next authorized step with the existing owner, verify the result, then report. If a blocker remains, record who owns it and what will let the original work resume, fix or escalate it, and keep independent work moving. A report or handoff is not progress by itself. Ask first when a real decision or approval is required.
+
 ## Reality Sync policy (stale-screen correlation)
 
 - Reality Sync is mandatory launcher/runtime behavior: displayed build truth must be correlated with latest authoritative truth.

@@ -65,7 +65,8 @@ export function inspectInstalledReviewerSourceV1(expectedHead, options={}) {
     const r=nativeRead('inspect',options);
     return r.schemaVersion==='stephanos.reviewer-profile-observation.v1'
       && r.codeCustodyObserved===true&&r.sourceHead===expectedHead
-      && r.principalMatchesProfile===true&&r.principalAdministrator===false;
+      && r.principalMatchesProfile===true&&r.principalAdministrator===false
+      &&r.principalDiffersFromInstaller===true;
   }catch{return false;}
 }
 export function inspectInstalledReviewerGamingV1(_env,options={}) {

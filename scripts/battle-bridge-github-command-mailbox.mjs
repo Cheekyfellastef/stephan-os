@@ -83,6 +83,7 @@ import { SOVEREIGN_COMMANDER_INSTALL_OPERATION } from '../shared/agents/sovereig
 import {
   SOVEREIGN_COMMANDER_REMOTE_OPERATION,
   safeCpuPressureSnapshotProjection,
+  projectUiHealthSnapshotV1,
   projectSovereignCoreDaemonStatusV1,
 } from '../shared/agents/sovereignCommanderRemoteMailboxV1.mjs';
 import { projectBattleBridgeGitConfigurationDiagnosticV1 }
@@ -1545,6 +1546,22 @@ function safeStarfieldVrTelemetryArchiveReceiptProjection(archive) {
   });
 }
 
+// Repeat the fixed UI observer's closed projection at both receipt sizes.
+// HTTP reachability and source-defined body claims never imply runtime custody.
+function safeUiHealthReceiptProjection(operationResult = {}) {
+  if (operationResult?.remoteAction !== 'ui-health-snapshot'
+    || operationResult?.ok !== true
+    || operationResult?.finalVerdict !== 'SOVEREIGN_COMMANDER_REMOTE_UI_HEALTH_OBSERVED'
+    || operationResult?.publicReceiptSafe !== true
+    || operationResult?.secretMaterialReturned !== false
+    || !/^[a-f0-9]{40}$/.test(operationResult?.sourceHead || '')
+    || !/^[a-f0-9]{64}$/.test(operationResult?.proofHash || '')) return null;
+  try {
+    const captured = Object.getOwnPropertyDescriptor(operationResult, 'uiHealthSnapshot');
+    return captured && Object.hasOwn(captured, 'value') ? projectUiHealthSnapshotV1(captured.value) : null;
+  } catch { return null; }
+}
+
 // Repeat the CPU sampler's fail-closed validator at the public receipt boundary.
 // The host already returns a bounded, allowlisted projection; never mirror raw
 // process command lines, Windows paths, full process inventories or untrusted fields.
@@ -1945,6 +1962,7 @@ function sovereignCommanderRemoteProjection(operationResult = {}, telemetrySourc
     ...originalR7WitnessReadinessGuardProjection(operationResult),
     meterStatus: safeMeterStatusReceiptProjection(operationResult?.meterStatus),
     cpuPressure: safeCpuPressureReceiptProjection(operationResult),
+    uiHealthSnapshot: safeUiHealthReceiptProjection(operationResult),
     controllerLaneStatus: safeControllerLaneStatusReceiptProjection(operationResult?.controllerLaneStatus),
     rescueIslandBoundary: safeRescueIslandBoundaryReceiptProjection(operationResult),
     visibilitySnapshot: safeVisibilitySnapshotReceiptProjection(operationResult?.visibilitySnapshot),
@@ -3124,6 +3142,7 @@ function buildCoreGitHubReceiptProjection(compactReceipt, fullBytes, meterLimit 
           receipt: starfieldNativeReadback } : {}),
         starfieldVrTelemetry: inner?.starfieldVrTelemetry ?? null,
         cpuPressure: inner?.cpuPressure ?? null,
+        uiHealthSnapshot: inner?.uiHealthSnapshot ?? null,
         starfieldVrTelemetryArchive: inner?.starfieldVrTelemetryArchive ?? null,
         // inner was built by sovereignCommanderRemoteProjection above, not from raw input.
         rescueIslandBoundary: inner?.rescueIslandBoundary ?? null,

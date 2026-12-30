@@ -94,3 +94,17 @@ test('Zero Friction propagates through the existing project-wide guardrail', () 
     assert.match(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'), /Zero Friction guardrail/);
   }
 });
+
+
+test('Action first, reporting after is projected without granting new authority', () => {
+  const p = getStephanosZeroFaffPolicy();
+  assert.match(p.engineeringImplication, /Action first, reporting after: take the next authorized step with the existing owner, then verify and report the result\./);
+  assert.match(p.engineeringImplication, /retain the owner and resume condition, fix or escalate the blocker/);
+  assert.match(p.engineeringImplication, /continue independent work/);
+  assert.match(p.fullDescription, /preserve explicit approval boundaries for consequential actions/);
+  for (const path of ['AGENTS.md', 'docs/AGENTS.md', 'docs/stephanos-laws.md', 'docs/stephanos-guardrails-v2.md']) {
+    const text = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+    assert.match(text, /Action first, reporting after/);
+    assert.match(text, /Ask first when a real decision or approval is required/);
+  }
+});

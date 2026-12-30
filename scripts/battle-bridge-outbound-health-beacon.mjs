@@ -96,6 +96,57 @@ function numericCount(value) {
   return Number.isInteger(count) && count >= 0 ? count : null;
 }
 
+// Closed projection. Treat the local receipt as diagnostic data only.
+export function projectDreamSummary(value,head,now) {
+  const validTime = t => Number.isSafeInteger(t) && t <= now && now-t <= 40*60_000;
+  if (!value || !/^[a-f0-9]{40}$/.test(head)) return null;
+  const history={};
+  const countAt=value.countAt ?? value.at;
+  if (Number.isSafeInteger(value.total) && value.total>=0 && Number.isSafeInteger(value.totalLocal)
+    && value.totalLocal>=0 && value.totalLocal<=value.total && Number.isSafeInteger(value.at)
+    && Number.isSafeInteger(countAt) && countAt>0 && countAt<=value.at && value.at<=now && /^[a-f0-9]{40}$/.test(value.head)) {
+    history.totalIdeas=value.total;
+    history.totalLocalTrigram=value.totalLocal;
+    history.totalProcedural=value.total-value.totalLocal;
+    history.countsObservedUtc=new Date(countAt).toISOString();
+    if (value.totalLocal && Number.isSafeInteger(value.lastLocal) && value.lastLocal>0 && value.lastLocal<=countAt)
+      history.lastLocalSavedUtc=new Date(value.lastLocal).toISOString();
+  }
+  if (value.head !== head || !validTime(value.at))
+    return history.countsObservedUtc ? {state:'HISTORICAL',...history} : null;
+  if (!['ROOT','HELD','RAM','CPU','WORKER','PROBE','GOVERNOR_READ','DEPENDENCY','OVERRIDE','GOVERNOR','STALE_GOVERNOR','GAME','GPU','JOURNAL','SAVED','DUPLICATE','SLOT_USED'].includes(value.state)) return null;
+  const result = {state:value.state,observedAtUtc:new Date(value.at).toISOString(),...history};
+  const stats=value.stats;
+  if (stats && [stats.samples,stats.quietSamples,stats.minMean,stats.minPeak,stats.observations]
+    .every(n=>Number.isInteger(n) && n>=0 && n<=100) && stats.samples>0
+    && stats.quietSamples<=stats.samples && stats.observations<=2) {
+    result.cpuSamples=stats.samples;
+    result.quietSamples=stats.quietSamples;
+    result.minimumMeanPercent=stats.minMean;
+    result.minimumPeakPercent=stats.minPeak;
+    result.directObservations=stats.observations;
+    if (['PROBE','DEPENDENCY','OVERRIDE','GAME','GPU','GOVERNOR_READ','GOVERNOR','STALE_GOVERNOR'].includes(stats.inventoryHold))
+      result.inventoryHold=stats.inventoryHold;
+  }
+  if (Number.isInteger(value.saved) && value.saved >= 0 && value.saved <= 48
+    && Number.isInteger(value.matching) && value.matching >= 0 && value.matching <= value.saved) {
+    const local = value.local ?? 0;
+    const matching = value.localMatching ?? 0;
+    if (!Number.isInteger(local) || local < 0 || local > value.saved ||
+        !Number.isInteger(matching) || matching < 0 || matching > local ||
+        matching > value.matching || value.matching-matching > value.saved-local) return null;
+    result.recentProcedural = value.saved-local;
+    if (value.local !== undefined) {
+      result.recentLocalTrigram = local;
+      result.currentHeadLocalTrigram = matching;
+    }
+    result.currentHeadCount = value.matching;
+    if (value.matching > 0 && validTime(value.latest) && value.latest <= value.at)
+      result.latestSavedUtc = new Date(value.latest).toISOString();
+  }
+  return result;
+}
+
 function readJsonBounded(path) {
   if (!existsSync(path)) return null;
   try {
@@ -1100,6 +1151,9 @@ export function runBattleBridgeOutboundHealthBeacon(options = {}) {
       expectedHead: coreResult.record.sourceHead,
       nowMs: Date.parse(coreResult.record.observedAtUtc),
     }),
+    dreamBubble: projectDreamSummary(
+      readJsonBounded(join(workspaceRoot,'status','spatial-dream-bubble-v1.json')),
+      coreResult.record.sourceHead, Date.parse(coreResult.record.observedAtUtc)),
     mailboxGuard: projectMailboxGuardBeaconFacts(sovereignRelayRecord, {
       expectedHead: coreResult.record.sourceHead,
       nowMs: Date.parse(coreResult.record.observedAtUtc),

@@ -187,7 +187,7 @@ export function classifySovereignRelayDeliveryState({
     return 'FAST_ACTIVE';
   }
   if (boundedCount(consecutiveCarrierFailures) >= SOVEREIGN_RELAY_FALLBACK_COVERAGE_FAILURES) {
-    return 'FALLBACK_COVERED';
+    return 'FALLBACK_REQUIRED';
   }
   return 'RECOVERING';
 }
@@ -208,7 +208,7 @@ export function buildSovereignRelayInFlightStatus({
   // Both fast and scheduled mailbox consumers use the same exclusive guard.
   // A stalled fast child may still own that guard, so elapsed time alone can
   // never attest that the scheduled fallback is capable of physical pickup.
-  const fallbackCovered = !fastCycleStalled
+  const fallbackRequired = !fastCycleStalled && !priorCarrierHealthy
     && boundedCount(consecutiveCarrierFailures) >= SOVEREIGN_RELAY_FALLBACK_COVERAGE_FAILURES;
   // Preserve the last settled failure throughout an in-flight cycle. Otherwise
   // each heartbeat erases the blocker exactly when remote diagnostics need it.
@@ -216,7 +216,7 @@ export function buildSovereignRelayInFlightStatus({
   return Object.freeze({
     ...relayWorkspaceStatus({
       timestampUtc,
-      status: fastCycleStalled || fallbackCovered || (!priorCarrierHealthy && consecutiveCarrierFailures > 0)
+      status: fastCycleStalled || fallbackRequired || (!priorCarrierHealthy && consecutiveCarrierFailures > 0)
         ? 'ATTENTION_REQUIRED' : 'READY',
       summary: fastCycleStalled
         ? 'Fast relay cycle stalled; scheduled mailbox pickup remains unproven.'
@@ -235,7 +235,7 @@ export function buildSovereignRelayInFlightStatus({
     heartbeatAtUtc: timestamp.toISOString(),
     fastCycleAgeMs: cycleAgeMs,
     fastCycleStalled,
-    deliveryState: fastCycleStalled ? 'RECOVERING' : fallbackCovered ? 'FALLBACK_COVERED' : 'FAST_CHECKING',
+    deliveryState: fastCycleStalled ? 'RECOVERING' : fallbackRequired ? 'FALLBACK_REQUIRED' : 'FAST_CHECKING',
     carrierConsecutiveFailures: boundedCount(consecutiveCarrierFailures),
     blocker: priorBlocker || (fastCycleStalled ? 'SOVEREIGN_RELAY_GUARD_CYCLE_STALLED' : ''),
     guardVerdict: boundedText(previousStatus?.guardVerdict || ''),
@@ -244,7 +244,8 @@ export function buildSovereignRelayInFlightStatus({
       ? projectMailboxGuardDiagnosticV1(previousStatus?.guardDiagnostic) : null,
     lastCarrierHealthyAtUtc: previousStatus?.lastCarrierHealthyAtUtc || null,
     scheduledMailboxFallbackExpected: true,
-    fallbackCovered,
+    fallbackRequired,
+    fallbackCovered: false,
     duplicateExecutionAllowed: false,
     retryIdentityPreserved: true,
     arbitraryShellAllowed: false,
@@ -476,7 +477,9 @@ export function buildSovereignRelayStatus({
       : null,
     recoveredThisCycle: recoveredThisCycle === true,
     scheduledMailboxFallbackExpected: true,
-    fallbackCovered: boundedCount(consecutiveCarrierFailures) >= SOVEREIGN_RELAY_FALLBACK_COVERAGE_FAILURES,
+    fallbackRequired: cycle?.ok !== true && boundedCount(consecutiveCarrierFailures) >= SOVEREIGN_RELAY_FALLBACK_COVERAGE_FAILURES,
+    // A failed fast carrier does not prove the scheduled consumer acquired custody.
+    fallbackCovered: false,
     retryIdentityPreserved: true,
     cycleStartedAtUtc: new Date(cycleStartedAtMs).toISOString(),
     heartbeatAtUtc: completedAt.toISOString(),

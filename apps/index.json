@@ -10,8 +10,11 @@
   "stephanos",
   "world-workspace",
   "project-dashboard",
+  "capability-radar",
   "vr-capability-atlas",
   "vr-research-lab",
+  "youtube-discovery",
+  "vr-youtube",
   "starfield-vr-reference-lab",
   "spatial-bridge",
   "galaxians",
@@ -19,5 +22,6 @@
   "wealthapp",
   "wealth-simulation-scenarios",
   "music-tile",
-  "experimental"
+  "experimental",
+  "google-home"
 ]

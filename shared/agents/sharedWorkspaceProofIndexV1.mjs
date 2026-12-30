@@ -78,7 +78,9 @@ function frozenLinks({ issue, pr, head, runId, artifactId }) {
   if (runId && artifactId) links.push({ kind: 'artifact', label: 'Artifact ' + artifactId, url: GITHUB_ROOT + '/actions/runs/' + runId + '/artifacts/' + artifactId });
   return Object.freeze(links.map((x) => Object.freeze(x)));
 }
-function projectRecord(record, nowMs, staleAfterMs, titles, heads) {
+// Compute only the fields used for selection, counts and deduplication.
+// All records still pass the incumbent full validator before this projection.
+function projectIndexMetadata(record, nowMs, staleAfterMs) {
   const observedAtUtc = record.timestampUtc;
   const observed = Date.parse(observedAtUtc);
   const ageMs = Math.max(0, nowMs - observed);
@@ -87,16 +89,22 @@ function projectRecord(record, nowMs, staleAfterMs, titles, heads) {
   const issue = issueNumber(record.relatedIssue);
   const pr = issueNumber(record.relatedPr);
   const sourceHead = safeSha(record.sourceHead || record.headSha || record.expectedHead);
-  const sourceTree = safeSha(record.sourceTree || record.treeSha);
-  const baseSha = safeSha(record.baseSha || record.expectedBase);
   const runId = externalId(record.reviewRunId || record.workflowRunId || record.runId);
   const runAttempt = externalId(record.reviewRunAttempt || record.runAttempt);
-  const artifactId = externalId(record.reviewArtifactId || record.artifactId);
-  const artifactDigest = digestOf(record.reviewArtifactDigest || record.artifactDigest);
   const stage = stageOf(record);
   const claimStatus = cleanText(record.status || record.finalVerdict, 'UNKNOWN', 48);
   const reportedResult = /^(PASS|SUCCESS|READY|FAILED|FAIL|BLOCKED|DONE|UNKNOWN)$/.test(claimStatus.toUpperCase())
     ? claimStatus.toUpperCase() : 'UNKNOWN';
+  return { observedAtUtc, observed, ageMs, future, stale, issue, pr, sourceHead, runId, runAttempt, stage, claimStatus, reportedResult,
+    proofId: safeId(record.proofId || record.receiptId) || 'UNKNOWN',
+    kind: record.kind === SHARED_WORKSPACE_RECORD_KINDS.PROOF ? 'PROOF_RECORD' : 'RECEIPT_RECORD' };
+}
+function projectRecord(record, metadata, titles, heads) {
+  const { observedAtUtc, ageMs, future, stale, issue, pr, sourceHead, runId, runAttempt, stage, claimStatus, reportedResult, proofId, kind } = metadata;
+  const sourceTree = safeSha(record.sourceTree || record.treeSha);
+  const baseSha = safeSha(record.baseSha || record.expectedBase);
+  const artifactId = externalId(record.reviewArtifactId || record.artifactId);
+  const artifactDigest = digestOf(record.reviewArtifactDigest || record.artifactDigest);
   let state = 'UNVERIFIED';
   let nextGate = 'VERIFY_ORIGINAL_SOURCE';
   if (stale) { state = 'STALE'; nextGate = 'REFRESH_AND_VERIFY_ORIGINAL_PROOF'; }
@@ -114,8 +122,7 @@ function projectRecord(record, nowMs, staleAfterMs, titles, heads) {
     || links.find((x) => x.kind === 'issue')?.url || '';
   const participantId = safeId(record.participantId || record.sender) || 'UNKNOWN';
   return Object.freeze({
-    proofId: safeId(record.proofId || record.receiptId) || 'UNKNOWN',
-    kind: record.kind === SHARED_WORKSPACE_RECORD_KINDS.PROOF ? 'PROOF_RECORD' : 'RECEIPT_RECORD',
+    proofId, kind,
     participantId, participant: participantId,
     correlationId: safeId(record.correlationId) || 'UNKNOWN',
     timestampUtc: observedAtUtc, observedAtUtc, ageMs,
@@ -188,18 +195,20 @@ export function projectSharedWorkspaceProofIndexV1(input = {}) {
       rejectedRecordCount++;
       continue;
     }
-    const entry = projectRecord(record, nowMs, staleAfterMs, titles, heads);
-    if (goal.value !== null && entry.goal !== goal.value) continue;
-    if (pr.value !== null && entry.prNumber !== pr.value) continue;
-    if (head.value && entry.sourceHead !== head.value) continue;
-    const key = [entry.kind, entry.proofId, entry.sourceHead, entry.stage,
-      entry.reportedResult, entry.timestampUtc, entry.runId, entry.runAttempt].join('|');
-    if (!entriesByKey.has(key)) entriesByKey.set(key, entry);
+    const metadata = projectIndexMetadata(record, nowMs, staleAfterMs);
+    if (goal.value !== null && metadata.issue !== goal.value) continue;
+    if (pr.value !== null && metadata.pr !== pr.value) continue;
+    if (head.value && metadata.sourceHead !== head.value) continue;
+    const key = [metadata.kind, metadata.proofId, metadata.sourceHead, metadata.stage,
+      metadata.reportedResult, metadata.observedAtUtc, metadata.runId, metadata.runAttempt].join('|');
+    if (!entriesByKey.has(key)) entriesByKey.set(key, { record, metadata });
   }
-  const all = [...entriesByKey.values()].sort((a, b) => Date.parse(b.timestampUtc) - Date.parse(a.timestampUtc)
-    || a.proofId.localeCompare(b.proofId));
-  const entries = Object.freeze(all.slice(0, maxItems));
-  const currentRecordCount = all.filter((x) => x.freshness === 'CURRENT').length;
+  const all = [...entriesByKey.values()].sort((a, b) => b.metadata.observed - a.metadata.observed
+    || a.metadata.proofId.localeCompare(b.metadata.proofId));
+  // Full links, redaction and display objects are needed only for the same
+  // bounded, sorted visible rows; all validated metadata still feeds counts.
+  const entries = Object.freeze(all.slice(0, maxItems).map(({ record, metadata }) => projectRecord(record, metadata, titles, heads)));
+  const currentRecordCount = all.filter(({ metadata }) => !metadata.stale).length;
   const state = filterInvalid ? 'INVALID_FILTER' : !available ? 'UNAVAILABLE'
     : !all.length ? 'UNKNOWN' : currentRecordCount ? 'RECORDED' : 'STALE';
   return Object.freeze({

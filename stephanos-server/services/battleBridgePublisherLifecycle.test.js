@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { projectBeaconStatus } from '../../scripts/battle-bridge-outbound-health-beacon-core.mjs';
 
 import {
   BATTLE_BRIDGE_PUBLISHER_LIVE_SLICE_MAX_AGE_MS,
@@ -93,7 +97,7 @@ test('canonical backend status refuses a TCP-only listener, HTML SPA fallback an
   assert.equal(facts.observedFacts.services['openclaw-gateway'].ready,false);
   assert.equal(facts.authority.servedHeadAttested,false);
 });
-test('health HTTP 200 with error, stale runtime, redirect or oversized body cannot become READY', async () => {
+test('health HTTP 200 with error, stale runtime, redirect or oversized body cannot become READY', { timeout: 5000 }, async () => {
   const invalid = [
     new Response(JSON.stringify({ok:false,status:'ready'}), {status:200,headers:{'content-type':'application/json'}}),
     new Response(JSON.stringify({ok:true,runtimeBuildCurrent:false}), {status:200,headers:{'content-type':'application/json'}}),
@@ -192,6 +196,51 @@ test('existing backend tick calls canonical direct writer once with bounded fact
   assert.equal(result.sourceAuthority,false);
   assert.equal(result.workerPickupProven,false);
 });
+test('backend tick and beacon report the previous workspace publication at the writer root', async t => {
+  const root = fs.mkdtempSync(join(tmpdir(), 'backend-workspace-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const facts = await collectBackendCanonicalLocalServiceFactsV1({
+    fetchFn: async () => Response.json({ ok: true }),
+  });
+  const tick = async (workspaceRoot, ready, detail) => {
+    const timestampUtc = new Date().toISOString();
+    await refreshBackendPublisherCanonicalV1({
+      repoRoot: process.cwd(), workspaceRoot, timestampUtc, observe: async () => facts,
+    });
+    const status = JSON.parse(fs.readFileSync(join(workspaceRoot, 'status', 'battle-bridge-current.json'), 'utf8'));
+    assert.deepEqual(status.observedServiceFacts['shared-workspace'], {
+      ready, evidence: { probe: 'workspace-publication', detail },
+    });
+    const beacon = projectBeaconStatus(status, { id: 'battleBridge', staleAfterMs: 300_000 });
+    assert.equal(beacon.serviceFacts['shared-workspace'].ready, ready);
+    assert.equal(beacon.serviceFacts.backend.ready, true);
+    assert.equal(Object.hasOwn(facts.observedFacts.services, 'shared-workspace'), false);
+  };
+  await tick(root, false, 'PUBLICATION_STATE_MISSING');
+  await tick(root, true, 'PUBLICATION_CURRENT');
+  const other = fs.mkdtempSync(join(root, 'empty-'));
+  await tick(other, false, 'PUBLICATION_STATE_MISSING');
+  const proof = join(root, 'proof', 'battle-bridge-current.json');
+  fs.utimesSync(proof, new Date(0), new Date(0));
+  await tick(root, false, 'PUBLICATION_FILE_STALE');
+  fs.writeFileSync(proof, '{}');
+  await tick(root, false, 'PUBLICATION_ENVELOPE_INVALID');
+  const current = join(root, 'current');
+  fs.mkdirSync(current);
+  for (const code of ['ENOENT', 'EACCES', 'EBUSY']) {
+    const original = fs.opendirSync;
+    const failure = t.mock.method(fs, 'opendirSync', (path, ...args) => {
+      if (path === current) throw Object.assign(new Error(code), { code });
+      return original(path, ...args);
+    });
+    try { await tick(root, false, 'SHARED_WORKSPACE_CURRENT_DIRECTORY_READ_UNPROVEN'); }
+    finally { failure.mock.restore(); }
+  }
+  await tick(root, true, 'PUBLICATION_CURRENT');
+  for (let i = 0; i < 65; i++) fs.mkdirSync(join(current, String(i)));
+  await tick(root, false, 'SHARED_WORKSPACE_CURRENT_DIRECTORY_READ_UNPROVEN');
+});
+
 test('unknown local probe, forged source-clean record and failed canonical write refuse', async () => {
   const facts = { observedFacts: { services: Object.fromEntries([
     ['backend',8787],['stephanos-ui',4173],['openclaw-gateway',18789]

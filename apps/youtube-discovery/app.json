@@ -1,0 +1,9 @@
+{
+  "name": "YouTube Discovery",
+  "icon": "▶️",
+  "entry": "index.html",
+  "type": "research",
+  "packaging": "classic-static",
+  "launchStrategy": "navigate",
+  "launcherActionLabel": "Open YouTube Discovery"
+}

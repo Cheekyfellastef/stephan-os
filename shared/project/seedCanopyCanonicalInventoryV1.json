@@ -68,7 +68,7 @@
       "seedId": "last-working-stephanos",
       "title": "Last Working Stephanos",
       "issue": "#3620",
-      "source": "shared/runtime/lastWorkingStephanosSeedV1.mjs",
+      "source": "shared/project/seedGardenProjectionV1.mjs",
       "firstRung": "INVENTORY_LAST_WORKING_BUILDS"
     }
   ]

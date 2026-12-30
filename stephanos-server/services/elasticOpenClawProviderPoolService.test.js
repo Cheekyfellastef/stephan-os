@@ -160,6 +160,10 @@ test('malformed, stale or filename-mismatched Forge worker records add no elasti
   const validRecord = forgeWorkerRecord(receipt);
   const candidates = [
     { ...validRecord, workerScopedCapacity: false },
+    { ...validRecord, status: 'BLOCKED' },
+    { ...validRecord, status: 'UNKNOWN' },
+    { ...validRecord, timestampUtc: '2026-09-07T15:19:01.000Z' },
+    { ...validRecord, capacityReceipt: { ...receipt, expiresAtUtc: '2026-09-07T15:19:59.000Z' } },
     { ...validRecord, statusId: 'foundry-forge-build-capacity-worker-deadbeefdeadbeefdeadbeef' },
     { ...validRecord, timestampUtc: '2026-09-07T12:00:00.000Z' },
   ];

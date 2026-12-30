@@ -223,7 +223,7 @@
         "schemaVersion": "stephanos.seed-parallel-build-request.v1",
         "seedId": "last-working-stephanos",
         "ownerIssue": "#3620",
-        "contractSource": "shared/runtime/lastWorkingStephanosSeedV1.mjs",
+        "contractSource": "shared/project/seedGardenProjectionV1.mjs",
         "taskId": "native-inventory-10",
         "intent": "Produce a source-only inventory draft from this declared canonical seed.",
         "targetPath": "docs/architecture/native-seed-inventory-10.md",
@@ -239,7 +239,7 @@
         "runtimeMutationAllowed": false,
         "generationMode": "CANONICAL_INVENTORY_V1"
       },
-      "expectedContent": "# Last Working Stephanos: INVENTORY_LAST_WORKING_BUILDS source inventory\n\n> SOURCE PROPOSAL ONLY. No Battle Bridge observation, live builder pickup,\n> source merge, runtime deployment or seed completion is claimed.\n\n## Canonical ownership\n\n- Seed: `last-working-stephanos`\n- Owner: #3620\n- Contract source: `shared/runtime/lastWorkingStephanosSeedV1.mjs`\n- Exact request base: `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`\n- Approved target (proposal): `docs/architecture/native-seed-inventory-10.md`\n\n## Requested outcome\n\nProduce a source-only inventory draft from this declared canonical seed.\n\n## Evidence to collect before implementation\n\n- [ ] Confirm the current source and running host match this base.\n- [ ] Verify the owner and check competing canonical, Island and Seed claims.\n- [ ] Record independent, current physical evidence for any claimed gap.\n- [ ] Identify the smallest disjoint implementation scope and test.\n- [ ] Obtain exact-head independent review and protected merge approval.\n- [ ] Prove post-merge runtime outcome before marking this seed grown.\n\n## Unverified observations\n\nNo physical observations were supplied by this deterministic renderer.\nTreat every proposed acceptance check as pending real evidence.\n"
+      "expectedContent": "# Last Working Stephanos: INVENTORY_LAST_WORKING_BUILDS source inventory\n\n> SOURCE PROPOSAL ONLY. No Battle Bridge observation, live builder pickup,\n> source merge, runtime deployment or seed completion is claimed.\n\n## Canonical ownership\n\n- Seed: `last-working-stephanos`\n- Owner: #3620\n- Contract source: `shared/project/seedGardenProjectionV1.mjs`\n- Exact request base: `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`\n- Approved target (proposal): `docs/architecture/native-seed-inventory-10.md`\n\n## Requested outcome\n\nProduce a source-only inventory draft from this declared canonical seed.\n\n## Evidence to collect before implementation\n\n- [ ] Confirm the current source and running host match this base.\n- [ ] Verify the owner and check competing canonical, Island and Seed claims.\n- [ ] Record independent, current physical evidence for any claimed gap.\n- [ ] Identify the smallest disjoint implementation scope and test.\n- [ ] Obtain exact-head independent review and protected merge approval.\n- [ ] Prove post-merge runtime outcome before marking this seed grown.\n\n## Unverified observations\n\nNo physical observations were supplied by this deterministic renderer.\nTreat every proposed acceptance check as pending real evidence.\n"
     },
     {
       "name": "unicode-and-markdown-literals",

@@ -195,6 +195,91 @@ function Read-GovernorNativeCommandV1 {
     }
 }
 
+function Assert-GovernorCensusDeadlineV1 {
+    param($Observation)
+    # Census clocks are invocation-local; held-probe recovery owns its own clock.
+    $elapsed=$Observation.clock.Elapsed.TotalMilliseconds
+    if($elapsed -isnot [double] -or [double]::IsNaN($elapsed) -or [double]::IsInfinity($elapsed) -or
+        $Observation.lastElapsed -isnot [double] -or [double]::IsNaN($Observation.lastElapsed) -or
+        [double]::IsInfinity($Observation.lastElapsed) -or $Observation.lastElapsed -lt 0 -or $elapsed -lt 0 -or
+        $elapsed -lt $Observation.lastElapsed -or $elapsed -gt 5000){throw 'GOVERNOR_CENSUS_DEADLINE_UNPROVEN'}
+    $Observation.lastElapsed=$elapsed
+}
+
+function Get-GovernorOpaquePowerShellRowV1 {
+    param($Process,$Observation,[string]$ExpectedImage)
+    Assert-GovernorCensusDeadlineV1 $Observation
+    # Keep the original CIM birth and any readable image. A PID alone cannot
+    # identify the process after it exits and Windows reuses its number.
+    if($null -eq $Process -or
+        ($Process.ProcessId -isnot [int] -and $Process.ProcessId -isnot [uint32]) -or
+        $Process.ProcessId -le 0 -or $Process.ProcessId -gt [int]::MaxValue -or
+        $Process.CreationDate -isnot [DateTime] -or
+        [string]::IsNullOrWhiteSpace($ExpectedImage) -or
+        ($null -ne $Process.ExecutablePath -and $Process.ExecutablePath -isnot [string])){throw 'GOVERNOR_CENSUS_IDENTITY_UNPROVEN'}
+    $processIdValue=[uint32]$Process.ProcessId
+    $originalBirth=$Process.CreationDate.ToUniversalTime()
+    if($originalBirth.Year -lt 2020 -or $originalBirth -gt [DateTime]::UtcNow -or
+        (-not [string]::IsNullOrEmpty($Process.ExecutablePath) -and
+        -not [string]::Equals($Process.ExecutablePath,$ExpectedImage,[StringComparison]::OrdinalIgnoreCase))){throw 'GOVERNOR_CENSUS_IDENTITY_UNPROVEN'}
+    [long]$cimBirth=$originalBirth.ToFileTimeUtc()
+    # CIM_DATETIME serializes microseconds; FILETIME retains 100-ns ticks.
+    # Bind the exact serialized CIM value and retain the full native value below.
+    if(($cimBirth % 10) -ne 0){throw 'GOVERNOR_CENSUS_IDENTITY_UNPROVEN'}
+    $api=Get-GovernorNativeMetadataApiV1
+    $handle=[IntPtr]::Zero
+    $result=$null
+    try {
+        Assert-GovernorCensusDeadlineV1 $Observation
+        # PROCESS_QUERY_LIMITED_INFORMATION (0x1000) | SYNCHRONIZE (0x100000).
+        $handle=$api::OpenProcess(0x101000,$false,$processIdValue)
+        if($handle -eq [IntPtr]::Zero -or $handle -eq [IntPtr](-1)){
+            $handle=[IntPtr]::Zero
+            throw 'GOVERNOR_CENSUS_IDENTITY_UNPROVEN'
+        }
+        [long]$pinnedBirth=0
+        $pinnedCommand=''
+        # Metadata surrounds both command reads on this retained handle. No
+        # successful row is returned after exit, reuse, drift or a late read.
+        # A live process has no defined exit timestamp; wait results prove liveness.
+        for($pass=0;$pass -lt 3;$pass++){
+            Assert-GovernorCensusDeadlineV1 $Observation
+            [long]$birth=0;[long]$exitTime=0;[long]$kernel=0;[long]$user=0
+            $image=[Text.StringBuilder]::new(1024);[uint32]$size=1024
+            if($api::GetProcessId($handle) -ne $processIdValue -or
+                $api::WaitForSingleObject($handle,0) -ne 258 -or
+                -not $api::GetProcessTimes($handle,[ref]$birth,[ref]$exitTime,[ref]$kernel,[ref]$user) -or
+                $birth -le 0 -or
+                ($birth-($birth % 10)) -ne $cimBirth -or
+                ($pass -gt 0 -and $birth -ne $pinnedBirth) -or
+                -not $api::QueryFullProcessImageNameW($handle,0,$image,[ref]$size) -or
+                $size -lt 1 -or $size -ge 1024 -or $image.Length -ne $size -or
+                -not [string]::Equals($image.ToString(),$ExpectedImage,[StringComparison]::OrdinalIgnoreCase) -or
+                $api::GetProcessId($handle) -ne $processIdValue -or $api::WaitForSingleObject($handle,0) -ne 258){
+                throw 'GOVERNOR_CENSUS_IDENTITY_UNPROVEN'
+            }
+            if($pass -eq 0){$pinnedBirth=$birth}
+            Assert-GovernorCensusDeadlineV1 $Observation
+            if($pass -lt 2){
+                $command=Read-GovernorNativeCommandV1 $handle
+                if($command -isnot [string] -or [string]::IsNullOrWhiteSpace($command) -or
+                    $command.Length -gt 32760 -or $command.IndexOf([char]0) -ge 0 -or
+                    ($pass -gt 0 -and $command -cne $pinnedCommand)){throw 'GOVERNOR_CENSUS_COMMAND_UNPROVEN'}
+                if($pass -eq 0){$pinnedCommand=$command}
+                Assert-GovernorCensusDeadlineV1 $Observation
+            }
+        }
+        $result=[pscustomobject]@{
+            ProcessId=$processIdValue;Name='powershell.exe';CommandLine=$pinnedCommand
+            ExecutablePath=$ExpectedImage;CreationDate=$originalBirth
+        }
+    } finally {
+        if($handle -ne [IntPtr]::Zero -and -not $api::CloseHandle($handle)){throw 'GOVERNOR_CENSUS_CLEANUP_UNPROVEN'}
+    }
+    Assert-GovernorCensusDeadlineV1 $Observation
+    return $result
+}
+
 function Assert-GovernorServePinV1 {
     param($Pin)
     $api=Get-GovernorNativeMetadataApiV1
@@ -255,14 +340,14 @@ function Open-GovernorRecoveryParentPinsV1 {
 }
 
 function Assert-GovernorRecoveryStateHandleV1 {
-    param($Stream)
+    param($Stream,[switch]$ExactEmpty)
     $api=Get-GovernorNativeMetadataApiV1
     $handle=$Stream.SafeFileHandle.DangerousGetHandle()
     $info=Get-GovernorPinnedFileInfoV1 $handle
     $path=[Text.StringBuilder]::new(1024)
     $length=$api::GetFinalPathNameByHandleW($handle,$path,1024,0)
     if($length -lt 1 -or $length -ge 1024 -or $path.ToString() -ine ('\\?\'+[IO.Path]::GetFullPath($statePath)) -or
-        ($info.attributes -band 0x10) -ne 0 -or $info.links -ne 1 -or $info.high -ne 0 -or $info.low -lt 2 -or $info.low -gt 32768 -or
+        ($info.attributes -band 0x10) -ne 0 -or $info.links -ne 1 -or $info.high -ne 0 -or (($ExactEmpty -and $info.low -ne 0) -or (-not $ExactEmpty -and ($info.low -lt 2 -or $info.low -gt 32768))) -or
         $Stream.Length -ne $info.low){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
 }
 
@@ -277,13 +362,23 @@ function Invoke-GovernorHeldProbeRecoveryV1 {
         $api=Get-GovernorNativeMetadataApiV1
         $parentPins=@(Open-GovernorRecoveryParentPinsV1 $stateRoot)
         $info=Get-Item -LiteralPath $statePath -ErrorAction Stop
-        if($info.PSIsContainer -or $info.Length -lt 2 -or $info.Length -gt 32768 -or
+        if($info.PSIsContainer -or $info.Length -eq 1 -or $info.Length -gt 32768 -or
             ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
+        $exactEmpty=$info.Length -eq 0
         $stream=[IO.FileStream]::new($statePath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
-        Assert-GovernorRecoveryStateHandleV1 $stream
+        Assert-GovernorRecoveryStateHandleV1 $stream -ExactEmpty:$exactEmpty
         $original=New-Object byte[] ([int]$stream.Length)
         if($stream.Read($original,0,$original.Length) -ne $original.Length -or $stream.ReadByte() -ne -1){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
-        $state=[Text.UTF8Encoding]::new($false,$true).GetString($original)|ConvertFrom-Json -ErrorAction Stop
+        # Empty bytes are evidence of an unknown historical outcome, never fresh
+        # gaming permission. Retain a restrictive hold through this recovery pass.
+        # The same existing native owner/epoch, sealed handle and three complete
+        # closed-domain censuses below remain mandatory.
+        $state=if($exactEmpty){
+            if((Get-GovernorBytesDigestV1 $original) -cne 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
+            [pscustomobject]@{schemaVersion='stephanos.vr-resource-governor.v1';governorVersion=3;phase='UNKNOWN';active=$true;
+                nativeProbeCustodyHeld=$true;heavyModelAllowed=$false;localModelAllowed=$false;evictionHealthy=$false;
+                zeroLocalModelInvariant=$false;dependencyObservationKnown=$false;ollamaLoadMode='unknown';historicalOutcome='UNKNOWN'}
+        }else{[Text.UTF8Encoding]::new($false,$true).GetString($original)|ConvertFrom-Json -ErrorAction Stop}
         if($state.schemaVersion -cne 'stephanos.vr-resource-governor.v1' -or $state.governorVersion -ne 3 -or
             $state.nativeProbeCustodyHeld -isnot [bool] -or $state.nativeProbeCustodyHeld -ne $true){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
         if($state.PSObject.Properties['nativeProbeAttempt']){
@@ -353,7 +448,7 @@ function Invoke-GovernorHeldProbeRecoveryV1 {
         $finalEpoch=Get-GovernorNativeEpochV1
         Assert-GovernorNativeEpochV1 $finalEpoch
         if(($epoch|ConvertTo-Json -Compress) -cne ($finalEpoch|ConvertTo-Json -Compress)){throw 'GOVERNOR_RECOVERY_IDENTITY_UNPROVEN'}
-        Assert-GovernorRecoveryStateHandleV1 $stream
+        Assert-GovernorRecoveryStateHandleV1 $stream -ExactEmpty:$exactEmpty
         $stream.Position=0;$check=New-Object byte[] ([int]$stream.Length)
         if($stream.Read($check,0,$check.Length) -ne $check.Length -or (Get-GovernorBytesDigestV1 $check) -cne $digest){throw 'GOVERNOR_RECOVERY_STATE_CHANGED'}
         foreach($pin in $pins){
@@ -362,12 +457,25 @@ function Invoke-GovernorHeldProbeRecoveryV1 {
             $pin.handle=[IntPtr]::Zero
         }
         Assert-GovernorRecoveryDeadlineV1 $clock
-        foreach($pair in @(@('nativeProbeCustodyHeld',$false),@('heavyModelAllowed',$false),@('localModelAllowed',$false),@('evictionHealthy',$false),@('zeroLocalModelInvariant',$false),@('dependencyObservationKnown',$false),@('ollamaLoadMode','unknown'),@('nativeProbeRecoveryReceiptSha256',(Get-GovernorBytesDigestV1 $receiptBytes)))){
+        foreach($pair in @(@('nativeProbeCustodyHeld',[bool]$exactEmpty),@('heavyModelAllowed',$false),@('localModelAllowed',$false),@('evictionHealthy',$false),@('zeroLocalModelInvariant',$false),@('dependencyObservationKnown',$false),@('ollamaLoadMode','unknown'),@('nativeProbeRecoveryReceiptSha256',(Get-GovernorBytesDigestV1 $receiptBytes)))){
             $state|Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] -Force
         }
+        if($exactEmpty){$state|Add-Member -NotePropertyName emptyOriginalRecoveryReceiptSha256 -NotePropertyValue (Get-GovernorBytesDigestV1 $receiptBytes) -Force}
         $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($state|ConvertTo-Json -Depth 10))
         if($bytes.Length -lt 2 -or $bytes.Length -gt 32768){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
         $stream.Position=0;$stream.Write($bytes,0,$bytes.Length);$stream.SetLength($bytes.Length);$stream.Flush($true)
+        if($exactEmpty){
+            # Keep the same exclusive original handle: no rename, delete sharing,
+            # unlocked pathname replacement, or claim of crash-atomic publication.
+            # Interrupted/partial output remains unreadable and therefore held.
+            Assert-GovernorRecoveryStateHandleV1 $stream
+            $stream.Position=0;$readback=New-Object byte[] ([int]$stream.Length)
+            if($stream.Read($readback,0,$readback.Length) -ne $readback.Length -or $stream.ReadByte() -ne -1 -or
+                (Get-GovernorBytesDigestV1 $readback) -cne (Get-GovernorBytesDigestV1 $bytes)){throw 'GOVERNOR_RECOVERY_STATE_UNPROVEN'}
+            # A subsequent normal owner pass must independently exclude the domain
+            # again before retiring this hold; this pass cannot launch Watch or grant.
+            return $false
+        }
         return $true
     } catch {return $false}
     finally{
@@ -972,7 +1080,34 @@ function Get-ParentProcessInfo {
     }
 }
 
+function Get-Rdr2GamingProcess {
+    # The launcher can have a window before the renderer does. Only the actual
+    # Steam game under steamapps qualifies for the extra runner guard.
+    $self = [Diagnostics.Process]::GetCurrentProcess()
+    try { $ownerSession = $self.SessionId } finally { $self.Dispose() }
+    foreach ($game in @(Get-Process -Name 'RDR2' -ErrorAction SilentlyContinue)) {
+        try {
+            if ($game.ProcessName -ine 'RDR2' -or $game.SessionId -ne $ownerSession) { continue }
+            if ($game.Path -match '^[A-Za-z]:\\(?:[^\\]+\\)*steamapps\\common\\Red Dead Redemption 2\\RDR2\.exe$') { return $game }
+        } catch {}
+    }
+    return $null
+}
+
 function Get-FlatGameSignal {
+    $game = Get-Rdr2GamingProcess
+    if ($game) {
+        return [pscustomobject]@{
+            active = $true
+            processId = [int]$game.Id
+            processName = 'RDR2'
+            executablePath = [string]$game.Path
+            parentProcessId = 0
+            parentProcessName = ''
+            parentExecutablePath = ''
+            reason = 'known-game-process-active'
+        }
+    }
     $knownProcessNames = @(
         'Starfield',
         'Cyberpunk2077',
@@ -1016,6 +1151,7 @@ function Get-FlatGameSignal {
     }
 
     $excludedNames = @(
+        'RDR2', # Only the validated same-session Steam signal above may select this game.
         'steam',
         'steamwebhelper',
         'EpicGamesLauncher',
@@ -1335,7 +1471,7 @@ function Resolve-GamingProfile {
     $parkAllModels = $false
     $cooldown = [Math]::Max([Math]::Max(30, $CooldownSeconds), [Math]::Max(5, $ReleaseGraceSeconds))
 
-    if ($Signal.airLinkActive) {
+    if ($Signal.airLinkActive -or $process -ieq 'RDR2') {
         $name = 'vr-maximum'
         $minFree = 12288
         $parkAllModels = $true
@@ -1810,6 +1946,66 @@ function Resolve-EffectiveState {
     }
 }
 
+function Protect-Rdr2Inference {
+    param($Signal, $Effective, [switch]$ObserveOnly)
+    $result = [pscustomobject]@{ observed = 0; stopped = 0 }
+    if (-not $Effective.active -or -not $Effective.profile.parkAllModels -or
+        $Signal.gameProcessName -ine 'RDR2' -or $Effective.overrideMode -eq 'FORCE_OFF') { return $result }
+    Assert-GovernorMutationOwner
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $game = Get-Rdr2GamingProcess
+    if (-not $game -or $game.Id -ne $Signal.gameProcessId -or $game.HasExited) {
+        Set-GovernorDependencyUnknown
+        return $result
+    }
+    # Bound the entire wait budget, including retries. Retain handles before
+    # checking identity. The observer never stops a process.
+    $base = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\lib\ollama\'
+    $inventoryErrors = @()
+    $runners = @(Get-Process -Name 'llama-server' -ErrorAction SilentlyContinue -ErrorVariable inventoryErrors)
+    foreach ($failure in $inventoryErrors) {
+        if ($failure.FullyQualifiedErrorId -notlike 'NoProcessFoundForGivenName,*') {
+            Set-GovernorDependencyUnknown
+            return $result
+        }
+    }
+    foreach ($runner in $runners) {
+        try {
+            if ($clock.ElapsedMilliseconds -ge 500) { Set-GovernorDependencyUnknown; break }
+            if ($runner.SessionId -ne $game.SessionId -or $runner.HasExited) { continue }
+            # Enumeration can predate PID reuse. Pin the process first, then
+            # compare a fresh observation to that retained handle's birth time.
+            $pin = $runner.Handle
+            if (-not $pin -or $runner.HasExited) { Set-GovernorDependencyUnknown; continue }
+            $born = $runner.StartTime.ToUniversalTime().ToFileTimeUtc()
+            $fresh = Get-Process -Id $runner.Id -ErrorAction Stop
+            try {
+                if ($born -le 0 -or $fresh.SessionId -ne $game.SessionId -or
+                    $fresh.StartTime.ToUniversalTime().ToFileTimeUtc() -ne $born -or
+                    $fresh.HasExited -or $runner.HasExited -or $runner.Handle -ne $pin) {
+                    Set-GovernorDependencyUnknown
+                    continue
+                }
+            } finally { $fresh.Dispose() }
+            $path = [string]$runner.Path
+            if (-not $path) { Set-GovernorDependencyUnknown; continue }
+            if (-not $path.StartsWith($base, [StringComparison]::OrdinalIgnoreCase) -or
+                [IO.Path]::GetFileName($path) -ine 'llama-server.exe') { continue }
+            $result.observed++
+            if ($ObserveOnly -or $game.HasExited) { continue }
+            if ($clock.ElapsedMilliseconds -ge 500) { Set-GovernorDependencyUnknown; break }
+            if ($runner.HasExited -or $runner.Handle -ne $pin) { Set-GovernorDependencyUnknown; continue }
+            $runner.Kill()
+            $remaining = [int][Math]::Max(0L, 500L - $clock.ElapsedMilliseconds)
+            if (-not $runner.WaitForExit($remaining)) { Set-GovernorDependencyUnknown; break }
+            $result.stopped++
+        } catch { Set-GovernorDependencyUnknown }
+        finally { $runner.Dispose() }
+    }
+    if ($clock.ElapsedMilliseconds -ge 500) { Set-GovernorDependencyUnknown }
+    return $result
+}
+
 function Invoke-Reconcile {
     param($Signal, $Effective, $PriorState)
 
@@ -1818,6 +2014,7 @@ function Invoke-Reconcile {
     $script:governorDependencyHealthy = $true
     $script:governorNativeClock = [Diagnostics.Stopwatch]::StartNew()
     try {
+    $rdrBefore = Protect-Rdr2Inference -Signal $Signal -Effective $Effective
     Start-GovernorCpuProbeContinuity -Signal $Signal -Effective $Effective
     $gpuBefore = Get-GpuSnapshot
     $parkAllModels = [bool]($Effective.active -and $Effective.profile.parkAllModels)
@@ -1846,6 +2043,15 @@ function Invoke-Reconcile {
         ($Effective.profile.lightweightOnly -or $vramPressure)
     )
     $modelsToPark = if ($parkAllModels) { @($loadedBefore) } else { @($heavyBefore) }
+    if ($Signal.gameProcessName -eq 'RDR2' -and $parkAllModels -and -not $hardBlockRealVr) {
+        # GPU observations are independent of game identity. Recheck the game
+        # after the probes, immediately before any model unload.
+        $liveGame = Get-Rdr2GamingProcess
+        if (-not $liveGame -or $liveGame.Id -ne $Signal.gameProcessId -or $liveGame.HasExited) {
+            $modelsToPark = @()
+            Set-GovernorDependencyUnknown
+        }
+    }
 
     # Plain PowerShell array avoids the Windows PowerShell 5.1 generic-list
     # binder failure seen during post-crash reconcile.
@@ -1867,7 +2073,9 @@ function Invoke-Reconcile {
         $runtimeProcessesAfter = @()
     }
     $heavyAfter = @(Get-HeavyModels -Models $loadedAfter)
+    $rdrAfter = Protect-Rdr2Inference -Signal $Signal -Effective $Effective -ObserveOnly
     $zeroLocalModelInvariant = [bool](
+        $rdrAfter.observed -eq 0 -and
         $script:governorDependencyHealthy -and
         (-not ($Effective.active -and $parkAllModels) -or
         ($loadedAfter.Count -eq 0 -and (-not $hardBlockRealVr -or $runtimeProcessesAfter.Count -eq 0)))
@@ -1877,8 +2085,8 @@ function Invoke-Reconcile {
         $priorReappearanceCount = [int]$PriorState.reappearanceCount
     }
     $runtimeReappearanceDetected = [bool](
-        $hardBlockRealVr -and
-        [int]$runtimeSuppression.processCountBefore -gt 0 -and
+        (($hardBlockRealVr -and [int]$runtimeSuppression.processCountBefore -gt 0) -or
+         $rdrBefore.observed -gt 0 -or $rdrAfter.observed -gt 0) -and
         $PriorState -and
         [bool]$PriorState.active -and
         $null -ne $PriorState.PSObject.Properties['localModelAllowed'] -and
@@ -1937,9 +2145,9 @@ function Invoke-Reconcile {
         ReappearanceDetected = $reappearanceDetected
         ReappearanceCount = $reappearanceCount
         OllamaRuntimeHardBlocked = $hardBlockRealVr
-        OllamaRuntimeProcessCountBefore = [int]$runtimeSuppression.processCountBefore
-        OllamaRuntimeProcessCountAfter = [int]$runtimeProcessesAfter.Count
-        OllamaRuntimeStoppedCount = [int]$runtimeSuppression.stoppedProcessCount
+        OllamaRuntimeProcessCountBefore = [int]$runtimeSuppression.processCountBefore + $rdrBefore.observed
+        OllamaRuntimeProcessCountAfter = [int]$runtimeProcessesAfter.Count + $rdrAfter.observed
+        OllamaRuntimeStoppedCount = [int]$runtimeSuppression.stoppedProcessCount + $rdrBefore.stopped
         OllamaExecutable = $ollamaExecutable
         Reason = [string]$Effective.reason
         OverrideMode = [string]$Effective.overrideMode
