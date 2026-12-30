@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import {
   acquireExecutionReceiptHistoryLock,
   acquireSharedWorkspaceOperationLock,
+  canonicalSourceClaimFenceDescriptorV1,
   appendExecutionReceipt,
   buildExecutionWorkerAdapterContract,
   classifyExecutionReceiptSet,
@@ -778,4 +779,32 @@ test('Codex queue BLOCKED remains terminal in the execution projection', () => {
   assert.equal(adapted.state, 'failed');
   assert.equal(adapted.expectedNextAction, '');
   assert.equal(projectExecutionReceipt(adapted).operationalState, 'FAILED');
+});
+
+test('canonical source claim fence descriptor preserves the exact incumbent lock path and timing',()=>{
+  const repoRoot='fixture-canonical-repo';
+  const d=canonicalSourceClaimFenceDescriptorV1(repoRoot);
+  assert.deepEqual(d,{segments:['status','source-mutation-lease-operation.lock'],
+    options:{repoRoot,operationLockTimeoutMs:1_000,operationLockRetryMs:25,
+      operationStaleLockMs:30_000,operationLockHeartbeatMs:5_000}});
+  assert(Object.isFrozen(d));assert(Object.isFrozen(d.segments));assert(Object.isFrozen(d.options));
+  assert.throws(()=>d.segments.push('other.lock'),TypeError);
+  assert.throws(()=>{d.options.operationStaleLockMs=0},TypeError);
+});
+
+test('shared descriptor and incumbent literal address one and the same existing operation lock',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'canonical-source-fence-descriptor-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const d=canonicalSourceClaimFenceDescriptorV1(undefined);
+  const first=await acquireSharedWorkspaceOperationLock(root,['status','source-mutation-lease-operation.lock'],{
+    operationLockTimeoutMs:1_000,operationLockRetryMs:25,operationStaleLockMs:30_000,operationLockHeartbeatMs:5_000});
+  assert.equal(first.ok,true);assert.equal(await first.verifyOwnership(),true);
+  try {
+    const second=await acquireSharedWorkspaceOperationLock(root,d.segments,d.options);
+    assert.equal(second.ok,false);assert.equal(second.reason,'SHARED_WORKSPACE_OPERATION_LOCK_TIMEOUT');
+    assert.equal(await first.verifyOwnership(),true);
+  }finally{assert.equal(await first.release(),true)}
+  const next=await acquireSharedWorkspaceOperationLock(root,d.segments,d.options);
+  assert.equal(next.ok,true);assert.equal(await next.verifyOwnership(),true);
+  assert.equal(await next.release(),true);
 });

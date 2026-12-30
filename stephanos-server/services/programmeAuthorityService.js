@@ -50,6 +50,7 @@ import {
   readExecutionReceiptHistory,
   createExecutionReceipt,
   acquireSharedWorkspaceOperationLock,
+  canonicalSourceClaimFenceDescriptorV1,
   readCurrentExecutionReceipt,
 } from '../../shared/agents/executionReceiptV1.mjs';
 import { buildCriticalBacklogProjection } from '../../shared/agents/criticalBacklogConveyor.mjs';
@@ -89,7 +90,6 @@ import { projectGoalAdmissionRequiredTestsV1 } from '../../shared/agents/goalAdm
 export const PROGRAMME_AUTHORITY_SERVICE_SCHEMA = 'stephanos.programme-authority-service.v1';
 export const SOURCE_MUTATION_LEASE_FILE = `${SOURCE_MUTATION_LEASE_STATUS_ID}.json`;
 export const PROGRAMME_CONTROLLER_HEARTBEAT_FILE = `${PROGRAMME_CONTROLLER_HEARTBEAT_STATUS_ID}.json`;
-const SOURCE_MUTATION_LEASE_OPERATION_GUARD_FILE = 'source-mutation-lease-operation.lock';
 const EXPLICIT_TIMEZONE = /(?:Z|[+-]\d{2}:\d{2})$/i;
 const SHA_40 = /^[0-9a-f]{40}$/i;
 const execFileAsync = promisify(execFile);
@@ -1401,16 +1401,9 @@ async function withSourceMutationLeaseOperationGuard({
   deps,
   failure,
 }, action) {
+  const descriptor=canonicalSourceClaimFenceDescriptorV1(repoRoot);
   const guard = await deps.acquireSharedWorkspaceOperationLock(
-    root,
-    ['status', SOURCE_MUTATION_LEASE_OPERATION_GUARD_FILE],
-    {
-      repoRoot,
-      operationLockTimeoutMs: 1_000,
-      operationLockRetryMs: 25,
-      operationStaleLockMs: 30_000,
-      operationLockHeartbeatMs: 5_000,
-    },
+    root, descriptor.segments, descriptor.options,
   );
   if (!guard.ok) {
     return Object.freeze({
@@ -1424,12 +1417,24 @@ async function withSourceMutationLeaseOperationGuard({
     });
   }
 
+  // Observe only the incumbent cooperative lock. This does not authenticate
+  // assignment, inventory, or exclusion from independently owned writers.
+  let active = true;
+  const fenceObservation = Object.freeze({
+    async verifyStillHeld() {
+      if (!active || typeof guard.verifyOwnership !== 'function') return false;
+      try { return await guard.verifyOwnership() === true && active; }
+      catch { return false; }
+    },
+  });
   let result;
   let actionError = null;
   try {
-    result = await action();
+    result = await action(fenceObservation);
   } catch (error) {
     actionError = error;
+  } finally {
+    active = false;
   }
   const released = await guard.release();
   if (actionError) throw actionError;
@@ -1757,7 +1762,7 @@ export function createProgrammeConstructionAuthority({
   // Serialize the check, durable intent, host CAS and readback with other
   // Programme Authority operations. The host must also fence external writers.
   async function reserveOnce(request) {
-    const guarded = await withOriginalSourceLeaseFenceGuard(() => reserveUnderGuard(request), {root, repoRoot});
+    const guarded = await withOriginalSourceLeaseFenceGuard(fence => reserveUnderGuard(request, fence), {root, repoRoot});
     if (!guarded?.accepted) {
       const original = guarded?.operationResult?.reservationId;
       if (original) throw reconcile(original);
@@ -1766,7 +1771,7 @@ export function createProgrammeConstructionAuthority({
     return guarded;
   }
 
-  async function reserveUnderGuard(request) {
+  async function reserveUnderGuard(request, fence) {
 
     const {lane, lease, expectedInventoryFingerprint} = request;
     const current = structuredClone(await readAuthenticatedAssignment(lane.id));
@@ -1842,16 +1847,17 @@ export function createProgrammeConstructionAuthority({
       throw hold('CONSTRUCTION_RESERVATION_RECONCILE_ORIGINAL', reservationId);
     // Only the first durable appender may enter the host. A lost reply is
     // ambiguous, so reconciliation below uses independent read-back.
-    if (!await stillCurrent()) throw reconcile(reservationId);
+    if (!await stillCurrent() || !await fence.verifyStillHeld()) throw reconcile(reservationId);
     let response;
     try {
       response = await reserveConstructionLane({...request, reservationId, bindingSha256,
-        assignmentRef:assignment.proofRef, missionRevision:assignment.revision});
+        assignmentRef:assignment.proofRef, missionRevision:assignment.revision}, fence);
     } catch { /* Resolve only this attempt. */ }
     const observation = await inspectReservationAttempt(lane.id, receiptRevision);
     if (observation.effect === 'REFUSAL_OBSERVED')
       throw hold('CONSTRUCTION_RESERVATION_HOST_REFUSED', reservationId);
-    if (!await stillCurrent() || response?.accepted === false || observation.effect !== 'ACTIVE_RESERVATION_OBSERVED')
+    if (!await stillCurrent() || !await fence.verifyStillHeld()
+        || response?.accepted === false || observation.effect !== 'ACTIVE_RESERVATION_OBSERVED')
       throw hold('CONSTRUCTION_RESERVATION_EFFECT_UNPROVEN', reservationId);
     return {accepted:true, reservationId, inventoryFingerprint:expectedInventoryFingerprint};
   }

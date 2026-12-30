@@ -369,6 +369,87 @@ function Get-DesktopCommanderRemoteProcesses {
     )
 }
 
+# #1574 / #2961. Additional negative evidence only for a hidden Session 0
+# PowerShell row denied by Windows. Never adopt a process from this channel.
+function Test-GovernorSessionZeroAccessDeniedV1 {
+    param($Row)
+    if($Row.SessionId -isnot [uint32] -or $Row.SessionId -ne 0 -or
+       -not [string]::IsNullOrWhiteSpace($Row.CommandLine) -or
+       (-not [string]::IsNullOrEmpty($Row.ExecutablePath) -and
+        -not [string]::Equals($Row.ExecutablePath,$powershellExecutable,[StringComparison]::OrdinalIgnoreCase))){return $false}
+    $api=Get-GovernorNativeMetadataApiV1
+    $h=$api::OpenProcess(0x101000,$false,[uint32]$Row.ProcessId)
+    $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    if($h -eq [IntPtr]::Zero){return ($code -eq 5)}
+    if($h -eq [IntPtr](-1)){throw 'GOVERNOR_CENSUS_IDENTITY_UNPROVEN'}
+    if(-not $api::CloseHandle($h)){throw 'GOVERNOR_CENSUS_CLEANUP_UNPROVEN'}
+    return $false
+}
+
+function Assert-GovernorWitnessSecurityV1 {
+    param($Security,[string]$Reader)
+    $sid=[Security.Principal.SecurityIdentifier]
+    $admin='S-1-5-32-544'
+    if($Reader -cnotmatch '^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-[0-9]+$' -or
+       $Security.GetOwner($sid).Value -cne $admin -or -not $Security.AreAccessRulesProtected){
+        throw 'GOVERNOR_WITNESS_OWNER_UNPROVEN'
+    }
+    $descriptor=[Security.AccessControl.RawSecurityDescriptor]::new($Security.GetSecurityDescriptorBinaryForm(),0)
+    $acl=$descriptor.DiscretionaryAcl
+    if($null -eq $acl -or $acl.Count -ne 2){throw 'GOVERNOR_WITNESS_ACL_UNPROVEN'}
+    $expected=@{}
+    $expected[$admin]=[int][IO.MemoryMappedFiles.MemoryMappedFileRights]::FullControl
+    $expected[$Reader]=[int][IO.MemoryMappedFiles.MemoryMappedFileRights]::Read -bor [int][IO.MemoryMappedFiles.MemoryMappedFileRights]::ReadPermissions
+    foreach($ace in $acl){
+        if($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback -or
+           $ace.AceType -ne [Security.AccessControl.AceType]::AccessAllowed -or [int]$ace.AceFlags -ne 0 -or
+           -not $expected.ContainsKey($ace.SecurityIdentifier.Value) -or
+           $ace.AccessMask -ne $expected[$ace.SecurityIdentifier.Value]){throw 'GOVERNOR_WITNESS_ACL_UNPROVEN'}
+        $expected.Remove($ace.SecurityIdentifier.Value)
+    }
+    if($expected.Count -ne 0){throw 'GOVERNOR_WITNESS_ACL_UNPROVEN'}
+}
+
+function Assert-GovernorSessionZeroExclusionsV1 {
+    param($Rows,$Observation,[long]$Started)
+    if($Rows.Count -lt 1 -or $Rows.Count -gt 128 -or $Started -le 0){throw 'GOVERNOR_WITNESS_COUNT_UNPROVEN'}
+    $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+    try {$reader=$identity.User.Value} finally {$identity.Dispose()}
+    $rights=[IO.MemoryMappedFiles.MemoryMappedFileRights]::Read -bor [IO.MemoryMappedFiles.MemoryMappedFileRights]::ReadPermissions
+    $pending=@($Rows)
+    while($pending.Count -gt 0){
+        $retry=@()
+        foreach($row in $pending){
+            Assert-GovernorCensusDeadlineV1 $Observation
+            $birth=$row.CreationDate.ToFileTimeUtc()
+            if($row.SessionId -isnot [uint32] -or $row.SessionId -ne 0 -or $birth%10 -ne 0){throw 'GOVERNOR_WITNESS_ROW_UNPROVEN'}
+            $name=[string]::Format([Globalization.CultureInfo]::InvariantCulture,'Local\Stephanos.Governor.Excluded.V1.{0}.{1}',$row.ProcessId,$birth)
+            try {$map=[IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting($name,$rights)}
+            catch [IO.FileNotFoundException] {throw 'GOVERNOR_WITNESS_MISSING'}
+            try {
+                Assert-GovernorWitnessSecurityV1 ($map.GetAccessControl()) $reader
+                $view=$map.CreateViewAccessor(0,16,[IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+                try {
+                    $stamp=$view.ReadInt64(0)
+                    [Threading.Thread]::MemoryBarrier()
+                    $inverse=$view.ReadInt64(8)
+                    [Threading.Thread]::MemoryBarrier()
+                    $again=$view.ReadInt64(0)
+                    $now=[Diagnostics.Stopwatch]::GetTimestamp()
+                    if($stamp -ne $again -or $inverse -ne (-bnot $stamp) -or $stamp -le $Started -or
+                       $stamp -gt $now -or ($now-$stamp) -gt 2*[Diagnostics.Stopwatch]::Frequency){$retry+=,$row}
+                } finally {$view.Dispose()}
+            } finally {$map.Dispose()}
+        }
+        $pending=@($retry)
+        if($pending.Count -gt 0){
+            if($Observation.clock.ElapsedMilliseconds -ge 3000){throw 'GOVERNOR_WITNESS_UNPROVEN'}
+            Start-Sleep -Milliseconds 75
+        }
+    }
+    Assert-GovernorCensusDeadlineV1 $Observation
+}
+
 function Get-VrResourceGovernorProcesses {
     $script:vrGovernorInventoryComplete = $false
     try {
@@ -377,7 +458,7 @@ function Get-VrResourceGovernorProcesses {
         $rows = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -OperationTimeoutSec 5 -ErrorAction Stop)
         Assert-GovernorCensusDeadlineV1 $observation
         if($rows.Count -gt 4096){return @()}
-        $originalRows=@();$seen=@{}
+        $originalRows=@();$seen=@{};$denied=@()
         # Capture and account for every original row before any native fallback.
         # Duplicate, malformed or ambiguous rows never establish absence.
         foreach($row in $rows){
@@ -395,17 +476,24 @@ function Get-VrResourceGovernorProcesses {
             $birth=$row.CreationDate.ToUniversalTime()
             if($birth.Year -lt 2020 -or $birth -gt [DateTime]::UtcNow){return @()}
             $seen[[string]$row.ProcessId]=$true
+            $session=if($null -ne $row.PSObject.Properties['SessionId']){$row.SessionId}else{$null}
             $originalRows+=,[pscustomobject]@{
+                SessionId=$session
                 ProcessId=[uint32]$row.ProcessId;Name=$row.Name;CreationDate=$birth
                 ExecutablePath=$row.ExecutablePath;CommandLine=$row.CommandLine
             }
         }
+        $witnessStart=[Diagnostics.Stopwatch]::GetTimestamp()
         $governorMatches = @()
         foreach ($row in $originalRows) {
             Assert-GovernorCensusDeadlineV1 $observation
             # Read only this original PID with the existing normal-token native
-            # metadata seam. Any denied, exited or changed process throws.
+            # metadata seam. Session 0 access refusals require separate live exclusion.
             if ([string]::IsNullOrWhiteSpace($row.CommandLine)) {
+                if(Test-GovernorSessionZeroAccessDeniedV1 $row){
+                    $denied+=,$row
+                    continue
+                }
                 $row=Get-GovernorOpaquePowerShellRowV1 -Process $row -Observation $observation -ExpectedImage $powershellExecutable
             }
             Assert-GovernorCensusDeadlineV1 $observation
@@ -413,6 +501,10 @@ function Get-VrResourceGovernorProcesses {
                 if (-not (Test-VrResourceGovernorProcessIdentity -Process $row)) { return @() }
                 $governorMatches += $row
             }
+        }
+        Assert-GovernorCensusDeadlineV1 $observation
+        if($denied.Count -gt 0){
+            Assert-GovernorSessionZeroExclusionsV1 $denied $observation $witnessStart
         }
         Assert-GovernorCensusDeadlineV1 $observation
         $script:vrGovernorInventoryComplete = $true

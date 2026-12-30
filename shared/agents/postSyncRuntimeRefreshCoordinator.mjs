@@ -296,6 +296,8 @@ const NATURAL_EXACT = new Set([
   // grants no canary, process, administrator or native execution authority.
   'scripts/qwen35-canary.mjs',
   'scripts/windows/read-sovereign-maintenance-owner-v2.ps1',
+  // #3826 compiles this source only during an explicit, attended observer request.
+  'scripts/windows/GovernorSessionZeroWitnessV1.cs',
   'scripts/windows/stephanos-core-process-observation.ps1',
   'scripts/sovereign-fixed-runtime-empty-version-quarantine-v1.mjs',
   'scripts/windows/quarantine-sovereign-fixed-runtime-empty-version-v1.ps1',
@@ -537,6 +539,7 @@ const NO_RUNTIME_EXACT = new Set([
   // #1574 attended deployment inputs, on-demand tools and offline test.
   // Sync must never install, sign, enrol or launch the separate release service.
   'scripts/sovereign-commander-reviewer-install.mjs',
+  'scripts/sovereign-commander-reviewer-approval.mjs',
   'scripts/windows/confirm-sovereign-reviewer-first-install.ps1',
   'scripts/windows/install-sovereign-signer-deposit-v1.ps1',
   'scripts/reviewer-release-service.mjs',
@@ -591,6 +594,9 @@ const NO_RUNTIME_EXACT = new Set([
   // runtime, so it cannot obstruct independent Backend/Mission Worker reload.
   // The two Spatial resident paths retain their independent adoption hold.
   'scripts/exact-head-qualified-escalation-v1.mjs',
+  // The deterministic review engine is invoked by the already admitted hosted
+  // review tools and their tests; it does not adopt any resident runtime.
+  'scripts/exact-head-review.mjs',
   'scripts/exact-head-review-dispatch.mjs',
   'scripts/exact-head-review-current-main-admission-v1.mjs',
   'scripts/bind-independent-review-handoff-provenance-v1.mjs',
@@ -619,7 +625,11 @@ const NO_RUNTIME_EXACT = new Set([
   // launcher or invokes inference; their existing installation gates remain.
   'scripts/sovereign-high-risk-advisory-launcher-v1.mjs',
   'scripts/sovereign-high-risk-advisory-v1.mjs',
+  // The existing elevated boot installer loads this exact preparation helper.
+  // Source sync does not run the installer, migrate tasks or authorize reboot.
   'scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1',
+  'scripts/windows/prepare-sovereign-prelogin-v1.ps1',
+  'scripts/windows/prepare-sovereign-prelogin-v1.test.ps1',
   // Exact test fixtures have no production caller. Do not generalize this
   // allowance to neighboring native sources or PowerShell scripts.
   'scripts/fixtures/sovereign-directory-package-fixture-v1.mjs',
