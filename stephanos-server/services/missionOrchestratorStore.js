@@ -716,6 +716,20 @@ export async function runWithMissionStatePrecondition(
   const paths = missionPaths(root, missionId);
   await mkdir(paths.root, { recursive: true });
   const lockHandle = await acquireLock(paths.lockPath);
+  // Observe only this incumbent cooperative mission lock. The callback still
+  // must authenticate its exact assignment/state and use the existing source
+  // operation fence; this is neither mutation nor reservation authority.
+  let active=true;
+  const missionLockObservation=Object.freeze({
+    async verifyStillHeld() {
+      if(!active)return false;
+      try {
+        const owned=sameOwnedMissionLock(await lockHandle.stat({bigint:true}),
+          await lstat(paths.lockPath,{bigint:true}));
+        return active && owned;
+      } catch { return false; }
+    },
+  });
   try {
     await assertNoOtherIdentity(paths);
     const stored = JSON.parse(await readFile(paths.statePath, 'utf8'));
@@ -735,9 +749,10 @@ export async function runWithMissionStatePrecondition(
       state: current,
       preconditionFailed: false,
       reason: '',
-      result: await operation(current),
+      result: await operation(current,missionLockObservation),
     };
   } finally {
+    active=false;
     await releaseLock(lockHandle, paths.lockPath);
   }
 }

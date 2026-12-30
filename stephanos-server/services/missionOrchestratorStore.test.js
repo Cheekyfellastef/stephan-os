@@ -371,3 +371,33 @@ test('published lock with uncertain alias cleanup holds with complete evidence a
     await missionLockFs.unlink(join(root,alias));
   } finally { await missionLockFs.rmdir(root); }
 });
+
+test('mission precondition callback receives only live incumbent lock observation, retired after return',async t=>{
+  const options=await roots();t.after(()=>missionLockFs.rm(join(options.root,'..'),{recursive:true,force:true}));
+  await createMissionRecord(base,options);
+  const statePath=join(options.root,base.missionId+'.state.json');
+  const original=await readFile(statePath,'utf8');let retained;
+  const result=await runWithMissionStatePrecondition(base.missionId,{expectedRevision:0},async (state,lock)=>{
+    retained=lock;assert.equal(state.revision,0);assert.deepEqual(Object.keys(lock),['verifyStillHeld']);
+    assert.equal(await lock.verifyStillHeld(),true);return 'observed';
+  },options);
+  assert.equal(result.result,'observed');assert.equal(await retained.verifyStillHeld(),false);
+  assert.equal(await readFile(statePath,'utf8'),original);
+  let called=false;
+  const moved=await runWithMissionStatePrecondition(base.missionId,{expectedRevision:99},async()=>{called=true},options);
+  assert.equal(moved.preconditionFailed,true);assert.equal(called,false);
+});
+
+test('mission observation refuses a replacement lock and existing release preserves foreign ownership',async t=>{
+  const options=await roots();t.after(()=>missionLockFs.rm(join(options.root,'..'),{recursive:true,force:true}));
+  await createMissionRecord(base,options);
+  const lockPath=join(options.root,base.missionId+'.lock'),displaced=lockPath+'.displaced-fixture';
+  const foreign=JSON.stringify({pid:99999,acquiredAt:'2026-10-24T00:00:00Z'})+'\n';let retained;
+  await assert.rejects(runWithMissionStatePrecondition(base.missionId,{expectedRevision:0},async (_state,lock)=>{
+    retained=lock;assert.equal(await lock.verifyStillHeld(),true);
+    await missionLockFs.rename(lockPath,displaced);await writeFile(lockPath,foreign,{flag:'wx'});
+    assert.equal(await lock.verifyStillHeld(),false);return null;
+  },options),error=>error.code==='MISSION_STATE_LOCK_OWNERSHIP_UNPROVEN');
+  assert.equal(await retained.verifyStillHeld(),false);
+  assert.equal(await readFile(lockPath,'utf8'),foreign);
+});
