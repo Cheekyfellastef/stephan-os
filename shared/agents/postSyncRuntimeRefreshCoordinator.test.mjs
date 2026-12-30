@@ -3325,3 +3325,43 @@ test('launcher diagnostics and Knowledge Graph use UI proof without claiming Spa
   assert.equal(mixed.spatialAdoptionPathCount, 2);
   assert.equal(mixed.unknownPathCount, 0);
 });
+
+
+test('machine reviewer commissioning fixtures are exact offline-only paths, never runtime owners', () => {
+  const fixtures = [
+    'scripts/tests/ReviewerMachineClaimFixtureV1.cs',
+    'scripts/tests/ReviewerMachineEvidenceFixtureV1.mjs',
+  ];
+  const commissioningTest = 'scripts/sovereign-reviewer-first-commissioning.test.mjs';
+  for (const paths of [...fixtures.map(path => [path]), [commissioningTest, ...fixtures], [...fixtures].reverse()]) {
+    const plan = classifyPostSyncRefresh(paths);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+    assert.deepEqual(plan.targetIds, []);
+    assert.deepEqual(plan.internal.noRuntimePaths, paths);
+    assert.equal(plan.unknownPathCount, 0);
+    assert.equal(plan.unsafePathCount, 0);
+    assert.equal(plan.sovereignRelayRefreshRequired, false);
+    assert.equal(plan.governorRefreshRequired, false);
+    assert.equal(plan.spatialAdoptionRequired, false);
+  }
+  for (const sibling of ['scripts/tests/ReviewerMachineClaimFixtureV2.cs',
+    'scripts/tests/ReviewerMachineEvidenceFixtureV2.mjs', 'scripts/tests/ReviewerMachineEvidenceFixtureV1.extra.mjs',
+    'scripts/tests/ReviewerMachineRuntimeV1.cs']) {
+    const plan = classifyPostSyncRefresh([...fixtures, sibling]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(plan.internal.unknownPaths, [sibling]);
+    assert.equal(plan.automaticExecutionAllowed, false);
+  }
+  const unsafe = classifyPostSyncRefresh([...fixtures, '../scripts/tests/ReviewerMachineClaimFixtureV1.cs']);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed, false);
+  const spatial = classifyPostSyncRefresh([...fixtures, 'shared/vr/spatialDesktopSurfaceContractV1.mjs']);
+  assert.equal(spatial.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  const openclaw = classifyPostSyncRefresh([...fixtures, 'integrations/openclaw/unknown-gateway.mjs']);
+  assert.equal(openclaw.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+  const relay = classifyPostSyncRefresh(fixtures,{sovereignRelayRefreshRequired:true,governorRefreshRequired:true});
+  assert.equal(relay.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(relay.targetIds,[POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER]);
+  assert.equal(relay.sovereignRelayRefreshRequired,true);
+  assert.equal(relay.governorRefreshRequired,true);
+});
