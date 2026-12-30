@@ -918,6 +918,22 @@ const parentPidTarget={
 const serviceCheckSubject='#1574 integrated Tailscale service qualified Windows-authority specialist review for #3807.';
 const serviceRefusalSubject='#1574 integrated Tailscale service refusal qualified Windows-authority specialist review for #3811.';
 const parentPidSubject='#1574 renewed Tailscale parent PID observation qualified Windows-authority specialist review for #3814.';
+const coreObserverTarget={
+  "prNumber": 3864,
+  "branch": "dot/2573-core-native-orphan-observation-v1-20261230",
+  "sourceHead": "1bff59951538261910757469d6b5e6d1942aa5a9",
+  "qualificationBase": "3fad6a9b605d22ae3ecde65044988dcf1ff1a5a8",
+  "files": [
+    "scripts/sovereign-fixed-runtime-parent-v1.test.mjs",
+    "scripts/windows/SovereignFixedRuntimeIdentityV1.cs",
+    "scripts/windows/SovereignFixedRuntimeJobV1.cs"
+  ],
+  "paths": [
+    "scripts/windows/SovereignFixedRuntimeIdentityV1.cs",
+    "scripts/windows/SovereignFixedRuntimeJobV1.cs"
+  ]
+};
+const coreObserverSubject='#2573 integrated read-only Core orphan observation qualified Windows-authority specialist review for #3864.';
 const selectorTarget={
   "prNumber": 3858,
   "branch": "dot/1574-native-profile-selector-disabled-20261230",
@@ -978,7 +994,7 @@ const sharedRpcTarget={
   ]
 };
 const sharedRpcSubject='#1506 integrated OpenClaw RPC qualified Windows-authority specialist review for #3819.';
-const targetFor = number => number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const targetFor = number => number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -993,6 +1009,16 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===coreObserverTarget) {
+    // Initial reviewed scope is the exact approved source/base pair. A
+    // later source head requires the existing verified integration proof.
+    if((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+       JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    return ['@codex review','',coreObserverSubject,
+      'Review the complete exact-head diff including fixed executable provenance, immutable installed identity, fixed profile and ancestor/file handle custody, process image and birth observations, bounded census, same-boot refusals, no historical owner or role inference, unchanged Host applicability pin and 32KiB unit caps, disabled authority and actual isolated Windows fixture.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No live dispatch, lock retirement, process restart, installer, credential, trust change, merge or deployment.'].join('\n');
+  }
   if(target===selectorTarget) {
     return ['@codex review','',selectorSubject,
       'Review the complete exact-head diff including fixed executable provenance, native policy and child boundaries, human pin compatibility, disabled machine profile, Windows tests and all unresolved findings.',
@@ -1070,12 +1096,18 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
 export function adjudicateFirstInstall(input) {
   const original=adjudicateQualifiedSpecialistReview({...input,codexRequired:false});
   const now=Date.now();
+  const coreObserver=input.prNumber===3864;
   const selector=input.prNumber===3858;
-  const windowStart=selector?Date.parse('2026-12-30T21:35:00Z'):start;
-  const windowEnd=selector?Date.parse('2026-12-31T21:35:00Z'):end;
+  const windowStart=coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
+  const windowEnd=coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
   if(!original.required || original.valid || !(now>=windowStart && now<windowEnd)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(coreObserver) {
+    if(!verifiedIntegration(input.integration,3864,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+coreObserverSubject)).length!==1) return original;
+  }
   if(selector) {
     if(!verifiedIntegration(input.integration,3858,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
@@ -1158,7 +1190,8 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   const target = targetFor(prNumber);
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
-      !firstInstallRequest({...input, sourceHead:target.sourceHead, integration:null})) return null;
+      !firstInstallRequest({...input, sourceHead:target.sourceHead,
+        ...(prNumber===3864?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
   const cache = new Map();
   async function read(kind,id) {
     if (!gitId(id)) throw new Error('invalid Git object identity');
