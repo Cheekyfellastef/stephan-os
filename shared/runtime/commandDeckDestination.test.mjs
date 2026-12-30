@@ -134,3 +134,40 @@ test('launcher forwarding sanitizes unsafe return hints without changing the HTT
   assert.equal(target.searchParams.get('surface'), 'cockpit');
   assert.equal(target.searchParams.get('stephanosLauncherShellUrl'), 'https://example.github.io/stephan-os/');
 });
+
+
+
+test('explicit local Command Deck index.html uses canonical same-origin root for Spatial Workspace return', () => {
+  const mockWindow={location:{href:'http://127.0.0.1:4173/index.html',pathname:'/index.html',origin:'http://127.0.0.1:4173'},document:{querySelector(){return null;}}};
+  const target='http://127.0.0.1:4173/apps/spatial-bridge/quest-entry.html';
+  assert.equal(resolveCommandDeckDestinationPath(mockWindow),'http://127.0.0.1:4173/');
+  assert.equal(new URL(withCommandDeckDestination(target,mockWindow)).searchParams.get('stephanosLauncherShellUrl'),'http://127.0.0.1:4173/');
+});
+
+test('explicit hosted project index.html retains canonical project root', () => {
+  const mockWindow={location:{href:'https://example.github.io/stephan-os/index.html',pathname:'/stephan-os/index.html',origin:'https://example.github.io'},document:{querySelector(){return null;}}};
+  assert.equal(resolveCommandDeckDestinationPath(mockWindow),'https://example.github.io/stephan-os/');
+});
+
+
+test('ordinary Spatial Workspace launcher and return round trip keeps local and subdirectory destinations canonical', () => {
+  const mockWindowFor = href => {
+    const url = new URL(href);
+    return { location: { href: url.href, pathname: url.pathname, origin: url.origin }, document: { querySelector() { return null; } } };
+  };
+  for (const [launcher, canonicalRoot] of [
+    ['http://127.0.0.1:4173/', 'http://127.0.0.1:4173/'],
+    ['http://127.0.0.1:4173/index.html?view=tiles', 'http://127.0.0.1:4173/'],
+    ['http://127.0.0.1:4173/stephan-os/', 'http://127.0.0.1:4173/stephan-os/'],
+    ['http://127.0.0.1:4173/stephan-os/index.html', 'http://127.0.0.1:4173/stephan-os/'],
+    ['https://example.github.io/stephan-os/', 'https://example.github.io/stephan-os/'],
+    ['https://example.github.io/stephan-os/index.html', 'https://example.github.io/stephan-os/'],
+  ]) {
+    const target = new URL('apps/spatial-bridge/quest-entry.html', canonicalRoot).href;
+    const opened = new URL(withCommandDeckDestination(target, mockWindowFor(launcher)));
+    assert.equal(opened.origin, new URL(canonicalRoot).origin, launcher);
+    assert.equal(opened.pathname, new URL(target).pathname, launcher);
+    assert.deepEqual([...opened.searchParams], [['stephanosLauncherShellUrl', canonicalRoot]], launcher);
+    assert.equal(resolveCommandDeckDestinationPath(mockWindowFor(opened.href)), canonicalRoot, launcher);
+  }
+});
