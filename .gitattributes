@@ -376,3 +376,7 @@ scripts/windows/starfield-native-monitor/monitor_session_custody.py text eol=lf
 scripts/windows/starfield-native-monitor/test_monitor_session_custody.py text eol=lf
 scripts/windows/starfield-native-monitor/paired_session_adapter.py text eol=lf
 scripts/windows/starfield-native-monitor/test_paired_session_adapter.py text eol=lf
+
+# Offline reviewer policy pin preparation verifies exact raw Git blobs.
+scripts/sovereign-reviewer-first-commissioning.mjs text eol=lf
+scripts/windows/ReviewerReleaseServiceV1.cs text eol=lf
