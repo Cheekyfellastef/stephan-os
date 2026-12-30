@@ -2891,3 +2891,42 @@ test('pre-PR worker admission requires exact authenticated action affinity, not 
   assert.equal((await match()).admissionProven,false);
   assert.equal(f.commits(),1,'observation cannot mint or replay a reservation');
 });
+
+
+test('canonical guard observation is bounded to the actual acquired callback and fails closed on ownership loss', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'programme-fence-observation-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  let retained;
+  const result=await withOriginalSourceLeaseFenceGuard(async fence=>{
+    retained=fence;
+    assert.deepEqual(Object.keys(fence),['verifyStillHeld']);
+    assert.equal(await fence.verifyStillHeld(),true);
+    return {ok:true};
+  },{root});
+  assert.equal(result.ok,true);
+  assert.equal(await retained.verifyStillHeld(),false);
+  for (const verifyOwnership of [undefined,async()=>false,async()=>{throw new Error('lost');}]) {
+    await withOriginalSourceLeaseFenceGuard(async fence=>{
+      assert.equal(await fence.verifyStillHeld(),false);
+      return {ok:true};
+    },{root,testOnly:true,dependencies:{
+      acquireSharedWorkspaceOperationLock:async()=>({ok:true,verifyOwnership,release:async()=>true})
+    }});
+  }
+});
+
+test('pre-PR host receives the incumbent fence observation, not a second authority or release token',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'programme-host-fence-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const f=programmeReservationFixture(root);let retained;
+  const host=f.host({reserveConstructionLane:async(request,fence)=>{
+    retained=fence;
+    assert.deepEqual(Object.keys(fence),['verifyStillHeld']);
+    assert.equal(await fence.verifyStillHeld(),true);
+    return f.adapters.reserveConstructionLane(request);
+  }});
+  const lease=await f.issue(host);
+  assert.equal(f.commits(),1);
+  assert.equal(lease.reservationId,(await host.inspectReservationAttempt(f.lane.id,3)).reservationId);
+  assert.equal(await retained.verifyStillHeld(),false);
+});

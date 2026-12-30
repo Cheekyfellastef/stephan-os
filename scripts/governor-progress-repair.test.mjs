@@ -1417,38 +1417,63 @@ test('real concurrent readers cannot strand short BOUND writes and persistent re
   const result = run(realSharingReader + String.raw`
     $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'private-state.json'
     $CooldownSeconds=90;$ReleaseGraceSeconds=45
+    if(Test-Path Function:\Start-Sleep){throw 'FIXTURE_SLEEP_OVERRIDE_UNEXPECTED'}
     $script:governorMutationOwner=Enter-GovernorMutationOwner
     if(-not $script:governorMutationOwner.acquired){throw 'PRIVATE_FIXTURE_OWNER_UNAVAILABLE'}
-    $script:readerTask=$null;$script:readerMilliseconds=0
+    $script:fixtureReader=$null;$script:fixtureReaderMode='';$script:fixtureCapturedPreparing=$null;$script:fixtureReleasedAfterRetry=$false
     # This IO fixture substitutes epoch observations only. It does not grant
     # native qualification, run a governor probe or access production state.
     function Get-GovernorNativeEpochV1 {
-      $script:readerTask=[GovernorSharingReaderFixture]::Hold($statePath,$script:readerMilliseconds)
+      $script:fixtureReader=[IO.FileStream]::new($statePath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+      $script:fixtureCapturedPreparing=[IO.File]::ReadAllText($statePath)
       [pscustomobject]@{machineHash=('a'*64);bootIdentifier=('b'*32);ownerProcessId=$PID;ownerCreationFileTime=([Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().ToFileTimeUtc())}
+    }
+    # Only the fixture observes the actual production writer's first retry.
+    # Release the short-lived reader then, rather than depend on Task.Run timing.
+    # A persistent reader remains physically open until the write returns/refuses.
+    function Start-Sleep {
+      param([int]$Milliseconds)
+      if($script:fixtureReaderMode -eq 'short' -and $null -ne $script:fixtureReader){
+        $writerFrames=@(Get-PSCallStack|Where-Object{$_.Command -eq 'Write-GovernorOwnedStateJsonV1'})
+        if($writerFrames.Count -gt 0){
+          if(-not $script:fixtureReader.CanRead){throw 'FIXTURE_READER_NOT_LIVE_AT_RETRY'}
+          $script:fixtureReader.Dispose();$script:fixtureReader=$null;$script:fixtureReleasedAfterRetry=$true
+        }
+      }
+      Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds
     }
     $rows=@()
     try {
-      foreach($milliseconds in @(100,600)){
-        $script:readerMilliseconds=$milliseconds;$script:readerTask=$null
+      foreach($mode in @('short','persistent')){
+        $script:fixtureReaderMode=$mode;$script:fixtureReader=$null;$script:fixtureCapturedPreparing=$null;$script:fixtureReleasedAfterRetry=$false
         $script:governorNativeProbeOwnedHold=$false;$script:governorNativeAttemptDigest=''
         $initial=[pscustomobject]@{schemaVersion='stephanos.vr-resource-governor.v1';governorVersion=3;phase='NORMAL';active=$false;localModelAllowed=$true;heavyModelAllowed=$true;nativeProbeCustodyHeld=$false}
         [IO.File]::WriteAllText($statePath,($initial|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
         $script:governorNativeClock=[Diagnostics.Stopwatch]::StartNew()
         $completed=$false;$code=-1
-        try{Set-GovernorNativeCustodyHold -Held $true -Operation OllamaInventory -CommandSha256 ('c'*64);$completed=$true}catch{$code=Read-FixtureIOExceptionCode $_}
-        $elapsed=$script:governorNativeClock.Elapsed.TotalMilliseconds
-        if($null -ne $script:readerTask){[void]$script:readerTask.Wait(2000)}
+        try{
+          try{Set-GovernorNativeCustodyHold -Held $true -Operation OllamaInventory -CommandSha256 ('c'*64);$completed=$true}catch{$code=Read-FixtureIOExceptionCode $_}
+          $elapsed=$script:governorNativeClock.Elapsed.TotalMilliseconds
+        }finally{if($null -ne $script:fixtureReader){$script:fixtureReader.Dispose();$script:fixtureReader=$null}}
         $bytes=[IO.File]::ReadAllText($statePath);$after=$bytes|ConvertFrom-Json
-        $rows+=,[pscustomobject]@{milliseconds=$milliseconds;completed=$completed;code=$code;elapsedMs=$elapsed;phase=$after.nativeProbeAttempt.phase;held=$after.nativeProbeCustodyHeld;localAllowed=$after.localModelAllowed;heavyAllowed=$after.heavyModelAllowed;owned=$script:governorNativeProbeOwnedHold;originalPreparingPreserved=($bytes -ceq [GovernorSharingReaderFixture]::Captured)}
+        $rows+=,[pscustomobject]@{mode=$mode;releasedAfterRetry=$script:fixtureReleasedAfterRetry;completed=$completed;code=$code;elapsedMs=$elapsed;phase=$after.nativeProbeAttempt.phase;held=$after.nativeProbeCustodyHeld;localAllowed=$after.localModelAllowed;heavyAllowed=$after.heavyModelAllowed;owned=$script:governorNativeProbeOwnedHold;originalPreparingPreserved=($bytes -ceq $script:fixtureCapturedPreparing)}
       }
-    } finally {Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}
+    } finally {
+      try{
+        if($null -ne $script:fixtureReader){$script:fixtureReader.Dispose();$script:fixtureReader=$null}
+        Remove-Item -Path Function:\Start-Sleep -Force
+        if(Test-Path Function:\Start-Sleep){throw 'FIXTURE_SLEEP_OVERRIDE_NOT_REMOVED'}
+      }finally{Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}
+    }
     ConvertTo-Json -InputObject $rows -Depth 5 -Compress
   `, isolatedMutexSources());
   const [short, persistent] = result;
-  assert.equal(short.completed, true);
+  assert.equal(short.completed, true, JSON.stringify(short));
+  assert.equal(short.releasedAfterRetry, true, 'short reader released only after observed production writer retry');
   assert.equal(short.phase, 'BOUND');
   assert.equal(short.owned, true);
-  assert.equal(persistent.completed, false);
+  assert.equal(persistent.completed, false, JSON.stringify(persistent));
+  assert.equal(persistent.releasedAfterRetry, false, 'persistent reader remains held throughout write attempts');
   assert.equal(persistent.code, 32);
   assert.equal(persistent.phase, 'PREPARING');
   assert.equal(persistent.owned, false);
@@ -1937,4 +1962,146 @@ test('RDR2 keeps verified unload independent of GPU failure and reports a return
   assert.equal(state.zeroLocalModelInvariant, false);
   assert.equal(state.evictionHealthy, false);
   assert.equal(state.reappearanceCount, 3);
+});
+
+
+test('zero-byte governor recovery preserves exact unknown custody and requires another qualified census', {skip:normalNativeSkip}, async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'governor-zero-custody-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const stateRoot=join(root,'Documents','Stephanos-openclaw-workspace','vr');await mkdir(stateRoot,{recursive:true});
+  const result=run(fixtureStatePaths(root)+String.raw`
+    $realEpoch=(Get-Item 'Function:Get-GovernorNativeEpochV1').ScriptBlock
+    $out=@()
+    foreach($mode in @('opaque','active-probe','changed-census','changed-file','stale-epoch','missing-owner','nonempty-invalid','valid')){
+      if($mode -ceq 'nonempty-invalid'){[IO.File]::WriteAllBytes($statePath,[byte[]]@(123,1))}else{[IO.File]::WriteAllBytes($statePath,[byte[]]::new(0))}
+      $script:censuses=0;$script:epochs=0
+      function Get-GovernorNativeEpochV1 {$script:epochs++;$e=& $realEpoch;if($mode -ceq 'stale-epoch' -and $script:epochs -gt 1){$e.bootIdentifier='f'*32};return $e}
+      function Get-GovernorProbeCandidatesV1 {param($Clock)
+        Assert-GovernorRecoveryDeadlineV1 $Clock;$script:censuses++
+        if($mode -ceq 'opaque'){throw 'GOVERNOR_RECOVERY_CENSUS_UNPROVEN'}
+        if($mode -ceq 'active-probe' -or ($mode -ceq 'changed-census' -and $script:censuses -eq 3)){return @([pscustomobject]@{processId=[uint32]42;name='nvidia-smi.exe'})}
+        if($mode -ceq 'changed-file' -and $script:censuses -eq 1){$stream.WriteByte(123);$stream.Flush($true)}
+        return @()
+      }
+      $script:governorMutationOwner=if($mode -ceq 'missing-owner'){$null}else{Enter-GovernorMutationOwner}
+      $recovered=$false;try{$recovered=Invoke-GovernorHeldProbeRecoveryV1}catch{}finally{if($script:governorMutationOwner){Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}}
+      $firstCensuses=$script:censuses
+      $length=(Get-Item -LiteralPath $statePath).Length;$hasHeld=$false;$local=$null;$heavy=$null;$known=$null;$history='';$archiveHash='';$emptyOriginal=$false;$second=$false
+      if($mode -ceq 'valid' -and $length -gt 2){
+        $state=Read-GovernorState;$hasHeld=$state.nativeProbeCustodyHeld;$local=$state.localModelAllowed;$heavy=$state.heavyModelAllowed;$known=$state.dependencyObservationKnown;$history=$state.historicalOutcome;$archiveHash=$state.emptyOriginalRecoveryReceiptSha256
+        $files=@(Get-ChildItem -LiteralPath (Join-Path $stateRoot 'governor-custody-recovery') -File)
+        foreach($row in $files){$raw=[IO.File]::ReadAllBytes($row.FullName);if((Get-GovernorBytesDigestV1 $raw) -ceq $archiveHash){$a=[Text.Encoding]::UTF8.GetString($raw)|ConvertFrom-Json;$emptyOriginal=($a.originalBytesBase64 -ceq '' -and $a.originalSha256 -ceq 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' -and $a.historicalOutcome -ceq 'UNKNOWN' -and $a.restrictionRetired -eq $false)}}
+        $script:governorMutationOwner=Enter-GovernorMutationOwner
+        try{$second=Invoke-GovernorHeldProbeRecoveryV1}finally{Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}
+        $post=Read-GovernorState; if($post.localModelAllowed -or $post.heavyModelAllowed -or $post.dependencyObservationKnown){throw 'RECOVERY_GRANTED_PERMISSION'}
+      }
+      $out+=,[pscustomobject]@{mode=$mode;recovered=$recovered;length=$length;firstCensuses=$firstCensuses;held=$hasHeld;local=$local;heavy=$heavy;known=$known;history=$history;emptyOriginal=$emptyOriginal;second=$second}
+    }
+    ConvertTo-Json -InputObject $out -Compress
+  `,[isolatedMutexSources()[0]]);
+  for(const row of result){assert.equal(row.recovered,false,row.mode);if(row.mode!=='valid'){assert.ok(row.length<=2,row.mode);assert.equal(row.second,false,row.mode)}}
+  const valid=result.at(-1);assert.ok(valid.length>2);assert.equal(valid.firstCensuses,3);assert.equal(valid.held,true);assert.equal(valid.local,false);assert.equal(valid.heavy,false);assert.equal(valid.known,false);assert.equal(valid.history,'UNKNOWN');assert.equal(valid.emptyOriginal,true);assert.equal(valid.second,true);
+});
+
+const witnessPath=fileURLToPath(new URL('./windows/GovernorSessionZeroWitnessV1.cs',import.meta.url));
+test('Session 0 witness has only negative observation authority',async()=>{
+  const source=await readFile(witnessPath,'utf8');
+  assert.doesNotMatch(source,/Process\.Start|TerminateProcess|WriteProcessMemory|SetSecurityInfo|CreateOrOpen|Console\.|System\.IO\.File|AdjustTokenPrivileges|RegistryKey/);
+  for(const token of ['SessionId=0','OpenProcess(0x101000,false','prior.Command!=row.Command','!Match(pins[row.Pid],row)','MemoryMappedFile.CreateNew','args.Length!=0','ElapsedMilliseconds<120000']) assert.ok(source.includes(token),token);
+  const census=caretaker.slice(caretaker.indexOf('function Get-VrResourceGovernorProcesses {'),caretaker.indexOf('function Test-VrResourceGovernorProcessIdentity {'));
+  assert.match(census,/Test-GovernorSessionZeroAccessDeniedV1[\s\S]*Get-GovernorOpaquePowerShellRowV1[\s\S]*Assert-GovernorSessionZeroExclusionsV1[\s\S]*vrGovernorInventoryComplete = \$true/);
+  assert.match(caretaker,/if\(\$h -eq \[IntPtr\]::Zero\)\{return \(\$code -eq 5\)\}/);
+  assert.match(caretaker,/stamp -ne \$again[\s\S]*inverse -ne \(-bnot \$stamp\)[\s\S]*stamp -le \$Started[\s\S]*stamp -gt \$now/);
+});
+
+test('Session 0 witness compiles on Framework and refuses possible governor commands without starting the observer',{skip:!windows},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'governor-observer-'));
+  try {
+    const fixture=join(dir,'fixture.cs'),exe=join(dir,'fixture.exe');
+    await writeFile(fixture,String.raw`
+using System;
+using System.IO.MemoryMappedFiles;
+using System.Security.Principal;
+class WitnessFixture {
+  static int Main() {
+    foreach(string line in new[]{null,""," ","x\0y","RUN-VR-RESOURCE-GOVERNOR.PS1","c:\\run-vr-resource-governor -Action Watch",new string('x',32761)})
+      if(GovernorSessionZeroWitnessV1.Excluded(line)) return 1;
+    if(!GovernorSessionZeroWitnessV1.Excluded("powershell.exe -File Other.ps1")) return 2;
+    using(var id=WindowsIdentity.GetCurrent()) {
+      if(!new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator)) return 0;
+      string name=@"Local\Stephanos.TEST."+Guid.NewGuid().ToString("N");
+      using(var channel=GovernorSessionZeroWitnessV1.PublishChannel(name,id.User))
+      using(var writer=channel.CreateViewAccessor(0,16,MemoryMappedFileAccess.Write))
+      using(var reader=MemoryMappedFile.OpenExisting(name,MemoryMappedFileRights.Read|MemoryMappedFileRights.ReadPermissions))
+      using(var view=reader.CreateViewAccessor(0,16,MemoryMappedFileAccess.Read)) {
+        var security=reader.GetAccessControl();
+        if(!security.AreAccessRulesProtected || security.GetOwner(typeof(SecurityIdentifier)).Value!="S-1-5-32-544") return 3;
+        writer.Write(0,1234L);
+        writer.Write(8,~1234L);
+        if(view.ReadInt64(0)!=1234L || view.ReadInt64(8)!=~1234L) return 4;
+      }
+    }
+    return 0;
+  }
+}`);
+    const compile=spawnSync('C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe',
+      ['/nologo','/platform:x64','/r:System.Management.dll','/main:WitnessFixture','/out:'+exe,witnessPath,fixture],{encoding:'utf8',timeout:30000});
+    assert.equal(compile.status,0,compile.stdout+compile.stderr);
+    const check=spawnSync(exe,[],{encoding:'utf8',timeout:5000});
+    assert.equal(check.status,0,check.stderr);
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+test('Session 0 requires a fresh exclusion for every denied row and never adopts them',{skip:!windows},()=>{
+  const result=run(opaqueCensusNoEffects+String.raw`
+    $powershellExecutable='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+    $vrGovernorScriptPattern='run-vr-resource-governor'
+    function Get-CimInstance {
+      foreach($i in 42,43){[pscustomobject]@{ProcessId=[uint32]$i;Name='powershell.exe';CreationDate=[DateTime]::UtcNow.AddMinutes(-1);SessionId=[uint32]0;CommandLine=$null;ExecutablePath=$null}}
+    }
+    function Test-GovernorSessionZeroAccessDeniedV1 {param($Row) return ($Row.SessionId -eq 0)}
+    function Assert-GovernorSessionZeroExclusionsV1 {
+      param($Rows,$Observation,$Started)
+      $script:seen++
+      if($Rows.Count -ne 2 -or $Rows[0].ProcessId -ne 42 -or $Rows[1].ProcessId -ne 43 -or $Started -le 0 -or $script:seen -ne 2){throw 'UNPROVEN'}
+    }
+    $script:seen=0
+    $out=foreach($i in 1,2,3){
+      $found=@(Get-VrResourceGovernorProcesses)
+      [pscustomobject]@{complete=$script:vrGovernorInventoryComplete;count=$found.Count;calls=$script:seen}
+    }
+    $out|ConvertTo-Json -Compress`,[caretaker]);
+  assert.deepEqual(result,[{complete:false,count:0,calls:1},{complete:true,count:0,calls:2},{complete:false,count:0,calls:3}]);
+});
+
+test('Session 0 rejects user-owned, writable, inherited and extra observer ACLs',{skip:!windows},()=>{
+  const result=run(String.raw`
+    $reader='S-1-5-21-111-222-333-444'
+    $good='O:BAD:P(A;;0xf000f;;;BA)(A;;0x20004;;;'+$reader+')'
+    $out=foreach($sddl in @($good,$good.Replace('O:BA','O:'+$reader),$good.Replace('20004','20006'),$good.Replace('D:P','D:'),($good+'(A;;0x4;;;WD)'))){
+      $sec=[IO.MemoryMappedFiles.MemoryMappedFileSecurity]::new()
+      $sec.SetSecurityDescriptorSddlForm($sddl)
+      try {Assert-GovernorWitnessSecurityV1 $sec $reader; $true}catch{$false}
+    }
+    $out|ConvertTo-Json -Compress`,[caretaker]);
+  assert.deepEqual(result,[true,false,false,false,false]);
+});
+
+test('attended observer request parses in Windows PowerShell without launching or elevating',{skip:!windows},async()=>{
+  const {governorConsentProgram}=await import('../shared/agents/sovereignCommanderRemoteMailboxV1.mjs');
+  const outer=governorConsentProgram(1900000000000);
+  const args=outer.match(/\$start\.Arguments='-NoProfile -NonInteractive -Command "([\s\S]+)"'/);
+  assert.ok(args);
+  const elevated=args[1].replaceAll("''","'");
+  const check=String.raw`
+    $ErrorActionPreference='Stop'
+    $tokens=$null;$errors=$null
+    $null=[Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(),[ref]$tokens,[ref]$errors)
+    if($errors.Count){[Console]::Error.WriteLine($errors[0].Message);exit 1}
+    exit 0
+  `;
+  for(const input of [outer,elevated]){
+    const parsed=spawnSync(ps,['-NoProfile','-NonInteractive','-Command',check],{input,encoding:'utf8',timeout:10000});
+    assert.equal(parsed.status,0,parsed.stderr);
+  }
 });

@@ -96,7 +96,11 @@ export default definePluginEntry({
 
     api.registerGatewayMethod(
       SHARED_CONVERSATION_METHOD,
-      async (params) => receiveOpenClawSharedConversationTurn(params, gatewayContext(SHARED_CONVERSATION_METHOD)),
+      async ({ params, respond }) => {
+        const result = receiveOpenClawSharedConversationTurn(params, gatewayContext(SHARED_CONVERSATION_METHOD));
+        // The RPC completed even when the validated application result denies delivery.
+        respond(true, result);
+      },
       { scope: 'operator.read' },
     );
 

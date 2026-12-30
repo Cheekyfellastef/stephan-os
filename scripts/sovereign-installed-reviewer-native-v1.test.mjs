@@ -207,12 +207,18 @@ $child=Child 'setTimeout(()=>{},20000);' 10000 $unsafe
 Require (-not [bool](Field $child 'Ok')) 'GAMING_CANCELLATION_ACCEPTED'
 Require ([bool](Field $child 'ZeroActive')) 'GAMING_JOB_NOT_DRAINED'
 $descendantMarker=[IO.Path]::Combine($area,'descendant-started.json');$rootMarker=[IO.Path]::Combine($area,'root-exited.json')
-$descendantCode='require("node:fs").writeFileSync('+[string]($descendantMarker|ConvertTo-Json -Compress)+',JSON.stringify({pid:process.pid}));setTimeout(()=>{},20000);'
+$descendantMarkerTemp=[IO.Path]::Combine($area,'descendant-started.tmp')
+$witnessAck=[IO.Path]::Combine($area,'descendant-witnessed.json');$witnessAckTemp=[IO.Path]::Combine($area,'descendant-witnessed.tmp')
+# Publish the child PID only after complete fixture JSON is written.
+$descendantCode='const fs=require("node:fs");fs.writeFileSync('+[string]($descendantMarkerTemp|ConvertTo-Json -Compress)+',JSON.stringify({pid:process.pid}));fs.renameSync('+[string]($descendantMarkerTemp|ConvertTo-Json -Compress)+','+[string]($descendantMarker|ConvertTo-Json -Compress)+');setTimeout(()=>{},20000);'
 # On Windows, detached skips Node/libuv's kill-on-parent-exit job. It does
 # not request CREATE_BREAKAWAY_FROM_JOB; our outer native Job still owns it.
-$descendant='const child=require("node:child_process").spawn(process.execPath,["-e",'+[string]($descendantCode|ConvertTo-Json -Compress)+'],{stdio:"ignore",detached:true});'
+$descendant='const fs=require("node:fs");const child=require("node:child_process").spawn(process.execPath,["-e",'+[string]($descendantCode|ConvertTo-Json -Compress)+'],{stdio:"ignore",detached:true});'
 $descendant+='child.once("error",()=>process.exit(91));child.once("spawn",()=>child.unref());'
-$descendant+='process.on("exit",()=>require("node:fs").writeFileSync('+[string]($rootMarker|ConvertTo-Json -Compress)+',JSON.stringify({pid:process.pid})));'
+# Keep only the fixture root alive until the guard has actually opened and
+# retained the live descendant handle. Timeout is a failing root exit, not proof.
+$descendant+='const ackPath='+[string]($witnessAck|ConvertTo-Json -Compress)+';const stopAt=process.hrtime.bigint()+6000000000n;const poll=setInterval(()=>{if(fs.existsSync(ackPath)){const ack=JSON.parse(fs.readFileSync(ackPath,"utf8"));if(ack.pid!==child.pid)process.exit(93);clearInterval(poll);child.unref();}else if(process.hrtime.bigint()>=stopAt)process.exit(92);},25);'
+$descendant+='process.on("exit",code=>fs.writeFileSync('+[string]($rootMarker|ConvertTo-Json -Compress)+',JSON.stringify({pid:process.pid,code})));'
 $script:descendantProcess=$null
 $observeDescendant=[Func[bool]]{
  if($null -eq $script:descendantProcess -and [IO.File]::Exists($descendantMarker)){
@@ -221,13 +227,21 @@ $observeDescendant=[Func[bool]]{
   [void]$process.Handle
   if($process.HasExited){$process.Dispose();return $false}
   $script:descendantProcess=$process
+  # Acknowledge only after the independent real process handle is held.
+  [IO.File]::WriteAllText($witnessAckTemp,(@{pid=$process.Id}|ConvertTo-Json -Compress))
+  [IO.File]::Move($witnessAckTemp,$witnessAck)
  }
  return $true
 }
 try{
- $child=Child $descendant 2000 $observeDescendant
+ # Fixture-only outer bound accommodates the six-second witness handshake
+ # and the existing native post-root five-second descendant drain grace.
+ $child=Child $descendant 15000 $observeDescendant
  Require ([IO.File]::Exists($rootMarker)) 'DESCENDANT_VECTOR_ROOT_DID_NOT_EXIT'
  Require ($null -ne $script:descendantProcess) 'LIVE_DESCENDANT_NOT_WITNESSED'
+ Require ([IO.File]::Exists($witnessAck)) 'LIVE_DESCENDANT_ACK_NOT_PUBLISHED'
+ $rootExitRecord=[IO.File]::ReadAllText($rootMarker)|ConvertFrom-Json
+ Require ($null -ne $rootExitRecord.code -and $rootExitRecord.code -eq 0 -and (Field $child 'ExitCode') -eq 0) 'DESCENDANT_VECTOR_ROOT_DID_NOT_EXIT_NATURALLY'
  Require (-not [bool](Field $child 'Ok')) 'LIVE_DESCENDANT_ACCEPTED'
  Require ([bool](Field $child 'ZeroActive')) 'DESCENDANT_JOB_NOT_DRAINED'
  # Windows signals terminated process handles asynchronously. Retain the

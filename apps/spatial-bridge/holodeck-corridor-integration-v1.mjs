@@ -61,7 +61,7 @@ export const CORRIDOR_OBSTACLES = Object.freeze([
  *
  * IMPORTANT: Uses SOLID geometry buffers only. Does NOT modify positions/colors (LINES buffer).
  */
-export function addCorridorEntrance(g, existingRoom = HOLODECK_ROOM, visualSideOpening = null) {
+export function addCorridorEntrance(g, existingRoom = HOLODECK_ROOM, visualSideOpening = null, visualWestOpening = null) {
   const CYAN = [0.32, 0.88, 1.0];
   const ICE = [0.68, 0.9, 1.0];
   const GRID = [0.18, 0.43, 0.53];
@@ -148,10 +148,19 @@ export function addCorridorEntrance(g, existingRoom = HOLODECK_ROOM, visualSideO
 
   // Left corridor wall (solid geometry with normals)
   const leftWallX = -wallHalfWidth;
+  if(visualWestOpening){
+    const {z0,z1,top,landingX}=visualWestOpening;
+    if(![z0,z1,top,landingX].every(Number.isFinite)||!(dz<z0&&z0<z1&&z1<passageEndZ&&0<top&&top<CORRIDOR_PASSAGE.height&&landingX<leftWallX))throw new RangeError('Invalid preview west opening');
+    for(const [a,b,lo,hi] of [[0,CORRIDOR_PASSAGE.height,dz,z0],[0,CORRIDOR_PASSAGE.height,z1,passageEndZ],[top,CORRIDOR_PASSAGE.height,z0,z1]]){
+      quad(g.solidPositions,g.solidColors,g.normals,g.emissions,g.texCoords,[leftWallX,a,lo],[leftWallX,a,hi],[leftWallX,b,hi],[leftWallX,b,lo],GRID);
+    }
+    quad(g.solidPositions,g.solidColors,g.normals,g.emissions,g.texCoords,[leftWallX,0,z0],[landingX,0,z0],[landingX,0,z1],[leftWallX,0,z1],DARK);
+  } else {
   quad(g.solidPositions, g.solidColors, g.normals, g.emissions, g.texCoords,
     [leftWallX, 0, dz], [leftWallX, 0, passageEndZ],
     [leftWallX, CORRIDOR_PASSAGE.height, passageEndZ], [leftWallX, CORRIDOR_PASSAGE.height, dz],
     GRID);
+  }
 
   const rightWallX = wallHalfWidth;
   if(visualSideOpening){

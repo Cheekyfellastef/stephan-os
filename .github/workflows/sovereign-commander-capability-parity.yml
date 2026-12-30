@@ -425,7 +425,7 @@ jobs:
       - name: Native host protocol, scope and screenshot proof
         run: node --test tests/sovereign-browser-host-windows.test.mjs
 
-  windows-core-admission:
+  windows-core-qualification:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -483,6 +483,17 @@ jobs:
         run: node --test --test-concurrency=1 shared/agents/sovereignSearchSessionsV1.test.mjs shared/agents/sovereignMcpSessionHistoryV1.test.mjs shared/agents/sovereignCommanderPrivateSessionsV1.test.mjs shared/agents/sovereignCommanderSessionLifecycleV1.test.mjs shared/agents/sovereignMcpSessionConfigV1.test.mjs shared/agents/sovereignCommanderSessionConfigV1.test.mjs shared/agents/sovereignFileCopyV1.test.mjs shared/agents/sovereignFileCopyNativeV1.test.mjs shared/agents/sovereignCommanderFileCopyV1.test.mjs shared/agents/sovereignFileMoveV1.test.mjs shared/agents/sovereignCommanderFileMoveV1.test.mjs shared/agents/sovereignProcessSessionsV1.test.mjs shared/agents/sovereignCommanderProcessSessionsV1.test.mjs shared/agents/sovereignFeedbackIntakeV1.test.mjs shared/agents/sovereignPdfWriteV1.test.mjs shared/agents/sovereignCommanderFeedbackPdfV1.test.mjs
       - name: Captured private-tool package closure and installer contracts
         run: node --test scripts/sovereign-fixed-runtime-directory-package-v1.test.mjs scripts/sovereign-fixed-runtime-install-source-package-v1.test.mjs scripts/sovereign-fixed-runtime-installer-v1.test.mjs
+
+  windows-spatial-qualification:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Parse Spatial preparation and installation scripts
         shell: powershell
         run: |
@@ -517,3 +528,21 @@ jobs:
           path: ${{ runner.temp }}/spatial-workspace-browser-proof
           if-no-files-found: ignore
           retention-days: 30
+
+  # Preserve the canonical check name. A successful child alone is not admission.
+  windows-core-admission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    needs: [windows-core-qualification, windows-spatial-qualification]
+    if: ${{ always() }}
+    steps:
+      - name: Require both independent Windows qualifications
+        shell: bash
+        env:
+          CORE_RESULT: ${{ needs.windows-core-qualification.result }}
+          SPATIAL_RESULT: ${{ needs.windows-spatial-qualification.result }}
+        run: |
+          if [[ "$CORE_RESULT" != success || "$SPATIAL_RESULT" != success ]]; then
+            echo 'Both Windows qualifications must succeed.'
+            exit 1
+          fi

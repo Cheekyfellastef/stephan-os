@@ -8,7 +8,7 @@ const uiRoot=fileURLToPath(new URL('../stephanos-ui/',import.meta.url));
 const uiRequire=createRequire(new URL('../stephanos-ui/package.json',import.meta.url));
 const {build}=uiRequire('esbuild');
 const stubs = {
-  './CollapsiblePanel': 'export default ({children})=>children;',
+  './CollapsiblePanel': 'export default ({children,isOpen})=>isOpen === false ? null : children;',
   './ConversationLearningJourney.jsx': 'export default ()=>null;',
   '../../../shared/skill-forge/seedSkillCandidates.mjs': 'export const SEED_SKILL_CANDIDATES=[];',
   '../../../shared/skill-forge/skillForgeSchema.mjs': `export const buildSkillReviewHandoff=()=>null;
@@ -60,10 +60,20 @@ async function fixtureBundle(){
       }
       window.show=(context,scope='full-history',timeoutMs=10000,intervalMs=15000)=>root.render(
         <Surface context={context} scope={scope} timeoutMs={timeoutMs} intervalMs={intervalMs}/>);
-      window.showComponent=(kind,stamp)=>{
+      function ComponentFixture({kind,stamp,forcePanelOpen,agentsPanel}){
         const components={agents:AgentsTile,skill:SkillForgeTile,command:CommandObservatory};
-        const Component=components[kind];root.render(<Component runtimeStatusModel={{runtimeContext:{homeNodeBridge:{healthStamp:stamp}}}} forcePanelOpen={true}/>);
-      };
+        const Component=components[kind];
+        React.useLayoutEffect(()=>{
+          if(kind==='agents'&&!forcePanelOpen&&!agentsPanel&&window.closeProbeIndex!==undefined){
+            const i=window.closeProbeIndex;delete window.closeProbeIndex;
+            window.closeCommitAborted=window.calls[i].options.signal.aborted;
+            window.dispatchEvent(new Event('focus'));
+            window.reply(i,'late-close-layout');
+          }
+        },[kind,stamp,forcePanelOpen,agentsPanel]);
+        return <Component runtimeStatusModel={{runtimeContext:{homeNodeBridge:{healthStamp:stamp}}}} forcePanelOpen={forcePanelOpen} uiLayout={{agentsPanel}}/>;
+      }
+      window.showComponent=(kind,stamp,forcePanelOpen=true,agentsPanel=true)=>root.render(<ComponentFixture kind={kind} stamp={stamp} forcePanelOpen={forcePanelOpen} agentsPanel={agentsPanel}/>);
       window.clearComponent=()=>root.render(null);
       window.closeFixture=()=>root.unmount();`,
     resolveDir:uiRoot,loader:'jsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',
@@ -251,6 +261,62 @@ test('Fixed dashboard reads refuse redirect or unexpected final URL before consu
     assert.equal(await page.evaluate(()=>window.calls[7].options.redirect),undefined);
     await replyAs(7,'default-consumer-preserved','',false);
     await expect.poll(()=>page.evaluate(()=>window.defaultResult)).toBe('default-consumer-preserved');
+    assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
+    await context.close();
+  }finally{await browser.close();}
+});
+
+
+test('Collapsed Agents observer stops reads, discards in-flight evidence and reopens fresh',async()=>{
+  const bundle=await fixtureBundle();
+  const executablePath=process.env.STEPHANOS_BROWSER_EXECUTABLE_PATH;
+  const channel=process.env.STEPHANOS_BROWSER_CHANNEL;
+  const browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:channel?{channel}:{})});
+  try{
+    const context=await browser.newContext({serviceWorkers:'block'});const network=[],errors=[];
+    await context.route('**/*',route=>{
+      if(route.request().isNavigationRequest()&&route.request().url()==='https://fixture.invalid/')return route.fulfill({contentType:'text/html',body:'<div id="fixture"></div>'});
+      network.push(route.request().url());return route.abort();
+    });
+    const page=await context.newPage();page.on('pageerror',e=>errors.push(String(e)));
+    await page.goto('https://fixture.invalid/');
+    const epoch=Date.parse('2026-01-01T00:00:00Z');
+    await page.clock.install({time:new Date(epoch)});await page.clock.pauseAt(new Date(epoch+1000));
+    await page.addScriptTag({content:bundle});
+    const count=()=>page.evaluate(()=>window.calls.length);
+    const waitCount=n=>expect.poll(count).toBe(n);
+    const show=(force,open,stamp)=>page.evaluate(v=>window.showComponent('agents',v.stamp,v.force,v.open),{force,open,stamp});
+    const setGlobal=url=>page.evaluate(url=>window.setGlobal(url),url);
+    const reply=(i,label)=>page.evaluate(v=>window.reply(...v),[i,label]);
+    const aborted=i=>page.evaluate(i=>window.calls[i].options.signal.aborted,i);
+    const visible=page.locator('#agents-feed');
+    await setGlobal(A);await show(false,false,0);await expect(visible).toHaveCount(0);
+    await page.clock.runFor(60000);await waitCount(0);
+    await show(false,true,1);await waitCount(1);await expect(visible).toHaveText('Unavailable');
+    await reply(0,'first');await expect(visible).toHaveText('first');
+    await page.clock.runFor(15000);await waitCount(2);
+    // Parent layout effect runs during the close commit before passive effects;
+    // the old request must already be aborted, even if its callback is resolved here.
+    await page.evaluate(()=>{window.closeProbeIndex=1;});
+    await show(false,false,2);await expect(visible).toHaveCount(0);
+    await expect.poll(()=>page.evaluate(()=>window.closeCommitAborted)).toBe(true);
+    await expect.poll(()=>aborted(1)).toBe(true);
+    await page.clock.runFor(60000);await waitCount(2);
+    // Reopening the same route is a new observation, never the previous reply.
+    await show(false,true,3);await waitCount(3);await expect(visible).toHaveText('Unavailable');
+    await reply(2,'fresh-A');await expect(visible).toHaveText('fresh-A');
+    await show(false,false,4);await expect(visible).toHaveCount(0);
+    await setGlobal(B);await show(false,false,5);await page.clock.runFor(60000);await waitCount(3);
+    await show(false,true,6);await waitCount(4);await expect(visible).toHaveText('Unavailable');
+    await reply(3,'fresh-B');await expect(visible).toHaveText('fresh-B');
+    await show(false,false,7);await expect(visible).toHaveCount(0);
+    await page.clock.runFor(60000);await waitCount(4);
+    // A dedicated force-open workspace must still read even if its saved panel is closed.
+    await show(true,false,8);await waitCount(5);await expect(visible).toHaveText('Unavailable');
+    await page.evaluate(()=>window.clearComponent());await expect(visible).toHaveCount(0);
+    await expect.poll(()=>aborted(4)).toBe(true);await page.clock.runFor(60000);await waitCount(5);
+    const calls=await page.evaluate(()=>window.calls.map(c=>({origin:new URL(c.url).origin,path:new URL(c.url).pathname,scope:new URL(c.url).search,method:c.options.method})));
+    assert.deepEqual(calls,[A,A,A,B,B].map(origin=>({origin,path:'/api/shared-workspace/dashboard-feed',scope:'?scope=full-history',method:'GET'})));
     assert.deepEqual(network,[]);assert.deepEqual(errors,[]);
     await context.close();
   }finally{await browser.close();}

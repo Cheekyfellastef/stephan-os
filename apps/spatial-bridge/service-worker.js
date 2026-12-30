@@ -1,10 +1,14 @@
-const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v40';
+const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v43';
 const CACHE_PREFIX = 'stephanos-spatial-workspace-v1-';
 const CORE_ASSETS = [
   './',
   './quest-entry.html',
   './holodeck-baseline-v0.mjs',
   './holodeck-room-v1.mjs',
+  './gate-exterior-owner.mjs',
+  './gate-exterior-batch.mjs',
+  './oneill-pass-plan.mjs',
+  './procedural-oneill.mjs',
   './companion-static-geometry-v1.mjs',
   './tools/companion-offline-preview/holodeck-companions-3d-v1.mjs',
   './tools/companion-offline-preview/model-admission.mjs',
@@ -20,6 +24,7 @@ const CORE_ASSETS = [
   './living-deck-closed-freight-demo-v1.mjs',
   './tools/freight-lift-offline-preview/model.mjs',
   './living-deck-world-v1.mjs',
+  './manufacturing-deck-world-v1.mjs',
   './living-deck-side-aperture-prototype.mjs',
   './living-deck-support-prototype.mjs',
   './living-deck-swept-body-prototype.mjs',
@@ -68,6 +73,17 @@ const GENERATED_PACKAGING_ASSETS = [
 ];
 // Limit caching to audited public shell files. Same-origin app and private
 // desktop/window routes must never become offline captures.
+// Required shell bytes belong to the fully installed cache generation.
+const CORE_PATHS=new Set(CORE_ASSETS.map(asset=>new URL(asset,self.location.href).pathname));
+const QUEST_ENTRY_URL=new URL('./quest-entry.html',self.location.href);
+const PUBLIC_LAUNCHER_ENTRY_URL=new URL(QUEST_ENTRY_URL.href);
+// Match the launcher's exact URLSearchParams.set serialization; alternate
+// encodings (even semantically equivalent), repeated or empty parameters and
+// all unrecognized return targets remain outside this public cache exception.
+PUBLIC_LAUNCHER_ENTRY_URL.searchParams.set('stephanosLauncherShellUrl',new URL('../../',self.location.href).href);
+function isPublicLauncherNavigation(request,url){
+  return request.mode==='navigate'&&url.href===PUBLIC_LAUNCHER_ENTRY_URL.href;
+}
 const STATIC_PATHS=new Set([...CORE_ASSETS,...OPTIONAL_ASSETS,...GENERATED_PACKAGING_ASSETS]
   .map(asset=>new URL(asset,self.location.href).pathname));
 
@@ -94,12 +110,25 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || event.request.cache === 'no-store'
     || event.request.headers?.has?.('authorization')) return;
   const url=new URL(event.request.url);
-  if (url.origin!==self.location.origin || url.search || !STATIC_PATHS.has(url.pathname)) return;
+  if (url.origin!==self.location.origin || !STATIC_PATHS.has(url.pathname)) return;
+  const launcherNavigation=Boolean(url.search)&&isPublicLauncherNavigation(event.request,url);
+  if(url.search&&!launcherNavigation)return;
+  // The exact public return hint is URL state, never a cache key. Private or
+  // unrecognized queries still bypass the worker entirely.
+  const installedKey=launcherNavigation?QUEST_ENTRY_URL.href:event.request;
   event.respondWith(fetch(event.request)
     .then(response=>{
       const policy=response?.headers?.get?.('cache-control')??'';
       if(response?.ok&&response.status===200&&response.type!=='opaque'
         &&!/\b(?:private|no-store)\b/i.test(policy)){
+        if(CORE_PATHS.has(url.pathname)){
+          // A successful newer response is not a coherent replacement for one
+          // member of an installed module graph. Keep the installed generation
+          // until the successor's complete required-asset install succeeds.
+          // Do not re-populate an incomplete active generation from the network.
+          return caches.open(CACHE_NAME).then(cache=>cache.match(installedKey))
+            .then(installed=>installed??Response.error());
+        }
         const copy=response.clone();
         event.waitUntil(caches.open(CACHE_NAME).then(cache=>cache.put(event.request,copy)).catch(()=>{}));
       }
@@ -107,6 +136,6 @@ self.addEventListener('fetch', (event) => {
     })
     .catch(async()=>{
       const cache=await caches.open(CACHE_NAME);
-      return await cache.match(event.request)??await cache.match('./offline.html')??Response.error();
+      return await cache.match(installedKey)??await cache.match('./offline.html')??Response.error();
     }));
 });
