@@ -3284,6 +3284,7 @@ test('first release tools have no resident target and cannot clear unrelated ref
     'scripts/tests/reviewer-deployment-approval.test.py',
     'scripts/windows/reviewer-operator-receipt.ps1',
     'scripts/prepare-reviewer-policy-pin.mjs',
+    'scripts/reviewer-native-plan-evidence-v1.mjs',
   ];
   for (const path of offline) {
     const plan = classifyPostSyncRefresh([path]);
