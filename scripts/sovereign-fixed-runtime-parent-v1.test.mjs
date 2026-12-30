@@ -152,12 +152,17 @@ Write-Output 'RUNTIME_FRAME_ESCAPED_KEY_REGRESSION_PASS_6_OF_6'`;
 
 test('Core native orphan input prerequisite is private read-only and never dispatches recovery',()=>{
   const host=readFileSync(fileURLToPath(new URL('./windows/SovereignFixedRuntimeHostV1.cs',import.meta.url)),'utf8');
-  const from=host.indexOf('sealed class CoreOrphanLockRecordV1'),to=host.indexOf('static int RuntimeActualParentV1()',from);
-  assert.ok(from>0&&to>from);
-  const c=host.slice(from,to), rest=host.slice(0,from)+host.slice(to);
+  const job=readFileSync(fileURLToPath(new URL('./windows/SovereignFixedRuntimeJobV1.cs',import.meta.url)),'utf8');
+  const identity=readFileSync(fileURLToPath(new URL('./windows/SovereignFixedRuntimeIdentityV1.cs',import.meta.url)),'utf8');
+  const from=job.indexOf('sealed class CoreOrphanLockRecordV1'),to=job.indexOf('static uint RuntimeConsoleCreationFlagV1(',from);
+  const idFrom=identity.indexOf('static string CoreOrphanFixedLockPathV1('),idTo=identity.indexOf('static DateTime RuntimeInstantV1(',idFrom);
+  assert.ok(from>0&&to>from&&idFrom>0&&idTo>idFrom);
+  // Reviewed helpers are relocated across two existing partial compile units.
+  // No change to the fixed Host or original 32KiB source admission limit.
+  for(const nativeSource of [host,job,identity])assert.ok(Buffer.byteLength(nativeSource,'utf8')<=32768);
+  const c=identity.slice(idFrom,idTo)+job.slice(from,to), rest=host+job.slice(0,from)+job.slice(to)+identity.slice(0,idFrom)+identity.slice(idTo);
   assert.match(c,/static string CoreOrphanFixedLockPathV1\(FixedRuntimeIdentityPinsV1 installed\)[^]*RuntimeSourceRootV1[^]*AppData\\Local\\Stephanos\\stephanos-core-daemon\.lock\.json/);
   assert.match(c,/principal.User.Value==installed.OperatorSid[^]*WindowsBuiltInRole\.Administrator[^]*ProfileList[^]*DoNotExpandEnvironmentNames/);
-  const identity=readFileSync(fileURLToPath(new URL('./windows/SovereignFixedRuntimeIdentityV1.cs',import.meta.url)),'utf8');
   assert.match(identity,/principal.User.Value!=pending.OperatorSid[^]*RUNTIME_NORMAL_OPERATOR_REQUIRED[^]*pins.OperatorSid=pending.OperatorSid/);
   assert.match(c,/ParseCoreOrphanLockRecordV1\(byte\[\] raw\)[^]*UTF8Encoding\(false,true\)[^]*\\A\\\{[^]*\\z/);
   assert.match(c,/links==1[^]*sizeLow<=4096/);
@@ -227,6 +232,13 @@ $create=$t.GetMethod('CreateFileW',$flags)
 $read=$t.GetMethod('ReadCoreOrphanLockPinnedV1',$flags)
 $stable=$t.GetMethod('CoreOrphanFileStableV1',$flags)
 $pinDirs=$t.GetMethod('PinDirectoryChain',$flags)
+function PinFixtureDirectory([string]$path,[Collections.Generic.List[Microsoft.Win32.SafeHandles.SafeFileHandle]]$pins){
+ $parameters=[object[]]::new(2)
+ $parameters[0]=[string]([psobject]$path).BaseObject
+ $parameters[1]=[object]([psobject]$pins).BaseObject
+ if($parameters[0].GetType() -ne [string] -or $parameters[1].GetType() -ne [Collections.Generic.List[Microsoft.Win32.SafeHandles.SafeFileHandle]]){throw 'FIXTURE_PIN_ARGUMENT_TYPES_UNPROVEN'}
+ return $pinDirs.Invoke($null,$parameters)
+}
 function OpenFixtureLock([string]$name,[uint32]$access,[uint32]$share,[uint32]$attributes){
  return $create.Invoke($null,[object[]]@($name,$access,$share,[IntPtr]::Zero,[uint32]3,$attributes,[IntPtr]::Zero))
 }
@@ -248,8 +260,8 @@ if([IO.Directory]::Exists($fixtureRoot)){throw 'TEMP_FIXTURE_COLLISION'}
 [IO.Directory]::CreateDirectory($fixtureRoot)|Out-Null
 $fixtureFile=Join-Path $fixtureRoot 'lock.json'
 $fixtureAlias=Join-Path $fixtureRoot 'link.json'
-$fixtureLeaf=Join-Path $fixtureRoot 'leaf'
-$fixtureJunction=Join-Path $fixtureRoot 'junction'
+$fixtureLeaf=[IO.Path]::Combine([string]$fixtureRoot,'leaf')
+$fixtureJunction=[IO.Path]::Combine([string]$fixtureRoot,'junction')
 try {
  [IO.File]::WriteAllBytes($fixtureFile,[Text.Encoding]::UTF8.GetBytes($valid))
  $h=OpenFixtureLock $fixtureFile 2147483648 1 2097152
@@ -296,11 +308,11 @@ try {
  [IO.Directory]::CreateDirectory($fixtureLeaf)|Out-Null
  New-Item -ItemType Junction -Path $fixtureJunction -Target $fixtureLeaf|Out-Null
  $handles=[Collections.Generic.List[Microsoft.Win32.SafeHandles.SafeFileHandle]]::new()
- try{$pinDirs.Invoke($null,[object[]]@($fixtureLeaf,$handles))|Out-Null;if($handles.Count -eq 0){throw 'ACTUAL_ANCESTOR_PINS_ABSENT'}}
+ try{PinFixtureDirectory $fixtureLeaf $handles|Out-Null;if($handles.Count -eq 0){throw 'ACTUAL_ANCESTOR_PINS_ABSENT'}}
  finally{for($i=$handles.Count-1;$i -ge 0;$i--){$handles[$i].Dispose()};$handles.Clear()}
  try{
   $junctionHeld=$false
-  try{$pinDirs.Invoke($null,[object[]]@($fixtureJunction,$handles))|Out-Null}
+  try{PinFixtureDirectory $fixtureJunction $handles|Out-Null}
   catch{if(-not (HasFixtureException $_ ([IO.IOException]) 'CORE_DIRECTORY_CUSTODY_UNAVAILABLE')){throw};$junctionHeld=$true}
   if(-not $junctionHeld){throw 'ACTUAL_REPARSE_ANCESTOR_ACCEPTED'}
  } finally{for($i=$handles.Count-1;$i -ge 0;$i--){$handles[$i].Dispose()}}

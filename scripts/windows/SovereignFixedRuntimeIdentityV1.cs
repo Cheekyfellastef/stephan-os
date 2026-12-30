@@ -52,6 +52,35 @@ namespace Stephanos.Sovereign {
       return value!=null && value.Length==length &&
         System.Text.RegularExpressions.Regex.IsMatch(value,"^[a-f0-9]+$");
     }
+    static string CoreOrphanFixedLockPathV1(FixedRuntimeIdentityPinsV1 installed) {
+      // The existing installed identity supplies the exact profile basis.
+      // No environment or caller-supplied path participates.
+      string profile=Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(RuntimeSourceRootV1)));
+      Require(!String.IsNullOrEmpty(profile) && Path.Combine(profile,@"Documents\GitHub\stephan-os")==RuntimeSourceRootV1);
+      using(var principal=System.Security.Principal.WindowsIdentity.GetCurrent()) {
+        Require(installed!=null && !String.IsNullOrEmpty(installed.OperatorSid) &&
+          principal.User.Value==installed.OperatorSid &&
+          !new System.Security.Principal.WindowsPrincipal(principal).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator));
+        using(var registry=Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine,Microsoft.Win32.RegistryView.Registry64))
+        using(var profileKey=registry.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\"+principal.User.Value,false)) {
+          string configured=profileKey==null?null:profileKey.GetValue("ProfileImagePath",null,Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+          Require(configured==profile || (profile.StartsWith(@"C:\",StringComparison.Ordinal) &&
+            configured=="%SystemDrive%"+profile.Substring(2)));
+        }
+      }
+      return Path.Combine(profile,@"AppData\Local\Stephanos\stephanos-core-daemon.lock.json");
+    }
+    static bool CoreOrphanFileShapeV1(uint attributes,uint links,uint sizeHigh,uint sizeLow,uint volume,uint indexHigh,uint indexLow) {
+      return (attributes&0x410)==0 && links==1 && sizeHigh==0 && sizeLow>=2 && sizeLow<=4096 &&
+        volume!=0 && (indexHigh!=0||indexLow!=0);
+    }
+    static bool CoreOrphanFileStableV1(FILE_INFO a,FILE_INFO b) {
+      return CoreOrphanFileShapeV1(a.attributes,a.links,a.sizeHigh,a.sizeLow,a.volume,a.indexHigh,a.indexLow)&&
+        CoreOrphanFileShapeV1(b.attributes,b.links,b.sizeHigh,b.sizeLow,b.volume,b.indexHigh,b.indexLow)&&
+        a.attributes==b.attributes&&a.creation==b.creation&&a.write==b.write&&a.volume==b.volume&&
+        a.indexHigh==b.indexHigh&&a.indexLow==b.indexLow&&a.sizeLow==b.sizeLow;
+    }
+
     static DateTime RuntimeInstantV1(string value) {
       DateTime result;
       if(value==null || !value.EndsWith("Z",StringComparison.Ordinal) ||
