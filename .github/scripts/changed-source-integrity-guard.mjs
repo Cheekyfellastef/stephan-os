@@ -125,6 +125,78 @@ export function runChangedSourceIntegrityGuard(options = {}) {
   return validateJavaScriptFiles(files, options);
 }
 
+// PR-controlled smoke only. Do not call this from the protected-base source
+// integrity attestation: a proposed classifier is executable candidate code.
+export function validatePostSyncPrChangedPaths({ baseSha, headSha, cwd = process.cwd(), execGit = execFileSync } = {}, contract = {}) {
+  const fail = (blocker, detail = {}) => Object.freeze({
+    ok: false, blocker, scope: 'PR_CONTROLLED_INFORMATIONAL_ONLY', runtimeAuthority: false,
+    ...detail,
+  });
+  const sha = /^[a-f0-9]{40}$/;
+  if (typeof baseSha !== 'string' || typeof headSha !== 'string' || !sha.test(baseSha) || !sha.test(headSha)) return fail('POST_SYNC_PR_IDENTITY_INVALID');
+  const git = (...args) => execGit('git', ['--no-replace-objects', ...args], {
+    cwd, encoding: 'buffer', maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const readSha = (...args) => {
+    const value = git(...args);
+    return Buffer.isBuffer(value) ? value.toString('ascii').trim() : '';
+  };
+  try {
+    if (readSha('rev-parse', '--verify', 'HEAD^{commit}') !== headSha)
+      return fail('POST_SYNC_PR_HEAD_MISMATCH');
+    if (readSha('merge-base', baseSha, headSha) !== baseSha)
+      return fail('POST_SYNC_PR_BASE_NOT_ANCESTOR');
+    // Match the existing post-sync reader's rename semantics, without losing
+    // removed names or relying on Git's quoted/newline path rendering.
+    const bytes = git('diff', '--name-status', '-z', '--find-renames', baseSha, headSha, '--');
+    if (!Buffer.isBuffer(bytes) || bytes.length > 4 * 1024 * 1024
+      || (bytes.length && bytes[bytes.length - 1] !== 0))
+      return fail('POST_SYNC_PR_DIFF_ENCODING_INVALID');
+    let fields;
+    try { fields = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes).split('\0'); }
+    catch { return fail('POST_SYNC_PR_DIFF_ENCODING_INVALID'); }
+    fields.pop();
+    const lines = [], rawPaths = [];
+    for (let i = 0; i < fields.length;) {
+      const status = fields[i++];
+      if (!/^(?:[ADMT]|[CR][0-9]{1,3})$/.test(status) || (/^[CR]/.test(status) && Number(status.slice(1)) > 100))
+        return fail('POST_SYNC_PR_DIFF_STATUS_INVALID');
+      const count = /^[CR]/.test(status) ? 2 : 1;
+      const paths = fields.slice(i, i + count);
+      i += count;
+      // The runtime parser is line-based and normalizes paths. Refuse any
+      // alias, control delimiter or leading/trailing whitespace before using it.
+      if (paths.length !== count || paths.some(path => !path || path !== path.trim()
+        || /[\\\t\r\n]/.test(path) || path.startsWith('./')))
+        return fail('POST_SYNC_PR_DIFF_PATH_UNSAFE');
+      rawPaths.push(...paths);
+      lines.push([status, ...paths].join('\t'));
+    }
+    const expected = [...new Set(rawPaths)].sort();
+    const parsed = contract.parseGitChangedPathStatus(lines.join('\n'));
+    if (!parsed?.ok) return fail(parsed?.blocker || 'POST_SYNC_PR_DIFF_PARSE_FAILED');
+    if (!Array.isArray(parsed.paths) || JSON.stringify([...parsed.paths].sort()) !== JSON.stringify(expected))
+      return fail('POST_SYNC_PR_DIFF_INVENTORY_MISMATCH');
+    const plan = contract.classifyPostSyncRefresh(parsed.paths);
+    const result = {
+      scope: 'PR_CONTROLLED_INFORMATIONAL_ONLY', runtimeAuthority: false,
+      baseSha, headSha, classification: plan.classification,
+      changedPathCount: expected.length, unknownPathCount: plan.unknownPathCount, unsafePathCount: plan.unsafePathCount,
+    };
+    if (plan.unknownPathCount || plan.unsafePathCount)
+      return fail('POST_SYNC_PR_CLASSIFICATION_BLOCKED', {
+        ...result, unknownPaths: plan.internal.unknownPaths, unsafePaths: plan.internal.unsafePaths,
+      });
+    if (JSON.stringify([...plan.internal.safePaths].sort()) !== JSON.stringify(expected))
+      return fail('POST_SYNC_PR_DIFF_INVENTORY_MISMATCH');
+    // Intentional activation holds are classified correctly, not a defect.
+    // In particular, no source smoke can clear OpenClaw/Spatial owner approval.
+    return Object.freeze({ ok: true, blocker: '', ...result });
+  } catch {
+    return fail('POST_SYNC_PR_DIFF_READ_FAILED');
+  }
+}
+
 function printResult(result) {
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   if (!result.ok) {
@@ -140,4 +212,22 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   const result = runChangedSourceIntegrityGuard();
   printResult(result);
   process.exitCode = result.ok ? 0 : 1;
+  // This direct invocation is the existing unprivileged pull_request smoke.
+  // The separately protected base workflow calls only the export above.
+  if (result.ok && process.env.GITHUB_EVENT_NAME === 'pull_request') {
+    let pathResult;
+    try {
+      const { readFileSync } = await import('node:fs');
+      const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+      const contract = await import('../../shared/agents/postSyncRuntimeRefreshCoordinator.mjs');
+      pathResult = validatePostSyncPrChangedPaths({
+        baseSha: event.pull_request?.base?.sha, headSha: event.pull_request?.head?.sha,
+      }, contract);
+    } catch {
+      pathResult = { ok: false, blocker: 'POST_SYNC_PR_EVENT_OR_CLASSIFIER_UNAVAILABLE',
+        scope: 'PR_CONTROLLED_INFORMATIONAL_ONLY', runtimeAuthority: false };
+    }
+    process.stdout.write(`${JSON.stringify(pathResult, null, 2)}\n`);
+    if (!pathResult.ok) process.exitCode = 1;
+  }
 }
