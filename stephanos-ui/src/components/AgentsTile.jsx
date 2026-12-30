@@ -113,7 +113,7 @@ export default function AgentsTile({
     runtimeStatusModel?.runtimeContext?.homeNodeBridge,
   ]);
 
-  const { feed: workspaceFeed } = useSharedWorkspaceDashboardFeed(workspaceRuntimeContext, { scope: 'full-history', timeoutMs: 10000, intervalMs: 15000 });
+  const { feed: workspaceFeed } = useSharedWorkspaceDashboardFeed(workspaceRuntimeContext, { scope: 'full-history', timeoutMs: 10000, intervalMs: 15000, enabled: resolvedIsOpen });
 
   const agentsWorkspaceView = useMemo(
     () => deriveAgentsWorkspaceView({ payload: workspaceFeed || {}, finalAgentView: view }),
