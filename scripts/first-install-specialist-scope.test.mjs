@@ -205,7 +205,35 @@ const sharedRpc={
     "integrations/openclaw/stephanos-builder-provider/index.js"
   ]
 };
-for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck,serviceRefusal,parentPid,sharedRpc,governor,witness])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
+const lifeboatWake={
+  "prNumber": 3835,
+  "branch": "dot/lifeboat-backend-wake-coalescing-20261230",
+  "sourceHead": "57916a2583468ac3affcccff103797fa50daaffe",
+  "qualificationBase": "bf7ac96a929960432c6fa88eca3a6a3a2917dea0",
+  "files": [
+    "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs",
+    "scripts/windows-launcher-defaults.test.mjs",
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ],
+  "paths": [
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ],
+  "baseBlobs": {
+    "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs": null,
+    "scripts/windows-launcher-defaults.test.mjs": "3a66ffa017393b02e33201227974fd32e477384b",
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1": "723c964235e6fea252bb44293bc24c42cb224199",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1": "4f8cfc56fb4f0a48f742cfbe437851b55a987131"
+  },
+  "sourceBlobs": {
+    "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs": "488e2717b41a703026f369ef9bcf06fc40bb44c2",
+    "scripts/windows-launcher-defaults.test.mjs": "82ef9acb4e4709b08c7aeb1b3c34019f5a01e553",
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1": "07989cf9c34d28c1141cee89985e27f148f7a3e9",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1": "8db45b475cf22db1198ffdb12da892dfe4cb8986"
+  }
+};
+for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck,serviceRefusal,parentPid,sharedRpc,governor,witness,lifeboatWake])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
   const prior=target.qualificationBase ?? '487e524322210174a5aeff3acb017baa6f7ff5b5';
   const pinned=target.sourceHead, baseSha='b'.repeat(40), sourceHead='c'.repeat(40);
   const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,
@@ -224,7 +252,10 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
       if(seen.has(name))continue;
       seen.add(name);
       if(prefix+name===path) {
-        if(withChanges)entries.push({path:name,type:'blob',mode:'100644',sha:'d'.repeat(40)});
+        if(target===lifeboatWake) {
+          const blob=(withChanges?target.sourceBlobs:target.baseBlobs)[path];
+          if(blob) entries.push({path:name,type:'blob',mode:'100644',sha:blob});
+        } else if(withChanges)entries.push({path:name,type:'blob',mode:'100644',sha:'d'.repeat(40)});
       } else entries.push({path:name,type:'tree',mode:'040000',sha:tree(prefix+name+'/',withChanges,current)});
     }
     if(!prefix)entries.push({path:'unchanged',type:'blob',mode:'100644',sha:(current?'8':'9').repeat(40)});
@@ -239,10 +270,10 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
   assert.ok(firstInstallRequest({...scope,integration})?.includes('Head '+sourceHead));
   assert.equal(firstInstallRequest({...scope,integration:{...integration}}),null);
   assert.equal(firstInstallRequest({...scope,integration,baseSha:prior}),null);
-  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===sharedRpc || target===governor || target===witness) {
+  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===sharedRpc || target===governor || target===witness || target===lifeboatWake) {
     const {prNumber,branch,analysis}=scope;
     const bound={...scope,integration};
-    const created_at='2026-12-28T00:00:00Z',answered='2026-12-28T00:01:00Z';
+    const created_at=target===lifeboatWake?'2026-12-30T16:26:00Z':'2026-12-28T00:00:00Z',answered=target===lifeboatWake?'2026-12-30T16:27:00Z':'2026-12-28T00:01:00Z';
     t.mock.method(Date,'now',()=>Date.parse(answered)+1000);
     const owner={id:1,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
       created_at,updated_at:created_at,body:firstInstallRequest(bound)};
@@ -254,7 +285,7 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
     assert.equal(run().valid,true);
 
     const [a,b,c]=analysis.findings;
-    for(const findings of (target===sharedRpc || target===governor) ? [[],[a,a],[{...a,path:target.files.find(path=>path!==a.path)}],[{...a,severity:"P1"}],[{...a,code:"other"}]] : (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===witness) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
+    for(const findings of (target===sharedRpc || target===governor) ? [[],[a,a],[{...a,path:target.files.find(path=>path!==a.path)}],[{...a,severity:"P1"}],[{...a,code:"other"}]] : (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===witness || target===lifeboatWake) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
       assert.equal(firstInstallRequest({...bound,analysis:{...analysis,findings}}),null);
     }
     for(const change of [{prNumber:3778},{branch:branch+'x'},{files:scope.files.slice(1)},
@@ -262,6 +293,17 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
       {integration:null},{sourceHead:pinned,integration:null},{comments:[owner,owner,reply]},
       {comments:[{...owner,body:owner.body.replace(baseSha,prior)},owner,reply]},
       {comments:[owner,{...reply,performed_via_github_app:null}]}])assert.equal(run(change).valid,false);
+    if(target===lifeboatWake) {
+      assert.equal(firstInstallRequest({...scope,sourceHead:pinned,integration:null}),null);
+      assert.equal(run({comments:[]}).valid,false);
+      assert.equal(run({comments:[owner]}).valid,false);
+      assert.equal(run({comments:[owner,{...reply,body:'Codex Review: Found an issue with socket ownership. Reviewed commit: '+sourceHead}]}).valid,false);
+      assert.equal(run({comments:[owner,{...reply,resolved_commit_id:pinned}]}).valid,false);
+      assert.equal(run({comments:[owner,{...reply,user:owner.user}]}).valid,false);
+      assert.equal(run({comments:[{...owner,created_at:'2026-12-30T16:24:00Z',updated_at:'2026-12-30T16:24:00Z'},reply]}).valid,false);
+      t.mock.method(Date,'now',()=>Date.parse('2026-12-30T16:25:38Z'));
+      assert.equal(run().valid,false);
+    }
     t.mock.method(Date,'now',()=>Date.parse('2026-12-30T20:25:00Z'));
     assert.equal(run().valid,false);
   }

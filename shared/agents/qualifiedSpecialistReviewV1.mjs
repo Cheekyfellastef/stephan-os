@@ -963,7 +963,37 @@ const sharedRpcTarget={
   ]
 };
 const sharedRpcSubject='#1506 integrated OpenClaw RPC qualified Windows-authority specialist review for #3819.';
-const targetFor = number => number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const lifeboatWakeTarget={
+  "prNumber": 3835,
+  "branch": "dot/lifeboat-backend-wake-coalescing-20261230",
+  "sourceHead": "57916a2583468ac3affcccff103797fa50daaffe",
+  "qualificationBase": "bf7ac96a929960432c6fa88eca3a6a3a2917dea0",
+  "files": [
+    "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs",
+    "scripts/windows-launcher-defaults.test.mjs",
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ],
+  "paths": [
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ],
+  "baseBlobs": {
+    "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs": null,
+    "scripts/windows-launcher-defaults.test.mjs": "3a66ffa017393b02e33201227974fd32e477384b",
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1": "723c964235e6fea252bb44293bc24c42cb224199",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1": "4f8cfc56fb4f0a48f742cfbe437851b55a987131"
+  },
+  "sourceBlobs": {
+    "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs": "488e2717b41a703026f369ef9bcf06fc40bb44c2",
+    "scripts/windows-launcher-defaults.test.mjs": "82ef9acb4e4709b08c7aeb1b3c34019f5a01e553",
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1": "07989cf9c34d28c1141cee89985e27f148f7a3e9",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1": "8db45b475cf22db1198ffdb12da892dfe4cb8986"
+  }
+};
+const lifeboatWakeSubject='#1814 integrated automatic backend duplicate-wake qualified Windows-authority specialist review for #3835.';
+const lifeboatWakeStart=Date.parse('2026-12-30T16:25:39Z');
+const targetFor = number => number === 3835 ? lifeboatWakeTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -978,6 +1008,13 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===lifeboatWakeTarget) {
+    if(sourceHead===target.sourceHead && baseSha!==target.qualificationBase) return null;
+    return ['@codex review','',lifeboatWakeSubject,
+      'Review the complete exact-head diff including fixed executable and task authority, and independently assess the advisory-only 45-second automatic duplicate-wake suppression, receipt and task result/time binding, process birth/path and exact-head loopback health, absence of current socket-PID ownership proof, race/reparse and bounded response handling, fail-closed behavior, unchanged explicit/manual and other recovery actions, protected authority, A/B custody, and native Windows fixtures. If current socket ownership is indispensable or any issue remains, report findings and do not issue a clean review.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No credential access, trust change, approval issuance, merge, live dispatch or deployment.'].join('\n');
+  }
   if(target===witnessTarget) {
     return ['@codex review','',witnessSubject,
       'Review the complete exact-head diff including fixed executable provenance, Session 0 negative-only evidence, administrator ownership and channel ACL, replay and PID reuse, command privacy, census completeness and deadlines, absence of process control, privilege boundaries, fail-closed custody and Windows fixtures.',
@@ -1052,6 +1089,11 @@ export function adjudicateFirstInstall(input) {
   if(!original.required || original.valid || !(now>=start && now<end)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(input.prNumber===3835) {
+    if(now<lifeboatWakeStart || !verifiedIntegration(input.integration,3835,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+lifeboatWakeSubject)).length!==1) return original;
+  }
   if(input.prNumber===3824) {
     if(!verifiedIntegration(input.integration,3824,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
@@ -1108,7 +1150,7 @@ export function adjudicateFirstInstall(input) {
   const owner=matches[0];
   if(!Number.isSafeInteger(owner.id) || owner.id<=0 || owner.user?.login!=='Cheekyfellastef' || owner.user.id!==267490109 ||
      owner.user.type!=='User' || owner.author_association!=='OWNER' ||
-     owner.created_at!==owner.updated_at || !(Date.parse(owner.created_at)>=start))return original;
+     owner.created_at!==owner.updated_at || !(Date.parse(owner.created_at)>=(input.prNumber===3835 ? lifeboatWakeStart : start)))return original;
   const checked=adjudicateQualifiedSpecialistReview({...input,reviews:[],codexRequired:true});
   const artifact=checked.artifact;
   if(!checked.valid || artifact?.request?.id!==owner.id ||
@@ -1129,7 +1171,8 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   const target = targetFor(prNumber);
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
-      !firstInstallRequest({...input, sourceHead:target.sourceHead, integration:null})) return null;
+      !firstInstallRequest({...input, sourceHead:target.sourceHead,
+        ...(target===lifeboatWakeTarget ? {baseSha:target.qualificationBase} : {}), integration:null})) return null;
   const cache = new Map();
   async function read(kind,id) {
     if (!gitId(id)) throw new Error('invalid Git object identity');
@@ -1160,6 +1203,8 @@ export async function verifyFirstInstallIntegration(input, readGit) {
       } else if (target.files.includes(path)) {
         if (!sameEntry(a,c) || !sameEntry(b,d) || sameEntry(c,d) ||
             d?.type !== 'blob' || d.mode !== '100644') return false;
+        if(target===lifeboatWakeTarget && ((a?.sha ?? null)!==target.baseBlobs[path] ||
+            b?.sha!==target.sourceBlobs[path] || (a && (a.type!=='blob' || a.mode!=='100644')))) return false;
       } else {
         const children = [a,b,c,d];
         if (!children.every(e=>e?.type==='tree' && e.mode==='040000') ||
