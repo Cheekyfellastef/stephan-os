@@ -2,9 +2,12 @@ import { guardGitHubFetch, GithubFetchGuardError } from './githubApiFetchGuardV1
 // #1574: one bounded execution on the existing manually invoked GitHub route.
 // Host adapters are authority dependencies, never fields from a goal/comment.
 import { createHash } from 'node:crypto';
+import { lstat, open, realpath } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { resolveSharedWorkspacePath, validateSharedWorkspaceWriteAncestors } from './sharedAgentWorkspaceStore.mjs';
 import { readChatgptGithubGoalEstateV1 } from './chatgptGithubAuthenticatedDiscoveryV1.mjs';
 import { planChatgptGithubGoalCandidatesV1 } from './chatgptGithubGoalPickerV1.mjs';
-import { createExecutionReceipt, validateExecutionReceipt } from './executionReceiptV1.mjs';
+import { createExecutionReceipt, validateExecutionReceipt, readExecutionReceiptHistory } from './executionReceiptV1.mjs';
 
 const REPO = 'Cheekyfellastef/stephan-os';
 const ROOT = `https://api.github.com/repos/${REPO}`;
@@ -21,6 +24,102 @@ const stop = code => { const e = new Error(code); e.code = code; throw e; };
 const positive = value => Number.isSafeInteger(value) && value > 0;
 const overlap = (a,b) => a.toLowerCase() === b.toLowerCase()
   || a.toLowerCase().startsWith(b.toLowerCase() + '/') || b.toLowerCase().startsWith(a.toLowerCase() + '/');
+
+
+// Retained-scope observation only. No absence, lock, reservation or release
+// authority is derived from this read. Canonical intent may predate checkpoints.
+const CLAIM_ID = /^chatgpt-([1-9][0-9]*)(?:-recovery)?$/;
+const INTENT_ID = /^PRE_PR_RESERVATION_INTENT\/chatgpt-([1-9][0-9]*)\/([1-9][0-9]*)$/;
+const MAX_OBSERVED_CLAIMS = 64;
+const MAX_OBSERVED_HISTORY_BYTES = 16 * 1024 * 1024;
+const claimResult = (observation, claims = []) => Object.freeze({
+  observation, claims:Object.freeze(claims),
+  completeAtomicInventoryProven:false, ownershipAuthenticated:false,
+  sourceMutationAllowed:false, leaseIssueAllowed:false, leaseReleaseAllowed:false,
+  workerStartAllowed:false, mergeAllowed:false,
+});
+function retainedScopePaths(paths, taskClass) {
+  return Array.isArray(paths) && paths.length > 0 && paths.length <= 6
+    && Object.keys(paths).length === paths.length
+    && paths.every(p=>typeof p==='string' && /^[a-zA-Z0-9_./-]{1,240}$/.test(p)
+      && !p.startsWith('/') && !p.split('/').some(part=>!part || part==='.' || part==='..'
+        || ['node_modules','.git','dist'].includes(part.toLowerCase()))
+      && (taskClass==='docs-only' ? /^docs\/.+\.md$/i.test(p) : /^(shared|tests)\/.+\.test\.mjs$/i.test(p)))
+    && !paths.some((p,i)=>paths.slice(i+1).some(q=>overlap(p,q)));
+}
+const fileIdentity = stat => [stat.dev,stat.ino,stat.mode,stat.size,stat.mtimeNs,stat.ctimeNs].map(String).join(':');
+const foldPath = p => process.platform==='win32' ? p.toLowerCase() : p;
+// Use the same canonical history reader; this metadata check only prevents a
+// moved, redirected or over-budget history from being mistaken for a snapshot.
+async function observeHistoryIdentity(workspaceRoot) {
+  const resolved=resolveSharedWorkspacePath({root:workspaceRoot,segments:['receipts','execution-receipts.jsonl']});
+  if(!resolved.ok)return {ok:false,observation:'HISTORY_UNOBSERVED'};
+  try {
+    const stat=await lstat(resolved.path,{bigint:true});
+    if(!stat.isFile() || stat.isSymbolicLink() || stat.size>BigInt(MAX_OBSERVED_HISTORY_BYTES)
+      || !(await validateSharedWorkspaceWriteAncestors(resolved)).ok
+      || foldPath(resolve(await realpath(resolved.path)))!==foldPath(resolve(resolved.path)))
+      return {ok:false,observation:'HISTORY_HELD'};
+    return {ok:true,identity:fileIdentity(stat)};
+  } catch(error) { return {ok:false,observation:error?.code==='ENOENT'?'HISTORY_UNOBSERVED':'HISTORY_HELD'}; }
+}
+async function readExactOriginalClaimProof(workspaceRoot, proofRef, expectedBytes) {
+  const segments=proofRef.split('/');
+  const resolved=resolveSharedWorkspacePath({root:workspaceRoot,segments});
+  if(!resolved.ok || !(await validateSharedWorkspaceWriteAncestors(resolved)).ok)return false;
+  let handle;
+  try {
+    const before=await lstat(resolved.path,{bigint:true});
+    if(!before.isFile() || before.isSymbolicLink() || before.size!==BigInt(expectedBytes.length)
+      || foldPath(resolve(await realpath(resolved.path)))!==foldPath(resolve(resolved.path)))return false;
+    handle=await open(resolved.path,'r');
+    const identity=fileIdentity(before);
+    if(identity!==fileIdentity(await handle.stat({bigint:true})))return false;
+    const bytes=Buffer.alloc(expectedBytes.length+1);
+    const {bytesRead}=await handle.read(bytes,0,bytes.length,0);
+    return bytesRead===expectedBytes.length
+      && bytes.subarray(0,bytesRead).equals(expectedBytes)
+      && identity===fileIdentity(await handle.stat({bigint:true}))
+      && identity===fileIdentity(await lstat(resolved.path,{bigint:true}));
+  } catch { return false; }
+  finally { if(handle)await handle.close(); }
+}
+function collectRetainedChatgptClaims(history) {
+  if(history?.ok!==true || !Array.isArray(history.receipts))return null;
+  const groups=new Map();
+  for(const receipt of history.receipts) {
+    const intent=typeof receipt?.phase==='string' && (receipt.phase.startsWith('PRE_PR_RESERVATION_INTENT/chatgpt-')
+      || (receipt.workerId==='programme-authority' && receipt.phase.startsWith('PRE_PR_RESERVATION_INTENT')
+        && String(receipt.branch??'').startsWith('chatgpt/goal-')));
+    const github=receipt?.workerId==='chatgpt-github' || String(receipt?.executionId??'').startsWith('chatgpt-')
+      || String(receipt?.leaseKey??'').startsWith('chatgpt-');
+    if(!intent && !github)continue;
+    const match=intent ? INTENT_ID.exec(receipt.phase) : CLAIM_ID.exec(receipt.executionId);
+    const commentId=Number(match?.[1]);
+    const revision=Number(intent?match?.[2]:0);
+    const expectedIntentId=intent && positive(commentId) && positive(revision)
+      ? 'prepr-'+hash(JSON.stringify([REPO,'chatgpt-'+commentId,revision])) : null;
+    if(!match || !positive(commentId) || receipt.repository!==REPO || !positive(receipt.issueNumber)
+      || receipt.prNumber!==0 || (intent ? receipt.workerId!=='programme-authority'
+          || receipt.workerType!=='orchestration-engine' || !expectedIntentId
+          || receipt.executionId!==expectedIntentId || receipt.leaseKey!==expectedIntentId
+          || receipt.state!=='queued' || receipt.sequence!==1 :
+          receipt.workerId!=='chatgpt-github' || receipt.workerType!=='github-first'
+          || receipt.leaseKey!==('chatgpt-'+commentId)))return null;
+    let entry=groups.get(commentId);
+    if(!entry) {
+      if(groups.size>=MAX_OBSERVED_CLAIMS)return null;
+      entry={commentId,issueNumber:receipt.issueNumber,branch:receipt.branch,first:null};
+      groups.set(commentId,entry);
+    }
+    if(entry.issueNumber!==receipt.issueNumber || entry.branch!==receipt.branch)return null;
+    if(!intent && receipt.executionId===('chatgpt-'+commentId) && receipt.sequence===1) {
+      if(entry.first || receipt.phase!=='CANONICAL_CLAIMED' || receipt.state!=='queued')return null;
+      entry.first=receipt;
+    }
+  }
+  return [...groups.values()].sort((a,b)=>a.commentId-b.commentId);
+}
 
 /** No scheduler, new lease store, credentials in tasks, model invocation, shell,
  * merge or review implementation. Use the EXISTING canonical construction
@@ -239,6 +338,64 @@ export function createChatgptGithubGoalExecutorV1(host = {}) {
           taskId:task?.taskId, branch:task?.branch, head, prNumber,
           reservationId:lease?.reservationId, receipts, merged:false, unattendedRefillProven:false};
       }
+    },
+
+    async observeRetainedClaimScopes() {
+      // This reads the incumbent validated execution history and original owner
+      // comment. No new receipt store or reissue, no expiry-as-release rule.
+      if(typeof workspaceRoot!=='string' || !workspaceRoot)return claimResult('HISTORY_UNOBSERVED');
+      const before=await observeHistoryIdentity(workspaceRoot);
+      if(!before.ok)return claimResult(before.observation);
+      let history;
+      try { history=await readExecutionReceiptHistory(workspaceRoot); }
+      catch { return claimResult('HISTORY_HELD'); }
+      const after=await observeHistoryIdentity(workspaceRoot);
+      if(!after.ok || before.identity!==after.identity)return claimResult('HISTORY_HELD');
+      const groups=collectRetainedChatgptClaims(history);
+      if(!groups)return claimResult('HISTORY_HELD');
+      if(!groups.length)return claimResult('NO_RETAINED_CLAIMS_OBSERVED_NOT_EMPTY_PROOF');
+      const claims=[];
+      for(const entry of groups) {
+        const {issueNumber,commentId,branch,first}=entry;
+        const held=()=>Object.freeze({issueNumber,commentId,branch,
+          observation:'RETAINED_SCOPE_UNPROVEN_KEEP_HELD',paths:Object.freeze([])});
+        // The durable canonical intent can predate the first worker checkpoint.
+        // Do not synthesize missing paths or infer that the attempt had no effect.
+        if(!first) {claims.push(held());continue;}
+        try {
+          const execution=await readExecution({issueNumber,commentId});
+          const task=await intake(issueNumber,commentId,{recoveryReadOnly:true});
+          const lease=execution?.lease;
+          if(!execution || execution.issueNumber!==issueNumber || execution.commentId!==commentId
+            || execution.taskId!==task.taskId || execution.branch!==branch || task.branch!==branch
+            || execution.commentSha256!==task.commentSha256 || first.sourceHead!==task.expectedMain
+            || lease?.schema!=='Stephanos Bounded Construction Lease V1' || lease.laneId!==('chatgpt-'+commentId)
+            || lease.goalId!==String(issueNumber) || lease.branch!==branch
+            || lease.baseSha!==task.expectedMain || lease.headSha!==task.expectedMain
+            || !/^[a-z0-9][a-z0-9._:-]{0,79}$/i.test(lease.reservationId??'')
+            || execution.reservationId!==lease.reservationId
+            || !retainedScopePaths(task.paths,task.taskClass)
+            || !Array.isArray(lease.ownedPaths) || JSON.stringify([...task.paths].sort())!==JSON.stringify(lease.ownedPaths)
+            || !Array.isArray(lease.ownedContracts) || lease.ownedContracts.length) {
+            claims.push(held());continue;
+          }
+          const evidence={phase:'CANONICAL_CLAIMED',
+            sourceRefs:[`https://github.com/${REPO}/issues/${issueNumber}#issuecomment-${commentId}`],
+            commentSha256:task.commentSha256,reservationId:lease.reservationId,
+            branch,head:task.expectedMain,prNumber:0};
+          const bytes=Buffer.from(JSON.stringify(evidence));
+          const proofRef=`proofs/chatgpt-${commentId}-1-${hash(bytes)}.json`;
+          if(!Array.isArray(first.proofRefs) || first.proofRefs.length!==1 || first.proofRefs[0]!==proofRef
+            || !await readExactOriginalClaimProof(workspaceRoot,proofRef,bytes)) {
+            claims.push(held());continue;
+          }
+          claims.push(Object.freeze({issueNumber,commentId,branch,taskId:task.taskId,
+            baseHead:task.expectedMain,reservationId:lease.reservationId,
+            observation:'OWNER_COMMENT_AND_RETAINED_PROOF_BOUND_KEEP_HELD',
+            paths:Object.freeze([...task.paths])}));
+        } catch {claims.push(held());}
+      }
+      return claimResult('LOCAL_READ_ONLY_NON_ATOMIC',claims);
     },
 
     async reconcile({issueNumber, commentId} = {}) {
