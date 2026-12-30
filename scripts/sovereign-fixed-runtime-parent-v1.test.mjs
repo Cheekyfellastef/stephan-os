@@ -183,7 +183,27 @@ test('Windows same-boot orphan source prerequisites refuse opaque malformed and 
 $root=(Get-Location).Path
 $names=@('SovereignCoreJobCustodyV1.cs','SovereignFixedRuntimeJobV1.cs','SovereignFixedRuntimeIdentityV1.cs','SovereignFixedRuntimeAuthorityV1.cs','SovereignFixedRuntimeHostV1.cs','SovereignFixedRuntimeSourceV1.cs')
 $src=($names|ForEach-Object{[IO.File]::ReadAllText((Join-Path $root ('scripts\windows\'+$_)))}) -join [Environment]::NewLine
-Add-Type -TypeDefinition $src -ReferencedAssemblies 'System.Web.Extensions','System.Core','System.Management'
+$fixtureBridge=@'
+public static class CoreOrphanNativeAncestorFixtureV1 {
+ public static void Check(string path,bool expectedHeld) {
+  var method=typeof(Stephanos.Sovereign.CoreJobCustodyV1).GetMethod("PinDirectoryChain",
+   System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+  if(method==null)throw new System.InvalidOperationException("FIXTURE_PIN_METHOD_MISSING");
+  var pins=new System.Collections.Generic.List<Microsoft.Win32.SafeHandles.SafeFileHandle>();
+  try {
+   bool held=false;
+   try{method.Invoke(null,new object[]{path,pins});}
+   catch(System.Reflection.TargetInvocationException e){
+    if(!(e.InnerException is System.IO.IOException)||e.InnerException.Message!="CORE_DIRECTORY_CUSTODY_UNAVAILABLE")throw;
+    held=true;
+   }
+   if(expectedHeld ? !held : held||pins.Count==0)
+    throw new System.InvalidOperationException(expectedHeld?"ACTUAL_REPARSE_ANCESTOR_ACCEPTED":"ACTUAL_ANCESTOR_PINS_ABSENT");
+  } finally{for(int i=pins.Count-1;i>=0;i--)pins[i].Dispose();}
+ }
+}
+'@
+Add-Type -TypeDefinition ($src + [Environment]::NewLine + $fixtureBridge) -ReferencedAssemblies 'System.Web.Extensions','System.Core','System.Management'
 $t=[Stephanos.Sovereign.CoreJobCustodyV1]
 $flags=[Reflection.BindingFlags]'NonPublic,Static'
 $parse=$t.GetMethod('ParseCoreOrphanLockRecordV1',$flags)
@@ -231,14 +251,6 @@ if($nullObs.GetType().GetField('Reason',[Reflection.BindingFlags]'Instance,NonPu
 $create=$t.GetMethod('CreateFileW',$flags)
 $read=$t.GetMethod('ReadCoreOrphanLockPinnedV1',$flags)
 $stable=$t.GetMethod('CoreOrphanFileStableV1',$flags)
-$pinDirs=$t.GetMethod('PinDirectoryChain',$flags)
-function PinFixtureDirectory([string]$path,[Collections.Generic.List[Microsoft.Win32.SafeHandles.SafeFileHandle]]$pins){
- $parameters=[object[]]::new(2)
- $parameters[0]=[string]([psobject]$path).BaseObject
- $parameters[1]=[object]([psobject]$pins).BaseObject
- if($parameters[0].GetType() -ne [string] -or $parameters[1].GetType() -ne [Collections.Generic.List[Microsoft.Win32.SafeHandles.SafeFileHandle]]){throw 'FIXTURE_PIN_ARGUMENT_TYPES_UNPROVEN'}
- return $pinDirs.Invoke($null,$parameters)
-}
 function OpenFixtureLock([string]$name,[uint32]$access,[uint32]$share,[uint32]$attributes){
  return $create.Invoke($null,[object[]]@($name,$access,$share,[IntPtr]::Zero,[uint32]3,$attributes,[IntPtr]::Zero))
 }
@@ -307,15 +319,8 @@ try {
  } finally{$hard.Dispose()}
  [IO.Directory]::CreateDirectory($fixtureLeaf)|Out-Null
  New-Item -ItemType Junction -Path $fixtureJunction -Target $fixtureLeaf|Out-Null
- $handles=[Collections.Generic.List[Microsoft.Win32.SafeHandles.SafeFileHandle]]::new()
- try{PinFixtureDirectory $fixtureLeaf $handles|Out-Null;if($handles.Count -eq 0){throw 'ACTUAL_ANCESTOR_PINS_ABSENT'}}
- finally{for($i=$handles.Count-1;$i -ge 0;$i--){$handles[$i].Dispose()};$handles.Clear()}
- try{
-  $junctionHeld=$false
-  try{PinFixtureDirectory $fixtureJunction $handles|Out-Null}
-  catch{if(-not (HasFixtureException $_ ([IO.IOException]) 'CORE_DIRECTORY_CUSTODY_UNAVAILABLE')){throw};$junctionHeld=$true}
-  if(-not $junctionHeld){throw 'ACTUAL_REPARSE_ANCESTOR_ACCEPTED'}
- } finally{for($i=$handles.Count-1;$i -ge 0;$i--){$handles[$i].Dispose()}}
+ [CoreOrphanNativeAncestorFixtureV1]::Check([string]$fixtureLeaf,$false)
+ [CoreOrphanNativeAncestorFixtureV1]::Check([string]$fixtureJunction,$true)
  if([Convert]::ToBase64String([IO.File]::ReadAllBytes($fixtureFile)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($valid))){throw 'FIXTURE_FILE_CHANGED'}
 } finally {
  # Only exact test-created paths; no recursive removal or real Core action.
