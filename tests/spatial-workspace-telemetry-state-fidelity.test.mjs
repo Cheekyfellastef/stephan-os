@@ -206,3 +206,113 @@ test('real telemetry sanitizer rejects coerced run identities before canonical f
     assert.equal(projection.operatorAcceptance, false);
   }
 });
+
+test('consumer retains bounded mean interval and observed view count, not headset timing', () => {
+  const evidence = { ...latest.evidence, frame: {
+    count: 2697, poseFrames: 2491, missingPoseFrames: 206,
+    estimatedFps: 1000 / 44.26, averageFrameMs: 44.26, maxFrameMs: 91,
+    maxViewCount: 2,
+  } };
+  // Synthetic packet with representative software-IWER mean; not the historical
+  // intercepted POST body or a physical headset observation.
+  const packet = sanitizeSpatialWorkspaceTelemetryV1(evidence);
+  const once = projectSpatialWorkspaceTelemetryForConsumersV1(canonical('stale', { evidence: packet }));
+  const twice = projectSpatialWorkspaceTelemetryForConsumersV1(once);
+  for (const result of [once, twice]) {
+    assert.equal(result.available, true);
+    assert.equal(result.state, 'stale');
+    assert.equal(result.frame.averageFrameMs, 44.26);
+    assert.equal(result.frame.maxFrameMs, 91);
+    assert.equal(result.frame.maxViewCount, 2);
+    assert.equal(result.frame.timingBasis, 'cumulative-app-callback-intervals');
+    assert.match(result.summary, /22\.6 estimated app fps/);
+    assert.match(buildSpatialWorkspaceTelemetryLandingLinesV1(result)[1], /22\.6 estimated app fps/);
+    assert.equal(result.operatorAcceptance, false);
+    assert.equal(Object.hasOwn(result.frame, 'headsetFps'), false);
+  }
+});
+
+test('one callback cannot become a measured interval; legacy omissions are pending', () => {
+  const evidence = { ...latest.evidence, frame: {
+    count: 1, estimatedFps: 90, averageFrameMs: 1000 / 90, maxFrameMs: 12,
+    maxViewCount: 2,
+  } };
+  const once = projectSpatialWorkspaceTelemetryForConsumersV1(canonical('ready', { evidence }));
+  const twice = projectSpatialWorkspaceTelemetryForConsumersV1(once);
+  for (const result of [once, twice]) {
+    assert.equal(result.frame.estimatedFps, 0);
+    assert.equal(result.frame.averageFrameMs, 0);
+    assert.equal(result.frame.maxFrameMs, 0);
+    assert.equal(result.frame.maxViewCount, 2);
+    assert.match(result.summary, /estimated app fps pending/);
+  }
+  const old = projectSpatialWorkspaceTelemetryForConsumersV1(canonical('ready'));
+  assert.equal(old.frame.averageFrameMs, 0);
+  assert.equal(old.frame.maxViewCount, 0);
+  assert.equal(old.frame.estimatedFps, 72);
+});
+
+test('consumer re-projection does not trust forged new timing metadata or unbounded values', () => {
+  const original = projectSpatialWorkspaceTelemetryForConsumersV1(canonical('ready'));
+  const forged = { ...original, frame: {
+    ...original.frame,
+    averageFrameMs: 1e9, maxViewCount: 1e9,
+    timingBasis: 'physical-headset-fps',
+  } };
+  const normalized = projectSpatialWorkspaceTelemetryForConsumersV1(forged);
+  assert.equal(normalized.frame.averageFrameMs, 1000);
+  assert.equal(normalized.frame.maxViewCount, 16);
+  assert.equal(normalized.frame.timingBasis, 'cumulative-app-callback-intervals');
+  assert.equal(normalized.operatorAcceptance, false);
+});
+
+test('consumer rejects nonnumeric timing and view values on both input forms', () => {
+  for (const invalid of [true, false, '90', [90], {}, null, undefined, NaN, Infinity, -Infinity]) {
+    const frame = { count: 2, estimatedFps: invalid, averageFrameMs: invalid, maxFrameMs: invalid, maxViewCount: invalid };
+    const evidence = { ...latest.evidence, frame };
+    const once = projectSpatialWorkspaceTelemetryForConsumersV1(canonical('ready', { evidence }));
+    const projected = projectSpatialWorkspaceTelemetryForConsumersV1(canonical('ready'));
+    const fromConsumer = projectSpatialWorkspaceTelemetryForConsumersV1({ ...projected, frame });
+    for (const result of [once, fromConsumer, projectSpatialWorkspaceTelemetryForConsumersV1(once), projectSpatialWorkspaceTelemetryForConsumersV1(fromConsumer)]) {
+      assert.equal(result.frame.estimatedFps, 0);
+      assert.equal(result.frame.averageFrameMs, 0);
+      assert.equal(result.frame.maxFrameMs, 0);
+      assert.equal(result.frame.maxViewCount, 0);
+      assert.match(result.summary, /estimated app fps pending/);
+      assert.equal(result.available, true);
+      assert.equal(result.operatorAcceptance, false);
+    }
+  }
+});
+
+test('zero, malformed and fractional callback counts cannot establish observed views or timing', () => {
+  for (const count of [0, -5, true, '2', [2], 2.9, undefined, null, NaN, Infinity]) {
+    const frame = { count, estimatedFps: 90, averageFrameMs: 1000/90, maxFrameMs: 14, maxViewCount: 2 };
+    const once = projectSpatialWorkspaceTelemetryForConsumersV1(canonical('ready', { evidence: { ...latest.evidence, frame } }));
+    const twice = projectSpatialWorkspaceTelemetryForConsumersV1(once);
+    for (const result of [once, twice]) {
+      assert.equal(result.frame.count, 0);
+      assert.equal(result.frame.estimatedFps, 0);
+      assert.equal(result.frame.averageFrameMs, 0);
+      assert.equal(result.frame.maxFrameMs, 0);
+      assert.equal(result.frame.maxViewCount, 0);
+    }
+  }
+});
+
+test('finite numeric pacing and callback bounds match the production contract and remain idempotent', () => {
+  const frame = { count: 1e9, estimatedFps: 99999, averageFrameMs: 1e9, maxFrameMs: 1e9, maxViewCount: 1e9 };
+  const evidence = { ...latest.evidence, frame };
+  const sanitized = sanitizeSpatialWorkspaceTelemetryV1(evidence).frame;
+  const once = projectSpatialWorkspaceTelemetryForConsumersV1(canonical('stale', { evidence }));
+  const twice = projectSpatialWorkspaceTelemetryForConsumersV1(once);
+  for (const result of [once, twice]) {
+    for (const key of ['count','estimatedFps','averageFrameMs','maxFrameMs','maxViewCount']) {
+      assert.equal(result.frame[key], sanitized[key], key);
+    }
+    assert.equal(result.state, 'stale');
+    assert.equal(result.operatorAcceptance, false);
+  }
+  assert.deepEqual(twice.frame, once.frame);
+  assert.equal(twice.summary, once.summary);
+});
