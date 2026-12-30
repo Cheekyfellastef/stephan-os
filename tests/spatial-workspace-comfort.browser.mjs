@@ -120,6 +120,28 @@ async function check(name, task) {
   catch (error) { result.checks.push({ name, status: 'FAIL', error: String(error.stack || error) }); }
 }
 
+// A response event proves headers only; do not retire the synthetic fixture
+// until the exact legitimate disconnect POST and response body have finished.
+async function disconnectSyntheticWindow(page, syntheticNativeOrigin, fixtureReport) {
+  const hasSession = await page.evaluate(() => Boolean(sessionStorage.getItem('stephanos.spatial-window.session.v1')));
+  if (hasSession) {
+    const isStop=request=>request.url()===syntheticNativeOrigin+'/stop'&&request.method()==='POST';
+    const [response,finished] = await Promise.all([
+      page.waitForResponse(response=>isStop(response.request())),
+      page.waitForEvent('requestfinished',{predicate:isStop}),
+      page.locator('#disconnect-window').click(),
+    ]);
+    assert.equal(finished,response.request(),'Exact disconnect request must reach terminal requestfinished');
+    assert.equal(await response.finished(),null,'Disconnect response must finish without abort');
+    assert.equal(response.status(),200);
+    assert.deepEqual(await response.json(),{status:'stopped'});
+    assert.equal(fixtureReport.requestsByPath['/stop'],1,'One legitimate fixture disconnect POST');
+    fixtureReport.stopReceipt={status:response.status(),body:{status:'stopped'},requestFinished:true,exactRequest:true};
+  } else await page.locator('#disconnect-window').click();
+  await page.waitForFunction(()=>!sessionStorage.getItem('stephanos.spatial-window.session.v1'));
+}
+
+
 // Invert the browser's observed drawImage crop, independently of the app's hit-test helper.
 // The expected source point is a fixed position in the explicitly synthetic image.
 function syntheticFixturePoint(drawing, point) {
@@ -1588,14 +1610,7 @@ try {
       return { synthetic: true, blocked, resumed, roomReloaded: false, image };
     });
   } finally {
-    const hasSession = await page.evaluate(() => Boolean(sessionStorage.getItem('stephanos.spatial-window.session.v1')));
-    if (hasSession) await Promise.all([
-      page.waitForResponse(response => response.url() === syntheticNativeOrigin + '/stop' &&
-        response.request().method() === 'POST'),
-      page.locator('#disconnect-window').click(),
-    ]);
-    else await page.locator('#disconnect-window').click();
-    await page.waitForFunction(() => !sessionStorage.getItem('stephanos.spatial-window.session.v1'));
+    await disconnectSyntheticWindow(page,syntheticNativeOrigin,fixtureReport);
     fixtureReport.mediaRequests = await page.evaluate(() => {
       const capture = window.__spatialSyntheticDrawCapture;
       capture.restore(); return capture.mediaRequests;
@@ -1614,6 +1629,9 @@ try {
         : input.kind === 'scroll' ? 'scroll:' + input.delta : input.kind), expectedGestures,
       'The complete fixture gesture order must match the independently checked actions.');
     }
+    await page.close();
+    if(fixtureReport.stopReceipt)assert.equal(fixtureReport.requestsByPath['/stop'],1,'No duplicate disconnect after page close');
+    assert.deepEqual(fixtureReport.unexpectedRequests,[],'No late fixture request during page close');
     desktopFixture = null;
   }
   await check('no JavaScript runtime errors throughout browser interactions', async () => {
