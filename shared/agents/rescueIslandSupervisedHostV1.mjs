@@ -282,6 +282,92 @@ async function currentGamingAdmission(canonicalRoot,sharedWorkspaceRoot,sourceHe
   return observed;
 }
 
+async function readIslandAdmissionInventoryV1(scopeRoots,scopeWorker,{requireClaimsRoot=false}={}) {
+  const claimsRoot=join(scopeRoots.receiptRoot,'claims');
+  const entries=await directoryEntries(claimsRoot,!requireClaimsRoot),records=new Map();
+  for(const entry of entries) {
+    if(!entry.isFile() || !entry.name.endsWith('.json'))held('ISLAND_HOST_ISLAND_CLAIM_AMBIGUOUS');
+    if(!entry.name.endsWith('.ADMITTED.json'))continue;
+    const saved=await json(join(claimsRoot,entry.name));
+    if(saved.schemaVersion!=='stephanos.rescue-island-supervised-admission.v1'
+      || !TASK.test(saved.taskId||'') || saved.workerId!==scopeWorker
+      || !(scopeWorker==='rescue-island-01'?[3109,3096]:[3103]).includes(saved.ownerIssueNumber)
+      || entry.name!==saved.taskId+'.ADMITTED.json' || JSON.stringify(saved.roots)!==JSON.stringify(scopeRoots)
+      || saved.assuranceProfile!==PROFILE || !Number.isSafeInteger(saved.commentId) || saved.commentId<1
+      || !HASH.test(saved.canonicalPreservationDigest||'')
+      || !HASH.test(saved.taskFingerprint||'') || !SHA.test(saved.baseHead||''))
+      held('ISLAND_HOST_ISLAND_CLAIM_INVALID');
+    const targets=sourcePaths(saved.targetPaths || [saved.targetPath]);
+    if(targets.length>6 || (saved.targetPaths && saved.taskKind!=='SOURCE_PROPOSAL_V1'))
+      held('ISLAND_HOST_ISLAND_CLAIM_INVALID');
+    records.set(saved.taskId,saved);
+  }
+  for(const entry of entries) {
+    if(entry.name.endsWith('.ADMITTED.json'))continue;
+    const match=/^([a-z0-9][a-z0-9-]{7,63})(?:\.(SELECTED|CLAIMED|BRANCH_RESERVED|PHYSICAL_PICKUP|EDITED|TESTED|ISOLATED_COMMIT|BLOCKED))?\.json$/.exec(entry.name);
+    const saved=match && records.get(match[1]);
+    if(!saved)held('ISLAND_HOST_UNRECONCILED_LEGACY_CLAIM');
+    const proof=await json(join(claimsRoot,entry.name));
+    if(match[2]) {
+      if(proof.schemaVersion!=='stephanos.rescue-island-first-commit-receipt.v1'
+        || proof.stage!==match[2] || proof.taskId!==saved.taskId || proof.workerId!==saved.workerId
+        || proof.sourceHead!==saved.baseHead || proof.ownerCommentId!==saved.commentId
+        || proof.taskFingerprint!==saved.taskFingerprint || proof.assuranceProfile!==PROFILE
+        || proof.branch!=='rescue-island/pilot-'+saved.taskId)
+        held('ISLAND_HOST_STAGE_IDENTITY_CHANGED');
+    } else if(proof.taskId!==saved.taskId || proof.head!==saved.baseHead
+      || proof.workerId!==saved.workerId || proof.fingerprint!==saved.taskFingerprint)
+      held('ISLAND_HOST_CLAIM_IDENTITY_CHANGED');
+  }
+  return [...records.values()];
+}
+
+// Read-only incumbent claim observation for the native Programme Authority host.
+// Both exact existing Island estates are inspected without acquiring a second
+// lock or changing the producer's target-path rules. Missing, incomplete or
+// uncertain records do not establish absence; every retained admission remains
+// occupied until the existing owner proves release. This is NOT a transaction.
+export async function readIslandDomainClaimScopesV1({canonicalRoot,sharedWorkspaceRoot}={}) {
+  const heldDomain=(workerId,observation)=>Object.freeze({workerId,observation,claims:Object.freeze([])});
+  const domains=[];
+  for(const workerId of ['rescue-island-01','rescue-island-02']) {
+    try {
+      if(typeof canonicalRoot!=='string' || !canonicalRoot || typeof sharedWorkspaceRoot!=='string' || !sharedWorkspaceRoot)
+        held('ISLAND_HOST_OBSERVER_ROOT_UNPROVEN');
+      const root=resolve(canonicalRoot), workspace=resolve(sharedWorkspaceRoot);
+      if(!(await physical(root)).isDirectory() || !(await physical(workspace)).isDirectory())
+        held('ISLAND_HOST_OBSERVER_ROOT_UNPROVEN');
+      const estate=join(workspace,'worktrees',workerId);
+      const scopeRoots={canonicalRoot:root,repoRoot:join(estate,'repository'),
+        worktreeRoot:join(estate,'worktrees'),receiptRoot:join(estate,'receipts')};
+      if(!await present(estate)) {domains.push(heldDomain(workerId,'ESTATE_UNOBSERVED'));continue;}
+      if(!(await physical(estate)).isDirectory())held('ISLAND_HOST_OBSERVER_ESTATE_UNPROVEN');
+      const marker=await json(join(scopeRoots.receiptRoot,'estate.json'));
+      if(marker.schemaVersion!=='stephanos.rescue-island-estate.v1' || marker.assuranceProfile!==PROFILE
+        || marker.workerId!==workerId || marker.ownerIssueNumber!==(workerId==='rescue-island-01'?3109:3103)
+        || JSON.stringify(marker.roots)!==JSON.stringify(scopeRoots))held('ISLAND_HOST_OBSERVER_ESTATE_UNPROVEN');
+      const claimsRoot=join(scopeRoots.receiptRoot,'claims');
+      if(!await present(claimsRoot)) {domains.push(heldDomain(workerId,'CLAIMS_UNOBSERVED'));continue;}
+      const admitted=await readIslandAdmissionInventoryV1(scopeRoots,workerId,{requireClaimsRoot:true});
+      const claims=admitted.flatMap(saved=>claim(saved.taskId,saved.ownerIssueNumber,
+        'rescue-island/pilot-'+saved.taskId,join(scopeRoots.worktreeRoot,saved.taskId),
+        sourcePaths(saved.targetPaths || [saved.targetPath]),{workerId,baseHead:saved.baseHead,
+          taskFingerprint:saved.taskFingerprint}));
+      domains.push(Object.freeze({workerId,observation:'LOCAL_READ_ONLY_NON_ATOMIC',
+        claims:Object.freeze(claims.map(item=>Object.freeze({...item,targetPaths:Object.freeze(item.targetPaths)})))}));
+    } catch {
+      domains.push(heldDomain(workerId,'HELD'));
+    }
+  }
+  return Object.freeze({
+    domains:Object.freeze(domains),
+    observation:'LOCAL_READ_ONLY_UNAUTHENTICATED',
+    completeAtomicInventoryProven:false,ownershipAuthenticated:false,
+    sourceMutationAllowed:false,workerStartAllowed:false,
+    leaseIssueAllowed:false,leaseReleaseAllowed:false,mergeAllowed:false,
+  });
+}
+
 /** Internal bootstrap configuration, never a remote request or authority flags. */
 export function createRescueIslandSupervisedHostV1(configuration={}) {
   const canonicalRoot=resolve(configuration.canonicalRoot||fileURLToPath(new URL('../..',import.meta.url)));
@@ -297,43 +383,7 @@ export function createRescueIslandSupervisedHostV1(configuration={}) {
   const nativeHostPath=configuration.nativeHostPath||resolveRescueIslandNativeHostV1(canonicalRoot);
   let active=null, savedPreservation=null;
   async function admissionInventory(scopeRoots=roots,scopeWorker=workerId) {
-    const claimsRoot=join(scopeRoots.receiptRoot,'claims');
-    const entries=await directoryEntries(claimsRoot,true),records=new Map();
-    for(const entry of entries) {
-      if(!entry.isFile() || !entry.name.endsWith('.json'))held('ISLAND_HOST_ISLAND_CLAIM_AMBIGUOUS');
-      if(!entry.name.endsWith('.ADMITTED.json'))continue;
-      const saved=await json(join(claimsRoot,entry.name));
-      if(saved.schemaVersion!=='stephanos.rescue-island-supervised-admission.v1'
-        || !TASK.test(saved.taskId||'') || saved.workerId!==scopeWorker
-        || !(scopeWorker==='rescue-island-01'?[3109,3096]:[3103]).includes(saved.ownerIssueNumber)
-        || entry.name!==saved.taskId+'.ADMITTED.json' || JSON.stringify(saved.roots)!==JSON.stringify(scopeRoots)
-        || saved.assuranceProfile!==PROFILE || !Number.isSafeInteger(saved.commentId) || saved.commentId<1
-        || !HASH.test(saved.canonicalPreservationDigest||'')
-        || !HASH.test(saved.taskFingerprint||'') || !SHA.test(saved.baseHead||''))
-        held('ISLAND_HOST_ISLAND_CLAIM_INVALID');
-      const targets=sourcePaths(saved.targetPaths || [saved.targetPath]);
-      if(targets.length>6 || (saved.targetPaths && saved.taskKind!=='SOURCE_PROPOSAL_V1'))
-        held('ISLAND_HOST_ISLAND_CLAIM_INVALID');
-      records.set(saved.taskId,saved);
-    }
-    for(const entry of entries) {
-      if(entry.name.endsWith('.ADMITTED.json'))continue;
-      const match=/^([a-z0-9][a-z0-9-]{7,63})(?:\.(SELECTED|CLAIMED|BRANCH_RESERVED|PHYSICAL_PICKUP|EDITED|TESTED|ISOLATED_COMMIT|BLOCKED))?\.json$/.exec(entry.name);
-      const saved=match && records.get(match[1]);
-      if(!saved)held('ISLAND_HOST_UNRECONCILED_LEGACY_CLAIM');
-      const proof=await json(join(claimsRoot,entry.name));
-      if(match[2]) {
-        if(proof.schemaVersion!=='stephanos.rescue-island-first-commit-receipt.v1'
-          || proof.stage!==match[2] || proof.taskId!==saved.taskId || proof.workerId!==saved.workerId
-          || proof.sourceHead!==saved.baseHead || proof.ownerCommentId!==saved.commentId
-          || proof.taskFingerprint!==saved.taskFingerprint || proof.assuranceProfile!==PROFILE
-          || proof.branch!=='rescue-island/pilot-'+saved.taskId)
-          held('ISLAND_HOST_STAGE_IDENTITY_CHANGED');
-      } else if(proof.taskId!==saved.taskId || proof.head!==saved.baseHead
-        || proof.workerId!==saved.workerId || proof.fingerprint!==saved.taskFingerprint)
-        held('ISLAND_HOST_CLAIM_IDENTITY_CHANGED');
-    }
-    return [...records.values()];
+    return readIslandAdmissionInventoryV1(scopeRoots,scopeWorker);
   }
   async function retainedCompletion(saved,scopeRoots=roots) {
     const claimsRoot=join(scopeRoots.receiptRoot,'claims');
