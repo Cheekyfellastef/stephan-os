@@ -1011,14 +1011,17 @@ $startedPid = 0
 $transition = $null
 $transitionOwned = $false
 $transitionAbandoned = $false
+$transitionObservation = 'ACQUISITION_ERROR'
 try {
     try {
         $transition = [Threading.Mutex]::new($false, 'Global\Stephanos.SovereignCommander.18791.Transition.V1')
         $transitionOwned = $transition.WaitOne(0)
+        $transitionObservation = if ($transitionOwned) { 'ACQUIRED' } else { 'CONTENDED' }
     } catch [System.Threading.AbandonedMutexException] {
         # Windows transferred the mutex, not custody. Release it in finally
         # without entering the process or listener lifecycle.
         $transitionAbandoned = $true
+        $transitionObservation = 'ABANDONED'
     } catch {
         $transitionOwned = $false
     }
@@ -1031,6 +1034,7 @@ try {
             handoffCompleted = $false
             handoffDisposition = 'NO_HANDOFF_PROOF'
             blocker = 'SOVEREIGN_COMMANDER_TRANSITION_BUSY'
+            transitionObservation = $transitionObservation
             runtimeActivationGranted = $false
             sourceMutationAllowed = $false
             arbitraryShellAllowed = $false
@@ -1171,6 +1175,14 @@ $healthAfter = if ($authenticatedInBandParentProof -and $after.Count -ge 1) {
         timeoutCustodyHeld = $false
         maintenanceInFlight = $false
     }
+} elseif ($blocker -ceq 'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN' -and
+    $healthBefore.basicHealthy -and $null -eq $healthBefore.handoff -and
+    -not $startRequested -and -not $retired -and $null -eq $retirement) {
+    # A responsive legacy owner without a retirement offer is held for this
+    # invocation. Health polling cannot remove the immutable custody blocker.
+    # Keep the post-transition census and one fresh observation; avoid holding
+    # the transition mutex across retries that cannot authorize a handoff.
+    Get-SovereignCommanderHealth
 } else {
     Wait-SovereignCommanderHealth
 }

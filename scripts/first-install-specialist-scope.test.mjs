@@ -163,6 +163,48 @@ const parentPid={
     "scripts/windows/stephanos-core-process-observation.ps1"
   ]
 };
+const coreObserver={
+  "prNumber": 3864,
+  "branch": "dot/2573-core-native-orphan-observation-v1-20261230",
+  "sourceHead": "1bff59951538261910757469d6b5e6d1942aa5a9",
+  "qualificationBase": "3fad6a9b605d22ae3ecde65044988dcf1ff1a5a8",
+  "files": [
+    "scripts/sovereign-fixed-runtime-parent-v1.test.mjs",
+    "scripts/windows/SovereignFixedRuntimeIdentityV1.cs",
+    "scripts/windows/SovereignFixedRuntimeJobV1.cs"
+  ],
+  "paths": [
+    "scripts/windows/SovereignFixedRuntimeIdentityV1.cs",
+    "scripts/windows/SovereignFixedRuntimeJobV1.cs"
+  ]
+};
+const commanderPolling={
+  "prNumber": 3865,
+  "branch": "dot/2573-held-commander-transition-wait-20261230",
+  "sourceHead": "b2721f1084b67a9b336f836d92030fdc924f25c3",
+  "qualificationBase": "3fad6a9b605d22ae3ecde65044988dcf1ff1a5a8",
+  "files": [
+    "scripts/windows/run-sovereign-commander-hidden.ps1",
+    "shared/agents/sovereignCommanderWindows.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/run-sovereign-commander-hidden.ps1"
+  ]
+};
+const selector={
+  "prNumber": 3858,
+  "branch": "dot/1574-native-profile-selector-disabled-20261230",
+  "sourceHead": "98f18f9c50efba6bc5d603edfa72dd6917dab953",
+  "qualificationBase": "76f867956dcbad962b9324feb69f9eb8735c6fca",
+  "path": "scripts/windows/ReviewerReleaseServiceV1.cs",
+  "files": [
+    "scripts/reviewer-release-service.mjs",
+    "scripts/sovereign-reviewer-first-commissioning.mjs",
+    "scripts/tests/ReviewerNativeProfileSelectorV1.test.mjs",
+    "scripts/windows/ReviewerReleaseServiceV1.cs",
+    "shared/agents/sovereignCalibrationV1.test.mjs"
+  ]
+};
 const witness={
   "prNumber": 3824,
   "branch": "codex/1574-session-zero-governor-witness",
@@ -205,7 +247,7 @@ const sharedRpc={
     "integrations/openclaw/stephanos-builder-provider/index.js"
   ]
 };
-for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck,serviceRefusal,parentPid,sharedRpc,governor,witness])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
+for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,serviceCheck,serviceRefusal,parentPid,sharedRpc,governor,witness,selector,coreObserver,commanderPolling])test('only a complete unchanged merge of #'+target.prNumber+' with live main qualifies', async t=>{
   const prior=target.qualificationBase ?? '487e524322210174a5aeff3acb017baa6f7ff5b5';
   const pinned=target.sourceHead, baseSha='b'.repeat(40), sourceHead='c'.repeat(40);
   const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,
@@ -239,10 +281,10 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
   assert.ok(firstInstallRequest({...scope,integration})?.includes('Head '+sourceHead));
   assert.equal(firstInstallRequest({...scope,integration:{...integration}}),null);
   assert.equal(firstInstallRequest({...scope,integration,baseSha:prior}),null);
-  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===sharedRpc || target===governor || target===witness) {
+  if(target===reboot || target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===sharedRpc || target===governor || target===witness || target===selector || target===coreObserver || target===commanderPolling) {
     const {prNumber,branch,analysis}=scope;
     const bound={...scope,integration};
-    const created_at='2026-12-28T00:00:00Z',answered='2026-12-28T00:01:00Z';
+    const [created_at,answered]=target===commanderPolling?['2026-12-30T23:06:00Z','2026-12-30T23:07:00Z']:target===coreObserver?['2026-12-30T23:02:00Z','2026-12-30T23:03:00Z']:target===selector?['2026-12-30T22:00:00Z','2026-12-30T22:01:00Z']:['2026-12-28T00:00:00Z','2026-12-28T00:01:00Z'];
     t.mock.method(Date,'now',()=>Date.parse(answered)+1000);
     const owner={id:1,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
       created_at,updated_at:created_at,body:firstInstallRequest(bound)};
@@ -254,7 +296,7 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
     assert.equal(run().valid,true);
 
     const [a,b,c]=analysis.findings;
-    for(const findings of (target===sharedRpc || target===governor) ? [[],[a,a],[{...a,path:target.files.find(path=>path!==a.path)}],[{...a,severity:"P1"}],[{...a,code:"other"}]] : (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===witness) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
+    for(const findings of (target===commanderPolling || target===selector || target===sharedRpc || target===governor) ? [[],[a,a],[{...a,path:target.files.find(path=>path!==a.path)}],[{...a,severity:"P1"}],[{...a,code:"other"}]] : (target===listener || target===nativeDiagnosis || target===tailQuery || target===serviceCheck || target===serviceRefusal || target===parentPid || target===witness || target===coreObserver) ? [[a],[a,a],[a,b,b],[a,{...b,severity:'P1'}],[a,{...b,code:'other'}]] : [[a,b],[a,b,b],[a,b,c,c],[a,b,{...c,code:'other'}],[a,b,{...c,severity:'P1'}]]) {
       assert.equal(firstInstallRequest({...bound,analysis:{...analysis,findings}}),null);
     }
     for(const change of [{prNumber:3778},{branch:branch+'x'},{files:scope.files.slice(1)},
@@ -262,7 +304,44 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
       {integration:null},{sourceHead:pinned,integration:null},{comments:[owner,owner,reply]},
       {comments:[{...owner,body:owner.body.replace(baseSha,prior)},owner,reply]},
       {comments:[owner,{...reply,performed_via_github_app:null}]}])assert.equal(run(change).valid,false);
-    t.mock.method(Date,'now',()=>Date.parse('2026-12-30T20:25:00Z'));
+    if(target===commanderPolling) {
+      const original={...scope,sourceHead:pinned,baseSha:prior};
+      const originalRequest=firstInstallRequest(original);
+      assert.ok(originalRequest?.includes('Head '+pinned));
+      assert.equal(firstInstallRequest({...original,baseSha}),null);
+      assert.equal(adjudicateFirstInstall({...original,integration:null,comments:[{...owner,body:originalRequest},
+        {...reply,resolved_commit_id:pinned,body:"Codex Review: Didn't find any major issues. Reviewed commit: "+pinned}]}).valid,false);
+      assert.equal(firstInstallRequest({...bound,files:[...scope.files,{filename:'extra'}]}),null);
+      assert.equal(firstInstallRequest({...bound,files:[{...scope.files[0],previous_filename:'old'},...scope.files.slice(1)]}),null);
+      assert.equal(firstInstallRequest({...bound,analysis:{...analysis,counts:{P0:2,P1:0,P2:0}}}),null);
+      assert.equal(firstInstallRequest({...bound,analysis:{...analysis,findings:coreObserver.paths.map(path=>({severity:'P0',code:'unsupported-high-risk-surface',path})),counts:{P0:2,P1:0,P2:0}}}),null);
+      assert.equal(firstInstallRequest({...bound,prNumber:3864,branch:coreObserver.branch,files:coreObserver.files.map(filename=>({filename}))}),null);
+      assert.equal(run({comments:[{...owner,author_association:'MEMBER'},reply]}).valid,false);
+      assert.equal(run({comments:[owner,{...owner,id:3,body:owner.body.replace(baseSha,prior)},reply]}).valid,false);
+      assert.equal(run({comments:[{...owner,created_at:'2026-12-30T23:05:52Z',updated_at:'2026-12-30T23:05:52Z'},reply]}).valid,false);
+      assert.equal(run({comments:[{...owner,body:owner.body.replace('#3865.','#3864.')},reply]}).valid,false);
+      t.mock.method(Date,'now',()=>Date.parse('2026-12-30T23:05:52Z'));
+      assert.equal(run().valid,false);
+    }
+    if(target===coreObserver) {
+      const original={...scope,sourceHead:pinned,baseSha:prior};
+      const originalRequest=firstInstallRequest(original);
+      assert.ok(originalRequest?.includes('Head '+pinned));
+      assert.equal(firstInstallRequest({...original,baseSha}),null);
+      assert.equal(adjudicateFirstInstall({...original,integration:null,comments:[{...owner,body:originalRequest},
+        {...reply,resolved_commit_id:pinned,body:"Codex Review: Didn't find any major issues. Reviewed commit: "+pinned}]}).valid,false);
+      assert.equal(firstInstallRequest({...bound,files:[...scope.files,{filename:'extra'}]}),null);
+      assert.equal(firstInstallRequest({...bound,files:[{...scope.files[0],previous_filename:'old'},...scope.files.slice(1)]}),null);
+      assert.equal(run({comments:[{...owner,author_association:'MEMBER'},reply]}).valid,false);
+      assert.equal(run({comments:[owner,{...owner,id:3,body:owner.body.replace(baseSha,prior)},reply]}).valid,false);
+      assert.equal(firstInstallRequest({...bound,analysis:{...analysis,counts:{P0:1,P1:0,P2:0}}}),null);
+      assert.equal(run({comments:[{...owner,created_at:'2026-12-30T23:01:12Z',updated_at:'2026-12-30T23:01:12Z'},reply]}).valid,false);
+      assert.equal(run({comments:[owner,{...reply,resolved_commit_id:pinned}]}).valid,false);
+      assert.equal(run({comments:[owner,{...reply,body:reply.body.replace("Didn't find any major issues.","Found a P1 issue.")}]}).valid,false);
+      t.mock.method(Date,'now',()=>Date.parse('2026-12-30T23:01:12Z'));
+      assert.equal(run().valid,false);
+    }
+    t.mock.method(Date,'now',()=>Date.parse(target===commanderPolling?'2026-12-31T23:05:53Z':target===coreObserver?'2026-12-31T23:01:13Z':target===selector?'2026-12-31T21:35:00Z':'2026-12-30T20:25:00Z'));
     assert.equal(run().valid,false);
   }
   const head=read('commits/'+sourceHead), root=read('trees/'+head.tree.sha);
@@ -278,4 +357,335 @@ for(const target of [...targets,reboot,listener,nativeDiagnosis,tailQuery,servic
   leaf.mode='100755';assert.equal(await run(),null);leaf.mode='100644';
   leaf.sha='1'.repeat(40);assert.equal(await run(),null);
   assert.equal(await verifyFirstInstallIntegration(scope,()=>{throw Error('offline')}),null);
+});
+
+
+// #3865 one successive integration only. All Git objects in this fixture are
+// synthetic; the pinned public historical owner/App comment bytes reproduce
+// the already independently sealed prior receipt, never a successor seal.
+test('only a non-force #3865 successor of the sealed reviewed integration qualifies',async t=>{
+  const priorHead='ad3895662ae77990b3ea010e5a9858aaf785e173';
+  const priorBase='77bd7963af29422ab553c064ffcb48573dfd1c33';
+  const prePolicyMain='18c5f3bb8958463f9c1196c0897c2a322550144d';
+  const baseSha='a'.repeat(40), sourceHead='b'.repeat(40);
+  const policyAt='2026-12-30T23:50:00Z', requestAt='2026-12-30T23:51:00Z', responseAt='2026-12-30T23:52:00Z';
+  t.mock.method(Date,'now',()=>Date.parse(responseAt)+1000);
+  const priorOwner={
+  "id": 8237940952,
+  "user": {
+    "login": "Cheekyfellastef",
+    "id": 267490109,
+    "type": "User"
+  },
+  "author_association": "OWNER",
+  "created_at": "2026-12-30T23:25:50Z",
+  "updated_at": "2026-12-30T23:25:50Z",
+  "body": "@codex review\n\n#2573 integrated bounded held Commander transition polling qualified Windows-authority specialist review for #3865.\nReview the complete exact-head diff including unchanged fixed executable provenance, existing held Commander transition ownership and refusal semantics, bounded polling intervals and deadline, unchanged native maintenance custody and actual Windows fixtures.\nHead ad3895662ae77990b3ea010e5a9858aaf785e173\nBase 77bd7963af29422ab553c064ffcb48573dfd1c33\n- scripts/windows/run-sovereign-commander-hidden.ps1\n- shared/agents/sovereignCommanderWindows.test.mjs\nSource review only. No live dispatch, lock retirement, process start or restart, installer, credential, trust change, merge or deployment."
+};
+  const priorReply={
+  "id": 8237960183,
+  "user": {
+    "login": "chatgpt-codex-connector[bot]",
+    "id": 199175422,
+    "type": "Bot"
+  },
+  "performed_via_github_app": {
+    "slug": "chatgpt-codex-connector",
+    "id": 1144995
+  },
+  "created_at": "2026-12-30T23:26:42Z",
+  "updated_at": "2026-12-30T23:26:42Z",
+  "body": "<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. :+1:\n\n**Reviewed commit:** `ad3895662a`\n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\n[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n- Open a pull request for review\n- Mark a draft as ready\n- Comment \"@codex review\".\n\nIf Codex has suggestions, it will comment; otherwise it will react with 👍.\n\n\n</details>",
+  "resolved_commit_id": "ad3895662ae77990b3ea010e5a9858aaf785e173"
+};
+  const changed=commanderPolling.files;
+  const preimages=['799e082af3e7dc4095cbe4645375915cc2e767a7','e331000e0d094771ee84760e67a8194e641181ce'];
+  const postimages=['37b96657222e5cb2d6c98b15f94d634d5458c301','3a4902b7cc07cd311baa1cfd56852a80eca14274'];
+  const policyPaths=['scripts/first-install-specialist-scope.test.mjs','shared/agents/qualifiedSpecialistReviewV1.mjs'];
+  let next=0; const id=()=>(++next).toString(16).padStart(40,'0');
+  const objects=new Map(), treeByEntries=new Map();
+  function tree(files,prefix=''){
+    const names=new Set(Object.keys(files).filter(p=>p.startsWith(prefix)).map(p=>p.slice(prefix.length).split('/')[0]));
+    const entries=[];
+    for(const name of names){
+      const path=prefix+name;
+      if(Object.hasOwn(files,path)) entries.push({path:name,type:'blob',mode:'100644',sha:files[path]});
+      else entries.push({path:name,type:'tree',mode:'040000',sha:tree(files,path+'/')});
+    }
+    entries.sort((a,b)=>a.path.localeCompare(b.path));
+    const key=JSON.stringify(entries);if(treeByEntries.has(key))return treeByEntries.get(key);
+    const sha=id();objects.set('trees/'+sha,{sha,truncated:false,tree:entries});treeByEntries.set(key,sha);return sha;
+  }
+  function estate({post=false,policy=false,later=false}={}){
+    return {...Object.fromEntries(changed.map((p,i)=>[p,(post?postimages:preimages)[i]])),
+      ...Object.fromEntries(policyPaths.map((p,i)=>[p,(policy?'4':'3').repeat(39)+(i+1)])),
+      'docs/retained.md':later?'5'.repeat(40):'6'.repeat(40)};
+  }
+  function commit(sha,files,parents=[],committerDate=policyAt){
+    const result={sha,tree:{sha:tree(files)},parents:parents.map(sha=>({sha})),committer:{date:committerDate}};
+    objects.set('commits/'+sha,result);return result;
+  }
+  commit(commanderPolling.qualificationBase,estate());
+  commit(commanderPolling.sourceHead,estate({post:true}));
+  commit(priorBase,estate({later:true}));
+  const prior=commit(priorHead,estate({post:true,later:true}),[commanderPolling.sourceHead,priorBase]);
+  commit(prePolicyMain,estate({later:true}),[priorBase]);
+  const policy=commit(baseSha,estate({policy:true,later:true}),[prePolicyMain]);
+  const head=commit(sourceHead,estate({post:true,policy:true,later:true}),[priorHead,baseSha]);
+  const scope={repository:'Cheekyfellastef/stephan-os',prNumber:3865,branch:commanderPolling.branch,sourceHead,baseSha,
+    files:changed.map(filename=>({filename})),analysis:{schemaVersion:'stephanos.independent-security-analysis.v1',verdict:'findings',
+      proofRefs:[],finalVerdict:'INDEPENDENT_SECURITY_REVIEW_FINDINGS',counts:{P0:1,P1:0,P2:0},
+      findings:[{severity:'P0',code:'unsupported-high-risk-surface',path:commanderPolling.paths[0]}]}};
+  const read=key=>objects.get(key);
+  const prove=(overrides={})=>verifyFirstInstallIntegration({...scope,...overrides},read);
+  const integration=await prove();
+  assert.ok(integration);
+  const bound={...scope,integration};
+  const body=firstInstallRequest(bound);
+  assert.match(body,/one-time non-force successor/);
+  assert.ok(body.includes('Head '+sourceHead)&&body.includes('Base '+baseSha));
+  assert.ok(!body.includes(priorHead)&&!body.includes(priorBase));
+  const successorOwner={id:8238000001,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
+    created_at:requestAt,updated_at:requestAt,body};
+  const successorReply={id:8238000002,user:{login:'chatgpt-codex-connector[bot]',type:'Bot',id:199175422},
+    performed_via_github_app:{id:1144995,slug:'chatgpt-codex-connector'},created_at:responseAt,updated_at:responseAt,
+    resolved_commit_id:sourceHead,body:"Codex Review: Didn't find any major issues. Reviewed commit: "+sourceHead};
+  const comments=[priorOwner,priorReply,successorOwner,successorReply];
+  const ready=(overrides={})=>adjudicateFirstInstall({...bound,comments,...overrides});
+  const sealed=ready();
+  assert.equal(sealed.valid,true);
+  assert.equal(sealed.artifact?.sourceHead,sourceHead);
+  assert.equal(sealed.artifact?.baseSha,baseSha);
+  assert.equal(sealed.artifact?.request?.id,successorOwner.id);
+  assert.equal(sealed.artifact?.response?.id,successorReply.id);
+  assert.deepEqual(sealed.analysis.findings,[]);
+  assert.notEqual(sealed.artifact?.payloadSha256,'35e7264f2dc1321d12dcd6c1b2718c43e9242e24d6aa01c19439dc36ffe5cb79');
+  for(const [label,overrides] of [
+    ['forged proof',{integration:{...integration}}],
+    ['missing historical owner',{comments:comments.slice(1)}],
+    ['missing historical App result',{comments:[priorOwner,successorOwner,successorReply]}],
+    ['historical owner altered',{comments:[{...priorOwner,updated_at:requestAt},...comments.slice(1)]}],
+    ['prior receipt body altered',{comments:[priorOwner,{...priorReply,body:priorReply.body+'\nchanged'},successorOwner,successorReply]}],
+    ['historical App impostor',{comments:[priorOwner,{...priorReply,performed_via_github_app:null},successorOwner,successorReply]}],
+    ['duplicate original',{comments:[...comments,{...priorOwner,id:8238000003}]}],
+    ['duplicate successor',{comments:[...comments,{...successorOwner,id:8238000004}]}],
+    ['no fresh result',{comments:comments.slice(0,3)}],
+    ['old result not successor',{comments:[priorOwner,priorReply,successorOwner,{...successorReply,resolved_commit_id:priorHead}]}],
+    ['new App impostor',{comments:[...comments.slice(0,3),{...successorReply,performed_via_github_app:null}]}],
+    ['new request before policy',{comments:[priorOwner,priorReply,{...successorOwner,created_at:'2026-12-30T23:49:00Z',updated_at:'2026-12-30T23:49:00Z'},successorReply]}],
+    ['new request equal policy commit second',{comments:[priorOwner,priorReply,{...successorOwner,created_at:policyAt,updated_at:policyAt},successorReply]}],
+    ['extra finding',{analysis:{...scope.analysis,findings:[...scope.analysis.findings,{severity:'P0',code:'other',path:changed[1]}],counts:{P0:2,P1:0,P2:0}}}],
+    ['wrong branch',{branch:scope.branch+'-other'}],
+    ['other PR',{prNumber:3864}],
+  ]) assert.equal(ready(overrides).valid,false,label);
+  const savedParents=head.parents;head.parents=[{sha:baseSha},{sha:priorHead}];assert.equal(await prove(),null);head.parents=[{sha:priorHead},{sha:baseSha},{sha:prePolicyMain}];assert.equal(await prove(),null);head.parents=savedParents;
+  const savedPrior=prior.parents;prior.parents=[{sha:priorBase},{sha:commanderPolling.sourceHead}];assert.equal(await prove(),null);prior.parents=savedPrior;
+  const savedPolicy=policy.parents;policy.parents=[{sha:priorBase}];assert.equal(await prove(),null);policy.parents=savedPolicy;
+  const savedPolicyAt=policy.committer.date;policy.committer.date='2026-12-31T23:05:53Z';assert.equal(await prove(),null);policy.committer.date=savedPolicyAt;
+  const validPolicyTree=policy.tree,validHeadTree=head.tree;
+  policy.tree={sha:tree({...estate({policy:true,later:true}),'docs/unrelated-policy-change.md':'7'.repeat(40)})};
+  head.tree={sha:tree({...estate({post:true,policy:true,later:true}),'docs/unrelated-policy-change.md':'7'.repeat(40)})};
+  assert.equal(await prove(),null,'unrelated change in would-be policy base');
+  policy.tree=validPolicyTree;head.tree=validHeadTree;
+  head.tree={sha:tree({...estate({post:true,policy:true,later:true}),[changed[0]]:'7'.repeat(40)})};assert.equal(await prove(),null,'changed target postimage');
+  head.tree={sha:tree({...estate({post:true,policy:true,later:true}),'docs/retained.md':'6'.repeat(40)})};assert.equal(await prove(),null,'reverted protected path');
+  head.tree=validHeadTree;assert.ok(await prove());
+  t.mock.method(Date,'now',()=>Date.parse('2026-12-31T23:05:53Z'));assert.equal(ready().valid,false,'unchanged original expiry');
+});
+
+
+// Two separate exact source-review scopes. The fixture's Git object graph
+// and provider comments are disposable synthetic evidence, not deployment,
+// physical Windows, operator approval or production review receipts.
+const newWindowsScopes=[
+  {
+    "prNumber": 3871,
+    "branch": "dot/3709-desktop-watchdog-wmi-projection-20261231",
+    "sourceHead": "ae4e7134d10daacd3194e57352c9f5faf0716d51",
+    "qualificationBase": "c3850c6101c04a175848e671275d15d23f6ed2cd",
+    "files": [
+      "scripts/desktop-commander-watchdog.test.mjs",
+      "scripts/windows-launcher-defaults.test.mjs",
+      "scripts/windows/run-desktop-commander-watchdog-hidden.ps1"
+    ],
+    "paths": [
+      "scripts/windows/run-desktop-commander-watchdog-hidden.ps1"
+    ]
+  },
+  {
+    "prNumber": 3870,
+    "branch": "dot/2573-core-readonly-native-inspect-20261231",
+    "sourceHead": "2f64f2564b0f26f3a494f88e5f76fb6b6f9cccc1",
+    "qualificationBase": "7f4956f8e699f822270f35f2e335ef5f93b3193e",
+    "files": [
+      "scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs",
+      "scripts/sovereign-commander-native-inspect.mjs",
+      "scripts/sovereign-commander-native-inspect.test.mjs",
+      "scripts/sovereign-fixed-runtime-directory-package-v1.test.mjs",
+      "scripts/sovereign-fixed-runtime-parent-v1.mjs",
+      "scripts/sovereign-fixed-runtime-parent-v1.test.mjs",
+      "scripts/windows/SovereignFixedRuntimeHostV1.cs",
+      "shared/agents/sovereignControlSystemStatusV1.mjs",
+      "shared/agents/sovereignControlSystemStatusV1.test.mjs"
+    ],
+    "paths": [
+      "scripts/windows/SovereignFixedRuntimeHostV1.cs"
+    ]
+  }
+];
+const newWindowsBlobs=[
+  [
+    [
+      "scripts/desktop-commander-watchdog.test.mjs",
+      "ad4425dbd852cb4f2bad124e6a71bd12a5e614a9",
+      "d0735fee99e896b5377cd06d6ad0bd85c6ee57e9"
+    ],
+    [
+      "scripts/windows-launcher-defaults.test.mjs",
+      "3a66ffa017393b02e33201227974fd32e477384b",
+      "4d3d465bf847311b5bf04a40b082af7c535436a7"
+    ],
+    [
+      "scripts/windows/run-desktop-commander-watchdog-hidden.ps1",
+      "10182229a5a411797007a3d5322bfe492f806bb3",
+      "389c574fafe343b3d09dd9732cb906586f3ea998"
+    ]
+  ],
+  [
+    [
+      "scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs",
+      "fdbf73299fe38dbde54d37cebe4292128b3bc979",
+      "ebb755f8962ad46f52d7cd9c71a0068daadbef20"
+    ],
+    [
+      "scripts/sovereign-commander-native-inspect.mjs",
+      "ef860e5c7453e26cbd8341634360e3bb95ee0df9",
+      "4f41f82bcbc9bb2033990ee38a5e5d9df39c9313"
+    ],
+    [
+      "scripts/sovereign-commander-native-inspect.test.mjs",
+      "a9d55f3f440a564fcf02af019277789f374cc923",
+      "0c481698464b406c60c07a45ca5deb7dd34f09c7"
+    ],
+    [
+      "scripts/sovereign-fixed-runtime-directory-package-v1.test.mjs",
+      "e383f474368c18128586e00bce36947e2883b48e",
+      "b3e6e4323977e7ff3fd08aa619a102972821b9e8"
+    ],
+    [
+      "scripts/sovereign-fixed-runtime-parent-v1.mjs",
+      "8eb4ce2b42d6a3049443def99c122598229c4803",
+      "5c9751769565c47a7b88bfd6c0f0a40e4a00d50f"
+    ],
+    [
+      "scripts/sovereign-fixed-runtime-parent-v1.test.mjs",
+      "c41b2e3c743275e5ef3ce3a5c6ac62cd053229b6",
+      "a744bae34caf7ad38cbed75e712c1bff1272eac0"
+    ],
+    [
+      "scripts/windows/SovereignFixedRuntimeHostV1.cs",
+      "f007f370a839952dceaaa9cb26262a728075794e",
+      "a968696ae91cfa6e286f5a28504cb5e7b6690226"
+    ],
+    [
+      "shared/agents/sovereignControlSystemStatusV1.mjs",
+      "2ab110389a6aed42d51c21f01b47a25a3d05bb8a",
+      "6eb4cd27c49587136f72056dff24457c563751b8"
+    ],
+    [
+      "shared/agents/sovereignControlSystemStatusV1.test.mjs",
+      "fe270b178d9830ba27cc3fe53ec85016f1fcc819",
+      "c9b900f1e0fbd57d5660991d4752aa9a92a0f610"
+    ]
+  ]
+];
+const newWindowsApprovalStart='2026-12-31T00:16:29Z';
+const newWindowsApprovalEnd='2027-01-01T00:16:29Z';
+for(const [index,target] of newWindowsScopes.entries()) test('only exact unchanged non-force #'+target.prNumber+' specialist source scope qualifies',async t=>{
+  const other=newWindowsScopes[1-index];
+  const baseSha='a'.repeat(40),sourceHead='b'.repeat(40);
+  const startMs=Date.parse(newWindowsApprovalStart),endMs=Date.parse(newWindowsApprovalEnd);
+  assert.ok(Number.isFinite(startMs)&&endMs-startMs===24*60*60*1000);
+  const at=ms=>new Date(ms).toISOString();
+  const requested=at(startMs+1000),answered=at(startMs+2000);
+  t.mock.method(Date,'now',()=>startMs+3000);
+  const blobs=newWindowsBlobs[index];
+  const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,sourceHead,baseSha,
+    files:target.files.map(filename=>({filename})),analysis:{schemaVersion:'stephanos.independent-security-analysis.v1',verdict:'findings',
+      proofRefs:[],finalVerdict:'INDEPENDENT_SECURITY_REVIEW_FINDINGS',counts:{P0:1,P1:0,P2:0},
+      findings:[{severity:'P0',code:'unsupported-high-risk-surface',path:target.paths[0]}]}};
+  let next=0;const id=()=>(++next).toString(16).padStart(40,'0');
+  const objects=new Map(), byEntries=new Map();
+  function tree(files,prefix=''){
+    const names=new Set(Object.keys(files).filter(p=>p.startsWith(prefix)).map(p=>p.slice(prefix.length).split('/')[0]));
+    const entries=[];
+    for(const name of names){
+      const path=prefix+name;
+      if(Object.hasOwn(files,path))entries.push({path:name,type:'blob',mode:'100644',sha:files[path]});
+      else entries.push({path:name,type:'tree',mode:'040000',sha:tree(files,path+'/')});
+    }
+    entries.sort((a,b)=>a.path.localeCompare(b.path));
+    const key=JSON.stringify(entries);if(byEntries.has(key))return byEntries.get(key);
+    const sha=id();objects.set('trees/'+sha,{sha,truncated:false,tree:entries});byEntries.set(key,sha);return sha;
+  }
+  function estate(post=false,current=false){
+    return {...Object.fromEntries(blobs.map(([p,a,b])=>[p,post?b:a])),
+      'docs/retained.md':current?'5'.repeat(40):'6'.repeat(40)};
+  }
+  function commit(sha,files,parents=[]){
+    const obj={sha,tree:{sha:tree(files)},parents:parents.map(sha=>({sha}))};
+    objects.set('commits/'+sha,obj);return obj;
+  }
+  commit(target.qualificationBase,estate());
+  commit(target.sourceHead,estate(true));
+  const base=commit(baseSha,estate(false,true));
+  const head=commit(sourceHead,estate(true,true),[target.sourceHead,baseSha]);
+  const read=key=>objects.get(key);
+  const prove=(overrides={})=>verifyFirstInstallIntegration({...scope,...overrides},read);
+  const integration=await prove();assert.ok(integration);
+  const bound={...scope,integration};const body=firstInstallRequest(bound);
+  assert.ok(body?.includes('Head '+sourceHead)&&body.includes('Base '+baseSha));
+  assert.ok(body.includes('#'+target.prNumber+'.')&&!body.includes('#'+other.prNumber+'.'));
+  const owner={id:1,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
+    created_at:requested,updated_at:requested,body};
+  const reply={id:2,user:{login:'chatgpt-codex-connector[bot]',type:'Bot',id:199175422},
+    performed_via_github_app:{id:1144995,slug:'chatgpt-codex-connector'},created_at:answered,updated_at:answered,
+    resolved_commit_id:sourceHead,body:"Codex Review: Didn't find any major issues. Reviewed commit: "+sourceHead};
+  const ready=(overrides={})=>adjudicateFirstInstall({...bound,comments:[owner,reply],...overrides});
+  assert.equal(ready().valid,true);
+  assert.equal(ready().artifact?.sourceHead,sourceHead);
+  assert.equal(ready().artifact?.baseSha,baseSha);
+  assert.deepEqual(ready().analysis.findings,[]);
+  const original={...scope,sourceHead:target.sourceHead,baseSha:target.qualificationBase};
+  assert.ok(firstInstallRequest(original)?.includes('Head '+target.sourceHead));
+  assert.equal(firstInstallRequest({...original,baseSha}),null);
+  assert.equal(adjudicateFirstInstall({...original,comments:[{...owner,body:firstInstallRequest(original)},
+    {...reply,resolved_commit_id:target.sourceHead,body:"Codex Review: Didn't find any major issues. Reviewed commit: "+target.sourceHead}]}).valid,false);
+  for(const [label,overrides] of [
+    ['forged integration',{integration:{...integration}}],
+    ['foreign branch',{branch:target.branch+'x'}],
+    ['wrong target',{prNumber:other.prNumber,branch:other.branch,files:other.files.map(filename=>({filename}))}],
+    ['wrong exact path',{analysis:{...scope.analysis,findings:[{...scope.analysis.findings[0],path:other.paths[0]}]}}],
+    ['extra P0',{analysis:{...scope.analysis,findings:[...scope.analysis.findings,{severity:'P0',code:'other',path:target.files[0]}],counts:{P0:2,P1:0,P2:0}}}],
+    ['wrong count',{analysis:{...scope.analysis,counts:{P0:2,P1:0,P2:0}}}],
+    ['missing file',{files:scope.files.slice(1)}],
+    ['extra file',{files:[...scope.files,{filename:'extra'}]}],
+    ['rename',{files:[{...scope.files[0],previous_filename:'old'},...scope.files.slice(1)]}],
+    ['edited owner',{comments:[{...owner,updated_at:answered},reply]}],
+    ['not OWNER',{comments:[{...owner,author_association:'MEMBER'},reply]}],
+    ['old other target subject',{comments:[{...owner,body:owner.body.replace('#'+target.prNumber+'.','#'+other.prNumber+'.')},reply]}],
+    ['duplicate invocations',{comments:[owner,{...owner,id:3},reply]}],
+    ['new request before window',{comments:[{...owner,created_at:at(startMs-1000),updated_at:at(startMs-1000)},reply]}],
+    ['wrong App',{comments:[owner,{...reply,performed_via_github_app:null}]}],
+    ['wrong reviewed head',{comments:[owner,{...reply,resolved_commit_id:target.sourceHead}]}],
+    ['actual unresolved finding',{comments:[owner,{...reply,body:reply.body.replace("Didn't find any major issues.","Found a P1 issue.")}]}],
+  ]) assert.equal(ready(overrides).valid,false,label);
+  const savedParents=head.parents;head.parents=[{sha:baseSha},{sha:target.sourceHead}];assert.equal(await prove(),null);head.parents=[{sha:target.sourceHead},{sha:baseSha},{sha:other.sourceHead}];assert.equal(await prove(),null);head.parents=savedParents;
+  const savedBase=base.tree, savedHead=head.tree;
+  base.tree={sha:tree({...estate(false,true),[target.files[0]]:'7'.repeat(40)})};assert.equal(await prove(),null,'changed target preimage');base.tree=savedBase;
+  head.tree={sha:tree({...estate(true,true),[target.files[0]]:'7'.repeat(40)})};assert.equal(await prove(),null,'changed target postimage');
+  head.tree={sha:tree({...estate(true,true),'docs/retained.md':'6'.repeat(40)})};assert.equal(await prove(),null,'reverted protected path');
+  head.tree={sha:tree({...estate(true,true),'docs/extra.md':'7'.repeat(40)})};assert.equal(await prove(),null,'extra change');
+  head.tree=savedHead;assert.ok(await prove());
+  t.mock.method(Date,'now',()=>endMs);assert.equal(ready().valid,false,'exact scope expiry');
 });

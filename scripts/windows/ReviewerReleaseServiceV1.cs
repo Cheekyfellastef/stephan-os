@@ -99,6 +99,80 @@ sealed class ReviewerReleaseService : ServiceBase {
     }
     // Only a separately reviewed public-key enrolment may change this pin.
     // No key, account, path or signature is accepted from a command argument.
+    // Fixed native release-profile seam. Default human route retains its
+    // original raw RSA policy and plan bytes. A future machine build requires
+    // separately reviewed compiled profile identity/pins; no input file,
+    // caller argument, absent evidence sidecar or environment selects it.
+    static readonly string ReleaseProfileKind = "HUMAN_V1";
+    static readonly string MachineProfileDigest = "";
+    static readonly string MachineProfileMachine = "";
+    static readonly string MachineProfileServiceSid = "";
+    static readonly string MachineProfileProducerSid = "";
+    static readonly string MachineProfileVerifierRevision = "";
+    static readonly string MachineProfileVerifierDigest = "";
+    static readonly string MachineProfilePolicySpki = "";
+    static readonly string MachineProfileEvidenceSpki = "";
+    static readonly string HumanProfileSpki = "UNENROLLED";
+    const string OperatorProfileSpki = "b5301b18840790c10acf7feb4fe860e18291af153466c075f5924cef28b56673";
+    static bool ProfileHex(string value,int size) {
+        return value!=null && System.Text.RegularExpressions.Regex.IsMatch(value,
+            @"\A[a-f0-9]{"+size.ToString(System.Globalization.CultureInfo.InvariantCulture)+@"}\z");
+    }
+    static bool ProfileSid(string value) {
+        if(value==null || !System.Text.RegularExpressions.Regex.IsMatch(value,@"\AS-1-5-80(?:-[0-9]{1,10}){5}\z")) return false;
+        string[] parts=value.Split('-');
+        for(int i=4;i<parts.Length;i++) {
+            uint n;
+            if(!UInt32.TryParse(parts[i],System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out n)
+                || n.ToString(System.Globalization.CultureInfo.InvariantCulture)!=parts[i]) return false;
+        }
+        return true;
+    }
+    // Read-only structural evidence only. The actual service must pass its
+    // private compiled values, never caller-selected trust anchors. This cannot
+    // issue a signature, claim, approval or enable either route.
+    internal static string InspectReleaseProfileV1(string kind,string pin,byte[] profile,string machine,
+        string serviceSid,string producerSid,string verifierRevision,string verifierDigest,string machinePolicySpki,
+        string evidenceSpki,string humanPolicySpki,string operatorSpki) {
+        if(kind=="HUMAN_V1") return "HUMAN_DEFAULT";
+        if(kind!="MACHINE_V1" || !ProfileHex(pin,64) || !ProfileHex(machine,64) || !ProfileSid(serviceSid) || !ProfileSid(producerSid) || serviceSid==producerSid
+            || !ProfileHex(verifierRevision,40) || !ProfileHex(verifierDigest,64)
+            || !ProfileHex(machinePolicySpki,64) || !ProfileHex(evidenceSpki,64)
+            || !ProfileHex(operatorSpki,64) || (humanPolicySpki!="UNENROLLED" && !ProfileHex(humanPolicySpki,64))
+            || machinePolicySpki==evidenceSpki || machinePolicySpki==operatorSpki || evidenceSpki==operatorSpki
+            || (humanPolicySpki!="UNENROLLED" && (humanPolicySpki==machinePolicySpki || humanPolicySpki==evidenceSpki
+                || humanPolicySpki==operatorSpki))
+            || profile==null || profile.Length==0 || profile.Length>2048) return "HOLD";
+        string expected="Stephanos.NativeReleaseProfile.v1\nMACHINE_V1\n"+machine+"\n"+serviceSid+"\n"+producerSid+"\n"+
+            verifierRevision+"\n"+verifierDigest+"\n"+machinePolicySpki+"\n"+evidenceSpki+"\n"+
+            humanPolicySpki+"\n"+operatorSpki+"\n";
+        try {
+            if(Hash(profile)!=pin || Utf8.GetString(profile)!=expected) return "HOLD";
+        } catch { return "HOLD"; }
+        return "MACHINE_PROFILE_STRUCTURE_CHECKED_NOT_ENABLED";
+    }
+    static void RequireHumanReleaseProfile(string folder) {
+        if(ReleaseProfileKind=="HUMAN_V1") return;
+        Require(ReleaseProfileKind=="MACHINE_V1" && ProfileHex(MachineProfileDigest,64) &&
+            ProfileHex(MachineProfileMachine,64) && ProfileSid(MachineProfileServiceSid) &&
+            ProfileSid(MachineProfileProducerSid) && MachineProfileProducerSid!=MachineProfileServiceSid);
+        Require(Hash(Utf8.GetBytes("Stephanos.MachineIdentity.v1\n"+Environment.MachineName))==MachineProfileMachine &&
+            new NTAccount("NT SERVICE",NameV1).Translate(typeof(SecurityIdentifier)).Value==MachineProfileServiceSid);
+        // Fixed directory outside request input. Existing path/ACL custody check
+        // applies before any file read. Still no machine release authority.
+        Require(folder==Root || folder==Inbox);
+        Check(folder,false,false,false);
+        Check(folder+@"\profile",false,false,false);
+        byte[] profile=ReadBounded(folder+@"\profile\release-profile.txt",2048);
+        Require(InspectReleaseProfileV1(ReleaseProfileKind,MachineProfileDigest,profile,MachineProfileMachine,
+            MachineProfileServiceSid,MachineProfileProducerSid,MachineProfileVerifierRevision,MachineProfileVerifierDigest,
+            MachineProfilePolicySpki,MachineProfileEvidenceSpki,HumanProfileSpki,OperatorProfileSpki)
+            =="MACHINE_PROFILE_STRUCTURE_CHECKED_NOT_ENABLED");
+        // A separately protected implementation, authenticated evidence reader,
+        // durable claim and raw machine-policy verifier must be reviewed before
+        // enabling a machine profile. Never fall through to human policy.
+        throw new InvalidOperationException("Machine release profile not commissioned");
+    }
     static readonly string PolicyModulus = "";
     const string Inbox=@"C:\Program Files\Stephanos\FirstReleaseInboxV1";
     static readonly string[] Modules = {
@@ -147,6 +221,7 @@ sealed class ReviewerReleaseService : ServiceBase {
         }
     }
     internal static void VerifyPolicy(byte[] message,byte[] signature) {
+        Require(ReleaseProfileKind=="HUMAN_V1");
         Require(PolicyModulus.Length>0);
         using(var rsa=new RSACryptoServiceProvider(new CspParameters(24) {
             Flags=CspProviderFlags.CreateEphemeralKey })) {
@@ -173,6 +248,7 @@ sealed class ReviewerReleaseService : ServiceBase {
             return GitExe+" "+BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant()+"\n";
     }
     static string Approval(string folder,bool verify,string alternateInput=null) {
+        RequireHumanReleaseProfile(folder);
         Check(folder,false,false,false);
         string dir=(alternateInput??(folder+@"\input"))+"\\";
         Check(alternateInput??(folder+@"\input"),false,false,false);
