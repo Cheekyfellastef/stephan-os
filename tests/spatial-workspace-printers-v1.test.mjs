@@ -10,7 +10,7 @@ import { ONEILL_CYLINDER_VIEWPORTS } from '../apps/spatial-bridge/holodeck-layou
 import { appendGateRoomToHolodeckGeometry } from '../apps/spatial-bridge/gate-room-geometry-v1.mjs';
 import { getAllNavigationObstacles,resolveHolodeckMultiRegionMovement,TRANSFORMED_GATE_ROOM } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
 import { appendVirtualPrinterScenery,virtualPrinterNavigationObstacles } from '../apps/spatial-bridge/spatial-virtual-printer-placed-v1.mjs';
-import { PRINTERS as MANUFACTURING_PRINTERS,LOWER,CATWALK,createManufacturingDeckGeometry,createManufacturingUnifiedGeometry,createManufacturingUnifiedWorld } from '../apps/spatial-bridge/manufacturing-deck-world-v1.mjs';
+import { PRINTERS as MANUFACTURING_PRINTERS,LOWER,CATWALK,createManufacturingDeckGeometry,createManufacturingUnifiedGeometry,createManufacturingUnifiedWorld,UPPER,SHAFT,createClosedManufacturingFreightDemo,closedManufacturingPlatformBounds } from '../apps/spatial-bridge/manufacturing-deck-world-v1.mjs';
 import { createVirtualPrinterBay,printerBayMesh,PRINTER_BAY_FIXTURES,objectFitsPrinterBay,tracePrinterFrontExtraction } from '../apps/spatial-bridge/spatial-virtual-printer-bay-shell.mjs';
 
 function createTrackedGl() {
@@ -289,4 +289,38 @@ test('factory catwalk guard geometry preserves metric height, connected posts an
   const guardKinds=new Set(guards.map(g=>g.kind));
   assert.equal(factory.geometry.guards.filter(g=>guardKinds.has(g.kind)).length,guards.length,
     'no extra catwalk collision guards of the authored kinds');
+});
+
+// Exact CPU geometry and closed-car model only: no GPU, boarding or actual cargo.
+test('factory freight platform and closed landing guards match emitted solid geometry and bounded Y-only movement',()=>{
+  
+  const source=readFileSync(new URL('../apps/spatial-bridge/holodeck-room-v1.mjs',import.meta.url),'utf8');
+  const options={gateRoomPreview:true,manufacturingUnifiedSourcePreview:true},g=createManufacturingUnifiedGeometry(),stat=createHolodeckRoomGeometry(options),dyn=createHolodeckRoomGeometry({...options,freightCarDynamic:true});
+  const eq=(a,b)=>Math.abs(a-b)<2e-5;
+  const sameBox=(a,b)=>a.length===b.length&&a.every((x,i)=>eq(x,b[i]));
+  function bounds(v){let out=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity];for(let i=0;i<v.length;i++){let a=i%3;out[a]=Math.min(out[a],v[i]);out[a+3]=Math.max(out[a+3],v[i]);}return out}
+  function verifyClosedFaces(v,b){assert.equal(v.length,108);assert.ok(sameBox(bounds(v),b));let faces=new Map(),keys=new Set();
+   for(let i=0;i<v.length;i+=9){let tri=[0,3,6].map(k=>Array.from(v.slice(i+k,i+k+3)));assert.equal(new Set(tri.map(p=>p.join(','))).size,3);
+    assert.ok(tri.every(p=>p.every((x,k)=>eq(x,b[k])||eq(x,b[k+3]))));let sides=[];for(let k=0;k<3;k++)for(let j=0;j<2;j++)if(tri.every(p=>eq(p[k],b[k+3*j])))sides.push([k,j]);assert.equal(sides.length,1);
+    let [k,j]=sides[0],u=tri[1].map((x,l)=>x-tri[0][l]),w=tri[2].map((x,l)=>x-tri[0][l]),cross=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]];
+    assert.ok(cross[k]*(j?1:-1)>0);let edge=tri.map(p=>p.join(',')).sort().join('|');assert.ok(!keys.has(edge));keys.add(edge);
+    let area=Math.abs(cross[k])/2,face=k+':'+j,old=faces.get(face)??[0,0];faces.set(face,[old[0]+1,old[1]+area]);
+   }assert.equal(faces.size,6);for(let k=0;k<3;k++){let dims=[0,1,2].filter(i=>i!==k).map(i=>b[i+3]-b[i]);for(let j=0;j<2;j++){let f=faces.get(k+':'+j);assert.equal(f[0],2);assert.ok(Math.abs(f[1]-dims[0]*dims[1])<1e-4)}}}
+  function selectFaces(a,b){let matches=[];for(let i=0;i<a.length;i+=9){let t=Array.from(a.slice(i,i+9));if(t.every((x,k)=>eq(x,b[k%3])||eq(x,b[k%3+3]))&&[0,1,2].some(k=>eq(t[k],t[k+3])&&eq(t[k],t[k+6])))matches.push(...t);}return matches}
+  const base=dyn.freightCar.solidPositions,baseCopy=base.slice(),b=closedManufacturingPlatformBounds(LOWER);verifyClosedFaces(base,b);assert.equal(stat.solidVertexCount-dyn.solidVertexCount,36);verifyClosedFaces(selectFaces(stat.solidPositions,b),b);assert.equal(selectFaces(dyn.solidPositions,b).length,0);
+  const guards=g.m.shaftParts.filter(x=>x.kind==='closed-landing-guard');assert.equal(guards.length,2);for(const guard of guards){verifyClosedFaces(selectFaces(stat.solidPositions,guard.bounds),guard.bounds);verifyClosedFaces(selectFaces(dyn.solidPositions,guard.bounds),guard.bounds);assert.ok(g.geometry.guards.includes(guard));}
+  const [L,N,R,F]=SHAFT,x=(L+R)/2;function supportedAt(px,pz,y){return g.geometry.tiles.some(({bounds:a})=>eq(a[4],y)&&px>a[0]&&px<a[3]&&pz>a[2]&&pz<a[5]);}
+  const world=createManufacturingUnifiedWorld();for(const level of [LOWER,UPPER]){let p=closedManufacturingPlatformBounds(level);assert.ok(eq(p[2]-N,.25));assert.ok(supportedAt(x,N-.05,level));assert.ok(!supportedAt(x,N+.125,level));assert.ok(!supportedAt(x,N+.3,level));for(const approachX of [x,x-1.45,x+1.45]){const r=world.move({x:approachX,y:level,z:N-.40},{x:0,z:.36});assert.equal(r.ok,false,`Closed guard must deny center and both clear-aperture edges at level ${level}, x ${approachX}`);assert.ok(r.position.z<=N-.08-.28+2e-5);}}
+  // The expected guard span is independently derived from the shaft center,
+  // not the source guard's own bounds. A too-narrow emitted guard cannot pass.
+  for(const [i,level] of [LOWER,UPPER].entries()){const expected=[x-1.8,level,N-.08,x+1.8,level+1.1,N];assert.ok(sameBox(guards[i].bounds,expected),'Full closed guard must cover the independent 3.60m door aperture');verifyClosedFaces(selectFaces(dyn.solidPositions,expected),expected);}
+  const from=source.indexOf('  function updateFreightCar(height){'),to=source.indexOf('  const roomArrays=',from);assert.ok(from>=0&&to>from);
+  let captured=null,calls=0;const freightBatch={base,updated:base.slice(),height:LOWER,Position:{id:'test-only'}};
+  const sink={ARRAY_BUFFER:1,bindBuffer(t,h){assert.equal(h,freightBatch.Position)},bufferSubData(t,o,v){assert.equal(o,0);assert.equal(v.length,108);captured=v.slice();calls++}};
+  const update=new Function('freightBatch','unifiedMode','closedManufacturingPlatformBounds','closedFreightPlatformBounds','MANUFACTURING_FLOOR','gl',source.slice(from,to)+'\nreturn updateFreightCar;')(freightBatch,true,closedManufacturingPlatformBounds,()=>{throw Error('legacy path')},LOWER,sink);
+  function inspectHeight(y){let prev=calls;update(y);let v=freightBatch.updated;assert.ok(sameBox(bounds(v),closedManufacturingPlatformBounds(y)));for(let i=0;i<v.length;i++)assert.equal(v[i],i%3===1?Math.fround(base[i]+y-LOWER):base[i]);if(calls!==prev)assert.deepEqual(captured,v);}
+  const demo=createClosedManufacturingFreightDemo();function guardState(s){assert.ok(s.guardsClosed&&!s.boardingEnabled);assert.ok(Number.isFinite(s.height)&&s.height>=LOWER&&s.height<=UPPER);}
+  guardState(demo.snapshot());inspectHeight(LOWER);assert.equal(demo.request(1),true);for(let i=0;i<600;i++){assert.equal(demo.advance(.02),true);let s=demo.snapshot();guardState(s);inspectHeight(s.height)}assert.equal(demo.snapshot().height,UPPER);assert.equal(demo.request(0),true);for(let i=0;i<600;i++){assert.equal(demo.advance(.02),true);let s=demo.snapshot();guardState(s);inspectHeight(s.height)}assert.equal(demo.snapshot().height,LOWER);assert.deepEqual(base,baseCopy);assert.equal(calls,400); // model tick 0.02s scaled threefold: 1200 calls, 400 changed heights
+  assert.throws(()=>guardState({...demo.snapshot(),guardsClosed:false}));assert.throws(()=>guardState({...demo.snapshot(),boardingEnabled:true}));assert.throws(()=>update(UPPER+.001));assert.throws(()=>verifyClosedFaces(base.slice(0,-9),b));let shifted=base.slice();shifted[0]+=.01;assert.throws(()=>verifyClosedFaces(shifted,b));
+  
 });
