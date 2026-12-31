@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import './windows-ignition-browser-surfaces.test.mjs';
 // Run the actual automatic-wake regression in the existing PowerShell 5.1 job.
 import './tests/lifeboat-backend-automatic-wake-coalescing.test.mjs';
+// Exercise the WhatIf refusal against a disposable incomplete copy in native PowerShell 5.1.
+import '../shared/agents/battleBridgeRecoveryLifeboatInstallV1.test.mjs';
 
 const WINDOWS_LAUNCHER_PS1 = new URL('../windows/Launch-Stephanos-Local.ps1', import.meta.url);
 const WINDOWS_LAUNCHER_CMD = new URL('../windows/Launch-Stephanos-Local.cmd', import.meta.url);
