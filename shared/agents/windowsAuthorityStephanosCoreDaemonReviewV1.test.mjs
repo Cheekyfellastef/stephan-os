@@ -50,7 +50,11 @@ const runner = historicalRunnerFixture.source;
 const candidateRunner = await readFile(
   new URL('../../scripts/windows/run-sovereign-commander-hidden.ps1', import.meta.url), 'utf8',
 );
-const status = await readFile(
+const historicalStatusFixture = JSON.parse(await readFile(
+  new URL('./fixtures/stephanosCoreReviewedStatusV1.json', import.meta.url), 'utf8',
+));
+const status = historicalStatusFixture.source;
+const candidateStatus = await readFile(
   new URL('../../scripts/windows/status-stephanos-core-daemon.ps1', import.meta.url), 'utf8',
 );
 const historicalHelperFixture = JSON.parse(await readFile(
@@ -206,8 +210,9 @@ test('specialist rejects a Core writer mass-recycle even when relay recycle is a
 
 test('actual successor retains no-kill checks while its new bytes remain externally unqualified', async () => {
   const realRunner = await readFile(new URL('../../scripts/windows/run-sovereign-commander-hidden.ps1', import.meta.url), 'utf8');
-  const realStatus = await readFile(new URL('../../scripts/windows/status-stephanos-core-daemon.ps1', import.meta.url), 'utf8');
-  const result = review(realRunner, realStatus);
+  // Isolate the actual successor runner against the frozen qualified status.
+  // The actual status successor is independently denied by its own test below.
+  const result = review(realRunner, status);
   assert.equal(result.clean, false);
   // All existing textual custody checks still run. The sole finding is the
   // intentionally unlisted successor blob, never an automatic new pin.
@@ -363,4 +368,38 @@ test('the real external-first classifier holds the three new Windows surfaces wi
     assert.equal(result.analysis.finalVerdict, 'INDEPENDENT_SECURITY_REVIEW_FINDINGS');
     assert.equal(result.artifact, null);
   }
+});
+
+
+test('historical status fixture retains exact reviewed bytes without qualifying current diagnostic successor', () => {
+  assert.equal(historicalStatusFixture.schemaVersion, 'stephanos.test-only-reviewed-core-status-fixture.v1');
+  assert.equal(historicalStatusFixture.repository, REPOSITORY);
+  assert.equal(historicalStatusFixture.sourcePath, STATUS_PATH);
+  assert.equal(historicalStatusFixture.sourceHead, '62d659f63ada09586967882cb790b8363a0bf1a0');
+  assert.equal(historicalStatusFixture.testOnly, true);
+  assert.equal(historicalStatusFixture.runtimeAuthority, false);
+  assert.equal(historicalStatusFixture.blobSha, '523aca4b93fe9adf434fd157137c7cb4ef52fbca');
+  assert.equal(blobSha(status), historicalStatusFixture.blobSha);
+  assert.notEqual(candidateStatus, status);
+  const direct = review(runner, candidateStatus);
+  const routed = analyzeWindowsAuthoritySpecialistReview({
+    repository: REPOSITORY, sourceHead: HEAD, analysis,
+    sources: [source(RUNNER_PATH, runner), source(STATUS_PATH, candidateStatus), source(HELPER_PATH, helper)],
+  });
+  for (const result of [direct, routed]) {
+    assert.equal(result.clean, false);
+    assert.deepEqual(result.findings.map(item => ({ code: item.code, path: item.path })), [{
+      code: 'windows-authority-core-source-blob-unreviewed', path: STATUS_PATH,
+    }]);
+    assert.equal(result.sourceMutationAllowed, false);
+    assert.equal(result.mergeAuthority, false);
+    assert.equal(result.runtimeMutationAllowed, false);
+    assert.equal(result.providerQualificationAuthority, false);
+  }
+  const both = review(candidateRunner, candidateStatus);
+  assert.equal(both.clean, false);
+  assert.deepEqual(both.findings.map(item => ({ code: item.code, path: item.path })), [
+    {code:'windows-authority-core-source-blob-unreviewed',path:RUNNER_PATH},
+    {code:'windows-authority-core-source-blob-unreviewed',path:STATUS_PATH},
+  ]);
 });
