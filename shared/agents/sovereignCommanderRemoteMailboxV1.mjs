@@ -149,8 +149,8 @@ export function launchGovernorObserver(c) {
     function exact() {
       return readGit(['branch','--show-current'])==='main' && readGit(['rev-parse','HEAD'])===c.expectedHead &&
         readGit(['rev-parse','HEAD:'+witness])==='b8f9e3aa3e8014c935b03b0c93c69efb5dda8402' &&
-        readGit(['rev-parse','HEAD:scripts/windows/run-sovereign-commander-hidden.ps1'])==='799e082af3e7dc4095cbe4645375915cc2e767a7' &&
-        readGit(['rev-parse','HEAD:scripts/windows/run-vr-resource-governor.ps1'])==='0836554fa91c899ba289de4cf30c385f969766ea' &&
+        readGit(['rev-parse','HEAD:scripts/windows/run-sovereign-commander-hidden.ps1'])==='e0f1987953a1cd52d48d58f6ad924010e74b6a4e' &&
+        readGit(['rev-parse','HEAD:scripts/windows/run-vr-resource-governor.ps1'])==='d2785d3cb20d8faae659d8746cdbf31596460f87' &&
         readGit(['status','--porcelain','--',witness,'scripts/windows/run-sovereign-commander-hidden.ps1',
           'scripts/windows/run-vr-resource-governor.ps1','shared/agents/sovereignCommanderRemoteMailboxV1.mjs',
           'shared/agents/battleBridgeExecutionBoundaryV1.mjs'])==='' &&
