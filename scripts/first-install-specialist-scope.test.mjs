@@ -982,11 +982,27 @@ for(const target of [...renewedScopedTargets,readerInstallScope]) test('exact re
   const pinnedTree=objects.get('trees/'+pinned.tree.sha);
   objects.set('trees/'+priorTree,{...pinnedTree,sha:priorTree});
   pinned.tree={sha:priorTree};
-  const base=commit(baseSha,current,[target.qualificationBase]);
+  let prePolicy;
+  if(reader){
+    current['docs/retained.md']=headEstate['docs/retained.md']=id();
+    prePolicy=commit('33be2713f2f9e897f9e4dfa1107961e525428f24',{...current,...priorPolicy},[target.qualificationBase]);
+    const preTree='505c53d6fb957169021192765ea7ed51ceae9f62';
+    objects.set('trees/'+preTree,{...objects.get('trees/'+prePolicy.tree.sha),sha:preTree});
+    prePolicy.tree={sha:preTree};
+  }
+  const base=commit(baseSha,current,[reader?prePolicy.sha:target.qualificationBase]);
   const head=commit(sourceHead,headEstate,[target.sourceHead,baseSha]);
   const read=key=>objects.get(key);
   const prove=overrides=>verifyFirstInstallIntegration({...scope,...overrides},read);
   const integration=await prove({});assert.ok(integration,'exact policy-only integration');
+  if(reader){
+    const saved=prePolicy.tree;
+    prePolicy.tree={sha:id()};assert.equal(await prove({}),null,'wrong #3880 tree');prePolicy.tree=saved;
+    prePolicy.parents=[];assert.equal(await prove({}),null,'missing #3880 parent');prePolicy.parents=[{sha:target.qualificationBase}];
+    const original=head.tree;
+    head.tree={sha:tree({...headEstate,'docs/retained.md':retained['docs/retained.md']})};
+    assert.equal(await prove({}),null,'reverted #3880');head.tree=original;
+  }
   const bound={...scope,integration};
   const body=firstInstallRequest(bound);
   assert.ok(body?.includes('#'+target.prNumber+'.')&&body.includes('Head '+sourceHead)&&body.includes('Base '+baseSha));

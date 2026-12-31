@@ -1495,10 +1495,16 @@ export async function verifyFirstInstallIntegration(input, readGit) {
     const parents = commits[3].parents;
     if (prNumber===3886) {
       const priorTree='15ad5ba8d692c01505f09bdbe1c02358d7aa34eb';
-      if (commits[0].tree?.sha!==priorTree || commits[1].tree?.sha!=='3e4619e00c95dbc078eda5233acb1c8b996806d5' ||
-          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==target.qualificationBase ||
+      // Preserve the unrelated #3880 squash between the source base and policy.
+      const prePolicyMain='33be2713f2f9e897f9e4dfa1107961e525428f24';
+      const prePolicyTree='505c53d6fb957169021192765ea7ed51ceae9f62';
+      const prePolicy=await read('commits',prePolicyMain);
+      if (prePolicy.parents?.length!==1 || prePolicy.parents[0]?.sha!==target.qualificationBase ||
+          prePolicy.tree?.sha!==prePolicyTree ||
+          commits[0].tree?.sha!==priorTree || commits[1].tree?.sha!=='3e4619e00c95dbc078eda5233acb1c8b996806d5' ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==prePolicyMain ||
           parents?.[0]?.sha!==target.sourceHead ||
-          !await verifyCommanderPolicyDirectory('',[priorTree,commits[2].tree.sha])) return null;
+          !await verifyCommanderPolicyDirectory('',[prePolicyTree,commits[2].tree.sha])) return null;
     }
     // The two new scopes are exact current revisions and only a direct policy-only
     // protected-base successor. Other main motion is a HOLD, not new authority.
