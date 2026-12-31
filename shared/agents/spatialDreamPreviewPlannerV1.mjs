@@ -70,6 +70,10 @@ const expectedProducerBlobs=Object.freeze({
 });
 const expectedRendererBlobs=Object.freeze(Object.fromEntries([
   [
+    "apps/spatial-bridge/bridge-state.v0.json",
+    "15ac4e1cc6272a8e6a9ce87d2aca34423d6eb8e5"
+  ],
+  [
     "apps/spatial-bridge/companion-static-geometry-v1.mjs",
     "881e55007930cb58546cd3180b3d2f38a73b81e4"
   ],
@@ -87,7 +91,7 @@ const expectedRendererBlobs=Object.freeze(Object.fromEntries([
   ],
   [
     "apps/spatial-bridge/gate-room-geometry-v1.mjs",
-    "fdc7ab8f8432ad8c83e062496ae26313146c51fc"
+    "a727b1885daae26e6d317aa73a95d049c531be35"
   ],
   [
     "apps/spatial-bridge/holodeck-audio-v1.mjs",
@@ -95,7 +99,7 @@ const expectedRendererBlobs=Object.freeze(Object.fromEntries([
   ],
   [
     "apps/spatial-bridge/holodeck-baseline-v0.mjs",
-    "617676f221e41d7289e67ab8ff54a2754ce92e77"
+    "707eefb02d6521fc2ea04ebb47a331eaf5f8725b"
   ],
   [
     "apps/spatial-bridge/holodeck-collision-v1.mjs",
@@ -107,7 +111,7 @@ const expectedRendererBlobs=Object.freeze(Object.fromEntries([
   ],
   [
     "apps/spatial-bridge/holodeck-corridor-integration-v1.mjs",
-    "e1882c95b293289be50bf5e1c2b4932e6795ad79"
+    "d68eee02fc293f0b53bb1bfe6924b56e6dc0bd2b"
   ],
   [
     "apps/spatial-bridge/holodeck-cube-interaction-v1.mjs",
@@ -151,11 +155,11 @@ const expectedRendererBlobs=Object.freeze(Object.fromEntries([
   ],
   [
     "apps/spatial-bridge/holodeck-locomotion-v1.mjs",
-    "9a5e3e59723249680c269fbb52012e5a125fca5a"
+    "f1557bdde66cc882dc09aa1d084f2f0d4a942969"
   ],
   [
     "apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs",
-    "a617b03ecefa50f1c3b6f586f16fce65d1e4d216"
+    "e80d70bbcc51ffffd55e5d98e6441507a9157ab1"
   ],
   [
     "apps/spatial-bridge/holodeck-panels-v1.mjs",
@@ -163,7 +167,7 @@ const expectedRendererBlobs=Object.freeze(Object.fromEntries([
   ],
   [
     "apps/spatial-bridge/holodeck-room-v1.mjs",
-    "d2194ad8a5aeb993d02cedcae0d6d45a00d85aee"
+    "ca17bd905b89b376ece9a47b416a415e111425b6"
   ],
   [
     "apps/spatial-bridge/holodeck-screen-input-v1.mjs",
@@ -175,7 +179,11 @@ const expectedRendererBlobs=Object.freeze(Object.fromEntries([
   ],
   [
     "apps/spatial-bridge/holodeck-window-client-v1.mjs",
-    "95798b3bddd72bf067cd7bb64953be4243f52e1e"
+    "5af2ac292238901282003bb6b6802f8193bd73c5"
+  ],
+  [
+    "apps/spatial-bridge/index.html",
+    "185c6b86b4276c5de6a15f1e5a610bb378e4ee70"
   ],
   [
     "apps/spatial-bridge/living-deck-closed-freight-demo-v1.mjs",
@@ -207,11 +215,27 @@ const expectedRendererBlobs=Object.freeze(Object.fromEntries([
   ],
   [
     "apps/spatial-bridge/living-deck-world-v1.mjs",
-    "85257f7258a33610545cf0204fe5afbdcc549593"
+    "76b64f99d7c270d5762dfe01b566a2425072b27e"
   ],
   [
     "apps/spatial-bridge/living-dome-preview-entry.mjs",
     "0320da271544c39d42372562cc075d3a77c77ccb"
+  ],
+  [
+    "apps/spatial-bridge/living-dome-preview.html",
+    "892b6c960f24d0efc9fbd45ecdf5421931db8c49"
+  ],
+  [
+    "apps/spatial-bridge/manifest.webmanifest",
+    "8148e3abf513d65e5dc350eae6a27dfb4391418c"
+  ],
+  [
+    "apps/spatial-bridge/manufacturing-deck-world-v1.mjs",
+    "e5165ff8ca1fef70bea14c6bb424a4482ea7d961"
+  ],
+  [
+    "apps/spatial-bridge/offline.html",
+    "7cec8aa6be74f82362dc132f65a5a954a715f842"
   ],
   [
     "apps/spatial-bridge/oneill-pass-plan.mjs",
@@ -227,11 +251,11 @@ const expectedRendererBlobs=Object.freeze(Object.fromEntries([
   ],
   [
     "apps/spatial-bridge/quest-entry.html",
-    "76cf85f694068eae1a65bb520d863f46f8c892b0"
+    "f5779ede56004c8107c75c612bb5f7a344a7060b"
   ],
   [
     "apps/spatial-bridge/service-worker.js",
-    "91143ee3efa5c51e802366737e2fd3e0e28431bd"
+    "9d08ebeb3f867113ff62837f81f52b061570d79b"
   ],
   [
     "apps/spatial-bridge/spatial-telemetry-client.mjs",
@@ -243,7 +267,35 @@ const expectedRendererBlobs=Object.freeze(Object.fromEntries([
   ],
   [
     "apps/spatial-bridge/spatial-virtual-printer-placed-v1.mjs",
-    "ccc1dca0bcaeb4554b2ba428ab412bb6393ff60e"
+    "d32050ba1b4fb936f195c92e500685cc644917e0"
+  ],
+  [
+    "apps/spatial-bridge/tools/companion-offline-preview/glb-loader-v1.mjs",
+    "ff32922efae53841c99ead22ff973ce2efa16d1e"
+  ],
+  [
+    "apps/spatial-bridge/tools/companion-offline-preview/holodeck-companions-3d-v1.mjs",
+    "9e8b86c2f398e9521e7117e29e89339177c7db72"
+  ],
+  [
+    "apps/spatial-bridge/tools/companion-offline-preview/lobster-clip-selector.mjs",
+    "4467ff1e0ec4ccfb1df66c16c231e28925993bcc"
+  ],
+  [
+    "apps/spatial-bridge/tools/companion-offline-preview/lobster-room-geometry.mjs",
+    "9afa9becba0c3c19e2ebedc566690c02905c0fcb"
+  ],
+  [
+    "apps/spatial-bridge/tools/companion-offline-preview/lobster-sample-adapter.mjs",
+    "f5209555267b71b26caee8d6c88c2a12eeb3c61a"
+  ],
+  [
+    "apps/spatial-bridge/tools/companion-offline-preview/model-admission.mjs",
+    "3644c1852c391101e4bf36968faa17eaf46d4429"
+  ],
+  [
+    "apps/spatial-bridge/tools/freight-lift-offline-preview/model.mjs",
+    "30725526ea8c0167ae604508c054f945324ca745"
   ],
   [
     "shared/runtime/backendClient.mjs",
@@ -251,7 +303,7 @@ const expectedRendererBlobs=Object.freeze(Object.fromEntries([
   ],
   [
     "shared/runtime/commandDeckDestination.mjs",
-    "60c01977e0e789da9a3e75362bf320d3a265d0c5"
+    "59b0c544facbbc316f0f371f27360e99a162dcee"
   ],
   [
     "shared/runtime/commandDeckReturnButton.mjs",
