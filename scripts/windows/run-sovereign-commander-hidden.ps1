@@ -452,12 +452,15 @@ function Assert-GovernorSessionZeroExclusionsV1 {
 
 function Get-VrResourceGovernorProcesses {
     $script:vrGovernorInventoryComplete = $false
+    $script:vrGovernorInventoryRefusalStageV1 = 'INVENTORY_QUERY'
     try {
         $observation=[pscustomobject]@{clock=[Diagnostics.Stopwatch]::StartNew();lastElapsed=0.0}
         Assert-GovernorCensusDeadlineV1 $observation
         $rows = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -OperationTimeoutSec 5 -ErrorAction Stop)
         Assert-GovernorCensusDeadlineV1 $observation
+        $script:vrGovernorInventoryRefusalStageV1 = 'INVENTORY_LIMIT'
         if($rows.Count -gt 4096){return @()}
+        $script:vrGovernorInventoryRefusalStageV1 = 'INVENTORY_ROWS'
         $originalRows=@();$seen=@{};$denied=@()
         # Capture and account for every original row before any native fallback.
         # Duplicate, malformed or ambiguous rows never establish absence.
@@ -486,6 +489,7 @@ function Get-VrResourceGovernorProcesses {
         $witnessStart=[Diagnostics.Stopwatch]::GetTimestamp()
         $governorMatches = @()
         foreach ($row in $originalRows) {
+            $script:vrGovernorInventoryRefusalStageV1 = 'INVENTORY_METADATA'
             Assert-GovernorCensusDeadlineV1 $observation
             # Read only this original PID with the existing normal-token native
             # metadata seam. Session 0 access refusals require separate live exclusion.
@@ -498,16 +502,20 @@ function Get-VrResourceGovernorProcesses {
             }
             Assert-GovernorCensusDeadlineV1 $observation
             if ([string]$row.CommandLine -match $vrGovernorScriptPattern) {
+                $script:vrGovernorInventoryRefusalStageV1 = 'INVENTORY_OWNER_IDENTITY'
                 if (-not (Test-VrResourceGovernorProcessIdentity -Process $row)) { return @() }
                 $governorMatches += $row
             }
         }
         Assert-GovernorCensusDeadlineV1 $observation
         if($denied.Count -gt 0){
+            $script:vrGovernorInventoryRefusalStageV1 = 'INVENTORY_SESSION_ZERO_WITNESS'
             Assert-GovernorSessionZeroExclusionsV1 $denied $observation $witnessStart
         }
+        $script:vrGovernorInventoryRefusalStageV1 = 'INVENTORY_FINAL_DEADLINE'
         Assert-GovernorCensusDeadlineV1 $observation
         $script:vrGovernorInventoryComplete = $true
+        $script:vrGovernorInventoryRefusalStageV1 = 'NONE'
         return @($governorMatches)
     } catch { return @() }
 }
@@ -729,28 +737,75 @@ function Get-VrResourceGovernorSourceObservation {
     } catch { return $null }
 }
 
+# Closed diagnostic vocabulary only: never return exception text, identity,
+# command lines or paths. This stage cannot grant lifecycle or custody authority.
+function ConvertTo-VrResourceGovernorRefusalStageV1 {
+    param([string]$Stage)
+    if ($Stage -cin @(
+        'RECOVERY_OWNER',
+        'RECOVERY_EPOCH',
+        'RECOVERY_STATE_HANDLE',
+        'RECOVERY_STATE_SHAPE',
+        'RECOVERY_CENSUS_FIRST',
+        'RECOVERY_PROBE_IDENTITY',
+        'RECOVERY_CENSUS_SECOND',
+        'RECOVERY_RECHECK',
+        'RECOVERY_ARCHIVE',
+        'RECOVERY_CENSUS_FINAL',
+        'RECOVERY_FINAL_RECHECK',
+        'RECOVERY_RESTRICTIVE_WRITE',
+        'RECOVERY_EMPTY_RESTRICTIVE_PENDING',
+        'NONE',
+        'INVENTORY_QUERY',
+        'INVENTORY_LIMIT',
+        'INVENTORY_ROWS',
+        'INVENTORY_METADATA',
+        'INVENTORY_OWNER_IDENTITY',
+        'INVENTORY_SESSION_ZERO_WITNESS',
+        'INVENTORY_FINAL_DEADLINE',
+        'OBSERVATION_RETRY_DEADLINE',
+        'RECOVERY_CLEANUP',
+        'UNOBSERVED',
+        'SCRIPT_MISSING',
+        'POWERSHELL_MISSING',
+        'BUSY',
+        'OWNER_ABANDONED',
+        'OWNER_CHANGED',
+        'OWNER_MULTIPLE',
+        'OWNER_STARTING',
+        'PROGRESS_UNPROVEN',
+        'LIFECYCLE_FAILURE',
+        'RECOVERY_HELD_REMAINS'
+    )) { return $Stage }
+    return 'UNOBSERVED'
+}
+
 function Invoke-VrResourceGovernorLifecycle {
     param($ExpectedProcess, [bool]$ExpectedAbsent, [bool]$ProgressProven, [string]$ExpectedProgress = '')
     $owner = Enter-GovernorMutationOwner
-    $result = [pscustomobject]@{ blocker = ''; restartRequested = $false; startRequested = $false; stopped = 0; startedPid = 0; baseline = '' }
-    if (-not $owner.acquired) { $result.blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_BUSY'; return $result }
+    $result = [pscustomobject]@{ blocker = ''; restartRequested = $false; startRequested = $false; stopped = 0; startedPid = 0; baseline = ''; refusalStage = 'NONE' }
+    if (-not $owner.acquired) { $result.refusalStage = 'BUSY'; $result.blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_BUSY'; return $result }
     $script:governorMutationOwner = $owner
     try {
         if ($owner.abandoned) {
+            $result.refusalStage = 'OWNER_ABANDONED'
             Set-VrResourceGovernorCustodyHold -Held $true
             $result.blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN'
             return $result
         }
         # Re-census after acquiring the common owner; an earlier observation
         # cannot authorize killing a replacement or starting beside a new owner.
+        $script:vrGovernorInventoryRefusalStageV1 = 'UNOBSERVED'
         $rows = @(Get-VrResourceGovernorProcesses)
         if (-not $script:vrGovernorInventoryComplete -or $rows.Count -gt 1) {
+            $result.refusalStage = if (-not $script:vrGovernorInventoryComplete) { ConvertTo-VrResourceGovernorRefusalStageV1 $script:vrGovernorInventoryRefusalStageV1 } else { 'OWNER_MULTIPLE' }
             $result.blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN'; return $result
         }
         if (($ExpectedProcess -and ($rows.Count -ne 1 -or
             [int]$rows[0].ProcessId -ne [int]$ExpectedProcess.ProcessId -or
             ([DateTime]$rows[0].CreationDate) -ne ([DateTime]$ExpectedProcess.CreationDate))) -or
             ($ExpectedAbsent -and $rows.Count -ne 0) -or (-not $ExpectedProcess -and -not $ExpectedAbsent)) {
+            $result.refusalStage = 'OWNER_CHANGED'
             $result.blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN'; return $result
         }
         $prior = Get-VrResourceGovernorProgress -Process $(if ($rows.Count -eq 1) { $rows[0] } else { $null })
@@ -758,11 +813,15 @@ function Invoke-VrResourceGovernorLifecycle {
         if ($prior.custodyHeld) {
             # Only this existing lifecycle owner may retire a held snapshot,
             # after complete current exclusion of the closed native probe domain.
+            $script:governorRecoveryRefusalStageV1 = 'UNOBSERVED'
+            $result.refusalStage = 'RECOVERY_OWNER'
             if (-not (Invoke-GovernorHeldProbeRecoveryV1)) {
+                $result.refusalStage = ConvertTo-VrResourceGovernorRefusalStageV1 $script:governorRecoveryRefusalStageV1
                 $result.blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN'; return $result
             }
+            $result.refusalStage = 'NONE'
             $prior = Get-VrResourceGovernorProgress -Process $(if ($rows.Count -eq 1) { $rows[0] } else { $null })
-            if ($prior.custodyHeld) { $result.blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN'; return $result }
+            if ($prior.custodyHeld) { $result.refusalStage = 'RECOVERY_HELD_REMAINS'; $result.blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN'; return $result }
         }
         $baseline = if ($ExpectedProgress) { [DateTimeOffset]::Parse($ExpectedProgress).UtcDateTime } else { [DateTime]::MinValue }
         $ProgressProven = $prior.fresh -and ($ProgressProven -or
@@ -770,6 +829,7 @@ function Invoke-VrResourceGovernorLifecycle {
         $sourceStale = $rows.Count -eq 1 -and -not (Test-VrResourceGovernorProcessCurrent -Process $rows[0])
         if ($rows.Count -eq 1 -and -not $sourceStale -and -not $ProgressProven -and
             ([DateTime]::UtcNow - ([DateTime]$rows[0].CreationDate).ToUniversalTime()).TotalSeconds -lt 15) {
+            $result.refusalStage = 'OWNER_STARTING'
             $result.blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_STARTING'; return $result
         }
         if ($rows.Count -eq 1 -and ($sourceStale -or -not $ProgressProven)) {
@@ -789,6 +849,10 @@ function Invoke-VrResourceGovernorLifecycle {
         }
         return $result
     } catch {
+        if ($result.refusalStage -ceq 'RECOVERY_OWNER') {
+            $result.refusalStage = if ($script:governorRecoveryRefusalStageV1 -cin @('NONE','RECOVERY_EMPTY_RESTRICTIVE_PENDING')) { 'RECOVERY_CLEANUP' } else { ConvertTo-VrResourceGovernorRefusalStageV1 $script:governorRecoveryRefusalStageV1 }
+        }
+        elseif ($result.refusalStage -ceq 'NONE') { $result.refusalStage = 'LIFECYCLE_FAILURE' }
         $result.blocker = if ($owner.abandoned) { 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN' }
             elseif ($result.restartRequested) { 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_STALE_RECYCLE_FAILED' }
             else { 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_START_FAILED' }
@@ -804,9 +868,10 @@ function Invoke-VrResourceGovernorObservedLifecycle {
     # or an active Watch tick. Re-observe only these pre-mutation refusals; never
     # turn elapsed time or a retry into ownership, custody or absence evidence.
     $retryClock = [Diagnostics.Stopwatch]::StartNew()
-    $result = [pscustomobject]@{ blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN'; restartRequested = $false; startRequested = $false; stopped = 0; startedPid = 0; baseline = '' }
+    $result = [pscustomobject]@{ blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN'; restartRequested = $false; startRequested = $false; stopped = 0; startedPid = 0; baseline = ''; refusalStage = 'UNOBSERVED' }
     for ($attempt = 0; $attempt -lt 24; $attempt++) {
         if ($retryClock.Elapsed.TotalMilliseconds -ge 12000) { return $result }
+        $script:vrGovernorInventoryRefusalStageV1 = 'UNOBSERVED'
         $vrGovernorBefore = @(Get-VrResourceGovernorProcesses)
         $vrGovernorExpectedAbsent = $script:vrGovernorInventoryComplete -and $vrGovernorBefore.Count -eq 0
         $vrGovernorPriorProgress = Get-VrResourceGovernorProgress -Process $(if ($vrGovernorBefore.Count -eq 1) { $vrGovernorBefore[0] } else { $null })
@@ -817,7 +882,12 @@ function Invoke-VrResourceGovernorObservedLifecycle {
             (Test-VrResourceGovernorProcessCurrent -Process $vrGovernorBefore[0])) {
             $vrGovernorProgressProven = Wait-VrResourceGovernorProgress -Process $vrGovernorBefore[0] -After $vrGovernorPriorProgress.updatedAtUtc
         }
-        if ($retryClock.Elapsed.TotalMilliseconds -ge 12000) { return $result }
+        # Only the first, still-unattempted default result can describe this
+        # pre-census if its deadline expires. A later census cannot rewrite BUSY.
+        if ($retryClock.Elapsed.TotalMilliseconds -ge 12000) {
+            if ($attempt -eq 0) { $result.refusalStage = if (-not $script:vrGovernorInventoryComplete) { ConvertTo-VrResourceGovernorRefusalStageV1 $script:vrGovernorInventoryRefusalStageV1 } else { 'OBSERVATION_RETRY_DEADLINE' } }
+            return $result
+        }
         $result = Invoke-VrResourceGovernorLifecycle -ExpectedProcess $(if ($vrGovernorBefore.Count -eq 1) { $vrGovernorBefore[0] } else { $null }) `
             -ExpectedAbsent $vrGovernorExpectedAbsent -ProgressProven $vrGovernorProgressProven -ExpectedProgress $vrGovernorPriorProgress.updatedAtUtc
 
@@ -1081,6 +1151,7 @@ $vrGovernorProcessCount = 0
 $vrGovernorOk = $false
 $vrGovernorAdoption = $null
 $vrGovernorBlocker = ''
+$vrGovernorRefusalStage = 'UNOBSERVED'
 $coreDaemonStartRequested = $false
 $coreDaemonRestartRequested = $false
 $coreDaemonStartedPid = 0
@@ -1251,12 +1322,15 @@ if (-not $desktopCommanderCrossHealOk -and -not $desktopCommanderCrossHealBlocke
 # A sick commander must never leave Air Link exposed to heavyweight Ollama residency.
 if (-not (Test-Path -LiteralPath $vrGovernorScript -PathType Leaf)) {
     $vrGovernorBlocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_SCRIPT_MISSING'
+    $vrGovernorRefusalStage = 'SCRIPT_MISSING'
 } elseif (-not (Test-Path -LiteralPath $powershellExecutable -PathType Leaf)) {
     $vrGovernorBlocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_POWERSHELL_MISSING'
+    $vrGovernorRefusalStage = 'POWERSHELL_MISSING'
 } else {
     $vrGovernorSourceBefore = Get-VrResourceGovernorSourceObservation
     $vrGovernorLifecycle = Invoke-VrResourceGovernorObservedLifecycle
     $vrGovernorBlocker = $vrGovernorLifecycle.blocker
+    $vrGovernorRefusalStage = ConvertTo-VrResourceGovernorRefusalStageV1 $vrGovernorLifecycle.refusalStage
     $vrGovernorRestartRequested = $vrGovernorLifecycle.restartRequested
     $vrGovernorStartRequested = $vrGovernorLifecycle.startRequested
     $vrGovernorStoppedPidCount = $vrGovernorLifecycle.stopped
@@ -1267,6 +1341,7 @@ if (-not (Test-Path -LiteralPath $vrGovernorScript -PathType Leaf)) {
         -not $vrGovernorBlocker -and (Wait-VrResourceGovernorProgress -Process $vrGovernorAfter[0] -After $vrGovernorLifecycle.baseline))
     if (-not $vrGovernorOk -and -not $vrGovernorBlocker) {
         $vrGovernorBlocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_NOT_RUNNING'
+        $vrGovernorRefusalStage = if (-not $script:vrGovernorInventoryComplete) { ConvertTo-VrResourceGovernorRefusalStageV1 $script:vrGovernorInventoryRefusalStageV1 } else { 'PROGRESS_UNPROVEN' }
     }
 }
 
@@ -1518,6 +1593,7 @@ $overallBlocker = if (-not $ok) {
     vrResourceGovernorStartedPid = [int]$vrGovernorStartedPid
     vrResourceGovernorProcessCount = [int]$vrGovernorProcessCount
     vrResourceGovernorBlocker = [string]$vrGovernorBlocker
+    vrResourceGovernorRefusalStage = [string]$vrGovernorRefusalStage
     coreDaemonHealthy = [bool]$coreDaemonOk
     coreDaemonLifecycleSkipped = [bool]$SkipCoreDaemonLifecycle
     coreDaemonStartRequested = [bool]$coreDaemonStartRequested
