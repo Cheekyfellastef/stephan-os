@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import { CANONICAL_MAILBOX_ISSUE } from './canonicalMailboxAuthorityV1.mjs';
 
 import {
@@ -362,10 +363,52 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
   const updatePlan = (row, overrides) => updateCommand(row, { plan: { ...row.command.plan, ...overrides } });
   const updateExecution = (row, overrides) => ({ ...row,
     structuredContent: { ...row.structuredContent, ...overrides } });
+  const rehash = row => ({ ...row, proofHash: createHash('sha256').update(JSON.stringify({
+    commandId: row.command.commandId, missionId: row.command.missionId,
+    operation: row.command.operation, plan: row.command.plan,
+    contentText: row.contentText, structuredContent: row.structuredContent,
+  })).digest('hex') });
   const unavailable = 'CHAT_TUNNEL_PROOF_UNAVAILABLE';
   const cases = [
     [successReady, true, 'CHAT_TUNNEL_LOCAL_READY_CLOUD_UNVERIFIED'],
     [successRecovered, true, 'CHAT_TUNNEL_LOCAL_READY_CLOUD_UNVERIFIED'],
+    [successReady, false, unavailable, false, { id: 9 }],
+    [successReady, false, unavailable, false, { session: 'foreign' }],
+    [successReady, false, unavailable, false, { isError: true }],
+    [successReady, false, unavailable, false, { jsonrpc: '1.0' }],
+    [successReady, false, unavailable, false, { configSession: 'foreign' }],
+    [successReady, false, unavailable, false, { configId: 99 }],
+    [successReady, false, unavailable, false, { configProof: 'a'.repeat(64) }],
+    [{ ...successReady, proofHash: 'a'.repeat(64) }, false, unavailable],
+    [{ ...successReady, structuredContent: null }, false, unavailable],
+    [{ ...successReady, schemaVersion: 'foreign' }, false, unavailable],
+    [updateCommand(successReady, { commandId: config.command.commandId }), false, unavailable],
+    [updateCommand(successReady, { missionId: 'mcp-session-foreign' }), false, unavailable],
+    [updateCommand(successReady, { operation: 'START_PROCESS' }), false, unavailable],
+    [updateCommand(successReady, { dispatchAllowed: false }), false, unavailable],
+    [updatePlan(successReady, { expectedMain: 'b'.repeat(40) }), false, unavailable],
+    [updatePlan(successReady, { processId: 'foreign' }), false, unavailable],
+    [updatePlan(successReady, { kind: 'other' }), false, unavailable],
+    [updateExecution(successReady, { ok: false }), false, unavailable],
+    [updateExecution(successReady, { status: null }), false, unavailable],
+    [updateExecution(successReady, { stdout: 'OPENCLAW_CHAT_TUNNEL_V1=LOCAL_RECOVERED' }), false, unavailable],
+    [{ ...successReady, contentText: 'contradictory' }, false, unavailable],
+    [{ ...successReady, blocker: SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER }, false, unavailable],
+    [{ ...successReady, vendorMeterRequired: true }, false, unavailable],
+    [{ ...successReady, receiptRequired: false }, false, unavailable],
+    [{ ...successReady, externalSaasRelayRequired: true }, false, unavailable],
+    [rehash({ ...successReady, contentText: 'contradictory' }), false, unavailable],
+    [rehash(updateExecution(successReady, { signal: null })), false, unavailable],
+    [rehash(updateExecution(successReady, { errorCode: false })), false, unavailable],
+    [rehash(updateExecution(successReady, { stderr: null })), false, unavailable],
+    [rehash(updateExecution(successReady, { forged: true })), false, unavailable],
+    [rehash(updateCommand(successReady, { missionId: 'mcp-session-foreign' })), false, unavailable],
+    [rehash(updatePlan(successReady, { expectedMain: 'b'.repeat(40) })), false, unavailable],
+    [{ ...owner, contentText: 'contradictory' }, false, unavailable],
+    [updateExecution(owner, { signal: null }), false, unavailable],
+    [updateExecution(owner, { errorCode: false }), false, unavailable],
+    [updateExecution(owner, { stderr: null }), false, unavailable],
+    [updateExecution(owner, { forged: true }), false, unavailable],
     ...failures.map((row, index) => [row, false, 'CHAT_TUNNEL_' + failureNames[index], !conclusive.has(22 + index)]),
     [updatePlan(owner, { expectedMain: 'b'.repeat(40) }), false, unavailable],
     [updatePlan(owner, { processId: 'foreign' }), false, unavailable],
@@ -429,7 +472,7 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
       }, 200, rpc.configSession ?? sessionId);
       if (msg.method === 'tools/call' && msg.params?.name === 'maintenance_action') {
         outbound.push(msg.params.arguments);
-        return respond({ jsonrpc: '2.0', id: rpc.id ?? 4, result: {
+        return respond({ jsonrpc: rpc.jsonrpc ?? '2.0', id: rpc.id ?? 4, result: {
           isError: rpc.isError ?? (maintenance?.ok === false),
           structuredContent: { structuredContent: maintenance },
         } }, 200, rpc.session ?? sessionId);

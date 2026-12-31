@@ -4810,6 +4810,9 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     const configOwnerBound = configCall.sessionId === sessionId && configCall.body?.jsonrpc === '2.0'
       && configCall.body.id === 3 && configCall.body.result?.isError === false
       && configEnvelope.schemaVersion === 'stephanos.sovereign-commander.v1'
+      && !Object.hasOwn(configEnvelope, 'blocker')
+      && configEnvelope.receiptRequired === true && configEnvelope.vendorMeterRequired === false
+      && configEnvelope.externalSaasRelayRequired === false
       && configCommand?.schemaVersion === configEnvelope.schemaVersion
       && configCommand.operation === 'GET_CONFIG' && configCommand.dispatchAllowed === true
       && configCommand.plan?.kind === 'config' && internalCommandId(configCommand.commandId)
@@ -4818,30 +4821,47 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
         operation: configCommand.operation, plan: configCommand.plan,
         contentText: configEnvelope.contentText, structuredContent: configEnvelope.structuredContent,
       })).digest('hex');
-    const failureBound = failure
-      && actionCall.sessionId === sessionId && actionCall.body?.jsonrpc === '2.0'
-      && actionCall.body.id === 4 && actionCall.body.result?.isError === true
-      && envelope.schemaVersion === 'stephanos.sovereign-commander.v1'
+    const actionOwnerBound = actionCall.sessionId === sessionId && actionCall.body?.jsonrpc === '2.0'
+      && actionCall.body.id === 4
+      && envelope?.schemaVersion === 'stephanos.sovereign-commander.v1'
       && command?.schemaVersion === envelope.schemaVersion
       && command.operation === 'MAINTENANCE_ACTION' && command.dispatchAllowed === true
       && configOwnerBound && command.missionId === configCommand.missionId
       && internalCommandId(command.commandId) && command.commandId !== configCommand.commandId
       && command.plan?.kind === 'fixed-process' && command.plan.processId === remoteAction
-      && command.plan.expectedMain === shape.expectedHead
+      && command.plan.expectedMain === shape.expectedHead;
+    // This fixed child returns exactly six execution fields. Its success and
+    // failure contentText are both the same bounded projection of raw output.
+    const exactExecution = execution && typeof execution === 'object' && !Array.isArray(execution)
+      && Reflect.ownKeys(execution).length === 6
+      && ['ok', 'status', 'signal', 'errorCode', 'stdout', 'stderr'].every(key => Object.hasOwn(execution, key))
+      && execution.signal === '' && execution.errorCode === ''
+      && typeof execution.stdout === 'string' && execution.stdout.length <= 16 * 1024
+      && typeof execution.stderr === 'string' && execution.stderr.length <= 16 * 1024
+      && envelope.contentText === [execution.stdout, execution.stderr].filter(Boolean).join('\n').slice(0, 16 * 1024);
+    const failureBound = failure && actionOwnerBound && exactExecution
+      && actionCall.body.result?.isError === true
       && envelope.ok === false && execution.ok === false
       && !Object.hasOwn(envelope, 'proofHash')
       && execution.status === 22 + failureCodes.indexOf(failure[1])
-      && !execution.signal && !execution.errorCode
       && (conclusivePreflight
         ? envelope.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_FAILED'
           && envelope.blocker === 'fixed-process-exit-' + execution.status
         : custodyHeld);
-    if (envelope?.command?.plan?.processId !== remoteAction
-        || envelope.command.plan.expectedMain !== shape.expectedHead || envelope.ok !== true
-        || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
-        || typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash)
-        || execution.status !== 0 || execution.signal || execution.errorCode
-        || !/^OPENCLAW_CHAT_TUNNEL_V1=LOCAL_(ALREADY_READY|RECOVERED)$/.test(marker)) {
+    const successBound = actionOwnerBound && exactExecution && actionCall.body.result?.isError === false
+      && envelope.ok === true && execution.ok === true
+      && envelope.finalVerdict === 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+      && !Object.hasOwn(envelope, 'blocker')
+      && envelope.receiptRequired === true && envelope.vendorMeterRequired === false
+      && envelope.externalSaasRelayRequired === false
+      && execution.status === 0
+      && /^OPENCLAW_CHAT_TUNNEL_V1=LOCAL_(ALREADY_READY|RECOVERED)$/.test(marker)
+      && envelope.proofHash === createHash('sha256').update(JSON.stringify({
+        commandId: command.commandId, missionId: command.missionId,
+        operation: command.operation, plan: command.plan,
+        contentText: envelope.contentText, structuredContent: envelope.structuredContent,
+      })).digest('hex');
+    if (!successBound) {
       return fail('CHAT_TUNNEL_RECOVERY_UNPROVEN', { remoteAction,
         finalVerdict: failureBound ? 'CHAT_TUNNEL_' + failure[1] : 'CHAT_TUNNEL_PROOF_UNAVAILABLE',
         retryAllowed: false, ...(failureBound && custodyHeld ? { maintenanceCustodyHeld: true } : {}),
