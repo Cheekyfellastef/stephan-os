@@ -56,8 +56,13 @@ function Get-BackendWakeObservation($Response, [int]$ExitCode) {
             $Response.ok -isnot [bool] -or
             -not (($ExitCode -eq 0 -and $Response.ok -and $Response.finalVerdict -ceq 'BATTLE_BRIDGE_REMOTE_ACCESS_RECOVERY_DISPATCHED') -or
                 ($ExitCode -eq 1 -and -not $Response.ok -and $Response.finalVerdict -ceq 'OPENCLAW_BATTLE_BRIDGE_RECOVERY_BLOCKED'))) { return $unknown }
-        $row = $Response.remoteAccessStack.recovery.components.backend
-        if ($row.ok -isnot [bool] -or $row.startRequested -isnot [bool]) { return $unknown }
+        $recovery = $Response.remoteAccessStack.recovery
+        if ($Response.startRequested -isnot [bool] -or $recovery.ok -isnot [bool] -or
+            $recovery.startRequested -isnot [bool] -or $recovery.ok -ne $Response.ok -or
+            $recovery.startRequested -ne $Response.startRequested) { return $unknown }
+        $row = $recovery.components.backend
+        if ($row.ok -isnot [bool] -or $row.startRequested -isnot [bool] -or
+            ($row.startRequested -and -not $recovery.startRequested)) { return $unknown }
         $coalesced = $row.PSObject.Properties['backendWakeCoalesced']
         $listener = $row.PSObject.Properties['listenerOwnershipVerified']
         if ($null -ne $coalesced -or $null -ne $listener) {
