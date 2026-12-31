@@ -584,8 +584,9 @@ test('reader bootstrap physically holds reviewed bytes and ancestors and refuses
     assert.equal(terminal.status,22,terminal.stderr);
     assert.match(terminal.stdout.trim(),/^READER_TERMINAL_V1=[a-f0-9]{64}:[0-9]+:22$/);
     const pending=run(script.replace(launch,String.raw`
-      $child=Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 2'
-      $global:LASTEXITCODE=0`));
+      $child=Start-Process -PassThru -WorkingDirectory $PSHOME -WindowStyle Hidden -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 2'
+      $global:LASTEXITCODE=0`).replace('foreach ($handle in $held)',
+      'if ($child -and !$child.WaitForExit(10000)) { throw \'FIXTURE_TIMEOUT\' }; foreach ($handle in $held)'));
     assert.equal(pending.status,23,pending.stderr);
     assert.equal(pending.stdout.trim(),'READER_INSTALL_V1=UNKNOWN_NO_REPLAY');
     await rename(target,target+'.old');
