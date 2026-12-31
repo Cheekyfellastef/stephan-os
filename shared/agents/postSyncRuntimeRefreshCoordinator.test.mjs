@@ -11,6 +11,8 @@ import {
   projectPostSyncSovereignRelayProof,
   projectPostSyncTargetFailureHistory,
   projectPostSyncGovernorWatchdogRefusal,
+  projectPostSyncTransitionWatchdogRefusal,
+  projectPostSyncTransitionRefusalObservation,
   reducePostSyncTargetFailureHistory as reduceTargetFailureHistory,
 } from './postSyncRuntimeRefreshCoordinator.mjs';
 import { collectPostSyncRefreshDebt, projectPostSyncSovereignRelayProof as projectSyncPolicyRelayProof }
@@ -3558,4 +3560,73 @@ test('adopting only Button Two inert fixtures executes no runtime target',async 
   assert.equal(result.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
   assert.deepEqual(result.results,[]);
   assert.deepEqual(calls,[]);
+});
+
+test('transition mutex refusal is exact source/time/exit-bound, never owner or execution authority',async()=>{
+  const targetId=POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER, nowMs=Date.now();
+  const source={watchdogSourceBlob:'d'.repeat(40),invocationStartedAtUtc:new Date(nowMs-1000).toISOString(),
+    observedAtUtc:new Date(nowMs).toISOString()};
+  const raw={schemaVersion:'stephanos.sovereign-commander-watchdog.v1',taskName:'Stephanos Sovereign Commander',
+    healthy:false,daemonHealthy:false,handoffCompleted:false,handoffDisposition:'NO_HANDOFF_PROOF',
+    blocker:'SOVEREIGN_COMMANDER_TRANSITION_BUSY',runtimeActivationGranted:false,sourceMutationAllowed:false,
+    arbitraryShellAllowed:false,pcRestartAllowed:false,finalVerdict:'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED',
+    transitionObservation:'CONTENDED',privateValue:'DO_NOT_PROJECT'};
+  const exit={status:2,exitedNormally:true};
+  const accept=(payload=raw,result=exit,after=B,evidence=source)=>projectPostSyncTransitionWatchdogRefusal(payload,result,B,after,evidence);
+  for(const stage of ['CONTENDED','ABANDONED','ACQUISITION_ERROR']){
+    const observation=accept({...raw,transitionObservation:stage});
+    assert.equal(observation?.stage,stage);assert.equal(observation.executionAuthority,false);
+    assert.equal(observation.diagnosticOnly,true);assert.equal(JSON.stringify(observation).includes('DO_NOT_PROJECT'),false);
+  }
+  for(const extra of [{transitionObservation:'ACQUIRED'},{transitionObservation:'contended'},{transitionObservation:null},
+    {transitionObservation:['CONTENDED']},{handoffCompleted:true},{runtimeActivationGranted:true},
+    {sourceMutationAllowed:true},{arbitraryShellAllowed:true},{pcRestartAllowed:true},{blocker:'OTHER'},{healthy:true}]){
+    assert.equal(accept({...raw,...extra}),null);
+  }
+  assert.equal(accept(raw,{...exit,status:4}),null);
+  assert.equal(accept(raw,{...exit,exitedNormally:false}),null);
+  assert.equal(accept(raw,exit,A),null);
+  assert.equal(accept(raw,exit,B,{...source,watchdogSourceBlob:'bad'}),null);
+  let getterCalls=0;const accessor={...raw};Object.defineProperty(accessor,'transitionObservation',{get(){getterCalls++;return 'CONTENDED'}});
+  assert.equal(accept(accessor),null);
+  assert.equal(accept(new Proxy(raw,{get(){getterCalls++;throw Error('unexpected')} })),null);assert.equal(getterCalls,0);
+  const refusal=accept(), result={ok:false,exactHeadProofOk:false,sourceHead:B,targetId,watchdogExitStatus:2,
+    blocker:raw.blocker,handoffCompleted:false,freshProcessLoaded:false,handoffDisposition:'NO_HANDOFF_PROOF',
+    transitionRefusalObservation:refusal};
+  const plan={targetIds:[targetId],governorRefreshRequired:true};
+  const opts={expectedSourceHead:B,observedAtUtc:new Date(nowMs+100).toISOString(),nowMs:nowMs+100,targetId,result,failureKind:'RESULT_UNPROVEN'};
+  const projection=entry=>buildPostSyncRefreshProjection({ok:false,plan,results:[entry]},{beforeHead:A,afterHead:B});
+  assert.deepEqual(projection(result).resultTargets[0].transitionRefusalObservation,refusal);
+  assert.equal(postSyncRefreshTargetResultPass(result,{targetId,plan,expectedHead:B}),false);
+  const history=reduceTargetFailureHistory(null,opts);
+  assert.deepEqual(history.failures[0].transitionRefusalObservation,refusal);
+  assert.deepEqual(projectPostSyncTargetFailureHistory(history,{expectedSourceHead:B,nowMs:nowMs+86400000}),history);
+  assert.equal(projectPostSyncTargetFailureHistory(history,{expectedSourceHead:A,nowMs:nowMs+100}),null);
+  assert.deepEqual(reduceTargetFailureHistory(history,{...opts,result:{...result,resumed:true}}),history);
+  assert.equal(reduceTargetFailureHistory(history,{...opts,failureKind:'',result:{...pass(B),blocker:''}}).failures.length,0);
+  for(const bad of [{resumed:true},{ok:true},{exactHeadProofOk:true},{watchdogExitStatus:4},{sourceHead:A},
+    {blocker:'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN'},{handoffCompleted:true},{freshProcessLoaded:true},
+    {handoffDisposition:'VERIFIED_THIS_INVOCATION'},{handoffCompleted:undefined},{governorProof:{}},{sovereignRelayProof:{}},
+    {governorRefusalObservation:{}}]){
+    assert.equal(projection({...result,...bad}).resultTargets[0].transitionRefusalObservation,undefined);
+  }
+  const foreign={...result,targetId:POST_SYNC_REFRESH_TARGETS.UI_4173};
+  assert.equal(reduceTargetFailureHistory(null,{...opts,result:foreign}).failures[0].transitionRefusalObservation,undefined);
+  let checkpoint;
+  const normalized=await executePostSyncRefreshPlan({beforeHead:A,afterHead:B,
+    changedPaths:['scripts/windows/status-stephanos-core-daemon.ps1'],
+    adapters:{refreshSovereignCommander:async()=>foreign},
+    onTargetComplete:async (rows, observation)=>{checkpoint=observation;}});
+  assert.equal(normalized.ok,false);assert.equal(normalized.blocker,raw.blocker);
+  assert.equal(normalized.results[0].targetId,targetId);assert.equal(normalized.results[0].transitionRefusalObservation,null);
+  assert.equal(projection(normalized.results[0]).resultTargets[0].transitionRefusalObservation,undefined);
+  assert.equal(reduceTargetFailureHistory(null,{...opts,result:checkpoint.result}).failures[0].transitionRefusalObservation,undefined);
+  for(const bad of [{...refusal,stage:'PRIVATE_RAW'},{...refusal,raw:'PRIVATE_RAW'},{...refusal,executionAuthority:true},
+    {...refusal,watchdogSourceBlob:'bad'},{...refusal,sourceAttribution:'LOADED_RUNTIME_PROVED'},
+    {...refusal,invocationStartedAtUtc:new Date(nowMs-126000).toISOString()},
+    {...refusal,observedAtUtc:new Date(nowMs+120000).toISOString()},
+    {...refusal,invocationStartedAtUtc:'2000-01-01T00:00:00.000Z',observedAtUtc:'2000-01-01T00:00:01.000Z'}]){
+    assert.equal(projectPostSyncTransitionRefusalObservation(bad,B,{nowMs:nowMs+100}),null);
+    assert.equal(projection({...result,transitionRefusalObservation:bad}).resultTargets[0].transitionRefusalObservation,undefined);
+  }
 });
