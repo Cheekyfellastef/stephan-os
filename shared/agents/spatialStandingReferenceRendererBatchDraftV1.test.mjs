@@ -1,3 +1,4 @@
+import '../../tests/fixtures/spatial-standing-reference-normal-entry.mock.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
