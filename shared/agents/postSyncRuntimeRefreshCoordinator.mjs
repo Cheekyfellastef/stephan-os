@@ -563,6 +563,8 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/battle-bridge-mobile-install-enrollment-bootstrap-v1.mjs',
   'scripts/battle-bridge-mobile-install-enrollment-review-v1.mjs',
   'scripts/battle-bridge-mobile-partial-preservation-review-v1.mjs',
+  // Exact #3505 offline retirement preparation; no live retirement authority.
+  'scripts/battle-bridge-mobile-key-retirement-review-v1.mjs',
   'scripts/windows/SovereignMobileInstallAnchorV1.cs',
   'scripts/windows/SovereignMobileInstallAssertionV1.cs',
   'scripts/windows/SovereignMobileInstallEnrollmentV1.cs',
@@ -576,9 +578,14 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/windows/SovereignMobileInstallRequestsV1.cs',
   'scripts/windows/install-battle-bridge-mobile-installer-v1.ps1',
   'scripts/windows/preserve-battle-bridge-mobile-partial-v1.ps1',
+  // Separate attended exact-key retirement; post-sync never invokes it.
+  'scripts/windows/retire-battle-bridge-mobile-key-v1.ps1',
   // Exact test-only consumers; no scripts/fixtures or native-source wildcard.
   'scripts/fixtures/mobile-device-pairing-v1.mjs',
   'scripts/fixtures/sovereign-mobile-installer-native-source-v1.mjs',
+  // Isolated attended administrator fixture generator/harness, not production setup.
+  'scripts/fixtures/prepare-mobile-enrollment-windows-phase-v2.mjs',
+  'scripts/windows/test-mobile-enrollment-windows-phase-v2.ps1',
   'scripts/windows/test-sovereign-fixed-runtime-job-v1.ps1',
   'scripts/fixtures/sovereign-fixed-runtime-adoption-parent-fixture-v1.mjs',
   'scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs',
