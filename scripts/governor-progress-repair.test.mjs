@@ -2129,3 +2129,124 @@ test('attended observer request parses in Windows PowerShell without launching o
     assert.equal(parsed.status,0,parsed.stderr);
   }
 });
+
+
+test('governor refusal projection is closed, diagnostic-only and bound to existing lifecycle output',()=>{
+  const recovery=governor.slice(governor.indexOf('function Invoke-GovernorHeldProbeRecoveryV1 {'),governor.indexOf('# One cross-process owner'));
+  const inventory=caretaker.slice(caretaker.indexOf('function Get-VrResourceGovernorProcesses {'),caretaker.indexOf('function Test-VrResourceGovernorProcessIdentity {'));
+  const projection=caretaker.slice(caretaker.indexOf('function ConvertTo-VrResourceGovernorRefusalStageV1 {'),caretaker.indexOf('function Invoke-VrResourceGovernorLifecycle {'));
+  const lifecycle=caretaker.slice(caretaker.indexOf('function Invoke-VrResourceGovernorLifecycle {'),caretaker.indexOf('function Invoke-VrResourceGovernorObservedLifecycle {'));
+  assert.equal((recovery.match(/Get-GovernorProbeCandidatesV1 \$clock/g)||[]).length,3);
+  assert.equal((inventory.match(/Get-CimInstance Win32_Process/g)||[]).length,1);
+  assert.match(recovery,/governorRecoveryRefusalStageV1 = 'RECOVERY_EPOCH'[\s\S]*Get-GovernorNativeEpochV1/);
+  assert.match(recovery,/governorRecoveryRefusalStageV1 = 'RECOVERY_EMPTY_RESTRICTIVE_PENDING'\s+return \$false/);
+  assert.match(recovery,/governorRecoveryRefusalStageV1 = 'NONE'\s+return \$true\s+\} catch \{return \$false\}/);
+  assert.match(inventory,/vrGovernorInventoryRefusalStageV1 = 'INVENTORY_SESSION_ZERO_WITNESS'[\s\S]*Assert-GovernorSessionZeroExclusionsV1[\s\S]*vrGovernorInventoryComplete = \$true/);
+  assert.match(projection,/if \(\$Stage -cin @\([\s\S]*\)\) \{ return \$Stage \}\s+return 'UNOBSERVED'/);
+  assert.doesNotMatch(projection,/Exception|CommandLine|ProcessId|Get-Process|Get-CimInstance|Write-|Start-|Stop-|Invoke-/);
+  for (const source of [recovery,inventory]) for (const match of source.matchAll(/RefusalStageV1 = '([A-Z_]+)'/g)) assert.ok(projection.includes("'"+match[1]+"'"),match[1]);
+  assert.match(lifecycle,/if \(-not \(Invoke-GovernorHeldProbeRecoveryV1\)\) \{\s+\$result.refusalStage = ConvertTo-VrResourceGovernorRefusalStageV1 \$script:governorRecoveryRefusalStageV1\s+\$result.blocker = 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN'; return \$result/);
+  assert.match(caretaker,/vrResourceGovernorRefusalStage = \[string\]\$vrGovernorRefusalStage/);
+});
+
+test('governor refusal projection reports existing query and held-epoch refusal without exposing exceptions or starting a child',{skip:!windows},()=>{
+  const actual=run(String.raw`
+    $script:queries=0;$script:mutations=0;$script:epochCalls=0
+    function Get-CimInstance {$script:queries++;throw 'private query details'}
+    $rows=@(Get-VrResourceGovernorProcesses)
+    $queryStage=ConvertTo-VrResourceGovernorRefusalStageV1 $script:vrGovernorInventoryRefusalStageV1
+    $queryComplete=$script:vrGovernorInventoryComplete
+    function Enter-GovernorMutationOwner {return [pscustomobject]@{acquired=$true;abandoned=$false}}
+    function Exit-GovernorMutationOwner {param($Owner)}
+    function Assert-GovernorMutationOwner {}
+    function Get-VrResourceGovernorProcesses {$script:vrGovernorInventoryComplete=$true;return @()}
+    function Get-VrResourceGovernorProgress {param($Process);return [pscustomobject]@{custodyHeld=$true;updatedAtUtc='';fresh=$false}}
+    function Get-GovernorNativeEpochV1 {$script:epochCalls++;throw 'private native identity details'}
+    function Get-GovernorNativeMetadataApiV1 {$script:mutations++;throw 'unexpected next native stage'}
+    function Start-Process {$script:mutations++;throw 'unexpected child start'}
+    function Stop-VerifiedVrResourceGovernor {$script:mutations++;throw 'unexpected stop'}
+    $r=Invoke-VrResourceGovernorLifecycle -ExpectedAbsent $true -ProgressProven $false
+    [pscustomobject]@{queryStage=$queryStage;queryComplete=$queryComplete;count=$rows.Count;queries=$script:queries;
+      recoveryStage=$r.refusalStage;blocker=$r.blocker;started=$r.startRequested;stopped=$r.stopped;
+      epochCalls=$script:epochCalls;mutations=$script:mutations;unknown=(ConvertTo-VrResourceGovernorRefusalStageV1 'private native identity details');
+      wrongCase=(ConvertTo-VrResourceGovernorRefusalStageV1 'recovery_epoch')} | ConvertTo-Json -Compress
+`,[governor,caretaker]);
+  assert.deepEqual(actual,{queryStage:'INVENTORY_QUERY',queryComplete:false,count:0,queries:1,
+    recoveryStage:'RECOVERY_EPOCH',blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN',
+    started:false,stopped:0,epochCalls:1,mutations:0,unknown:'UNOBSERVED',wrongCase:'UNOBSERVED'});
+});
+
+
+test('governor diagnostic stage is bound to its own lifecycle result, including cleanup and final deadline',()=>{
+  const observation=caretaker.slice(caretaker.indexOf('function Invoke-VrResourceGovernorObservedLifecycle {'),caretaker.indexOf('\nfunction ',caretaker.indexOf('function Invoke-VrResourceGovernorObservedLifecycle {')+1));
+  const inventory=caretaker.slice(caretaker.indexOf('function Get-VrResourceGovernorProcesses {'),caretaker.indexOf('function Test-VrResourceGovernorProcessIdentity {'));
+  assert.match(observation,/if \(\$attempt -eq 0\) \{ \$result.refusalStage = if \(-not \$script:vrGovernorInventoryComplete\)/);
+  assert.equal((observation.match(/\$result\.refusalStage\s*=/g)||[]).length,1);
+  assert.match(observation,/if \(\$retryClock.Elapsed.TotalMilliseconds -ge 12000\) \{\s+if \(\$attempt -eq 0\) \{[^\n]+'OBSERVATION_RETRY_DEADLINE'[^\n]+\n\s+return \$result\s+\}\s+\$result = Invoke-VrResourceGovernorLifecycle/);
+  assert.match(inventory,/if\(\$denied.Count -gt 0\)\{\s+\$script:vrGovernorInventoryRefusalStageV1 = 'INVENTORY_SESSION_ZERO_WITNESS'\s+Assert-GovernorSessionZeroExclusionsV1[^\n]+\n\s+\}\s+\$script:vrGovernorInventoryRefusalStageV1 = 'INVENTORY_FINAL_DEADLINE'\s+Assert-GovernorCensusDeadlineV1/);
+  assert.match(caretaker,/if \(\$result.refusalStage -ceq 'RECOVERY_OWNER'\) \{\s+\$result.refusalStage = if \(\$script:governorRecoveryRefusalStageV1 -cin @\('NONE','RECOVERY_EMPTY_RESTRICTIVE_PENDING'\)\) \{ 'RECOVERY_CLEANUP' \}/);
+});
+
+test('caretaker timeout after BUSY retains that result stage, not a later incomplete census',{skip:!windows},()=>{
+  const r=run(caretakerObservationFixture+String.raw`
+    function Get-VrResourceGovernorProcesses {
+      $script:observations++
+      if($script:observations -eq 1){$script:vrGovernorInventoryComplete=$true;return @()}
+      $script:vrGovernorInventoryComplete=$false
+      $script:vrGovernorInventoryRefusalStageV1='INVENTORY_METADATA'
+      [Threading.Thread]::Sleep(12020)
+      return @()
+    }
+    function Invoke-VrResourceGovernorLifecycle {
+      $script:lifecycleCalls++
+      [pscustomobject]@{blocker='SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_BUSY';refusalStage='BUSY';restartRequested=$false;startRequested=$false;stopped=0;startedPid=0;baseline=''}
+    }
+    $r=Invoke-VrResourceGovernorObservedLifecycle
+    [pscustomobject]@{blocker=$r.blocker;stage=$r.refusalStage;calls=$script:lifecycleCalls;observations=$script:observations;sleeps=$script:sleeps}|ConvertTo-Json -Compress
+`,[caretaker]);
+  assert.deepEqual(r,{blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_BUSY',stage:'BUSY',calls:1,observations:2,sleeps:1});
+});
+
+test('completed census followed by slow progress wait reports observation deadline, not inventory refusal',{skip:!windows},()=>{
+  const r=run(caretakerObservationFixture+String.raw`
+    $script:waits=0
+    function Test-VrResourceGovernorProcessCurrent {param($Process) return $true}
+    function Wait-VrResourceGovernorProgress {param($Process,$After);$script:waits++;[Threading.Thread]::Sleep(12020);return $false}
+    function Invoke-VrResourceGovernorLifecycle {$script:lifecycleCalls++;throw 'unexpected mutation lifecycle'}
+    $r=Invoke-VrResourceGovernorObservedLifecycle
+    [pscustomobject]@{blocker=$r.blocker;stage=$r.refusalStage;calls=$script:lifecycleCalls;observations=$script:observations;waits=$script:waits;sleeps=$script:sleeps;complete=$script:vrGovernorInventoryComplete;restart=$r.restartRequested;start=$r.startRequested;stopped=$r.stopped;pid=$r.startedPid}|ConvertTo-Json -Compress
+`,[caretaker]);
+  assert.deepEqual(r,{blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN',stage:'OBSERVATION_RETRY_DEADLINE',calls:0,observations:1,waits:1,sleeps:0,complete:true,restart:false,start:false,stopped:0,pid:0});
+});
+
+test('governor clean and cleanup-exception lifecycle stages preserve exact original outcomes',{skip:!windows},()=>{
+  const r=run(String.raw`
+    $script:mutations=0;$script:held=$true
+    function Enter-GovernorMutationOwner {return [pscustomobject]@{acquired=$true;abandoned=$false}}
+    function Exit-GovernorMutationOwner {param($Owner)}
+    $process=[pscustomobject]@{ProcessId=42;CreationDate=[DateTime]::UtcNow.AddMinutes(-1)}
+    function Get-VrResourceGovernorProcesses {$script:vrGovernorInventoryComplete=$true;return @($process)}
+    function Get-VrResourceGovernorProgress {param($Process);return [pscustomobject]@{custodyHeld=$script:held;updatedAtUtc=[DateTime]::UtcNow.ToString('o');fresh=$true}}
+    function Invoke-GovernorHeldProbeRecoveryV1 {try{$script:governorRecoveryRefusalStageV1='NONE';return $true}finally{throw 'private cleanup exception'}}
+    function Test-VrResourceGovernorProcessCurrent {param($Process) return $true}
+    function Start-Process {$script:mutations++;throw 'unexpected start'}
+    function Stop-VerifiedVrResourceGovernor {$script:mutations++;throw 'unexpected stop'}
+    $cleanup=Invoke-VrResourceGovernorLifecycle -ExpectedProcess $process -ProgressProven $true
+    $script:held=$false
+    $healthy=Invoke-VrResourceGovernorLifecycle -ExpectedProcess $process -ProgressProven $true
+    [pscustomobject]@{cleanupBlocker=$cleanup.blocker;cleanupStage=$cleanup.refusalStage;healthyBlocker=$healthy.blocker;healthyStage=$healthy.refusalStage;mutations=$script:mutations}|ConvertTo-Json -Compress
+`,[governor,caretaker]);
+  assert.deepEqual(r,{cleanupBlocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_START_FAILED',cleanupStage:'RECOVERY_CLEANUP',healthyBlocker:'',healthyStage:'NONE',mutations:0});
+});
+
+test('final inventory deadline without denied rows is not a Session 0 witness refusal',{skip:!windows},()=>{
+  const r=run(String.raw`
+    $script:checks=0;$script:witness=0;$script:queries=0
+    function Get-CimInstance {$script:queries++;return @()}
+    function Assert-GovernorCensusDeadlineV1 {param($Observation);$script:checks++;if($script:checks -eq 4){throw 'private expiry text'}}
+    function Assert-GovernorSessionZeroExclusionsV1 {$script:witness++;throw 'unexpected witness'}
+    $rows=@(Get-VrResourceGovernorProcesses)
+    [pscustomobject]@{complete=$script:vrGovernorInventoryComplete;stage=$script:vrGovernorInventoryRefusalStageV1;count=$rows.Count;checks=$script:checks;witness=$script:witness;queries=$script:queries}|ConvertTo-Json -Compress
+`,[governor,caretaker]);
+  assert.deepEqual(r,{complete:false,stage:'INVENTORY_FINAL_DEADLINE',count:0,checks:4,witness:0,queries:1});
+});
