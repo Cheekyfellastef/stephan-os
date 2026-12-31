@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import './mission-worker-probe-legacy-heartbeat.test.mjs';
 
 import {
   APPROVED_WORKER_TASK,
