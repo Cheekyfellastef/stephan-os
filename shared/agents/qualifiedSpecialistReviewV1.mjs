@@ -1102,7 +1102,9 @@ const governorRefusalReviewTarget=Object.freeze({
     "scripts/windows/run-vr-resource-governor.ps1"
   ]
 });
-const lifeboatWakeReviewTarget=Object.freeze({
+// Historical unadmitted scope: App findings on its integrated head required correction.
+// Keep its identity for audit only; targetFor never selects this retired record.
+const historicalLifeboatWakeReviewTarget=Object.freeze({
   "prNumber": 3835,
   "branch": "dot/lifeboat-backend-wake-coalescing-20261230",
   "sourceHead": "5a8bc3a188a0804200c7f3e21c2f601082750a97",
@@ -1118,16 +1120,155 @@ const lifeboatWakeReviewTarget=Object.freeze({
     "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
   ]
 });
+// Corrected source-only scope on the exact current protected qualification base.
+// Retired corrected scope consumed by the subsequent App finding; audit only.
+const historicalCorrectedLifeboatWakeReviewTarget=Object.freeze({
+  "prNumber": 3835,
+  "branch": "dot/lifeboat-backend-wake-coalescing-20261230",
+  "sourceHead": "9099e86171f951a1b0e41a7ace56db07b7c275f3",
+  "qualificationBase": "2e53022d721a6680fc02bad081865efd9e1b3de4",
+  "files": [
+    "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs",
+    "scripts/windows-launcher-defaults.test.mjs",
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ],
+  "paths": [
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ]
+});
+// Exact corrected P2 revision, source-only.
+const lifeboatWakeReviewTarget=Object.freeze({
+  "prNumber": 3835,
+  "branch": "dot/lifeboat-backend-wake-coalescing-20261230",
+  "sourceHead": "3311dc1442681587c7e20c4786eba28e869fbf91",
+  "qualificationBase": "5f40cd9dfb559a26e5ff1c94ac9232ce3b434042",
+  "files": [
+    "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs",
+    "scripts/windows-launcher-defaults.test.mjs",
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ],
+  "paths": [
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ]
+});
 const openClawTunnelReviewSubject="#1506 corrected existing-alias OpenClaw Chat tunnel recovery qualified Windows-authority specialist review for #3719.";
-const lifeboatWakeReviewSubject="#1814 bounded automatic Lifeboat backend wake coalescing qualified Windows-authority specialist review for #3835.";
+// Retired subject (never admitted by the corrected scope): #1814 bounded automatic Lifeboat backend wake coalescing qualified Windows-authority specialist review for #3835.
+// Retired corrected subject: #3835 one-time corrected automatic Lifeboat backend wake coalescence qualified Windows-authority specialist source review.
+const lifeboatWakeReviewSubject="#3835 one-time corrected partial-failure aggregate Lifeboat backend wake coalescence qualified Windows-authority specialist source review.";
 const governorRefusalReviewSubject="#3709 bounded governor refusal diagnostic qualified Windows-authority specialist review for #3874.";
 const dualScopedReviewStart=Date.parse('2026-12-31T11:48:23Z');
 const dualScopedReviewEnd=Date.parse('2027-01-01T11:48:23Z');
 const correctedTunnelReviewStart=Date.parse('2026-12-31T13:29:53Z');
 const correctedTunnelReviewEnd=Date.parse('2027-01-01T13:29:53Z');
-const lifeboatWakeReviewStart=Date.parse('2026-12-31T13:29:53Z');
-const lifeboatWakeReviewEnd=Date.parse('2027-01-01T13:29:53Z');
-const targetFor = number => number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+// The retired window 2026-12-31T13:29:53Z–2027-01-01T13:29:53Z is not carried forward.
+const lifeboatWakeReviewStart=Date.parse('2026-12-31T17:07:40Z');
+const lifeboatWakeReviewEnd=Date.parse('2027-01-01T17:07:40Z');
+// #1506: source review only for the single protected policy successor of #3886.
+const readerInstallTarget=Object.freeze({
+  "prNumber": 3886,
+  "branch": "codex/1506-guarded-reader-install",
+  "sourceHead": "94111d917346432d9784aef8f577ad2a97d37e6a",
+  "qualificationBase": "0f23cd52ca668de5e326bea6c3cd99e63b882419",
+  "files": [
+    "scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs",
+    "scripts/sovereign-commander-http.mjs",
+    "scripts/sovereign-commander-mcp.mjs",
+    "scripts/windows/install-openclaw-history-reader.ps1",
+    "shared/agents/sovereignCommanderRemoteMailboxV1.mjs",
+    "shared/agents/sovereignCommanderV1.mjs",
+    "shared/agents/sovereignCommanderWindows.test.mjs",
+    "shared/agents/sovereignReaderInstall.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/install-openclaw-history-reader.ps1"
+  ]
+});
+const readerInstallSubject='#1506 one-time exact corrected private reader installation route qualified Windows-authority specialist review for #3886.';
+const readerInstallStart=Date.parse('2026-12-31T20:15:47Z');
+const readerInstallEnd=Date.parse('2027-01-01T20:15:47Z');
+// #3505: exact source review only; no administrator or live retirement authority.
+const mobileInstallTarget=Object.freeze({
+  "prNumber": 3505,
+  "branch": "fix/1814-caravan-protected-windows-installer-v1",
+  "sourceHead": "51c0843f3d56c4d6c75a5aacb2ffa88a7b61a70d",
+  "qualificationBase": "8791c2c4c3bd0a2fa31ca4b88c1c9103d2e0c3f7",
+  "files": [
+    "docs/architecture/caravan-mobile-installation-source-slice-v1.md",
+    "scripts/battle-bridge-mobile-enrollment-authorization-v2.test.mjs",
+    "scripts/battle-bridge-mobile-install-enrollment-bootstrap-v1.test.mjs",
+    "scripts/battle-bridge-mobile-key-retirement-review-v1.mjs",
+    "scripts/battle-bridge-mobile-key-retirement-v1.test.mjs",
+    "scripts/fixtures/prepare-mobile-enrollment-windows-phase-v2.mjs",
+    "scripts/sovereign-core-job-custody-native.test.mjs",
+    "scripts/windows/SovereignMobileInstallAnchorV1.cs",
+    "scripts/windows/SovereignMobileInstallAssertionV1.cs",
+    "scripts/windows/SovereignMobileInstallEnrollmentV1.cs",
+    "scripts/windows/SovereignMobileInstallEntryV1.cs",
+    "scripts/windows/SovereignMobileInstallProvisioningV1.cs",
+    "scripts/windows/install-battle-bridge-mobile-installer-v1.ps1",
+    "scripts/windows/preserve-battle-bridge-mobile-partial-v1.ps1",
+    "scripts/windows/retire-battle-bridge-mobile-key-v1.ps1",
+    "scripts/windows/test-mobile-enrollment-windows-phase-v2.ps1"
+  ],
+  "paths": [
+    "scripts/windows/SovereignMobileInstallAnchorV1.cs",
+    "scripts/windows/SovereignMobileInstallAssertionV1.cs",
+    "scripts/windows/SovereignMobileInstallEnrollmentV1.cs",
+    "scripts/windows/SovereignMobileInstallEntryV1.cs",
+    "scripts/windows/SovereignMobileInstallProvisioningV1.cs",
+    "scripts/windows/install-battle-bridge-mobile-installer-v1.ps1",
+    "scripts/windows/preserve-battle-bridge-mobile-partial-v1.ps1",
+    "scripts/windows/retire-battle-bridge-mobile-key-v1.ps1",
+    "scripts/windows/test-mobile-enrollment-windows-phase-v2.ps1"
+  ]
+});
+const mobileInstallSubject="#3505 one-time exact mobile enrollment, preservation and key retirement qualified Windows-authority specialist source review.";
+const mobileInstallStart=Date.parse('2026-12-31T15:39:56Z');
+const mobileInstallEnd=Date.parse('2027-01-01T15:39:56Z');
+// Exact #3894 closed diagnostic projection; never another runtime or recovery scope.
+const coreDiagnosticTarget=Object.freeze({
+  "prNumber": 3894,
+  "branch": "dot/2593-core-diagnostic-projection-20261231",
+  "sourceHead": "b9b193a7809464ebecde5aaba33e5a69e0a73c72",
+  "qualificationBase": "92a1aab03411587091ef9705d23ba19a856240d7",
+  "files": [
+    "scripts/windows/status-stephanos-core-daemon.ps1",
+    "shared/agents/fixtures/stephanosCoreReviewedStatusV1.json",
+    "shared/agents/stephanosCoreProcessObservationV1.test.mjs",
+    "shared/agents/windowsAuthorityStephanosCoreDaemonReviewV1.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/status-stephanos-core-daemon.ps1"
+  ]
+});
+const coreDiagnosticSubject="#3894 one-time exact closed Core inventory diagnostic qualified Windows-authority specialist source review.";
+const coreDiagnosticStart=Date.parse('2026-12-31T18:22:58Z');
+const coreDiagnosticEnd=Date.parse('2027-01-01T18:22:58Z');
+// Exact #3905 source-only WhatIf refusal. Never reuse historical SID authority.
+const lifeboatWhatIfTarget=Object.freeze({
+  "prNumber": 3905,
+  "branch": "dot/1814-lifeboat-whatif-refusal-20261231",
+  "sourceHead": "5ef9d9e1f65a63ff8029cbaa8953718dfd762d5d",
+  "qualificationBase": "6d24f6445d9603cf20cbd329e9621e65f762c23d",
+  "files": [
+    "scripts/windows-launcher-defaults.test.mjs",
+    "scripts/windows/install-battle-bridge-recovery-lifeboat-v1.ps1",
+    "shared/agents/battleBridgeRecoveryLifeboatInstallV1.test.mjs",
+    "shared/agents/windowsAuthorityLifeboatPrincipalSidReviewV1.test.mjs",
+    "tests/fixtures/windows-authority-lifeboat-principal-sid/historical-87f.json"
+  ],
+  "paths": [
+    "scripts/windows/install-battle-bridge-recovery-lifeboat-v1.ps1"
+  ]
+});
+const lifeboatWhatIfSubject="#3905 one-time exact Lifeboat WhatIf refusal qualified Windows-authority specialist source review.";
+const lifeboatWhatIfStart=Date.parse('2026-12-31T19:40:56Z');
+const lifeboatWhatIfEnd=Date.parse('2027-01-01T19:40:56Z');
+const targetFor = number => number === 3905 ? lifeboatWhatIfTarget : number === 3894 ? coreDiagnosticTarget : number === 3505 ? mobileInstallTarget : number === 3886 ? readerInstallTarget : number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -1142,6 +1283,38 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===lifeboatWhatIfTarget) {
+    if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    return ['@codex review','',lifeboatWhatIfSubject,
+      "Perform a qualified Windows-authority specialist review: Review the complete exact-head diff including fixed executable provenance, effective WhatIf refusal before any path, task, staging, read or receipt operation, distinction from ordinary Confirm behavior, unchanged normal A/B bank installation, rollback, identity and custody safeguards, exact immutable historical SID evidence isolated from current installer qualification, and the actual PowerShell 5.1 inert disposable fixture. Review all five changed source and test paths. Do not infer native installation, actual bank promotion, recovery or administrator authority from hosted fixtures.",
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      "Source review only. No administrator consent, credentials or key access, bank staging or activation, task or process control, recovery execution, native installation, merge or deployment authority."].join('\n');
+  }
+  if(target===coreDiagnosticTarget) {
+    if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    return ['@codex review','',coreDiagnosticSubject,
+      "Perform a qualified Windows-authority specialist review: Review the complete exact-head diff including unchanged fixed executable and read-only status authority, closed diagnostic vocabulary and typed bounded counters, suppression of raw values and contradictory count/identity evidence, unchanged complete inventory, process owner, lock, liveness, singleton, rescue and gaming custody gates, frozen historical reviewer byte provenance isolated from the current status source, and the exact fixed PowerShell 5.1 named-function inert projection fixture. Independently assess all four changed source and test paths. Do not infer native liveness, health, same-boot exclusion, lock retirement or recovery from diagnostic fields or offline fixtures.",
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      "Source review only. No live dispatch, process or task start/stop/restart, lock retirement, administrator consent, credential or key access, signer enrollment, approval issuance, native installation, merge or deployment authority."].join('\n');
+  }
+  if(target===mobileInstallTarget) {
+    if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    return ['@codex review','',mobileInstallSubject,
+      'Perform a qualified Windows-authority specialist review: Review the complete exact-head diff including fixed executable provenance and Windows profile custody, enrollment and assertion binding, replay and user intent separation, partial-preservation identity, guarded key retirement, explicit administrator and native-phase requirements, immutable source pins, bounded isolated native fixtures, and all sixteen source paths.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No administrator consent, credential or key access, enrollment, signing, key retirement, installation, execution, merge or deployment authority.'].join('\n');
+  }
+  if(target===readerInstallTarget) {
+    if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    return ['@codex review','',readerInstallSubject,
+      'Review the complete exact-head diff, including fixed executable provenance for the Windows installer, file and ancestor pins through dispatch, trusted release and private packet identities, rollback boundary, single-action custody, no replay, safe receipt projection and inert Windows tests.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No execution, release approval, deployment, restart or merge authority.'].join('\n');
+  }
   if(target===openClawTunnelReviewTarget || target===governorRefusalReviewTarget || target===lifeboatWakeReviewTarget) {
     if((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
@@ -1150,7 +1323,7 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
     return ['@codex review','',tunnel?openClawTunnelReviewSubject:lifeboat?lifeboatWakeReviewSubject:governorRefusalReviewSubject,
       tunnel
         ? 'Review the complete exact-head diff including fixed executable provenance, the existing configured alias, narrow maintenance ownership and identity, source pinning, exclusive original custody, bounded native recovery, same-request receipt correlation, no forced restart or paid fallback, and actual inert Windows fixtures. Explicitly adjudicate the unresolved earlier settings-preservation finding (wrapper-only evidence, not private native host qualification), native remote adapter status and authentic failed/uncertain receipt projection with existing distinct HTTP transport and internal handler identities. This scope does not activate the separate private conversation reader.'
-        : lifeboat ? 'Review the complete exact-head diff including existing fixed executable and task authority, bounded 45-second automatic backend wake coalescing, exact healthy owner and actual process/listener evidence, unknown fallthrough, unchanged manual and independent recovery paths, source pins, atomic custody and distinct A/B evidence. Do not infer actual native suppression from historical eligibility or inert tests.'
+        : lifeboat ? 'Perform a qualified Windows-authority specialist review: Review the complete exact-head diff and explicitly adjudicate prior listener-identity P1 (5109938931), durable bank backend outcome P2 (5109938939), and corrected partial-failure aggregate P2 (5111088886): fixed executable and task authority, bounded 45-second automatic backend coalescing, current unique listener PID and canonical process identity/birth before and after fixed health, source/task/receipt rechecks, unknown fallthrough, unchanged manual and independent recovery, exact bank manifest, typed backend-specific outcome and coherent blocked aggregate preservation only after validated manifest-bound exit-1 response, unchanged blocked verdict, and actual runner-level native regression. Do not infer live suppression, bank promotion or installation from inert tests.'
         : 'Review the complete exact-head diff including fixed executable provenance and unchanged refusal, recovery, owner and identity guards; fixed closed stage/blocker diagnostic projection, bounded read-only source identity observation, no raw data or authority, historical timestamping and actual Windows fixtures.',
       'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
       'Source review only. No live dispatch, lock retirement, process start or restart, installer, credential, trust change, merge, deployment or private-reader activation.'].join('\n');
@@ -1261,6 +1434,10 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
 export function adjudicateFirstInstall(input) {
   const original=adjudicateQualifiedSpecialistReview({...input,codexRequired:false});
   const now=Date.now();
+  const lifeboatWhatIf=input.prNumber===3905;
+  const coreDiagnostic=input.prNumber===3894;
+  const mobileInstall=input.prNumber===3505;
+  const readerInstall=input.prNumber===3886;
   const correctedTunnelReview=input.prNumber===3719;
   const lifeboatWakeReview=input.prNumber===3835;
   const dualScopedReview=input.prNumber===3874;
@@ -1270,11 +1447,31 @@ export function adjudicateFirstInstall(input) {
   const commanderPolling=input.prNumber===3865;
   const coreObserver=input.prNumber===3864;
   const selector=input.prNumber===3858;
-  const windowStart=correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
-  const windowEnd=correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
+  const windowStart=lifeboatWhatIf?lifeboatWhatIfStart:coreDiagnostic?coreDiagnosticStart:mobileInstall?mobileInstallStart:readerInstall?readerInstallStart:correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
+  const windowEnd=lifeboatWhatIf?lifeboatWhatIfEnd:coreDiagnostic?coreDiagnosticEnd:mobileInstall?mobileInstallEnd:readerInstall?readerInstallEnd:correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
   if(!original.required || original.valid || !(now>=windowStart && now<windowEnd)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(lifeboatWhatIf) {
+    if(!verifiedIntegration(input.integration,3905,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+lifeboatWhatIfSubject)).length!==1) return original;
+  }
+  if(coreDiagnostic) {
+    if(!verifiedIntegration(input.integration,3894,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+coreDiagnosticSubject)).length!==1) return original;
+  }
+  if(mobileInstall) {
+    if(!verifiedIntegration(input.integration,3505,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+mobileInstallSubject)).length!==1) return original;
+  }
+  if(readerInstall) {
+    if(!verifiedIntegration(input.integration,3886,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+readerInstallSubject)).length!==1) return original;
+  }
   if(correctedTunnelReview || lifeboatWakeReview || dualScopedReview) {
     const subject=correctedTunnelReview?openClawTunnelReviewSubject:lifeboatWakeReview?lifeboatWakeReviewSubject:governorRefusalReviewSubject;
     if(!verifiedIntegration(input.integration,input.prNumber,input.sourceHead,input.baseSha) ||
@@ -1396,7 +1593,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
       !firstInstallRequest({...input, sourceHead:target.sourceHead,
-        ...((prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
+        ...((prNumber===3905 || prNumber===3894 || prNumber===3505 || prNumber===3886 || prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
   const cache = new Map();
   async function read(kind,id) {
     if (!gitId(id)) throw new Error('invalid Git object identity');
@@ -1427,6 +1624,16 @@ export async function verifyFirstInstallIntegration(input, readGit) {
       } else if (target.files.includes(path)) {
         if (!sameEntry(a,c) || !sameEntry(b,d) || sameEntry(c,d) ||
             d?.type !== 'blob' || d.mode !== '100644') return false;
+      } else if (prNumber===3905 && path==='tests/fixtures/windows-authority-lifeboat-principal-sid') {
+        // Only this approved absent-to-single exact historical fixture subtree.
+        // No generic new-directory exception; require every original and new pin.
+        const subtree='f2a249c59168dd2b855896e8e35b8d16af918eeb';
+        if(a!==undefined||c!==undefined||!sameEntry(b,d)||
+           ![b,d].every(e=>e?.type==='tree'&&e.mode==='040000'&&e.sha===subtree)) return false;
+        const children=await directory(subtree);
+        const leaf=children.get('historical-87f.json');
+        if(children.size!==1||leaf?.type!=='blob'||leaf.mode!=='100644'||
+           leaf.sha!=='16f0abe4278621cf21baee252d60d682b85f696b') return false;
       } else {
         const children = [a,b,c,d];
         if (!children.every(e=>e?.type==='tree' && e.mode==='040000') ||
@@ -1456,14 +1663,63 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   try {
     const commits = await Promise.all([target.qualificationBase ?? qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
     const parents = commits[3].parents;
+    if (prNumber===3905) {
+      const pinnedMain='6d24f6445d9603cf20cbd329e9621e65f762c23d';
+      const pinnedTree='1962214edfc1ebc9ef3212a982cfa3411ff2e609';
+      if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
+          commits[1].tree?.sha!=='2b832a6ad536ce94be481ff80c1ca1b764b6f0b4' ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
+    }
+    if (prNumber===3894) {
+      const pinnedMain='92a1aab03411587091ef9705d23ba19a856240d7';
+      const pinnedTree='d590ec7a214a09c5c254133fa4cbd7f3b37e1bb0';
+      if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
+          commits[1].tree?.sha!=='dc4c0477b5a0d8da55f8eab0db15f2c768b0ccd5' ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
+    }
+    if (prNumber===3505) {
+      // Exact approved source and single direct policy-only successor; all
+      // original feature postimages and unrelated protected paths preserved.
+      const pinnedMain='8791c2c4c3bd0a2fa31ca4b88c1c9103d2e0c3f7';
+      const pinnedTree='b25549e975bc188505e26e185dbecb218924cdf9';
+      if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
+          commits[1].tree?.sha!=='ee5d9f45d91ed4cd035e834a776decec06936498' ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
+    }
+    if (prNumber===3886) {
+      // Renewed exact private-reader source only; one direct policy-only successor.
+      const pinnedMain='0f23cd52ca668de5e326bea6c3cd99e63b882419';
+      const pinnedTree='e352572466dd4018c804723035983fd2af6e3776';
+      if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
+          commits[1].tree?.sha!=='ef69251779129799f982cd7006eb615d974c42bd' ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
+    }
     // The two new scopes are exact current revisions and only a direct policy-only
     // protected-base successor. Other main motion is a HOLD, not new authority.
-    if (prNumber===3719 || prNumber===3835) {
+    if (prNumber===3719) {
       // Independently scoped exact revisions share only this exact protected
       // policy-only successor fence. No arbitrary later protected main.
       const pinnedMain='19ca0b32ca2fde227d737a57c2534fde333b8b1d';
       const pinnedTree='7b59d83a5ed62570278d007f119db25a18e1d0c5';
       if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
+    }
+    if (prNumber===3835) {
+      // Corrected exact source revision only; preserve all protected paths.
+      const pinnedMain='5f40cd9dfb559a26e5ff1c94ac9232ce3b434042';
+      const pinnedTree='38eafd8adca5f2f0dbff372c5a8adecf36171e74';
+      if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
+          commits[1].tree?.sha!=='15139eb5df71547a9ade766d32bd9044fb9c5a4c' ||
           commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
           parents?.[0]?.sha!==target.sourceHead ||
           !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;

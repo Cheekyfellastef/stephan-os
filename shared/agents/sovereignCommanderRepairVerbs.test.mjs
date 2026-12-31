@@ -440,6 +440,9 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
     [owner, false, unavailable, false, { configSession: 'foreign' }],
     [owner, false, unavailable, false, { configId: 99 }],
     [owner, false, unavailable, false, { configProof: 'a'.repeat(64) }],
+    [owner, false, unavailable, false, { transportStatus: 503 }],
+    [owner, false, unavailable, false, { transportThrow: true }],
+    [owner, false, unavailable, false, { rpcError: true }],
     [{ malformed: true }, false, unavailable],
     [null, false, unavailable],
   ];
@@ -472,6 +475,9 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
       }, 200, rpc.configSession ?? sessionId);
       if (msg.method === 'tools/call' && msg.params?.name === 'maintenance_action') {
         outbound.push(msg.params.arguments);
+        if (rpc.transportThrow) throw Error('synthetic transport outcome unknown');
+        if (rpc.transportStatus) return respond(null, rpc.transportStatus);
+        if (rpc.rpcError) return respond({ jsonrpc: '2.0', id: 4, error: { code: -32603, message: 'synthetic unknown' } });
         return respond({ jsonrpc: rpc.jsonrpc ?? '2.0', id: rpc.id ?? 4, result: {
           isError: rpc.isError ?? (maintenance?.ok === false),
           structuredContent: { structuredContent: maintenance },
@@ -495,7 +501,7 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
       readFileFn: async () => token, fetchFn,
       ensureRuntimeFn: async () => { throw Error('unexpected runtime mutation assertion'); },
     });
-    assert.deepEqual(outbound, [{ actionId, expectedMain: HEAD }]);
+    assert.deepEqual(outbound, (rpc.configId || rpc.configProof || rpc.configSession) ? [] : [{ actionId, expectedMain: HEAD }]);
     assert.equal(result.ok, ok, JSON.stringify(result));
     assert.equal(result.finalVerdict, finalVerdict);
     assert.equal(result.publicReceiptSafe, true);

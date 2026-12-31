@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync, readFileSync } from 'node:fs';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { readFile, open, lstat, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { inspectFixedRuntimeQualificationV1, executeFixedMaintenanceRuntimeV1, consumeFixedRuntimeCompletionV1, consumeFixedRuntimePrelaunchExclusionV1, fixedRuntimeMaintenanceActionQualifiedV1, FIXED_MAINTENANCE_RUNTIME_ROUTE_V1 } from './sovereign-fixed-runtime-parent-v1.mjs';
 import { createSovereignCommanderMcpHandler } from './sovereign-commander-mcp.mjs';
 import { createMaintenanceCustodyStoreV1, readMaintenanceRecoverySourceV1 } from './sovereign-maintenance-custody-store-v1.mjs';
-import { isProvenSovereignWindowsReviewerPreExecutionDenialV1, buildSovereignCommanderCommandV1, SOVEREIGN_COMMANDER_OPERATION } from '../shared/agents/sovereignCommanderV1.mjs';
+import { consumeReaderTerminalV1, READER_WRAPPER_PIN, isProvenSovereignWindowsReviewerPreExecutionDenialV1, buildSovereignCommanderCommandV1, SOVEREIGN_COMMANDER_OPERATION } from '../shared/agents/sovereignCommanderV1.mjs';
 import { buildStephanosExecutionCommandEnvelopeV1, buildStephanosExecutionSurfaceCatalogV1, STEPHANOS_EXECUTION_SURFACE } from '../shared/agents/stephanosExecutionCommandFabricV1.mjs';
 import { publishSovereignCommanderRepairReport, SOVEREIGN_QUALIFIED_MAINTENANCE_SCOPE } from '../shared/agents/sovereignCommanderRepairReportV1.mjs';
 import { SOVEREIGN_MAINTENANCE_OWNER_VERSION, SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER, sovereignMaintenanceCustodyUnprovenV1, readSovereignMaintenanceTerminalReceiptV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
@@ -93,17 +93,49 @@ export function isConclusiveChatRecoveryReceiptV1(result) {
 // Export only the existing owner receipt decision so inert fixtures can drive
 // the actual executor result through precisely the same guardian projection.
 // This helper cannot reserve, release, retry or start a process.
-export function projectMaintenanceOwnerCustodyHoldV1(command, result, chatRecovery) {
+export function projectMaintenanceOwnerCustodyHoldV1(command, result, chatRecovery, readerInstall = false) {
   const execution = result?.structuredContent;
   const provenPreExecutionDenial = isProvenSovereignWindowsReviewerPreExecutionDenialV1(command, result);
   const chatUnknown = chatRecovery && !isConclusiveChatRecoveryReceiptV1(result);
-  if (chatUnknown || !provenPreExecutionDenial
+  const readerUnknown = readerInstall && !readerInstallSettledV1(result, command);
+  if (readerUnknown || chatUnknown || !provenPreExecutionDenial
       && sovereignMaintenanceCustodyUnprovenV1(execution,
         readSovereignMaintenanceTerminalReceiptV1(execution?.stdout, command?.plan?.processId), command?.plan?.processId)) {
     return Object.freeze({ ...result, ok: false, blocker: SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER,
       finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED' });
   }
   return null;
+}
+
+const READER_INSTALL_ID = 'install-openclaw-history-reader';
+
+
+export function readerInstallPlanMatchesV1(plan, root, current) {
+  try {
+    const file = resolve(root, 'scripts', 'windows', 'install-openclaw-history-reader.ps1');
+    const args = ['-NoProfile', '-NonInteractive', '-File', file, '-ExpectedMain', current];
+    if (typeof current !== 'string' || !/^[a-f0-9]{40}$/.test(current)
+        || typeof plan?.readerRequest !== 'string' || !/^[a-f0-9]{64}$/.test(plan.readerRequest)
+        || plan?.expectedMain !== current || plan.processId !== READER_INSTALL_ID
+        || plan.kind !== 'fixed-process' || plan.timeoutMs !== 180000
+        || plan.executable !== 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+        || !Array.isArray(plan.args) || plan.args.length !== args.length
+        || args.some((value, index) => value !== plan.args[index])) return false;
+    const info = lstatSync(file);
+    return info.isFile() && info.nlink === 1 && info.size <= 16384 && realpathSync.native(file) === file
+      && createHash('sha256').update(readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).digest('hex') === READER_WRAPPER_PIN;
+  } catch { return false; }
+}
+
+export function readerInstallSettledV1(result,command) {
+  const x = result?.structuredContent;
+  if (!command || result?.command !== command || x?.descendantsExcluded !== true
+      || x.readerRequest !== command.plan?.readerRequest || !consumeReaderTerminalV1(command,x)) return false;
+  if (typeof x?.stdout !== 'string' || x.signal || x.errorCode || x.stderr) return false;
+  const marker = x.stdout.trim();
+  return (result.ok === true && x.status === 0 && marker === 'READER_INSTALL_V1=SOURCE_INSTALLED')
+    || (result.ok === false && x.status === 22
+      && /^READER_INSTALL_V1=(OWNER_REQUIRED|RELEASE_REQUIRED|STAGE_REQUIRED|PREFLIGHT_FAILED)$/.test(marker));
 }
 
 export function reviewerProbePlanMatchesV1(plan, repoRoot, current) {
@@ -122,6 +154,7 @@ export function classifySovereignMaintenanceExecutionRouteV1(
   const actionId = text(processId);
   if (!nativeWindows) return 'DIRECT_CHILD';
   if (fixedRuntimeMaintenanceActionQualifiedV1(actionId)) return 'FIXED_RUNTIME';
+  if (actionId === READER_INSTALL_ID) return 'OWNED_READER_INSTALL';
   if (actionId === CHAT_RECOVERY_ID) return 'OWNED_CHAT_RECOVERY';
   if (actionId === 'reviewer-install-preflight') return 'OWNED_REVIEWER_SOURCE_PROBE';
   if (actionId === 'sovereign-windows-reviewer-calibration') return 'DIRECT_CHILD_REVIEWER';
@@ -313,6 +346,10 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
     const maintenanceRoute = classifySovereignMaintenanceExecutionRouteV1(
       command?.plan?.processId, { nativeWindows },
     );
+    const readerInstall = command?.plan?.processId === READER_INSTALL_ID;
+    if (readerInstall && (maintenanceRoute !== 'OWNED_READER_INSTALL' || !custodyStore
+        || !readerInstallPlanMatchesV1(command.plan, repoRoot, continuationSource())))
+      return prelaunchBlocked('READER_INSTALL_CUSTODY_OR_SOURCE_UNPROVEN');
     if (maintenanceRoute === 'BLOCKED_UNQUALIFIED')
       return prelaunchBlocked('FIXED_RUNTIME_PROFILE_NOT_QUALIFIED');
     // The existing owner retains reservation, timeout and terminal custody.
@@ -401,7 +438,7 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
       // A direct-child timeout/unknown result cannot release Windows
       // descendant custody. No caller retry or timer clears this hold.
       const provenPreExecutionDenial = isProvenSovereignWindowsReviewerPreExecutionDenialV1(command, result);
-      const custodyHold = projectMaintenanceOwnerCustodyHoldV1(command, result, chatRecovery);
+      const custodyHold = projectMaintenanceOwnerCustodyHoldV1(command, result, chatRecovery, readerInstall);
       if (custodyHold) {
         state.timeoutCustodyHeld = true;
         state.lastOk = false;

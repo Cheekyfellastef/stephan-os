@@ -155,13 +155,14 @@ async function waitForMtimeAdvance(path, baselineMtimeMs, timeoutMs = 1_000) {
   }
 }
 
-async function startHistoryLockWorker(root, { holdMs = 250, crash = false, staleLockMs = 45 } = {}) {
+async function startHistoryLockWorker(root, { holdMs = 250, crash = false, staleLockMs = 45, holdUntilRelease = false } = {}) {
   const inputDirectory = join(root, 'history-lock-worker');
   const markerPath = join(inputDirectory, 'history.locked');
+  const releasePath = join(inputDirectory, 'history.release');
   await mkdir(inputDirectory, { recursive: true });
   const worker = `
-    const [root, markerPath, repoRoot, receiptModuleUrl, holdMs, crash, staleLockMs] = process.argv.slice(1);
-    const { writeFile } = await import('node:fs/promises');
+    const [root, markerPath, repoRoot, receiptModuleUrl, holdMs, crash, staleLockMs, holdUntilRelease, releasePath] = process.argv.slice(1);
+    const { writeFile, stat } = await import('node:fs/promises');
     const { setTimeout: delay } = await import('node:timers/promises');
     const { acquireExecutionReceiptHistoryLock } = await import(receiptModuleUrl);
     const lock = await acquireExecutionReceiptHistoryLock(root, {
@@ -175,8 +176,28 @@ async function startHistoryLockWorker(root, { holdMs = 250, crash = false, stale
     }
     await writeFile(markerPath, JSON.stringify({ pid: process.pid }));
     if (crash === 'true') process.exit(17);
-    await delay(Number(holdMs));
-    const released = await lock.release();
+    let released;
+    try {
+      if (holdUntilRelease === 'true') {
+        // This fixture child must remain the real lock owner until the parent
+        // finishes its contender probe, not merely for a scheduler-dependent delay.
+        const started = performance.now();
+        for (;;) {
+          try {
+            if (!(await stat(releasePath)).isFile()) throw new Error('FIXTURE_RELEASE_NOT_FILE');
+            break;
+          } catch (error) {
+            if (error?.code !== 'ENOENT') throw error;
+          }
+          if (performance.now() - started >= 5_000) throw new Error('FIXTURE_RELEASE_TIMEOUT');
+          await delay(10);
+        }
+      } else {
+        await delay(Number(holdMs));
+      }
+    } finally {
+      released = await lock.release();
+    }
     process.stdout.write(JSON.stringify({ ok: released, reason: 'EXECUTION_RECEIPT_HISTORY_LOCK_RELEASED' }));
   `;
   const child = spawn(process.execPath, [
@@ -190,6 +211,8 @@ async function startHistoryLockWorker(root, { holdMs = 250, crash = false, stale
     String(holdMs),
     String(crash),
     String(staleLockMs),
+    String(holdUntilRelease),
+    releasePath,
   ], { cwd: resolve('.'), windowsHide: true });
   let stdout = '';
   let stderr = '';
@@ -205,7 +228,7 @@ async function startHistoryLockWorker(root, { holdMs = 250, crash = false, stale
       result: stdout ? JSON.parse(stdout) : null,
     });
   })();
-  return Object.freeze({ child, markerPath, completion });
+  return Object.freeze({ child, markerPath, releasePath, completion });
 }
 
 // Core schema and transition safety.
@@ -556,11 +579,15 @@ test('workspace history lock heartbeat renews an active owner beyond the stale t
 
 test('workspace history lock refuses a contender while the owner process is still alive', async () => {
   const root = await mkdtemp(join(tmpdir(), 'execution-receipt-history-live-owner-'));
+  let worker;
   try {
     const contender = receipt({ executionId: 'execution-live-contender', receiptId: 'execution-live-contender-1', leaseKey: 'issue-1568-live-contender' });
-    const worker = await startHistoryLockWorker(root, { holdMs: 300, staleLockMs: 30 });
-    await waitForFile(worker.markerPath);
+    worker = await startHistoryLockWorker(root, { holdUntilRelease: true, staleLockMs: 30 });
+    const marker = JSON.parse(await waitForFile(worker.markerPath));
+    assert.equal(marker.pid, worker.child.pid);
     await delay(90);
+    assert.equal(worker.child.exitCode, null);
+    assert.equal(worker.child.signalCode, null);
 
     const blocked = await appendExecutionReceipt(root, contender, {
       repoRoot: resolve('.'),
@@ -571,12 +598,22 @@ test('workspace history lock refuses a contender while the owner process is stil
     });
     assert.equal(blocked.ok, false);
     assert.equal(blocked.reason, 'EXECUTION_RECEIPT_HISTORY_LOCK_TIMEOUT');
+    assert.equal(worker.child.exitCode, null);
+    assert.equal(worker.child.signalCode, null);
+    await writeFile(worker.releasePath, 'release', { flag: 'wx' });
 
     const completion = await worker.completion;
     assert.equal(completion.exitCode, 0, completion.stderr);
+    assert.equal(completion.result.ok, true);
     assert.equal(completion.result.reason, 'EXECUTION_RECEIPT_HISTORY_LOCK_RELEASED');
     assert.equal((await appendExecutionReceipt(root, contender, { repoRoot: resolve('.') })).reason, 'EXECUTION_RECEIPT_APPENDED');
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally {
+    if (worker && worker.child.exitCode === null && worker.child.signalCode === null) {
+      worker.child.kill();
+      await worker.completion.catch(() => {});
+    }
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('workspace history lock refuses expired ownership evidence while its process is alive', async () => {
