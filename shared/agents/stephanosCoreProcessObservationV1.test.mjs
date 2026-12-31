@@ -248,3 +248,47 @@ Write-Output 'CORE_FALLBACK_DENIAL_PASS'
       await rm(root, { recursive: true, force: true });
     }
   });
+
+
+test('Core status projects only existing typed diagnostics without changing original custody and count gates', () => {
+  const from=status.indexOf('function Get-CoreProcessDiagnosticProjection');
+  const to=status.indexOf('$processObservation = Get-StephanosCoreProcessObservation',from);
+  assert.ok(from>=0&&to>from);
+  const projection=status.slice(from,to);
+  assert.match(projection,/CORE_PROCESS_COMMAND_LINE_UNAVAILABLE/);
+  assert.match(projection,/CORE_PROCESS_NATIVE_FALLBACK_REQUIRES_LIMITED_TOKEN/);
+  assert.match(projection,/-ccontains \$Observation.diagnosticCode/);
+  assert.doesNotMatch(projection,/Get-CimInstance|Get-Process|Start-Process|Stop-Process|Start-ScheduledTask|Get-Content|Set-Content|Invoke-WebRequest/i);
+  assert.match(status,/processObservationDiagnosticCode = \$processDiagnostic.diagnosticCode/);
+  assert.match(status,/observedMatchingProcessCount = \$processDiagnostic.observedMatchingProcessCount/);
+  assert.match(status,/processCount = \$processObservation.processCount/);
+  assert.match(status,/\$processObservation.complete -and\s+\$processes.Count -eq 1/);
+});
+
+test('Windows Core status closed projection preserves unknown and partial counts, never claims positive custody',
+  {skip:process.platform!=='win32'},()=>{
+    const from=status.indexOf('function Get-CoreProcessDiagnosticProjection');
+    const to=status.indexOf('$processObservation = Get-StephanosCoreProcessObservation',from);
+    assert.ok(from>=0&&to>from);
+    const source=[
+      "$ErrorActionPreference='Stop';Set-StrictMode -Version Latest",
+      status.slice(from,to),
+      "function New-Obs { param([bool]$Complete=$false,[string]$Code='CORE_PROCESS_COMMAND_LINE_UNAVAILABLE') [pscustomobject]@{complete=$Complete;diagnosticCode=$Code;processCount=if($Complete){1}else{$null};observedMatchingProcessCount=1;uninspectableNodeCount=if($Complete){0}else{1};nativeImageFallbackCount=1} }",
+      "$cases=@(@{id='partial';row=New-Obs},@{id='complete';row=New-Obs $true ''},@{id='denied';row=New-Obs $false 'CORE_PROCESS_NATIVE_ACCESS_DENIED'},@{id='unknown';row=New-Obs $false 'RAW_PRIVATE_VALUE'},@{id='wrong-case';row=New-Obs $false 'core_process_query_failed'},@{id='contradict-code';row=New-Obs $true 'CORE_PROCESS_QUERY_FAILED'},@{id='no-refusal';row=New-Obs $false ''},@{id='null';row=$null});$row=New-Obs;$row.observedMatchingProcessCount='1';$cases+=@{id='string-count';row=$row};$row=New-Obs;$row.nativeImageFallbackCount=65;$cases+=@{id='bound';row=$row};$row=New-Obs;$row.nativeImageFallbackCount=2;$cases+=@{id='impossible-fallback';row=$row};$row=New-Obs;$row.processCount=1;$cases+=@{id='false-total';row=$row};$row=New-Obs $true '';$row.uninspectableNodeCount=1;$cases+=@{id='complete-opaque';row=$row};$row=New-Obs;$row.complete='false';$cases+=@{id='string-complete';row=$row};$row=New-Obs;$row.diagnosticCode=@('CORE_PROCESS_QUERY_FAILED');$cases+=@{id='array-code';row=$row}",
+      "$rows=@(foreach($case in $cases){$value=Get-CoreProcessDiagnosticProjection $case.row;[pscustomobject]@{id=$case.id;value=$value}});ConvertTo-Json -InputObject $rows -Depth 5 -Compress",
+    ].join('\n');
+    const result=spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],{encoding:'utf8',windowsHide:true,shell:false,timeout:10000,maxBuffer:32768});
+    assert.equal(result.status,0,result.stderr||result.error?.message);
+    const rows=JSON.parse(result.stdout.trim());
+    assert.equal(rows.length,15);
+    const unknown={diagnosticCode:'UNOBSERVED',observedMatchingProcessCount:null,uninspectableNodeCount:null,nativeImageFallbackCount:null};
+    const partial={diagnosticCode:'CORE_PROCESS_COMMAND_LINE_UNAVAILABLE',observedMatchingProcessCount:1,uninspectableNodeCount:1,nativeImageFallbackCount:1};
+    for(const {id,value} of rows){
+      if(id==='partial')assert.deepEqual(value,partial);
+      else if(id==='complete')assert.deepEqual(value,{...partial,diagnosticCode:'NONE',uninspectableNodeCount:0});
+      else if(id==='denied')assert.deepEqual(value,{...partial,diagnosticCode:'CORE_PROCESS_NATIVE_ACCESS_DENIED'});
+      else if(['string-count','bound','impossible-fallback','false-total'].includes(id))assert.deepEqual(value,{...unknown,diagnosticCode:partial.diagnosticCode});
+      else if(id==='complete-opaque')assert.deepEqual(value,{...unknown,diagnosticCode:'NONE'});
+      else assert.deepEqual(value,unknown,id);
+    }
+  });
