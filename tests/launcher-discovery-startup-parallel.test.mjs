@@ -110,7 +110,7 @@ test('an earlier indexed rejection is not held hostage by a later never-settling
 });
 test('decorative delay removed only after existing startup completion; tile fallback and module/validation gates retained', () => {
   const main = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
-  assert.match(main, /markStartupSettled\(\);\s*if \(typeof disposeStartupInteractionListeners[\s\S]*?const boot = document\.getElementById\("boot-screen"\);\s*if \(boot\) \{\s*boot\.style\.display = "none";/);
+  assert.match(main, /markStartupSettled\(\);\s*startupTimingObservation\.observe\("settledAtMs"\);\s*if \(typeof disposeStartupInteractionListeners === "function"\) \{\s*disposeStartupInteractionListeners\(\);\s*\}\s*const boot = document\.getElementById\("boot-screen"\);\s*if \(boot\) \{\s*boot\.style\.display = "none";\s*\}\s*startupTimingObservation\.finish\(\{ mode: startupObservationMode, bootHidden: boot\?\.style\.display === "none", visible: document\.visibilityState === "visible" \}\);/);
   assert.match(main, /await discoverApps\(\{ eventBus \}\)[\s\S]*renderTileFirstLauncher\(projects, fallbackTileContext\)/);
   assert.match(main, /await validateApps\(projects, validationContext\)[\s\S]*await loadModules\(context\)[\s\S]*markStartupSettled\(\)/);
   assert.doesNotMatch(main, /boot\.style\.display = "none";\s*\}, 1200\)/);
