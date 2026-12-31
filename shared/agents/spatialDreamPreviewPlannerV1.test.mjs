@@ -1,6 +1,7 @@
 import test from 'node:test';
+import { projectConstructionReservationInventory } from './boundedParallelConstructionLanesV1.mjs';
 import assert from 'node:assert/strict';
-import {checkDreamPreviewEvidence,planDreamPreview,planDreamPreviewSelection} from './spatialDreamPreviewPlannerV1.mjs';
+import {checkDreamPreviewEvidence,planDreamPreview,planDreamPreviewSelection,planDreamPreviewLaneAdmission} from './spatialDreamPreviewPlannerV1.mjs';
 const sourceHead='1'.repeat(40),rendererHead='2'.repeat(40);
 const producerBlobs={
   "bootstrap": "7389cbd588f648b325f1aff75f4744ef11c919a1",
@@ -325,4 +326,107 @@ test('previous worker generation cannot be mixed with the protected v43 roster',
  const previous={...rendererBlobs,'apps/spatial-bridge/service-worker.js':'b8c3651d8933232b48713cd9313b896ed2009f2b'};
  assert.equal(checkDreamPreviewEvidence(a,evidence(a),{...renderer,blobs:previous}).reason,'RENDERER_SOURCE_UNBOUND');
  assert.equal(checkDreamPreviewEvidence(a,evidence(a),renderer).status,'EVIDENCE_COMPATIBLE_DRAFT_ONLY');
+});
+
+test('active evidence proxy cannot substitute an incompatible producer source',()=>{
+ let traps=0;const p=evidence(a);p.code.dream='f'.repeat(40);
+ const code=new Proxy(p.code,{get(t,k,r){traps++;return k==='dream'?producerBlobs.dream:Reflect.get(t,k,r)},ownKeys(t){traps++;return Reflect.ownKeys(t)}});
+ assert.equal(planDreamPreview(a,{...p,code},renderer).reason,'EVIDENCE_NOT_PLAIN_DATA');assert.equal(traps,0);
+ const raw={...a};const active=new Proxy(raw,{get(t,k,r){traps++;return Reflect.get(t,k,r)}});
+ assert.equal(planDreamPreview(active,evidence(a),renderer).reason,'RECORD_INVALID');assert.equal(traps,0);
+});
+const laneNow=Date.parse('2026-08-14T11:30:00.000Z');
+const laneInput={baseSha:'3'.repeat(40),headSha:rendererHead,branch:'agent/dream-table-preview',
+ inventorySnapshot:{constructionLanes:[],integrationLane:null,completedGoalIds:[],maxLanes:15}};
+function fixtureLease(hold,inventory=laneInput.inventorySnapshot){
+ const p=hold.lanePlan,c=hold.laneCandidate;
+ return {schema:'Stephanos Bounded Construction Lease V1',laneId:p.laneId,goalId:c.goalId,
+ branch:p.branch,baseSha:p.baseSha,headSha:p.headSha,state:c.state,
+ issuedAt:'2026-08-14T11:29:00.000Z',expiresAt:'2026-08-14T12:29:00.000Z',
+ ownedPaths:[],ownedContracts:[...p.resourceScopes],mergeAuthority:false,deploymentAuthority:false,
+ approvalAuthority:false,leaseSeizureAllowed:false,runtimeMutationAllowed:false,
+ reservationId:'synthetic-reservation',inventoryFingerprint:projectConstructionReservationInventory(c,inventory).inventoryFingerprint};
+}
+function noAuthority(x){
+ assert.equal(x.mayBeginAgentWrites,false);assert.equal(x.canonicalReservationProven,false);
+ assert.equal(x.ownerEvidenceAuthenticityChecked,false);assert.ok(Object.values(x.authority).every(v=>v===false));
+}
+test('actual M3 accepts exact frozen Dream order and retains every object identity but no lease',()=>{
+ const A=compile(a),x=planDreamPreviewLaneAdmission(null,A,laneInput);
+ assert.equal(x.status,'WAITING_CANONICAL_LEASE');assert.equal(x.lanePlan.status,'ADMITTED_TO_CANONICAL_LEASE_AUTHORITY');
+ assert.deepEqual(x.objectIds,A.objects.map(o=>o.id));assert.equal(x.objectIds.length,48);
+ assert.equal(x.spatialBuildOrderId,A.buildOrder.spatialBuildOrderId);
+ assert.equal(x.rendererHead,A.rendererHead);assert.equal(x.sourceRecordHash,A.sourceRecordHash);
+ assert.deepEqual(x.laneCandidate.ownership.contracts,['spatial-resource:region:oneill-cylinder/holodeck-table-preview']);
+ assert.deepEqual(x.laneCandidate.ownership.paths,[]);assert.ok(Object.isFrozen(x.objectIds));noAuthority(x);
+});
+test('foreign clone, active replacement, wrong renderer source or missing inventory never admit',()=>{
+ const A=compile(a),B=compile(b);
+ for(const [active,next,input,status] of [
+  [null,structuredClone(A),laneInput,'HELD_UNCHANGED'],
+  [A,B,laneInput,'WAITING_RETIRE_AND_CANONICAL_LEASE'],
+  [A,compile(a),laneInput,'DUPLICATE_NOOP'],
+  [null,A,{...laneInput,headSha:'4'.repeat(40)},'HELD_INVALID_LANE_SOURCE'],
+  [null,A,{...laneInput,inventorySnapshot:null},'BLOCKED_CONSTRUCTION_INVENTORY']
+ ]){const x=planDreamPreviewLaneAdmission(active,next,input);assert.equal(x.status,status);noAuthority(x);}
+});
+test('actual occupied region causes canonical serial hold, not another lease',()=>{
+ const A=compile(a),B=compile(b),x=planDreamPreviewLaneAdmission(null,A,laneInput);
+ const active={...x.laneCandidate,state:'BUILDING'};
+ const y=planDreamPreviewLaneAdmission(null,B,{...laneInput,inventorySnapshot:{...laneInput.inventorySnapshot,constructionLanes:[active]}});
+ assert.equal(y.status,'WAITING_FOR_RESOURCE_LEASE');assert.equal(y.lanePlan.canonicalAdmission.status,'SERIAL_QUEUE');
+ noAuthority(y);
+});
+test('exact synthetic current receipt shape remains non-authoritative; stale/wrong region/order refused',()=>{
+ const A=compile(a),B=compile(b),x=planDreamPreviewLaneAdmission(null,A,laneInput),lease=fixtureLease(x);
+ for(const [changed,status] of [
+  [lease,'LEASE_SHAPE_COMPATIBLE_DRAFT_ONLY'],
+  [{...lease,expiresAt:'2026-08-14T11:29:59.000Z'},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,issuedAt:'2026-08-14T11:32:00.000Z'},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,expiresAt:'2026-08-16T12:29:00.000Z'},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,reservationId:'../foreign'},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,ownedContracts:['spatial-resource:region:oneill-cylinder/living-room']},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,goalId:planDreamPreviewLaneAdmission(null,B,laneInput).laneCandidate.goalId},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,ownedPaths:['apps/spatial-bridge/quest-entry.html']},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,runtimeMutationAllowed:true},'HELD_LEASE_RECEIPT_MISMATCH']
+ ]){const y=planDreamPreviewLaneAdmission(null,A,laneInput,changed,laneNow);assert.equal(y.status,status);noAuthority(y);}
+});
+
+test('malformed passive dates and active lane or lease input never execute caller data',()=>{
+ const A=compile(a);let traps=0;
+ const p=evidence(a);p.observedUtc={toString:'invalid'};
+ assert.equal(planDreamPreview(a,p,renderer).reason,'PRODUCER_EVIDENCE_UNBOUND');
+ const active=new Proxy(laneInput,{get(t,k,r){traps++;return Reflect.get(t,k,r)}});
+ assert.equal(planDreamPreviewLaneAdmission(null,A,active).status,'HELD_INVALID_LANE_SOURCE');
+ const x=planDreamPreviewLaneAdmission(null,A,laneInput),lease=fixtureLease(x);
+ const activeLease=new Proxy(lease,{ownKeys(t){traps++;return Reflect.ownKeys(t)}});
+ assert.equal(planDreamPreviewLaneAdmission(null,A,laneInput,activeLease,laneNow).status,'HELD_LEASE_RECEIPT_MISMATCH');assert.equal(traps,0);
+});
+
+test('passive malformed dream identifiers are refused before regex coercion or slicing',()=>{
+ for(const id of [{},[a.id],11,null,'','DB-3790-no','../DB-3790-11']){
+  const record={...a,id};
+  assert.equal(planDreamPreview(record,evidence(record),renderer).reason,'RECORD_INVALID');
+ }
+ const valid=compile(a);
+ assert.equal(valid.status,'PREVIEW_PLANNED');assert.equal(valid.objects.length,48);
+ assert.equal(valid.dreamId,a.id);assert.equal(valid.liveMutationAllowed,false);
+});
+
+test('lease shape comparison requires exact existing canonical inventory fingerprint and capacity',()=>{
+ const A=compile(a),x=planDreamPreviewLaneAdmission(null,A,laneInput),receipt=fixtureLease(x);
+ assert.equal(typeof receipt.inventoryFingerprint,'string');assert.notEqual(receipt.inventoryFingerprint,'synthetic-inventory');
+ for(const wrong of ['synthetic-inventory','',null,undefined]){
+  const y=planDreamPreviewLaneAdmission(null,A,laneInput,{...receipt,inventoryFingerprint:wrong},laneNow);
+  assert.equal(y.status,'HELD_LEASE_RECEIPT_MISMATCH');noAuthority(y);
+ }
+ const staleContext={...laneInput,inventorySnapshot:{...laneInput.inventorySnapshot,completedGoalIds:['new-completed'],maxLanes:16}};
+ const y=planDreamPreviewLaneAdmission(null,A,staleContext,receipt,laneNow);
+ assert.equal(y.status,'HELD_LEASE_RECEIPT_MISMATCH');noAuthority(y);
+ const staleHold=planDreamPreviewLaneAdmission(null,A,staleContext);
+ const current=planDreamPreviewLaneAdmission(null,A,staleContext,fixtureLease(staleHold,staleContext.inventorySnapshot),laneNow);
+ assert.equal(current.status,'LEASE_SHAPE_COMPATIBLE_DRAFT_ONLY');noAuthority(current);
+ const incomplete={...laneInput,inventorySnapshot:{constructionLanes:[],integrationLane:null,completedGoalIds:[]}};
+ const blocked=planDreamPreviewLaneAdmission(null,A,incomplete,receipt,laneNow);
+ assert.equal(blocked.status,'HELD_CANONICAL_INVENTORY_CONTEXT');noAuthority(blocked);
 });
