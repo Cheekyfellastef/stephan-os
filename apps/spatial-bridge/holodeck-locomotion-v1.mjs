@@ -57,7 +57,8 @@ export function sampleHolodeckControls({ inputSources = [], gamepads = [], prefe
   for (const pad of gamepads) {
     // Xbox and compatible controllers use the browser's standard layout.
     // Never guess unknown mappings or treat tracked XR pads as Xbox pads.
-    if (!pad || pad.connected === false || pad.mapping !== 'standard' || !pad.axes || pad.axes.length < 4) continue;
+    if (!pad || pad.connected === false || pad.mapping !== 'standard' || !pad.axes || pad.axes.length < 4
+      || !Number.isFinite(pad.axes[0]) || !Number.isFinite(pad.axes[1]) || !Number.isFinite(pad.axes[2])) continue;
     pads.push(controls(`gamepad:${pad.index}`, 'Xbox / standard gamepad',
       pad.axes[0], pad.axes[1], pad.axes[2], pressed(pad.buttons?.[11])));
   }
