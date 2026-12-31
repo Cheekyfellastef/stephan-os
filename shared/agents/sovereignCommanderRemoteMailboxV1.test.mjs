@@ -1754,12 +1754,18 @@ test('parity reconciliation returns bounded zero-gap truth without raw ledger ou
     parityEvidenceScope: 'SOURCE_CATALOG_ONLY',
     runtimeParityProven: false,
     installedParityState: 'UNKNOWN',
+    comparisonEvidenceScope: 'SOURCE_CATALOG_ONLY',
+    comparisonRuntimeParityProven: false,
+    comparisonCapabilityCount: 31,
+    comparisonSourceMappedCount: 19,
+    comparisonBuildableGapCount: 11,
+    comparisonBoundaryHoldCount: 1,
     zeroGapInvariantSatisfied: false,
     sourceGapClosureRequired: true,
     closureRequired: true,
     daemonMayReportGreen: false,
     mustContinueUntilZero: true,
-    finalVerdict: 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_BOUNDARY_HOLD',
+    finalVerdict: 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_GAPS_TRACKED',
   });
   const serialized = JSON.stringify(result);
   assert.equal(serialized.includes('PRIVATE RAW PARITY'), false);
