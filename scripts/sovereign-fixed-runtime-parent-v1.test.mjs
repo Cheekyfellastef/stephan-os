@@ -202,6 +202,53 @@ public static class CoreOrphanNativeAncestorFixtureV1 {
   } finally{for(int i=pins.Count-1;i>=0;i--)pins[i].Dispose();}
  }
 }
+// Disposable same-process, uniquely named OS pipe used only as fixture stdin.
+// The test owns both endpoints and writes only a fixed test marker or EOF.
+public sealed class CoreOrphanPipeInputFixtureV1 : System.IO.TextReader {
+ readonly System.IO.StreamReader reader;
+ public readonly System.Threading.ManualResetEvent Completed=new System.Threading.ManualResetEvent(false);
+ public readonly System.Threading.ManualResetEvent ReadStarted=new System.Threading.ManualResetEvent(false);
+ CoreOrphanPipeInputFixtureV1(System.IO.Stream stream){reader=new System.IO.StreamReader(stream,new System.Text.UTF8Encoding(false,true));}
+ public override int Read(){ReadStarted.Set();int value=reader.Read();if(value<0)Completed.Set();return value;}
+ protected override void Dispose(bool disposing){if(disposing){reader.Dispose();Completed.Dispose();ReadStarted.Dispose();}base.Dispose(disposing);}
+ public static void Check(string value,int delayMs,bool expected,bool expectTimeout) {
+  string name="StephanosCoreSuffixFixture-"+System.Guid.NewGuid().ToString("N");
+  var method=typeof(Stephanos.Sovereign.CoreJobCustodyV1).GetMethod("RuntimeCoreStatusInspectSuffixV1",
+    System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+  if(method==null)throw new System.InvalidOperationException("FIXTURE_SUFFIX_METHOD_MISSING");
+  var old=System.Console.In;
+  using(var server=new System.IO.Pipes.NamedPipeServerStream(name,System.IO.Pipes.PipeDirection.Out,1,
+    System.IO.Pipes.PipeTransmissionMode.Byte,System.IO.Pipes.PipeOptions.Asynchronous))
+  using(var client=new System.IO.Pipes.NamedPipeClientStream(".",name,System.IO.Pipes.PipeDirection.In,System.IO.Pipes.PipeOptions.Asynchronous)) {
+   var pending=server.BeginWaitForConnection(null,null);
+   client.Connect(1000);server.EndWaitForConnection(pending);
+   using(var input=new CoreOrphanPipeInputFixtureV1(client)) {
+    var write=System.Threading.Tasks.Task.Factory.StartNew(delegate {
+      try{
+       if(!input.ReadStarted.WaitOne(5000))throw new System.InvalidOperationException("OS_PIPE_SUFFIX_READ_NOT_STARTED");
+       System.Threading.Thread.Sleep(delayMs);
+       byte[] bytes=System.Text.Encoding.ASCII.GetBytes(value);server.Write(bytes,0,bytes.Length);server.Flush();
+      }finally{server.Dispose();}
+    },System.Threading.CancellationToken.None,System.Threading.Tasks.TaskCreationOptions.LongRunning,System.Threading.Tasks.TaskScheduler.Default);
+    try {
+     System.Console.SetIn(input);bool held=false,result=false;
+     try{result=(bool)method.Invoke(null,null);}
+     catch(System.Reflection.TargetInvocationException e){
+      if(!(e.InnerException is System.InvalidOperationException)||e.InnerException.Message!="FIXED_RUNTIME_INSPECTION_UNPROVEN")throw;
+      held=true;
+     }
+     if(expectTimeout?!held:held||result!=expected)throw new System.InvalidOperationException("OS_PIPE_SUFFIX_WRONG");
+    } finally {
+     // Never restore stdin or dispose the reader until the test-owned writer
+     // has closed and the actual EOF read drained, including timeout.
+     if(!write.Wait(5000)||!input.Completed.WaitOne(5000))
+       throw new System.InvalidOperationException("OS_PIPE_SUFFIX_UNDRAINED");
+     System.Console.SetIn(old);
+    }
+   }
+  }
+ }
+}
 '@
 Add-Type -TypeDefinition ($src + [Environment]::NewLine + $fixtureBridge) -ReferencedAssemblies 'System.Web.Extensions','System.Core','System.Management'
 $t=[Stephanos.Sovereign.CoreJobCustodyV1]
@@ -330,6 +377,30 @@ try {
  if([IO.File]::Exists($fixtureFile)){[IO.File]::Delete($fixtureFile)}
  if([IO.Directory]::Exists($fixtureRoot)){[IO.Directory]::Delete($fixtureRoot,$false)}
 }
+# Exact private suffix reader: legacy proof line already consumed, then EOF.
+# All test inputs are in-memory StringReader; no installed helper or lock call.
+$suffix=$t.GetMethod('RuntimeCoreStatusInspectSuffixV1',$flags)
+$originalInput=[Console]::In
+try {
+ [Console]::SetIn([IO.StringReader]::new(''))
+ if($suffix.Invoke($null,$null) -ne $false){throw 'LEGACY_EOF_CHANGED'}
+ $mark='CORE_ORPHAN_OBSERVATION_V1'
+ [Console]::SetIn([IO.StringReader]::new($mark+[char]10))
+ if($suffix.Invoke($null,$null) -ne $true){throw 'EXACT_MARKER_REFUSED'}
+ foreach($bad in @(('UNKNOWN'+[char]10),$mark,($mark+[char]13+[char]10),
+   ($mark+[char]10+$mark+[char]10),($mark+[char]10+'x'),('x'*100))){
+  [Console]::SetIn([IO.StringReader]::new([string]$bad))
+  $held=$false
+  try{$suffix.Invoke($null,$null)|Out-Null}catch{
+   if(-not (HasFixtureException $_ ([InvalidOperationException]) 'FIXED_RUNTIME_INSPECTION_UNPROVEN')){throw};$held=$true
+  }
+  if(-not $held){throw 'INVALID_SUFFIX_ACCEPTED'}
+ }
+ # Actual disposable local OS pipe, including blocking EOF and timeout.
+ [CoreOrphanPipeInputFixtureV1]::Check('',50,$false,$false)
+ [CoreOrphanPipeInputFixtureV1]::Check($mark+[char]10,50,$true,$false)
+ [CoreOrphanPipeInputFixtureV1]::Check('',1300,$false,$true)
+} finally {[Console]::SetIn($originalInput)}
 Write-Output 'CORE_NATIVE_ORPHAN_INPUT_FIXTURES_PASS'`;
   const output=execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',script],
