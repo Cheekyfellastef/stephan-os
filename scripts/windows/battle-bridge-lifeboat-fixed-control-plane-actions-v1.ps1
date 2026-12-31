@@ -142,7 +142,7 @@ function Test-LocalTcpPort([int]$Port) {
 }
 
 # Only suppress a duplicate automatic wake shortly after a successful protected
-# starter. This is not a new proof of live listener ownership. Any uncertainty
+# starter, including fresh fixed listener-to-process proof. Any uncertainty
 # preserves the existing fixed wake; explicit recovery never coalesces.
 function Read-AutoWakeBoundedFile([string]$Path, [int]$MaximumBytes) {
     $item = Get-Item -LiteralPath $Path -ErrorAction Stop
@@ -166,12 +166,54 @@ function Read-AutoWakeCurrentHead {
     return $head
 }
 
+# Same fixed executable/command line and birth conversion as the canonical
+# starter. Do not dot-source the starter, which owns actual start effects.
+function Test-CanonicalBackendCommandLine {
+    param([string]$CommandLine)
+    $commandLine = (([string]$CommandLine -replace '\s+', ' ').Trim())
+    $expectedCommands = @(
+        "`"$canonicalNode`" --input-type=module --eval `"$canonicalBootstrapEval`"",
+        "$canonicalNode --input-type=module --eval `"$canonicalBootstrapEval`""
+    )
+    foreach ($expectedCommand in $expectedCommands) {
+        if ([string]::Equals($commandLine, $expectedCommand, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Convert-ProcessCreationDateToUtcText {
+    param([object]$CreationDate)
+    if ($CreationDate -is [DateTime]) {
+        return ([DateTime]$CreationDate).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
+    if ($CreationDate -is [DateTimeOffset]) {
+        return ([DateTimeOffset]$CreationDate).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
+    $creationText = [string]$CreationDate
+    if ([string]::IsNullOrWhiteSpace($creationText)) { throw 'BACKEND_LISTENER_CREATION_TIME_MISSING' }
+    return [System.Management.ManagementDateTimeConverter]::ToDateTime($creationText).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+}
+
 function Get-AutoWakeProcessIdentity([int]$ProcessId) {
-    $process = Get-Process -Id $ProcessId -ErrorAction Stop
+    if ($ProcessId -le 0) { return $null }
+    $connections = @(Get-NetTCPConnection -LocalPort 8787 -State Listen -ErrorAction Stop)
+    $processIds = @($connections | Select-Object -ExpandProperty OwningProcess -Unique)
+    if ($processIds.Count -ne 1 -or [int]$processIds[0] -ne $ProcessId) { return $null }
+    $processes = @(Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop)
+    if ($processes.Count -ne 1 -or [int]$processes[0].ProcessId -ne $ProcessId) { return $null }
+    $process = $processes[0]
+    $canonicalNode = 'C:\Program Files\nodejs\node.exe'
+    $canonicalBootstrapEval = "import('data:text/javascript;base64,'+process.env.STEPHANOS_BACKEND_BOOTSTRAP_BASE64)"
+    $executable = [IO.Path]::GetFullPath([string]$process.ExecutablePath)
+    if (-not [string]::Equals($executable, $canonicalNode, [StringComparison]::OrdinalIgnoreCase) -or
+        -not (Test-CanonicalBackendCommandLine -CommandLine ([string]$process.CommandLine))) { return $null }
     return [pscustomobject]@{
-        pid = $process.Id
-        creationUtc = $process.StartTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-        executable = [string]$process.Path
+        pid = $ProcessId
+        creationUtc = Convert-ProcessCreationDateToUtcText -CreationDate $process.CreationDate
+        executable = $executable
+        listenerOwnershipVerified = $true
     }
 }
 
@@ -196,6 +238,7 @@ function Test-RecentBackendWakeEvidence {
             $Receipt.sourceWorktreeClean -isnot [bool] -or -not $Receipt.sourceWorktreeClean -or
             $Receipt.arbitraryShellAllowed -isnot [bool] -or $Receipt.arbitraryShellAllowed -or
             $Receipt.sourceMutationAllowed -isnot [bool] -or $Receipt.sourceMutationAllowed -or
+            $null -eq $Process -or $Process.listenerOwnershipVerified -isnot [bool] -or -not $Process.listenerOwnershipVerified -or
             [int]$Receipt.pid -le 0 -or [int]$Receipt.pid -ne [int]$Process.pid -or
             $Receipt.processStartTimeUtc -cne $Process.creationUtc -or
             -not [string]::Equals([string]$Process.executable, 'C:\Program Files\nodejs\node.exe', [StringComparison]::OrdinalIgnoreCase)) { return $false }
@@ -223,6 +266,7 @@ function Test-BackendAutomaticWakeCoalescing($Before) {
         if ($receipt.schemaVersion -cne 'stephanos.backend-runtime.v1' -or $receipt.headSha -cne $head -or
             [int]$receipt.pid -le 0) { return $false }
         $process = Get-AutoWakeProcessIdentity ([int]$receipt.pid)
+        if ($null -eq $process) { return $false }
         $response = Invoke-WebRequest -Uri 'http://127.0.0.1:8787/api/health' -UseBasicParsing -TimeoutSec 2 -MaximumRedirection 0 -ErrorAction Stop
         if ($response.Content.Length -gt 65536) { return $false }
         $health = $response.Content | ConvertFrom-Json -ErrorAction Stop
@@ -232,7 +276,7 @@ function Test-BackendAutomaticWakeCoalescing($Before) {
             (Read-AutoWakeCurrentHead) -cne $head -or
             (Read-AutoWakeBoundedFile $receiptPath 16384) -cne $receiptText) { return $false }
         $processAfter = Get-AutoWakeProcessIdentity ([int]$receipt.pid)
-        if ($processAfter.pid -ne $process.pid -or $processAfter.creationUtc -cne $process.creationUtc -or
+        if ($null -eq $processAfter -or $processAfter.pid -ne $process.pid -or $processAfter.creationUtc -cne $process.creationUtc -or
             $processAfter.executable -ine $process.executable) { return $false }
         return (Test-RecentBackendWakeEvidence $after $receipt $processAfter $health $head ([DateTimeOffset]::UtcNow))
     } catch { return $false }
@@ -277,7 +321,7 @@ function Invoke-FixedWake([string]$TaskName) {
             after = $before
             startRequested = $false
             backendWakeCoalesced = $true
-            listenerOwnershipVerified = $false
+            listenerOwnershipVerified = $true
         }
     }
     if ([string]$before.state -ceq 'Running') {

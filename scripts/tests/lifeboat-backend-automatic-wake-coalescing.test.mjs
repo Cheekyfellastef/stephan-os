@@ -11,6 +11,8 @@ const slice = (start, end) => {
   assert.ok(from >= 0 && to > from);
   return action.slice(from, to);
 };
+const owner = slice('function Test-CanonicalBackendCommandLine', 'function Test-RecentBackendWakeEvidence');
+const backendProjection = bank.slice(bank.indexOf('function Get-BackendWakeObservation'),bank.indexOf('$startedAt = [DateTime]::UtcNow'));
 const evidence = slice('function Test-RecentBackendWakeEvidence', 'function Test-BackendAutomaticWakeCoalescing');
 const observe = slice('function Test-BackendAutomaticWakeCoalescing', 'function Invoke-FixedWake');
 const wake = slice('function Invoke-FixedWake', 'function Invoke-RemoteAccessStackRecovery');
@@ -18,14 +20,14 @@ const wake = slice('function Invoke-FixedWake', 'function Invoke-RemoteAccessSta
 test('automatic bank alone supplies advisory coalescing switch', () => {
   assert.match(bank, /-File \$actionPath -Action RECOVER_REMOTE_ACCESS_STACK -AutomaticWakeCoalescing/);
   assert.match(wake, /\$AutomaticWakeCoalescing -and \$Action -ceq 'RECOVER_REMOTE_ACCESS_STACK' -and\s+\$TaskName -ceq \$backendTask/);
-  assert.match(wake, /backendWakeCoalesced = \$true\s+listenerOwnershipVerified = \$false/);
+  assert.match(wake, /backendWakeCoalesced = \$true\s+listenerOwnershipVerified = \$true/);
   assert.equal((wake.match(/Start-ScheduledTask -TaskName \$TaskName/g) || []).length, 1);
   for (const blocker of ['CANONICAL_TASK_MISSING','CANONICAL_TASK_ACTION_IDENTITY_INVALID','CANONICAL_TASK_AUTHORITY_IDENTITY_INVALID']) {
     assert.ok(wake.indexOf(blocker) < wake.indexOf('Test-BackendAutomaticWakeCoalescing $before'));
   }
 });
 
-test('bounded optional lookup keeps existing authority checks and has no new WMI or process-start operation', () => {
+test('bounded optional lookup keeps existing authority checks and uses only fixed listener and exact PID WMI; no process-start operation', () => {
   assert.match(evidence, /TotalSeconds -gt 45/);
   assert.match(evidence, /lastTaskResult -ne 0/);
   assert.match(evidence, /proofUtc -lt \$runUtc/);
@@ -34,7 +36,15 @@ test('bounded optional lookup keeps existing authority checks and has no new WMI
   assert.match(observe, /receiptPath 16384\) -cne \$receiptText/);
   assert.match(action, /refs\\heads\\main/);
   assert.match(action, /refs\\remotes\\origin\\main/);
-  assert.doesNotMatch(action, /Get-CimInstance|Get-NetTCPConnection|Start-Process|git\.exe|Invoke-Expression/i);
+  assert.match(owner, /Get-NetTCPConnection -LocalPort 8787 -State Listen -ErrorAction Stop/);
+  assert.match(owner, /Get-CimInstance Win32_Process -Filter "ProcessId = \$ProcessId" -ErrorAction Stop/);
+  assert.equal((action.match(/Get-CimInstance/g) || []).length, 1);
+  assert.equal((action.match(/Get-NetTCPConnection/g) || []).length, 1);
+  assert.doesNotMatch(action, /Start-Process|git\.exe|Invoke-Expression/i);
+  assert.match(observe, /Get-AutoWakeProcessIdentity[\s\S]+Invoke-WebRequest[\s\S]+Get-AutoWakeProcessIdentity/);
+  assert.match(bank, /backendWakeOutcome = \$backendWakeObservation.outcome/);
+  assert.match(bank, /backendStartRequested = \$backendWakeObservation.startRequested/);
+  assert.match(bank, /backendWakeCoalesced = \$backendWakeObservation.backendWakeCoalesced/);
   assert.match(action, /checkoutIndependentExecutor = \$true/);
 });
 
@@ -52,7 +62,7 @@ test('native PowerShell receipt predicate refuses every stale, wrong, missing or
     "$ErrorActionPreference='Stop';Set-StrictMode -Version Latest",
     evidence,
     "$now=[datetimeoffset]::Parse('2026-12-30T15:57:37Z');$head='a'*40",
-    "function New-Fixture { @{Task=[pscustomobject]@{taskName='Stephanos Battle Bridge Backend';present=$true;actionIdentityValid=$true;authorityIdentityValid=$true;state='Ready';lastTaskResult=0;lastRunTimeUtc='2026-12-30T15:57:09Z'};Receipt=[pscustomobject]@{schemaVersion='stephanos.backend-runtime.v1';taskName='Stephanos Battle Bridge Backend';branch='main';headSha=$head;healthUrl='loopback-backend-health';exactHeadProofOk=$true;sourceWorktreeClean=$true;arbitraryShellAllowed=$false;sourceMutationAllowed=$false;pid=1234;processStartTimeUtc='2026-12-30T15:39:36Z';timestampUtc='2026-12-30T15:57:12Z'};Process=[pscustomobject]@{pid=1234;creationUtc='2026-12-30T15:39:36Z';executable='C:\\Program Files\\nodejs\\node.exe'};Health=[pscustomobject]@{httpStatus=200;ok=$true;service='stephanos-server';schemaVersion='stephanos.backend-health.v1';backendIdentity=[pscustomobject]@{schemaVersion='stephanos.backend-runtime-identity.v1';runtimeId='stephanos-battle-bridge-backend';sourceHead=$head}}} }",
+    "function New-Fixture { @{Task=[pscustomobject]@{taskName='Stephanos Battle Bridge Backend';present=$true;actionIdentityValid=$true;authorityIdentityValid=$true;state='Ready';lastTaskResult=0;lastRunTimeUtc='2026-12-30T15:57:09Z'};Receipt=[pscustomobject]@{schemaVersion='stephanos.backend-runtime.v1';taskName='Stephanos Battle Bridge Backend';branch='main';headSha=$head;healthUrl='loopback-backend-health';exactHeadProofOk=$true;sourceWorktreeClean=$true;arbitraryShellAllowed=$false;sourceMutationAllowed=$false;pid=1234;processStartTimeUtc='2026-12-30T15:39:36Z';timestampUtc='2026-12-30T15:57:12Z'};Process=[pscustomobject]@{pid=1234;creationUtc='2026-12-30T15:39:36Z';executable='C:\\Program Files\\nodejs\\node.exe';listenerOwnershipVerified=$true};Health=[pscustomobject]@{httpStatus=200;ok=$true;service='stephanos-server';schemaVersion='stephanos.backend-health.v1';backendIdentity=[pscustomobject]@{schemaVersion='stephanos.backend-runtime-identity.v1';runtimeId='stephanos-battle-bridge-backend';sourceHead=$head}}} }",
     "$cases=@(",
     "@{id='healthy';change={param($f)}},",
     "@{id='stale';change={param($f)$f.Task.lastRunTimeUtc='2026-12-30T15:56:51Z';$f.Receipt.timestampUtc='2026-12-30T15:56:52Z'}},",
@@ -65,6 +75,7 @@ test('native PowerShell receipt predicate refuses every stale, wrong, missing or
     "@{id='wrong-health-head';change={param($f)$f.Health.backendIdentity.sourceHead='b'*40}},",
     "@{id='wrong-branch';change={param($f)$f.Receipt.branch='feature'}},",
     "@{id='wrong-runtime';change={param($f)$f.Health.backendIdentity.runtimeId='foreign'}},",
+    "@{id='listener-unproven';change={param($f)$f.Process.listenerOwnershipVerified=$false}},",
     "@{id='wrong-pid';change={param($f)$f.Process.pid=1235}},",
     "@{id='reused-pid';change={param($f)$f.Process.creationUtc='2026-12-30T15:57:29Z'}},",
     "@{id='wrong-executable';change={param($f)$f.Process.executable='C:\\Other\\node.exe'}},",
@@ -77,7 +88,7 @@ test('native PowerShell receipt predicate refuses every stale, wrong, missing or
     "$rows=@(foreach($c in $cases){$f=New-Fixture;& $c.change $f;$ok=Test-RecentBackendWakeEvidence $f.Task $f.Receipt $f.Process $f.Health $head $now;[pscustomobject]@{id=$c.id;ok=$ok}});ConvertTo-Json -InputObject $rows -Compress"
   ].join('\n');
   const rows = runPowerShell(fixture);
-  assert.equal(rows.length, 19);
+  assert.equal(rows.length, 20);
   for (const row of rows) assert.equal(row.ok, row.id === 'healthy', row.id);
 });
 
@@ -93,5 +104,37 @@ test('native PowerShell actual fixed-wake branch skips only opted-in healthy aut
     "$AutomaticWakeCoalescing=$true;$a=Invoke-FixedWake $backendTask;$script:proof=$false;$b=Invoke-FixedWake $backendTask;$script:proof=$true;$AutomaticWakeCoalescing=$false;$c=Invoke-FixedWake $backendTask;$AutomaticWakeCoalescing=$true;$d=Invoke-FixedWake 'Stephanos Battle Bridge Recovery Mesh';$Action='WAKE_CANONICAL_MAILBOX';$e=Invoke-FixedWake $backendTask",
     "[pscustomobject]@{AutoHealthy=$a.startRequested;AutoUnproven=$b.startRequested;Manual=$c.startRequested;Other=$d.startRequested;OtherAction=$e.startRequested;Starts=$script:starts;Coalesced=$a.backendWakeCoalesced;ListenerClaim=$a.listenerOwnershipVerified}|ConvertTo-Json -Compress"
   ].join('\n');
-  assert.deepEqual(runPowerShell(fixture), {AutoHealthy:false,AutoUnproven:true,Manual:true,Other:true,OtherAction:true,Starts:4,Coalesced:true,ListenerClaim:false});
+  assert.deepEqual(runPowerShell(fixture), {AutoHealthy:false,AutoUnproven:true,Manual:true,Other:true,OtherAction:true,Starts:4,Coalesced:true,ListenerClaim:true});
+});
+
+
+test('actual fixed listener owner observation rejects foreign, ambiguous or changed process identity before coalescing', windowsOnly, () => {
+  const fixture = [
+    "$ErrorActionPreference='Stop';Set-StrictMode -Version Latest",
+    owner,
+    "$script:mode='healthy';$script:queries=0;$node='C:\\Program Files\\nodejs\\node.exe';$bootstrap=\"import('data:text/javascript;base64,'+process.env.STEPHANOS_BACKEND_BOOTSTRAP_BASE64)\"",
+    "function Get-NetTCPConnection {param($LocalPort,$State,$ErrorAction) if($LocalPort -ne 8787 -or $State -cne 'Listen'){throw 'WRONG_PORT'};if($script:mode -eq 'denied'){throw 'DENIED'};if($script:mode -eq 'missing'){return};if($script:mode -eq 'foreign'){[pscustomobject]@{OwningProcess=99};return};[pscustomobject]@{OwningProcess=1234};if($script:mode -eq 'ambiguous'){[pscustomobject]@{OwningProcess=99}}}",
+    "function Get-CimInstance {param($ClassName,$Filter,$ErrorAction) $script:queries++;if($ClassName -cne 'Win32_Process' -or $Filter -cne 'ProcessId = 1234'){throw 'BROAD_QUERY'};if($script:mode -eq 'missing-process'){return};$cmd= ('\"{0}\" --input-type=module --eval \"{1}\"' -f $node,$bootstrap);if($script:mode -eq 'wrong-command'){$cmd+=' extra'};$id=if($script:mode -eq 'wrong-process'){99}else{1234};$exe=if($script:mode -eq 'wrong-exe'){'C:\\Other\\node.exe'}else{$node};[pscustomobject]@{ProcessId=$id;ExecutablePath=$exe;CommandLine=$cmd;CreationDate=[datetimeoffset]::Parse('2026-12-30T15:39:36Z')}}",
+    "$rows=@(foreach($mode in @('healthy','denied','missing','foreign','ambiguous','missing-process','wrong-command','wrong-process','wrong-exe')){$script:mode=$mode;$script:queries=0;$result=$null;try{$result=Get-AutoWakeProcessIdentity 1234}catch{};[pscustomobject]@{id=$mode;ok=($null -ne $result);queries=$script:queries}});ConvertTo-Json -InputObject $rows -Compress"
+  ].join('\n');
+  const rows=runPowerShell(fixture);
+  assert.equal(rows.length,9);
+  for(const row of rows){
+    assert.equal(row.ok,row.id==='healthy',row.id);
+    assert.equal(row.queries,['denied','missing','foreign','ambiguous'].includes(row.id)?0:1,row.id);
+  }
+});
+
+test('actual bank projection retains only valid backend-specific outcomes, refuses malformed evidence', windowsOnly,()=>{
+  const fixture=[
+    "$ErrorActionPreference='Stop';Set-StrictMode -Version Latest",
+    backendProjection,
+    "function New-Reply { param($Row) [pscustomobject]@{schemaVersion='stephanos.openclaw-battle-bridge-recovery-executor.v1';provider='openclaw-standalone';action='RECOVER_REMOTE_ACCESS_STACK';ok=$true;finalVerdict='BATTLE_BRIDGE_REMOTE_ACCESS_RECOVERY_DISPATCHED';remoteAccessStack=[pscustomobject]@{recovery=[pscustomobject]@{components=[pscustomobject]@{backend=$Row}}}}}",
+    "$rows=@(foreach($row in @([pscustomobject]@{ok=$true;startRequested=$false;backendWakeCoalesced=$true;listenerOwnershipVerified=$true},[pscustomobject]@{ok=$true;startRequested=$true},[pscustomobject]@{ok=$true;startRequested=$false},[pscustomobject]@{ok=$false;startRequested=$false},[pscustomobject]@{ok=$true;startRequested=$true;backendWakeCoalesced=$true;listenerOwnershipVerified=$true},[pscustomobject]@{ok=$true;startRequested=$false;backendWakeCoalesced=$true;listenerOwnershipVerified=$false},[pscustomobject]@{ok=$true;startRequested='false'},[pscustomobject]@{ok=$true;startRequested=$false;backendWakeCoalesced=$true})) { Get-BackendWakeObservation (New-Reply $row) 0 });$rows += Get-BackendWakeObservation $null -1;$blocked=New-Reply ([pscustomobject]@{ok=$true;startRequested=$true});$blocked.ok=$false;$blocked.finalVerdict='OPENCLAW_BATTLE_BRIDGE_RECOVERY_BLOCKED';$rows += Get-BackendWakeObservation $blocked 1;$rows += Get-BackendWakeObservation $blocked 0;ConvertTo-Json -InputObject $rows -Compress"
+  ].join('\n');
+  const rows=runPowerShell(fixture);
+  assert.deepEqual(rows.map(x=>x.outcome),['COALESCED','START_REQUESTED','NO_START_REQUESTED','WAKE_BLOCKED',...Array(5).fill('UNOBSERVED'),'START_REQUESTED','UNOBSERVED']);
+  assert.deepEqual(rows[0],{outcome:'COALESCED',startRequested:false,backendWakeCoalesced:true,listenerOwnershipVerified:true});
+  assert.deepEqual(rows[1],{outcome:'START_REQUESTED',startRequested:true,backendWakeCoalesced:false,listenerOwnershipVerified:false});
+  for(const row of [...rows.slice(4,9),rows[10]])assert.deepEqual(row,{outcome:'UNOBSERVED',startRequested:null,backendWakeCoalesced:null,listenerOwnershipVerified:null});
 });

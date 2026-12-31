@@ -45,6 +45,34 @@ $manifestMaterial = "runner=$runnerHash`naction=$actionHash`nclaim=$claimConsume
 $observedManifest = Get-TextSha256 $manifestMaterial
 if ($observedManifest -ne $expectedManifest) { throw 'Lifeboat bank payload hash does not match its immutable manifest.' }
 
+# Project only the incumbent fixed action result; absent/malformed evidence
+# remains UNOBSERVED, not a false no-wake claim. The caller binds this result
+# to the already verified bank manifest.
+function Get-BackendWakeObservation($Response, [int]$ExitCode) {
+    $unknown = [pscustomobject]@{ outcome = 'UNOBSERVED'; startRequested = $null; backendWakeCoalesced = $null; listenerOwnershipVerified = $null }
+    try {
+        if ($Response.schemaVersion -cne 'stephanos.openclaw-battle-bridge-recovery-executor.v1' -or
+            $Response.provider -cne 'openclaw-standalone' -or $Response.action -cne 'RECOVER_REMOTE_ACCESS_STACK' -or
+            $Response.ok -isnot [bool] -or
+            -not (($ExitCode -eq 0 -and $Response.ok -and $Response.finalVerdict -ceq 'BATTLE_BRIDGE_REMOTE_ACCESS_RECOVERY_DISPATCHED') -or
+                ($ExitCode -eq 1 -and -not $Response.ok -and $Response.finalVerdict -ceq 'OPENCLAW_BATTLE_BRIDGE_RECOVERY_BLOCKED'))) { return $unknown }
+        $row = $Response.remoteAccessStack.recovery.components.backend
+        if ($row.ok -isnot [bool] -or $row.startRequested -isnot [bool]) { return $unknown }
+        $coalesced = $row.PSObject.Properties['backendWakeCoalesced']
+        $listener = $row.PSObject.Properties['listenerOwnershipVerified']
+        if ($null -ne $coalesced -or $null -ne $listener) {
+            if ($null -eq $coalesced -or $null -eq $listener -or
+                $coalesced.Value -isnot [bool] -or -not $coalesced.Value -or
+                $listener.Value -isnot [bool] -or -not $listener.Value -or
+                -not $row.ok -or $row.startRequested) { return $unknown }
+            return [pscustomobject]@{ outcome = 'COALESCED'; startRequested = $false; backendWakeCoalesced = $true; listenerOwnershipVerified = $true }
+        }
+        if ($row.startRequested -and -not $row.ok) { return $unknown }
+        $outcome = if ($row.startRequested) { 'START_REQUESTED' } elseif ($row.ok) { 'NO_START_REQUESTED' } else { 'WAKE_BLOCKED' }
+        return [pscustomobject]@{ outcome = $outcome; startRequested = $row.startRequested; backendWakeCoalesced = $false; listenerOwnershipVerified = $false }
+    } catch { return $unknown }
+}
+
 $startedAt = [DateTime]::UtcNow
 $probeOutput = @(& $powershellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $actionPath -Action PROBE_BATTLE_BRIDGE 2>&1)
 $probeExitCode = $LASTEXITCODE
@@ -56,6 +84,7 @@ $ok = $probeExitCode -eq 0 -and $null -ne $probe -and [bool]$probe.ok
 $autoHealVerdict = if ($SelfTestOnly) { 'SELF_TEST_ONLY' } else { 'NOT_ATTEMPTED' }
 $autoHealBlocker = ''
 $autoHealStartRequested = $false
+$backendWakeObservation = Get-BackendWakeObservation $null -1
 if (-not $SelfTestOnly -and $ok) {
     try {
         $autoHealOutput = @(& $powershellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $actionPath -Action RECOVER_REMOTE_ACCESS_STACK -AutomaticWakeCoalescing 2>&1)
@@ -71,7 +100,17 @@ if (-not $SelfTestOnly -and $ok) {
             $autoHealVerdict = 'REMOTE_ACCESS_AUTO_HEAL_BLOCKED'
             $autoHealBlocker = if ($null -ne $autoHeal -and $autoHeal.blocker) { [string]$autoHeal.blocker } else { 'REMOTE_ACCESS_AUTO_HEAL_RESPONSE_INVALID' }
         }
+        try {
+            # Reject changed bank payload before publishing newly projected evidence.
+            if ((Get-Sha256 $PSCommandPath) -ceq $runnerHash -and (Get-Sha256 $actionPath) -ceq $actionHash -and
+                (Get-Sha256 $claimConsumerPath) -ceq $claimConsumerHash -and
+                (Get-Content -LiteralPath $versionPath -Raw).Trim() -ceq $version -and
+                (Get-Content -LiteralPath $manifestPath -Raw).Trim().ToLowerInvariant() -ceq $expectedManifest) {
+                $backendWakeObservation = Get-BackendWakeObservation $autoHeal $autoHealExitCode
+            }
+        } catch { $backendWakeObservation = Get-BackendWakeObservation $null -1 }
     } catch {
+        $backendWakeObservation = Get-BackendWakeObservation $null -1
         $autoHealVerdict = 'REMOTE_ACCESS_AUTO_HEAL_FAILED'
         $autoHealBlocker = 'REMOTE_ACCESS_AUTO_HEAL_EXCEPTION'
     }
@@ -114,6 +153,10 @@ $heartbeat = [ordered]@{
     remoteAccessAutoHealVerdict = $autoHealVerdict
     remoteAccessAutoHealBlocker = $autoHealBlocker
     remoteAccessAutoHealStartRequested = [bool]$autoHealStartRequested
+    backendWakeOutcome = $backendWakeObservation.outcome
+    backendStartRequested = $backendWakeObservation.startRequested
+    backendWakeCoalesced = $backendWakeObservation.backendWakeCoalesced
+    backendListenerOwnershipVerified = $backendWakeObservation.listenerOwnershipVerified
     githubClaimVerdict = $claimVerdict
     githubClaimBlocker = $claimBlocker
     selfTestOnly = [bool]$SelfTestOnly
