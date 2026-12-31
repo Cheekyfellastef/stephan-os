@@ -5,6 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 // The existing PowerShell 5.1 CI entry also exercises real launcher functions.
 import './windows-ignition-browser-surfaces.test.mjs';
+// Run the actual automatic-wake regression in the existing PowerShell 5.1 job.
+import './tests/lifeboat-backend-automatic-wake-coalescing.test.mjs';
 
 const WINDOWS_LAUNCHER_PS1 = new URL('../windows/Launch-Stephanos-Local.ps1', import.meta.url);
 const WINDOWS_LAUNCHER_CMD = new URL('../windows/Launch-Stephanos-Local.cmd', import.meta.url);
