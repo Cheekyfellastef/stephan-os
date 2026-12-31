@@ -26,6 +26,7 @@ import {
   projectPostSyncSovereignRelayProof,
   projectPostSyncGovernorProof,
   projectPostSyncGovernorWatchdogRefusal,
+  projectPostSyncTransitionWatchdogRefusal,
   projectPostSyncTargetFailureHistory,
   reducePostSyncTargetFailureHistory,
 } from '../shared/agents/postSyncRuntimeRefreshCoordinator.mjs';
@@ -421,10 +422,13 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
       }, text(afterHead).toLowerCase());
       const sourceObservedBeforeAndAfter = checkoutMatches && beforeSource?.sourceHead === sourceHead
         && observeWatchdogSourceAfter(beforeSource, runnerPath, paths.repoRoot, readWatchdogSourceFn);
-      const governorRefusalObservation = sourceObservedBeforeAndAfter
-        ? projectPostSyncGovernorWatchdogRefusal(payload, result, sourceHead, requestedHead, {
-          watchdogSourceBlob: beforeSource.watchdogSourceBlob, invocationStartedAtUtc, observedAtUtc: new Date().toISOString(),
-        }) : null;
+      const sourceObservation = sourceObservedBeforeAndAfter ? {
+        watchdogSourceBlob: beforeSource.watchdogSourceBlob, invocationStartedAtUtc, observedAtUtc: new Date().toISOString(),
+      } : null;
+      const governorRefusalObservation = sourceObservation
+        ? projectPostSyncGovernorWatchdogRefusal(payload, result, sourceHead, requestedHead, sourceObservation) : null;
+      const transitionRefusalObservation = sourceObservation
+        ? projectPostSyncTransitionWatchdogRefusal(payload, result, sourceHead, requestedHead, sourceObservation) : null;
       const governorProofOk = !requireGovernorProof || governorProof !== null;
       const relayProofOk = !requireSovereignRelayProof || sovereignRelayProof !== null;
       return {
@@ -444,6 +448,7 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
         freshProcessLoaded: exactHeadProofOk && relayProofOk && governorProofOk,
         governorProof,
         ...(governorRefusalObservation ? { governorRefusalObservation } : {}),
+        ...(transitionRefusalObservation ? { transitionRefusalObservation } : {}),
         sovereignRelayProof,
         sovereignRelayObservation,
         capabilityVersion: capabilityVersionAfter,
