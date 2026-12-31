@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readMaintenanceNativeOwnerV2 } from './sovereign-maintenance-owner-observation-v2.mjs';
-import { inspectFixedRuntimeQualificationV1 } from './sovereign-fixed-runtime-parent-v1.mjs';
+import { inspectFixedRuntimeReadOnlyStatusV1 } from './sovereign-fixed-runtime-parent-v1.mjs';
 import { createMailboxExecutionLedger } from './canonical-mailbox-execution-ledger-v1.mjs';
 import { createBattleBridgeMinimalChildEnvironment, resolveBattleBridgeGitExecution }
   from '../shared/agents/battleBridgeExecutionBoundaryV1.mjs';
@@ -21,7 +21,7 @@ import { SOVEREIGN_CONTROL_SYSTEM_INSPECTION_SCHEMA_V1,
   sovereignControlSystemOwnerDiagnosticCodeV1,
   sovereignControlSystemQualificationDiagnosticCodeV1,
   projectSovereignControlSystemGovernorPermissionV1,
-  sovereignControlSystemDiagnosticCodeV1 } from '../shared/agents/sovereignControlSystemStatusV1.mjs';
+  sovereignControlSystemDiagnosticCodeV1, projectCoreNativeOrphanStatusV1 } from '../shared/agents/sovereignControlSystemStatusV1.mjs';
 
 const REPOSITORY = 'C:\\Users\\Stephan Callear\\Documents\\GitHub\\stephan-os';
 const POWERSHELL = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
@@ -424,7 +424,7 @@ export async function inspectSovereignControlSystemV1(options = {}) {
     const deps = { platform: process.platform, now: () => new Date(), readSourceHead: readCanonicalSourceHead,
       readCaller: readCallerIdentity, readOwner: readMaintenanceNativeOwnerV2, fetchFn: fetch,
       readGovernor: readSovereignGovernorDiagnosticV1,
-      inspectRuntime: inspectFixedRuntimeQualificationV1, readLedger: readSelectedRequestLedger, ...overrides };
+      inspectRuntime: inspectFixedRuntimeReadOnlyStatusV1, readLedger: readSelectedRequestLedger, ...overrides };
     report.observedAtUtc = instant(deps.now);
     report.requestLedger.requested = input.controlTowerRequestId !== undefined;
     if (input.expectedMain) report.source.expectedMain = input.expectedMain;
@@ -502,9 +502,11 @@ export async function inspectSovereignControlSystemV1(options = {}) {
     } else report.guardian.blocker = healthReason || report.owner.reason;
 
     // The helper observation is separate from the native bracket around health.
-    // Its private qualification object is deliberately discarded, never executed.
+    // This dedicated read-only inventory never creates a dispatch qualification.
     try {
       const native = dataRecord(await deps.inspectRuntime()), observedAtUtc = instant(deps.now);
+      if (Object.hasOwn(native,'coreOrphanObservation'))
+        report.coreOrphanObservation=projectCoreNativeOrphanStatusV1(native.coreOrphanObservation,sourceHead,observedAtUtc);
       if (native.ok === false) {
         const reason = sovereignControlSystemDiagnosticCodeV1(native.reason, 'FIXED_RUNTIME_QUALIFICATION_UNPROVEN');
         const qualificationDiagnosticCode = reason === 'FIXED_RUNTIME_QUALIFICATION_UNPROVEN'
@@ -528,10 +530,15 @@ export async function inspectSovereignControlSystemV1(options = {}) {
         && Array.isArray(native.profiles) && native.profiles.length <= PROFILES.size
         && native.profiles.every(profile => PROFILES.has(profile))
         && new Set(native.profiles).size === native.profiles.length) {
-        report.nativeRuntime = { available: true, qualificationObserved: true, reason: '',
-          sourceHead: native.sourceHead, profiles: [...native.profiles], observedAtUtc: utc(native.observedAtUtc),
-          ...(utc(native.bootStartedAtUtc) && Date.parse(native.bootStartedAtUtc) <= Date.parse(native.observedAtUtc)
-            ? { bootStartedAtUtc: utc(native.bootStartedAtUtc) } : {}) };
+        // Existing injected qualification-shaped test controls remain unchanged.
+        // The real explicit status path is deliberately inventory-only.
+        report.nativeRuntime = native.dispatchAllowed===false
+          ? { available: true, qualificationObserved: false, reason: 'FIXED_RUNTIME_QUALIFICATION_UNPROVEN',
+              sourceHead: native.sourceHead, observedAtUtc: utc(native.observedAtUtc) }
+          : { available: true, qualificationObserved: true, reason: '',
+              sourceHead: native.sourceHead, profiles: [...native.profiles], observedAtUtc: utc(native.observedAtUtc),
+              ...(utc(native.bootStartedAtUtc) && Date.parse(native.bootStartedAtUtc) <= Date.parse(native.observedAtUtc)
+                ? { bootStartedAtUtc: utc(native.bootStartedAtUtc) } : {}) };
       } else fail('FIXED_RUNTIME_QUALIFICATION_UNPROVEN');
     } catch (error) { report.nativeRuntime.reason = diagnosticCode(error, 'FIXED_RUNTIME_QUALIFICATION_UNPROVEN'); }
 
@@ -563,6 +570,7 @@ export async function inspectSovereignControlSystemV1(options = {}) {
       delete report.nativeRuntime.governorHoldCode;
       delete report.nativeRuntime.governorPermission;
       delete report.nativeRuntime.qualificationDiagnosticCode;
+      delete report.coreOrphanObservation;
       if (report.governorObservation) report.governorObservation = governorUnavailable(report.source.reason);
       delete report.owner.diagnosticCode;
     }
