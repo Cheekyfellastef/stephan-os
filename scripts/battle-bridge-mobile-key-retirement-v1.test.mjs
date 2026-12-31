@@ -17,6 +17,42 @@ const input={schemaVersion:MOBILE_KEY_RETIREMENT_INPUT_V1,sourceInput:{schemaVer
  commit:{sha:proof.head,contentBase64:proof.commit.bytes.toString('base64')},trees:[...proof.trees].map(([sha,b])=>({sha,contentBase64:b.toString('base64')})),
  records:files.map(row=>({path:row.path,blobSha:createHash('sha1').update('blob '+row.content.length+'\0').update(row.content).digest('hex'),contentBase64:row.content.toString('base64')}))},
  expectedMain:proof.head,sourceTree:proof.tree,operatorSid:'S-1-5-21-1-2-3-1001',machineHash:'a'.repeat(64),mode:'Observe',fingerprint:null,keySha256:'b'.repeat(64)};
+// Test-only extraction of the native here-string from either Git checkout
+// line ending. Preserve the body bytes, and reject ambiguous start/end markers.
+function extractNativeFixtureSource(text) {
+ const starts=[...text.matchAll(/^\$native=@'\r?\n/gm)];
+ assert.equal(starts.length,1,'exact native fixture here-string opening required');
+ const tail=text.slice(starts[0].index+starts[0][0].length);
+ const ends=[...tail.matchAll(/\r?\n'@(?=\r?\n|$)/g)];
+ assert.equal(ends.length,1,'exact native fixture here-string closing required');
+ const body=tail.slice(0,ends[0].index);
+ assert.ok(body,'native fixture source required');
+ return body;
+}
+test('retirement fixture extracts exact real LF/CRLF bodies and rejects malformed or duplicate markers',()=>{
+ const lf="header\n$native=@'\nfirst line\nsecond line\n'@\nfooter";
+ assert.equal(extractNativeFixtureSource(lf),'first line\nsecond line');
+ assert.equal(extractNativeFixtureSource(lf.replaceAll('\n','\r\n')),'first line\r\nsecond line');
+ for(const path of [preservation,retirement]){
+  const canonical=source(path).replaceAll('\r\n','\n');
+  const body=extractNativeFixtureSource(canonical);
+  const crlf=extractNativeFixtureSource(canonical.replaceAll('\n','\r\n'));
+  assert.equal(crlf,body.replaceAll('\n','\r\n'));
+  assert.ok(body.includes('class'));
+ }
+ const invalid=[
+  "header\nother=@'\nfirst\n'@\n",
+  "header\n$native=@'\nfirst\n",
+  "header\n$native=@'\n\n'@\n",
+  lf+"\n$native=@'\nother\n'@\n",
+  lf+"\n'@\n",
+  "$native=@'\nfirst line\n'@\n'@\n",
+ ];
+ for(const value of invalid){
+  assert.throws(()=>extractNativeFixtureSource(value));
+  assert.throws(()=>extractNativeFixtureSource(value.replaceAll('\n','\r\n')));
+ }
+});
 test('inert exact-key retirement preparation binds every fixed Git member and grants no live authority',()=>{
  const prepared=prepareMobileKeyRetirementReviewV1(JSON.stringify(input));
  assert.equal(prepared.operation,'RETIRE_UNQUALIFIED_MOBILE_RECEIPT_KEY_V1');
@@ -39,8 +75,7 @@ test('inert exact-key retirement preparation binds every fixed Git member and gr
 test('the exact retirement adapter compiles with authenticated native and shared preservation primitives without invoking any factory',
  {skip:process.platform!=='win32',timeout:40000},()=>{
  const native=readMobileInstallerNativeSourceV1().map(x=>x.bytes.toString('utf8')).join('\n');
- const extract=text=>text.split("$native=@'\n")[1]?.split("\n'@\n")[0];
- const preserved=extract(source(preservation)),retired=extract(source(retirement));assert.ok(preserved&&retired);
+ const preserved=extractNativeFixtureSource(source(preservation)),retired=extractNativeFixtureSource(source(retirement));assert.ok(preserved&&retired);
  const dir=mkdtempSync(join(tmpdir(),'stephanos-retirement-compile-')),file=join(dir,'source.cs');
  try{
   writeFileSync(file,native+'\n'+preserved+'\n'+retired);
