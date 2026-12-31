@@ -351,7 +351,7 @@ export async function enterHolodeckBaseline({
       obstacles: furniture?[]:renderer.geometry.obstacles, comfort,
       floorRelativeY: referenceSpaceType === 'local-floor',
       ...(gatePreviewEnabled ? {multiRegion: true} : {}),...(deckWorld?{deckWorld}:{}) });
-    cubeInteraction = createHolodeckCubeInteraction({scene:cubeScene});
+    cubeInteraction = createHolodeckCubeInteraction({scene:cubeScene,furniture});
     screenInput = createHolodeckScreenInput({screen,comfort,furniture});
     furnitureInput = createHolodeckFurnitureInteraction({furniture,cubeScene});
     let collisionKey = '', environmentSolids = [];
