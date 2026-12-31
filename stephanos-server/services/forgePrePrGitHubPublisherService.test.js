@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -270,5 +271,31 @@ test('a valid native owner cannot bypass canonical signed publication grant iden
     assert.equal(result.reason,'SIGNED_PUBLICATION_GRANT_INVALID');
     assert.deepEqual(actualMutations(input),[]);
     assert.deepEqual(await readdir(root),[]);
+  } finally {await rm(root,{recursive:true,force:true});await rm(input.missionRoot,{recursive:true,force:true});}
+});
+
+
+test('final synchronous fence includes actual consumed settlement before a queued owner revocation',async()=>{
+  const input=await fixture(),root=await mkdtemp(join(tmpdir(),'forge-publish-final-owner-fence-'));
+  let checks=0,current=true,verdictAtRevocation=null;
+  const validate=async()=>()=>{
+    if(!current)throw Error('fixture owner lost');
+    checks++;
+    if(checks===9)queueMicrotask(()=>{
+      current=false;
+      try { verdictAtRevocation=JSON.parse(readFileSync(join(root,'forge-publish-test-1.json'),'utf8')).finalVerdict; }
+      catch { verdictAtRevocation='UNOBSERVED'; }
+    });
+  };
+  try {
+    const result=await publishForgePrePrToGitHub({...input,receiptRoot:root,assertCurrentConstructionAssignment:validate});
+    assert.equal(checks,9);
+    assert.equal(current,false,'the queued revocation actually happened before the caller resumed');
+    assert.equal(verdictAtRevocation,'CONSUMED','the final guarded effect must have settled before the revocation microtask');
+    assert.equal(result.ok,true);
+    assert.deepEqual(input.calls,proofCallbacks);
+    const replay=await publishForgePrePrToGitHub({...input,receiptRoot:root,assertCurrentConstructionAssignment:async()=>()=>true});
+    assert.equal(replay.reason,'PUBLICATION_GRANT_ALREADY_USED_OR_UNAVAILABLE');
+    assert.deepEqual(actualMutations(input),mutationCalls);
   } finally {await rm(root,{recursive:true,force:true});await rm(input.missionRoot,{recursive:true,force:true});}
 });

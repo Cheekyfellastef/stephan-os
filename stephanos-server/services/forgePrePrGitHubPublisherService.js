@@ -161,17 +161,19 @@ async function publishUnfencedForgePrePr({
     }));
     if (!Number.isSafeInteger(pull?.number) || pull.number < 1
         || pull.head?.sha !== commit.sha) throw new Error('PULL_REQUEST_HEAD_PROOF_MISMATCH');
-    // A lost owner after the final API acknowledgement cannot become a
-    // positive completion; original one-use settlement still applies.
-    if (withCurrentAssignment) await withCurrentAssignment(() => true);
-    completeOpenClawGitHubAuthorizationReservation(reserved, 'CONSUMED', new Date());
-    return Object.freeze({
-      schemaVersion: FORGE_PRE_PR_GITHUB_PUBLISHER_SCHEMA,
-      ok: true, repository: proof.repository, branch: proof.branch,
-      commitSha: commit.sha, exactResultTree: proof.resultTree,
-      prNumber: pull.number, draft: true, sourceArtifactSha256: escrow.completeArtifactSha256,
-      mergeAuthority: false, forcePushAllowed: false,
-      finalVerdict: 'FORGE_PRE_PR_DRAFT_PUBLISHED_WITH_EXACT_TREE_PROOF',
+    // Bind actual local consumption and positive result to the final
+    // synchronous owner fence, not to a no-op before an await boundary.
+    // A loss before this effect is held; neither path repeats publication.
+    return await guardedEffect(() => {
+      completeOpenClawGitHubAuthorizationReservation(reserved, 'CONSUMED', new Date());
+      return Object.freeze({
+        schemaVersion: FORGE_PRE_PR_GITHUB_PUBLISHER_SCHEMA,
+        ok: true, repository: proof.repository, branch: proof.branch,
+        commitSha: commit.sha, exactResultTree: proof.resultTree,
+        prNumber: pull.number, draft: true, sourceArtifactSha256: escrow.completeArtifactSha256,
+        mergeAuthority: false, forcePushAllowed: false,
+        finalVerdict: 'FORGE_PRE_PR_DRAFT_PUBLISHED_WITH_EXACT_TREE_PROOF',
+      });
     });
   } catch (caught) {
     completeOpenClawGitHubAuthorizationReservation(reserved, 'BLOCKED', new Date());
