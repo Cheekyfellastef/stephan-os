@@ -190,10 +190,14 @@ export const STARFIELD_NATIVE_BUILD_ACTIVATION = Object.freeze({
 // teaching closure). Use their existing guarded refresh targets only. This
 // neither launches Spatial Workspace nor proves a resident Core Daemon reload.
 const SPATIAL_TELEMETRY_PROJECTION_PATH = 'shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs';
+// Seed Garden contracts are consumed by UI, backend, supervised Worker and Core
+// through the existing Flywheel graph. Preserve their guarded refresh owners.
+const SEED_GARDEN_RUNTIME_PROJECTION_PATH = 'shared/project/seedGardenProjectionV1.mjs';
 const GOVERNOR_RUNTIME_PATH = 'scripts/windows/run-vr-resource-governor.ps1';
 const SOVEREIGN_COMMANDER_RUNTIME_EXACT = new Set([
   GOVERNOR_RUNTIME_PATH,
   SPATIAL_TELEMETRY_PROJECTION_PATH,
+  SEED_GARDEN_RUNTIME_PROJECTION_PATH,
   ...SOVEREIGN_RELAY_RUNTIME_EXACT,
   // Recovery Guardian and GitHub observation tools are scheduled task observers.
   'scripts/recovery-mesh-guardian-github-observation.mjs',
@@ -233,6 +237,9 @@ const SOVEREIGN_COMMANDER_RUNTIME_EXACT = new Set([
 ]);
 
 const NATURAL_EXACT = new Set([
+  // This closed derived input is captured from protected source for a future
+  // fixed inventory invocation. Checkout confirmation grants no native custody.
+  'shared/project/seedCanopyCanonicalInventoryV1.json',
   // The original post-sync child owns this bounded native transaction and its
   // read-only observer. Source adoption invokes neither independently.
   'scripts/battle-bridge-github-sync-openclaw-adoption.mjs',
@@ -427,6 +434,10 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // The native test project copies golden vectors and compiles its own fixtures;
+  // neither file is a production loader or a resident runtime input.
+  'shared/project/fixtures/seedCanopyCanonicalInventoryV1.vectors.json',
+  'src/windows/Stephanos.SeedParallelCustody.Tests/CanonicalInventoryDerivationTests.cs',
   // Frozen reviewed status text is consumed only by the offline Core reviewer test.
   // The actual status script keeps its existing Sovereign Commander refresh target.
   'shared/agents/fixtures/stephanosCoreReviewedStatusV1.json',
@@ -803,6 +814,7 @@ function isOpenClawPath(path) {
 
 function isUiPath(path) {
   return path === SPATIAL_TELEMETRY_PROJECTION_PATH
+    || path === SEED_GARDEN_RUNTIME_PROJECTION_PATH
     || LAUNCHER_CRITICAL_SOURCE_PATHS.has(path)
     || UI_BUILD_AND_PROOF_TOOLCHAIN_PATHS.has(path)
     // This exact stylesheet is imported by stephanos-ui/src/main.jsx.
@@ -845,6 +857,7 @@ function isBackendPath(path) {
   // Skill Forge modules are browser-consumed via stephanos-ui imports.
   // Removing from backend-only to require UI refresh target for served-UI proof.
   return path === SPATIAL_TELEMETRY_PROJECTION_PATH
+    || path === SEED_GARDEN_RUNTIME_PROJECTION_PATH
     || path.startsWith('stephanos-server/')
     || path.startsWith('shared/ai/')
     || path.startsWith('shared/runtime/')
@@ -859,7 +872,7 @@ function isBackendPath(path) {
 }
 
 function isMissionWorkerPath(path) {
-  if (path === SPATIAL_TELEMETRY_PROJECTION_PATH) return true;
+  if (path === SPATIAL_TELEMETRY_PROJECTION_PATH || path === SEED_GARDEN_RUNTIME_PROJECTION_PATH) return true;
   if (path === MISSION_WORKER_POST_SYNC_COORDINATOR_PATH || path === GOAL_DISCOVERY_HEARTBEAT_RUNTIME_PATH) return true;
   // The supervised worker statically imports this guardian and calls it on
   // recurring ticks; its CLI entrypoint does not make it invocation-only.

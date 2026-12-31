@@ -3630,3 +3630,69 @@ test('transition mutex refusal is exact source/time/exit-bound, never owner or e
     assert.equal(projection({...result,transitionRefusalObservation:bad}).resultTargets[0].transitionRefusalObservation,undefined);
   }
 });
+
+test('exact Seed Canopy registration routes actual consumers and held derivation input separately', () => {
+  const source = 'shared/project/seedGardenProjectionV1.mjs';
+  const inventory = 'shared/project/seedCanopyCanonicalInventoryV1.json';
+  const fixtures = [
+    'shared/project/fixtures/seedCanopyCanonicalInventoryV1.vectors.json',
+    'src/windows/Stephanos.SeedParallelCustody.Tests/CanonicalInventoryDerivationTests.cs',
+  ];
+  const residentTargets = [
+    POST_SYNC_REFRESH_TARGETS.UI_4173, POST_SYNC_REFRESH_TARGETS.BACKEND_8787,
+    POST_SYNC_REFRESH_TARGETS.MISSION_WORKER, POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER,
+  ];
+  assert.deepEqual(classifyPostSyncRefresh([source]).targetIds, residentTargets);
+  assert.deepEqual(classifyPostSyncRefresh([inventory]).targetIds, [POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  assert.equal(classifyPostSyncRefresh([inventory]).noRuntimePathCount, 0);
+  for (const fixture of fixtures) {
+    const plan = classifyPostSyncRefresh([fixture]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+    assert.deepEqual(plan.targetIds, []);
+  }
+  const complete = classifyPostSyncRefresh([source, inventory, ...fixtures,
+    'shared/agents/starfieldVrOutcomeOwnershipSeedV1.test.mjs',
+    'shared/project/seedGardenProjectionV1.test.mjs',
+    'shared/runtime/upliftWorkspaceProjectionV1.mjs',
+    'shared/runtime/upliftWorkspaceProjectionV1.test.mjs',
+  ]);
+  assert.equal(complete.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.equal(complete.unknownPathCount, 0);
+  assert.equal(complete.unsafePathCount, 0);
+  assert.deepEqual(complete.targetIds, [...residentTargets, POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  assert.equal(complete.noRuntimePathCount, 5);
+  assert.equal(complete.governorRefreshRequired, false);
+  assert.equal(complete.sovereignRelayRefreshRequired, false);
+  assert.equal(complete.pluginHostActivationRequired, false);
+  for (const path of [
+    'shared/project/seedGardenProjectionV2.mjs',
+    'shared/project/seedCanopyCanonicalInventoryV2.json',
+    'shared/project/fixtures/seedCanopyCanonicalInventoryV2.vectors.json',
+    'src/windows/Stephanos.SeedParallelCustody.Tests/CanonicalInventoryDerivationTestsV2.cs',
+  ]) {
+    const plan = classifyPostSyncRefresh([source, path]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(plan.internal.unknownPaths, [path]);
+    assert.equal(plan.automaticExecutionAllowed, false);
+  }
+  const unsafe = classifyPostSyncRefresh([source, '../' + inventory]);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed, false);
+});
+
+test('Seed Canopy golden fixture-only adoption executes no runtime target', async () => {
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({
+    beforeHead: A, afterHead: B, changedPaths: [
+      'shared/project/fixtures/seedCanopyCanonicalInventoryV1.vectors.json',
+      'src/windows/Stephanos.SeedParallelCustody.Tests/CanonicalInventoryDerivationTests.cs',
+    ],
+    adapters: Object.fromEntries(['refreshUi','proveVrAtlas','restartBackend','restartMissionWorker',
+      'restartGitHubMailbox','refreshSovereignCommander','confirmNaturalReload','verifySovereignPluginHost']
+      .map(name => [name, async () => { calls.push(name); throw new Error('unexpected routine'); }])),
+  });
+  assert.equal(result.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.results, []);
+  assert.deepEqual(calls, []);
+});
