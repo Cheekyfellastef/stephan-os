@@ -553,7 +553,7 @@ if ($heartbeat -and $null -ne $heartbeat.pid) {
 }
 $workerProcess = $null
 if ($heartbeatPid -gt 0) {
-    $workerProcess = Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $heartbeatPid) -ErrorAction SilentlyContinue
+    $workerProcess = Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $heartbeatPid) -Property ProcessId,CommandLine,ExecutablePath,CreationDate -ErrorAction SilentlyContinue
 }
 $commandLine = if ($workerProcess) { [string]$workerProcess.CommandLine } else { '' }
 $commandLineMatchesCanonicalWorker = Test-CanonicalWorkerProcessCommandLine `
