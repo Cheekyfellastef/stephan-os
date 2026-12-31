@@ -86,25 +86,61 @@ test('the launch bootstrap is fixed and rechecks the physical wrapper before exe
   assert.ok(start>0 && start<lock && lock<verify && verify<launch && launch<script.indexOf('$handle.Dispose()'));
 });
 
-test('lost exchange, stale run binding, altered execution or contradictory custody never permit replay',()=>{
+test('authenticate config and installation in one handler, reject lost or contradictory exchanges',async t=>{
+  const handler=createSovereignCommanderMcpHandler({repoRoot});
+  t.after(()=>handler.close());
+  const meta={isRequest:true,isNotification:false,transportKind:'authenticated-http-jsonrpc',transportAuthenticated:true};
+  await handler('initialize',{protocolVersion:'2025-11-25',clientInfo:{name:'reader-test'}},meta);
+  await handler('notifications/initialized',{},{isRequest:false,isNotification:true});
+  await handler('tools/list',{},{...meta,id:2});
+  const result=await handler('tools/call',{name:'get_config',arguments:{}},{...meta,id:3});
+  const sessionId='transport-session';
+  const config={ok:true,sessionId,body:{id:3,jsonrpc:'2.0',result}};
   const shape={command:{requestId:'reader-test',remoteAction:actionId},expectedHead:expectedMain};
-  const command={commandId:'test-entry',missionId:'mission',operation:'MAINTENANCE_ACTION',plan:build(payload).plan};
+  const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const readerRequest=digest([shape.command.requestId,sessionId,expectedMain,actionId]);
+  const missionId=result.structuredContent.command.missionId;
+  const commandId='mcp-'+missionId.slice('mcp-session-'.length)+'-12a61a87-a112-42ab-9673-0a43a3b486a3';
+  const operation='MAINTENANCE_ACTION',plan=build({...payload,readerRequest}).plan;
+  const schemaVersion='stephanos.sovereign-commander.v1';
+  const command={commandId,missionId,operation,plan,schemaVersion,dispatchAllowed:true};
   const contentText='READER_INSTALL_V1=SOURCE_INSTALLED';
   const structuredContent={ok:true,status:0,signal:'',stderr:'',errorCode:'',stdout:contentText,
-    readerRequest:payload.readerRequest,readerRun:'d'.repeat(64),descendantsExcluded:true};
-  const proofHash=createHash('sha256').update(JSON.stringify({...command,contentText,structuredContent})).digest('hex');
-  const envelope={ok:true,command,structuredContent,contentText,proofHash,finalVerdict:'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'};
-  const call={ok:true,body:{id:4,result:{structuredContent:envelope}}};
-  const project=(exchange)=>projectReaderInstallV1(exchange,shape,payload.readerRequest);
+    readerRequest,readerRun:'d'.repeat(64),descendantsExcluded:true};
+  const proofHash=digest({commandId,missionId,operation,plan,contentText,structuredContent});
+  const envelope={ok:true,command,structuredContent,contentText,proofHash,schemaVersion,
+    receiptRequired:true,vendorMeterRequired:false,externalSaasRelayRequired:false,
+    finalVerdict:'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'};
+  const call={ok:true,sessionId,body:{jsonrpc:'2.0',id:4,result:{isError:false,structuredContent:envelope}}};
+  const project=(exchange,anchor=config,identity=shape)=>projectReaderInstallV1(exchange,identity,readerRequest,anchor,sessionId);
   assert.equal(project(call).liveVerified,false);
   assert.equal(project(call).ok,true);
-  for (const lost of [null,{ok:false,transportTimedOut:true},{ok:true,body:null},{...call,body:{...call.body,id:5}}]){
-    assert.equal(project(lost).blocker,'READER_INSTALL_UNKNOWN_NO_REPLAY');
-    assert.equal(project(lost).retryAllowed,false);
+  const denied=value=>{
+    assert.equal(value.blocker,'READER_INSTALL_UNKNOWN_NO_REPLAY');
+    assert.equal(value.retryAllowed,false);
+  };
+  for (const lost of [null,{ok:false,transportTimedOut:true},{ok:true,body:null},{...call,sessionId:'other'},
+    {...call,body:{...call.body,id:5}},{...call,body:{...call.body,error:{}}}]) denied(project(lost));
+  for(const anchor of [null,{...config,sessionId:'other'},{...config,body:{...config.body,id:4}},
+    {...config,body:{...config.body,result:{...result,isError:true}}}]) denied(project(call,anchor));
+  denied(project(call,config,{...shape,command:{...shape.command,requestId:'other'}}));
+  for(const extra of [{blocker:'held'},{receiptRequired:false},{vendorMeterRequired:true},
+    {command:{...command,missionId:'other'}},{command:{...command,commandId:result.structuredContent.command.commandId}}]){
+    const changed=structuredClone(call);
+    Object.assign(changed.body.result.structuredContent,extra);
+    denied(project(changed));
   }
   for (const extra of [{readerRequest:'f'.repeat(64)},{readerRun:'e'.repeat(64)},{custodyReleased:false},
     {descendantsActive:true},{descendantsExcluded:false},{signal:'SIGTERM'},{stderr:'unknown'}]){
-    envelope.structuredContent={...structuredContent,...extra};
-    assert.equal(project(call).retryAllowed,false);
+    const changed=structuredClone(call);
+    changed.body.result.structuredContent.structuredContent={...structuredContent,...extra};
+    denied(project(changed));
   }
+  const blocked='READER_INSTALL_V1=RELEASE_REQUIRED';
+  const refusal={schemaVersion,ok:false,command,contentText:blocked,blocker:'fixed-process-exit-22',
+    finalVerdict:'SOVEREIGN_COMMANDER_EXECUTION_FAILED',structuredContent:{...structuredContent,ok:false,status:22,stdout:blocked}};
+  const reply={...call,body:{...call.body,result:{isError:true,structuredContent:refusal}}};
+  assert.equal(project(reply).blocker,'READER_INSTALL_RELEASE_REQUIRED');
+  refusal.blocker='unknown';
+  denied(project(reply));
 });
