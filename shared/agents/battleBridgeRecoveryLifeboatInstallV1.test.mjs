@@ -162,7 +162,8 @@ test('Windows PowerShell 5.1 refuses explicit and inherited WhatIf on a disposab
   const fakeTemp = join(root, 'isolated-temp');
   const wrapper = join(root, 'test-wrapper.ps1');
   const blocker = 'LIFEBOAT_INSTALL_WHATIF_UNSUPPORTED_NO_MUTATION';
-  const dependencyFailure = 'Required fixed lifeboat component is missing:';
+  const dependencyFailure = 'LOCALAPPDATA is required.';
+  const laterDependencyFailure = 'Required fixed lifeboat component is missing:';
   const windowsPowerShell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
   const snapshot = async (directory, prefix = '') => {
     const entries = await readdir(directory, { withFileTypes: true });
@@ -190,14 +191,18 @@ test('Windows PowerShell 5.1 refuses explicit and inherited WhatIf on a disposab
     await writeFile(copiedInstaller, source, { flag: 'wx' });
     await writeFile(join(fakeLocalAppData, 'sentinel.txt'), 'unchanged fixture data', { flag: 'wx' });
     assert.equal(digest(await readFile(copiedInstaller)), digest(source));
+    // The false-value controls deliberately clear LOCALAPPDATA only inside their
+    // disposable wrapper. They prove parameter precedence at the original first
+    // environment prerequisite, without timing or exercising management cmdlet
+    // discovery, path probing, staging, task access or installation.
     await writeFile(wrapper, [
       "param([ValidateSet('explicit','inherited','false','confirm-false')][string]$Mode,[string]$CandidatePath)",
       "$ErrorActionPreference = 'Stop'",
       "switch ($Mode) {",
       "  'explicit' { & $CandidatePath -WhatIf -StartNow }",
       "  'inherited' { $WhatIfPreference = $true; & $CandidatePath -StartNow }",
-      "  'false' { & $CandidatePath -WhatIf:$false -StartNow }",
-      "  'confirm-false' { & $CandidatePath -Confirm:$false -StartNow }",
+      "  'false' { $WhatIfPreference = $true; $env:LOCALAPPDATA = ''; & $CandidatePath -WhatIf:$false -StartNow }",
+      "  'confirm-false' { $WhatIfPreference = $false; $env:LOCALAPPDATA = ''; & $CandidatePath -Confirm:$false -StartNow }",
       "}",
       "",
     ].join('\n'), { flag: 'wx' });
@@ -220,11 +225,12 @@ test('Windows PowerShell 5.1 refuses explicit and inherited WhatIf on a disposab
       assert.equal(result.status, 1, mode + ': exact refusal, not successful install');
       assert.equal(result.stdout.trim(), '', mode + ': no successful install receipt may be emitted');
       assert.doesNotMatch(result.stderr, /PROMOTED_CANDIDATE|ALREADY_CURRENT_HEALTHY|TASK_SETTINGS_REPAIRED/);
+      assert.ok(!result.stderr.includes(laterDependencyFailure), mode + ': no case reaches fixed source path discovery');
       if (mode === 'explicit' || mode === 'inherited') {
         assert.ok(result.stderr.includes(blocker), mode + ': effective WhatIf must refuse first');
-        assert.ok(!result.stderr.includes(dependencyFailure), mode + ': must not reach fixed dependency reads');
+        assert.ok(!result.stderr.includes(dependencyFailure), mode + ': must not reach the first environment prerequisite');
       } else {
-        assert.ok(result.stderr.includes(dependencyFailure), mode + ': real-path control reaches only the missing fixed fixture dependency');
+        assert.ok(result.stderr.includes(dependencyFailure), mode + ': real-path control reaches only the first missing environment prerequisite');
         assert.ok(!result.stderr.includes(blocker), mode + ': false WhatIf must not trigger refusal');
       }
       assert.deepEqual(await snapshot(root), before, mode + ': installer must not mutate the disposable filesystem');
