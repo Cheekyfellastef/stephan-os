@@ -164,3 +164,30 @@ test('actual complete automatic coalescence observation rechecks both owner samp
   for(const row of rows.slice(10,14))assert.equal(row.owners,1,row.id);
   assert.equal(rows[14].owners,2);
 });
+
+test('actual automatic bank runner preserves aggregate start for validated blocked partial recovery', windowsOnly,()=>{
+  const start=bank.indexOf("$autoHealVerdict = if ($SelfTestOnly)");
+  const end=bank.indexOf('$claimVerdict =',start);
+  assert.ok(start>=0&&end>start);
+  const autoHealBlock=bank.slice(start,end);
+  const fixture=[
+    "$ErrorActionPreference='Stop';Set-StrictMode -Version Latest",
+    backendProjection,
+    "$SelfTestOnly=$false;$ok=$true;$powershellExe='Invoke-InertBankAction';$actionPath='fixture-action';$claimConsumerPath='fixture-claim';$versionPath='fixture-version';$manifestPath='fixture-manifest';$runnerHash='runner';$actionHash='action';$claimConsumerHash='claim';$version='v1';$expectedManifest='manifest';$script:mode='partial';$script:invocations=0",
+    "function Get-Sha256($Path){if($Path -ceq $actionPath){if($script:mode -ceq 'manifest-changed'){return 'changed'};return $actionHash};if($Path -ceq $claimConsumerPath){return $claimConsumerHash};return $runnerHash}",
+    "function Get-Content {param($LiteralPath,[switch]$Raw) if(-not $Raw){throw 'UNBOUNDED_FIXTURE_READ'};if($LiteralPath -ceq $versionPath){return $version};if($LiteralPath -ceq $manifestPath){return $expectedManifest};throw 'UNEXPECTED_FIXTURE_PATH'}",
+    "function Invoke-InertBankAction {param([switch]$NoProfile,[switch]$NonInteractive,$ExecutionPolicy,$File,$Action,[switch]$AutomaticWakeCoalescing) $script:invocations++;if(-not $NoProfile -or -not $NonInteractive -or $ExecutionPolicy -cne 'Bypass' -or $File -cne $actionPath -or $Action -cne 'RECOVER_REMOTE_ACCESS_STACK' -or -not $AutomaticWakeCoalescing){throw 'UNEXPECTED_FIXED_ACTION'};$global:LASTEXITCODE=if($script:mode -ceq 'success'){0}else{1};$success=$script:mode -ceq 'success';$aggregate=$script:mode -cne 'blocked-none';$row=[pscustomobject]@{ok=$true;startRequested=($script:mode -cne 'blocked-none' -and $script:mode -cne 'blocked-other')};if($script:mode -ceq 'blocked-other'){$row|Add-Member -NotePropertyName backendWakeCoalesced -NotePropertyValue $true;$row|Add-Member -NotePropertyName listenerOwnershipVerified -NotePropertyValue $true};$recovery=[pscustomobject]@{ok=$success;startRequested=$aggregate;components=[pscustomobject]@{backend=$row}};$reply=[pscustomobject]@{schemaVersion='stephanos.openclaw-battle-bridge-recovery-executor.v1';provider='openclaw-standalone';action='RECOVER_REMOTE_ACCESS_STACK';ok=$success;startRequested=$aggregate;finalVerdict=if($success){'BATTLE_BRIDGE_REMOTE_ACCESS_RECOVERY_DISPATCHED'}else{'OPENCLAW_BATTLE_BRIDGE_RECOVERY_BLOCKED'};blocker='FIXTURE_PARTIAL';remoteAccessStack=[pscustomobject]@{recovery=$recovery}};if($script:mode -ceq 'malformed'){$reply.startRequested='true'};$reply|ConvertTo-Json -Depth 8 -Compress}",
+    "$rows=@(foreach($mode in @('partial','blocked-none','blocked-other','malformed','manifest-changed','success')){$script:mode=$mode;$script:invocations=0",
+    autoHealBlock,
+    "[pscustomobject]@{mode=$mode;aggregate=$autoHealStartRequested;backend=$backendWakeObservation.startRequested;outcome=$backendWakeObservation.outcome;verdict=$autoHealVerdict;calls=$script:invocations}});ConvertTo-Json -InputObject $rows -Compress"
+  ].join('\n');
+  const rows=runPowerShell(fixture);
+  assert.deepEqual(rows.map(r=>[r.mode,r.aggregate,r.backend,r.outcome,r.verdict,r.calls]),[
+    ['partial',true,true,'START_REQUESTED','REMOTE_ACCESS_AUTO_HEAL_BLOCKED',1],
+    ['blocked-none',false,false,'NO_START_REQUESTED','REMOTE_ACCESS_AUTO_HEAL_BLOCKED',1],
+    ['blocked-other',true,false,'COALESCED','REMOTE_ACCESS_AUTO_HEAL_BLOCKED',1],
+    ['malformed',false,null,'UNOBSERVED','REMOTE_ACCESS_AUTO_HEAL_BLOCKED',1],
+    ['manifest-changed',false,null,'UNOBSERVED','REMOTE_ACCESS_AUTO_HEAL_BLOCKED',1],
+    ['success',true,true,'START_REQUESTED','BATTLE_BRIDGE_REMOTE_ACCESS_RECOVERY_DISPATCHED',1],
+  ]);
+});

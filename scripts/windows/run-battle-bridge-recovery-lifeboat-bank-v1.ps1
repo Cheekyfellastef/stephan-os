@@ -112,6 +112,12 @@ if (-not $SelfTestOnly -and $ok) {
                 (Get-Content -LiteralPath $versionPath -Raw).Trim() -ceq $version -and
                 (Get-Content -LiteralPath $manifestPath -Raw).Trim().ToLowerInvariant() -ceq $expectedManifest) {
                 $backendWakeObservation = Get-BackendWakeObservation $autoHeal $autoHealExitCode
+                # A coherent blocked response may still report a real partial wake.
+                # Preserve its typed aggregate only after the same manifest and
+                # backend projection checks; overall blocked verdict is unchanged.
+                if ($autoHealExitCode -eq 1 -and $backendWakeObservation.outcome -cne 'UNOBSERVED') {
+                    $autoHealStartRequested = $autoHeal.startRequested
+                }
             }
         } catch { $backendWakeObservation = Get-BackendWakeObservation $null -1 }
     } catch {
