@@ -158,9 +158,12 @@ test('Core native orphan input prerequisite is private read-only and never dispa
   const idFrom=identity.indexOf('static string CoreOrphanFixedLockPathV1('),idTo=identity.indexOf('static DateTime RuntimeInstantV1(',idFrom);
   assert.ok(from>0&&to>from&&idFrom>0&&idTo>idFrom);
   // Reviewed helpers are relocated across two existing partial compile units.
-  // No change to the fixed Host or original 32KiB source admission limit.
+  // The Host now calls only the existing bounded explicit read-only inventory;
+  // the original 32KiB source admission limit still applies.
   for(const nativeSource of [host,job,identity])assert.ok(Buffer.byteLength(nativeSource,'utf8')<=32768);
-  const c=identity.slice(idFrom,idTo)+job.slice(from,to), rest=host+job.slice(0,from)+job.slice(to)+identity.slice(0,idFrom)+identity.slice(idTo);
+  const otherNative=['SovereignCoreJobCustodyV1.cs','SovereignFixedRuntimeAuthorityV1.cs','SovereignFixedRuntimeSourceV1.cs']
+    .map(file=>readFileSync(fileURLToPath(new URL('./windows/'+file,import.meta.url)),'utf8')).join('\n');
+  const c=identity.slice(idFrom,idTo)+job.slice(from,to), otherUnits=job.slice(0,from)+job.slice(to)+identity.slice(0,idFrom)+identity.slice(idTo)+otherNative;
   assert.match(c,/static string CoreOrphanFixedLockPathV1\(FixedRuntimeIdentityPinsV1 installed\)[^]*RuntimeSourceRootV1[^]*AppData\\Local\\Stephanos\\stephanos-core-daemon\.lock\.json/);
   assert.match(c,/principal.User.Value==installed.OperatorSid[^]*WindowsBuiltInRole\.Administrator[^]*ProfileList[^]*DoNotExpandEnvironmentNames/);
   assert.match(identity,/principal.User.Value!=pending.OperatorSid[^]*RUNTIME_NORMAL_OPERATOR_REQUIRED[^]*pins.OperatorSid=pending.OperatorSid/);
@@ -176,7 +179,41 @@ test('Core native orphan input prerequisite is private read-only and never dispa
   for(const flag of ['NativeEvidenceAuthenticated','HistoricalOwnerBirthAuthenticated','CoreAbsentProven','ExclusiveNativeFileCustodyProven','LockRetirementAllowed','CoreStartAllowed','RecoveryAuthority'])
     assert.match(c,new RegExp(flag+'=false'));
   assert.doesNotMatch(c,/\b(File\.Write|File\.Delete|File\.Move|Directory\.CreateDirectory|TerminateJobObject|CreateProcessW|SetFileInformationByHandle|WriteFile|RuntimePinFixedExecutableV1)\s*\(/);
-  assert.doesNotMatch(rest,/ObserveCoreOrphanInputsFromInstalledIdentityV1/);
+  // Keep the original no-dispatch assertion everywhere except the single
+  // newly reviewed explicit read-only inventory seam. Exact order matters:
+  // old EOF returns before the call; marker, protected pins and custody bind it.
+  const assertSingleDefinition=source=>assert.equal(
+    [...source.matchAll(/ObserveCoreOrphanInputsFromInstalledIdentityV1\s*\(/g)].length,1);
+  assertSingleDefinition(c);
+  assert.throws(()=>assertSingleDefinition(c+'\nObserveCoreOrphanInputsFromInstalledIdentityV1(null);'));
+  const assertReadOnlyRoute=source=>{
+    const begin=source.indexOf('internal static int InspectFixedRuntimeHostV1()');
+    const end=source.indexOf('internal static int RunFixedRuntimeHostV1()',begin);
+    assert.ok(begin>0&&end>begin);
+    const inspect=source.slice(begin,end);
+    const rest=source.slice(0,begin)+source.slice(end)+otherUnits;
+    assert.doesNotMatch(rest,/ObserveCoreOrphanInputsFromInstalledIdentityV1/);
+    assert.equal([...inspect.matchAll(/ObserveCoreOrphanInputsFromInstalledIdentityV1\s*\(/g)].length,1);
+    assert.match(inspect,/sourceProof=RuntimeReadLineV1\(3145728,10000\);\s*bool coreStatus=RuntimeCoreStatusInspectSuffixV1\(\);[^]*pins=OpenFixedRuntimeIdentityForSourceV1\(sourceProof\)[^]*custody=ReadRuntimeCustodyV1\(pins\)[^]*if\(!coreStatus\) \{[^]*Serialize\(inventory\)\);\s*return 0;\s*\}[^]*if\(!sameMachine\|\|!bootOrdered\)throw[^]*inspectClock.ElapsedMilliseconds<5500\s*\?ObserveCoreOrphanInputsFromInstalledIdentityV1\(pins\)\s*:new CoreOrphanNativeObservationV1\(\)/);
+    assert.match(inspect,/RuntimeActivationGranted=false,MutationAttempted=false/);
+    assert.match(inspect,/observation.NativeEvidenceAuthenticated,observation.HistoricalOwnerBirthAuthenticated,[^]*observation.CoreAbsentProven,observation.ExclusiveNativeFileCustodyProven,[^]*observation.LockRetirementAllowed,observation.CoreStartAllowed,observation.RecoveryAuthority/);
+    assert.doesNotMatch(inspect,/\b(File\.Write|File\.Delete|File\.Move|Directory\.CreateDirectory|TerminateJobObject|CreateProcessW|CreateJobObjectW|SetInformationJobObject|SetFileInformationByHandle|WriteFile|RuntimeMaintenanceOperationV1|RunRuntimeStageV1)\s*\(/);
+  };
+  assertReadOnlyRoute(host);
+  // The same actual guard rejects scope drift, bypassing old EOF, losing
+  // source/custody/time fences, and moving observation into execution.
+  for(const changed of [
+    host.replace('if(!coreStatus) {','if(coreStatus) {'),
+    host.replace('bool coreStatus=RuntimeCoreStatusInspectSuffixV1();','bool coreStatus=true;'),
+    host.replace('if(!sameMachine||!bootOrdered)throw','if(false)throw'),
+    host.replace('inspectClock.ElapsedMilliseconds<5500','inspectClock.ElapsedMilliseconds<15000'),
+    host.replace('internal static int RunFixedRuntimeHostV1() {','internal static int RunFixedRuntimeHostV1() { ObserveCoreOrphanInputsFromInstalledIdentityV1(null);'),
+    host.replace('?ObserveCoreOrphanInputsFromInstalledIdentityV1(pins)','?ObserveCoreOrphanInputsFromInstalledIdentityV1(pins); ObserveCoreOrphanInputsFromInstalledIdentityV1(pins)'),
+    host.replaceAll('RuntimeActivationGranted=false,MutationAttempted=false','RuntimeActivationGranted=true,MutationAttempted=false')
+  ]) {
+    assert.notEqual(changed,host);
+    assert.throws(()=>assertReadOnlyRoute(changed));
+  }
 });
 test('Windows same-boot orphan source prerequisites refuse opaque malformed and unstable observations without live calls',{skip:process.platform!=='win32'},()=>{
   const script=String.raw`$ErrorActionPreference='Stop'
