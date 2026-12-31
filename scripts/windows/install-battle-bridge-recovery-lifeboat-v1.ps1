@@ -6,6 +6,10 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# This installer is an authorized mutation path, not a read-only planner.
+# Refuse effective WhatIf before any path, task, staging or receipt operation.
+if ($WhatIfPreference) { throw 'LIFEBOAT_INSTALL_WHATIF_UNSUPPORTED_NO_MUTATION' }
+
 if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA is required.' }
 $taskName = 'Stephanos Battle Bridge Recovery Lifeboat'
 $candidateVersion = '1.3.0'
