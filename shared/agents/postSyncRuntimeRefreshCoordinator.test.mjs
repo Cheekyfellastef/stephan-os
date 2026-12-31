@@ -3519,3 +3519,43 @@ test('Caravan #3505 source classification is exact and unregistered neighbor or 
     assert.deepEqual(calls, [], path);
   }
 });
+
+test('Button Two classifies only its exact three inert Windows qualification fixtures as no-runtime', () => {
+  const paths = [
+  "scripts/windows/test-starfield-vr-button-two-splash-chain.ps1",
+  "scripts/windows/test-starfield-vr-meta-window-evidence.ps1",
+  "scripts/windows/test-starfield-vr-visual-identity-evidence.ps1"
+];
+  const plan = classifyPostSyncRefresh(paths);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.equal(plan.noRuntimePathCount, paths.length);
+  assert.equal(plan.unknownPathCount, 0);
+  assert.equal(plan.unsafePathCount, 0);
+  assert.deepEqual(plan.targetIds, []);
+  assert.deepEqual(plan.internal.noRuntimePaths, [...paths].sort());
+  for (const path of paths) {
+    const sibling=path.replace(/\.ps1$/, '-v2.ps1');
+    const unknown=classifyPostSyncRefresh([path,sibling]);
+    assert.equal(unknown.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(unknown.internal.unknownPaths,[sibling]);
+    assert.equal(unknown.automaticExecutionAllowed,false);
+    const unsafe=classifyPostSyncRefresh([path,'../'+path]);
+    assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+    assert.equal(unsafe.automaticExecutionAllowed,false);
+  }
+});
+
+test('adopting only Button Two inert fixtures executes no runtime target',async () => {
+  const calls=[];
+  const paths=["scripts/windows/test-starfield-vr-button-two-splash-chain.ps1","scripts/windows/test-starfield-vr-meta-window-evidence.ps1","scripts/windows/test-starfield-vr-visual-identity-evidence.ps1"];
+  const result=await executePostSyncRefreshPlan({
+    beforeHead:'a'.repeat(40),afterHead:'b'.repeat(40),changedPaths:paths,
+    adapters:Object.fromEntries(['refreshUi','proveVrAtlas','restartBackend','restartMissionWorker',
+      'restartGitHubMailbox','refreshSovereignCommander','confirmNaturalReload','verifySovereignPluginHost']
+      .map(name=>[name,async()=>{calls.push(name);throw new Error('unexpected runtime target')}]))
+  });
+  assert.equal(result.ok,true);
+  assert.equal(result.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(result.results,[]);
+  assert.deepEqual(calls,[]);
+});
