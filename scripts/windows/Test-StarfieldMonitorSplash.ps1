@@ -877,7 +877,40 @@ try {
     # read-only child commands. The live adapter fixture sends close only.
     $script:monitorBridgeSha256 = $actualBridgeSha256
     $script:monitorRunnerSha256 = $actualRunnerSha256
-    $python = Find-MonitorPython
+    # Hosted fixture bootstrap selects the already installed interpreter directly.
+    # The native discovery still proves the actual image with its original 3s
+    # boundary. The separate compiled py fixture below exercises interposition.
+    if ($env:OS -ceq 'Windows_NT' -and $env:GITHUB_ACTIONS -ceq 'true' -and
+        $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
+        Assert-True (-not (Test-Path Function:\script:Get-Command)) 'Unexpected command-discovery override before fixture bootstrap'
+        $script:fixtureBootstrapPython = Microsoft.PowerShell.Core\Get-Command -Name python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+        Assert-True ($null -ne $script:fixtureBootstrapPython) 'Hosted fixture requires installed python.exe'
+        $fixturePythonFile = Get-Item -LiteralPath $script:fixtureBootstrapPython.Source -Force -ErrorAction Stop
+        Assert-True (-not $fixturePythonFile.PSIsContainer -and
+            [IO.Path]::GetExtension($fixturePythonFile.FullName) -ieq '.exe' -and
+            ($fixturePythonFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) 'Hosted fixture interpreter is not a direct executable'
+        $script:fixtureBootstrapCandidates = New-Object 'System.Collections.Generic.List[string]'
+        try {
+            Set-Item Function:\script:Get-Command -Value {
+                param([string]$Name, [string]$CommandType, [string]$ErrorAction)
+                Assert-True ($CommandType -ceq 'Application') 'Unexpected hosted fixture discovery command type'
+                $script:fixtureBootstrapCandidates.Add($Name)
+                if ($Name -ceq 'py.exe') { return }
+                if ($Name -ceq 'python.exe') { return $script:fixtureBootstrapPython }
+                throw 'Unexpected hosted fixture discovery candidate'
+            }
+            $python = Find-MonitorPython
+        } finally {
+            Remove-Item Function:\script:Get-Command
+        }
+        Invoke-Fixture 'hosted bootstrap proves the installed direct interpreter and restores discovery' {
+            Assert-True (($script:fixtureBootstrapCandidates -join ',') -ceq 'py.exe,python.exe') 'Hosted fixture did not use the expected bounded candidate sequence'
+            Assert-True ($python.Executable -ieq $fixturePythonFile.FullName -and @($python.Prefix).Count -eq 0) 'Hosted fixture discovery did not prove the selected direct process image'
+            Assert-True (-not (Test-Path Function:\script:Get-Command)) 'Hosted fixture discovery override survived its scope'
+        }
+    } else {
+        $python = Find-MonitorPython
+    }
     Assert-True ($python.Executable -and @($python.Prefix).Count -eq 0) 'Discovery retained an interposed launcher'
 
     Invoke-Fixture 'discovery resolves an interposed py launcher to the actual process image' {
