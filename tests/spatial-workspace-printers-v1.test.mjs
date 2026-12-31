@@ -293,7 +293,7 @@ test('factory catwalk guard geometry preserves metric height, connected posts an
 
 // Exact CPU geometry and closed-car model only: no GPU, boarding or actual cargo.
 test('factory freight platform and closed landing guards match emitted solid geometry and bounded Y-only movement',()=>{
-  
+
   const source=readFileSync(new URL('../apps/spatial-bridge/holodeck-room-v1.mjs',import.meta.url),'utf8');
   const options={gateRoomPreview:true,manufacturingUnifiedSourcePreview:true},g=createManufacturingUnifiedGeometry(),stat=createHolodeckRoomGeometry(options),dyn=createHolodeckRoomGeometry({...options,freightCarDynamic:true});
   const eq=(a,b)=>Math.abs(a-b)<2e-5;
@@ -322,5 +322,5 @@ test('factory freight platform and closed landing guards match emitted solid geo
   const demo=createClosedManufacturingFreightDemo();function guardState(s){assert.ok(s.guardsClosed&&!s.boardingEnabled);assert.ok(Number.isFinite(s.height)&&s.height>=LOWER&&s.height<=UPPER);}
   guardState(demo.snapshot());inspectHeight(LOWER);assert.equal(demo.request(1),true);for(let i=0;i<600;i++){assert.equal(demo.advance(.02),true);let s=demo.snapshot();guardState(s);inspectHeight(s.height)}assert.equal(demo.snapshot().height,UPPER);assert.equal(demo.request(0),true);for(let i=0;i<600;i++){assert.equal(demo.advance(.02),true);let s=demo.snapshot();guardState(s);inspectHeight(s.height)}assert.equal(demo.snapshot().height,LOWER);assert.deepEqual(base,baseCopy);assert.equal(calls,400); // model tick 0.02s scaled threefold: 1200 calls, 400 changed heights
   assert.throws(()=>guardState({...demo.snapshot(),guardsClosed:false}));assert.throws(()=>guardState({...demo.snapshot(),boardingEnabled:true}));assert.throws(()=>update(UPPER+.001));assert.throws(()=>verifyClosedFaces(base.slice(0,-9),b));let shifted=base.slice();shifted[0]+=.01;assert.throws(()=>verifyClosedFaces(shifted,b));
-  
+
 });
