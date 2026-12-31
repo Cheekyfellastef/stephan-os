@@ -929,7 +929,7 @@ const readerInstallScope={
     "shared/agents/sovereignReaderInstall.test.mjs"
   ]
 };
-for(const target of [...renewedScopedTargets,readerInstallScope]) test('exact renewed source-only policy successor for #'+target.prNumber+' rejects all scope and custody widening',async t=>{
+for(const target of [...renewedScopedTargets.filter(x=>x.prNumber!==3835),readerInstallScope]) test('exact renewed source-only policy successor for #'+target.prNumber+' rejects all scope and custody widening',async t=>{
   const other=renewedScopedTargets.find(x=>x.prNumber!==target.prNumber);
   const reader=target===readerInstallScope;
   const startMs=Date.parse(reader?'2026-12-31T14:32:54Z':renewedApprovalStart);
@@ -1256,6 +1256,169 @@ test('exact #3505 mobile source-only policy successor'+' rejects all scope and c
   headDirectory.truncated=true;assert.equal(await prove({}),null,'truncated source tree');headDirectory.truncated=false;
   const windows=objects.get('trees/'+objects.get('trees/'+headDirectory.tree.find(e=>e.path==='scripts').sha).tree.find(e=>e.path==='windows').sha);
   const native=windows.tree.find(e=>e.path==='SovereignMobileInstallAnchorV1.cs');
+  native.mode='100755';assert.equal(await prove({}),null,'wrong native file mode');native.mode='100644';
+  assert.ok(await prove({}));
+  t.mock.method(Date,'now',()=>endMs);assert.equal(ready({}).valid,false,'exact scope expiry');
+});
+
+
+test('exact #3835 corrected Lifeboat source-only policy successor'+' rejects all scope and custody widening',async t=>{
+  const target={
+  "prNumber": 3835,
+  "branch": "dot/lifeboat-backend-wake-coalescing-20261230",
+  "sourceHead": "9099e86171f951a1b0e41a7ace56db07b7c275f3",
+  "qualificationBase": "2e53022d721a6680fc02bad081865efd9e1b3de4",
+  "files": [
+    "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs",
+    "scripts/windows-launcher-defaults.test.mjs",
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ],
+  "paths": [
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ],
+  "sourceTree": "aae269171e52fb7eb0d8ec7418936291437da4ed",
+  "qualificationTree": "67e1931a4d7ce72a61ca85249b0dcf9fa3ded94d",
+  "added": [
+    "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs"
+  ]
+};
+  const other=renewedScopedTargets.find(x=>x.prNumber===3719);
+  const historical=renewedScopedTargets.find(x=>x.prNumber===3835);
+  const startMs=Date.parse('2026-12-31T16:40:41Z');
+  const endMs=Date.parse('2027-01-01T16:40:41Z');
+  const at=ms=>new Date(ms).toISOString();
+  const requested=at(startMs+1000),answered=at(startMs+2000);
+  t.mock.method(Date,'now',()=>startMs+3000);
+  const baseSha='a'.repeat(40),sourceHead='b'.repeat(40);
+  const analysis={schemaVersion:'stephanos.independent-security-analysis.v1',verdict:'findings',
+    finalVerdict:'INDEPENDENT_SECURITY_REVIEW_FINDINGS',counts:{P0:target.paths.length,P1:0,P2:0},proofRefs:[],
+    findings:target.paths.map(path=>({severity:'P0',code:'unsupported-high-risk-surface',path}))};
+  const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,sourceHead,baseSha,analysis,
+    files:target.files.map(filename=>({filename}))};
+  let next=0;const id=()=>(++next).toString(16).padStart(40,'0');
+  const objects=new Map(), byEntries=new Map();
+  function tree(files,prefix=''){
+    const names=new Set(Object.keys(files).filter(p=>p.startsWith(prefix)).map(p=>p.slice(prefix.length).split('/')[0]));
+    const entries=[];
+    for(const name of names){
+      const path=prefix+name;
+      if(Object.hasOwn(files,path))entries.push({path:name,type:'blob',mode:'100644',sha:files[path]});
+      else entries.push({path:name,type:'tree',mode:'040000',sha:tree(files,path+'/')});
+    }
+    entries.sort((a,b)=>a.path.localeCompare(b.path));
+    const key=JSON.stringify(entries);if(byEntries.has(key))return byEntries.get(key);
+    const sha=id();objects.set('trees/'+sha,{sha,truncated:false,tree:entries});byEntries.set(key,sha);return sha;
+  }
+  const priorBlobs=Object.fromEntries(target.files.filter(p=>!target.added.includes(p)).map(p=>[p,id()]));
+  const sourceBlobs=Object.fromEntries(target.files.map(p=>[p,id()]));
+  const priorPolicy=Object.fromEntries(dualPolicyFiles.map(p=>[p,id()]));
+  const newPolicy=Object.fromEntries(dualPolicyFiles.map(p=>[p,id()]));
+  const retained={'docs/retained.md':id(),'scripts/windows/existing.ps1':id(),'scripts/tests/existing.mjs':id(),'scripts/fixtures/existing.mjs':id()};
+  const pinnedRetained={'main.js':id(),'shared/runtime/startupLaunchDiagnostics.mjs':id(),'tests/launcher-discovery-startup-parallel.test.mjs':id()};
+  const prior={...priorBlobs,...priorPolicy,...retained,...pinnedRetained};
+  const sourceEstate={...sourceBlobs,...priorPolicy,...retained,...pinnedRetained};
+  const current={...priorBlobs,...newPolicy,...retained,...pinnedRetained};
+  const headEstate={...sourceBlobs,...newPolicy,...retained,...pinnedRetained};
+  function commit(sha,files,parents=[]){
+    const obj={sha,tree:{sha:tree(files)},parents:parents.map(sha=>({sha}))};
+    objects.set('commits/'+sha,obj);return obj;
+  }
+  const pinned=commit(target.qualificationBase,prior);
+  const reviewed=commit(target.sourceHead,sourceEstate);
+  const reviewedTree=target.sourceTree;
+  objects.set('trees/'+reviewedTree,{...objects.get('trees/'+reviewed.tree.sha),sha:reviewedTree});
+  reviewed.tree={sha:reviewedTree};
+  const priorTree=target.qualificationTree;
+  const pinnedTree=objects.get('trees/'+pinned.tree.sha);
+  objects.set('trees/'+priorTree,{...pinnedTree,sha:priorTree});
+  pinned.tree={sha:priorTree};
+  const base=commit(baseSha,current,[target.qualificationBase]);
+  const head=commit(sourceHead,headEstate,[target.sourceHead,baseSha]);
+  const read=key=>objects.get(key);
+  const prove=overrides=>verifyFirstInstallIntegration({...scope,...overrides},read);
+  const integration=await prove({});assert.ok(integration,'exact policy-only integration');
+  const bound={...scope,integration};
+  const body=firstInstallRequest(bound);
+  assert.ok(body?.includes('#'+target.prNumber+' one-time')&&body.includes('Head '+sourceHead)&&body.includes('Base '+baseSha));
+  assert.ok(!body.includes('#'+other.prNumber+'.'));
+  const owner={id:3,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
+    created_at:requested,updated_at:requested,body};
+  const reply={id:4,user:{login:'chatgpt-codex-connector[bot]',type:'Bot',id:199175422},
+    performed_via_github_app:{id:1144995,slug:'chatgpt-codex-connector'},created_at:answered,updated_at:answered,
+    resolved_commit_id:sourceHead,body:"Codex Review: Didn't find any major issues. Reviewed commit: "+sourceHead};
+  const ready=overrides=>adjudicateFirstInstall({...bound,comments:[owner,reply],...overrides});
+  assert.equal(ready({}).valid,true);
+  assert.equal(ready({}).artifact?.sourceHead,sourceHead);
+  assert.equal(ready({}).artifact?.baseSha,baseSha);
+  assert.ok(body.includes('corrected automatic Lifeboat backend wake coalescence'));
+  assert.ok(body.includes('No bank installation, promotion, restart, execution or runtime authority.'));
+  assert.ok(body.includes('5109938931')&&body.includes('5109938939'));
+  assert.equal(firstInstallRequest({...scope,sourceHead:historical.sourceHead,baseSha:historical.qualificationBase}),null,'retired source/base cannot be selected');
+  // Historical authenticated request/dirty summary, intentionally not current qualification.
+  const oldOwner={...owner,id:8256552108,created_at:"2026-12-31T14:23:45Z",updated_at:"2026-12-31T14:23:45Z",body:"@codex review\n\n#1814 bounded automatic Lifeboat backend wake coalescing qualified Windows-authority specialist review for #3835.\nReview the complete exact-head diff including existing fixed executable and task authority, bounded 45-second automatic backend wake coalescing, exact healthy owner and actual process/listener evidence, unknown fallthrough, unchanged manual and independent recovery paths, source pins, atomic custody and distinct A/B evidence. Do not infer actual native suppression from historical eligibility or inert tests.\nHead cfa9ca59c446b0412141fc15ddde8120d065dce6\nBase 53fc7efbda8481241c0a82753a6d1cfee9155760\n- scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs\n- scripts/windows-launcher-defaults.test.mjs\n- scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1\n- scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1\nSource review only. No live dispatch, lock retirement, process start or restart, installer, credential, trust change, merge, deployment or private-reader activation."};
+  const oldReply={...reply,id:8256558882,created_at:"2026-12-31T14:23:57Z",updated_at:"2026-12-31T14:25:35Z",resolved_commit_id:'cfa9ca59c446b0412141fc15ddde8120d065dce6',body:"<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"cfa9ca59c446b0412141fc15ddde8120d065dce6\",\"has_any_findings\":true,\"has_unresolved_findings\":true,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n\nThis comment shows the latest Codex review activity on this pull request.\n\n| Review | Status | Commit | Review trigger |\n| --- | --- | --- | --- |\n| 📝 **Code Review** | ✅ **Completed** <relative-time datetime=\"2026-12-31T14:25:34.462150Z\">2026-12-31T14:25:34.462150Z</relative-time> | `cfa9ca5` | Manual request |\n\n\n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\n[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n- Open a pull request for review\n- Mark a draft as ready\n- Comment \"@codex review\" or \"@codex security review\".\n\nCodex reacts with 👀 while any review is running, comments if it has suggestions, and reacts with 👍 once all reviews finish with no findings.\n\n</details>\n\n</details>"};
+  assert.equal(ready({comments:[oldOwner,oldReply,owner,reply]}).valid,true,'prior historical record is retained but does not count as new request');
+  assert.equal(ready({comments:[oldOwner,oldReply]}).valid,false,'old response cannot qualify corrected source');
+  const originalTree=reviewed.tree;
+  reviewed.tree={sha:id()};
+  assert.equal(await prove({}),null,'different reviewed tree');
+  reviewed.tree=originalTree;
+  assert.equal(ready({comments:[owner,reply,{...owner,id:5,body:body.replace(sourceHead,target.sourceHead)}]}).valid,false);
+  assert.deepEqual(ready({}).analysis.findings,[]);
+  const original={...scope,sourceHead:target.sourceHead,baseSha:target.qualificationBase};
+  const originalBody=firstInstallRequest(original);
+  assert.ok(originalBody?.includes('Head '+target.sourceHead));
+  assert.equal(firstInstallRequest({...original,baseSha}),null);
+  assert.equal(adjudicateFirstInstall({...original,comments:[{...owner,body:originalBody},
+    {...reply,resolved_commit_id:target.sourceHead,body:"Codex Review: Didn't find any major issues. Reviewed commit: "+target.sourceHead}]}).valid,false,'no pre-policy direct review');
+  for(const [label,override] of [
+    ['forged integration',{integration:{...integration}}],
+    ['wrong branch',{branch:target.branch+'x'}],
+    ['wrong target',{prNumber:other.prNumber,branch:other.branch,files:other.files.map(filename=>({filename}))}],
+    ['wrong path',{analysis:{...analysis,findings:analysis.findings.map((f,i)=>i?f:{...f,path:other.paths[0]})}}],
+    ['missing P0',{analysis:{...analysis,findings:analysis.findings.slice(1),counts:{P0:1,P1:0,P2:0}}}],
+    ['extra P1',{analysis:{...analysis,counts:{P0:2,P1:1,P2:0}}}],
+    ['duplicate App',{comments:[owner,reply,{...reply,id:6}]}],
+    ['duplicate P0',{analysis:{...analysis,findings:[analysis.findings[0],...analysis.findings.slice(0,-1)]}}],
+    ['malformed P0 count',{analysis:{...analysis,counts:{P0:'2',P1:0,P2:0}}}],
+    ['wrong count',{analysis:{...analysis,counts:{P0:1,P1:0,P2:0}}}],
+    ['extra P0',{analysis:{...analysis,findings:[...analysis.findings,{severity:'P0',code:'other',path:target.files[0]}],counts:{P0:3,P1:0,P2:0}}}],
+    ['missing file',{files:scope.files.slice(1)}],
+    ['extra file',{files:[...scope.files,{filename:'extra'}]}],
+    ['rename',{files:[{...scope.files[0],previous_filename:'old'},...scope.files.slice(1)]}],
+    ['edited owner',{comments:[{...owner,updated_at:answered},reply]}],
+    ['not OWNER',{comments:[{...owner,author_association:'MEMBER'},reply]}],
+    ['wrong owner id',{comments:[{...owner,user:{...owner.user,id:3}},reply]}],
+    ['wrong scope subject',{comments:[{...owner,body:body.replace('#'+target.prNumber+' one-time','#'+other.prNumber+' one-time')},reply]}],
+    ['duplicate owner',{comments:[owner,{...owner,id:3},reply]}],
+    ['before window',{comments:[{...owner,created_at:at(startMs-1000),updated_at:at(startMs-1000)},reply]}],
+    ['wrong App',{comments:[owner,{...reply,performed_via_github_app:null}]}],
+    ['old reviewed head',{comments:[owner,{...reply,resolved_commit_id:target.sourceHead}]}],
+    ['unresolved reviewer finding',{comments:[owner,{...reply,body:reply.body.replace("Didn't find any major issues.","Found a P1 issue.")}]}],
+  ])assert.equal(ready(override).valid,false,label);
+  const savedParents=head.parents;head.parents=[{sha:baseSha},{sha:target.sourceHead}];assert.equal(await prove({}),null,'wrong parents');head.parents=savedParents;
+  const savedBaseParents=base.parents;base.parents=[{sha:other.sourceHead}];assert.equal(await prove({}),null,'wrong policy base parent');base.parents=savedBaseParents;
+  const savedPinnedTree=pinned.tree;pinned.tree={sha:id()};assert.equal(await prove({}),null,'wrong pinned actual protected tree');pinned.tree=savedPinnedTree;
+  base.parents=[{sha:dualPrePolicyMain}];assert.equal(await prove({}),null,'old policy parent cannot admit new scopes');base.parents=savedBaseParents;
+  const savedBase=base.tree,savedHead=head.tree;
+  head.tree={sha:tree({...headEstate,'main.js':id()})};assert.equal(await prove({}),null,'reverted protected launcher timing path');head.tree=savedHead;
+  base.tree={sha:tree({...current,'docs/extra.md':id()})};assert.equal(await prove({}),null,'unrelated policy base change');base.tree=savedBase;
+  base.tree={sha:tree({...current,[dualPolicyFiles[0]]:priorPolicy[dualPolicyFiles[0]]})};assert.equal(await prove({}),null,'missing policy change');base.tree=savedBase;
+  const modified=target.files.find(p=>!target.added.includes(p));
+  base.tree={sha:tree({...current,[modified]:id()})};assert.equal(await prove({}),null,'changed preimage');base.tree=savedBase;
+  head.tree={sha:tree({...headEstate,[modified]:id()})};assert.equal(await prove({}),null,'changed postimage');head.tree=savedHead;
+  if(target.added.length){
+    base.tree={sha:tree({...current,[target.added[0]]:id()})};assert.equal(await prove({}),null,'new file preexisting on base');base.tree=savedBase;
+    const missing={...headEstate};delete missing[target.added[0]];head.tree={sha:tree(missing)};assert.equal(await prove({}),null,'missing new file');head.tree=savedHead;
+  }
+  head.tree={sha:tree({...headEstate,'docs/retained.md':id()})};assert.equal(await prove({}),null,'unrelated path reverted');head.tree=savedHead;
+  head.tree={sha:tree({...headEstate,'docs/extra.md':id()})};assert.equal(await prove({}),null,'extra target change');head.tree=savedHead;
+  const headDirectory=objects.get('trees/'+head.tree.sha);
+  headDirectory.truncated=true;assert.equal(await prove({}),null,'truncated source tree');headDirectory.truncated=false;
+  const windows=objects.get('trees/'+objects.get('trees/'+headDirectory.tree.find(e=>e.path==='scripts').sha).tree.find(e=>e.path==='windows').sha);
+  const native=windows.tree.find(e=>e.path==='battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1');
   native.mode='100755';assert.equal(await prove({}),null,'wrong native file mode');native.mode='100644';
   assert.ok(await prove({}));
   t.mock.method(Date,'now',()=>endMs);assert.equal(ready({}).valid,false,'exact scope expiry');
