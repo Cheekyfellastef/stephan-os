@@ -1,3 +1,7 @@
+import '../../scripts/sovereign-reviewer-first-commissioning.test.mjs';
+import '../../scripts/tests/ReviewerNativeProfileSelectorV1.test.mjs';
+import '../../scripts/prepare-reviewer-policy-pin.test.mjs';
+import '../../scripts/reviewer-native-plan-evidence-v1.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateSovereignCalibrationV1 as evaluate,

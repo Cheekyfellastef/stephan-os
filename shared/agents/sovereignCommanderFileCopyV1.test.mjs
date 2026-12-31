@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createSovereignCommanderMcpHandler } from '../../scripts/sovereign-commander-mcp.mjs';
 import { createSovereignCommanderHttpServer } from '../../scripts/sovereign-commander-http.mjs';
@@ -367,7 +368,9 @@ test('actual HTTP authentication, discovery and session history govern hash and 
 
 test('Windows private MCP hashes a binary source, copies across folders and independently hashes the destination',
   { skip: process.platform !== 'win32', timeout: 120000 }, async t => {
-    const root = join(process.cwd(), 'sovereign-content-copy-mcp-' + randomUUID());
+    // Match the native suite's ordinary user fixture location; hosted checkout
+    // volumes need not satisfy the production NTFS-only contract.
+    const root = await mkdtemp(join(homedir(), 'sovereign-content-copy-mcp-'));
     const sourceDirectory = join(root, 'source'), destinationDirectory = join(root, 'destination');
     t.after(async () => rm(root, { recursive: true, force: true }));
     await mkdir(sourceDirectory, { recursive: true }); await mkdir(destinationDirectory, { recursive: true });

@@ -1,3 +1,4 @@
+import { spatialBackdropContext } from './fixtures/spatialCanvasDrawing.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHolodeckScreen} from '../apps/spatial-bridge/holodeck-screen-v1.mjs';
@@ -26,7 +27,7 @@ function fixture({status='idle',windows=choices,onStatus=()=>{},binding}={}){
     },
     probeHelper:async()=>{calls.push(['probe']);return {ok:true,reason:'Synthetic helper only.'};},
     stop:async()=>{calls.push(['stop']);publish({status:'idle',windows:[],title:'',message:'Window disconnected.'});}};
-  const documentRef={createElement:()=>{const context={texts:[],clearRect(){this.texts=[];},fillRect(){},strokeRect(){},drawImage(){},
+  const documentRef={createElement:()=>{const context={...spatialBackdropContext(),texts:[],clearRect(){this.texts=[];},fillRect(){},strokeRect(){},drawImage(){},
     fillText(text,x,y){this.texts.push({text,x,y});}};contexts.push(context);return {getContext:()=>context};}};
   const screen=createHolodeckScreen({client,documentRef,onStatus});
   screen.render();

@@ -13,6 +13,7 @@ import {
   readDistMetadataJson,
   extractEmbeddedHtmlMetadata,
   stephanosDistMetadataPath,
+  resolveSpatialBridgeDistIconPath,
 } from './stephanos-build-utils.mjs';
 import { createStephanosLocalUrls } from '../shared/runtime/stephanosLocalUrls.mjs';
 import { getSystemPanelToggleDefinitions } from '../shared/runtime/systemPanelToggleRegistry.mjs';
@@ -398,6 +399,43 @@ async function requestExistingServerRestart({
   }
 }
 
+// The new unavailable-listener path consumes untrusted bytes before it can
+// establish canonical identity. Bound actual decoded bytes and the entire body
+// read; Content-Length and a complete JSON prefix are not completion evidence.
+const UNAVAILABLE_HEALTH_MAX_BYTES = 64 * 1024;
+const UNAVAILABLE_HEALTH_READ_MS = 4_000;
+async function readUnavailableHealthPayload(response) {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const deadline = performance.now() + UNAVAILABLE_HEALTH_READ_MS;
+  let timer;
+  const expired = new Promise(resolve => {
+    timer = setTimeout(() => resolve(null), UNAVAILABLE_HEALTH_READ_MS);
+  });
+  const chunks = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      if (performance.now() >= deadline) return null;
+      const part = await Promise.race([reader.read(), expired]);
+      if (!part || performance.now() >= deadline) return null;
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes > UNAVAILABLE_HEALTH_MAX_BYTES) return null;
+      chunks.push(Buffer.from(part.value));
+    }
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, bytes));
+    if (performance.now() >= deadline) return null;
+    const payload = JSON.parse(text);
+    return performance.now() < deadline ? payload : null;
+  } finally {
+    clearTimeout(timer);
+    // Cancellation itself must not become another unbounded wait on failure.
+    try { void reader.cancel().catch(() => {}); } catch {}
+    reader.releaseLock();
+  }
+}
+
 async function probeExistingStephanosServer(expectedRuntimeMarker) {
   try {
     const probeOrigin = new URL(healthUrl).origin;
@@ -417,7 +455,19 @@ async function probeExistingStephanosServer(expectedRuntimeMarker) {
     ]);
 
     if (!healthResponse.ok) {
-      return { reusable: false };
+      // A canonical not-current response can identify a listener for the
+      // existing guarded restart, but can never qualify healthy process reuse.
+      // Do not follow its runtimeUrl or retain arbitrary response fields.
+      if (healthResponse.status !== 503) return { reusable: false };
+      const payload = await readUnavailableHealthPayload(healthResponse);
+      const knownFreshnessFailure =
+        (payload?.buildFreshness === 'UNKNOWN' && ['SERVED_SOURCE_HEAD_UNPROVEN', 'SERVED_BUILD_IDENTITY_UNPROVEN'].includes(payload?.blocker)) ||
+        (payload?.buildFreshness === 'STALE' && payload?.blocker === 'SERVED_BUILD_SOURCE_MISMATCH');
+      if (payload?.service !== 'stephanos-dist-server' || payload?.staticRootPath !== staticRootPath ||
+        payload?.distMountPath !== distMountPath || payload?.ok !== false || payload?.runtimeBuildCurrent !== false ||
+        payload?.ignitionRestart?.supported !== true || !knownFreshnessFailure) return { reusable: false };
+      return { reusable: false, healthStatusCode: healthResponse.status,
+        payload: { service: payload.service, staticRootPath: payload.staticRootPath, distMountPath: payload.distMountPath } };
     }
 
     const payload = await healthResponse.json();
@@ -555,6 +605,9 @@ async function probeLauncherCriticalSourceTruth(origin) {
 }
 
 function resolveRequestFile(requestPath) {
+  const generatedIconPath = resolveSpatialBridgeDistIconPath(requestPath);
+  if (generatedIconPath) return { filePath: generatedIconPath };
+
   if (requestPath === '/apps/stephanos/dist') {
     return { redirectTo: distMountPath };
   }
@@ -841,6 +894,12 @@ export function createStephanosDistServer({
       const runtimeStatus = buildRuntimeStatusPayload(snapshot);
       response.end(`${JSON.stringify({...runtimeStatus, state:snapshot.freshness.current ? (runtimeStatus.state || 'ready') : 'stale', runtimeMarker:snapshot.metadata?.runtimeMarker || null, gitCommit:snapshot.metadata?.gitCommit || null, runtimeBuildCurrent:snapshot.freshness.current, blocker:snapshot.freshness.blocker}, null, 2)}
 `);
+      return;
+    }
+
+    // A slash on the legacy launcher filename breaks its relative module URL.
+    if (requestUrl.pathname === '/index.html/') {
+      sendRedirect(response, '/index.html' + requestUrl.search);
       return;
     }
 

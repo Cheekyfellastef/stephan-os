@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "stephanos.starfield2vr-windows-candidate-build.v1",
+  "repository": "Kingmemarley/Starfield2VR",
+  "sourceCommit": "905cc4c86b687734f05d9b49a6b123aeaec48007",
+  "sourceTree": "4312f5686f57693d9114ac650dc3cf35105cacc1",
+  "patchSha256": "1416be9fa95c8bdd5574eded34c9d57173a1c1e3564f1e6b5c656662a6b514e0",
+  "candidateManifestSha256": "c631d196b32ddf5715b03b476ccbf6e31bfe730f1909f1ef5dd9381e900df99c",
+  "configurePreset": "build-release-no-debug-msvc-1.16.244",
+  "target": "starfield_vr",
+  "buildType": "Release",
+  "generator": "Ninja",
+  "dependencies": [
+    {
+      "name": "spdlog",
+      "repository": "gabime/spdlog",
+      "commit": "7c02e204c92545f869e2f04edaab1f19fe8b19fd"
+    },
+    {
+      "name": "glm",
+      "repository": "g-truc/glm",
+      "commit": "bf71a834948186f4097caa076cd2663c69a10e1e"
+    },
+    {
+      "name": "imgui",
+      "repository": "ocornut/imgui",
+      "commit": "85b2fe8486190fa9326565a2fb5fccb6caea4396"
+    },
+    {
+      "name": "bddisasm",
+      "repository": "bitdefender/bddisasm",
+      "commit": "70db095765ab2066dd88dfb7bbcc42259ed167c5"
+    },
+    {
+      "name": "kananlib",
+      "repository": "cursey/kananlib",
+      "commit": "43cb5353615dcbc5d4945b1b9ab685b11e8b0d37"
+    },
+    {
+      "name": "safetyhook",
+      "repository": "cursey/safetyhook",
+      "commit": "b046e123dc69821f2c375161e0adef3c6d9c9db4"
+    },
+    {
+      "name": "openxr",
+      "repository": "KhronosGroup/OpenXR-SDK",
+      "commit": "458984d7f59d1ae6dc1b597d94b02e4f7132eaba"
+    },
+    {
+      "name": "directxtk12",
+      "repository": "microsoft/DirectXTK12",
+      "commit": "be5dfc7e391aefaa4eeab8e8a08f7e2669e56cbb"
+    },
+    {
+      "name": "openvr",
+      "repository": "ValveSoftware/openvr",
+      "commit": "4c85abcb7f7f1f02adaf3812018c99fc593bc341"
+    },
+    {
+      "name": "ViGEmClient",
+      "repository": "nefarius/ViGEmClient",
+      "commit": "b66d02d57e32cc8595369c53418b843e958649b4"
+    },
+    {
+      "name": "Zydis",
+      "repository": "zyantific/zydis",
+      "commit": "1ba75aeefae37094c7be8eba07ff81d4fe0f1f20"
+    },
+    {
+      "name": "Zycore",
+      "repository": "zyantific/zycore-c",
+      "commit": "1401fb85ac313f6605ec795c52bf99ea3f292a69"
+    }
+  ],
+  "shippingLoaderGitBlob": "a419292ffe66044baa0e1c67e249585419e27316",
+  "qualificationGranted": false,
+  "installationAllowed": false,
+  "gameLaunchAllowed": false,
+  "toolchain": {
+    "cmakeVersion": "3.31.6",
+    "cmakeWindowsArchiveSha256": "d163cd3ab4959b0a53fa8988f2ddbd2e6c501658201e6a154386bad9dbe4f836",
+    "ninjaVersion": "1.12.1",
+    "ninjaWindowsArchiveSha256": "f550fec705b6d6ff58f2db3c374c2277a37691678d6aba463adcbb129108467a",
+    "setupAction": "lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4",
+    "cacheReuse": false,
+    "runner": "windows-2025",
+    "minimumVcTools": "14.51",
+    "minimumCompilerVersion": "19.51",
+    "minimumHostX64Runtime": "14.51",
+    "msvc": "require and record actual x64 compiler/SDK/DXC/runtime selected on the hosted runner; no byte-reproducibility claim"
+  }
+}

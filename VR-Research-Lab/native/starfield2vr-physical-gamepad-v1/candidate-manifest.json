@@ -1,0 +1,147 @@
+{
+  "schemaVersion": "offline-starfield2vr-physical-gamepad-candidate.v1",
+  "repository": "Kingmemarley/Starfield2VR",
+  "baseCommit": "905cc4c86b687734f05d9b49a6b123aeaec48007",
+  "createdAtUtc": "2026-12-03T14:29:58.268688+00:00",
+  "verifiedBaseFileCount": 31,
+  "changedFileCount": 17,
+  "patch": {
+    "file": "physical-gamepad-mode.patch",
+    "bytes": 44312,
+    "sha256": "1416be9fa95c8bdd5574eded34c9d57173a1c1e3564f1e6b5c656662a6b514e0"
+  },
+  "validation": {
+    "portableCheckGroupsPassed": 6,
+    "patchAppliesExactly": true,
+    "independentSourceReview": "completed; HMD readiness finding repaired",
+    "windowsBuildPerformed": false,
+    "windowsComTested": false,
+    "physicalXboxProven": false,
+    "metaRuntimeProven": false,
+    "nativeGameplayProven": false,
+    "qualificationGranted": false,
+    "publicationPerformed": false,
+    "installationPerformed": false
+  },
+  "changes": [
+    {
+      "path": "CONTROLS.md",
+      "baseGitBlob": "bf6beedcaef5995ba5bbba0029465f5db785ef75",
+      "candidateGitBlob": "18241577f723efb0bd52555a62a420400c31bd1b",
+      "sha256": "b03e827725629b5925a0551cba595752dcc4035ea042eea8b3b3f5c84a6a3bac",
+      "bytes": 48652
+    },
+    {
+      "path": "README.md",
+      "baseGitBlob": "4adefdb4bef277151ed624c864c3461bd0872c35",
+      "candidateGitBlob": "bbf0a85301c7e8d1808704f83a492a2e375a2b82",
+      "sha256": "8636a7be247aa17110c2091048fd865cf178452aff48f9b2dd881142baa0e012",
+      "bytes": 43805
+    },
+    {
+      "path": "docs/PHYSICAL_GAMEPAD_MODE.md",
+      "baseGitBlob": null,
+      "candidateGitBlob": "1608db198dd59a2f58cfad464bee1a3361fcd8c2",
+      "sha256": "610cd5b465751ea06ff9626720c89534ff5abbafd6224103dba6410276b0b835",
+      "bytes": 8565
+    },
+    {
+      "path": "extern/vrcore/include/ControllerMode.hpp",
+      "baseGitBlob": null,
+      "candidateGitBlob": "b3b1f83aa24c719f121279f873041580d1699e68",
+      "sha256": "e6c5ba7f7278e94ba8f80023555a6c0b58bbbabcb6b7cd4529026c5b76992082",
+      "bytes": 3596
+    },
+    {
+      "path": "extern/vrcore/include/mods/VR.hpp",
+      "baseGitBlob": "60e4e1f094961c6a8bd62a20cf6363ac90b19598",
+      "candidateGitBlob": "71d1b2cd0b2cc5e6a087c77b7878ebe316a391c0",
+      "sha256": "7bf03d2aadd013c0e46355b991eb56b1f37a3cb522816ed1f0a00fa7f61b7e5f",
+      "bytes": 41043
+    },
+    {
+      "path": "extern/vrcore/src/Framework.cpp",
+      "baseGitBlob": "c414aafd639b9d7f3fcc0d237024a876ecedd6af",
+      "candidateGitBlob": "f97b5307f2e340eeeb118e0423ba774494b4e036",
+      "sha256": "dbf4995931e63012b78c3dd62892827fac8f3dfdca9495b11a891d740d5fd89b",
+      "bytes": 54774
+    },
+    {
+      "path": "extern/vrcore/src/mods/VR.cpp",
+      "baseGitBlob": "acc313f886fa1247f84be2cfa2585726b2915fe1",
+      "candidateGitBlob": "8fd01c516d3f448d2f9d55c333f93f0caa6bda2d",
+      "sha256": "7efdae4cdc6e82ee41f4163846787a271f38a4e71d5fc4ef561c678968f273e1",
+      "bytes": 140881
+    },
+    {
+      "path": "extern/vrcore/src/mods/VRConfig.cpp",
+      "baseGitBlob": "a52376476ad5c1662ff4546e3f963e91b452a6f2",
+      "candidateGitBlob": "d9e433307f0ac4972214fa104a49b0ba4d5c378c",
+      "sha256": "b5b048e03d0ac1a46bfa503d7bd5dccc3393668c64778e1a4f6e32b6ff8f5e4d",
+      "bytes": 10528
+    },
+    {
+      "path": "src/CreationEngine/CreationEngineCameraManager.cpp",
+      "baseGitBlob": "b7a4df32a3066086cfcf3a481f1c9bb51fdc749d",
+      "candidateGitBlob": "4074680ab4bf0991bd45d3cc236c296d24cf5c06",
+      "sha256": "79e307b9f4e0f2a6616bdd3322ae508a6fed34f097d82dd4f241949a9aabed04",
+      "bytes": 98868
+    },
+    {
+      "path": "src/CreationEngine/CreationEngineEntry.cpp",
+      "baseGitBlob": "bad8125593dbd589effe440cd1832393272530e2",
+      "candidateGitBlob": "5feb618de36590e497143b49e10d5578b24eae08",
+      "sha256": "4ccaee85cafeb64a2778673114a4736aa0c15d74ff748aae6e42f2dfe9cf710b",
+      "bytes": 114943
+    },
+    {
+      "path": "src/CreationEngine/CreationEngineInputManager.cpp",
+      "baseGitBlob": "a9313ece274c317781fc10a520fbe3a0a4b5fb97",
+      "candidateGitBlob": "7a6b8604479621922a89966eeb4464f164c4fe09",
+      "sha256": "a553a28464a611d7b43b16b447367c937cf495856931c50fa19c99555d79a18e",
+      "bytes": 16459
+    },
+    {
+      "path": "src/CreationEngine/MotionWeapon.cpp",
+      "baseGitBlob": "532a9218c9276bbc69f149b41c3f630784976b6a",
+      "candidateGitBlob": "7bf31a5173b5c165e0f95fb34992b04e284ece8a",
+      "sha256": "e851e8bc1aa20024ed07886b11d0cc07b1cccd4575b3790f8a0c17cb0b27164c",
+      "bytes": 42433
+    },
+    {
+      "path": "src/CreationEngine/VirtualGamepad.cpp",
+      "baseGitBlob": "82a730d6c7ce30fe7ab58345406d5b2a55e58810",
+      "candidateGitBlob": "cc9c3e1982e89d863c5559bed399fda0d6355c5a",
+      "sha256": "1cfe952edb1b41c2863373be08f8f877593ffb33aa37b3fe8882181193c9e09a",
+      "bytes": 44621
+    },
+    {
+      "path": "src/Main.cpp",
+      "baseGitBlob": "90b64a566b4293db3e53b1c7f35f8826d6983827",
+      "candidateGitBlob": "1ae18bfaf697d72f349201418cdbcf824b577d78",
+      "sha256": "f6ca06de34efa6af8bbdbc834c479217fb39c4c236f8447cca4935031bf8fb90",
+      "bytes": 2031
+    },
+    {
+      "path": "src/ModConfig.cpp",
+      "baseGitBlob": "c8a10caaccd8b921ff2f63be074f66d26b7194d5",
+      "candidateGitBlob": "c24f48abbfb9bf21706346ba92b3b93c20e06f0a",
+      "sha256": "490f7e365f09b9e99eb42fa71ec215f36ff0757cf9bfc4f544a23d89ea372f82",
+      "bytes": 141392
+    },
+    {
+      "path": "tests/controller_mode_test.cpp",
+      "baseGitBlob": null,
+      "candidateGitBlob": "98419ebde09038fc5db0bb3aee0fe45f6a58d76f",
+      "sha256": "9eea9aae48a8a34cc671ed15e18d5daad59fc15ee62f258ae502ccf2e143eb1c",
+      "bytes": 2904
+    },
+    {
+      "path": "tests/run_physical_gamepad_portable.py",
+      "baseGitBlob": null,
+      "candidateGitBlob": "d80a89aa90f134f4be235f1d0efb794ada7e1a07",
+      "sha256": "ff8befe16c5b6df7e07ebda50a682d216b2a4c39e7b7a17f6be644cdc7e56436",
+      "bytes": 11271
+    }
+  ]
+}

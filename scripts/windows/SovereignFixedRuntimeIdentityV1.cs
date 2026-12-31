@@ -32,7 +32,7 @@ namespace Stephanos.Sovereign {
     public int NodeExecutableLinkCount, GitExecutableLinkCount, PowerShellExecutableLinkCount;
   }
   sealed class FixedRuntimeIdentityPinsV1 : IDisposable {
-    internal string SourceHead, SourceTree, HelperSha256, ManifestSha256, MachineHash, BootStartedAtUtc;
+    internal string SourceHead, SourceTree, HelperSha256, ManifestSha256, MachineHash, BootStartedAtUtc, OperatorSid;
     internal string ExecutionHead, ExecutionTree, SourceProofSha256, GitClosureSha256;
     internal List<FileStream> Files = new List<FileStream>();
     internal List<Microsoft.Win32.SafeHandles.SafeFileHandle> Directories =
@@ -45,13 +45,42 @@ namespace Stephanos.Sovereign {
   }
   public static partial class CoreJobCustodyV1 {
     // A capacity bound, never a replacement for exact installed membership.
-    const int RuntimeSourceMemberLimitV1 = 300;
+    const int RuntimeSourceMemberLimitV1 = 303;
     const string RuntimeSourceRootV1 = @"C:\Users\Stephan Callear\Documents\GitHub\stephan-os";
     const string RuntimeProtectedRootV1 = @"C:\Program Files\Stephanos\SovereignFixedRuntimeV1";
     static bool RuntimeHexV1(string value,int length) {
       return value!=null && value.Length==length &&
         System.Text.RegularExpressions.Regex.IsMatch(value,"^[a-f0-9]+$");
     }
+    static string CoreOrphanFixedLockPathV1(FixedRuntimeIdentityPinsV1 installed) {
+      // The existing installed identity supplies the exact profile basis.
+      // No environment or caller-supplied path participates.
+      string profile=Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(RuntimeSourceRootV1)));
+      Require(!String.IsNullOrEmpty(profile) && Path.Combine(profile,@"Documents\GitHub\stephan-os")==RuntimeSourceRootV1);
+      using(var principal=System.Security.Principal.WindowsIdentity.GetCurrent()) {
+        Require(installed!=null && !String.IsNullOrEmpty(installed.OperatorSid) &&
+          principal.User.Value==installed.OperatorSid &&
+          !new System.Security.Principal.WindowsPrincipal(principal).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator));
+        using(var registry=Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine,Microsoft.Win32.RegistryView.Registry64))
+        using(var profileKey=registry.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\"+principal.User.Value,false)) {
+          string configured=profileKey==null?null:profileKey.GetValue("ProfileImagePath",null,Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+          Require(configured==profile || (profile.StartsWith(@"C:\",StringComparison.Ordinal) &&
+            configured=="%SystemDrive%"+profile.Substring(2)));
+        }
+      }
+      return Path.Combine(profile,@"AppData\Local\Stephanos\stephanos-core-daemon.lock.json");
+    }
+    static bool CoreOrphanFileShapeV1(uint attributes,uint links,uint sizeHigh,uint sizeLow,uint volume,uint indexHigh,uint indexLow) {
+      return (attributes&0x410)==0 && links==1 && sizeHigh==0 && sizeLow>=2 && sizeLow<=4096 &&
+        volume!=0 && (indexHigh!=0||indexLow!=0);
+    }
+    static bool CoreOrphanFileStableV1(FILE_INFO a,FILE_INFO b) {
+      return CoreOrphanFileShapeV1(a.attributes,a.links,a.sizeHigh,a.sizeLow,a.volume,a.indexHigh,a.indexLow)&&
+        CoreOrphanFileShapeV1(b.attributes,b.links,b.sizeHigh,b.sizeLow,b.volume,b.indexHigh,b.indexLow)&&
+        a.attributes==b.attributes&&a.creation==b.creation&&a.write==b.write&&a.volume==b.volume&&
+        a.indexHigh==b.indexHigh&&a.indexLow==b.indexLow&&a.sizeLow==b.sizeLow;
+    }
+
     static DateTime RuntimeInstantV1(string value) {
       DateTime result;
       if(value==null || !value.EndsWith("Z",StringComparison.Ordinal) ||
@@ -393,6 +422,8 @@ namespace Stephanos.Sovereign {
             !(row.Path=="package.json" || row.Path==".gitattributes" ||
               row.Path=="integrations/openclaw/stephanos-builder-provider/lib/oc1-gateway-provider.mjs" ||
               row.Path=="integrations/openclaw/stephanos-builder-provider/lib/oc1-repository-scout.mjs" ||
+              row.Path=="integrations/openclaw/stephanos-builder-provider/lib/oc2-deterministic-test-build.mjs" ||
+              row.Path=="integrations/openclaw/stephanos-builder-provider/lib/oc2-gateway-provider.mjs" ||
               row.Path=="src/windows/Stephanos.SpatialWindow/SpatialWindow.cpp" ||
               System.Text.RegularExpressions.Regex.IsMatch(row.Path,@"^(scripts|shared|stephanos-server)/[A-Za-z0-9._/-]+$")) ||
             row.Path.Contains("..") || row.Path.Contains("//") || !RuntimeHexV1(row.Sha256,64) ||
@@ -430,7 +461,7 @@ namespace Stephanos.Sovereign {
         pins.ExecutionHead=executionHead;pins.ExecutionTree=source==null?manifest.SourceTree:source.Tree;
         pins.SourceProofSha256=source==null?"":source.Digest;pins.GitClosureSha256=source==null?"":source.Closure;
         pins.HelperSha256=pending.HelperSha256; pins.ManifestSha256=manifestDigest;
-        pins.MachineHash=machine; pins.BootStartedAtUtc=boot.ToString("O");
+        pins.MachineHash=machine; pins.BootStartedAtUtc=boot.ToString("O"); pins.OperatorSid=pending.OperatorSid;
         return pins;
       } catch { pins.Dispose(); throw; }
     }

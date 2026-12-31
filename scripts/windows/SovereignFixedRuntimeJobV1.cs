@@ -5,6 +5,8 @@ namespace Stephanos.Sovereign {
   using System.Collections.Generic;
   using System.ComponentModel;
   using System.Diagnostics;
+  using System.Globalization;
+  using System.Text.RegularExpressions;
   using System.IO;
   using System.Runtime.InteropServices;
   using System.Security.Cryptography;
@@ -66,6 +68,170 @@ namespace Stephanos.Sovereign {
       using(var sha=SHA256.Create())
         return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();
     }
+
+    // Internal, uncalled evidence prerequisite only. Existing authenticated
+    // fixed-runtime owner/profile is still required. No new wire Profile,
+    // caller PID/path, recovery action, signer or authority is introduced.
+    sealed class CoreOrphanLockRecordV1 {
+      internal uint Pid; internal string SourceHead,StartedAtUtc;
+    }
+    sealed class CoreOrphanNativeObservationV1 {
+      internal string State="HOLD",Reason="CORE_NATIVE_EVIDENCE_UNPROVEN";
+      internal string LockSha256="",FileIdentitySha256="",CurrentHead="",BootUtc="";
+      internal int PotentialNodeCount;
+      internal bool ObservationsStable,LockRetainedDuringObservation;
+      // A stable sampled census is not an authenticated process-role census.
+      // No historical owner birth or continuously held retirement handle.
+      internal readonly bool NativeEvidenceAuthenticated=false,HistoricalOwnerBirthAuthenticated=false,
+        CoreAbsentProven=false,ExclusiveNativeFileCustodyProven=false,
+        LockRetirementAllowed=false,CoreStartAllowed=false,RecoveryAuthority=false;
+    }
+    sealed class CoreOrphanNodePinV1 {
+      internal uint Pid; internal IntPtr Handle; internal long Birth; internal string Image;
+    }
+    const string CoreOrphanNodeImageV1=@"C:\Program Files\nodejs\node.exe";
+
+    static CoreOrphanLockRecordV1 ParseCoreOrphanLockRecordV1(byte[] raw) {
+      if(raw==null||raw.Length<2||raw.Length>4096)return null;
+      try {
+        var text=new UTF8Encoding(false,true).GetString(raw);
+        // Exact JSON.stringify order and ASCII fields of incumbent Core
+        // acquisition. No JSON duplicate keys/escapes or alternative schema.
+        var m=Regex.Match(text,@"\A\{""schemaVersion"":""stephanos\.core-daemon-lock\.v1"",""pid"":([1-9][0-9]{0,9}),""sourceHead"":""([a-f0-9]{40})"",""startedAtUtc"":""([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z)""\}\z");
+        uint pid;DateTime started;
+        if(!m.Success||!UInt32.TryParse(m.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out pid)||pid==0||
+          !DateTime.TryParseExact(m.Groups[3].Value,"yyyy-MM-dd'T'HH:mm:ss.fff'Z'",CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out started)||
+          started.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'",CultureInfo.InvariantCulture)!=m.Groups[3].Value)return null;
+        return new CoreOrphanLockRecordV1 {Pid=pid,SourceHead=m.Groups[2].Value,StartedAtUtc=m.Groups[3].Value};
+      } catch {return null;}
+    }
+    static byte[] ReadCoreOrphanLockPinnedV1(FileStream stream,out FILE_INFO info) {
+      info=new FILE_INFO();
+      Require(stream!=null && !stream.SafeFileHandle.IsClosed && GetFileInformationByHandle(stream.SafeFileHandle,out info));
+      Require(CoreOrphanFileShapeV1(info.attributes,info.links,info.sizeHigh,info.sizeLow,info.volume,info.indexHigh,info.indexLow));
+      byte[] raw=new byte[(int)info.sizeLow];stream.Position=0;
+      for(int offset=0;offset<raw.Length;) {
+        int read=stream.Read(raw,offset,raw.Length-offset);Require(read>0);offset+=read;
+      }
+      Require(stream.ReadByte()==-1);
+      FILE_INFO after;Require(GetFileInformationByHandle(stream.SafeFileHandle,out after)&&CoreOrphanFileStableV1(info,after));
+      return raw;
+    }
+    static Dictionary<uint,string> CoreOrphanToolhelpCensusV1(Stopwatch clock) {
+      IntPtr snapshot=CreateToolhelp32Snapshot(2,0);
+      if(snapshot==new IntPtr(-1))throw new InvalidOperationException("CORE_CENSUS_SNAPSHOT_UNPROVEN");
+      try {
+        var rows=new Dictionary<uint,string>();
+        var row=new RUNTIME_PROCESS_ENTRY_V1 {Size=(uint)Marshal.SizeOf(typeof(RUNTIME_PROCESS_ENTRY_V1))};
+        Require(Process32FirstW(snapshot,ref row));
+        for(int i=0;i<4096;i++) {
+          Require(clock.ElapsedMilliseconds<3000 && !String.IsNullOrEmpty(row.Name)&&row.Name.Length<260&&
+            row.Name.IndexOfAny(new[]{'\r','\n','\0','\\','/'})<0&&!rows.ContainsKey(row.Pid));
+          rows.Add(row.Pid,row.Name);
+          if(!Process32NextW(snapshot,ref row)) {
+            Require(Marshal.GetLastWin32Error()==18); // ERROR_NO_MORE_FILES only
+            return rows;
+          }
+        }
+        throw new InvalidOperationException("CORE_CENSUS_BOUND_EXCEEDED");
+      } finally {CloseHandle(snapshot);}
+    }
+    static bool CoreOrphanCensusStableV1(Dictionary<uint,string> a,Dictionary<uint,string> b) {
+      if(a==null||b==null||a.Count==0||a.Count!=b.Count)return false;
+      foreach(var row in a) {string second;if(!b.TryGetValue(row.Key,out second)||second!=row.Value)return false;}
+      return true;
+    }
+    static bool CoreOrphanImageBirthShapeV1(string name,string image,long birth,long boot,long capture) {
+      return String.Equals(name,"node.exe",StringComparison.OrdinalIgnoreCase)&&
+        String.Equals(image,CoreOrphanNodeImageV1,StringComparison.OrdinalIgnoreCase)&&
+        birth>0&&boot>0&&birth>=boot&&birth<=capture;
+    }
+    static string CoreOrphanImageV1(IntPtr handle) {
+      var text=new StringBuilder(32768);uint length=(uint)text.Capacity;
+      Require(RuntimeOwnerImageV1(handle,0,text,ref length)&&length>0&&length<text.Capacity&&length==(uint)text.Length);
+      return text.ToString();
+    }
+    static CoreOrphanNativeObservationV1 ObserveCoreOrphanInputsFromInstalledIdentityV1(FixedRuntimeIdentityPinsV1 installed) {
+      var result=new CoreOrphanNativeObservationV1();
+      var processPins=new List<CoreOrphanNodePinV1>();var clock=Stopwatch.StartNew();
+      try {
+        // Only existing actual installed/prior-boot fixed source identity can
+        // reach this private helper in a future separately reviewed owner.
+        // It is deliberately absent from every current host dispatch.
+        if(installed==null||installed.Files.Count<RuntimeSourceMemberLimitV1||
+          installed.Directories.Count==0||!RuntimeHexV1(installed.ExecutionHead,40)||
+          !RuntimeHexV1(installed.ExecutionTree,40)||!RuntimeHexV1(installed.SourceProofSha256,64)||
+          !RuntimeHexV1(installed.GitClosureSha256,64)||!RuntimeHexV1(installed.MachineHash,64))
+          {result.Reason="CORE_NATIVE_INSTALLED_IDENTITY_REQUIRED";return result;}
+        foreach(var handle in installed.Files)Require(handle!=null&&!handle.SafeFileHandle.IsClosed&&!handle.SafeFileHandle.IsInvalid);
+        foreach(var handle in installed.Directories)Require(handle!=null&&!handle.IsClosed&&!handle.IsInvalid);
+        DateTime boot=RuntimeInstantV1(installed.BootStartedAtUtc);
+        Require(boot<DateTime.UtcNow);
+        string path=CoreOrphanFixedLockPathV1(installed);
+        using(var pins=new FixedRuntimeIdentityPinsV1()) {
+          RuntimePinParentsV1(path,pins);
+          // Read-only share-read lease excludes writers/deletion while
+          // observations run. Never DELETE access / disposition / rename.
+          using(var h=CreateFileW(path,0x80000000u,1u,IntPtr.Zero,3,0x00200000,IntPtr.Zero)) {
+          if(h.IsInvalid){result.Reason="CORE_NATIVE_LOCK_READ_PIN_UNPROVEN";return result;}
+          using(var lockFile=new FileStream(h,FileAccess.Read,4096,false)) {
+            FILE_INFO first,second;byte[] raw=ReadCoreOrphanLockPinnedV1(lockFile,out first);
+            var record=ParseCoreOrphanLockRecordV1(raw);
+            if(record==null){result.Reason="CORE_NATIVE_LOCK_RECORD_UNPROVEN";return result;}
+            DateTime started=RuntimeInstantV1(record.StartedAtUtc);
+            if(started<boot||DateTime.FromFileTimeUtc(first.creation)<started||
+              first.write<first.creation||DateTime.FromFileTimeUtc(first.write)>DateTime.UtcNow)
+              {result.Reason="CORE_NATIVE_LOCK_TIME_UNPROVEN";return result;}
+            long beforeCapture=DateTime.UtcNow.ToFileTimeUtc();
+            var before=CoreOrphanToolhelpCensusV1(clock);
+            if(before.ContainsKey(record.Pid)){result.Reason="CORE_NATIVE_OWNER_PID_PRESENT";return result;}
+            foreach(var row in before) {
+              if(!String.Equals(row.Value,"node.exe",StringComparison.OrdinalIgnoreCase))continue;
+              Require(processPins.Count<128&&clock.ElapsedMilliseconds<3000);
+              IntPtr process=RuntimeOpenProcessV1(0x101000,false,row.Key);
+              if(process==IntPtr.Zero){result.Reason="CORE_NATIVE_NODE_CUSTODY_OPAQUE";return result;}
+              var retained=new CoreOrphanNodePinV1 {Pid=row.Key,Handle=process};processPins.Add(retained);
+              long exited,kernel,user;
+              Require(RuntimeProcessTimesV1(process,out retained.Birth,out exited,out kernel,out user)&&
+                WaitForSingleObject(process,0)==0x102&&exited==0);
+              retained.Image=CoreOrphanImageV1(process);
+              if(!CoreOrphanImageBirthShapeV1(row.Value,retained.Image,retained.Birth,boot.ToFileTimeUtc(),beforeCapture))
+                {result.Reason="CORE_NATIVE_NODE_IMAGE_BIRTH_UNPROVEN";return result;}
+              // Even exact image/birth is NOT command-line / role identity.
+            }
+            var after=CoreOrphanToolhelpCensusV1(clock);
+            if(after.ContainsKey(record.Pid)||!CoreOrphanCensusStableV1(before,after))
+              {result.Reason="CORE_NATIVE_CENSUS_CHANGED";return result;}
+            foreach(var retained in processPins) {
+              long born,exited,kernel,user;
+              Require(RuntimeProcessTimesV1(retained.Handle,out born,out exited,out kernel,out user)&&
+                born==retained.Birth&&exited==0&&WaitForSingleObject(retained.Handle,0)==0x102&&
+                CoreOrphanImageV1(retained.Handle)==retained.Image);
+            }
+            byte[] again=ReadCoreOrphanLockPinnedV1(lockFile,out second);
+            if(clock.ElapsedMilliseconds>=3000||!CoreOrphanFileStableV1(first,second)||
+              RuntimeHashV1(raw)!=RuntimeHashV1(again))
+              {result.Reason="CORE_NATIVE_LOCK_OR_WINDOW_CHANGED";return result;}
+            result.LockSha256=RuntimeHashV1(raw);
+            result.FileIdentitySha256=RuntimeHashV1(Encoding.ASCII.GetBytes(first.volume.ToString("x8")+
+              first.indexHigh.ToString("x8")+first.indexLow.ToString("x8")));
+            result.CurrentHead=installed.ExecutionHead;result.BootUtc=installed.BootStartedAtUtc;
+            result.PotentialNodeCount=processPins.Count;result.ObservationsStable=true;
+            result.LockRetainedDuringObservation=true;
+            // Even an empty exact-name candidate set cannot classify renamed
+            // runtimes or prove absence between samples. No historical birth
+            // is derived from lock timestamps; handle is not retained for a
+            // later action. No authority or claim is ever produced.
+            result.Reason="CORE_NATIVE_ROLE_HISTORY_AND_EXCLUSIVE_RETIREMENT_UNPROVEN";
+            return result;
+          }
+          }
+        }
+      } catch {result.Reason="CORE_NATIVE_READ_ONLY_EVIDENCE_UNPROVEN";return result;}
+      finally {for(int i=processPins.Count-1;i>=0;i--)CloseHandle(processPins[i].Handle);}
+    }
+
     static uint RuntimeConsoleCreationFlagV1(string executable) {
       // Windows PowerShell needs a hidden console rather than a detached
       // console to execute its fixed script with redirected standard handles.

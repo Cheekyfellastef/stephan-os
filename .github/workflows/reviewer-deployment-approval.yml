@@ -1,0 +1,180 @@
+name: Reviewer deployment approval
+run-name: "Reviewer ${{ inputs.route }} / ${{ inputs.mode }} / ${{ inputs.plan_sha256 }} / ${{ inputs.expires }}"
+on:
+  workflow_dispatch:
+    inputs:
+      route:
+        description: Record operator intent or request an independent decision
+        type: choice
+        options: [OPERATOR_RECEIPT, INDEPENDENT_APPROVAL]
+        required: true
+      public_modulus:
+        description: Public RSA modulus for operator receipt only
+        type: string
+        required: false
+      operator_signature:
+        description: Public signature for operator receipt only
+        type: string
+        required: false
+      plan_sha256:
+        description: SHA256 of independently inspected service.exe --plan UTF-8 bytes including final LF
+        type: string
+        required: true
+      mode:
+        description: Single first-release operation
+        type: choice
+        options: [PROVISION, COUNTERSIGN]
+        required: true
+      expires:
+        description: Unix expiry from the plan (maximum one hour)
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: stephanos-reviewer-first-release
+  cancel-in-progress: false
+jobs:
+  approve:
+    if: inputs.route == 'INDEPENDENT_APPROVAL' && github.repository_id == '1179385578' && github.repository == 'Cheekyfellastef/stephan-os' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    environment: reviewer-first-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      # No checkout or execution of submitted code. Environment protection alone
+      # is insufficient: require an actual, separately identified approval.
+      - name: Verify protected decision and bind the current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ inputs.plan_sha256 }}
+          MODE: ${{ inputs.mode }}
+          EXPIRES: ${{ inputs.expires }}
+          REVIEWER_ID: ${{ vars.REVIEWER_RELEASE_APPROVER_ID }}
+          ENVIRONMENT_ID: ${{ vars.REVIEWER_RELEASE_ENVIRONMENT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,os,re,time,urllib.request
+          env=os.environ
+          def require(ok):
+              if not ok: raise SystemExit('Deployment approval held')
+          def api(path):
+              request=urllib.request.Request('https://api.github.com/repos/Cheekyfellastef/stephan-os/'+path,
+                  headers={'Authorization':'Bearer '+env['GH_TOKEN'],'Accept':'application/vnd.github+json'})
+              with urllib.request.urlopen(request,timeout=10) as res:
+                  require(res.url==request.full_url)
+                  return json.load(res)
+          scope='reviewer-first-release'
+          head=env['GITHUB_SHA']
+          run=env['GITHUB_RUN_ID']
+          mode=env['MODE']
+          plan=env['PLAN']
+          require(mode in ('PROVISION','COUNTERSIGN') and re.fullmatch('[0-9a-f]{64}',plan))
+          require(re.fullmatch('[0-9]{10}',env['EXPIRES']))
+          require(re.fullmatch('[1-9][0-9]*',env['REVIEWER_ID']))
+          require(re.fullmatch('[1-9][0-9]*',env['ENVIRONMENT_ID']))
+          require(env['GITHUB_RUN_ATTEMPT']=='1' and env['GITHUB_REF']=='refs/heads/main')
+          require(env['GITHUB_WORKFLOW_SHA']==head and env['GITHUB_ACTOR_ID']=='267490109')
+          require(env['GITHUB_TRIGGERING_ACTOR']==env['GITHUB_ACTOR'])
+          require(env['REVIEWER_ID']!=env['GITHUB_ACTOR_ID'])
+          rows=api('actions/runs/'+run+'/approvals')
+          require(len(rows)==1)
+          decision=rows[0]
+          require(decision['state']=='approved' and decision['user']['type']=='User')
+          require(str(decision['user']['id'])==env['REVIEWER_ID'])
+          require(decision['comment']==' '.join(['APPROVE',mode,head,plan,env['EXPIRES']]))
+          require([(v['name'],str(v['id'])) for v in decision['environments']]==[(scope,env['ENVIRONMENT_ID'])])
+          require(api('git/ref/heads/main')['object']['sha']==head)
+          now=int(time.time())
+          expiry=int(env['EXPIRES'])
+          require(now<expiry<=now+3600)
+          predicate=dict(repositoryId='1179385578',sourceHead=head,workflowRun=run,attempt=1,
+              planSha256=plan,mode=mode,environment=scope,environmentId=env['ENVIRONMENT_ID'],
+              operatorId=env['GITHUB_ACTOR_ID'],approverId=env['REVIEWER_ID'],issued=now,expires=expiry,
+              decision='APPROVE_PLAN_ONLY',installationAuthority=False)
+          with open('decision.json','x') as f: json.dump(predicate,f,sort_keys=True)
+          with open(env['GITHUB_OUTPUT'],'a') as f: print('digest=sha256:'+plan,file=f)
+          PY
+        id: check
+      - name: Attest this exact plan decision
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: Stephanos.FirstReleaseSigner.v1.plan
+          subject-digest: ${{ steps.check.outputs.digest }}
+          predicate-type: https://github.com/Cheekyfellastef/stephan-os/attestations/reviewer-deployment/v1
+          predicate-path: decision.json
+          create-storage-record: false
+  operator:
+    if: inputs.route == 'OPERATOR_RECEIPT' && github.repository_id == '1179385578' && github.repository == 'Cheekyfellastef/stephan-os' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Verify Battle Bridge operator signature without checking out code
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ inputs.plan_sha256 }}
+          MODE: ${{ inputs.mode }}
+          EXPIRES: ${{ inputs.expires }}
+          MODULUS: ${{ inputs.public_modulus }}
+          SIGNATURE: ${{ inputs.operator_signature }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64,hashlib,json,os,re,subprocess,time,urllib.request
+          from pathlib import Path
+          env=os.environ
+          def require(ok):
+              if not ok: raise SystemExit('Operator receipt held')
+          def decode(value):
+              require(re.fullmatch('[a-zA-Z0-9+/]{512}',value))
+              return base64.b64decode(value,validate=True)
+          head=env['GITHUB_SHA']
+          mode=env['MODE']
+          plan=env['PLAN']
+          pin='b5301b18840790c10acf7feb4fe860e18291af153466c075f5924cef28b56673'
+          require(env['GITHUB_ACTOR_ID']=='267490109' and env['GITHUB_ACTOR']==env['GITHUB_TRIGGERING_ACTOR'])
+          require(env['GITHUB_RUN_ATTEMPT']=='1' and env['GITHUB_REF']=='refs/heads/main')
+          require(re.fullmatch('[0-9a-f]{40}',head) and env['GITHUB_WORKFLOW_SHA']==head)
+          require(mode in ('PROVISION','COUNTERSIGN') and re.fullmatch('[0-9a-f]{64}',plan))
+          require(re.fullmatch('[0-9]{10}',env['EXPIRES']))
+          # RSA-3072 SubjectPublicKeyInfo with exponent 65537. Never trust an input key by itself.
+          der=bytes.fromhex('308201a2300d06092a864886f70d01010105000382018f003082018a0282018100')+decode(env['MODULUS'])+bytes.fromhex('0203010001')
+          require(hashlib.sha256(der).hexdigest()==pin)
+          Path('operator.der').write_bytes(der)
+          Path('operator.sig').write_bytes(decode(env['SIGNATURE']))
+          message='|'.join(['Stephanos.OperatorReceiptOnly.v1','1179385578',head,mode,plan,env['EXPIRES']])
+          subprocess.run(['/usr/bin/openssl','dgst','-sha256','-keyform','DER','-verify','operator.der','-signature','operator.sig'],
+                         input=message.encode('ascii'),env={},check=True,timeout=10)
+          req=urllib.request.Request('https://api.github.com/repos/Cheekyfellastef/stephan-os/git/ref/heads/main',
+              headers={'Authorization':'Bearer '+env['GH_TOKEN']})
+          with urllib.request.urlopen(req,timeout=10) as res:
+              require(res.url==req.full_url and json.load(res)['object']['sha']==head)
+          now=int(time.time())
+          expiry=int(env['EXPIRES'])
+          require(now<expiry<=now+3600)
+          receipt=dict(repositoryId='1179385578',sourceHead=head,mode=mode,planSha256=plan,
+              issued=now,expires=expiry,operatorId=env['GITHUB_ACTOR_ID'],operatorSpkiSha256=pin,
+              workflowRun=env['GITHUB_RUN_ID'],attempt=1,decision='OPERATOR_REQUEST_ONLY',
+              independentApproval=False,installationAuthority=False)
+          with open('receipt.json','x') as f: json.dump(receipt,f,sort_keys=True)
+          with open(env['GITHUB_OUTPUT'],'a') as f: print('digest=sha256:'+plan,file=f)
+          PY
+      - name: Record sole-operator request only
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: Stephanos.OperatorReceiptOnly.v1
+          subject-digest: ${{ steps.proof.outputs.digest }}
+          predicate-type: https://github.com/Cheekyfellastef/stephan-os/attestations/operator-request/v1
+          predicate-path: receipt.json
+          create-storage-record: false

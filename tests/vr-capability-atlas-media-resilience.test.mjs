@@ -23,7 +23,7 @@ test('VR Atlas wires media resilience before V3 rendering and retains portable b
   assert.ok(resilienceIndex >= 0, 'resilience module must be loaded');
   assert.ok(atlasIndex > resilienceIndex, 'resilience module must install before V3 renders media');
   assert.match(resilience, /resolveStephanosBackendClientBaseUrl/);
-  assert.match(resilience, /concept\.assets/);
+  assert.match(resilience, /concept(?:\?\.|\.)assets/);
   assert.match(resilience, /image\/avif/);
   assert.match(resilience, /MutationObserver/);
   assert.match(resilience, /verified-content-addressed-cache/);

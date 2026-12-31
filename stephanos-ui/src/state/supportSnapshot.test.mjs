@@ -5316,3 +5316,33 @@ test('Support Snapshot carries Shared Workspace learning summary without becomin
   assert.match(snapshot, /Shared Workspace Latest Lesson: ai-chat-render-loop-prevention/);
   assert.match(snapshot, /Shared Workspace Latest Lesson Summary: Prevent semantic feedback loops\./);
 });
+
+
+test('Support Snapshot separates selected transport from invoked response and successful exchange', () => {
+  const selected = { requestedBaseUrl: 'http://192.168.0.198:8787', resolvedBaseUrl: 'https://accepted-backend.example', resolutionSource: 'hosted-https-execution-bridge', policyReplacementUsed: true, path: '/api/health', method: 'GET' };
+  const render = backendTransport => buildSupportSnapshot({
+    runtimeStatus: {}, runtimeContext: { backendTransport }, routeTruthView: {}, safeApiStatus: {}, statusSummary: {},
+  });
+  const pending = render({ ...selected, requestSucceeded: true });
+  assert.match(pending, /Backend Transport Requested URL: http:\/\/192\.168\.0\.198:8787/);
+  assert.match(pending, /Backend Transport Resolved URL: https:\/\/accepted-backend\.example/);
+  assert.match(pending, /Backend Transport Request Attempted: no/);
+  assert.match(pending, /Backend Transport Response Observed: no/);
+  assert.match(pending, /Backend Transport Exchange Succeeded: no/);
+  const failed = render({ ...selected, requestAttempted: true, attemptedUrl: 'https://accepted-backend.example/api/health', responseObserved: true, status: 503, requestSucceeded: true });
+  assert.match(failed, /Backend Transport Request Attempted: yes/);
+  assert.match(failed, /Backend Transport Response Observed: yes/);
+  assert.match(failed, /Backend Transport HTTP Status: 503/);
+  assert.match(failed, /Backend Transport Exchange Succeeded: no/);
+  const passed = render({ ...selected, requestAttempted: true, attemptedUrl: 'https://accepted-backend.example/api/health', responseObserved: true, status: 200, requestSucceeded: true });
+  assert.match(passed, /Backend Transport Exchange Succeeded: yes/);
+  assert.match(passed, /Backend Transport Successful URL: https:\/\/accepted-backend\.example/);
+});
+
+
+test('Support Snapshot degrades null transport diagnostics to unknown without dropping the snapshot', () => {
+  const snapshot = buildSupportSnapshot({ runtimeStatus: {}, runtimeContext: { backendTransport: null }, routeTruthView: {}, safeApiStatus: {}, statusSummary: {} });
+  assert.match(snapshot, /Backend Transport Request Attempted: no/);
+  assert.match(snapshot, /Backend Transport Response Observed: no/);
+  assert.match(snapshot, /Backend Transport Exchange Succeeded: no/);
+});

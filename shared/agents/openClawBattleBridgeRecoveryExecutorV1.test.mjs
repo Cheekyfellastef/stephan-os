@@ -182,3 +182,44 @@ test('Windows adapter exposes only fixed probe/wake operations and no generic sh
   assert.doesNotMatch(source, /Stop-Process/i);
   assert.doesNotMatch(source, /Restart-Computer/i);
 });
+
+test('Gateway recovery requires the exact existing windowless action before any fixed wake', async () => {
+  const [source, launcher] = await Promise.all([
+    readFile(new URL('../../scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1', import.meta.url), 'utf8'),
+    readFile(new URL('../../scripts/windows/run-stephanos-scheduled-task-windowless.vbs', import.meta.url), 'utf8'),
+  ]);
+  const gatewayStart = source.indexOf('    if ($TaskName -eq $openClawGatewayTask) {');
+  const gatewayEnd = source.indexOf('\n    }', gatewayStart);
+  assert.ok(gatewayStart >= 0 && gatewayEnd > gatewayStart);
+  assert.equal(source.slice(gatewayStart, gatewayEnd), [
+    '    if ($TaskName -eq $openClawGatewayTask) {',
+    '        return [pscustomobject]@{ taskName = $openClawGatewayTask; expectedExecute = $wscriptExe; expectedArguments = (\'//B //NoLogo "{0}" openclaw-gateway\' -f $canonicalLauncher) }',
+  ].join('\n'));
+  assert.doesNotMatch(source, /\$openClawGatewayPath|gateway\.cmd|cmd\.exe/i);
+  assert.match(launcher, /Case "openclaw-gateway"\s+targetPath = shell\.ExpandEnvironmentStrings\("%USERPROFILE%\\\.openclaw\\gateway\.cmd"\)/);
+  assert.match(launcher, /exitCode = shell\.Run\(command, 0, True\)/);
+
+  const snapshotStart = source.indexOf('function Get-TaskSnapshot(');
+  const snapshotEnd = source.indexOf('\nfunction Test-LocalTcpPort(', snapshotStart);
+  assert.ok(snapshotStart >= 0 && snapshotEnd > snapshotStart);
+  const snapshot = source.slice(snapshotStart, snapshotEnd);
+  assert.match(snapshot, /if \(\$actions\.Count -eq 1\)/);
+  assert.match(snapshot, /\$identityValid = \$execute\.Equals\(\[string\]\$spec\.expectedExecute, \[System\.StringComparison\]::OrdinalIgnoreCase\) -and \(\$arguments -ceq \[string\]\$spec\.expectedArguments\)/);
+  assert.match(snapshot, /\[string\]\$task\.TaskPath -eq '\\'/);
+  assert.match(snapshot, /\$taskPrincipalSid -eq \$currentUserSid/);
+  assert.match(snapshot, /\[string\]\$task\.Principal\.LogonType -eq \$expectedLogonType/);
+  assert.match(snapshot, /\[string\]\$task\.Principal\.RunLevel -eq 'Limited'/);
+  assert.match(snapshot, /\[string\]\$task\.Settings\.MultipleInstances -eq 'IgnoreNew'/);
+  assert.match(snapshot, /\$task\.Settings\.Enabled -eq \$true/);
+
+  const wakeStart = source.indexOf('function Invoke-FixedWake(');
+  const wakeEnd = source.indexOf('\nfunction Invoke-RemoteAccessStackRecovery', wakeStart);
+  assert.ok(wakeStart >= 0 && wakeEnd > wakeStart);
+  const wake = source.slice(wakeStart, wakeEnd);
+  const start = wake.indexOf('Start-ScheduledTask -TaskName $TaskName');
+  for (const blocker of ['CANONICAL_TASK_MISSING', 'CANONICAL_TASK_ACTION_IDENTITY_INVALID', 'CANONICAL_TASK_AUTHORITY_IDENTITY_INVALID']) {
+    assert.ok(wake.indexOf(blocker) >= 0 && wake.indexOf(blocker) < start, blocker);
+  }
+  assert.match(wake, /if \(\[string\]\$before\.state -ceq 'Running'\) \{[\s\S]*?return \[pscustomobject\]@\{[\s\S]*?startRequested = \$false[\s\S]*?\n        \}\n    \}\s+Start-ScheduledTask/);
+  assert.doesNotMatch(wake, /(?:Stop|Set|Register|Unregister)-ScheduledTask|Stop-Process/);
+});

@@ -11,11 +11,8 @@ const PROBE_URL = new URL('./starfield-vr-delivery-truth-probe.mjs', import.meta
 const INSTALLER_SOURCE = readFileSync(new URL('./windows/install-starfield-vr-desktop-shortcut.ps1', import.meta.url), 'utf8');
 const PRODUCER_SCHEMA = /schemaVersion = '(stephanos\.starfield-vr-shortcut-install\.v[0-9]+)'/.exec(INSTALLER_SOURCE)?.[1];
 const HEAD = 'a'.repeat(40);
-const SOURCE_PATHS = [
-  'scripts/windows/install-starfield-vr-desktop-shortcut.ps1',
-  'scripts/windows/launch-starfield-vr-with-splash.ps1',
-  'scripts/windows/launch-starfield-vr.ps1',
-];
+const PRODUCER_SOURCE_PATHS = /^\$shortcutSourcePaths = @\(\r?\n([\s\S]*?)^\)/m.exec(INSTALLER_SOURCE)?.[1] || '';
+const SOURCE_PATHS = Array.from(PRODUCER_SOURCE_PATHS.matchAll(/'([^']+)'/g), ([, path]) => path);
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'starfield-delivery-v2-'));
@@ -92,6 +89,15 @@ function fixture(t) {
 
 test('actual probe accepts the current V2 PowerShell receipt including its UTF-8 BOM', (t) => {
   assert.equal(PRODUCER_SCHEMA, 'stephanos.starfield-vr-shortcut-install.v2');
+  assert.deepEqual(SOURCE_PATHS, [
+    'scripts/windows/install-starfield-vr-desktop-shortcut.ps1',
+    'scripts/windows/launch-starfield-vr-with-splash.ps1',
+    'scripts/windows/launch-starfield-vr.ps1',
+    'scripts/starfield-vr-provider-slot.mjs',
+    'shared/agents/starfieldVrLaunchPolicy.mjs',
+    'scripts/starfield-vr-updates.mjs',
+    'shared/agents/starfieldVrUpdatesV1.mjs',
+  ]);
   const f = fixture(t);
   f.writeReceipt();
   assert.throws(() => JSON.parse(readFileSync(f.receiptPath, 'utf8')), SyntaxError);
@@ -117,8 +123,12 @@ const invalidReceipts = [
   ['dirty source', () => ({ sourceClean: false })],
   ['truthy source claim', () => ({ sourceClean: 'true' })],
   ['missing source paths', () => ({ sourcePaths: undefined })],
+  ['legacy three-path source receipt', () => ({ sourcePaths: SOURCE_PATHS.slice(0, 3) })],
+  ['missing provider source path', () => ({ sourcePaths: SOURCE_PATHS.filter((path) => path !== 'scripts/starfield-vr-provider-slot.mjs') })],
+  ['missing update source path', () => ({ sourcePaths: SOURCE_PATHS.filter((path) => path !== 'scripts/starfield-vr-updates.mjs') })],
+  ['reordered source paths', () => ({ sourcePaths: [...SOURCE_PATHS].reverse() })],
   ['extra source path', () => ({ sourcePaths: [...SOURCE_PATHS, 'other.ps1'] })],
-  ['different source path', () => ({ sourcePaths: [SOURCE_PATHS[0], 'other.ps1', SOURCE_PATHS[2]] })],
+  ['different source path', () => ({ sourcePaths: SOURCE_PATHS.map((path, index) => index === 1 ? 'other.ps1' : path) })],
   ['wrong splash path', (f) => ({ splashLauncherScript: resolve(f.repository, 'other.ps1') })],
   ['wrong splash hash', () => ({ splashLauncherSha256: '0'.repeat(64) })],
   ['missing splash hash', () => ({ splashLauncherSha256: undefined })],

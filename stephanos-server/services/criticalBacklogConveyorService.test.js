@@ -1037,6 +1037,59 @@ test('elastic dispatcher fails closed after repeated indeterminate publication a
   assert.equal(result.runtimeMutationAuthority, false);
 });
 
+test('elastic dispatcher holds an explicit unknown queue collision without attempting another writer', async () => {
+  const mission = elasticImplementationMission(93);
+  const attempts = [];
+  const result = await dispatchElasticGoalBuilds({
+    desiredWidth: 5,
+    selectedMission: null,
+    activeMissions: [],
+    runnableMissions: [mission],
+  }, {
+    now,
+    sourceRevision: 'f'.repeat(40),
+    paths: {
+      repoRoot: '/repo',
+      workspaceRoot: '/workspace',
+      orchestratorRoot: '/orchestrator',
+      snapshotRoot: '/snapshots',
+    },
+    resolveCapacityCandidates: () => [
+      {
+        route: 'CHATGPT_GITHUB',
+        adapter: 'chatgpt-github',
+        workerId: 'github-worker',
+        receiptId: 'github-capacity-1',
+        proofRefs: ['github-capacity-proof'],
+      },
+      {
+        route: 'FOUNDRY_FORGE',
+        adapter: 'foundry-forge',
+        workerId: 'forge-worker',
+        receiptId: 'forge-capacity-1',
+        proofRefs: ['forge-capacity-proof'],
+      },
+    ],
+    publishWorkerAction: async ({ actionGrant }) => {
+      attempts.push(actionGrant.adapter);
+      if (actionGrant.adapter !== 'chatgpt-github') throw new Error('fallback-must-not-run');
+      return { published: false, publicationIndeterminate: true, reason: 'pending-queue-create-collision' };
+    },
+  });
+
+  assert.deepEqual(attempts, ['chatgpt-github']);
+  assert.equal(result.ok, true);
+  assert.equal(result.classification, 'ELASTIC_EXTERNAL_BUILD_DISPATCH_HELD');
+  assert.equal(result.dispatchCount, 0);
+  assert.deepEqual(result.dispatched, []);
+  assert.equal(result.held.length, 1);
+  assert.equal(result.held[0].reason, 'EXTERNAL_DISPATCH_INDETERMINATE:pending-queue-create-collision');
+  assert.equal(result.indeterminatePublicationCount, 1);
+  assert.equal(result.responsibilityRetainedUntilPickup, true);
+  assert.equal(result.mergeAuthority, false);
+  assert.equal(result.runtimeMutationAuthority, false);
+});
+
 test('publication emits one idempotent event file for one state change', async () => {
   const paths = await roots();
   const projection = {

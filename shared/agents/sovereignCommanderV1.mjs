@@ -3,8 +3,7 @@ import { appendFile, lstat, readFile, readdir, stat, writeFile } from 'node:fs/p
 import { isAbsolute, relative, resolve, win32 } from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import process from 'node:process';
-import { sovereignExactCommitLoaderV1 } from './sovereignExactCommitLoaderV1.mjs';
-import { resolveBattleBridgeGitExecution, createBattleBridgeMinimalChildEnvironment } from './battleBridgeExecutionBoundaryV1.mjs';
+import { createBattleBridgeMinimalChildEnvironment } from './battleBridgeExecutionBoundaryV1.mjs';
 import {
   STEPHANOS_EXECUTION_COMMAND_FABRIC_SCHEMA,
   STEPHANOS_EXECUTION_SURFACE,
@@ -12,6 +11,7 @@ import {
 import { CANONICAL_CONTROLLER_FLEET } from './controllerFleetTelemetryV1.mjs';
 import { executeCorePublicationDirectoryActionV1 } from '../../scripts/sovereign-core-directory-action-v1.mjs';
 import { isSovereignMaintenanceObservationV1 } from './sovereignMaintenanceAdmissionV1.mjs';
+import { captureCoreRepairContinuationV1, sameCoreRepairContinuationV1 } from './sovereignMaintenanceAdmissionV1.mjs';
 import { SPATIAL_PREPARE_ACTION } from './sovereignSpatialWorkspaceV1.mjs';
 import { executeSovereignDirectoryCreateV1, validateSovereignDirectoryTargetV1 } from './sovereignDirectoryCreateV1.mjs';
 import { validateSovereignFileMoveArgumentsV1 } from './sovereignFileMoveV1.mjs';
@@ -62,6 +62,7 @@ export const SOVEREIGN_COMMANDER_OPERATION = Object.freeze({
   RUN_NODE_TEST: 'RUN_NODE_TEST',
   START_PROCESS: 'START_PROCESS',
   START_PROCESS_SESSION: 'START_PROCESS_SESSION',
+  INTERACT_WITH_PROCESS: 'INTERACT_WITH_PROCESS',
   CANCEL_PROCESS_SESSION: 'CANCEL_PROCESS_SESSION',
   READ_PROCESS_OUTPUT: 'READ_PROCESS_OUTPUT',
   LIST_SESSIONS: 'LIST_SESSIONS',
@@ -141,7 +142,8 @@ const PRIVATE_SESSION_ARGUMENTS = Object.freeze({
   GET_RECENT_TOOL_CALLS: ['offset', 'limit'],
   GET_TOOL_RESULT: ['callId'],
   LIST_REMOTE_TOOL_CALLS: ['offset', 'limit'],
-  START_PROCESS_SESSION: ['profile'],
+  START_PROCESS_SESSION: ['profile', 'awaitDecision'],
+  INTERACT_WITH_PROCESS: ['sessionId', 'decision'],
   CANCEL_PROCESS_SESSION: ['sessionId'],
   READ_PROCESS_OUTPUT: ['sessionId', 'offset', 'limit'],
   LIST_SESSIONS: [],
@@ -155,7 +157,7 @@ export function captureSovereignPrivateSessionArgumentsV1(operation, raw) {
     const validated = validateSovereignPdfWriteArgumentsV1(raw);
     return validated.ok === true ? validated.args : null;
   }
-  if (['START_PROCESS_SESSION', 'CANCEL_PROCESS_SESSION', 'READ_PROCESS_OUTPUT', 'LIST_SESSIONS'].includes(operation)) {
+  if (['START_PROCESS_SESSION', 'INTERACT_WITH_PROCESS', 'CANCEL_PROCESS_SESSION', 'READ_PROCESS_OUTPUT', 'LIST_SESSIONS'].includes(operation)) {
     const validated = validateSovereignProcessSessionArgumentsV1(operation, raw);
     return validated.ok === true ? validated.args : null;
   }
@@ -360,6 +362,11 @@ function fixedRegistry(repoRoot) {
       args: frozen([nodeFile('sovereign-commander-ui-4173-repair.mjs')]),
       timeoutMs: 180_000,
     }),
+    'reviewer-install-preflight': frozen({
+      executable: node,
+      args: frozen([nodeFile('sovereign-reviewer-preflight.mjs')]),
+      timeoutMs: 240_000,
+    }),
     [SPATIAL_PREPARE_ACTION]: frozen({
       executable: node,
       args: frozen([nodeFile('sovereign-commander-spatial-workspace.mjs')]),
@@ -386,8 +393,8 @@ function fixedRegistry(repoRoot) {
       timeoutMs: 10_000,
     }),
     'sovereign-windows-reviewer-calibration': frozen({
-      executable: node,
-      args: frozen([nodeFile('sovereign-windows-review-calibration-v1.mjs'), '--commander-once']),
+      executable: 'C:\\Program Files\\Stephanos\\SovereignReviewerV1\\host.exe',
+      args: frozen(['--windows-calibration-remote']),
       timeoutMs: 180_000,
     }),
     'qwen35-canary': frozen({
@@ -624,6 +631,9 @@ function validateEnvelope(envelope = {}) {
 
 export function buildSovereignCommanderCommandV1(envelope = {}, options = {}) {
   const blockers = validateEnvelope(envelope);
+  const coreDescriptor = Object.getOwnPropertyDescriptor(options, 'coreContinuation');
+  const coreContinuation = coreDescriptor && Object.hasOwn(coreDescriptor, 'value')
+    ? captureCoreRepairContinuationV1(coreDescriptor.value) : null;
   const operation = text(envelope.operation).toUpperCase();
   const targetPaths = Array.isArray(envelope.targetPaths) ? envelope.targetPaths.map(text).filter(Boolean) : [];
   const payload = envelope.payload && typeof envelope.payload === 'object' ? envelope.payload : {};
@@ -642,7 +652,7 @@ export function buildSovereignCommanderCommandV1(envelope = {}, options = {}) {
   if (Object.hasOwn(PRIVATE_SESSION_ARGUMENTS, operation)) {
     const args = captureSovereignPrivateSessionArgumentsV1(operation, envelope.payload);
     const search = ['START_SEARCH', 'GET_MORE_SEARCH_RESULTS', 'STOP_SEARCH', 'LIST_SEARCHES'].includes(operation);
-    const processSession = ['START_PROCESS_SESSION', 'CANCEL_PROCESS_SESSION', 'READ_PROCESS_OUTPUT', 'LIST_SESSIONS'].includes(operation);
+    const processSession = ['START_PROCESS_SESSION', 'INTERACT_WITH_PROCESS', 'CANCEL_PROCESS_SESSION', 'READ_PROCESS_OUTPUT', 'LIST_SESSIONS'].includes(operation);
     let profileBinding = null;
     if (!args) blockers.push('SOVEREIGN_PRIVATE_SESSION_ARGUMENTS_INVALID');
     if (operation === 'START_SEARCH' || operation === 'WRITE_PDF' || operation === 'GET_FILE_HASH') {
@@ -787,7 +797,13 @@ export function buildSovereignCommanderCommandV1(envelope = {}, options = {}) {
     if (!fixed) blockers.push('sovereign-commander-process-not-registered');
     else {
       let args = [...fixed.args];
-      if (processId === SPATIAL_PREPARE_ACTION) {
+      if (processId === 'reviewer-install-preflight') {
+        if (operation !== SOVEREIGN_COMMANDER_OPERATION.MAINTENANCE_ACTION
+            || typeof payload.expectedMain !== 'string' || !/^[a-f0-9]{40}$/.test(payload.expectedMain)
+            || Object.keys(payload).some(key => !['actionId', 'expectedMain'].includes(key))) {
+          blockers.push('reviewer-preflight-fixed-scope-required');
+        } else args = [...args, '--expected-main', payload.expectedMain];
+      } else if (processId === SPATIAL_PREPARE_ACTION) {
         if (operation !== SOVEREIGN_COMMANDER_OPERATION.MAINTENANCE_ACTION
             || typeof payload.expectedMain !== 'string' || !/^[a-f0-9]{40}$/.test(payload.expectedMain)
             || Object.keys(payload).some(key => !['actionId', 'expectedMain'].includes(key))) {
@@ -864,7 +880,7 @@ export function buildSovereignCommanderCommandV1(envelope = {}, options = {}) {
         if (blockers.length === 0) plan = frozen({ kind: 'core-publication-repair', processId, expectedMain: payload.expectedMain });
       } else if (blockers.length === 0) plan = frozen({
         kind: 'fixed-process', processId, ...fixed, args: frozen(args),
-        ...(processId === SPATIAL_PREPARE_ACTION ? { expectedMain: payload.expectedMain } : {}),
+        ...([SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight'].includes(processId) ? { expectedMain: payload.expectedMain } : {}),
         ...(processId === 'sovereign-windows-reviewer-calibration'
           ? { reviewIdentity: validateSovereignWindowsReviewIdentityV1(payload.reviewIdentity) }
           : {}),
@@ -878,6 +894,7 @@ export function buildSovereignCommanderCommandV1(envelope = {}, options = {}) {
     schemaVersion: SOVEREIGN_COMMANDER_SCHEMA,
     commandId: text(envelope.commandId),
     missionId: text(envelope.missionId),
+    ...(coreContinuation ? { relatedIssue: text(envelope.relatedIssue) } : {}),
     operation,
     plan,
     dispatchAllowed: blockers.length === 0,
@@ -1015,22 +1032,17 @@ function prepareFixedProcessLaunch(plan, options = {}) {
     return frozen({ ok: false, status: null, stdout: '', stderr: '',
       errorCode: 'SOVEREIGN_WINDOWS_REVIEW_IDENTITY_OR_TRANSPORT_UNPROVEN' });
   }
-  // This loader is supplied by the independently installed Commander parent,
-  // not by the candidate script. No candidate module evaluates before its
-  // complete import closure has been authenticated and captured in memory.
-  const args = reviewer ? ['--experimental-loader', sovereignExactCommitLoaderV1({
-    root: normalizedAbsolutePath(options.repoRoot), head: plan.reviewIdentity.sourceHead,
-    files: WINDOWS_CALIBRATION_SOURCE_PATHS,
-    git: resolveBattleBridgeGitExecution({ environment: candidateEnvironment }),
-  }), ...plan.args] : [...plan.args];
-  return frozen({ ok: true, args: frozen(args), environment: candidateEnvironment });
+  // The review head is data, never an executable producer selector. The fixed
+  // native reviewer host owns a separately installed protected source closure.
+  // No dynamic import is added to the existing maintenance runtime inventory.
+  return frozen({ ok: true, executable:plan.executable, args:frozen([...plan.args]), environment:candidateEnvironment });
 }
 
 function runFixedProcess(plan, options = {}) {
   const launch = prepareFixedProcessLaunch(plan, options);
   if (!launch.ok) return launch;
   const runner = options.spawnSyncFn || spawnSync;
-  const result = runner(plan.executable, launch.args, {
+  const result = runner(launch.executable, launch.args, {
     cwd: normalizedAbsolutePath(options.repoRoot) || undefined,
     encoding: 'utf8',
     shell: false,
@@ -1107,7 +1119,7 @@ function runOwnedFixedProcess(plan, options = {}) {
       }
     };
     try {
-      child = (options.spawnFn || spawn)(plan.executable, launch.args, {
+      child = (options.spawnFn || spawn)(launch.executable, launch.args, {
         cwd: normalizedAbsolutePath(options.repoRoot) || undefined,
         shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
         ...(launch.environment ? { env: launch.environment } : {}),
@@ -1174,6 +1186,27 @@ export async function executeSovereignCommanderCommandV1(envelope = {}, options 
 
 async function executeSovereignCommanderRouteV1(envelope = {}, options = {}) {
   const command = buildSovereignCommanderCommandV1(envelope, options);
+  // Core correlation is transport metadata, never executable arguments. The
+  // original durable identity must survive both a new session and an owner
+  // response; malformed or mismatched metadata cannot fall back to legacy IDs.
+  const hasCoreContinuation = 'coreContinuation' in options;
+  const coreDescriptor = hasCoreContinuation ? Object.getOwnPropertyDescriptor(options, 'coreContinuation') : null;
+  const coreContinuation = coreDescriptor && Object.hasOwn(coreDescriptor, 'value')
+    ? captureCoreRepairContinuationV1(coreDescriptor.value) : null;
+  if (hasCoreContinuation && (!coreContinuation
+    || command.operation !== SOVEREIGN_COMMANDER_OPERATION.MAINTENANCE_ACTION
+    || command.plan?.kind !== 'fixed-process'
+    || command.plan.processId !== coreContinuation.actionId
+    || command.commandId !== coreContinuation.requestId
+    || command.missionId !== coreContinuation.missionId
+    || envelope.relatedIssue !== coreContinuation.relatedIssue
+    || !envelope.payload || Object.getPrototypeOf(envelope.payload) !== Object.prototype
+    || Reflect.ownKeys(envelope.payload).length !== 1
+    || Object.getOwnPropertyDescriptor(envelope.payload, 'actionId')?.value !== coreContinuation.actionId)) {
+    return frozen({ ok: false, schemaVersion: SOVEREIGN_COMMANDER_SCHEMA, command,
+      blocker: 'SOVEREIGN_CORE_REPAIR_CORRELATION_INVALID',
+      finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED' });
+  }
   if (!command.dispatchAllowed) {
     return frozen({
       ok: false,
@@ -1209,15 +1242,23 @@ async function executeSovereignCommanderRouteV1(envelope = {}, options = {}) {
   const run = () => executeAdmittedSovereignCommandV1(command, options);
   if (command.plan.kind === 'fixed-process' && !isSovereignMaintenanceObservationV1(command.plan.processId)) {
     if (typeof options.withMaintenanceOwner === 'function') {
-      return options.withMaintenanceOwner(command, run, { signal: options.signal });
+      return options.withMaintenanceOwner(command, run, { signal: options.signal,
+        ...(coreContinuation ? { coreContinuation } : {}) });
     }
     // Local Core/stdio callers never launch beside an independently scheduled
     // guardian. The existing authenticated HTTP owner performs the operation.
     try {
       const callOwner = options.callMaintenanceOwner || (await import('./sovereignCommanderRemoteMailboxV1.mjs')).callSovereignMaintenanceOwnerV1;
       const owned = await callOwner({ actionId: command.plan.processId,
-        arguments: envelope.payload, timeoutMs: command.plan.timeoutMs });
-      if (!owned || owned.command?.plan?.processId !== command.plan.processId) {
+        arguments: envelope.payload, timeoutMs: command.plan.timeoutMs,
+        ...(coreContinuation ? { coreContinuation } : {}) });
+      const observedContinuation = coreContinuation
+        ? captureCoreRepairContinuationV1(owned?.coreContinuation) : null;
+      if (!owned || owned.command?.plan?.processId !== command.plan.processId
+        || (coreContinuation && (owned.command.commandId !== coreContinuation.requestId
+          || owned.command.missionId !== coreContinuation.missionId
+          || !observedContinuation
+          || !sameCoreRepairContinuationV1(observedContinuation, coreContinuation)))) {
         return frozen({ ok: false, command, blocker: owned?.blocker || 'SOVEREIGN_MAINTENANCE_OWNER_RECEIPT_INVALID',
           finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED' });
       }
@@ -1378,6 +1419,13 @@ async function executeAdmittedSovereignCommandV1(command, options) {
       const feedback = command.plan.family === 'feedback';
       const processStart = command.plan.operation === 'START_PROCESS_SESSION';
       const processCancel = command.plan.operation === 'CANCEL_PROCESS_SESSION';
+      if (command.plan.operation === 'INTERACT_WITH_PROCESS') {
+        const input = structuredContent;
+        const bound = input?.schemaVersion === 'stephanos.sovereign-process-sessions.v1'
+          && input.operation === command.plan.operation && input.sessionId === command.plan.args.sessionId && input.retryAllowed === false;
+        if (!(bound && ((input.ok === true && input.inputState === 'SUBMITTED') || (input.ok === false && input.inputState === 'REFUSED'))))
+          throw new Error('SOVEREIGN_PROCESS_INPUT_UNPROVEN');
+      }
       if (copy) structuredContent = captureSovereignFileCopyResultV1(structuredContent, command.plan.args)
         || unknownFileCopyResult();
       if (fileHash) structuredContent = captureSovereignFileHashResultV1(structuredContent, command.plan.args)
@@ -1639,6 +1687,12 @@ async function executeAdmittedSovereignCommandV1(command, options) {
         ? 'SOVEREIGN_COMMANDER_SESSION_OPERATION_RETURNED' : 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED',
     });
   } catch (error) {
+    if (command.plan?.kind === 'private-session' && command.plan.operation === 'INTERACT_WITH_PROCESS') {
+      const structuredContent = frozen({ ok: false, sessionId: command.plan.args.sessionId, inputState: 'UNKNOWN', retryAllowed: false,
+        blocker: 'SOVEREIGN_PROCESS_INPUT_UNPROVEN' });
+      return frozen({ ok: false, schemaVersion: SOVEREIGN_COMMANDER_SCHEMA, command, blocker: structuredContent.blocker,
+        structuredContent, contentText: JSON.stringify(structuredContent), finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_EFFECT_UNKNOWN' });
+    }
     if (command.plan?.kind === 'private-session' && command.plan.operation === 'CANCEL_PROCESS_SESSION') {
       const structuredContent = unknownProcessCancellation(command.plan.args.sessionId);
       return frozen({ ok: false, schemaVersion: SOVEREIGN_COMMANDER_SCHEMA, command,

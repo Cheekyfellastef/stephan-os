@@ -157,6 +157,7 @@ test('startup integration returns stoppable scheduler cleanup contract', () => {
   assert.equal(timers[0].ms, BATTLE_BRIDGE_PUBLISHER_LOOP_MIN_INTERVAL_MS);
   assert.equal(loop.contract.startupIntegrationPoint, 'battle-bridge-supervisor-startup');
   assert.deepEqual(loop.stop(), { stopped: true, finalVerdict: 'BATTLE_BRIDGE_PUBLISHER_LOOP_STOPPED' });
+  assert.deepEqual(loop.stop(), { stopped: true, finalVerdict: 'BATTLE_BRIDGE_PUBLISHER_LOOP_STOPPED' });
   assert.deepEqual(cleared, ['timer-1']);
 });
 
@@ -166,6 +167,7 @@ test('scheduler skips overlapping ticks deterministically', async () => {
   const buildStarted = new Promise((resolve) => { markBuildStarted = resolve; });
   let intervalFn;
   let calls = 0;
+  let clears = 0;
   const root = await mkdtemp(join(tmpdir(), 'stephanos-battle-bridge-overlap-'));
   const loop = startBattleBridgePublisherLoop({
     root,
@@ -180,12 +182,19 @@ test('scheduler skips overlapping ticks deterministically', async () => {
       return undefined;
     },
     setIntervalFn(fn) { intervalFn = fn; return { fn }; },
-    clearIntervalFn() {},
+    clearIntervalFn() { clears += 1; },
   });
   await buildStarted;
   intervalFn();
   loop.stop();
+  loop.stop();
+  intervalFn();
+  assert.equal(clears, 1);
+  // Stop prevents new ticks; it does not claim to drain an in-flight publication.
   releaseTick();
   await new Promise((resolve) => setTimeout(resolve, 0));
+  intervalFn();
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(calls, 1);
+  assert.equal(clears, 1);
 });

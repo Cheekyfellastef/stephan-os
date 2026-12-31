@@ -107,12 +107,10 @@ test('automatic card continuity falls through from metadata-only catalogue truth
   const calls = [];
   const applied = [];
   const fetchImpl = async (url) => {
-    const requestUrl = String(url);
+    const requestUrl = new URL(String(url), 'http://127.0.0.1:8787').pathname;
     calls.push(requestUrl);
     if (requestUrl.startsWith('/api/music/catalog/search')) {
-      return {
-        ok: true,
-        json: async () => ({
+      return new Response(JSON.stringify({
           ok: true,
           provider: 'musicbrainz',
           results: [{
@@ -127,13 +125,10 @@ test('automatic card continuity falls through from metadata-only catalogue truth
             spotifyUrl: '',
             spotifyUri: '',
           }],
-        }),
-      };
+      }));
     }
     if (requestUrl.startsWith('/api/music/youtube/resolve-track')) {
-      return {
-        ok: true,
-        json: async () => ({
+      return new Response(JSON.stringify({
           ok: true,
           result: {
             provider: 'youtube',
@@ -146,8 +141,7 @@ test('automatic card continuity falls through from metadata-only catalogue truth
             authorityEvidence: ['official-artist-channel'],
             verificationStatus: 'metadata_verified',
           },
-        }),
-      };
+      }));
     }
     throw new Error(`unexpected request ${requestUrl}`);
   };

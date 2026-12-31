@@ -10,10 +10,15 @@ import {
   parseGitChangedPathStatus,
   projectPostSyncSovereignRelayProof,
   projectPostSyncTargetFailureHistory,
+  projectPostSyncGovernorWatchdogRefusal,
   reducePostSyncTargetFailureHistory as reduceTargetFailureHistory,
 } from './postSyncRuntimeRefreshCoordinator.mjs';
 import { collectPostSyncRefreshDebt, projectPostSyncSovereignRelayProof as projectSyncPolicyRelayProof }
   from '../../scripts/battle-bridge-github-sync-policy.mjs';
+import { getPostSyncOpenClawAdoptionScope } from './postSyncPluginSourceAdoptionV1.mjs';
+import { refreshStephanosUi4173, waitForExactHeadProof } from '../../scripts/refresh-stephanos-ui-4173.mjs';
+import { buildBattleBridgeOutboundBeacon, buildBattleBridgeOutboundBeaconBody,
+  buildBattleBridgeOutboundBeaconMaterialBody } from '../../scripts/battle-bridge-outbound-health-beacon-core.mjs';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -76,6 +81,66 @@ test('one-shot Starfield telemetry and Sovereign reviewer calibration engines ar
   }
 });
 
+
+test('exact shared Spatial telemetry projection refreshes every existing resident consumer owner', () => {
+  // #3854 changed this source and its test. Browser command-deck imports it
+  // directly; backend VR feed, supervised worker and Core Daemon import it
+  // through the existing VR research/teaching and Flywheel dependency chain.
+  const source = 'shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs';
+  const fixture = 'tests/spatial-workspace-telemetry-state-fidelity.test.mjs';
+  for (const changedPaths of [[source, fixture], [fixture, source], [source, source]]) {
+    const plan = classifyPostSyncRefresh(changedPaths);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+    assert.deepEqual(plan.targetIds, [
+      POST_SYNC_REFRESH_TARGETS.UI_4173, POST_SYNC_REFRESH_TARGETS.BACKEND_8787,
+      POST_SYNC_REFRESH_TARGETS.MISSION_WORKER, POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER,
+    ]);
+    assert.equal(plan.unknownPathCount, 0);
+    assert.equal(plan.unsafePathCount, 0);
+    assert.equal(plan.spatialAdoptionRequired, false);
+    assert.equal(plan.openClawApprovalRequired, false);
+    assert.equal(plan.sovereignRelayRefreshRequired, false);
+    assert.equal(plan.governorRefreshRequired, false);
+    assert.equal(plan.automaticExecutionAllowed, true);
+  }
+  assert.equal(classifyPostSyncRefresh([fixture]).classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  for (const sibling of ['shared/vr/spatialWorkspaceTelemetryProjectionV2.mjs',
+    'shared/vr/spatialWorkspaceTelemetryProjectionV1.extra.mjs', 'shared/vr/unclassified-consumer.mjs']) {
+    const plan = classifyPostSyncRefresh([source,sibling]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(plan.internal.unknownPaths, [sibling]);
+    assert.equal(plan.automaticExecutionAllowed, false);
+  }
+  const resident = classifyPostSyncRefresh([source, 'shared/vr/spatialDesktopSurfaceContractV1.mjs']);
+  assert.equal(resident.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  assert.equal(resident.spatialAdoptionRequired,true);
+  const unsafe = classifyPostSyncRefresh([source,'../shared/vr/unclassified.mjs']);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed,false);
+});
+
+test('telemetry projection retains guarded Commander refusal after earlier owners pass', async () => {
+  const source = 'shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs';
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({beforeHead:A, afterHead:B, changedPaths:[source],
+    adapters:{
+      refreshUi:async()=>{calls.push('ui');return pass();},
+      restartBackend:async()=>{calls.push('backend');return pass();},
+      restartMissionWorker:async()=>{calls.push('worker');return pass();},
+      refreshSovereignCommander:async()=>{calls.push('commander');return {ok:false,exactHeadProofOk:false,
+        blocker:'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN'};},
+    }});
+  assert.deepEqual(calls,['ui','backend','worker','commander']);
+  assert.equal(result.ok,false);
+  assert.equal(result.exactHeadProofOk,false);
+  assert.equal(result.blocker,'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN');
+  assert.equal(result.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_REFRESH_FAILED);
+  const refused = await executePostSyncRefreshPlan({beforeHead:A,afterHead:B,changedPaths:[source,'shared/vr/neighbor-v2.mjs'],
+    adapters:{refreshUi:async()=>{throw Error('must not execute');}}});
+  assert.equal(refused.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  assert.deepEqual(refused.results,[]);
+});
+
 test('maintenance custody store changes refresh Sovereign Commander instead of fail-closing as unclassified', () => {
   const source = 'scripts/sovereign-maintenance-custody-store-v1.mjs';
   const plan = classifyPostSyncRefresh([source, source.replace('.mjs', '.test.mjs')]);
@@ -128,6 +193,156 @@ test('offline OpenClaw specialist review source refreshes backend and worker but
   assert.equal(gateway.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
   assert.equal(gateway.openClawPathCount, 1);
   assert.equal(gateway.automaticExecutionAllowed, true);
+});
+
+const CAPABILITY_DISCOVERY_SOURCE = 'shared/capability-radar/capabilitySources.mjs';
+const AUTO_REPLY_FIXTURE_PATHS = [
+  'shared/agents/fixtures/openclawAutoReplyCrashWorkerV1.mjs',
+  'shared/agents/fixtures/openclawAutoReplyTestFixturesV1.mjs',
+];
+const AUTO_REPLY_PRODUCT_PATHS = [
+  'shared/agents/openclawAutoReplyIntegrationV1.mjs',
+  'shared/agents/openclawChatTunnelOwnershipHandoffV1.mjs',
+];
+const CLASSIFIER_CORRECTION_PATHS = [
+  CAPABILITY_DISCOVERY_SOURCE, ...AUTO_REPLY_FIXTURE_PATHS, ...AUTO_REPLY_PRODUCT_PATHS,
+];
+const CURRENT_GATEWAY_ADOPTION_PATHS = [
+  'integrations/openclaw/stephanos-builder-provider/index.js',
+  'integrations/openclaw/stephanos-builder-provider/lib/oc2-deterministic-test-build.mjs',
+  'integrations/openclaw/stephanos-builder-provider/lib/oc2-gateway-provider.mjs',
+  'integrations/openclaw/stephanos-builder-provider/openclaw.plugin.json',
+  'scripts/battle-bridge-github-sync-policy.mjs',
+];
+
+function classifierCorrectionAdapters(calls) {
+  return {
+    refreshUi: async () => { calls.push('ui'); return pass(); },
+    restartBackend: async () => { calls.push('backend'); return pass(); },
+    restartMissionWorker: async () => { calls.push('worker'); return pass(); },
+    adoptOpenClawSource: async () => assert.fail('non-Gateway source must not invoke Gateway adoption'),
+  };
+}
+
+test('exact classifier correction routes Capability Discovery source only to the existing UI target', async () => {
+  const plan = classifyPostSyncRefresh([CAPABILITY_DISCOVERY_SOURCE]);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(plan.targetIds, [POST_SYNC_REFRESH_TARGETS.UI_4173]);
+  assert.equal(plan.noRuntimePathCount, 0);
+  assert.equal(plan.openClawPathCount, 0);
+  assert.equal(plan.unknownPathCount, 0);
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+    changedPaths: [CAPABILITY_DISCOVERY_SOURCE], adapters: classifierCorrectionAdapters(calls) });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, ['ui']);
+});
+
+test('exact classifier correction gives the two automatic-reply test fixtures no runtime effects', async () => {
+  for (const changedPaths of AUTO_REPLY_FIXTURE_PATHS.map(path => [path]).concat([AUTO_REPLY_FIXTURE_PATHS])) {
+    const plan = classifyPostSyncRefresh(changedPaths);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+    assert.deepEqual(plan.targetIds, []);
+    assert.deepEqual(plan.internal.noRuntimePaths, changedPaths);
+    assert.equal(plan.openClawPathCount, 0);
+    const calls = [];
+    const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+      changedPaths, adapters: classifierCorrectionAdapters(calls) });
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('exact classifier correction retains backend and worker adoption for both unbound product modules', async () => {
+  for (const changedPaths of AUTO_REPLY_PRODUCT_PATHS.map(path => [path]).concat([AUTO_REPLY_PRODUCT_PATHS])) {
+    const plan = classifyPostSyncRefresh(changedPaths);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+    assert.deepEqual(plan.targetIds, [POST_SYNC_REFRESH_TARGETS.BACKEND_8787, POST_SYNC_REFRESH_TARGETS.MISSION_WORKER]);
+    assert.equal(plan.noRuntimePathCount, 0);
+    assert.equal(plan.openClawPathCount, 0);
+    const calls = [];
+    const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+      changedPaths, adapters: classifierCorrectionAdapters(calls) });
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls, ['backend', 'worker']);
+    assert.equal(result.openClawAdoptionProof, null);
+  }
+});
+
+test('exact classifier correction composes all five paths without adding a Gateway lifecycle', async () => {
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+    changedPaths: CLASSIFIER_CORRECTION_PATHS, adapters: classifierCorrectionAdapters(calls) });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, ['ui', 'backend', 'worker']);
+  assert.deepEqual(result.plan.internal.noRuntimePaths, AUTO_REPLY_FIXTURE_PATHS);
+  assert.equal(result.plan.unknownPathCount, 0);
+  assert.equal(result.plan.openClawApprovalRequired, false);
+  assert.equal(result.openClawAdoptionProof, null);
+});
+
+test('exact classifier correction preserves the unchanged finite Gateway adoption scope', () => {
+  const nonGateway = [...AUTO_REPLY_FIXTURE_PATHS, ...AUTO_REPLY_PRODUCT_PATHS];
+  for (const paths of nonGateway.map(path => [path]).concat([nonGateway])) {
+    assert.equal(getPostSyncOpenClawAdoptionScope(paths), null);
+  }
+  assert.equal(getPostSyncOpenClawAdoptionScope(CURRENT_GATEWAY_ADOPTION_PATHS)?.pathCount, 5);
+  assert.equal(getPostSyncOpenClawAdoptionScope([...CURRENT_GATEWAY_ADOPTION_PATHS, ...nonGateway]), null);
+});
+
+test('exact classifier correction does not exempt OpenClaw siblings or unrelated Gateway plugins', () => {
+  for (const path of [
+    ...AUTO_REPLY_FIXTURE_PATHS.map(path => path.replace('V1.mjs', 'V2.mjs')),
+    ...AUTO_REPLY_PRODUCT_PATHS.map(path => path.replace('V1.mjs', 'V2.mjs')),
+    'integrations/openclaw/unregistered-plugin/index.mjs',
+  ]) {
+    const plan = classifyPostSyncRefresh([...CLASSIFIER_CORRECTION_PATHS, path]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW, path);
+    assert.deepEqual(plan.internal.openClawPaths, [path]);
+    assert.equal(getPostSyncOpenClawAdoptionScope(plan.internal.openClawPaths), null);
+    assert.equal(plan.openClawApprovalRequired, true);
+  }
+});
+
+test('exact classifier correction retains genuine Gateway, Spatial, governor and relay obligations together', () => {
+  const spatial = ['scripts/spatial-window-host.mjs', 'shared/vr/spatialDesktopSurfaceContractV1.mjs'];
+  const plan = classifyPostSyncRefresh([...CLASSIFIER_CORRECTION_PATHS, ...CURRENT_GATEWAY_ADOPTION_PATHS,
+    ...spatial, 'scripts/windows/run-vr-resource-governor.ps1', 'scripts/battle-bridge-sovereign-relay-daemon.mjs']);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+  assert.deepEqual(plan.internal.openClawPaths, CURRENT_GATEWAY_ADOPTION_PATHS);
+  assert.deepEqual(plan.internal.spatialAdoptionPaths, spatial);
+  assert.equal(plan.openClawApprovalRequired, true);
+  assert.equal(plan.spatialAdoptionRequired, true);
+  assert.equal(plan.governorRefreshRequired, true);
+  assert.equal(plan.sovereignRelayRefreshRequired, true);
+  assert.equal(plan.unknownPathCount, 0);
+});
+
+test('exact classifier correction does not clear carried Spatial, governor or relay debt', () => {
+  const plan = classifyPostSyncRefresh(CLASSIFIER_CORRECTION_PATHS, {
+    spatialAdoptionRequired: true, governorRefreshRequired: true, sovereignRelayRefreshRequired: true,
+  });
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  assert.equal(plan.spatialAdoptionPathCount, 0);
+  assert.equal(plan.spatialAdoptionRequired, true);
+  assert.equal(plan.governorRefreshRequired, true);
+  assert.equal(plan.sovereignRelayRefreshRequired, true);
+  assert.ok(plan.targetIds.includes(POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER));
+});
+
+test('exact classifier correction still refuses unknown capability siblings and unsafe paths before effects', async () => {
+  for (const [path, classification] of [
+    ['shared/capability-radar/capabilitySourcesV2.mjs', POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH],
+    ['../shared/capability-radar/capabilitySources.mjs', POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH],
+  ]) {
+    const calls = [];
+    const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+      changedPaths: [...CLASSIFIER_CORRECTION_PATHS, path], adapters: classifierCorrectionAdapters(calls) });
+    assert.equal(result.ok, false);
+    assert.equal(result.classification, classification);
+    assert.equal(result.plan.automaticExecutionAllowed, false);
+    assert.deepEqual(calls, []);
+  }
 });
 
 test('only the inspected offline installer package preparer is exempt from runtime refresh', async () => {
@@ -208,6 +423,26 @@ test('target history rejects contradictory identities and never promotes a wrong
   assert.equal(mismatch.failures[0].failureKind, 'RESULT_UNPROVEN');
 });
 
+test('Commander handoff refusals survive the refresh checkpoint and retained history without accepting other strings', async () => {
+  for (const blocker of ['SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_TARGET_CHANGED',
+    'SOVEREIGN_COMMANDER_SUCCESSOR_UNPROVEN', 'SOVEREIGN_COMMANDER_HANDOFF_UNPROVEN_PRIVATE',
+    'SOVEREIGN_COMMANDER_TRANSITION_BUSY', 'SOVEREIGN_COMMANDER_TRANSITION_BUSY_PRIVATE']) {
+    let history;
+    const outcome = await executePostSyncRefreshPlan({
+      beforeHead: A, afterHead: B, changedPaths: ['scripts/sovereign-commander-http.mjs'],
+      adapters: { refreshSovereignCommander: () => ({ ok: false, sourceHead: B, exactHeadProofOk: true, blocker }) },
+      onTargetComplete: (_, observation) => {
+        history = reducePostSyncTargetFailureHistory(null, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME, ...observation });
+      },
+    });
+    assert.equal(outcome.ok, false);
+    const retained = projectPostSyncTargetFailureHistory(history, { expectedSourceHead: B, nowMs: Date.parse(NEXT_OUTCOME_TIME) });
+    assert.equal(retained.failures.length, 1);
+    assert.equal(retained.failures[0].targetId, POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER);
+    assert.equal(retained.failures[0].blocker, blocker.endsWith('_PRIVATE') ? 'REFRESH_TARGET_PROOF_FAILED' : blocker);
+  }
+});
+
 test('target history is bounded closed-schema diagnostic data with no favorable-prefix selection', () => {
   const history = targetRefusal(null, POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER, {
     result: { ok: false, sourceHead: B, blocker: 'PRIVATE_ARBITRARY_UPPERCASE_SECRET', stdout: 'PRIVATE_STDOUT', stderr: 'PRIVATE_STDERR' },
@@ -254,6 +489,233 @@ test('terminal target observation distinguishes refusal invocation and missing h
     assert.equal(history.failures[0].reportedSourceHead, kind === 'RESULT_UNPROVEN' ? B : '');
     assert.equal(JSON.stringify(history).includes('PRIVATE_'), false);
   }
+});
+
+test('UI failure observation survives the actual refresh invocation and canonical history without authorizing later targets', async () => {
+  let history = null;
+  const calls = [];
+  const execution = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B, changedPaths: ['main.js'],
+    adapters: {
+      refreshUi: ({ afterHead }) => refreshStephanosUi4173({ expectedHead: afterHead,
+        currentHeadFn: () => B,
+        runStepFn: label => { calls.push(label); if (label === 'verify-current-ui') throw new SyntaxError('PRIVATE_COMMAND_PATH_AND_STACK'); },
+        probeHealthFn: async () => { calls.push('health'); return { reachable: false }; },
+      }),
+      restartBackend: () => { calls.push('backend'); return pass(); },
+    },
+    onTargetComplete: (results, observation) => {
+      assert.deepEqual(results, []);
+      history = reducePostSyncTargetFailureHistory(history, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME, ...observation });
+    },
+  });
+  assert.equal(execution.ok, false);
+  assert.equal(execution.exactHeadProofOk, false);
+  assert.deepEqual(execution.results, []);
+  assert.deepEqual(calls, ['build-current-ui', 'verify-current-ui']);
+  const row = history.failures[0];
+  assert.equal(row.failureKind, 'INVOCATION_FAILED');
+  assert.equal(row.blocker, 'REFRESH_TARGET_INVOCATION_FAILED');
+  assert.equal(row.reportedSourceHead, '');
+  assert.deepEqual(row.uiRefreshFailure, { phase: 'VERIFY', errorClass: 'SYNTAX_ERROR' });
+  assert.doesNotMatch(JSON.stringify(history), /PRIVATE_/);
+  assert.deepEqual(projectPostSyncTargetFailureHistory(JSON.parse(JSON.stringify(history)),
+    { expectedSourceHead: B, nowMs: Date.parse(NEXT_OUTCOME_TIME) }), history);
+});
+
+test('UI failure observation falls back to unknown for unannotated errors and never evaluates diagnostic getters', async () => {
+  let accessed = false;
+  const withGetter = new Error('PRIVATE_RAW_ERROR');
+  Object.defineProperty(withGetter, 'uiRefreshFailure', { get() { accessed = true; throw new Error('PRIVATE_DIAGNOSTIC_GETTER'); } });
+  const inherited = Object.create({ phase: 'BUILD', errorClass: 'TYPE_ERROR' });
+  const withInherited = Object.assign(new Error('PRIVATE_RAW_ERROR'), { uiRefreshFailure: inherited });
+  for (const thrown of [new Error('PRIVATE_UNANNOTATED'), withGetter, withInherited]) {
+    let observed;
+    const execution = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B, changedPaths: ['main.js'],
+      adapters: { refreshUi: () => { throw thrown; } }, onTargetComplete: (_, value) => { observed = value; } });
+    assert.equal(execution.ok, false);
+    assert.deepEqual(observed.uiRefreshFailure, { phase: 'UNKNOWN', errorClass: 'UNKNOWN' });
+    assert.doesNotMatch(JSON.stringify(observed), /PRIVATE_/);
+  }
+  assert.equal(accessed, false);
+});
+
+test('UI failure observation preserves legacy absence and ignores diagnostics outside UI invocation failures', () => {
+  const raw = { schemaVersion: 'stephanos.post-sync-target-failure-history.v1', expectedSourceHead: B,
+    failures: [{ targetId: POST_SYNC_REFRESH_TARGETS.UI_4173, failureKind: 'INVOCATION_FAILED',
+      observedAtUtc: OUTCOME_TIME, reportedSourceHead: '', blocker: 'REFRESH_TARGET_INVOCATION_FAILED' }] };
+  const project = value => projectPostSyncTargetFailureHistory(value, { expectedSourceHead: B, nowMs: Date.parse(NEXT_OUTCOME_TIME) });
+  assert.equal(Object.hasOwn(project(raw).failures[0], 'uiRefreshFailure'), false, 'Do not invent historical phase observations');
+  const enriched = { ...raw, failures: [{ ...raw.failures[0], uiRefreshFailure: {
+    phase: 'PRIVATE_PHASE', errorClass: 'PRIVATE_CLASS', message: 'PRIVATE_RAW', stack: 'PRIVATE_STACK', path: 'PRIVATE_PATH',
+  } }] };
+  assert.deepEqual(project(enriched).failures[0].uiRefreshFailure, { phase: 'UNKNOWN', errorClass: 'UNKNOWN' });
+  assert.doesNotMatch(JSON.stringify(project(enriched)), /PRIVATE_/);
+  for (const change of [
+    { targetId: POST_SYNC_REFRESH_TARGETS.BACKEND_8787 },
+    { failureKind: 'HANDLER_MISSING', blocker: 'REFRESH_TARGET_HANDLER_MISSING' },
+    { failureKind: 'RESULT_UNPROVEN', blocker: 'REFRESH_TARGET_PROOF_FAILED' },
+  ]) {
+    const other = project({ ...enriched, failures: [{ ...enriched.failures[0], ...change }] });
+    assert.equal(Object.hasOwn(other.failures[0], 'uiRefreshFailure'), false);
+  }
+});
+
+test('UI failure observation reaches the canonical public beacon as bounded historical data only', () => {
+  const now = new Date(NEXT_OUTCOME_TIME);
+  const history = reducePostSyncTargetFailureHistory(null, { expectedSourceHead: B,
+    observedAtUtc: OUTCOME_TIME, targetId: POST_SYNC_REFRESH_TARGETS.UI_4173,
+    failureKind: 'INVOCATION_FAILED', uiRefreshFailure: { phase: 'VERIFY', errorClass: 'SYNTAX_ERROR' },
+  });
+  const input = { timestampUtc: now.toISOString(), afterHead: B, classification: 'REFRESH_READY',
+    targetIds: [POST_SYNC_REFRESH_TARGETS.UI_4173], resultTargets: [], exactHeadProofOk: false,
+    targetFailureHistory: { ...history, failures: [{ ...history.failures[0],
+      uiRefreshFailure: { ...history.failures[0].uiRefreshFailure, message: 'PRIVATE_MESSAGE', stack: 'PRIVATE_STACK',
+        path: 'PRIVATE_PATH', command: 'PRIVATE_COMMAND', cause: { token: 'PRIVATE_TOKEN' } },
+    }] } };
+  const beacon = buildBattleBridgeOutboundBeacon({ sourceHead: B, now, statusRecords: { postSyncRefresh: input } });
+  const runtime = beacon.surfaces.find(surface => surface.id === 'postSyncRefresh').runtimeRefresh;
+  const row = runtime.targetFailureHistory.failures[0];
+  assert.deepEqual(row.uiRefreshFailure, { phase: 'VERIFY', errorClass: 'SYNTAX_ERROR' });
+  assert.equal(row.ageMs, 60_000);
+  assert.equal(row.historical, true);
+  assert.equal(row.diagnosticOnly, true);
+  assert.deepEqual(runtime.resultTargets, []);
+  assert.equal(runtime.classification, 'REFRESH_READY');
+  assert.doesNotMatch(buildBattleBridgeOutboundBeaconBody(beacon), /PRIVATE_/);
+
+  const changed = { ...input, targetFailureHistory: { ...history,
+    failures: [{ ...history.failures[0], uiRefreshFailure: { phase: 'BUILD', errorClass: 'SYNTAX_ERROR' } }] } };
+  const changedBeacon = buildBattleBridgeOutboundBeacon({ sourceHead: B, now, statusRecords: { postSyncRefresh: changed } });
+  assert.notEqual(buildBattleBridgeOutboundBeaconMaterialBody(buildBattleBridgeOutboundBeaconBody(changedBeacon)),
+    buildBattleBridgeOutboundBeaconMaterialBody(buildBattleBridgeOutboundBeaconBody(beacon)),
+    'A newly observed different phase must remain a material public update');
+});
+
+test('UI proof sample crosses actual refresh execution history and public beacon without admitting later targets', async () => {
+  let history = null;
+  const calls = [];
+  const execution = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B, changedPaths: ['main.js'],
+    adapters: {
+      refreshUi: ({ afterHead }) => refreshStephanosUi4173({ expectedHead: afterHead, currentHeadFn: () => B,
+        runStepFn: label => { calls.push(label); return true; },
+        probeHealthFn: async () => { calls.push('health'); return { reachable: false }; },
+        startServerFn: () => { calls.push('start'); return { pid: 123, logPath: 'PRIVATE_STARTUP_PATH' }; },
+        waitForExactHeadFn: ({ currentHead }) => waitForExactHeadProof({ currentHead, timeoutMs: 0,
+          proofFn: async () => { calls.push('proof'); return { ready: false,
+            healthOk: true, distOk: false, gitCommitMatches: true, runtimeMarkerMatches: false,
+            health: { token: 'PRIVATE_HEALTH' }, marker: 'PRIVATE_MARKER', command: 'PRIVATE_COMMAND' }; },
+        }),
+      }),
+      restartBackend: () => { calls.push('backend'); return pass(); },
+    },
+    onTargetComplete: (results, observation) => {
+      assert.deepEqual(results, []);
+      history = reducePostSyncTargetFailureHistory(history, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME, ...observation });
+    },
+  });
+  const sample = { outcome: 'NEGATIVE', healthOk: true, distOk: false, gitCommitMatches: true, runtimeMarkerMatches: false };
+  assert.equal(execution.ok, false);
+  assert.equal(execution.exactHeadProofOk, false);
+  assert.deepEqual(execution.results, []);
+  assert.deepEqual(calls, ['build-current-ui', 'verify-current-ui', 'health', 'start', 'proof']);
+  assert.deepEqual(execution.uiRefreshFailure.proofSample, sample);
+  assert.deepEqual(history.failures[0].uiRefreshFailure, { phase: 'EXACT_HEAD_PROOF', errorClass: 'ERROR', proofSample: sample });
+  assert.equal(history.failures[0].reportedSourceHead, '');
+  const roundtrip = projectPostSyncTargetFailureHistory(JSON.parse(JSON.stringify(history)),
+    { expectedSourceHead: B, nowMs: Date.parse(NEXT_OUTCOME_TIME) });
+  assert.deepEqual(roundtrip, history);
+  const beacon = buildBattleBridgeOutboundBeacon({ sourceHead: B, now: new Date(NEXT_OUTCOME_TIME),
+    statusRecords: { postSyncRefresh: { timestampUtc: NEXT_OUTCOME_TIME, afterHead: B,
+      classification: 'BLOCKED_REFRESH_FAILED', targetIds: [POST_SYNC_REFRESH_TARGETS.UI_4173],
+      resultTargets: [], exactHeadProofOk: false, targetFailureHistory: roundtrip } } });
+  const runtime = beacon.surfaces.find(surface => surface.id === 'postSyncRefresh').runtimeRefresh;
+  assert.deepEqual(runtime.targetFailureHistory.failures[0].uiRefreshFailure.proofSample, sample);
+  assert.equal(runtime.targetFailureHistory.failures[0].diagnosticOnly, true);
+  assert.deepEqual(runtime.resultTargets, []);
+  assert.doesNotMatch(buildBattleBridgeOutboundBeaconBody(beacon), /PRIVATE_/);
+});
+
+test('UI proof sample history projects own booleans only and never evaluates malformed diagnostic getters', () => {
+  let getterCalls = 0;
+  const noSample = { outcome: 'NO_SAMPLE', healthOk: null, distOk: null, gitCommitMatches: null, runtimeMarkerMatches: null };
+  const valid = { outcome: 'NEGATIVE', healthOk: false, distOk: true, gitCommitMatches: false, runtimeMarkerMatches: true };
+  const hostile = Object.assign(Object.create({ runtimeMarkerMatches: true }), { outcome: 'NEGATIVE', healthOk: false,
+    gitCommitMatches: 'PRIVATE_BOOLEAN', rawError: 'PRIVATE_ERROR', health: { token: 'PRIVATE_HEALTH' } });
+  Object.defineProperty(hostile, 'distOk', { get() { getterCalls += 1; throw new Error('PRIVATE_GETTER'); } });
+  const outcomeGetter = { get outcome() { getterCalls += 1; throw new Error('PRIVATE_OUTCOME_GETTER'); }, ...valid };
+  Object.defineProperty(outcomeGetter, 'outcome', { get() { getterCalls += 1; throw new Error('PRIVATE_OUTCOME_GETTER'); } });
+  const proxy = new Proxy(valid, { getOwnPropertyDescriptor() { getterCalls += 1; throw new Error('PRIVATE_PROXY'); } });
+  for (const [input, expected] of [
+    [hostile, { outcome: 'NEGATIVE', healthOk: false, distOk: null, gitCommitMatches: null, runtimeMarkerMatches: null }],
+    [outcomeGetter, noSample], [proxy, noSample], [null, noSample],
+    [{ ...valid, outcome: 'PRIVATE_OUTCOME' }, noSample],
+    [{ ...valid, outcome: 'THREW' }, { ...noSample, outcome: 'THREW' }],
+    [Object.assign([], valid), noSample],
+  ]) {
+    const history = reducePostSyncTargetFailureHistory(null, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME,
+      targetId: POST_SYNC_REFRESH_TARGETS.UI_4173, failureKind: 'INVOCATION_FAILED',
+      uiRefreshFailure: { phase: 'EXACT_HEAD_PROOF', errorClass: 'ERROR', proofSample: input, message: 'PRIVATE_MESSAGE' },
+    });
+    assert.deepEqual(history.failures[0].uiRefreshFailure.proofSample, expected);
+    assert.equal(Object.isFrozen(history.failures[0].uiRefreshFailure.proofSample), true);
+    assert.doesNotMatch(JSON.stringify(history), /PRIVATE_/);
+  }
+  assert.equal(getterCalls, 0);
+});
+
+test('UI proof sample history keeps only the latest failure and cannot revive older completed predicates', () => {
+  const complete = { outcome: 'NEGATIVE', healthOk: true, distOk: true, gitCommitMatches: true, runtimeMarkerMatches: true };
+  const failed = { outcome: 'THREW', healthOk: null, distOk: null, gitCommitMatches: null, runtimeMarkerMatches: null };
+  const observe = (previous, observedAtUtc, proofSample) => reducePostSyncTargetFailureHistory(previous,
+    { expectedSourceHead: B, observedAtUtc, targetId: POST_SYNC_REFRESH_TARGETS.UI_4173,
+      failureKind: 'INVOCATION_FAILED', uiRefreshFailure: { phase: 'EXACT_HEAD_PROOF', errorClass: 'ERROR', proofSample } });
+  const earlier = observe(null, OUTCOME_TIME, complete);
+  const latest = observe(earlier, NEXT_OUTCOME_TIME, { ...complete, outcome: 'THREW' });
+  assert.equal(latest.failures.length, 1);
+  assert.deepEqual(latest.failures[0].uiRefreshFailure.proofSample, failed);
+  assert.deepEqual(observe(latest, OUTCOME_TIME, complete), latest, 'Older evidence cannot replace the latest refusal');
+  assert.deepEqual(projectPostSyncTargetFailureHistory(JSON.parse(JSON.stringify(latest)),
+    { expectedSourceHead: B, nowMs: Date.parse(NEXT_OUTCOME_TIME) }), latest);
+  assert.equal(latest.historical, true);
+  assert.equal(latest.diagnosticOnly, true);
+  const body = history => buildBattleBridgeOutboundBeaconBody(buildBattleBridgeOutboundBeacon({ sourceHead: B,
+    now: new Date(NEXT_OUTCOME_TIME), statusRecords: { postSyncRefresh: { timestampUtc: NEXT_OUTCOME_TIME,
+      afterHead: B, classification: 'BLOCKED_REFRESH_FAILED', targetIds: [POST_SYNC_REFRESH_TARGETS.UI_4173],
+      resultTargets: [], exactHeadProofOk: false, targetFailureHistory: history } } }));
+  assert.notEqual(buildBattleBridgeOutboundBeaconMaterialBody(body(earlier)),
+    buildBattleBridgeOutboundBeaconMaterialBody(body(latest)), 'A changed latest-sample outcome is a material diagnostic update');
+});
+
+test('UI proof sample history preserves legacy absence and ignores samples outside the exact-head phase', () => {
+  let getterCalls = 0;
+  const sample = { outcome: 'NEGATIVE', healthOk: true, distOk: false, gitCommitMatches: true, runtimeMarkerMatches: false };
+  const exact = { phase: 'EXACT_HEAD_PROOF', errorClass: 'ERROR' };
+  const accessor = { ...exact, get proofSample() { getterCalls += 1; throw new Error('PRIVATE_GETTER'); } };
+  for (const input of [exact, accessor, { phase: 'VERIFY', errorClass: 'ERROR', proofSample: sample }]) {
+    const history = reducePostSyncTargetFailureHistory(null, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME,
+      targetId: POST_SYNC_REFRESH_TARGETS.UI_4173, failureKind: 'INVOCATION_FAILED', uiRefreshFailure: input });
+    assert.equal(Object.hasOwn(history.failures[0].uiRefreshFailure, 'proofSample'), false);
+  }
+  assert.equal(getterCalls, 0);
+});
+
+test('UI proof sample history and public beacon tolerate a revoked diagnostic proxy', () => {
+  const { proxy, revoke } = Proxy.revocable({ outcome: 'NEGATIVE', healthOk: true }, {});
+  revoke();
+  const history = reducePostSyncTargetFailureHistory(null, { expectedSourceHead: B, observedAtUtc: OUTCOME_TIME,
+    targetId: POST_SYNC_REFRESH_TARGETS.UI_4173, failureKind: 'INVOCATION_FAILED',
+    uiRefreshFailure: { phase: 'EXACT_HEAD_PROOF', errorClass: 'ERROR', proofSample: proxy } });
+  const noSample = { outcome: 'NO_SAMPLE', healthOk: null, distOk: null, gitCommitMatches: null, runtimeMarkerMatches: null };
+  assert.deepEqual(history.failures[0].uiRefreshFailure.proofSample, noSample);
+  assert.equal(history.failures[0].blocker, 'REFRESH_TARGET_INVOCATION_FAILED');
+  assert.equal(history.failures[0].reportedSourceHead, '');
+  const beacon = buildBattleBridgeOutboundBeacon({ sourceHead: B, now: new Date(NEXT_OUTCOME_TIME),
+    statusRecords: { postSyncRefresh: { timestampUtc: NEXT_OUTCOME_TIME, afterHead: B,
+      classification: 'BLOCKED_REFRESH_FAILED', targetIds: [POST_SYNC_REFRESH_TARGETS.UI_4173],
+      resultTargets: [], exactHeadProofOk: false, targetFailureHistory: history } } });
+  const runtime = beacon.surfaces.find(surface => surface.id === 'postSyncRefresh').runtimeRefresh;
+  assert.deepEqual(runtime.targetFailureHistory.failures[0].uiRefreshFailure.proofSample, noSample);
+  assert.deepEqual(runtime.resultTargets, []);
 });
 
 test('checkpoint publication failure after a proven handler is never a target invocation failure', async () => {
@@ -547,6 +1009,30 @@ test('classifies docs and tests as no-runtime changes', () => {
   assert.equal(plan.noRuntimePathCount, 2);
 });
 
+test('Button Five Xbox launcher test is offline while exact launchers remain fresh-invocation only', () => {
+  const fixture = 'scripts/windows/test-starfield-vr-xbox-steam-profile.ps1';
+  const plan = classifyPostSyncRefresh([fixture]);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(plan.internal.noRuntimePaths, [fixture]);
+  assert.deepEqual(plan.targetIds, []);
+  const launchers = [
+    'scripts/windows/launch-starfield-vr-with-splash.ps1',
+    'scripts/windows/launch-starfield-vr.ps1',
+  ];
+  const delta = classifyPostSyncRefresh([...launchers, fixture]);
+  assert.equal(delta.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(delta.targetIds, [POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  assert.equal(delta.unknownPathCount, 0);
+  const sibling = fixture.replace('.ps1', '-v2.ps1');
+  const unknown = classifyPostSyncRefresh([...launchers, fixture, sibling]);
+  assert.equal(unknown.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  assert.deepEqual(unknown.internal.unknownPaths, [sibling]);
+  assert.equal(unknown.automaticExecutionAllowed, false);
+  const unsafe = classifyPostSyncRefresh([fixture, '../' + fixture]);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed, false);
+});
+
 test('one-shot PR estate source is no-runtime, but unregistered sibling scripts stay blocked', () => {
   const exact = classifyPostSyncRefresh(['scripts/pr-estate-reconcile.mjs']);
   assert.equal(exact.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
@@ -591,6 +1077,7 @@ test('both exact 9 November unknowns clear while Spatial host and unsafe-path ho
 test('classifies the exact GitHub-hosted review toolchain as no-runtime', () => {
   const hostedReviewPaths = [
     'scripts/exact-head-qualified-escalation-v1.mjs',
+    'scripts/exact-head-review.mjs',
     'scripts/exact-head-review-dispatch.mjs',
     'scripts/exact-head-review-current-main-admission-v1.mjs',
     'scripts/bind-independent-review-handoff-provenance-v1.mjs',
@@ -631,6 +1118,7 @@ test('mobile recovery attester allowance remains exact and does not admit arbitr
 
 test('hosted review dispatch changes do not poison unrelated safe runtime refresh targets', () => {
   const plan = classifyPostSyncRefresh([
+    'scripts/exact-head-review.mjs',
     'scripts/exact-head-review-dispatch.mjs',
     'shared/agents/unattendedReadinessV1.mjs',
   ]);
@@ -639,9 +1127,35 @@ test('hosted review dispatch changes do not poison unrelated safe runtime refres
     POST_SYNC_REFRESH_TARGETS.BACKEND_8787,
     POST_SYNC_REFRESH_TARGETS.MISSION_WORKER,
   ]);
-  assert.equal(plan.noRuntimePathCount, 1);
+  assert.equal(plan.noRuntimePathCount, 2);
   assert.equal(plan.unknownPathCount, 0);
   assert.equal(plan.automaticExecutionAllowed, true);
+});
+
+test('deterministic hosted review engine exemption is exact and keeps resident adoption gates', () => {
+  const review = 'scripts/exact-head-review.mjs';
+  const only = classifyPostSyncRefresh([review]);
+  assert.equal(only.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(only.targetIds, []);
+  assert.equal(only.noRuntimePathCount, 1);
+  assert.equal(only.unknownPathCount, 0);
+  assert.equal(only.automaticExecutionAllowed, true);
+  const sibling = 'scripts/exact-head-review-unregistered.mjs';
+  const unknown = classifyPostSyncRefresh([review, sibling, 'stephanos-server/server.js']);
+  assert.deepEqual(unknown.internal.unknownPaths, [sibling]);
+  assert.equal(unknown.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  assert.equal(unknown.automaticExecutionAllowed, false);
+  const spatial = classifyPostSyncRefresh([review, 'scripts/spatial-window-host.mjs', 'stephanos-server/server.js']);
+  assert.equal(spatial.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  assert.equal(spatial.spatialAdoptionRequired, true);
+  assert.equal(spatial.unknownPathCount, 0);
+  const openClaw = classifyPostSyncRefresh([review, 'scripts/battle-bridge-github-sync-policy.mjs', 'stephanos-server/server.js']);
+  assert.equal(openClaw.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+  assert.equal(openClaw.openClawApprovalRequired, true);
+  assert.equal(openClaw.unknownPathCount, 0);
+  const unsafe = classifyPostSyncRefresh([review, '../untrusted.js']);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed, false);
 });
 
 test('classifies UI backend worker and natural reload targets deterministically', () => {
@@ -679,12 +1193,18 @@ test('the existing Starfield splash monitor closure adopts source without starti
     'run_native_eye_output_monitor.py',
     'start_native_eye_output_session.py',
     'analyze_native_eye_output_session.py',
+    'analyze_paired_source_session.py',
+    'monitor_session_custody.py',
+    'paired_session_adapter.py',
   ].map(name => directory + name);
   const fixtures = [
     'test_splash_monitor_bridge.py',
     'test_run_native_eye_output_monitor.py',
     'test_start_native_eye_output_session.py',
     'test_analyze_native_eye_output_session.py',
+    'test_analyze_paired_source_session.py',
+    'test_monitor_session_custody.py',
+    'test_paired_session_adapter.py',
   ].map(name => directory + name);
   fixtures.push('scripts/windows/Test-StarfieldMonitorSplash.ps1');
   const plan = classifyPostSyncRefresh([
@@ -1312,6 +1832,53 @@ test('VR Atlas changes refresh UI then require exact-head browser proof', async 
 });
 
 
+test('mixed rollout verifies Backend before the dependent Atlas browser proof', async () => {
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({
+    beforeHead: A, afterHead: B,
+    changedPaths: ['apps/vr-capability-atlas/main.js', 'stephanos-server/index.js'],
+    adapters: {
+      refreshUi: async () => { calls.push('ui'); return pass(); },
+      restartBackend: async () => { calls.push('backend'); return pass(); },
+      proveVrAtlas: async () => {
+        calls.push('atlas');
+        return calls.includes('backend') ? pass() : { ok: false, blocker: 'BACKEND_NOT_READY' };
+      },
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, ['ui', 'backend', 'atlas']);
+});
+
+test('a failed Backend never starts Atlas or marks a mixed rollout proven', async () => {
+  const result = await executePostSyncRefreshPlan({
+    beforeHead: A, afterHead: B,
+    changedPaths: ['apps/vr-capability-atlas/main.js', 'stephanos-server/index.js'],
+    adapters: {
+      refreshUi: async () => pass(),
+      restartBackend: async () => ({ ok: false, blocker: 'BACKEND_NOT_READY' }),
+      proveVrAtlas: async () => assert.fail('cannot prove Atlas against an unverified Backend'),
+    },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.blocker, 'BACKEND_NOT_READY');
+});
+
+test('legacy Atlas checkpoint is re-proven without restarting a verified Backend', async () => {
+  const T = POST_SYNC_REFRESH_TARGETS;
+  let proofs = 0;
+  const result = await executePostSyncRefreshPlan({
+    beforeHead: A, afterHead: B,
+    changedPaths: ['apps/vr-capability-atlas/main.js', 'stephanos-server/index.js'],
+    completedResults: [T.UI_4173, T.VR_ATLAS_BROWSER_PROOF, T.BACKEND_8787].map(targetId => ({ targetId, ...pass() })),
+    adapters: { proveVrAtlas: async () => { proofs++; return pass(); } },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(proofs, 1);
+  assert.equal(result.results[1].resumed, true);
+  assert.notEqual(result.results[2].resumed, true);
+});
+
 test('retained maintenance owner observer changes restart only Sovereign Commander', () => {
   const plan = classifyPostSyncRefresh([
     'scripts/sovereign-maintenance-owner-observation-v2.mjs',
@@ -1510,6 +2077,10 @@ test('private plugin host proof refuses absent stale revoked and contradictory p
     adapters: { refreshSovereignCommander: () => pass(), verifySovereignPluginHost: () => proof } });
   const valid = authenticatedHostProof();
   assert.equal((await run(valid)).ok, true, 'inert synthetic well-formed receipt only');
+  const now = Date.now();
+  const futureObservedAtUtc = new Date(now + 1_200).toISOString();
+  assert.equal((await run({ ...valid, observedAtUtc: futureObservedAtUtc,
+    expiresAtUtc: new Date(now + 10_000).toISOString() })).ok, true, 'valid future observation with later expiry');
   const bad = [
     { ...valid, sessionId: '' },
     { ...valid, hostProcessId: 0 },
@@ -1519,15 +2090,15 @@ test('private plugin host proof refuses absent stale revoked and contradictory p
     { ...valid, hostProcessBirthVerified: false },
     { ...valid, loadedManifestSha256: 'e'.repeat(64) },
     { ...valid, manifestDigestVerified: false },
-    { ...valid, observedAtUtc: new Date(Date.now() - 60_000).toISOString() },
-    { ...valid, expiresAtUtc: new Date(Date.now() - 100).toISOString() },
+    { ...valid, observedAtUtc: new Date(now - 60_000).toISOString() },
+    { ...valid, expiresAtUtc: new Date(now - 100).toISOString() },
     // A future-dated observation must not accept an earlier expiry, even if
     // both timestamps individually sit within their wall-clock allowances.
-    { ...valid, observedAtUtc: new Date(Date.now() + 1_500).toISOString(),
-      expiresAtUtc: new Date(Date.now() + 1_000).toISOString() },
-    { ...valid, observedAtUtc: new Date(Date.now() + 1_200).toISOString(),
-      expiresAtUtc: new Date(Date.now() + 1_200).toISOString() },
-    { ...valid, hostProcessStartedAtUtc: new Date(Date.now() + 60_000).toISOString() },
+    { ...valid, observedAtUtc: new Date(now + 1_500).toISOString(),
+      expiresAtUtc: new Date(now + 1_000).toISOString() },
+    { ...valid, observedAtUtc: futureObservedAtUtc,
+      expiresAtUtc: futureObservedAtUtc },
+    { ...valid, hostProcessStartedAtUtc: new Date(now + 60_000).toISOString() },
     { ...valid, schemaVersion: 'foreign.proof.v1' },
   ];
   for (const [index, receipt] of bad.entries()) {
@@ -2440,4 +3011,429 @@ test('projection rechecks every planned target and does not display contradictor
   assert.equal(unexpected.resultTargets[0].ok, false);
   assert.equal(unexpected.resultTargets[0].exactHeadProofOk, false);
   assert.equal(unexpected.resultTargets[0].blocker, 'REFRESH_TARGET_PROOF_FAILED');
+});
+
+// Exact 23 unknown members of the authenticated d729d17c -> ac5ee351 range.
+// The resident import chain is Commander HTTP -> Caravan HTTP -> page/native
+// bridge. The bridge captures its fixed probe contract, then rereads and checks
+// the PowerShell bytes on each bounded call. Offline enrollment and native
+// compilation retain the separate #1814 authority and installation boundary.
+const CARAVAN_RESIDENT_PATHS = [
+  'scripts/battle-bridge-caravan-http-v1.mjs',
+  'scripts/battle-bridge-caravan-page-v1.mjs',
+  'scripts/windows/battle-bridge-mobile-install-native-v1.mjs',
+];
+const CARAVAN_PROBE_PATH = 'scripts/windows/observe-battle-bridge-mobile-install-v1.ps1';
+const CARAVAN_OFFLINE_PATHS = [
+  'scripts/battle-bridge-mobile-install-enrollment-bootstrap-v1.mjs',
+  'scripts/battle-bridge-mobile-install-enrollment-review-v1.mjs',
+  'scripts/battle-bridge-mobile-partial-preservation-review-v1.mjs',
+  'scripts/fixtures/mobile-device-pairing-v1.mjs',
+  'scripts/fixtures/sovereign-mobile-installer-native-source-v1.mjs',
+  'scripts/windows/SovereignMobileInstallAnchorV1.cs',
+  'scripts/windows/SovereignMobileInstallAssertionV1.cs',
+  'scripts/windows/SovereignMobileInstallEnrollmentV1.cs',
+  'scripts/windows/SovereignMobileInstallEntryV1.cs',
+  'scripts/windows/SovereignMobileInstallExecutorV1.cs',
+  'scripts/windows/SovereignMobileInstallJournalV1.cs',
+  'scripts/windows/SovereignMobileInstallProvisioningV1.cs',
+  'scripts/windows/SovereignMobileInstallReceiptV1.cs',
+  'scripts/windows/SovereignMobileInstallReconciliationV1.cs',
+  'scripts/windows/SovereignMobileInstallReleaseV1.cs',
+  'scripts/windows/SovereignMobileInstallRequestsV1.cs',
+  'scripts/windows/install-battle-bridge-mobile-installer-v1.ps1',
+  'scripts/windows/preserve-battle-bridge-mobile-partial-v1.ps1',
+  'scripts/windows/test-sovereign-fixed-runtime-job-v1.ps1',
+];
+const CARAVAN_AUDITED_PATHS = [...CARAVAN_RESIDENT_PATHS, CARAVAN_PROBE_PATH, ...CARAVAN_OFFLINE_PATHS];
+
+test('Caravan unknown partition uses the existing resident, per-call and offline owners', () => {
+  assert.equal(new Set(CARAVAN_AUDITED_PATHS).size, 23);
+  for (const [paths, targets] of [
+    [CARAVAN_RESIDENT_PATHS, [POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER]],
+    [[CARAVAN_PROBE_PATH], [POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]],
+    [CARAVAN_OFFLINE_PATHS, []],
+  ]) {
+    for (const path of paths) {
+      const plan = classifyPostSyncRefresh([path]);
+      assert.deepEqual(plan.targetIds, targets, path);
+      assert.equal(plan.unknownPathCount, 0, path);
+      assert.equal(plan.noRuntimePathCount, targets.length ? 0 : 1, path);
+      assert.equal(plan.automaticExecutionAllowed, true, path);
+    }
+  }
+  const plan = classifyPostSyncRefresh(CARAVAN_AUDITED_PATHS);
+  assert.equal(plan.noRuntimePathCount, 19);
+  assert.deepEqual(plan.targetIds, [POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER, POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+});
+
+test('Caravan offline adoption invokes nothing and probe adoption checks only the current checkout', async () => {
+  const calls = [];
+  const offline = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+    changedPaths: CARAVAN_OFFLINE_PATHS, adapters: pending853343Adapters(calls) });
+  assert.equal(offline.ok, true);
+  assert.equal(offline.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(offline.results, []);
+  assert.deepEqual(calls, []);
+  for (const sourceHead of [A, B]) {
+    const probeCalls = [];
+    const probe = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+      changedPaths: [CARAVAN_PROBE_PATH, ...CARAVAN_OFFLINE_PATHS],
+      adapters: pending853343Adapters(probeCalls, sourceHead) });
+    assert.deepEqual(probeCalls, ['confirmNaturalReload']);
+    assert.equal(probe.ok, sourceHead === B);
+    assert.equal(probe.exactHeadProofOk, sourceHead === B);
+  }
+});
+
+test('Caravan resident admission preserves native refusals and stops before later targets', async () => {
+  for (const refusal of [
+    { ...pass(), ok: false, blocker: 'SOVEREIGN_COMMANDER_NORMAL_OPERATOR_REQUIRED' },
+    { ...pass(), ok: false, blocker: 'SOVEREIGN_MAINTENANCE_OWNER_BUSY' },
+    { ...pass(), ok: false, blocker: 'FIXED_RUNTIME_RESOURCE_GOVERNOR_HOLD' },
+    pass(A), { ...pass(), exactHeadProofOk: false },
+  ]) {
+    const calls = [];
+    const checkpoints = [];
+    const adapters = pending853343Adapters(calls);
+    adapters.refreshSovereignCommander = async () => { calls.push('refreshSovereignCommander'); return refusal; };
+    const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+      changedPaths: CARAVAN_AUDITED_PATHS, adapters,
+      onTargetComplete: rows => checkpoints.push(rows) });
+    assert.equal(result.ok, false);
+    assert.equal(result.exactHeadProofOk, false);
+    assert.equal(result.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_REFRESH_FAILED);
+    assert.equal(result.blocker, refusal.blocker || 'REFRESH_PROOF_FAILED:sovereign-commander');
+    assert.deepEqual(calls, ['refreshSovereignCommander']);
+    assert.equal(checkpoints.length, 1);
+    assert.equal(ownedRefreshRecord(result).resultTargets[0].ok, false);
+  }
+});
+
+test('Caravan mixed refresh retains relay, plugin-host and durable Spatial obligations', async () => {
+  const targetCalls = ['refreshUi', 'restartBackend', 'restartMissionWorker', 'restartGitHubMailbox', 'refreshSovereignCommander'];
+  for (const [qualifiedRelay, pluginChanged, blocker] of [
+    [false, true, 'SOVEREIGN_RELAY_REFRESH_PROOF_UNPROVEN'],
+    [true, true, 'SOVEREIGN_DESKTOP_PLUGIN_HOST_ACTIVATION_UNPROVEN'],
+    [true, false, 'SPATIAL_RESIDENT_ADOPTION_UNPROVEN'],
+  ]) {
+    const calls = [];
+    const adapters = pending853343Adapters(calls);
+    adapters.refreshSovereignCommander = async () => {
+      calls.push('refreshSovereignCommander');
+      return { ...pass(), ...(qualifiedRelay ? { sovereignRelayProof: relayProof() } : {}) };
+    };
+    const changedPaths = [...CARAVAN_AUDITED_PATHS, ...PENDING_853343_UNRESOLVED_PATHS,
+      ...PENDING_853343_EXISTING_OWNER_PATHS.filter(path => pluginChanged || !path.endsWith('/plugin.json'))];
+    const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B, changedPaths, adapters });
+    assert.equal(result.plan.unknownPathCount, 0);
+    assert.equal(result.plan.automaticExecutionAllowed, true);
+    assert.equal(result.plan.targetIds.length, 6);
+    assert.equal(result.plan.sovereignRelayRefreshRequired, true);
+    assert.equal(result.plan.pluginHostActivationRequired, pluginChanged);
+    assert.deepEqual(result.plan.internal.spatialAdoptionPaths, PENDING_853343_UNRESOLVED_PATHS);
+    assert.equal(result.ok, false);
+    assert.equal(result.exactHeadProofOk, false);
+    assert.equal(result.blocker, blocker);
+    assert.deepEqual(calls, [...targetCalls, ...(qualifiedRelay ? ['confirmNaturalReload'] : []),
+      ...(qualifiedRelay && pluginChanged ? ['verifySovereignPluginHost'] : [])]);
+    const debt = collectPostSyncRefreshDebt({ refreshRecord: JSON.parse(JSON.stringify(ownedRefreshRecord(result))) });
+    assert.equal(debt.ok, true);
+    assert.equal(debt.completion, null);
+    assert.equal(debt.spatialAdoptionRequired, true);
+    assert.deepEqual(debt.spans, [{ beforeHead: A, afterHead: B }]);
+  }
+});
+
+test('Caravan exact allowances refuse every unregistered neighbor and unsafe path before invocation', async () => {
+  const unknown = [
+    ...CARAVAN_AUDITED_PATHS.map(path => path.replace(/(\.[^/.]+)$/, '-unregistered$1')),
+    'scripts/battle-bridge-caravan-http-v2.mjs',
+    'scripts/windows/SovereignMobileInstallEntryV2.cs',
+    'scripts/windows/OBSERVE-BATTLE-BRIDGE-MOBILE-INSTALL-V1.ps1',
+    'scripts/fixtures/mobile-device-pairing-v2.mjs',
+    'scripts/windows/test-sovereign-fixed-runtime-job-v2.ps1',
+  ];
+  for (const path of [...unknown, '../outside.ps1']) {
+    const calls = [];
+    const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+      changedPaths: [...CARAVAN_AUDITED_PATHS, path], adapters: pending853343Adapters(calls) });
+    const unsafe = path === '../outside.ps1';
+    assert.equal(result.classification, unsafe ? POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH
+      : POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH, path);
+    assert.equal(result.plan.automaticExecutionAllowed, false, path);
+    assert.deepEqual(unsafe ? result.plan.internal.unsafePaths : result.plan.internal.unknownPaths, [path], path);
+    assert.deepEqual(result.results, [], path);
+    assert.deepEqual(calls, [], path);
+  }
+});
+
+test('Caravan source classifications retain the separate OpenClaw approval gate', async () => {
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+    changedPaths: [...CARAVAN_AUDITED_PATHS, 'integrations/openclaw/stephanos-ignite-command/index.mjs'],
+    adapters: pending853343Adapters(calls) });
+  assert.deepEqual(calls, ['refreshSovereignCommander', 'confirmNaturalReload']);
+  assert.equal(result.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+  assert.equal(result.blocker, 'OPENCLAW_REFRESH_APPROVAL_REQUIRED');
+  assert.equal(result.ok, false);
+  assert.equal(result.exactHeadProofOk, false);
+  assert.equal(result.plan.openClawPathCount, 1);
+});
+
+test('exact offline Starfield recovery support and tests do not activate a native host', () => {
+ const exact = [
+  "scripts/windows/starfield-native-monitor/recovery_support/.gitattributes",
+  "scripts/windows/starfield-native-monitor/recovery_support/DELEGATION-ISSUER-CONTRACT.txt",
+  "scripts/windows/starfield-native-monitor/recovery_support/PASSIVE-RECOVERY-V2-CONTRACT.txt",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_delegation_policy.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_process_arguments.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/prelaunch_recovery_v2.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_passive_reconciliation_composition.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_delegation_policy.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_prelaunch_recovery_v2.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_command_observation_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_controller_handles_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_prelaunch_debugger_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/test_windows_process_census_model.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_command_observation.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_controller_handles.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_os_image_pins.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_prelaunch_debugger.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_process_census.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_retained_inputs.py",
+  "scripts/windows/starfield-native-monitor/recovery_support/windows_retained_processes.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_cleanup_invocation.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_ownership.py",
+  "scripts/windows/starfield-native-monitor/test_prelaunch_reconciliation.py",
+  "scripts/windows/starfield-native-monitor/test_windows_cleanup_ack.py"
+];
+ const plan = classifyPostSyncRefresh(exact);
+ assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+ assert.equal(plan.noRuntimePathCount, exact.length);
+ assert.deepEqual(plan.internal.noRuntimePaths, exact);
+ assert.deepEqual(plan.targetIds, []);
+ assert.equal(plan.unknownPathCount, 0);
+ for (const unknown of [
+   'scripts/windows/starfield-native-monitor/recovery_support/native_recovery_host.py',
+   'scripts/windows/starfield-native-monitor/recovery_support/test_unregistered.py',
+   'scripts/windows/starfield-native-monitor/recovery_support/prelaunch_recovery_v3.py'
+ ]) {
+   const mixed = classifyPostSyncRefresh([...exact, unknown]);
+   assert.equal(mixed.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+   assert.deepEqual(mixed.internal.unknownPaths, [unknown]);
+   assert.equal(mixed.automaticExecutionAllowed, false);
+ }
+ const held = classifyPostSyncRefresh([...exact, 'scripts/spatial-window-host.mjs']);
+ assert.equal(held.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+ assert.equal(held.spatialAdoptionRequired,true);
+});
+
+test('hosted patch escrow helper is not a resident runtime input; adjacent paths and adoption retain their gates', async () => {
+  const publisher = 'scripts/codex-patch-escrow-publisher.mjs';
+  const adjacent = 'scripts/codex-patch-escrow-publisher-next.mjs';
+  const spatial = ['scripts/spatial-window-host.mjs', 'shared/vr/spatialDesktopSurfaceContractV1.mjs'];
+  const openClaw = [
+    'integrations/openclaw/stephanos-builder-provider/index.js',
+    'integrations/openclaw/stephanos-builder-provider/lib/oc2-deterministic-test-build.mjs',
+    'integrations/openclaw/stephanos-builder-provider/lib/oc2-gateway-provider.mjs',
+    'integrations/openclaw/stephanos-builder-provider/openclaw.plugin.json',
+    'scripts/battle-bridge-github-sync-policy.mjs',
+  ];
+  const exact = classifyPostSyncRefresh([publisher]);
+  assert.equal(exact.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(exact.internal.noRuntimePaths, [publisher]);
+  assert.deepEqual(exact.targetIds, []);
+
+  const mixed = classifyPostSyncRefresh([publisher, ...spatial, ...openClaw]);
+  assert.equal(mixed.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+  assert.deepEqual(mixed.internal.openClawPaths, openClaw);
+  assert.deepEqual(mixed.internal.spatialAdoptionPaths, spatial);
+  assert.equal(mixed.spatialAdoptionRequired, true);
+  assert.equal(classifyPostSyncRefresh([publisher, ...spatial]).classification,
+    POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+
+  const paths = [publisher, ...spatial, ...openClaw, adjacent];
+  const guarded = classifyPostSyncRefresh(paths);
+  assert.equal(guarded.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  assert.deepEqual(guarded.internal.unknownPaths, [adjacent]);
+  assert.equal(guarded.automaticExecutionAllowed, false);
+  const stopped = await executePostSyncRefreshPlan({beforeHead: A, afterHead: B, changedPaths: paths,
+    adapters: {restartBackend: () => assert.fail('unknown adjacent path must not run the backend')}});
+  assert.deepEqual(stopped.results, []);
+  assert.equal(stopped.ok, false);
+});
+
+test('reviewer preflight loads on demand and preserves resident Commander refresh', () => {
+  const path = 'scripts/sovereign-reviewer-preflight.mjs';
+  assert.equal(classifyPostSyncRefresh([path]).classification,
+    POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  const resident = ['scripts/sovereign-commander-http.mjs'];
+  const plan = classifyPostSyncRefresh([...resident, path]);
+  assert.deepEqual(plan.targetIds, classifyPostSyncRefresh(resident).targetIds);
+  assert.ok(plan.targetIds.includes('sovereign-commander'));
+});
+
+test('first release tools have no resident target and cannot clear unrelated refresh debt', () => {
+  const offline = [
+    'scripts/sovereign-commander-reviewer-install.mjs',
+    'scripts/windows/confirm-sovereign-reviewer-first-install.ps1',
+    'scripts/windows/install-sovereign-signer-deposit-v1.ps1',
+    'scripts/reviewer-release-service.mjs',
+    'scripts/sovereign-reviewer-first-commissioning.mjs',
+    'scripts/windows/ReviewerReleaseServiceV1.cs',
+    'scripts/tests/reviewer-deployment-approval.test.py',
+    'scripts/windows/reviewer-operator-receipt.ps1',
+    'scripts/prepare-reviewer-policy-pin.mjs',
+    'scripts/reviewer-native-plan-evidence-v1.mjs',
+  ];
+  for (const path of offline) {
+    const plan = classifyPostSyncRefresh([path]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED, path);
+    assert.deepEqual(plan.targetIds, []);
+    const adjacent = classifyPostSyncRefresh([path, path.replace(/\.[^.]+$/, '-other$&')]);
+    assert.equal(adjacent.unknownPathCount, 1, path);
+    assert.equal(adjacent.automaticExecutionAllowed, false);
+  }
+  const resident = ['scripts/sovereign-commander-http.mjs'];
+  const mixed = classifyPostSyncRefresh([...offline, ...resident]);
+  assert.deepEqual(mixed.targetIds, classifyPostSyncRefresh(resident).targetIds);
+  assert.ok(mixed.targetIds.includes('sovereign-commander'));
+  const debt = classifyPostSyncRefresh(offline, { spatialAdoptionRequired: true });
+  assert.equal(debt.spatialAdoptionRequired, true);
+  assert.deepEqual(debt.targetIds, classifyPostSyncRefresh([], { spatialAdoptionRequired: true }).targetIds);
+});
+
+test('launcher diagnostics and Knowledge Graph use UI proof without claiming Spatial or unregistered neighbors', () => {
+  const launcher = [
+    'modules/knowledge-graph/knowledge-graph.js',
+    'system/agents/agent_runtime.js',
+    'system/agents/self_repair_agent/self_repair_agent.js',
+    'system/core/event_bus.js',
+    'system/module_diagnostic_batch.js',
+  ];
+  for (const path of launcher) {
+    const plan = classifyPostSyncRefresh([path]);
+    assert.deepEqual(plan.targetIds, ['stephanos-ui-4173'], path);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+    const neighbor = classifyPostSyncRefresh([path, path.replace(/\.js$/, '-unknown.js')]);
+    assert.equal(neighbor.unknownPathCount, 1);
+    assert.equal(neighbor.automaticExecutionAllowed, false);
+  }
+  const mixed = classifyPostSyncRefresh([...launcher, 'system/module_loader.js',
+    'scripts/spatial-window-host.mjs', 'shared/vr/spatialDesktopSurfaceContractV1.mjs']);
+  assert.deepEqual(mixed.targetIds, ['stephanos-ui-4173']);
+  assert.equal(mixed.spatialAdoptionRequired, true);
+  assert.equal(mixed.spatialAdoptionPathCount, 2);
+  assert.equal(mixed.unknownPathCount, 0);
+});
+
+
+test('machine reviewer commissioning fixtures are exact offline-only paths, never runtime owners', () => {
+  const fixtures = [
+    'scripts/tests/ReviewerMachineClaimFixtureV1.cs',
+    'scripts/tests/ReviewerMachineEvidenceFixtureV1.mjs',
+  ];
+  const commissioningTest = 'scripts/sovereign-reviewer-first-commissioning.test.mjs';
+  for (const paths of [...fixtures.map(path => [path]), [commissioningTest, ...fixtures], [...fixtures].reverse()]) {
+    const plan = classifyPostSyncRefresh(paths);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+    assert.deepEqual(plan.targetIds, []);
+    assert.deepEqual(plan.internal.noRuntimePaths, paths);
+    assert.equal(plan.unknownPathCount, 0);
+    assert.equal(plan.unsafePathCount, 0);
+    assert.equal(plan.sovereignRelayRefreshRequired, false);
+    assert.equal(plan.governorRefreshRequired, false);
+    assert.equal(plan.spatialAdoptionRequired, false);
+  }
+  for (const sibling of ['scripts/tests/ReviewerMachineClaimFixtureV2.cs',
+    'scripts/tests/ReviewerMachineEvidenceFixtureV2.mjs', 'scripts/tests/ReviewerMachineEvidenceFixtureV1.extra.mjs',
+    'scripts/tests/ReviewerMachineRuntimeV1.cs']) {
+    const plan = classifyPostSyncRefresh([...fixtures, sibling]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(plan.internal.unknownPaths, [sibling]);
+    assert.equal(plan.automaticExecutionAllowed, false);
+  }
+  const unsafe = classifyPostSyncRefresh([...fixtures, '../scripts/tests/ReviewerMachineClaimFixtureV1.cs']);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed, false);
+  const spatial = classifyPostSyncRefresh([...fixtures, 'shared/vr/spatialDesktopSurfaceContractV1.mjs']);
+  assert.equal(spatial.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  const openclaw = classifyPostSyncRefresh([...fixtures, 'integrations/openclaw/unknown-gateway.mjs']);
+  assert.equal(openclaw.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+  const relay = classifyPostSyncRefresh(fixtures,{sovereignRelayRefreshRequired:true,governorRefreshRequired:true});
+  assert.equal(relay.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(relay.targetIds,[POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER]);
+  assert.equal(relay.sovereignRelayRefreshRequired,true);
+  assert.equal(relay.governorRefreshRequired,true);
+});
+
+test('governor refusal retains only bounded same-head historical evidence, without fresh replay or target/debt authority', () => {
+  const targetId=POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER;
+  const nowMs=Date.now(), observedAtUtc=new Date(nowMs-1000).toISOString();
+  const refusal={schemaVersion:'stephanos.post-sync-governor-refusal-observation.v1',sourceHead:B,
+    sourceAttribution:'FIXED_WATCHDOG_SOURCE_OBSERVED_BEFORE_AFTER',watchdogSourceBlob:'d'.repeat(40),
+    invocationStartedAtUtc:new Date(nowMs-2000).toISOString(),observedAtUtc,stage:'RECOVERY_EPOCH',
+    blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN',watchdogExitStatus:2,
+    diagnosticOnly:true,executionAuthority:false};
+  const result={ok:false,exactHeadProofOk:false,sourceHead:B,targetId,watchdogExitStatus:2,
+    blocker:'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN',governorRefusalObservation:refusal};
+  const plan={targetIds:[targetId],governorRefreshRequired:true};
+  const opts={expectedSourceHead:B,observedAtUtc:new Date(nowMs).toISOString(),nowMs,targetId,result,failureKind:'RESULT_UNPROVEN'};
+  const projection=entry=>buildPostSyncRefreshProjection({ok:false,plan,results:[entry]},{beforeHead:A,afterHead:B});
+  const row=projection(result).resultTargets[0];
+  assert.deepEqual(row.governorRefusalObservation,refusal);
+  assert.equal(row.ok,false);assert.equal(row.exactHeadProofOk,false);assert.equal(row.blocker,result.blocker);
+  assert.equal(row.governorProof,undefined);assert.equal(postSyncRefreshTargetResultPass(result,{targetId,plan,expectedHead:B}),false);
+  assert.equal(projection({...result,resumed:true}).resultTargets[0].governorRefusalObservation,undefined);
+  assert.equal(projection({...result,watchdogExitStatus:0}).resultTargets[0].governorRefusalObservation,undefined);
+  assert.equal(projection({...result,watchdogExitStatus:undefined}).resultTargets[0].governorRefusalObservation,undefined);
+  const history=reduceTargetFailureHistory(null,opts);
+  assert.deepEqual(history.failures[0].governorRefusalObservation,refusal);
+  assert.deepEqual(projectPostSyncTargetFailureHistory(history,{expectedSourceHead:B,nowMs}),history);
+  assert.equal(projectPostSyncTargetFailureHistory(history,{expectedSourceHead:A,nowMs}),null);
+  assert.deepEqual(projectPostSyncTargetFailureHistory(history,{expectedSourceHead:B,nowMs:nowMs+86400000}),history);
+  assert.deepEqual(reduceTargetFailureHistory(history,{...opts,observedAtUtc:new Date(nowMs-120000).toISOString(),result:{...result,governorRefusalObservation:null}}),history);
+  assert.deepEqual(reduceTargetFailureHistory(history,{...opts,result:{...result,resumed:true}}),history);
+  assert.equal(reduceTargetFailureHistory(history,{...opts,failureKind:'',result:{...pass(B),blocker:''}}).failures.length,0);
+  for(const stage of ['LIFECYCLE_FAILURE'])for(const suffix of ['START_FAILED','STALE_RECYCLE_FAILED']){
+    const valid={...refusal,stage,blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_'+suffix};
+    assert.deepEqual(projection({...result,governorRefusalObservation:valid}).resultTargets[0].governorRefusalObservation,valid);
+  }
+  const ancient={...refusal,invocationStartedAtUtc:'2000-01-01T00:00:00.000Z',observedAtUtc:'2000-01-01T00:00:01.000Z'};
+  const impossible={...refusal,blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_SCRIPT_MISSING'};
+  for(const bad of [{...refusal,stage:'PRIVATE_RAW'}, {...refusal,sourceHead:A}, {...refusal,executionAuthority:true},
+    {...refusal,observedAtUtc:new Date(nowMs+120000).toISOString()},{...refusal,raw:'PRIVATE_RAW'},
+    {...refusal,watchdogSourceBlob:'PRIVATE_RAW'},{...refusal,sourceAttribution:'LOADED_RUNTIME_PROVED'},
+    {...refusal,invocationStartedAtUtc:new Date(nowMs-126000-1000).toISOString()},ancient,impossible]){
+    const forged={...result,governorRefusalObservation:bad};
+    assert.equal(projection(forged).resultTargets[0].governorRefusalObservation,undefined);
+    assert.equal(reduceTargetFailureHistory(null,{...opts,result:forged}).failures[0].governorRefusalObservation,undefined);
+  }
+  const forgedHistory={...history,failures:[{...history.failures[0],governorRefusalObservation:impossible}]};
+  assert.equal(projectPostSyncTargetFailureHistory(forgedHistory,{expectedSourceHead:B,nowMs}).failures[0].governorRefusalObservation,undefined);
+  let accessed=0;const accessor={...refusal};Object.defineProperty(accessor,'stage',{get(){accessed++;return 'PRIVATE_RAW'}});
+  for(const forged of [accessor,new Proxy(refusal,{ownKeys(){accessed++;throw Error('PRIVATE_RAW')}})]){
+    assert.equal(projection({...result,governorRefusalObservation:forged}).resultTargets[0].governorRefusalObservation,undefined);
+    assert.equal(reduceTargetFailureHistory(null,{...opts,result:{...result,governorRefusalObservation:forged}}).failures[0].governorRefusalObservation,undefined);
+  }
+  assert.equal(accessed,0);
+});
+
+test('native governor refusal projection never invokes accessor or proxy and enforces stage/blocker pairing',()=>{
+  const nowMs=Date.now(), source={watchdogSourceBlob:'d'.repeat(40),invocationStartedAtUtc:new Date(nowMs-1000).toISOString(),
+    observedAtUtc:new Date(nowMs).toISOString()};
+  const raw={schemaVersion:'stephanos.sovereign-commander-watchdog.v1',taskName:'Stephanos Sovereign Commander',
+    healthy:false,daemonHealthy:false,vrResourceGovernorHealthy:false,arbitraryShellAllowed:false,pcRestartAllowed:false,
+    vendorMeterRequired:false,externalSaasRelayRequired:false,visiblePowerShellRequired:false,
+    finalVerdict:'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED',vrResourceGovernorRefusalStage:'RECOVERY_EPOCH',
+    vrResourceGovernorBlocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN'};
+  const result={status:2,exitedNormally:true};
+  const accept=payload=>projectPostSyncGovernorWatchdogRefusal(payload,result,B,B,source);
+  assert.equal(accept(raw)?.stage,'RECOVERY_EPOCH');
+  assert.equal(accept({...raw,vrResourceGovernorBlocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_SCRIPT_MISSING'}),null);
+  let calls=0;const accessor={...raw};Object.defineProperty(accessor,'vrResourceGovernorRefusalStage',{get(){calls++;return 'RECOVERY_EPOCH'}});
+  assert.equal(accept(accessor),null);
+  assert.equal(accept(new Proxy(raw,{get(){calls++;throw Error('unexpected get')},getPrototypeOf(){calls++;throw Error('unexpected prototype')}})),null);
+  assert.equal(calls,0);
 });

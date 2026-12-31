@@ -1,0 +1,6 @@
+# Freight lift standalone desktop preview
+A private-source candidate for the existing #1717 virtual scene. No physical equipment or game launch. The preview starts off and only creates virtual state on Start preview. Fit flags are simulated fixture inputs, not live collision or interlocks. The model treats load height and the display height offset as independent inputs and does not verify their combined vertical envelope. The door, controls and sofa are simulated; the sofa is a labelled load test marker, not the digital leather asset. This preview does not change or register with the normal workspace, Quest, shared renderer, service worker or cache.
+
+Prerequisite: the protected #3726 authored dome/freight geometry must be available on the base. The preview imports it from its incumbent paths without copying it. Hold if the actual protected base or geometry dependencies differ from the reviewed identity.
+
+Run the lightweight tests with `node --test apps/spatial-bridge/tools/freight-lift-offline-preview/preview.test.mjs`. Use a dedicated local file-only browser test profile for the standalone module preview (or the existing repository offline harness). No live or headset evidence is claimed.

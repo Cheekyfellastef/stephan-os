@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -58,4 +58,55 @@ test('public mission feed withholds local paths and private approval tokens whil
   const serialized = JSON.stringify(feed);
   assert.equal(serialized.includes(privateApprovalToken), false);
   assert.equal(serialized.includes('Users'), false);
+});
+
+test('explicit test-only snapshot cannot report a running production mission', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'stephanos-public-fixture-receipt-'));
+  const options = {
+    directory,
+    now: new Date('2026-12-21T11:00:00.000Z'),
+    includeLiveGoalProjection: false,
+    updateStatus: {},
+    buildConciergeGoals: { receipts: [], candidates: [] },
+    importedGoals: { receipts: [], candidates: [] },
+  };
+  const snapshot = {
+    schemaVersion: 'stephanos.mission-operations-snapshot.v1',
+    source: 'stephanos-mission-orchestrator',
+    missionId: 'critical-2267-elastic-goal',
+    title: 'Exercise intake only',
+    state: 'RUNNING',
+    finalVerdict: 'AGENT_IMPLEMENTATION',
+    currentPhase: 'AGENT_IMPLEMENTATION',
+    updatedAt: '2026-12-20T18:44:48.944Z',
+    activeAgent: { agentId: 'foundry-forge', status: 'running' },
+    receipts: [{
+      receiptId: 'fixture-ready', receiptType: 'command-output', source: 'test', status: 'PASS',
+    }],
+  };
+  const fixture = join(directory, 'critical-2267-elastic-goal.orchestrator.snapshot.json');
+  const preserved = JSON.stringify(snapshot);
+  await writeFile(fixture, preserved);
+  const ignored = await readPublicMissionOperations(options);
+  assert.equal(ignored.missions.length, 0);
+  assert.equal(ignored.ignoredReceiptCount, 1);
+  assert.equal(await readFile(fixture, 'utf8'), preserved);
+
+  const live = {
+    ...snapshot,
+    title: 'Publish verified assets',
+    updatedAt: '2026-12-21T10:59:00.000Z',
+    github: { headSha: 'a'.repeat(40) },
+    receipts: [{
+      receiptId: 'durable-pickup', receiptType: 'command-output', source: 'foundry-forge',
+      status: 'PASS', sha256: 'b'.repeat(64),
+    }],
+  };
+  await writeFile(join(directory, 'real-pickup.json'), JSON.stringify(live));
+  const mixed = await readPublicMissionOperations(options);
+  assert.equal(mixed.missions.length, 1);
+  assert.equal(mixed.missions[0].mission.title, live.title);
+  assert.equal(mixed.missions[0].mission.state, 'RUNNING');
+  assert.ok(mixed.missions[0].receipts.some((receipt) => receipt.receiptId === 'durable-pickup'));
+  assert.ok(!mixed.missions[0].receipts.some((receipt) => receipt.receiptId === 'fixture-ready'));
 });

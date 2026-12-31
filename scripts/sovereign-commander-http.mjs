@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { readFile, open, lstat, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
@@ -8,7 +9,7 @@ import { resolve, dirname, isAbsolute } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-import { inspectFixedRuntimeQualificationV1, executeFixedMaintenanceRuntimeV1, consumeFixedRuntimeTerminalProvenanceV1, consumeFixedRuntimePrelaunchExclusionV1, fixedRuntimeMaintenanceActionQualifiedV1, FIXED_MAINTENANCE_RUNTIME_ROUTE_V1 } from './sovereign-fixed-runtime-parent-v1.mjs';
+import { inspectFixedRuntimeQualificationV1, executeFixedMaintenanceRuntimeV1, consumeFixedRuntimeCompletionV1, consumeFixedRuntimePrelaunchExclusionV1, fixedRuntimeMaintenanceActionQualifiedV1, FIXED_MAINTENANCE_RUNTIME_ROUTE_V1 } from './sovereign-fixed-runtime-parent-v1.mjs';
 import { createSovereignCommanderMcpHandler } from './sovereign-commander-mcp.mjs';
 import { createMaintenanceCustodyStoreV1, readMaintenanceRecoverySourceV1 } from './sovereign-maintenance-custody-store-v1.mjs';
 import { isProvenSovereignWindowsReviewerPreExecutionDenialV1, buildSovereignCommanderCommandV1, SOVEREIGN_COMMANDER_OPERATION } from '../shared/agents/sovereignCommanderV1.mjs';
@@ -16,7 +17,11 @@ import { buildStephanosExecutionCommandEnvelopeV1, buildStephanosExecutionSurfac
 import { publishSovereignCommanderRepairReport, SOVEREIGN_QUALIFIED_MAINTENANCE_SCOPE } from '../shared/agents/sovereignCommanderRepairReportV1.mjs';
 import { SOVEREIGN_MAINTENANCE_OWNER_VERSION, SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER, sovereignMaintenanceCustodyUnprovenV1, readSovereignMaintenanceTerminalReceiptV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
 import { SPATIAL_PREPARE_ACTION, parseSpatialPreparationOutputV1 } from '../shared/agents/sovereignSpatialWorkspaceV1.mjs';
+import { projectGoalBuilderChildBlockerV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
 import { createBattleBridgeCaravanHttpHandlerV1, CARAVAN_PATH } from './battle-bridge-caravan-http-v1.mjs';
+import { captureCoreRepairContinuationV1, captureCoreRepairContinuationStatusV1,
+  captureCoreRepairStatusRequestV1, captureCoreRepairPrepareRequestV1,
+  sameCoreRepairContinuationV1, unknownCoreRepairRequestStatusV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
 
 export const SOVEREIGN_COMMANDER_HTTP_HOST = '127.0.0.1';
 export const SOVEREIGN_COMMANDER_HTTP_PORT = 18791;
@@ -38,32 +43,15 @@ function text(value) {
   return String(value ?? '').trim();
 }
 
-const GOAL_BUILDER_REPAIR_RESULT_MARKER = 'SOVEREIGN_COMMANDER_GOAL_BUILDER_REPAIR_RESULT=';
-const SAFE_GOAL_BUILDER_BLOCKER = /^[A-Z0-9][A-Z0-9._:-]{0,159}$/;
+export { projectGoalBuilderChildBlockerV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
 
-export function projectGoalBuilderChildBlockerV1(processId, stdout) {
-  if (processId !== FIXED_MAINTENANCE_RUNTIME_ROUTE_V1.actionId) return '';
-  const raw = String(stdout || '');
-  if (!raw || Buffer.byteLength(raw, 'utf8') > 16 * 1024) return '';
-  const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const marked = lines.filter(line => line.startsWith(GOAL_BUILDER_REPAIR_RESULT_MARKER));
-  if (marked.length !== 1) return '';
-  try {
-    const value = JSON.parse(marked[0].slice(GOAL_BUILDER_REPAIR_RESULT_MARKER.length));
-    const blocker = text(value?.blocker);
-    if (!value || Array.isArray(value)
-      || value.schemaVersion !== 'stephanos.sovereign-commander-goal-builder-repair.v1'
-      || value.ok !== false
-      || !['SOVEREIGN_GOAL_BUILDER_FLOW_REPAIR_BLOCKED', 'SOVEREIGN_GOAL_BUILDER_ORIGINAL_OWNER_RECOVERY_REQUIRED'].includes(value.finalVerdict)
-      || value.canonicalGoalFabricOnly !== true
-      || value.duplicateSchedulerAllowed !== false
-      || value.mergeAuthority !== false
-      || value.arbitraryShellAllowed !== false
-      || !SAFE_GOAL_BUILDER_BLOCKER.test(blocker)) return '';
-    return blocker;
-  } catch {
-    return '';
-  }
+export function reviewerProbePlanMatchesV1(plan, repoRoot, current) {
+  return typeof current === 'string' && /^[a-f0-9]{40}$/.test(current)
+    && plan?.processId === 'reviewer-install-preflight' && plan.expectedMain === current
+    && plan.kind === 'fixed-process' && plan.executable === process.execPath
+    && plan.timeoutMs === 240000 && Array.isArray(plan.args) && plan.args.length === 3
+    && plan.args[0] === resolve(repoRoot, 'scripts', 'sovereign-reviewer-preflight.mjs')
+    && plan.args[1] === '--expected-main' && plan.args[2] === current;
 }
 
 export function classifySovereignMaintenanceExecutionRouteV1(
@@ -73,6 +61,7 @@ export function classifySovereignMaintenanceExecutionRouteV1(
   const actionId = text(processId);
   if (!nativeWindows) return 'DIRECT_CHILD';
   if (fixedRuntimeMaintenanceActionQualifiedV1(actionId)) return 'FIXED_RUNTIME';
+  if (actionId === 'reviewer-install-preflight') return 'OWNED_REVIEWER_SOURCE_PROBE';
   if (actionId === 'sovereign-windows-reviewer-calibration') return 'DIRECT_CHILD_REVIEWER';
   return 'BLOCKED_UNQUALIFIED';
 }
@@ -155,8 +144,8 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
 
   const status = () => Object.freeze({ ...state, running: state.running || state.maintenanceInFlight,
     ...(custodyStore ? { persistentCustody: custodyStore.status() } : {}) });
-  const reserve = (reservationId, operation) => {
-    if (!custodyStore || custodyStore.reserve({ reservationId, operation }).ok) return true;
+  const reserve = (reservationId, operation, coreContinuation = null) => {
+    if (!custodyStore || custodyStore.reserve({ reservationId, operation, ...(coreContinuation ? { coreContinuation } : {}) }).ok) return true;
     state.timeoutCustodyHeld = true;
     state.lastOk = false;
     state.lastBlocker = REPAIR_TIMEOUT_CUSTODY_BLOCKER;
@@ -192,24 +181,90 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
     scheduledTimer?.unref?.();
   };
 
+  const continuationSource = () => {
+    try {
+      const head = options.readContinuationSourceHead?.();
+      return typeof head === 'string' && /^[a-f0-9]{40}$/.test(head) ? head : '';
+    } catch { return ''; }
+  };
+  const readMaintenanceRequestStatus = raw => {
+    const request = captureCoreRepairStatusRequestV1(raw), observerSourceHead = continuationSource();
+    const unknown = blocker => unknownCoreRepairRequestStatusV1({ continuation: request?.continuation,
+      observedAtUtc: now(), observerSourceHead, blocker });
+    if (!request) return unknown('CORE_REPAIR_REQUEST_INVALID');
+    if (!custodyStore?.readCoreRepairRequestStatus) return unknown('CORE_REPAIR_OWNER_HISTORY_UNAVAILABLE');
+    try {
+      const proof = captureCoreRepairContinuationStatusV1(custodyStore.readCoreRepairRequestStatus(request, { observerSourceHead }));
+      if (!proof || (request.continuation && !sameCoreRepairContinuationV1(request.continuation, proof.continuation)))
+        return unknown('CORE_REPAIR_OWNER_STATUS_UNBOUND');
+      if (!stopped && !state.timeoutCustodyHeld && !child && !state.running && !state.maintenanceInFlight) return proof;
+      return captureCoreRepairContinuationStatusV1({ ...proof, currentAdmissionAvailable: false,
+        sameRequestPreparationAllowed: false, sameRequestDeliveryAllowed: false, nextSequence: null,
+        blocker: stopped ? 'SOVEREIGN_MAINTENANCE_OWNER_UNAVAILABLE' : 'SOVEREIGN_MAINTENANCE_OWNER_BUSY' })
+        || unknown('CORE_REPAIR_OWNER_STATUS_UNBOUND');
+    } catch { return unknown('CORE_REPAIR_OWNER_HISTORY_UNAVAILABLE'); }
+  };
+  const prepareMaintenanceRequest = raw => {
+    const request = captureCoreRepairPrepareRequestV1(raw), observerSourceHead = continuationSource();
+    if (!request) return unknownCoreRepairRequestStatusV1({ observedAtUtc: now(), observerSourceHead, blocker: 'CORE_REPAIR_REQUEST_INVALID' });
+    if (stopped || state.timeoutCustodyHeld || child || state.running || state.maintenanceInFlight
+        || !custodyStore?.prepareCoreRepairRequest || !observerSourceHead)
+      return readMaintenanceRequestStatus(request);
+    try {
+      custodyStore.prepareCoreRepairRequest(request, { observerSourceHead });
+      return readMaintenanceRequestStatus(request);
+    } catch { return unknownCoreRepairRequestStatusV1({ continuation: request.continuation,
+      observedAtUtc: now(), observerSourceHead, blocker: 'CORE_REPAIR_PREPARATION_UNPROVEN' }); }
+  };
+
   const withMaintenanceOwner = async (command, run, executionOptions = {}) => {
-    const blocked = blocker => Object.freeze({ ok: false, command,
-      blocker, finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED' });
+    const coreContinuation = captureCoreRepairContinuationV1(executionOptions.coreContinuation);
+    const correlated = result => coreContinuation ? Object.freeze({ ...result, coreContinuation,
+      coreRequestStatus: readMaintenanceRequestStatus({ continuation: coreContinuation }) }) : result;
+    const blocked = blocker => correlated(Object.freeze({ ok: false, command,
+      blocker, finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED' }));
+    const prelaunchBlocked = (blocker, fixedRefusal = blocker) => {
+      if (coreContinuation) custodyStore?.prepareCoreRepairRequest?.({ continuation: coreContinuation }, {
+        observerSourceHead: continuationSource(), prelaunchRefusal: fixedRefusal,
+      });
+      return blocked(blocker);
+    };
+    if (executionOptions.coreContinuation !== undefined && (!coreContinuation
+        || command?.commandId !== coreContinuation.requestId || command?.missionId !== coreContinuation.missionId
+        || command?.relatedIssue !== coreContinuation.relatedIssue
+        || command?.operation !== SOVEREIGN_COMMANDER_OPERATION.MAINTENANCE_ACTION
+        || command?.plan?.kind !== 'fixed-process' || command?.plan?.processId !== coreContinuation.actionId
+        || command?.dispatchAllowed !== true))
+      return blocked('CORE_REPAIR_COMMAND_IDENTITY_MISMATCH');
+    if (coreContinuation) {
+      const proof = readMaintenanceRequestStatus({ continuation: coreContinuation });
+      if (proof.state !== 'PREPARED' || proof.sameRequestDeliveryAllowed !== true)
+        return blocked(proof.blocker || 'CORE_REPAIR_ORIGINAL_REQUEST_ALREADY_ADMITTED');
+    }
     // Reserve synchronously BEFORE the first await. This is the existing
     // guardian owner, shared by all authenticated HTTP sessions and its timer.
     if (state.timeoutCustodyHeld) return blocked(SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER);
     if (stopped) return blocked('SOVEREIGN_MAINTENANCE_OWNER_UNAVAILABLE');
     if (child || state.running || state.maintenanceInFlight) return blocked('SOVEREIGN_MAINTENANCE_OWNER_BUSY');
     const nativeWindows = process.platform === 'win32' && !options.spawnImpl;
+    if (coreContinuation && !nativeWindows) return prelaunchBlocked('CORE_REPAIR_NATIVE_WINDOWS_QUALIFICATION_REQUIRED');
     const maintenanceRoute = classifySovereignMaintenanceExecutionRouteV1(
       command?.plan?.processId, { nativeWindows },
     );
     if (maintenanceRoute === 'BLOCKED_UNQUALIFIED')
-      return blocked('FIXED_RUNTIME_PROFILE_NOT_QUALIFIED');
+      return prelaunchBlocked('FIXED_RUNTIME_PROFILE_NOT_QUALIFIED');
+    // The existing owner retains reservation, timeout and terminal custody.
+    // Only reconstruct metadata. A missing installed reviewer is expected here.
+    if (maintenanceRoute === 'OWNED_REVIEWER_SOURCE_PROBE') {
+      if (!custodyStore || !reviewerProbePlanMatchesV1(command.plan, repoRoot, continuationSource()))
+        return prelaunchBlocked('REVIEWER_PREFLIGHT_CUSTODY_UNPROVEN');
+    }
     const nativeGoal = maintenanceRoute === 'FIXED_RUNTIME';
     const qualification = nativeGoal ? inspectFixedRuntimeQualificationV1() : null;
     if (nativeGoal && (!custodyStore || qualification?.ok !== true))
-      return blocked(qualification?.reason || 'FIXED_RUNTIME_QUALIFICATION_UNPROVEN');
+      return prelaunchBlocked(qualification?.reason || 'FIXED_RUNTIME_QUALIFICATION_UNPROVEN', 'CORE_REPAIR_NATIVE_QUALIFICATION_UNPROVEN');
+    if (coreContinuation && (qualification?.sourceHead !== coreContinuation.sourceHead
+        || continuationSource() !== coreContinuation.sourceHead)) return blocked('CORE_REPAIR_SOURCE_ADVANCED');
     if (nativeGoal && command.plan.processId === SPATIAL_PREPARE_ACTION
         && command.plan.expectedMain !== qualification.sourceHead)
       return blocked('FIXED_RUNTIME_EXPECTED_MAIN_MISMATCH');
@@ -218,7 +273,7 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
     scheduledTimer = null;
     state.scheduled = false;
     state.nextDelayMs = null;
-    if (!reserve(command?.commandId || randomUUID(), command?.plan?.processId || 'fixed-maintenance'))
+    if (!reserve(command?.commandId || randomUUID(), command?.plan?.processId || 'fixed-maintenance', coreContinuation))
       return blocked(SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER);
     state.maintenanceInFlight = true;
     const controller = nativeGoal ? new AbortController() : null;
@@ -239,9 +294,11 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
           onPrepared: root => custodyStore.recordNativeRoot(root).ok === true,
         });
         const excluded = consumeFixedRuntimePrelaunchExclusionV1(native, binding);
-        const zero = !excluded && consumeFixedRuntimeTerminalProvenanceV1(native, binding);
-        const released = excluded ? custodyStore.release()
-          : zero ? custodyStore.releaseNativeTerminal(native.nativeReceipt) : { ok: false };
+        const completion = !excluded ? consumeFixedRuntimeCompletionV1(native, binding) : null;
+        const zero = completion !== null;
+        const released = excluded ? coreContinuation ? custodyStore.releaseCoreRepairPrelaunch() : custodyStore.release()
+          : zero ? custodyStore.releaseNativeTerminal(native.nativeReceipt, coreContinuation
+            ? { coreDisposition: completion.operationDisposition } : {}) : { ok: false };
         state.timeoutCustodyHeld = released.ok !== true;
         state.lastOk = native.ok === true && released.ok === true;
         const childBlocker = native.ok === true
@@ -268,7 +325,7 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
           terminalProven: zero === true && released.ok === true,
           prelaunchProven: excluded === true && released.ok === true,
         }));
-        return owned;
+        return correlated(owned);
       }
       const result = await run();
       // A direct-child timeout/unknown result cannot release Windows
@@ -628,6 +685,20 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
       }
     },
     withMaintenanceOwner,
+    readMaintenanceRequestStatus,
+    prepareMaintenanceRequest,
+    freezeIdleOwner: () => {
+      // No await between checking custody and closing admission to both paths.
+      if (stopped || custodyClosed || child || killTimer || nativeCyclePromise
+        || activeMaintenanceController || nativeCycleController || state.running
+        || state.maintenanceInFlight || state.timeoutCustodyHeld
+        || custodyStore?.status()?.held !== false) return false;
+      stopped = true;
+      if (scheduledTimer) clearTimeoutImpl(scheduledTimer);
+      scheduledTimer = null;
+      state.scheduled = false;
+      return true;
+    },
     stop: () => {
       stopped = true;
       state.enabled = false;
@@ -917,6 +988,8 @@ export async function createSovereignCommanderHttpServer(options = {}) {
     // HTTP sessions reserve the actual existing owner directly. External local
     // callers delegate here; owned fixed mutation leaves health responsive.
     withMaintenanceOwner: (command, run, context) => continuousRepairGuardian.withMaintenanceOwner(command, run, context),
+    readMaintenanceRequestStatus: request => continuousRepairGuardian.readMaintenanceRequestStatus(request),
+    prepareMaintenanceRequest: request => continuousRepairGuardian.prepareMaintenanceRequest(request),
   }));
   const now = options.now || (() => new Date().toISOString());
   const nowMs = options.nowMs || (() => {
@@ -955,6 +1028,7 @@ export async function createSovereignCommanderHttpServer(options = {}) {
       intervalMs: options.continuousRepairIntervalMs,
       maxRuntimeMs: options.continuousRepairMaxRuntimeMs,
       custodyStore: options.custodyStore,
+      readContinuationSourceHead: options.readContinuationSourceHead,
     });
 
   const caravanHandler = createBattleBridgeCaravanHttpHandlerV1({
@@ -965,9 +1039,73 @@ export async function createSovereignCommanderHttpServer(options = {}) {
     nowMs,
   });
 
+  const installed = options.mobileInstallationExpectedMain;
+  const handoff = host === '127.0.0.1' && /^[a-f0-9]{40}$/.test(installed ?? '')
+    && options.readHandoffSource && options.custodyStore
+    ? { version: 1, pid: process.pid, installed, instance: randomUUID() } : null;
+  let retiring = false;
+  let handoffSourceInFlight = false;
+  const readBoundedHandoffSource = async (res, expires) => {
+    if (handoffSourceInFlight) return '';
+    const budget = Math.min(8000, expires - Date.now());
+    if (budget <= 0 || res.destroyed) return '';
+    handoffSourceInFlight = true;
+    const proof = Promise.resolve().then(() => options.readHandoffSource())
+      .catch(() => '').finally(() => { handoffSourceInFlight = false; });
+    let timer;
+    let onClose;
+    try {
+      return await Promise.race([proof, new Promise(resolve => {
+        onClose = () => resolve('');
+        res.once('close', onClose);
+        timer = setTimeout(onClose, budget);
+      })]);
+    } finally {
+      clearTimeout(timer);
+      res.removeListener('close', onClose);
+    }
+  };
+  let handlers = 0;
+  const sockets = new Set();
+  const pendingResponses = new Set();
   const server = createServer(async (req, res) => {
+    if (retiring) return sendJson(res, 503, { ok: false });
+    pendingResponses.add(res);
+    const finished = () => pendingResponses.delete(res);
+    res.once('finish', finished);
+    res.once('close', finished);
+    handlers++;
     try {
       const url = new URL(req.url || '/', 'http://localhost');
+      if (handoff && req.method === 'POST' && url.pathname === '/watchdog/retire-idle') {
+        const { target, mac, expires } = await readJsonBody(req, 1024);
+        const message = ['commander-retire-v1', process.pid, handoff.instance, installed, target, expires].join('|');
+        if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.origin
+          || typeof target !== 'string' || !/^[a-f0-9]{40}$/.test(target) || target === installed
+          || !Number.isSafeInteger(expires) || expires <= Date.now() || expires > Date.now() + 30000
+          || typeof mac !== 'string' || !safeTokenEqual(mac, createHmac('sha256', token).update(message).digest('hex')))
+          return sendJson(res, 403, { ok: false });
+        const idleForThisResponse = () => handlers === 1 && pendingResponses.size === 1
+          && pendingResponses.has(res) && !retiring && server.listening
+          && !sessions.size && !initializingSessions && !res.destroyed && Date.now() < expires;
+        if (handlers === 1) await reapIdleSessions();
+        if (!idleForThisResponse()) return sendJson(res, 409, { ok: false });
+        const observedTarget = await readBoundedHandoffSource(res, expires);
+        // New handlers or custody may have arrived while source was checked.
+        // Check again immediately before the synchronous admission fence.
+        if (res.destroyed) return;
+        if (observedTarget !== target || !idleForThisResponse()
+          || !continuousRepairGuardian.freezeIdleOwner()) return sendJson(res, 409, { ok: false });
+        retiring = true;
+        server.close();
+        // No other admitted handler or outstanding response remains. Partial
+        // headers never reached the request event and can outlive server.close.
+        for (const socket of sockets) if (socket !== req.socket) socket.destroy();
+        const deadline = setTimeout(() => req.socket.destroy(), 3000);
+        deadline.unref();
+        req.socket.once('close', () => clearTimeout(deadline));
+        return sendJson(res, 200, { frozen: true, ...handoff, target }, { connection: 'close' });
+      }
       if (await caravanHandler(req, res, url)) return;
       if (req.method === 'GET' && url.pathname === '/health') {
         // Delegation needs protocol identity, not a native journal read. The
@@ -987,6 +1125,7 @@ export async function createSovereignCommanderHttpServer(options = {}) {
           ok: true,
           service: 'stephanos-sovereign-commander',
           capabilityVersion: SOVEREIGN_COMMANDER_HTTP_CAPABILITY_VERSION,
+          ...(handoff ? { handoff } : {}),
           maintenanceOwnerAdmissionVersion: SOVEREIGN_MAINTENANCE_OWNER_VERSION,
           maintenanceCustodyRecoveryVersion: options.custodyStore ? '2026-10-25-durable-boot-recovery-v1' : '',
           transport: 'authenticated-http-jsonrpc',
@@ -1149,9 +1288,16 @@ export async function createSovereignCommanderHttpServer(options = {}) {
     } catch (error) {
       const statusCode = Number(error?.statusCode) || 500;
       return sendJson(res, statusCode, rpcError(null, -32603, String(error?.message || error)));
+    } finally {
+      handlers--;
     }
   });
 
+  server.on('connection', socket => {
+    if (retiring) return socket.destroy();
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
   server.once('close', () => {
     continuousRepairGuardian?.stop();
     for (const handler of sessions.values()) void handler.close?.();
@@ -1167,6 +1313,28 @@ export async function createSovereignCommanderHttpServer(options = {}) {
     sessionCount: () => sessions.size,
     ignitionNonceCount: () => ignitionNonces.size,
     continuousRepairStatus: () => continuousRepairGuardian?.status() || Object.freeze({ enabled: false }),
+  });
+}
+
+function readHandoffSourceOffThread() {
+  return new Promise(resolve => {
+    // This solely runs the pre-existing canonical source reader. No token,
+    // action or caller-supplied arguments are passed to the source worker.
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: 'stephanos-commander-handoff-source-v1',
+      execArgv: [],
+    });
+    let observed = '';
+    let messages = 0;
+    let failed = false;
+    worker.on('message', head => {
+      messages++;
+      if (typeof head === 'string' && /^[a-f0-9]{40}$/.test(head)) observed = head;
+    });
+    worker.once('error', () => { failed = true; });
+    // Keep the single proof slot occupied until the worker actually exits,
+    // even when its HTTP request expired or disconnected.
+    worker.once('exit', code => resolve(!failed && code === 0 && messages === 1 ? observed : ''));
   });
 }
 
@@ -1208,6 +1376,11 @@ export async function runSovereignCommanderHttpServer(options = {}) {
       release: refusal,
       recordNativeRoot: refusal,
       releaseNativeTerminal: refusal,
+      releaseCoreRepairPrelaunch: refusal,
+      readCoreRepairRequestStatus: request => unknownCoreRepairRequestStatusV1({ continuation: request?.continuation,
+        blocker: 'CORE_REPAIR_OBSERVER_SOURCE_UNPROVEN' }),
+      prepareCoreRepairRequest: request => unknownCoreRepairRequestStatusV1({ continuation: request?.continuation,
+        blocker: 'CORE_REPAIR_OBSERVER_SOURCE_UNPROVEN' }),
       recoverAfterBoot: refusal,
       prepareAfterAuditLoss: refusal,
       prepareRetainedMigration: refusal,
@@ -1227,6 +1400,11 @@ export async function runSovereignCommanderHttpServer(options = {}) {
     token,
     custodyStore,
     mobileInstallationExpectedMain: installedSourceHead,
+    readHandoffSource: options.readHandoffSource || readHandoffSourceOffThread,
+    readContinuationSourceHead: () => {
+      if (!installedSourceHead) return '';
+      try { return readRecoverySource() === installedSourceHead ? installedSourceHead : ''; } catch { return ''; }
+    },
     recoverySourceAdmission: expectedMain => {
       if (!installedSourceHead || expectedMain !== installedSourceHead) return false;
       try { return readRecoverySource() === installedSourceHead; } catch { return false; }
@@ -1252,6 +1430,10 @@ export async function runSovereignCommanderHttpServer(options = {}) {
   return created;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (!isMainThread && workerData === 'stephanos-commander-handoff-source-v1') {
+  // The proof is never cached or reused, and it is not a retirement receipt.
+  try { parentPort.postMessage(readMaintenanceRecoverySourceV1()); }
+  catch { parentPort.postMessage(''); }
+} else if (isMainThread && process.argv[1] === fileURLToPath(import.meta.url)) {
   await runSovereignCommanderHttpServer();
 }

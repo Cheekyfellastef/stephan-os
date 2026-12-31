@@ -1,6 +1,7 @@
 import './nativeCatalogLinkContinuity.js';
 import { hydrateAutomaticMediaOverlay } from './automaticMediaOverlay.js';
 import { AI_CANDIDATE_STATUSES, getCandidateVerificationStatus, isVerifiedCandidateTrack, hasVerifiedCatalogSpotifyTrack } from './candidateVerification.js';
+import { requestStephanosBackend } from '../../../shared/runtime/backendClient.mjs';
 
 const STORAGE_KEY = 'stephanos.musicTile.dashboardState.v1';
 const OEMBED_OVERLAY_KEY = 'stephanos.musicTile.spotifyOembedArtwork.v1';
@@ -250,6 +251,8 @@ export async function runSpotifyOembedArtworkPass({
   storage = globalThis.localStorage,
   root = globalThis.document,
   fetchImpl = globalThis.fetch,
+  runtimeContext = {},
+  timeoutMs = 7000,
 } = {}) {
   if (!storage?.getItem || !root?.querySelectorAll || typeof fetchImpl !== 'function') {
     return { ok: false, attemptedCount: 0, hydratedCount: 0, pendingCount: 0 };
@@ -265,15 +268,11 @@ export async function runSpotifyOembedArtworkPass({
       const spotifyId = spotifyTrackId(track.spotifyUrl || track.spotifyUri || '');
       const key = `${track.id}::${spotifyId}`;
       oembedAttempts.set(key, (oembedAttempts.get(key) || 0) + 1);
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 7000);
       try {
-        const response = await fetchImpl(
-          `/api/music/spotify/oembed-artwork?trackId=${encodeURIComponent(spotifyId)}`,
-          { signal: controller.signal },
-        );
-        if (!response.ok) continue;
-        const data = await response.json();
+        const { json: data } = await requestStephanosBackend({
+          path: `/api/music/spotify/oembed-artwork?trackId=${encodeURIComponent(spotifyId)}`,
+          fetchImpl, runtimeContext, timeoutMs,
+        });
         const url = trustedArtworkUrl(data?.artworkUrl);
         if (!data?.ok || data.trackId !== spotifyId || !url) continue;
         const current = readListeningDeck(storage).find((candidate) => String(candidate.id) === String(track.id));
@@ -285,8 +284,6 @@ export async function runSpotifyOembedArtworkPass({
         }
       } catch {
         // Network and provider failures remain fail-closed, then retry at most three times.
-      } finally {
-        clearTimeout(timer);
       }
     }
   };

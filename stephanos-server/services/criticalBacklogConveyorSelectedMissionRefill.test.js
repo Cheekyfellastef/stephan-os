@@ -279,3 +279,46 @@ test('untrusted refusal reason cannot leak a provider error or masquerade as a g
   assert.equal(Object.hasOwn(result.held[0], 'grantMismatchFields'), false);
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE_TOKEN_MUST_NOT_LEAK|private/i);
 });
+
+test('renewed capacity is evidence for the same worker until release, including uncertain publication', async (t) => {
+  const first = elasticImplementationMission(2011);
+  const next = elasticImplementationMission(2012);
+  const spare = elasticImplementationMission(2013);
+  const [owner] = capacityFor(first);
+  const [other] = capacityFor(spare);
+  const renewed = { ...owner, workerId: owner.workerId.toUpperCase(), receiptId: 'renewed-proof' };
+  for (const phase of ['running', 'published', 'unknown', 'released']) {
+    await t.test(phase, async () => {
+      const activeMissions = phase === 'running' ? [{
+        ...first, dispatch: { status: 'running', adapter: owner.adapter,
+          workerId: owner.workerId, capacityReceiptId: owner.receiptId },
+      }] : [];
+      const pending = phase === 'published' || phase === 'unknown';
+      const publications = [];
+      const result = await dispatchElasticGoalBuilds({
+        desiredWidth: 2, activeMissions, selectedMission: pending ? first : next,
+        runnableMissions: pending ? [first, next, spare] : [next, spare],
+      }, {
+        now, paths, sourceRevision: 'a'.repeat(40),
+        resolveCapacityCandidates: mission => [mission === first ? owner : mission === next ? renewed : other],
+        publishWorkerAction: async ({ actionGrant }) => {
+          publications.push(actionGrant.missionId);
+          if (phase === 'unknown' && actionGrant.missionId === first.missionId) throw new Error('lost ack');
+          return { published: true, actionGrantAccepted: true, publishedActionGrant: actionGrant };
+        },
+      });
+      assert.deepEqual(publications, [
+        ...(pending ? [first.missionId] : []),
+        ...(phase === 'unknown' ? [first.missionId] : []),
+        ...(phase === 'released' ? [next.missionId] : []),
+        spare.missionId,
+      ]);
+      if (phase === 'released') {
+        assert.equal(result.dispatched[0].publishedActionGrant.capacityReceiptId, renewed.receiptId);
+      } else {
+        assert.equal(result.held.find(item => item.missionId === next.missionId)?.reason,
+          'DISTINCT_PROVEN_EXTERNAL_CAPACITY_UNAVAILABLE');
+      }
+    });
+  }
+});

@@ -45,6 +45,7 @@ import {
   validatePersonalRepositoryApprovalReceipt,
   validatePersonalRepositoryCheckRuns,
   validatePersonalRepositoryCheckRunsWithBoundedReread,
+  personalRepositoryDraftSecurityInventoryIsExact,
   validatePersonalRepositoryConfiguration,
   validatePersonalRepositoryDispatchExecution,
   validatePersonalRepositoryDispatchWorkflowDefinition,
@@ -62,7 +63,7 @@ import {
 
 import { proveProtectedWorkflowActorHandoff } from './prove-protected-workflow-actor-handoff.mjs';
 import { assertMailboxRotationWorkflowAdmission } from './canonical-mailbox-workflow-admission-v1.mjs';
-import { loadProtectedReadyReviewLifecycle } from './protected-ready-review-lifecycle-v1.mjs';
+import { loadProtectedReadyReviewLifecycle, readReadyReviewCollection, readyReviewTransports } from './protected-ready-review-lifecycle-v1.mjs';
 
 const API_VERSION = '2022-11-28';
 const USER_AGENT = 'stephanos-personal-repository-protected-squash';
@@ -481,6 +482,7 @@ export async function loadReadyReviewForCheckSnapshot(context, {
     context.repository,
     INDEPENDENT_REVIEW_ARTIFACT_MAX_BYTES,
   ),
+  readJobLog = (id) => readyReviewTransports().readJobLog(id),
 } = {}) {
   if (!snapshot || ['checkRuns', 'workflowRuns', 'commitStatuses']
     .some((key) => !Array.isArray(snapshot[key]))) {
@@ -508,14 +510,68 @@ export async function loadReadyReviewForCheckSnapshot(context, {
       && check.check_suite?.id === run.check_suite_id
     ))
   )).map((run) => run.id);
-  if (!skippedRunIds.length) return null;
-  return loadLifecycle({
+  const securityRunName = independentReviewWorkflowDispatchRunNameV1({ prNumber: identity.prNumber,
+    sourceHead: identity.sourceHead, handoffBindingSha256: 'legacy-pull-request-target' });
+  // Keep both recognized name forms in the ambiguity inventory even when their
+  // title is malformed. Selecting a hold still requires the exact title below.
+  const isHistoricalSecurityRun = (run) => (
+    run.event === 'pull_request_target'
+    && run.path === INDEPENDENT_REVIEW_WORKFLOW_PATH
+    && [INDEPENDENT_REVIEW_WORKFLOW_NAME, securityRunName].includes(run.name)
+    && run.head_sha === identity.sourceHead
+  );
+  const securityRuns = snapshot.workflowRuns.filter((run) => (
+    isHistoricalSecurityRun(run)
+    && run.display_title === securityRunName
+    && snapshot.checkRuns.some(check => check.name === 'independent-security-review'
+      && check.conclusion === 'failure' && check.head_sha === identity.sourceHead
+      && check.check_suite?.id === run.check_suite_id)
+  ));
+  if (securityRuns.length > 1) fail('Initial draft security hold is not unique.');
+  if (securityRuns.length && !personalRepositoryDraftSecurityInventoryIsExact(
+    snapshot.workflowRuns.filter(isHistoricalSecurityRun), securityRuns[0],
+    cleanIndependentReviewProved ? {
+      runId: selectedReview?.independentReviewWorkflowRunId,
+      attempt: selectedReview?.independentReviewWorkflowRunAttempt,
+    } : null, { ...identity, repository: context.repository }, snapshot.checkRuns,
+  )) fail('Initial draft security run inventory is ambiguous.');
+  if (!skippedRunIds.length && !securityRuns.length) return null;
+  const proof = await loadLifecycle({
     identity: { ...identity, repository: context.repository },
-    skippedRunIds,
+    skippedRunIds: [...new Set([...skippedRunIds, ...securityRuns.map(run => run.id)])],
     selectedReview,
     api,
     download,
   });
+  if (!securityRuns.length) return proof;
+  const prior = securityRuns[0];
+  const matching = snapshot.checkRuns.filter(check => check.name === 'independent-security-review'
+    && check.head_sha === identity.sourceHead && check.check_suite?.id === prior.check_suite_id);
+  if (matching.length !== 1 || !exactPositiveInteger(matching[0].id) || !exactPositiveInteger(prior.id))
+    fail('Initial draft security check identity is ambiguous.');
+  const checkId = matching[0].id, runId = prior.id;
+  // Fixed GET-only provenance reads. Neither a mutable PR draft flag nor a
+  // caller-authored comment/boolean can prove the original non-execution.
+  const [definition, run, jobs, artifacts, source, body] = await Promise.all([
+    api(`/actions/workflows/independent-merge-security-review.yml`),
+    api(`/actions/runs/${runId}`),
+    readReadyReviewCollection(api, `/actions/runs/${runId}/attempts/1/jobs?filter=all`, 'jobs'),
+    readReadyReviewCollection(api, `/actions/runs/${runId}/artifacts`, 'artifacts'),
+    api(`/contents/.github/workflows/independent-merge-security-review.yml?ref=${identity.baseSha}`),
+    readJobLog(checkId),
+  ]);
+  if (source?.path !== INDEPENDENT_REVIEW_WORKFLOW_PATH || source.encoding !== 'base64'
+    || typeof source.content !== 'string' || source.content.length > 100000
+    || !/^[A-Za-z0-9+/=\n]+$/.test(source.content)) fail('Initial draft workflow bytes are unproven.');
+  const compact = source.content.replaceAll('\n', ''), bytes = Buffer.from(compact, 'base64');
+  if (bytes.toString('base64') !== compact || bytes.length > 64000
+    || !bytes.equals(Buffer.from(bytes.toString('utf8')))) fail('Initial draft workflow encoding is invalid.');
+  const hold = { checkId, definition, run, jobs: { total_count: jobs.length, jobs },
+    artifacts: { total_count: artifacts.length, artifacts },
+    workflowSource: { repository: context.repository, baseSha: identity.baseSha,
+      path: source.path, gitBlob: source.sha, content: bytes.toString('utf8') },
+    log: { runId, jobId: checkId, runAttempt: 1, body } };
+  return { ...proof, historicalDraftSecurityHolds: [hold] };
 }
 
 // Early read-only rejection, not an approval receipt. The final protected
@@ -1063,6 +1119,12 @@ async function collectEvidence(context, expected = {}) {
     selectedReview: context.dispatch.identity,
   });
   const checks = await validatePersonalRepositoryCheckRunsWithBoundedReread({
+    readReviewEvidence: (snapshot, attempt) => attempt === 1 ? initialReadyReview
+      : loadReadyReviewForCheckSnapshot(context, {
+        snapshot, expected: { ...checkExpectation.expected, sourceTree: identity.sourceTree }, identity,
+        cleanIndependentReviewProved: independentReview.reviewMode === 'clean-independent',
+        selectedReview: context.dispatch.identity,
+      }),
     readSnapshot: async (attempt) => {
       if (attempt === 1) return initialCheckSnapshot;
       const [freshWorkflowRunSummaries, freshCheckRuns, freshCommitStatuses] = await Promise.all([

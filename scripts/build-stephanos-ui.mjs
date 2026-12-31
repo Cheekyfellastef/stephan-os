@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { writeSpatialBridgeIcons } from '../apps/spatial-bridge/tools/build-icons.mjs';
 import {
   cleanStephanosDist,
   createStephanosBuildMetadata,
@@ -7,6 +8,7 @@ import {
   stephanosDistIndexPath,
   repoRoot,
   stephanosUiRoot,
+  spatialBridgeDistIconsRoot,
   writeStephanosDistMetadata,
 } from './stephanos-build-utils.mjs';
 
@@ -71,6 +73,10 @@ try {
   cleanStephanosDist();
 
   await runRealViteBuild();
+
+  // Vite empties dist. Generate PWA assets afterward, inside generated output,
+  // so ordinary builds preserve the canonical source checkout's strict proof.
+  writeSpatialBridgeIcons({ outputDir: spatialBridgeDistIconsRoot });
 
   if (!existsSync(stephanosDistIndexPath)) {
     throw new Error(`Stephanos build completed without creating ${buildMetadata.buildTarget}/index.html`);

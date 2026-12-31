@@ -1,3 +1,4 @@
+import './sovereign-fixed-runtime-empty-version-quarantine-v1.test.mjs';
 import {readFileSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {FIXED_RUNTIME_SOURCE_PATHS_V1,FIXED_RUNTIME_SOURCE_MEMBER_LIMIT_V1,buildFixedRuntimeInstallerCandidateV1,fixedRuntimeGitClosureSha256V1} from './sovereign-fixed-runtime-installer-candidate-v1.mjs';
@@ -68,7 +69,9 @@ test('fixed installation candidate preserves exact blobs and stays below the exi
 test('fixed manifest covers current static and literal dynamic imports plus custody runtime-read inputs',()=>{
  const output=execFileSync(process.execPath,['--experimental-vm-modules',fileURLToPath(new URL('./fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs',import.meta.url))],{encoding:'utf8',windowsHide:true,timeout:10000});
  const result=JSON.parse(output);assert.ok(result.memberCount<=FIXED_RUNTIME_SOURCE_MEMBER_LIMIT_V1);
-  assert.equal(result.memberCount,300);
+  assert.equal(result.memberCount,303);
+  assert.ok(FIXED_RUNTIME_SOURCE_PATHS_V1.includes('integrations/openclaw/stephanos-builder-provider/lib/oc2-deterministic-test-build.mjs'));
+  assert.ok(FIXED_RUNTIME_SOURCE_PATHS_V1.includes('integrations/openclaw/stephanos-builder-provider/lib/oc2-gateway-provider.mjs'));
   assert.ok(FIXED_RUNTIME_SOURCE_PATHS_V1.includes('scripts/sovereign-commander-ignition-diagnosis.mjs'));
   assert.ok(FIXED_RUNTIME_SOURCE_PATHS_V1.includes('scripts/sovereign-commander-persistent-runtime-repair.mjs'));assert.deepEqual(result.missing,[]);
  assert.deepEqual(result.bare,[]);assert.equal(result.repositoryModulesEvaluated,false);

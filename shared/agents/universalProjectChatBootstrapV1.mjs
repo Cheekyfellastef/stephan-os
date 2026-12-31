@@ -1,4 +1,5 @@
 import { buildStephanosCapabilityRegistrySummary } from './stephanosCapabilityRegistry.mjs';
+import { getStephanosZeroFaffPolicy } from '../runtime/stephanosLaws.mjs';
 
 export const UNIVERSAL_PROJECT_CHAT_BOOTSTRAP_SCHEMA = 'stephanos.universal-project-chat-bootstrap.v1';
 export const UNIVERSAL_PROJECT_CHAT_BOOTSTRAP_OWNER_ISSUE = 1418;
@@ -14,22 +15,34 @@ export const UNIVERSAL_PROJECT_CHAT_RUNBOOK_ORDER = Object.freeze([
   }),
   Object.freeze({
     order: 2,
+    path: 'shared/runtime/stephanosLaws.mjs',
+    purpose: 'Canonical active laws, including law-best-click-is-no-click-project-wide, before routine work or operator interruption.',
+  }),
+  Object.freeze({
+    order: 3,
+    path: 'docs/stephanos-laws.md',
+    purpose: 'Project-wide law application and propagation requirements.',
+  }),
+  Object.freeze({
+    order: 4,
     path: 'shared/agents/universalProjectChatBootstrapV1.RUNBOOK.md',
     purpose: 'Mandatory new-chat startup sequence and no-orphan behaviour.',
   }),
   Object.freeze({
-    order: 3,
+    order: 5,
     path: 'docs/operations/chatgpt-shared-workspace-live-status.md',
     purpose: 'Canonical current-head and Shared Workspace truth semantics.',
   }),
   Object.freeze({
-    order: 4,
+    order: 6,
     path: 'docs/shared-agent-workspace-v1-runbook.md',
     purpose: 'Shared Agent Workspace safety and persistence boundaries.',
   }),
 ]);
 
 export const UNIVERSAL_PROJECT_CHAT_REQUIRED_BEFORE = Object.freeze([
+  'REQUEST_MANUAL_SETUP',
+  'REQUEST_REPEAT_AUTHORIZATION',
   'CAPABILITY_DENIAL',
   'DECLARE_GLOBAL_BLOCKER',
   'CREATE_GOAL',
@@ -141,6 +154,8 @@ export function buildUniversalProjectChatBootstrapV1({
   });
 
   const blockers = [];
+  const zeroFaffPolicy = getStephanosZeroFaffPolicy();
+  if (!zeroFaffPolicy) blockers.push('ZERO_FAFF_AUTOMATION_LAW_UNAVAILABLE');
   if (!sourceHead) blockers.push('CANONICAL_GITHUB_MAIN_HEAD_UNPROVEN');
   if (!SHA_40.test(windowsCheckoutHead)) blockers.push('WINDOWS_CHECKOUT_HEAD_UNPROVEN');
   if (headTruth.freshness !== 'CURRENT') blockers.push('CANONICAL_SOURCE_HEAD_TRUTH_NOT_CURRENT');
@@ -162,6 +177,7 @@ export function buildUniversalProjectChatBootstrapV1({
       ? 'UNIVERSAL_PROJECT_CHAT_BOOTSTRAP_READY'
       : 'UNIVERSAL_PROJECT_CHAT_BOOTSTRAP_BLOCKED',
     blockers: unique(blockers),
+    zeroFaffPolicy,
     runbookOrder: UNIVERSAL_PROJECT_CHAT_RUNBOOK_ORDER,
     requiredBefore: UNIVERSAL_PROJECT_CHAT_REQUIRED_BEFORE,
     discovery: Object.freeze({

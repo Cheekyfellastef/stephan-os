@@ -240,11 +240,12 @@ function tiltedKeyboardSolid(tiltDegrees, furnitureOffset=[0,0,0]) {
 
 // Physical-by-default contract for the adjustable console surfaces. Decorative grid/light
 // lines remain non-solid; the display, keyboard tray and both visible dial bodies do not.
-export function createHolodeckComfortSolids({ keyboardTilt = 0, furnitureOffset = [0,0,0] } = {}) {
+export function createHolodeckComfortSolids({ keyboardTilt = 0, furnitureOffset = [0,0,0], displayOffset = [0,0,0] } = {}) {
   const d = HOLODECK_DISPLAY;
   const display = axisAlignedSolid({
-    minX: -d.halfWidth, maxX: d.halfWidth, minY: d.bottom, maxY: d.top,
-    minZ: d.z - 0.02, maxZ: d.z + 0.02,
+    minX: -d.halfWidth+displayOffset[0], maxX: d.halfWidth+displayOffset[0],
+    minY: d.bottom+displayOffset[1], maxY: d.top+displayOffset[1],
+    minZ: d.z - 0.02+displayOffset[2], maxZ: d.z + 0.02+displayOffset[2],
   });
   const dials = HOLODECK_KEYBOARD_DIALS.map((dial) => axisAlignedSolid({
     minX: dial.center[0] + furnitureOffset[0] - dial.halfDepth, maxX: dial.center[0] + furnitureOffset[0] + dial.halfDepth,

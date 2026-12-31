@@ -54,3 +54,32 @@
 .uplift-constellation.flywheel-constellation--large {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
 }
+
+/* #2664: bound implicit panel grid track without changing desktop column count. */
+.stephanos-workspace-canvas .panel-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Keep the two established desktop milestone columns, but remove their min-content floor. */
+.mission-milestone-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, .95fr);
+}
+
+/* Preserve the original one-column responsive milestone layout. */
+@media (max-width: 980px) {
+  .mission-milestone-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Preserve visible milestone status chip at enlarged text without hiding content. */
+.mission-milestone-head {
+  flex-wrap: wrap;
+}
+
+/* Allow very large status text to wrap inside the milestone card. */
+.mission-milestone-head .mission-status-chip {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}

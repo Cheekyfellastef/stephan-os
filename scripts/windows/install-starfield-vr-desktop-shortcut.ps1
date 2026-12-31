@@ -32,7 +32,11 @@ if ($sourceHead.Length -ne 40 -or $sourceHead -notmatch '^[a-f0-9]{40}') {
 $shortcutSourcePaths = @(
     'scripts/windows/install-starfield-vr-desktop-shortcut.ps1',
     'scripts/windows/launch-starfield-vr-with-splash.ps1',
-    'scripts/windows/launch-starfield-vr.ps1'
+    'scripts/windows/launch-starfield-vr.ps1',
+    'scripts/starfield-vr-provider-slot.mjs',
+    'shared/agents/starfieldVrLaunchPolicy.mjs',
+    'scripts/starfield-vr-updates.mjs',
+    'shared/agents/starfieldVrUpdatesV1.mjs'
 )
 $dirtyShortcutSource = (& git -C $repositoryRoot status --porcelain --untracked-files=no -- $shortcutSourcePaths 2>$null | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) {
@@ -70,7 +74,7 @@ if ($PSCmdlet.ShouldProcess($shortcutPath, 'Create or update Starfield VR deskto
     $shortcut.TargetPath = $powershellExecutable
     $shortcut.Arguments = $arguments
     $shortcut.WorkingDirectory = $repositoryRoot
-    $shortcut.Description = 'Open the verified Starfield VR launch experience for Quest 3 Meta Air Link.'
+    $shortcut.Description = 'Open four Starfield VR routes and compatible update controls for Quest 3 Meta Air Link.'
     $shortcut.IconLocation = "$iconPath,0"
     $shortcut.Save()
 }

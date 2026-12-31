@@ -7,7 +7,38 @@ import {
   createMissionOrchestratorState,
   isRetryableAgentFailureBlocker,
   projectNarrowedMissionSourceScopeV1,
+  projectMissionOrchestratorInputValidationV1,
+  projectMissionOrchestratorSourceAdmissionV1,
 } from './missionOrchestrator.mjs';
+
+test('shared intake validation preserves canonical normalization, defaults, blockers and mutable state copies', () => {
+  const input = { missionId: 'NORMALIZED-MISSION', operatorIntent: 'Repair source', intendedOutcome: 'Prove bounded repair',
+    repository: 'Cheekyfellastef/stephan-os', allowedFiles: ['shared\\agents\\sample.mjs', 'shared/agents/sample.mjs'],
+    requiredTests: ['node --test shared/agents/sample.test.mjs'], requiredEvidence: ['focused proof'] };
+  const original = structuredClone(input);
+  const projection = projectMissionOrchestratorInputValidationV1(input);
+  const state = createMissionOrchestratorState(input, { now: new Date('2026-08-10T12:00:00.000Z') });
+  assert.equal(projection.valid, true);
+  assert.equal(projection.missionKind, 'implementation');
+  assert.equal(state.missionId, 'normalized-mission');
+  assert.equal(state.git.branch, 'orchestrator/normalized-mission');
+  assert.deepEqual(state.allowedFiles, ['shared/agents/sample.mjs']);
+  assert.deepEqual(state.blockers, [...projection.blockers]);
+  assert.deepEqual(input, original);
+  for (const field of ['allowedFiles', 'requiredTests', 'requiredEvidence', 'blockers']) {
+    assert.notEqual(state[field], projection[field]);
+    assert.equal(Object.isFrozen(projection[field]), true);
+    assert.equal(Object.isFrozen(state[field]), false);
+    state[field].push('mutable-state-only');
+    assert.equal(projection[field].includes('mutable-state-only'), false);
+  }
+  const invalid = projectMissionOrchestratorInputValidationV1({});
+  assert.deepEqual(invalid.blockers, [
+    'Mission id is missing or invalid.', 'Operator intent is required.', 'Intended outcome is required.',
+    'Repository must use owner/name form.', 'Mission kind could not be resolved safely.',
+    'Required evidence must be declared before dispatch.', 'Mission branch is missing or outside the approved agent branch families.',
+  ]);
+});
 
 test('retry source scope is directional containment with unchanged path boundaries', () => {
   const project = projectNarrowedMissionSourceScopeV1;
@@ -106,6 +137,68 @@ const base = {
 };
 
 const timestamp = (minute) => `2026-06-24T21:${String(minute).padStart(2, '0')}:00.000Z`;
+
+function pendingSourceMission() {
+  return event(createMissionOrchestratorState(base, { now: new Date(timestamp(0)) }), 'WORKTREE_READY', {
+    worktreePath: base.worktreePath, clean: true, receipt: receipt('isolated worktree', 'source-admission-test-only'),
+  });
+}
+
+test('source admission validates the existing canonical pending record without creating or changing lifecycle', () => {
+  const state = pendingSourceMission();
+  const original = structuredClone(state);
+  assert.equal(state.currentPhase, 'AGENT_IMPLEMENTATION');
+  assert.equal(state.dispatch.status, 'pending');
+  assert.deepEqual(projectMissionOrchestratorSourceAdmissionV1(state), { valid: true, blockers: [] });
+  assert.deepEqual(state, original);
+  const broadSource = { ...state, allowedFiles: ['**'] };
+  assert.equal(projectMissionOrchestratorSourceAdmissionV1(broadSource).valid, true);
+  assert.equal(projectNarrowedMissionSourceScopeV1(['**'], ['**']).valid, false);
+});
+
+for (const [name, change] of [
+  ['missing scope', { allowedFiles: undefined }], ['empty scope', { allowedFiles: [] }],
+  ['secret scope', { allowedFiles: ['.env'] }], ['runtime scope', { allowedFiles: ['runtime/state.json'] }],
+  ['traversal scope', { allowedFiles: ['../source.mjs'] }], ['absolute scope', { allowedFiles: ['C:/source.mjs'] }],
+  ['nonstring scope', { allowedFiles: [{}] }], ['aliased scope', { allowedFiles: ['shared\\agents\\sample.mjs'] }],
+  ['duplicate scope', { allowedFiles: ['shared/sample.mjs', 'shared/sample.mjs'] }],
+  ['missing tests', { requiredTests: undefined }], ['empty tests', { requiredTests: [] }],
+  ['unsafe tests', { requiredTests: ['node --test shared/agents/sample.test.mjs && npm install'] }],
+  ['missing evidence', { requiredEvidence: undefined }], ['empty evidence', { requiredEvidence: [] }],
+  ['noncanonical evidence', { requiredEvidence: ['  '] }],
+  ['missing schema', { schemaVersion: undefined }], ['wrong schema', { schemaVersion: 'mission.v0' }],
+  ['inferred kind', { missionKind: undefined }], ['other kind', { missionKind: 'live-runtime-investigation' }],
+  ['invalid identity', { missionId: 'INVALID ID' }], ['missing intent', { operatorIntent: '' }],
+  ['missing outcome', { intendedOutcome: '' }], ['invalid repository', { repository: 'unbound' }],
+  ['unresolved blocker', { blockers: ['original-blocker'] }], ['unknown blockers', { blockers: undefined }],
+  ['cancelled', { cancelled: true }], ['unknown cancellation', { cancelled: undefined }],
+  ['unknown continuity', { continuity: undefined }], ['parked', { continuity: { parkingStatus: 'PARKED_BLOCKED' } }],
+  ['nonpending dispatch', { dispatch: { adapter: 'original-provider', status: 'running' } }],
+  ['missing branch', { git: { worktreeReady: true } }],
+  ['invalid branch', { git: { branch: 'main', worktreeReady: true } }],
+  ['forged phase', { git: { branch: 'orchestrator/mission-orchestrator-test', worktreeReady: false } }],
+]) {
+  test(`existing source admission holds ${name} without replacing the original mission`, () => {
+    const state = { ...pendingSourceMission(), ...change };
+    const original = structuredClone(state);
+    const projection = projectMissionOrchestratorSourceAdmissionV1(state);
+    assert.equal(projection.valid, false);
+    assert.ok(projection.blockers.length);
+    assert.deepEqual(state, original);
+  });
+}
+
+test('pending labels cannot override terminal, blocked or custody-owned canonical lifecycle', () => {
+  for (const phase of ['COMPLETE', 'CANCELLED', 'BLOCKED', 'VERIFYING', 'REPAIR_REQUIRED']) {
+    const state = { ...pendingSourceMission(), currentPhase: phase };
+    assert.equal(projectMissionOrchestratorSourceAdmissionV1(state).valid, false);
+  }
+  const state = pendingSourceMission();
+  state.dispatch = { ...state.dispatch, adapter: 'original-provider', status: 'running', startedAt: timestamp(2) };
+  const original = structuredClone(state);
+  assert.equal(projectMissionOrchestratorSourceAdmissionV1(state).valid, false);
+  assert.deepEqual(state, original);
+});
 
 function receipt(requirement, id, extra = {}) {
   return {

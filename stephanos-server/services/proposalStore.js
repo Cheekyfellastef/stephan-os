@@ -1,7 +1,7 @@
 import path from 'node:path';
-import { ensureDir, nowIso, readJsonFile, writeJsonAtomic } from './storageUtils.js';
+import { BACKEND_RUNTIME_DATA_ROOT, ensureDir, nowIso, readJsonFile, writeJsonAtomic } from './storageUtils.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data', 'proposals');
+const DATA_DIR = path.join(BACKEND_RUNTIME_DATA_ROOT, 'proposals');
 const PROPOSALS_FILE = path.join(DATA_DIR, 'proposals.json');
 
 class ProposalStore {

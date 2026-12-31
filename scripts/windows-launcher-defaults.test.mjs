@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+// The existing PowerShell 5.1 CI entry also exercises real launcher functions.
+import './windows-ignition-browser-surfaces.test.mjs';
 
 const WINDOWS_LAUNCHER_PS1 = new URL('../windows/Launch-Stephanos-Local.ps1', import.meta.url);
 const WINDOWS_LAUNCHER_CMD = new URL('../windows/Launch-Stephanos-Local.cmd', import.meta.url);
@@ -88,7 +90,7 @@ test('launcher-root cockpit mode still resolves launcher and runtime browser sur
   );
   assert.match(
     script,
-    /'cockpit' \{ return @\(\$surfaceMap\.launcher, \$surfaceMap\.runtime\) \}/m,
+    /'cockpit' \{ return @\(\$surfaceMap\.launcher, \$surfaceMap\.runtime, \$surfaceMap\.openclaw\) \}/m,
     'cockpit mode must still open both launcher and runtime surfaces',
   );
 });
@@ -122,8 +124,8 @@ test('desktop Ignite approval helper resolves and logs PR worktree root', async 
 
 test('desktop Ignite approval helper preserves operator-gated recovery safety locks', async () => {
   const script = await readFile(WINDOWS_IGNITE_APPROVAL_PS1, 'utf8');
-  assert.match(script, /\$normalIgniteCommand = 'npm run stephanos:ignite'/m, 'normal desktop Ignite must run safe default ignition first');
-  assert.match(script, /\$approvedIgniteCommand = 'npm run stephanos:ignite -- --approve-local-merge'/m, 'approved path must run the explicit approved recovery command');
+  assert.match(script, /\$normalIgniteCommand = "npm run stephanos:ignite -- --expected-main \$requestedHead"/m, 'normal desktop Ignite must run safe default ignition pinned to the requesting head');
+  assert.match(script, /\$approvedIgniteCommand = "npm run stephanos:ignite -- --approve-local-merge --expected-main \$requestedHead"/m, 'approved path must preserve explicit recovery approval and the requesting head');
   assert.match(script, /Test-GeneratedDistRecoveryAvailable[\s\S]*?\$Packet\.localOnlyDistOnly -eq \$true[\s\S]*?--approve-local-merge/m, 'approve button must be gated by generated-dist-only recovery availability');
   assert.match(script, /if \(\$approvalAvailable\) \{[\s\S]*?Approve local recovery/m, 'approve button must only be added when recovery is available');
   assert.match(script, /elseif \(\$sourceDivergence\) \{[\s\S]*?View source divergence details[\s\S]*?Copy source merge repair packet[\s\S]*?Start approved source merge check/m, 'source divergence popup must offer assistance instead of generated-dist approval');
@@ -133,7 +135,7 @@ test('desktop Ignite approval helper preserves operator-gated recovery safety lo
   assert.match(script, /Popup failed[\s\S]*?run: \$approvedIgniteCommand/m, 'generated-dist popup failure must fall back to clear CLI repair instruction');
   assert.match(script, /Popup failed[\s\S]*?source-merge-repair-packet/m, 'source divergence popup failure must emit a repair packet');
   assert.match(script, /no auto-push[\s\S]*?no Codex auto-dispatch[\s\S]*?no OpenClaw unlock[\s\S]*?no merge-ready flip/m, 'popup must show safety locks remain closed');
-  assert.match(script, /\$approvedOpenClawRestartCommand = 'npm run stephanos:ignite -- --approve-openclaw-service-restart'/m, 'OpenClaw recovery must use explicit approved restart command');
+  assert.match(script, /\$approvedOpenClawRestartCommand = "npm run stephanos:ignite -- --approve-openclaw-service-restart --expected-main \$requestedHead"/m, 'OpenClaw recovery must retain its explicit approved restart and requesting head');
   assert.match(script, /Test-OpenClawRestartAvailable[\s\S]*?connectionVerdict -eq 'openclaw-service-running-not-connected'[\s\S]*?details.service.exists -eq \$true[\s\S]*?details.service.verified -eq \$true[\s\S]*?endpointIdentityVerified -eq \$true[\s\S]*?portOwnerVerified -eq \$true/m, 'OpenClaw restart button must be gated by known safe readiness state');
   assert.match(script, /Restart OpenClaw service/m, 'desktop popup must expose the exact safe OpenClaw restart button label');
   assert.match(script, /OpenClaw appears to have started on power-up, but failed readiness\/connection health/m, 'OpenClaw popup must explain startup connect recovery cause');
@@ -157,9 +159,10 @@ test('ignition button path selects splash/status browser UI before launcher-root
   assert.match(script, /Show-IgnitionSplashScreen[\s\S]*?\$port4173Before = Get-PortListenerSnapshot -Port 4173/m, 'splash/status UI must be shown before launcher process probing/startup');
 });
 
-test('ignition process output is minimized and redirected instead of primary PowerShell wall UI', async () => {
+test('ignition process output stays hidden and redirected in attended and unattended modes', async () => {
   const script = await readFile(WINDOWS_LAUNCHER_PS1, 'utf8');
-  assert.match(script, /Start-Process -FilePath 'powershell\.exe' -WorkingDirectory \$repoRoot -WindowStyle Minimized -RedirectStandardOutput \$stdoutLog -RedirectStandardError \$stderrLog/m, 'PowerShell process must be minimized and redirected to bounded logs');
+  assert.match(script, /Start-Process -FilePath 'powershell\.exe' -WorkingDirectory \$repoRoot -WindowStyle \$childWindowStyle -RedirectStandardOutput \$stdoutLog -RedirectStandardError \$stderrLog/m, 'PowerShell process must retain bounded log redirects with the adjudicated window style');
+  assert.match(script, /\$childWindowStyle = 'Hidden'/m, 'attended and unattended helpers keep the console hidden while explicit approval dialogs retain their existing behavior');
   assert.doesNotMatch(script, /Start-Process -FilePath 'powershell\.exe'[\s\S]*?'-NoExit'/m, 'launcher must not keep a visible PowerShell wall open as the primary UI');
 });
 
@@ -189,9 +192,9 @@ test('ignition records bounded status and log destinations in proof workspace', 
 
 test('ignition failure status preserves exact blocker and next operator action', async () => {
   const script = await readFile(WINDOWS_LAUNCHER_PS1, 'utf8');
-  assert.match(script, /\$childBlocker = Get-LauncherChildBlocker[\s\S]*\$surfacedBlocker = if \(\$childBlocker -and \$childBlocker\.message\)/m, 'failure status must prefer child ignition blocker when available');
-  assert.match(script, /Write-IgnitionStatus -Phase 'blocked' -Message \$surfacedBlocker[\s\S]*parentFailure = \$Step[\s\S]*childIgnitionBlocker = \$childBlocker/m, 'failure status must preserve parent failure and child blocker payload');
-  assert.match(script, /Write-IgnitionSupportSnapshot -Verdict 'blocked'[\s\S]*childIgnitionBlocker = \$childBlocker/m, 'support snapshot must receive child blocker payload');
+  assert.match(script, /function Fail-Step[\s\S]*if \(-not \$Outcome\)[\s\S]*Get-IgnitionStatusProjection -Phase 'blocked' -Message \$Step[\s\S]*childIgnitionBlocker = \$childBlocker/m, 'current failure must remain primary and retain child evidence');
+  assert.match(script, /Publish-IgnitionTerminalOutcome -Outcome \$Outcome[\s\S]*\$surfacedBlocker = \$Outcome\.blocker/m, 'failure publication and presentation must consume the same adjudicated outcome');
+  assert.match(script, /function Publish-IgnitionTerminalOutcome[\s\S]*Write-IgnitionSupportSnapshot -Verdict \$verdict -Outcome \$Outcome/m, 'support snapshot must consume the same outcome and nested child evidence');
 });
 
 
@@ -215,8 +218,8 @@ test('ignition status preserves destination paths, blocker actions, and non-prim
   assert.match(script, /destinations = \[ordered\]@\{ statusPath = \$ignitionStatusPath; splashPath = \$ignitionSplashPath; logRoot = \(Join-Path \$ignitionProofRoot 'logs'\); transcriptPath = \$ignitionTranscriptPath; supportSnapshotPath = \$ignitionSupportSnapshotPath \}/m, 'status payload must record status, splash, and log destinations');
   assert.match(script, /aria-label="Blocker and operator action"/m, 'splash must reserve browser-visible blocker/operator-action space');
   assert.match(script, /currentStage = 'blocked'/m, 'blocked status must preserve blocked currentStage');
-  assert.match(script, /nextOperatorAction = \$nextOperatorAction/m, 'blocked status must project computed next operator action');
-  assert.match(script, /blocker = \$surfacedBlocker/m, 'blocked status must project surfaced blocker');
+  assert.match(script, /nextOperatorAction = if \(\$Extra\.ContainsKey\('nextOperatorAction'\)\)/m, 'blocked status must preserve adjudicated operator action');
+  assert.match(script, /blocker = if \(\$Extra\.ContainsKey\('blocker'\)\)/m, 'blocked status must preserve adjudicated blocker');
   assert.match(script, /primaryUi = 'splash-status-browser'/m, 'splash/status browser must remain primary UI');
   assert.match(script, /\$visiblePowerShellRequired = \$false/m, 'VISIBLE_POWERSHELL_REQUIRED=False must remain encoded');
 });
@@ -253,7 +256,7 @@ test('ready ignition status marks all launcher stages complete', async () => {
   const script = await readFile(WINDOWS_LAUNCHER_PS1, 'utf8');
   assert.match(script, /\$ready = \$CurrentStageId -eq 'ready'/m, 'ready status must be explicitly detected');
   assert.match(script, /if \(\$ready\) \{\s*'complete'\s*\}/m, 'ready status must mark all stages complete');
-  assert.match(script, /Write-IgnitionStatus -Phase 'ready'[\s\S]*currentStage = 'ready'/m, 'final ready status must request ready stage projection');
+  assert.match(script, /function Complete-IgnitionLaunch[\s\S]*Get-IgnitionStatusProjection -Phase 'ready'[\s\S]*Complete-IgnitionLaunch -Extra @\{ currentStage = 'ready'/m, 'final completion must publish the adjudicated ready stage');
 });
 
 test('status page shows OpenClaw startup state from ignition child logs', async () => {
@@ -294,7 +297,7 @@ test('Windows launcher splash/status handoff reads Battle Bridge supervisor curr
   const script = await readFile(WINDOWS_LAUNCHER_PS1, 'utf8');
   assert.match(script, /\$battleBridgeSupervisorCurrentPath = Join-Path \$canonicalSharedWorkspaceRoot 'status\/battle-bridge-ignition-supervisor-current\.json'[\s\S]*Get-BattleBridgeSupervisorCurrentRecord/m, 'launcher must read supervisor current record from canonical workspace');
   assert.match(script, /Convert-SupervisorRecordToIgnitionStatus[\s\S]*battleBridgeSupervisor = \$SupervisorRecord/m, 'splash payload must project supervisor truth instead of a second independent splash truth');
-  assert.match(script, /if \(\$supervisorStatus -and \(\$supervisorStatus\.trafficLight -eq 'green' -or \$supervisorStatus\.phase -eq 'blocked'\)\)/m, 'green or blocked supervisor truth must override pending splash cards');
+  assert.match(script, /function Resolve-IgnitionStatusProjection[\s\S]*Test-BattleBridgeSupervisorFinalContract[\s\S]*desktop-ignition-service-proof-unproven/m, 'desktop completion must consume the shared current-head service contract');
 });
 
 test('desktop ignition gives eligible control-plane failure one Sovereign Commander repair and one retry', async () => {
@@ -395,4 +398,62 @@ test('Ignition offers exact retained-custody preparation without restart or rele
   assert.doesNotMatch(fn, /Restart-Computer|shutdown\.exe|Stop-Computer|Start-Process\s+[^\n]*powershell/i);
   assert.doesNotMatch(fn, /Invoke-Expression|cmd\.exe|git\s+reset|git\s+clean|git\s+push/i);
   assert.doesNotMatch(fn, /^\s+-(?:or|and)\b/m, 'Windows PowerShell 5.1 must not depend on a binary operator at the start of a continuation line');
+});
+
+// Real WMI/PowerShell 5.1 proof runs only on the existing hosted Windows job.
+// Exercise only the extracted query routine; no watchdog lifecycle is run.
+test('Desktop watchdog WMI projection preserves exact matcher and actual test-host Node metadata', { skip: process.platform !== 'win32' }, async () => {
+  const source = await readFile(new URL('./windows/run-desktop-commander-watchdog-hidden.ps1', import.meta.url), 'utf8');
+  const start = source.indexOf('function Get-CommanderProcesses {'), end = source.indexOf('function Resolve-CommanderPackage {');
+  assert.ok(start >= 0 && end > start);
+  const query = source.slice(start, end);
+  const script = String.raw`$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+${query}
+$script:fixtureRows=@(
+ [pscustomobject]@{FixtureId=1;Name='node.exe';CommandLine='C:\fixture\desktop-commander\dist\index.js remote'},
+ [pscustomobject]@{FixtureId=2;Name='NODE.EXE';CommandLine='C:\fixture\desktop-commander\dist\index.js remote '},
+ [pscustomobject]@{FixtureId=3;Name='powershell.exe';CommandLine='C:\fixture\desktop-commander\dist\index.js remote'},
+ [pscustomobject]@{FixtureId=4;Name='node.exe';CommandLine=$null},
+ [pscustomobject]@{FixtureId=5;Name='node.exe';CommandLine='C:\fixture\another-package\dist\index.js remote'},
+ [pscustomobject]@{FixtureId=6;Name='node.exe';CommandLine='C:\fixture\desktop-commander\other\index.js remote'},
+ [pscustomobject]@{FixtureId=7;Name='node.exe';CommandLine='C:\fixture\desktop-commander\dist\index.js local'},
+ [pscustomobject]@{FixtureId=8;Name='node.exe';CommandLine='C:\fixture\desktop-commander\dist\index.js remotely'}
+)
+$script:fixtureCalls=@();$script:fixtureDenied=$false
+function Get-CimInstance {
+ [CmdletBinding()]param([string]$ClassName,[string]$Filter,[string[]]$Property)
+ $script:fixtureCalls+=,[pscustomobject]@{className=$ClassName;filter=$Filter;properties=($Property -join ',');errorAction=[string]$PSBoundParameters['ErrorAction']}
+ if($script:fixtureDenied){Write-Error 'fixture query refused';return}
+ # Deliberately return non-Node and malformed rows even though filter is set;
+ # the unchanged local predicates must still decide which count contributes.
+ return $script:fixtureRows
+}
+try{
+ $selected=@(Get-CommanderProcesses|ForEach-Object{$_.FixtureId})
+ $script:fixtureDenied=$true
+ $denied=@(Get-CommanderProcesses)
+}finally{Remove-Item Function:\Get-CimInstance -Force}
+# Compare only the existing test-host Node PID; other runner processes may
+# change concurrently. No raw command-line value is returned or printed.
+$testPid=${process.pid}
+$baseline=@(Get-CimInstance Win32_Process -Filter ('ProcessId='+$testPid) -ErrorAction Stop)
+$projected=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -Property Name,CommandLine -ErrorAction Stop|Where-Object{[string]$_.Handle -ceq [string]$testPid})
+$actualParity=($baseline.Count -eq 1 -and $projected.Count -eq 1 -and
+ $baseline[0].Name -eq 'node.exe' -and $projected[0].Name -eq $baseline[0].Name -and
+ -not [string]::IsNullOrWhiteSpace([string]$baseline[0].CommandLine) -and
+ [string]$projected[0].CommandLine -ceq [string]$baseline[0].CommandLine)
+[pscustomobject]@{selected=$selected;deniedCount=$denied.Count;calls=$script:fixtureCalls;actualParity=$actualParity}|ConvertTo-Json -Depth 4 -Compress`;
+  const result = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+    { encoding: 'utf8', shell: false, windowsHide: true, timeout: 20000, maxBuffer: 65536 });
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, result.stderr);
+  const receipt = JSON.parse(result.stdout);
+  assert.deepEqual(receipt.selected, [1, 2]);
+  assert.equal(receipt.deniedCount, 0);
+  assert.deepEqual(receipt.calls, Array.from({ length: 2 }, () => ({
+    className: 'Win32_Process', filter: "Name='node.exe'", properties: 'Name,CommandLine', errorAction: 'SilentlyContinue',
+  })));
+  assert.equal(receipt.actualParity, true);
 });

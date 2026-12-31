@@ -1,3 +1,4 @@
+import { guardGitHubFetch, GithubFetchGuardError } from './githubApiFetchGuardV1.mjs';
 import { createHash } from 'node:crypto';
 import { types } from 'node:util';
 import { bindMailboxRotationOwnerControlCandidateV2 } from './canonicalMailboxRotationOwnerControlV2.mjs';
@@ -366,6 +367,7 @@ async function collectPublicActions(get, mainHead, activationHead, deadline) {
   requireValue(false, 'OWNER_CONTROL_PUBLIC_TRANSCRIPT_BOUND');
 }
 function failure(error) {
+  if (error instanceof GithubFetchGuardError) return held('OWNER_CONTROL_' + error.code);
   const message = error?.message;
   return held(internalErrors.has(error) && typeof message === 'string' && /^OWNER_CONTROL_[A-Z0-9_]{1,100}$/.test(message)
     ? message : 'OWNER_CONTROL_GITHUB_READ_FAILED');
@@ -520,7 +522,7 @@ function makeReader(fetchImpl, production) {
   }
   return Object.freeze({ read, recheck, recognized, readPublicDrainInputs });
 }
-const live = makeReader(liveFetch, true);
+const live = makeReader(guardGitHubFetch({ repository: REPO, baseFetcher: liveFetch }), true);
 export const readMailboxRotationOwnerControlGitHubV2 = live.read;
 export const recheckMailboxRotationOwnerControlGitHubV2 = live.recheck;
 export const isAuthenticatedMailboxRotationOwnerControlGitHubV2 = live.recognized;

@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>O'Neill Cylinder Background Preview</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #0a0a1a;
+            font-family: system-ui, sans-serif;
+            color: #e0faff;
+        }
+        h1 {
+            text-align: center;
+            margin-bottom: 10px;
+        }
+        .info {
+            text-align: center;
+            color: #aad0db;
+            margin-bottom: 20px;
+        }
+        canvas {
+            border: 4px solid #396070;
+            border-radius: 8px;
+            max-width: 100%;
+            display: block;
+            margin: 0 auto;
+            box-shadow: 0 0 30px rgba(93, 230, 255, 0.3);
+        }
+    </style>
+</head>
+<body>
+    <h1>O'Neill Cylinder Interior View</h1>
+    <p class="info">Spatial Workspace Background Preview (3072×954)</p>
+    <canvas id="preview"></canvas>
+
+    <script>
+        const canvas = document.getElementById('preview');
+        const ctx = canvas.getContext('2d');
+
+        // Set to actual resolution
+        canvas.width = 3072;
+        canvas.height = 954;
+
+        function drawOncylinderBackground(ctx) {
+            // Deep space gradient background
+            const gradient = ctx.createRadialGradient(1536, 477, 0, 1536, 477, 2000);
+            gradient.addColorStop(0, '#0a0a1a');
+            gradient.addColorStop(0.5, '#050510');
+            gradient.addColorStop(1, '#020206');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, 3072, 954);
+
+            // Stars with varying sizes for depth
+            const stars = [
+                {x: 0.12, y: 0.15, size: 2}, {x: 0.34, y: 0.22, size: 1}, {x: 0.67, y: 0.08, size: 3},
+                {x: 0.89, y: 0.19, size: 1}, {x: 0.23, y: 0.45, size: 2}, {x: 0.56, y: 0.33, size: 1},
+                {x: 0.78, y: 0.51, size: 2}, {x: 0.45, y: 0.67, size: 1}, {x: 0.91, y: 0.72, size: 3},
+                {x: 0.15, y: 0.81, size: 2}, {x: 0.62, y: 0.89, size: 1}, {x: 0.38, y: 0.94, size: 2}
+            ];
+            ctx.fillStyle = '#ffffff';
+            for (const star of stars) {
+                const x = star.x * 3072, y = star.y * 954;
+                ctx.globalAlpha = 0.6 + star.size * 0.1;
+                ctx.beginPath();
+                ctx.arc(x, y, star.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1.0;
+
+            // Earth glow on horizon (bottom)
+            const earthGlow = ctx.createLinearGradient(0, 874, 0, 954 + 120);
+            earthGlow.addColorStop(0, 'rgba(0, 100, 200, 0.3)');
+            earthGlow.addColorStop(0.4, 'rgba(0, 150, 255, 0.15)');
+            earthGlow.addColorStop(1, 'rgba(0, 200, 255, 0)');
+            ctx.fillStyle = earthGlow;
+            ctx.fillRect(0, 874, 3072, 160);
+
+            // Earth curve at bottom edge
+            ctx.beginPath();
+            ctx.arc(1536, 954 + 2000, 2000, Math.atan2(-2000 - 100, 0), Math.PI - Math.atan2(-2000 - 100, 0));
+            ctx.strokeStyle = 'rgba(65, 134, 242, 0.4)';
+            ctx.lineWidth = 8;
+            ctx.stroke();
+
+            // Window frames along cylinder curve (left and right sides)
+            const windowYs = [180, 380, 580, 780];
+            for (const panelY of windowYs) {
+                // Left window frame
+                ctx.strokeStyle = '#2a4a5a';
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.moveTo(60, panelY - 40);
+                ctx.lineTo(120, panelY - 40);
+                ctx.lineTo(120, panelY + 40);
+                ctx.lineTo(60, panelY + 40);
+                ctx.closePath();
+                ctx.stroke();
+
+                // Right window frame
+                ctx.beginPath();
+                ctx.moveTo(3072 - 60, panelY - 40);
+                ctx.lineTo(3072 - 120, panelY - 40);
+                ctx.lineTo(3072 - 120, panelY + 40);
+                ctx.lineTo(3072 - 60, panelY + 40);
+                ctx.closePath();
+                ctx.stroke();
+
+                // Window pane highlights (glass reflection)
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+                ctx.fillRect(64, panelY - 36, 52, 72);
+                ctx.fillRect(3072 - 116, panelY - 36, 52, 72);
+            }
+
+            // Structural ribbing (faint lines showing cylinder structure)
+            ctx.strokeStyle = 'rgba(42, 74, 90, 0.2)';
+            ctx.lineWidth = 2;
+            for (let x = 0; x < 3072; x += 614) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, 954);
+                ctx.stroke();
+            }
+        }
+
+        // Draw the background
+        drawOncylinderBackground(ctx);
+
+        // Add a semi-transparent overlay showing where panels would go
+        ctx.fillStyle = 'rgba(7, 27, 41, 0.3)';
+        ctx.strokeStyle = '#396070';
+        ctx.lineWidth = 2;
+
+        // Left panel (settings)
+        ctx.fillRect(40, 92, 758, 822);
+        ctx.strokeRect(40, 92, 758, 822);
+
+        // Center panel (window capture)
+        ctx.fillStyle = 'rgba(7, 27, 41, 0.3)';
+        ctx.fillRect(842, 92, 1388, 822);
+        ctx.strokeRect(842, 92, 1388, 822);
+
+        // Right panel (tools)
+        ctx.fillRect(2274, 92, 758, 822);
+        ctx.strokeRect(2274, 92, 758, 822);
+    </script>
+</body>
+</html>

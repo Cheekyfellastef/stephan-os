@@ -44,7 +44,7 @@ const capturedReadAdapters = {
   'shared/agents/sovereignFileMoveV1.mjs': 'edb13d36cbe7c74d27834069d803601f13493919f0d6409fbb2ba1c82fc6a910',
   'shared/agents/sovereignPdfWriteV1.mjs': '90c5e0ecb3d1fdc354af1dbedcd04c24a2910e3fedb3277aa838168214164330',
 };
-const capturedProcessAdapterSha256 = 'c0e7d5e221ec5dc3c5579c6dd88a45cde393bc2484984ea4bfdd0c11e1e3549f';
+const capturedProcessAdapterSha256 = '37fa942b83cac187e3cfba55cab5057471c43d5630ba44a78c078d1bd6740cf3';
 for (const target of requiredRoots) if (!members.has(target)) missing.push({ role: 'profile-root', target });
 // Checking all admitted JS members also covers a newly reachable import in a
 // packaged library outside the previous selected-root traversal. This cannot
@@ -175,10 +175,10 @@ if (!maintenance) {
   // exception is limited to the production Windows fixed profile. Changed gates
   // must be reassessed; an optional-looking pathname is never a generic bypass.
   const applicabilityPins = {
-  "scripts/sovereign-commander-http.mjs": "16a84f0faf52bbaffd74c73088161937e69cb8ca1f5e8da1ff144addf91b2981",
-  "scripts/sovereign-fixed-runtime-parent-v1.mjs": "e999aa177ace3f77b5ace753d340e87df5b3c748176d2cceb8efde48ab1ad87a",
-  "shared/agents/sovereignMaintenanceAdmissionV1.mjs": "e16f81e0bdd86a5878e380901f5302c65ac9c19028fd675cef2c6b1e506de228",
-  "scripts/windows/SovereignFixedRuntimeHostV1.cs": "24f03a18fc7b81e807fc9c2ef0bfbafa205c2de871d55aad15c127b1b433812c"
+  "scripts/sovereign-commander-http.mjs": "f7d1d3289338136e638aacb7adc65ca1d941de33851399858731a9b796235266",
+  "scripts/sovereign-fixed-runtime-parent-v1.mjs": "fee0020db12b66f3870a19af3b7108e45bf69327ade9bc95acdc712ec26f774b",
+  "shared/agents/sovereignMaintenanceAdmissionV1.mjs": "43e8549cdfe07ccc944afbe5dc52d87e41146db021e6ff9997bf4b559b590888",
+  "scripts/windows/SovereignFixedRuntimeHostV1.cs": "5f3212ad8918673515299980b43e9d8bdb93646e64f6cf1fef427166f5b0cb5e"
 };
   let scopeProven = true;
   for (const [file, pin] of Object.entries(applicabilityPins)) {
@@ -187,6 +187,10 @@ if (!maintenance) {
       scopeProven = false; missing.push({ file, fixedProfileApplicabilityUnproven: true });
     }
   }
+  // The pinned handoff verifier's sole Worker target is its own packaged module.
+  // It runs only the already imported canonical source observation; the main
+  // entry guard excludes creating a second listener/owner from the Worker.
+  if (scopeProven) edge('scripts/sovereign-commander-http.mjs', './sovereign-commander-http.mjs', 'runtime-worker');
   coverage.push({ file: 'scripts/sovereign-commander-http.mjs',
     target: 'scripts/sovereign-commander-stephanos-repair.mjs', role: 'conditional-exec',
     profile: 'production-windows-fixed-runtime',

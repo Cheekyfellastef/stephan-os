@@ -1,14 +1,13 @@
 {
-  "name": "Capability Radar",
+  "name": "Capability Discovery",
   "icon": "📡",
   "entry": "../stephanos/dist/index.html?surface=capability-radar&destination=capability-radar",
   "type": "system",
   "packaging": "classic-static",
-  "description": "Scans free/open-source ecosystems for useful capabilities Stephanos could adopt later.",
+  "description": "Explore curated apps, open-source projects, AI tools, VR examples and 3D assets for Stephanos.",
   "launcherBadges": [
-    "Read-only",
-    "Seeded discovery",
-    "Operator approval"
+    "Curated sources",
+    "Browse and search"
   ],
-  "launcherActionLabel": "Open Radar"
+  "launcherActionLabel": "Open Discovery"
 }

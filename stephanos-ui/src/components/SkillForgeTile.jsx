@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import CollapsiblePanel from './CollapsiblePanel';
 import ConversationLearningJourney from './ConversationLearningJourney.jsx';
-import { requestStephanosBackend } from '../../../shared/runtime/backendClient.mjs';
+import { useSharedWorkspaceDashboardFeed } from '../hooks/useSharedWorkspaceDashboardFeed.js';
 import { SEED_SKILL_CANDIDATES } from '../../../shared/skill-forge/seedSkillCandidates.mjs';
 import { buildSkillReviewHandoff, filterSkillCandidates, getSkillPermissionLabel, getSkillRiskLabel, getSkillStatusLabel } from '../../../shared/skill-forge/skillForgeSchema.mjs';
 import { buildSkillTransferAssessmentV1, deriveSkillGrowthObservatoryV1, SKILL_TRANSFER_ACTORS } from '../../../shared/skill-forge/skillGrowthProjectionV1.mjs';
@@ -25,8 +25,6 @@ function isHostedBrowserSurface() {
   return window.location.protocol === 'https:' && !['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(host);
 }
 function SkillForgeObservatory({ runtimeStatusModel }) {
-  const [feed, setFeed] = useState(null);
-  const [refreshState, setRefreshState] = useState('CONNECTING');
   const [filter, setFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(SEED_SKILL_CANDIDATES[0]?.id || '');
   const [copyState, setCopyState] = useState('');
@@ -42,28 +40,7 @@ function SkillForgeObservatory({ runtimeStatusModel }) {
     bridgeUrl: localTarget,
     homeNodeBridge: runtimeStatusModel?.runtimeContext?.homeNodeBridge || null,
   }), [hostedTarget, localTarget, runtimeStatusModel?.runtimeContext?.homeNodeBridge]);
-  useEffect(() => {
-    let cancelled = false;
-    let timer = null;
-    async function refresh() {
-      try {
-        const response = await requestStephanosBackend({
-          path: '/api/shared-workspace/dashboard-feed?scope=full-history',
-          runtimeContext, timeoutMs: 10000,
-        });
-        if (!cancelled) {
-          setFeed(response.json || null);
-          setRefreshState(response.json ? 'RECEIVED' : 'NO_RESPONSE');
-        }
-      } catch (_error) {
-        if (!cancelled) { setFeed(null); setRefreshState('OFFLINE'); }
-      } finally {
-        if (!cancelled && typeof window !== 'undefined') timer = window.setTimeout(refresh, 30000);
-      }
-    }
-    void refresh();
-    return () => { cancelled = true; if (timer != null && typeof window !== 'undefined') window.clearTimeout(timer); };
-  }, [runtimeContext]);
+  const { feed, state: refreshState } = useSharedWorkspaceDashboardFeed(runtimeContext, { scope: 'full-history', timeoutMs: 10000, intervalMs: 30000 });
 
   const view = useMemo(() => deriveSkillGrowthObservatoryV1({
     payload: feed || {}, seedSkills: SEED_SKILL_CANDIDATES, runtimeStatusModel,
@@ -104,10 +81,16 @@ function SkillForgeObservatory({ runtimeStatusModel }) {
       <div className="skill-metrics">
         <article><span>Seed proposals</span><strong>{view.summary.proposals}</strong><small>Not installed skills</small></article>
         <article><span>Learning events</span><strong>{view.summary.witnessedLearning}</strong><small>Typed events in history</small></article>
+        <article><span>Sovereign draft skills</span><strong>{view.summary.sovereignDrafts}</strong><small>Not executable or activated</small></article>
         <article><span>Lessons qualified</span><strong>{view.summary.verifiedLessons}</strong><small>Passed exam + proof</small></article>
         <article><span>Published skill records</span><strong>{view.summary.publishedSkillRecords}</strong><small>Verified provenance schema</small></article>
         <article><span>Active recipients</span><strong>{view.summary.provenActiveTargets}</strong><small>Exact target runtime receipts</small></article>
       </div>
+      <section className="skill-panel" data-testid="skill-forge-sovereign-growth">
+        <div className="skill-section-head"><div><span className="skill-kicker">SOVEREIGN COMMANDER · REAL BUILD FEED</span><h3>Guarded skill conjuration</h3></div><span>Source: {view.summary.sovereignStatusTruth}</span></div>
+        <p>Live draft packets: <strong>{view.summary.sovereignDrafts}</strong> · Sovereign's own unmet abilities: <strong>{view.summary.sovereignNativeGaps}</strong> · Remote Commander parity gaps: <strong>{view.summary.sovereignParityGaps}</strong></p>
+        <p className="skill-truth-note">Source records come from canonical goal #2573. The blueprint vault shows these as non-installed drafts. Missing or stale data never proves completion. Actual construction, review, permission and runtime acceptance stay on the existing guarded build path.</p>
+      </section>
       <ConversationLearningJourney
         placement="skill-forge"
         uplift={conversationUplift}
@@ -160,7 +143,7 @@ function SkillForgeObservatory({ runtimeStatusModel }) {
         <p className="skill-truth-note">Intake is review-only. No marketplace install, executable shell, automatic approval, new authority, global OpenClaw propagation or Battle Bridge activation is enabled. OpenClaw Local is the only initial candidate recipient.</p>
       </section>
       <section className="skill-panel">
-        <div className="skill-section-head"><div><span className="skill-kicker">CANDIDATE LIBRARY</span><h3>Skill blueprint vault</h3></div><span>{filtered.length} of {view.skillCandidates.length} seeds</span></div>
+        <div className="skill-section-head"><div><span className="skill-kicker">CANDIDATE LIBRARY</span><h3>Skill blueprint vault</h3></div><span>{filtered.length} of {view.skillCandidates.length} proposals</span></div>
         <div className="skill-filters" aria-label="Filter skill candidates">
           {FILTERS.map(value => <button type="button" key={value} className={filter === value ? 'selected' : ''} onClick={() => setFilter(value)}>{value.replaceAll('-', ' ')}</button>)}
         </div>

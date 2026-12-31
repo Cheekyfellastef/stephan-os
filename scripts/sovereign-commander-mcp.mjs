@@ -21,6 +21,14 @@ import { createSovereignProcessSessionsV1 } from '../shared/agents/sovereignProc
 import { createSovereignFeedbackIntakeV1, SOVEREIGN_FEEDBACK_OPERATION_IDS_V1 } from '../shared/agents/sovereignFeedbackIntakeV1.mjs';
 import { runSovereignPdfWriteV1 } from '../shared/agents/sovereignPdfWriteV1.mjs';
 import {
+  CORE_REPAIR_CONTINUATION_INPUT_SCHEMA_V1,
+  captureCoreRepairContinuationV1,
+  captureCoreRepairContinuationStatusV1,
+  captureCoreRepairStatusRequestV1,
+  captureCoreRepairPrepareRequestV1,
+  sameCoreRepairContinuationV1,
+} from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
+import {
   STEPHANOS_EXECUTION_SURFACE,
   buildStephanosExecutionCommandEnvelopeV1,
   buildStephanosExecutionSurfaceCatalogV1,
@@ -42,7 +50,7 @@ export const SOVEREIGN_COMMANDER_INSPECTION_ACTIONS = Object.freeze([
 
 const SEARCH_SESSION_TOOLS = Object.freeze(['start_search', 'get_more_search_results', 'stop_search', 'list_searches']);
 const HISTORY_TOOLS = Object.freeze(['get_usage_stats', 'get_recent_tool_calls', 'get_tool_result', 'list_remote_tool_calls']);
-const PROCESS_SESSION_TOOLS = Object.freeze(['start_process', 'cancel_process_session', 'read_process_output', 'list_sessions']);
+const PROCESS_SESSION_TOOLS = Object.freeze(['start_process', 'interact_with_process', 'cancel_process_session', 'read_process_output', 'list_sessions']);
 const PRIVATE_SESSION_TOOLS = Object.freeze([...SEARCH_SESSION_TOOLS, ...HISTORY_TOOLS, ...PROCESS_SESSION_TOOLS,
   'set_config_value', 'move_file', 'copy_file_content', 'get_file_hash', 'submit_feedback', 'write_pdf']);
 const PRIVATE_READ_ANNOTATIONS = Object.freeze({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
@@ -333,10 +341,18 @@ const TOOLS = Object.freeze([
   {
     name: 'start_process',
     title: 'Start a fixed read-only diagnostic session',
-    description: 'Start only status-recovery-mesh or status-worker-watchdog as a bounded private process session. Returns observed direct-child launch state; output can be read separately before exit. No commands, arguments, environment, input, arbitrary PIDs or repair actions are accepted. This does not prove descendant or maintenance custody release.',
+    description: 'Start only status-recovery-mesh or status-worker-watchdog as a bounded private process session. Set awaitDecision to wait for one run or skip decision within the existing timeout. Returns observed direct-child launch state; output can be read separately before exit. No commands, arguments, environment, shell input, arbitrary PIDs or repair actions are accepted. This does not prove descendant or maintenance custody release.',
     inputSchema: { type: 'object', additionalProperties: false, required: ['profile'],
-      properties: { profile: { type: 'string', enum: ['status-recovery-mesh', 'status-worker-watchdog'] } } },
+      properties: { profile: { type: 'string', enum: ['status-recovery-mesh', 'status-worker-watchdog'] }, awaitDecision: { type: 'boolean', default: false } } },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'interact_with_process',
+    title: 'Answer a pending diagnostic',
+    description: 'Submit one run or skip decision to an owned diagnostic started with awaitDecision. Read its output and exit state to verify what happened.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['sessionId', 'decision'],
+      properties: { sessionId: { type: 'string', maxLength: 128 }, decision: { type: 'string', enum: ['run', 'skip'] } } },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
     name: 'read_process_output',
@@ -387,6 +403,22 @@ const TOOLS = Object.freeze([
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
+    name: 'maintenance_request_prepare',
+    title: 'Prepare one retained Core maintenance identity',
+    description: 'Atomically retain one exact Core repair identity in the existing authenticated maintenance owner before any executable delivery. Fixed metadata preparation only; does not launch, release custody, retry execution or grant runtime authority.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['continuation'],
+      properties: { continuation: CORE_REPAIR_CONTINUATION_INPUT_SCHEMA_V1 } },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'maintenance_request_status',
+    title: 'Observe an original Core maintenance request',
+    description: 'Read the authenticated owner history for one exact retained Core repair identity, or its current fixed Core slot. Historical execution, custody release and current admission are separate facts. No caller paths, processes, receipts or mutation authority.',
+    inputSchema: { type: 'object', additionalProperties: false,
+      properties: { continuation: CORE_REPAIR_CONTINUATION_INPUT_SCHEMA_V1 } },
+    annotations: PRIVATE_READ_ANNOTATIONS,
+  },
+  {
     name: 'maintenance_action',
     title: 'Run fixed Stephanos maintenance action',
     description: 'Run one source-controlled maintenance action from the Sovereign Commander fixed registry.',
@@ -395,6 +427,7 @@ const TOOLS = Object.freeze([
       additionalProperties: false,
       required: ['actionId'],
       properties: {
+        coreContinuation: CORE_REPAIR_CONTINUATION_INPUT_SCHEMA_V1,
         actionId: {
           type: 'string',
           enum: [
@@ -409,6 +442,7 @@ const TOOLS = Object.freeze([
             'publish-controller-activity',
             'repair-ui-4173',
             'prepare-spatial-workspace',
+            'reviewer-install-preflight',
             'restart-stephanos-runtime',
             'status-recovery-mesh',
             'status-worker-watchdog',
@@ -545,6 +579,12 @@ function payloadForTool(name, args = {}) {
     return { actionId: 'starfield-vr-telemetry-archive', offset: args.offset, limit: args.limit };
   }
   if (name === 'maintenance_action') {
+    if (args.actionId === 'reviewer-install-preflight') {
+      if (typeof args.expectedMain !== 'string' || !/^[a-f0-9]{40}$/.test(args.expectedMain)
+          || Object.keys(args).some(key => !['actionId', 'expectedMain'].includes(key)))
+        throw new Error('REVIEWER_PREFLIGHT_FIXED_SCOPE_REQUIRED');
+      return { actionId: args.actionId, expectedMain: args.expectedMain };
+    }
     if (args.actionId === 'prepare-spatial-workspace') {
       if (Object.keys(args).some(key => !['actionId', 'expectedMain'].includes(key)))
         throw new Error('SPATIAL_PREPARE_FIXED_SCOPE_REQUIRED');
@@ -600,6 +640,8 @@ export function createSovereignCommanderMcpHandler({
   repoRoot = defaultRepoRoot(),
   executor = executeSovereignCommanderCommandV1,
   withMaintenanceOwner,
+  readMaintenanceRequestStatus,
+  prepareMaintenanceRequest,
   now = () => new Date().toISOString(),
   searchSessionsFactory = createSovereignSearchSessionsV1,
   sessionHistoryFactory = createSovereignMcpSessionHistoryV1,
@@ -717,11 +759,48 @@ export function createSovereignCommanderMcpHandler({
     if (method === 'tools/call') {
       if (!toolsListed) return asTextResult({ ok: false, blocker: 'MCP_TOOLS_LIST_REQUIRED' }, true);
       const name = text(params.name);
+      if (name === 'maintenance_request_status' || name === 'maintenance_request_prepare') {
+        const prepare = name === 'maintenance_request_prepare';
+        const ownerOperation = prepare ? prepareMaintenanceRequest : readMaintenanceRequestStatus;
+        if (!request || message.transportKind !== 'authenticated-http-jsonrpc'
+          || message.transportAuthenticated !== true || typeof ownerOperation !== 'function')
+          return asTextResult({ ok: false, blocker: 'SOVEREIGN_MAINTENANCE_REQUEST_STATUS_PRIVATE_OWNER_REQUIRED' }, true);
+        const query = (prepare ? captureCoreRepairPrepareRequestV1 : captureCoreRepairStatusRequestV1)(
+          params.arguments === undefined ? {} : params.arguments);
+        if (!query)
+          return asTextResult({ ok: false, blocker: 'SOVEREIGN_MAINTENANCE_REQUEST_STATUS_ARGUMENTS_INVALID' }, true);
+        try {
+          const status = captureCoreRepairContinuationStatusV1(await ownerOperation(query));
+          if (!status || (query.continuation
+            && !sameCoreRepairContinuationV1(query.continuation, status.continuation)))
+            return asTextResult({ ok: false, blocker: 'SOVEREIGN_MAINTENANCE_REQUEST_STATUS_RECEIPT_INVALID' }, true);
+          return asTextResult(status, status.ok !== true);
+        } catch {
+          return asTextResult({ ok: false, blocker: 'SOVEREIGN_MAINTENANCE_REQUEST_STATUS_UNAVAILABLE' }, true);
+        }
+      }
       const operation = operationForTool(name);
       if (!operation) return asTextResult({ ok: false, blocker: 'UNKNOWN_TOOL', tool: name }, true);
       let args = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
         ? params.arguments
         : {};
+      let coreContinuation = null;
+      if ('coreContinuation' in args) {
+        // The new protocol is a closed sibling of executable payload. Capture
+        // data properties before any await; never let a rejected tuple fall
+        // back to a newly generated legacy session request.
+        const descriptor = Object.getOwnPropertyDescriptor(args, 'coreContinuation');
+        const action = Object.getOwnPropertyDescriptor(args, 'actionId');
+        coreContinuation = descriptor && Object.hasOwn(descriptor, 'value')
+          ? captureCoreRepairContinuationV1(descriptor.value) : null;
+        const privateRequest = request && (message.transportKind === 'local-stdio-mcp'
+          || (message.transportKind === 'authenticated-http-jsonrpc' && message.transportAuthenticated === true));
+        if (name !== 'maintenance_action' || !privateRequest || !coreContinuation
+          || Object.getPrototypeOf(args) !== Object.prototype || Reflect.ownKeys(args).length !== 2
+          || !action || !Object.hasOwn(action, 'value') || action.value !== coreContinuation.actionId)
+          return asTextResult({ ok: false, blocker: 'SOVEREIGN_CORE_REPAIR_CORRELATION_INVALID' }, true);
+        args = Object.freeze({ actionId: action.value });
+      }
       if (PRIVATE_SESSION_TOOLS.includes(name)) {
         const privateRequest = request && (message.transportKind === 'local-stdio-mcp'
           || (message.transportKind === 'authenticated-http-jsonrpc' && message.transportAuthenticated === true));
@@ -760,9 +839,9 @@ export function createSovereignCommanderMcpHandler({
       const envelope = buildStephanosExecutionCommandEnvelopeV1({
         catalog,
         surface: STEPHANOS_EXECUTION_SURFACE.SOVEREIGN_COMMANDER,
-        actionId: `mcp-${session.sessionId}-${randomUUID()}`,
-        missionId: `mcp-session-${session.sessionId}`,
-        relatedIssue: PRIVATE_SESSION_TOOLS.includes(name) ? '#2573' : '#2519',
+        actionId: coreContinuation?.requestId || `mcp-${session.sessionId}-${randomUUID()}`,
+        missionId: coreContinuation?.missionId || `mcp-session-${session.sessionId}`,
+        relatedIssue: coreContinuation?.relatedIssue || (PRIVATE_SESSION_TOOLS.includes(name) ? '#2573' : '#2519'),
         operation,
         targetPaths,
         payload: payloadForTool(name, args),
@@ -775,7 +854,8 @@ export function createSovereignCommanderMcpHandler({
       });
       const isCoreRepair = name === 'maintenance_action' && args.actionId === 'repair-core-publication-directories';
       if (!isCoreRepair) {
-        const result = await invokeExecutor(envelope, { repoRoot, routeProof, withMaintenanceOwner }, name, message);
+        const result = await invokeExecutor(envelope, { repoRoot, routeProof, withMaintenanceOwner,
+          ...(coreContinuation ? { coreContinuation } : {}) }, name, message);
         return asTextResult(result, result?.ok !== true);
       }
       if (!request || !(typeof message.id === 'string' || Number.isSafeInteger(message.id))

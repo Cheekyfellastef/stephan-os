@@ -22,7 +22,6 @@ $workerWatchdogTask = 'Stephanos Mission Orchestrator Worker Watchdog'
 $outboundBeaconTask = 'Stephanos Battle Bridge Outbound Health Beacon'
 $backendTask = 'Stephanos Battle Bridge Backend'
 $openClawGatewayTask = 'OpenClaw Gateway'
-$openClawGatewayPath = Join-Path $env:USERPROFILE '.openclaw\gateway.cmd'
 
 
 function Resolve-IdentitySid([string]$Identity) {
@@ -65,7 +64,7 @@ function Get-FixedTaskSpec([string]$TaskName) {
         return [pscustomobject]@{ taskName = $backendTask; expectedExecute = $wscriptExe; expectedArguments = ('//B //NoLogo "{0}" backend' -f $canonicalLauncher) }
     }
     if ($TaskName -eq $openClawGatewayTask) {
-        return [pscustomobject]@{ taskName = $openClawGatewayTask; expectedExecute = $openClawGatewayPath; expectedArguments = '' }
+        return [pscustomobject]@{ taskName = $openClawGatewayTask; expectedExecute = $wscriptExe; expectedArguments = ('//B //NoLogo "{0}" openclaw-gateway' -f $canonicalLauncher) }
     }
     throw 'Only canonical fixed Battle Bridge tasks are supported.'
 }

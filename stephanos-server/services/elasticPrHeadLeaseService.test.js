@@ -1481,3 +1481,24 @@ test('publication failure terminal receipt follows the observed failure clock', 
   assert.deepEqual(receipts.map(r => r.state), ['queued', 'failed']);
   assert.ok(Date.parse(receipts[1].timestampUtc) >= failedAt, 'failure reused the admission snapshot clock');
 });
+
+test('canonical aggregate retains the configured native-host hold without fallback or publication', async () => {
+  const candidate=mission(1802,2096,HEAD_A);
+  const calls=[];
+  const result=await dispatchElasticGoalBuildsFromCanonicalMain(admission([candidate]),{
+    testOnly:true, now:NOW, paths:PATHS, nativeProgrammeConstructionHost:null,
+    readProgrammeProjection:async()=>({machineryInventory:{sourceHead:SOURCE}}),
+    readCapacityRouting:async()=>({}),
+    readSourceMutationLease:async()=>({ok:true,present:false}),
+    readExecutionReceiptHistory:async()=>({ok:true,receipts:[], latestReceipt:null}),
+    appendExecutionReceipt:async()=>{calls.push('intent');return {ok:true};},
+    isActionInFlight:async()=>false,
+    claimSourceMutationLease:async()=>{calls.push('unguarded-fallback');return {ok:true};},
+    publishWorkerAction:async()=>{calls.push('publish');return {published:true};},
+    resolveCapacityCandidates:()=>[],
+  });
+  assert.equal(result.dispatchCount,0);
+  assert.equal(result.prHeadLease.classification,'ELASTIC_PR_HEAD_LEASE_CLAIM_BLOCKED');
+  assert.equal(result.prHeadLease.held[0].reason,'NATIVE_PROGRAMME_CONSTRUCTION_HOST_UNAVAILABLE');
+  assert.deepEqual(calls,['intent']);
+});

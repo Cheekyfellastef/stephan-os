@@ -5,6 +5,9 @@ import {
   STARFIELD_VR_LAUNCH_ACTIONS,
   STARFIELD_VR_LAUNCH_EVIDENCE_VERDICT,
   STARFIELD_VR_LAUNCH_SCHEMA,
+  STARFIELD_VR_PROVIDER_QUALIFICATION_SCHEMA,
+  inspectStarfield2VrNativeQualification,
+  starfield2VrQualificationBlockers,
   evaluateStarfieldVrLaunch,
 } from './starfieldVrLaunchPolicy.mjs';
 
@@ -134,4 +137,102 @@ test('a merely present dxgi.dll is not enough without verified evidence', () => 
   profile.evidence.verdict = 'UNVERIFIED';
   const result = evaluateStarfieldVrLaunch(profile, mutarObservations());
   assert.ok(result.blockers.includes('verified-launch-evidence-missing'));
+});
+
+function starfield2VrFixture() {
+  const profile = mutarProfile();
+  const observations = mutarObservations();
+  const loaderPath = profile.game.installationRoot + '\\openxr_loader.dll';
+  profile.selectedProvider = 'starfield2vr';
+  Object.assign(profile.game, { executableSha256: hash('a'), version: '1.16.244', distribution: 'steam' });
+  profile.provider = {
+    repository: 'Kingmemarley/Starfield2VR',
+    version: 'v1.3.0', candidateDigest: hash('d'),
+    files: [
+      { role: 'injection-proxy', path: proxyPath, sha256: hash('e') },
+      { role: 'openxr-loader', path: loaderPath, sha256: hash('f') },
+    ],
+  };
+  profile.provider.qualification = {
+    schemaVersion: STARFIELD_VR_PROVIDER_QUALIFICATION_SCHEMA,
+    verdict: 'STARFIELD_VR_PROVIDER_QUALIFIED', provider: 'starfield2vr',
+    repository: 'Kingmemarley/Starfield2VR', version: 'v1.3.0', candidateDigest: hash('d'),
+    gameExecutableSha256: hash('a'), gameVersion: '1.16.244', distribution: 'steam',
+    openxrRuntime: 'meta', transport: 'meta-air-link',
+    files: profile.provider.files.map(({ role, sha256 }) => ({ role, sha256 })),
+    checks: { compatibility: true, dependencies: true, localPatches: true, startup: true, saveLoad: true, rollback: true },
+    verifiedAtUtc: '2026-12-01T10:00:00Z', evidencePacketSha256: hash('c'),
+  };
+  observations.providerFiles = profile.provider.files.map(({ path, sha256 }) => ({ path, sha256, exists: true }));
+  observations.gameExecutable = { path: gamePath, sha256: hash('a'), exists: true, version: '1.16.244' };
+  observations.gameDistribution = 'steam';
+  return { profile, observations };
+}
+
+test('Starfield2VR identity matching does not grant unauthenticated launch authority or inherit MutaR readiness', () => {
+  const { profile, observations } = starfield2VrFixture();
+  assert.deepEqual(starfield2VrQualificationBlockers({
+    version: profile.provider.version, candidateDigest: profile.provider.candidateDigest,
+    files: profile.provider.files, gameExecutableSha256: profile.game.executableSha256,
+    gameVersion: profile.game.version, distribution: profile.game.distribution,
+    qualification: profile.provider.qualification,
+  }), []);
+  assert.notEqual(STARFIELD_VR_LAUNCH_ACTIONS.STARFIELD2VR, STARFIELD_VR_LAUNCH_ACTIONS.MUTAR_OPENXR);
+  // Even a completely self-consistent file with every claimed check set true
+  // is not authenticated evidence from the existing native qualification owner.
+  profile.provider.qualification.nativeAuthorityVerified = true;
+  const result = evaluateStarfieldVrLaunch(profile, observations);
+  assert.equal(result.ok, false);
+  assert.equal(result.action, STARFIELD_VR_LAUNCH_ACTIONS.BLOCKED);
+  assert.ok(result.blockers.includes('starfield2vr-native-qualification-unavailable'));
+  assert.equal(inspectStarfield2VrNativeQualification({ nativeAuthorityVerified: true, qualification: profile.provider.qualification }).ok, false);
+  const relabelled = mutarProfile();
+  relabelled.selectedProvider = 'starfield2vr';
+  const rejected = evaluateStarfieldVrLaunch(relabelled, mutarObservations());
+  assert.equal(rejected.ok, false);
+  assert.ok(rejected.blockers.includes('starfield2vr-qualification-missing'));
+  assert.ok(rejected.blockers.includes('starfield2vr-repository-mismatch'));
+});
+
+test('Starfield2VR qualification binds candidate, actual game, files and each native proof', () => {
+  for (const [field, value, blocker] of [
+    ['provider', 'mutar-openxr', 'starfield2vr-qualification-provider-mismatch'],
+    ['version', 'v1.2.0', 'starfield2vr-qualification-version-mismatch'],
+    ['candidateDigest', hash('0'), 'starfield2vr-qualification-candidate-mismatch'],
+    ['gameExecutableSha256', hash('0'), 'starfield2vr-qualification-game-mismatch'],
+    ['gameVersion', '1.16.236', 'starfield2vr-qualification-game-version-mismatch'],
+    ['distribution', 'gamepass', 'starfield2vr-qualification-distribution-mismatch'],
+    ['openxrRuntime', 'vdxr', 'starfield2vr-qualification-runtime-mismatch'],
+    ['evidencePacketSha256', '', 'starfield2vr-qualification-evidence-missing'],
+    ['verifiedAtUtc', '2099-01-01T00:00:00Z', 'starfield2vr-qualification-time-invalid'],
+  ]) {
+    const { profile, observations } = starfield2VrFixture();
+    profile.provider.qualification[field] = value;
+    assert.ok(evaluateStarfieldVrLaunch(profile, observations).blockers.includes(blocker), field);
+  }
+  for (const check of ['compatibility', 'dependencies', 'localPatches', 'startup', 'saveLoad', 'rollback']) {
+    const { profile, observations } = starfield2VrFixture();
+    profile.provider.qualification.checks[check] = false;
+    assert.ok(evaluateStarfieldVrLaunch(profile, observations).blockers.includes('starfield2vr-qualification-check-not-proven:' + check));
+  }
+  const { profile, observations } = starfield2VrFixture();
+  profile.provider.qualification.files[0].sha256 = hash('b');
+  assert.ok(evaluateStarfieldVrLaunch(profile, observations).blockers.includes('starfield2vr-qualification-file-mismatch:injection-proxy'));
+});
+
+test('Starfield2VR requires the observed Steam build and fixed installed DLL locations', () => {
+  for (const mutate of [
+    (fx) => { fx.observations.gameExecutable.version = '1.16.236'; },
+    (fx) => { fx.observations.gameExecutable.sha256 = hash('0'); },
+    (fx) => { fx.observations.gameDistribution = 'unknown'; },
+    (fx) => { fx.observations.activeOpenXrRuntimePath = 'C:\\SteamVR\\steamxr_win64.json'; },
+    (fx) => {
+      fx.profile.provider.files[0].path = 'C:\\elsewhere\\dxgi.dll';
+      fx.observations.providerFiles[0].path = fx.profile.provider.files[0].path;
+    },
+  ]) {
+    const fixture = starfield2VrFixture();
+    mutate(fixture);
+    assert.equal(evaluateStarfieldVrLaunch(fixture.profile, fixture.observations).ok, false);
+  }
 });

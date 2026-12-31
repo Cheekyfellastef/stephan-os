@@ -184,7 +184,7 @@ test('cancellation discovery and runtime admission expose only one exact owned-s
     assert.deepEqual(Object.keys(tool.inputSchema.properties), ['sessionId']);
     assert.equal(tool.inputSchema.additionalProperties, false);
     assert.equal(tool.annotations.readOnlyHint, false); assert.equal(tool.annotations.idempotentHint, true);
-    for (const name of ['kill_process', 'force_terminate', 'interact_with_process'])
+    for (const name of ['kill_process', 'force_terminate'])
       assert.equal(listed.tools.some(item => item.name === name), false, 'bounded cancellation cannot expose ' + name);
     const sessionId = pendingReceipt(PROFILES[0]).sessionId;
     for (const args of [undefined, null, [], {}, { sessionId: 1234 }, { sessionId: '1234' },
@@ -813,4 +813,34 @@ test('actual HTTP cancellation, authentication, deletion and shutdown preserve p
       assert.equal(operation(held).blocker, 'CORE_DIRECTORY_ORIGINAL_REQUEST_REQUIRED_OR_BUSY'); assert.equal(coreExecutions, 1);
     } finally { await successor.handler.close(); }
   } finally { processes.finishAll(); }
+});
+const realTest = {skip: process.platform !== 'win32'};
+test('private MCP sends one decision to a real waiting Windows diagnostic', realTest, async () => {
+  const { handler, listed } = await ready();
+  try {
+    assert.ok(listed.tools.some(tool => tool.name === 'interact_with_process'));
+    for (const decision of ['skip', 'run']) {
+      const started = await call(handler, 'start_process', { profile: 'status-worker-watchdog', awaitDecision: true });
+      assert.equal(started.isError, false, JSON.stringify(operation(started)).slice(-1200));
+      const { sessionId } = value(started);
+      const foreign = await ready();
+      try {
+        assert.equal((await call(foreign.handler, 'interact_with_process', {sessionId, decision})).isError, true);
+      } finally { await foreign.handler.close(); }
+      assert.equal((await call(handler, 'interact_with_process', {sessionId, decision: 'Get-Process'})).isError, true);
+      const submitted = await call(handler, 'interact_with_process', {sessionId, decision});
+      assert.equal(value(submitted)?.inputState, 'SUBMITTED', JSON.stringify(operation(submitted)).slice(-1200));
+      assert.equal((await call(handler, 'interact_with_process', {sessionId, decision})).isError, true);
+      let result;
+      const end = Date.now() + 12000;
+      do {
+        result = value(await call(handler, 'read_process_output', {sessionId}));
+        if (result?.session.stdioClosed) break;
+        await new Promise(resolve => setTimeout(resolve, 30));
+      } while (Date.now() < end);
+      assert.equal(result?.session.exitCode, 0, JSON.stringify(result?.session));
+      const output = result.chunks.filter(chunk => chunk.stream === 'stdout').map(chunk => chunk.text).join('');
+      assert.match(output, decision === 'skip' ? /^SOVEREIGN_DIAGNOSTIC_SKIPPED\s*$/ : /^SOVEREIGN_DIAGNOSTIC_RUNNING\s+\{/);
+    }
+  } finally { await handler.close(); }
 });

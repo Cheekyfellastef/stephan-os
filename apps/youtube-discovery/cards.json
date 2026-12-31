@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "stephanos.youtube-discovery.cards.v1",
+  "cards": [
+    {
+      "videoId": "8aPnghV9QAQ",
+      "title": "Advanced Multi-Agent Orchestration with SWE Agents and Microsoft Agent Framework",
+      "channel": "Microsoft Reactor",
+      "published": "2026-01-27",
+      "topic": "agent-systems",
+      "why": "A technical walkthrough of agent-to-agent workflows, structured output, observability and debugging. Compare the patterns with provider-neutral orchestration before adopting a framework.",
+      "selectedBy": "Dot",
+      "selectedOn": "2026-12-30"
+    },
+    {
+      "videoId": "KuX_dkqr7UY",
+      "title": "AutoGen Update: Complex Tasks and Agents | Microsoft Research Forum",
+      "channel": "Microsoft Research",
+      "published": "2024-06-04",
+      "topic": "agent-systems",
+      "why": "A research presentation on coordinating agents for multi-step tasks. Useful for comparing collaboration designs and evaluation methods, rather than treating extra agents as automatic progress.",
+      "selectedBy": "Dot",
+      "selectedOn": "2026-12-30"
+    },
+    {
+      "videoId": "WumyfLEa6bU",
+      "title": "Practical Procedural Generation for Everyone",
+      "channel": "GDC Festival of Gaming",
+      "published": "2017-05-31",
+      "topic": "world-generation",
+      "why": "Kate Compton's GDC talk describes compact procedural content generators. Relevant to persistent mathematical world descriptions and repeatable detail.",
+      "selectedBy": "Dot",
+      "selectedOn": "2026-12-30"
+    },
+    {
+      "videoId": "TJaYByDkBWQ",
+      "title": "3DGUT: Realistic 3D Gaussian Splatting with Distorted Camera and Ray Effects | NVIDIA Research",
+      "channel": "NVIDIA Developer",
+      "published": "2025-03-20",
+      "topic": "rendering",
+      "why": "Research demonstration of an alternative 3D representation with additional camera and lighting support. Worth evaluating against stereo, consistency and real frame-time requirements; not evidence of headset performance.",
+      "selectedBy": "Dot",
+      "selectedOn": "2026-12-30"
+    },
+    {
+      "videoId": "sCRzxEEcO2Y",
+      "title": "Continuous World Generation in No Man's Sky",
+      "channel": "GDC Festival of Gaming",
+      "published": "2017-08-09",
+      "topic": "world-generation",
+      "why": "Technical case study of continuous procedural terrain generation, covering voxel data, polygonization, texturing and simulation. Useful as a reference for studying deterministic world streaming and levels of detail.",
+      "selectedBy": "Dot",
+      "selectedOn": "2026-12-30"
+    },
+    {
+      "videoId": "0IrzX4LDIx8",
+      "title": "The Future of Path Tracing | Best Practices, Optimizations & Future Standards",
+      "channel": "NVIDIA Game Developer",
+      "published": "2026-04-01",
+      "topic": "rendering",
+      "why": "GDC 2026 technical session on path tracing, RTX Mega Geometry, shader execution reordering and neural rendering. Useful for comparing geometry and rendering performance strategies; headset performance requires separate measurement.",
+      "selectedBy": "Dot",
+      "selectedOn": "2026-12-30"
+    }
+  ]
+}

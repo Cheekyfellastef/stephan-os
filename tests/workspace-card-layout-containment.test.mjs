@@ -379,13 +379,27 @@ test('large Flywheel modifier remains 230px with stronger matching specificity',
 });
 test('containment source cannot conceal overflow or change unproven font/interaction semantics', () => {
   const allowed = new Set(['min-inline-size', 'max-inline-size', 'overflow-wrap', 'grid-template-columns']);
-  assert.equal(rules.length, 8);
-  const selectors = new Set([...CARD_SELECTORS, ...CHILD_SELECTORS, ...GRID_PREFERENCES.map(([value]) => value)]);
+  assert.equal(rules.length, 13);
+  const selectors = new Set([...CARD_SELECTORS, ...CHILD_SELECTORS, ...GRID_PREFERENCES.map(([value]) => value), ".stephanos-workspace-canvas .panel-body", ".mission-milestone-grid", ".mission-milestone-head", ".mission-milestone-head .mission-status-chip"]);
   for (const entry of rules) for (const selector of entry.selectors)
     assert.ok(selectors.has(selector), 'Unadmitted selector: ' + selector);
   for (const entry of rules) for (const property of Object.keys(entry.declarations))
-    assert.ok(allowed.has(property), 'Unadmitted behavior: ' + property);
+    assert.ok(allowed.has(property) || (entry.selectors.length === 1 && entry.selectors[0] === '.mission-milestone-head' && property === 'flex-wrap' && entry.declarations[property] === 'wrap'), 'Unadmitted behavior: ' + property);
   assert.doesNotMatch(css, /!important|@import|url\(/i);
+});
+test('production React panel and milestone tracks shrink without hiding overflow or replacing desktop layout', () => {
+  assert.deepEqual(rule('.stephanos-workspace-canvas .panel-body'), {
+    'grid-template-columns': 'minmax(0, 1fr)',
+  });
+  const milestoneRules = rules.filter(entry => entry.selectors.includes('.mission-milestone-grid'));
+  assert.equal(milestoneRules.length, 2);
+  assert.deepEqual(milestoneRules.map(entry => entry.declarations['grid-template-columns']), [
+    'minmax(0, 1fr) minmax(0, .95fr)', 'minmax(0, 1fr)',
+  ]);
+  assert.match(css, /@media \(max-width: 980px\)\s*\{\s*\.mission-milestone-grid\s*\{/);
+  assert.deepEqual(rule('.mission-milestone-head'), { 'flex-wrap': 'wrap' });
+  assert.deepEqual(rule('.mission-milestone-head .mission-status-chip'), { 'min-inline-size': '0', 'max-inline-size': '100%', 'overflow-wrap': 'anywhere' });
+  assert.doesNotMatch(css, /overflow\s*:\s*hidden|text-overflow\s*:\s*ellipsis|!important/i);
 });
 test('entry imports the shared contract once after its existing theme', () => {
   const path = '../../shared/styles/stephanos-card-layout.css';

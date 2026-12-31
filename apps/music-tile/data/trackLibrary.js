@@ -345,4 +345,175 @@ export const TRACK_LIBRARY = [
       fallbackQuery: 'Layla Benitez Feel Alive'
     }
   }
+,
+  {
+    id: 'to-03',
+    title: 'Duality',
+    artist: 'Tale Of Us & Chris Avantgarde',
+    eraTags: ['afterlife-modern'],
+    emotionTags: ['dark', 'transcendent'],
+    energyTags: ['rising', 'peaks'],
+    densityTags: ['layered', 'full-festival'],
+    approximateBpm: 124,
+    notes: 'Cinematic afterlife anthem with soaring vocals and deep progressive spine.',
+    youtube: {
+      strategy: 'search-first',
+      canonicalQuery: 'Tale Of Us Chris Avantgarde Duality official audio',
+      preferredVideoId: '',
+      fallbackQuery: 'Tale Of Us Duality'
+    }
+  },
+  {
+    id: 'to-04',
+    title: 'Courtyard',
+    artist: 'Tale Of Us',
+    eraTags: ['afterlife-modern', 'cream-courtyard'],
+    emotionTags: ['transcendent', 'reflective'],
+    energyTags: ['flat', 'rising'],
+    densityTags: ['layered', 'minimal'],
+    approximateBpm: 123,
+    notes: 'Afterlife signature sound - architectural progressive with haunting atmosphere.',
+    youtube: {
+      strategy: 'search-first',
+      canonicalQuery: 'Tale Of Us Courtyard official audio',
+      preferredVideoId: '',
+      fallbackQuery: 'Tale Of Us Courtyard'
+    }
+  },
+  {
+    id: 'anyma-03',
+    title: 'Fiumicino',
+    artist: 'Anyma & James Kyson',
+    eraTags: ['afterlife-modern'],
+    emotionTags: ['euphoric', 'dark'],
+    energyTags: ['peaks'],
+    densityTags: ['full-festival', 'layered'],
+    approximateBpm: 126,
+    notes: 'High-energy afterlife peak with festival-ready architecture.',
+    youtube: {
+      strategy: 'search-first',
+      canonicalQuery: 'Anyma James Kyson Fiumicino official visualizer',
+      preferredVideoId: '',
+      fallbackQuery: 'Anyma Fiumicino'
+    }
+  },
+  {
+    id: 'anyma-04',
+    title: 'Aerodrome',
+    artist: 'Anyma',
+    eraTags: ['afterlife-modern'],
+    emotionTags: ['transcendent', 'dark'],
+    energyTags: ['rising', 'peaks'],
+    densityTags: ['layered', 'full-festival'],
+    approximateBpm: 125,
+    notes: 'Cinematic opener with slow-build tension and emotional climax.',
+    youtube: {
+      strategy: 'search-first',
+      canonicalQuery: 'Anyma Aerodrome official visualizer',
+      preferredVideoId: '',
+      fallbackQuery: 'Anyma Aerodrome'
+    }
+  },
+  {
+    id: 'artbat-03',
+    title: 'Voyager',
+    artist: 'ARTBAT',
+    eraTags: ['afterlife-modern'],
+    emotionTags: ['euphoric', 'transcendent'],
+    energyTags: ['rising'],
+    densityTags: ['layered'],
+    approximateBpm: 124,
+    notes: 'Modern melodic progression with big-room emotional architecture.',
+    youtube: {
+      strategy: 'search-first',
+      canonicalQuery: 'ARTBAT Voyager official audio',
+      preferredVideoId: '',
+      fallbackQuery: 'ARTBAT Voyager'
+    }
+  },
+  {
+    id: 'artbat-04',
+    title: 'Nervous System',
+    artist: 'ARTBAT & LYNX',
+    eraTags: ['afterlife-modern'],
+    emotionTags: ['dark', 'reflective'],
+    energyTags: ['rising', 'peaks'],
+    densityTags: ['layered', 'full-festival'],
+    approximateBpm: 125,
+    notes: 'Dark vocal progressive with intense rhythmic drive.',
+    youtube: {
+      strategy: 'search-first',
+      canonicalQuery: 'ARTBAT LYNX Nervous System official audio',
+      preferredVideoId: '',
+      fallbackQuery: 'ARTBAT Nervous System'
+    }
+  },
+  {
+    id: 'lb-03',
+    title: 'Breathe Again',
+    artist: 'Layla Benitez & Lander',
+    eraTags: ['afterlife-modern'],
+    emotionTags: ['transcendent', 'reflective'],
+    energyTags: ['rising'],
+    densityTags: ['layered'],
+    approximateBpm: 123,
+    notes: 'Haunting female vocal with deep afterlife atmosphere.',
+    youtube: {
+      strategy: 'search-first',
+      canonicalQuery: 'Layla Benitez Lander Breathe Again official audio',
+      preferredVideoId: '',
+      fallbackQuery: 'Layla Benitez Breathe Again'
+    }
+  },
+  {
+    id: 'lb-04',
+    title: 'Surrender',
+    artist: 'Layla Benitez & Maor Levi',
+    eraTags: ['afterlife-modern', 'uplifting-trance'],
+    emotionTags: ['euphoric', 'transcendent'],
+    energyTags: ['rising', 'peaks'],
+    densityTags: ['full-festival'],
+    approximateBpm: 126,
+    notes: 'Peak-time vocal anthem with trance spine and afterlife soul.',
+    youtube: {
+      strategy: 'search-first',
+      canonicalQuery: 'Layla Benitez Maor Levi Surrender official audio',
+      preferredVideoId: '',
+      fallbackQuery: 'Layla Benitez Surrender'
+    }
+  },
+  {
+    id: 'mfg-01',
+    title: 'Samsara',
+    artist: 'Massive Attack x Tale Of Us (Amen)',
+    eraTags: ['afterlife-modern'],
+    emotionTags: ['dark', 'transcendent'],
+    energyTags: ['flat', 'rising'],
+    densityTags: ['layered', 'minimal'],
+    approximateBpm: 124,
+    notes: 'Afterlife rework with spiritual progressive architecture.',
+    youtube: {
+      strategy: 'search-first',
+      canonicalQuery: 'Tale Of Us Amen Samsara official audio',
+      preferredVideoId: '',
+      fallbackQuery: 'Tale Of Us Samsara'
+    }
+  },
+  {
+    id: 'cp-03',
+    title: 'Cola (ANyma Remix)',
+    artist: 'CamelPhat & Elderbrook',
+    eraTags: ['afterlife-modern'],
+    emotionTags: ['reflective', 'dark'],
+    energyTags: ['rising'],
+    densityTags: ['layered'],
+    approximateBpm: 124,
+    notes: 'Afterlife interpretation with deeper atmospheric layering.',
+    youtube: {
+      strategy: 'search-first',
+      canonicalQuery: 'CamelPhat Elderbrook Cola ANyma Remix official audio',
+      preferredVideoId: '',
+      fallbackQuery: 'CamelPhat Cola Anyma remix'
+    }
+  }
 ];

@@ -138,6 +138,11 @@ async function requestStephanosBackendSafely({
   timeoutMs = 2500,
   diagnostics = null,
 } = {}) {
+  let observedTransport = null;
+  const collectTransport = (event) => {
+    observedTransport = event.transport;
+    diagnostics?.(event);
+  };
   try {
     const response = await requestStephanosBackend({
       path,
@@ -145,23 +150,27 @@ async function requestStephanosBackendSafely({
       body,
       runtimeContext,
       timeoutMs,
-      diagnostics,
+      diagnostics: collectTransport,
     });
     return {
-      ok: true,
+      ok: response.transport.requestSucceeded,
       status: response.status,
       json: response.json,
       requestPath: path,
-      backendBaseUrl: response.baseUrl,
+      backendBaseUrl: response.transport.requestAttempted ? response.baseUrl : '',
+      transport: response.transport,
     };
   } catch (error) {
     return {
       ok: false,
-      status: error?.status || 0,
+      status: observedTransport?.status || 0,
       parseError: /malformed JSON/i.test(String(error?.message || '')),
-      networkError: !error?.status,
+      networkError: observedTransport?.responseObserved !== true,
       requestPath: path,
-      backendBaseUrl: error?.baseUrl || '',
+      // Only this invocation's locally collected transport can attest an attempt.
+      // An upstream exception's baseUrl is not execution evidence.
+      backendBaseUrl: observedTransport?.requestAttempted ? observedTransport.resolvedBaseUrl : '',
+      transport: observedTransport,
       reason: error?.message || 'backend-request-failed',
     };
   }
@@ -403,17 +412,29 @@ async function validateEntryExists(path, issues) {
   return exists;
 }
 
-async function validateHtmlReferences(basePath, html, issues, label) {
-  const refs = extractLocalHtmlReferences(html);
-
-  for (const ref of refs) {
-    const absolute = toRuntimePath(basePath, ref);
-    const exists = await fileExists(absolute);
-
-    if (!exists) {
-      issues.push(`${label} missing referenced asset: ${ref}`);
+// These fixed, app-local HEAD checks only return existence booleans. Keep the
+// existing app/phase sequence and issue order; bound independent reads to four.
+async function validateAssetPaths(values, pathFor, issueFor, issues) {
+  const maxConcurrentReads = 4;
+  for (let index = 0; index < values.length; index += maxConcurrentReads) {
+    const batch = values.slice(index, index + maxConcurrentReads);
+    const exists = await Promise.all(batch.map(value => fileExists(pathFor(value))));
+    for (let offset = 0; offset < batch.length; offset++) {
+      if (!exists[offset]) {
+        issues.push(issueFor(batch[offset]));
+      }
     }
   }
+}
+
+async function validateHtmlReferences(basePath, html, issues, label) {
+  const refs = extractLocalHtmlReferences(html);
+  await validateAssetPaths(
+    refs,
+    ref => toRuntimePath(basePath, ref),
+    ref => `${label} missing referenced asset: ${ref}`,
+    issues
+  );
 }
 
 async function validateViteApp(entryPath, issues) {
@@ -434,13 +455,12 @@ async function validateClassicStaticApp(appRoot, entryPath, manifest, issues) {
     ? manifest.requiredPaths.filter((value) => typeof value === "string" && value.trim().length > 0)
     : [];
 
-  for (const requiredPath of requiredPaths) {
-    const exists = await fileExists(`${appRoot}/${requiredPath}`);
-
-    if (!exists) {
-      issues.push(`Missing required path: ${requiredPath}`);
-    }
-  }
+  await validateAssetPaths(
+    requiredPaths,
+    requiredPath => `${appRoot}/${requiredPath}`,
+    requiredPath => `Missing required path: ${requiredPath}`,
+    issues
+  );
 
   if (!entryPath.endsWith(".html")) {
     return;
@@ -652,22 +672,15 @@ export async function validateStephanosRuntime(entryPath, context = {}, options 
       runtimeContext: { baseUrl: localDesktopBackendBaseUrl, frontendOrigin: currentOrigin },
     })
     : backendProbe;
-  const backendProbeBaseUrl = backendProbe.backendBaseUrl || backendBaseUrl;
-  const backendProbeHost = extractHostname(backendProbeBaseUrl);
-  const backendBaseUrlValidation = validateStephanosBackendTargetUrl(backendBaseUrl, { allowLoopback: localDesktopSession });
   const frontendHost = extractHostname(currentOrigin);
   const hostedStaticOrigin = hostedWebSession && frontendHost.endsWith('.github.io');
-  const frontendOriginMasqueradingBackend = hostedWebSession
-    && Boolean(currentOrigin)
-    && Boolean(frontendHost)
-    && frontendHost === backendProbeHost
-    && !backendProbe.ok;
   const effectiveBackendProbe = backendProbe.ok ? backendProbe : localDesktopBackendProbe;
-  const effectiveBackendBaseUrl = backendProbe.ok
-    ? backendBaseUrl
-    : (localDesktopBackendProbe.ok
-      ? localDesktopBackendBaseUrl
-      : (frontendOriginMasqueradingBackend || !backendBaseUrlValidation.ok ? '' : backendBaseUrl));
+  const backendTransport = effectiveBackendProbe.transport || {};
+  const effectiveBackendBaseUrl = backendTransport.requestAttempted === true
+    ? effectiveBackendProbe.backendBaseUrl
+    : '';
+  const backendProbeFallbackUsed = effectiveBackendProbe !== backendProbe
+    && effectiveBackendProbe.ok && backendTransport.requestAttempted === true;
   const localDesktopCapableSession = localDesktopSession;
   const launcherStatus = statusProbe.ok ? statusProbe.json : runtimeProbe.ok ? runtimeProbe.json?.launcherStatus : null;
   const launcherState = String(launcherStatus?.state || statusProbe.json?.state || runtimeProbe.json?.state || '')
@@ -808,21 +821,25 @@ export async function validateStephanosRuntime(entryPath, context = {}, options 
     || homeNodeTarget?.url
     || distPreferredTarget?.url
     || (entryExists ? hostedDistUrl : '');
-  const staticHostedFallbackInvalid = hostedStaticOrigin && !healthyBackend;
+  const hostedBackendUnverified = hostedStaticOrigin && !healthyBackend;
   const effectiveBackendValidation = validateStephanosBackendTargetUrl(
     effectiveBackendBaseUrl,
     { allowLoopback: localDesktopSession },
   );
-  const backendTargetResolvedUrl = (staticHostedFallbackInvalid || !effectiveBackendValidation.ok)
+  const backendTargetResolvedUrl = (hostedBackendUnverified || !effectiveBackendValidation.ok)
     ? ''
     : effectiveBackendBaseUrl;
-  const backendTargetResolutionSource = staticHostedFallbackInvalid
+  const backendTargetResolutionSource = hostedBackendUnverified
     ? 'unresolved'
     : (!effectiveBackendValidation.ok && effectiveBackendBaseUrl
       ? 'invalid'
-      : (backendTargetResolvedUrl ? (preferredHomeNode?.source || homeNodeDiscovery.source || (isLoopbackHost(extractHostname(currentOrigin)) ? 'local-browser-session' : 'route-diagnostics')) : 'unresolved'));
-  const backendTargetInvalidReason = staticHostedFallbackInvalid
-    ? 'Same-origin static-host backend fallback is invalid for hosted-web sessions (GitHub Pages origin cannot be a backend target).'
+      : (backendTargetResolvedUrl ? (backendTransport.resolutionSource || 'route-diagnostics') : 'unresolved'));
+  const backendTargetInvalidReason = hostedBackendUnverified
+    ? (backendTransport.requestAttempted !== true
+      ? 'Hosted backend probe was not dispatched; service health is unverified.'
+      : (backendTransport.responseObserved !== true
+        ? 'Hosted HTTPS backend request was attempted, but no response was observed.'
+        : 'Hosted HTTPS backend response did not verify a Stephanos service.'))
     : (!effectiveBackendValidation.ok && effectiveBackendBaseUrl
       ? effectiveBackendValidation.reason
       : '');
@@ -853,11 +870,12 @@ export async function validateStephanosRuntime(entryPath, context = {}, options 
           : (bridgeValidation.reason || (bridgeConfigured ? 'Home-node bridge URL is invalid.' : 'No home-node bridge configured.')),
       },
       preferredTarget: effectiveBackendBaseUrl || candidateLaunchUrl || hostedDistUrl || '',
-      actualTargetUsed: backendTargetResolvedUrl || '',
+      actualTargetUsed: healthyBackend ? effectiveBackendBaseUrl : '',
+      backendTransport,
       nodeAddressSource: selectedHomeNodeSource || (isLoopbackHost(extractHostname(currentOrigin)) ? 'local-browser-session' : 'route-diagnostics'),
       backendTargetResolutionSource,
       backendTargetResolvedUrl,
-      backendTargetFallbackUsed: false,
+      backendTargetFallbackUsed: backendProbeFallbackUsed,
       backendTargetInvalidReason,
       publishedClientRouteState: backendPublishedRouteMisconfigured ? 'misconfigured' : (healthyBackend ? 'ready' : 'unavailable'),
       routeDiagnostics: {

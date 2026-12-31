@@ -80,7 +80,7 @@ if ([bool]`$sourceGate.ok -ne `$true -or
 exit `$LASTEXITCODE
 "@
 $encodedBootstrap = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
-$arguments = '-NoProfile -NonInteractive -EncodedCommand ' + $encodedBootstrap
+$arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + $encodedBootstrap
 $action = New-ScheduledTaskAction -Execute $canonicalPowerShell -Argument $arguments -WorkingDirectory $repositoryRoot
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet `

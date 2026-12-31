@@ -1,3 +1,4 @@
+import { guardGitHubFetch, GithubFetchGuardError } from './githubApiFetchGuardV1.mjs';
 // #1574. Read-only, authenticated GitHub evidence acquisition for ChatGPT-first goals.
 // Source adapter only: no queue, runtime worker, scheduler, or claim authority.
 import { createHash } from 'node:crypto';
@@ -49,7 +50,7 @@ const safePr = value => Number.isSafeInteger(value?.number) && value.number > 0
  * This never grants write, lease, or merge authority.
  */
 export async function readChatgptGithubGoalEstateV1({
-  issueNumber, token, fetchImpl = fetch, nowUtc = new Date().toISOString(),
+  issueNumber, token, fetchImpl = fetch, nowUtc = new Date().toISOString(), workspaceRoot,
 } = {}) {
   if (!Number.isSafeInteger(issueNumber) || issueNumber < 1)
     return blocked('GOAL_ISSUE_NUMBER_INVALID');
@@ -57,6 +58,7 @@ export async function readChatgptGithubGoalEstateV1({
     return blocked('GITHUB_CREDENTIAL_UNAVAILABLE');
   if (typeof fetchImpl !== 'function' || !Number.isFinite(Date.parse(nowUtc)))
     return blocked('GITHUB_OBSERVER_INVALID');
+  const guardedFetch = guardGitHubFetch({ repository: REPO, baseFetcher: fetchImpl, workspaceRoot });
   let cursor = null;
   let mainHead = '';
   let issueTitle = '';
@@ -67,14 +69,18 @@ export async function readChatgptGithubGoalEstateV1({
   for (let page = 0; page < MAX_PAGES; page++) {
     let response;
     try {
-      response = await fetchImpl(ENDPOINT, {
+      response = await guardedFetch(ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'User-Agent': 'stephanos-chatgpt-github-goal-discovery-v1' },
         body: JSON.stringify({ query: GRAPHQL, variables: { owner: 'Cheekyfellastef', repo: 'stephan-os', issue: issueNumber, cursor } }),
         signal: AbortSignal.timeout(15_000),
       });
-    } catch (_) { return blocked('GITHUB_AUTHENTICATED_READ_FAILED'); }
-    if (!response?.ok) return blocked(response?.status === 403 ? 'GITHUB_READ_QUOTA_OR_PERMISSION_HOLD' : 'GITHUB_AUTHENTICATED_READ_FAILED');
+    } catch (error) {
+      if (error instanceof GithubFetchGuardError)
+        return blocked(error.code, { retryAfterUtc: error.retryAfterUtc });
+      return blocked('GITHUB_AUTHENTICATED_READ_FAILED');
+    }
+    if (!response?.ok) return blocked([403, 429].includes(response?.status) ? 'GITHUB_READ_QUOTA_OR_PERMISSION_HOLD' : 'GITHUB_AUTHENTICATED_READ_FAILED');
     let result;
     try { result = await response.json(); } catch (_) { return blocked('GITHUB_RESPONSE_UNPARSEABLE'); }
     if (!plain(result) || (Array.isArray(result.errors) && result.errors.length > 0) || !plain(result.data?.repository))
@@ -144,9 +150,9 @@ export async function readChatgptGithubGoalEstateV1({
  * here. No missing local claims are interpreted as free ownership.
  */
 export async function planChatgptGithubAuthenticatedDiscoveryV1({
-  issueNumber, tasks = [], token, fetchImpl = fetch, nowUtc = new Date().toISOString(),
+  issueNumber, tasks = [], token, fetchImpl = fetch, nowUtc = new Date().toISOString(), workspaceRoot,
 } = {}) {
-  const evidence = await readChatgptGithubGoalEstateV1({ issueNumber, token, fetchImpl, nowUtc });
+  const evidence = await readChatgptGithubGoalEstateV1({ issueNumber, token, fetchImpl, nowUtc, workspaceRoot });
   if (evidence.disposition === 'HELD') return evidence;
   if (!Array.isArray(tasks) || tasks.length > 25)
     return blocked('TASK_CANDIDATE_SET_INVALID');

@@ -28,8 +28,8 @@ Projects
 
 Location:
 
-/index.html  
-/main.js  
+/index.html
+/main.js
 /styles.css
 
 Purpose:
@@ -45,8 +45,8 @@ Responsibilities:
 
 Flow:
 
-User opens Stephanos OS  
-↓  
+User opens Stephanos OS
+↓
 Bootloader loads UI shell
 
 ---
@@ -59,9 +59,9 @@ Location:
 
 Files:
 
-stephanos-ui/index.html  
-stephanos-ui/main.js  
-stephanos-ui/styles.css  
+stephanos-ui/index.html
+stephanos-ui/main.js
+stephanos-ui/styles.css
 
 Purpose:
 
@@ -97,9 +97,9 @@ stephanos-ui/system/
 
 Example components:
 
-module_loader.js  
-system_state.js  
-event_bus.js  
+module_loader.js
+system_state.js
+event_bus.js
 
 ---
 
@@ -111,10 +111,10 @@ Each module provides a specific capability.
 
 Examples:
 
-Command Deck  
-Knowledge Graph Engine  
-Simulation Framework  
-AI Agent Console  
+Command Deck
+Knowledge Graph Engine
+Simulation Framework
+AI Agent Console
 
 Planned structure:
 
@@ -138,8 +138,8 @@ Projects are applications that run inside Stephanos OS.
 
 Current projects:
 
-Galaxians  
-Wealth App  
+Galaxians
+Wealth App
 Stephanos OS
 
 Projects are accessed through the **project registry**.
@@ -174,19 +174,19 @@ Projects become accessible
 
 If the system fails, debugging should follow the architecture layers.
 
-Step 1  
+Step 1
 Check bootloader
 
-Step 2  
+Step 2
 Check UI shell
 
-Step 3  
+Step 3
 Check system core
 
-Step 4  
+Step 4
 Check modules
 
-Step 5  
+Step 5
 Check project code
 
 This layered approach prevents random debugging and allows issues to be isolated quickly.
@@ -199,9 +199,9 @@ Stephanos OS will evolve from a web interface into a **cross-device cognitive op
 
 Future environments may include:
 
-PC command deck  
-Tablet research station  
-Mobile quick access console  
+PC command deck
+Tablet research station
+Mobile quick access console
 VR spatial starship bridge
 
 Each environment will connect to the same underlying system architecture.

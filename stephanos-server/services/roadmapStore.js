@@ -1,7 +1,7 @@
 import path from 'node:path';
-import { ensureDir, nowIso, readJsonFile, writeJsonAtomic } from './storageUtils.js';
+import { BACKEND_RUNTIME_DATA_ROOT, ensureDir, nowIso, readJsonFile, writeJsonAtomic } from './storageUtils.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data', 'roadmap');
+const DATA_DIR = path.join(BACKEND_RUNTIME_DATA_ROOT, 'roadmap');
 const ROADMAP_FILE = path.join(DATA_DIR, 'roadmap.json');
 
 class RoadmapStore {

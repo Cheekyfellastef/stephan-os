@@ -4,6 +4,11 @@ on:
     paths:
       - 'scripts/sovereign-commander-stephanos-repair*'
       - 'scripts/stephanos-core-daemon.mjs'
+      - 'scripts/stephanos-core-daemon-repair-continuation.test.mjs'
+      - 'scripts/sovereign-core-repair-*'
+      - 'shared/agents/stephanosCoreRepairAttemptV1*'
+      - 'shared/agents/durableFlywheelControllerVNext.mjs'
+      - 'shared/agents/durableFlywheelMaintenanceContinuation.test.mjs'
       - 'shared/agents/sovereignMaintenanceAdmissionV1*'
       - 'scripts/sovereign-commander-control-plane-repair*'
       - 'scripts/sovereign-core-job-custody*'
@@ -11,6 +16,45 @@ on:
       - 'scripts/fixtures/sovereign-fixed-runtime-*'
       - 'scripts/windows/install-sovereign-fixed-runtime-v1.ps1'
       - 'scripts/windows/SovereignFixedRuntime*'
+      - 'scripts/sovereign-installed-reviewer*'
+      - 'scripts/build-sovereign-reviewer-installation*'
+      - 'scripts/windows/SovereignReviewer*'
+      - 'scripts/windows/install-sovereign-reviewer-profile-v1.ps1'
+      - 'shared/agents/sovereignInstalledReviewerProfileV1*'
+      # Complete exact installed reviewer estate. A dependency-only change
+      # must still compile/test the physical profile and closed module graph.
+      - 'scripts/sovereign-installed-reviewer-v1.mjs'
+      - 'scripts/sovereign-installed-reviewer-loader-v1.mjs'
+      - 'scripts/build-sovereign-reviewer-installation-v1.mjs'
+      - 'scripts/sovereign-high-risk-advisory-v1.mjs'
+      - 'scripts/sovereign-high-risk-advisory-v1.test.mjs'
+      - 'scripts/battle-bridge-github-sync-policy.mjs'
+      - 'scripts/sovereign-windows-review-calibration-v1-engine.mjs'
+      - 'scripts/sovereign-review-coverage-v1-engine.mjs'
+      - 'shared/agents/sovereignInstalledReviewerProfileV1.mjs'
+      - 'shared/agents/sovereignWindowsCalibrationV1.mjs'
+      - 'shared/agents/sovereignReviewerOllamaBindingV1.mjs'
+      - 'shared/agents/sovereignWindowsCalibrationRemoteV1.mjs'
+      - 'shared/agents/battleBridgeExecutionBoundaryV1.mjs'
+      - 'shared/agents/battleBridgeGitProbeContextV1.mjs'
+      - 'shared/agents/battleBridgeWindowsHosts.mjs'
+      - 'shared/agents/sovereignHighRiskReviewCandidateV1.mjs'
+      - 'shared/agents/sovereignHighRiskReviewCandidateV1.test.mjs'
+      - 'shared/agents/sovereignReviewCoverageV1.mjs'
+      - 'shared/agents/sovereignAuthenticatedReviewDiffV1.mjs'
+      - 'shared/agents/sharedAgentWorkspaceStore.mjs'
+      - 'shared/agents/closedLoopLearningV1.mjs'
+      - 'shared/agents/sharedWorkspaceRuntimeConfig.mjs'
+      - 'shared/agents/sharedAgentWorkspace.mjs'
+      - 'shared/agents/engineeringIncidentMethodMemoryV1.mjs'
+      - 'scripts/windows/SovereignReviewerProfileV1.cs'
+      - 'scripts/windows/SovereignReviewerHostV1.cs'
+      - 'scripts/sovereign-high-risk-advisory-launcher-v1.mjs'
+      - 'scripts/sovereign-high-risk-advisory-launcher-v1.test.mjs'
+      - 'scripts/sovereign-reviewer-wsl-bridge-v1.mjs'
+      - 'scripts/sovereign-reviewer-wsl-bridge-v1.test.mjs'
+      - 'shared/agents/postSyncRuntimeRefreshCoordinator.mjs'
+      - 'shared/agents/postSyncRuntimeRefreshCoordinator.test.mjs'
       - 'scripts/windows/test-sovereign-fixed-runtime*'
       - 'scripts/sovereign-core-directory-action*'
       - 'scripts/sovereign-commander-mcp.mjs'
@@ -31,6 +75,12 @@ on:
       - 'scripts/windows/*sovereign-maintenance*'
       - 'scripts/windows/MaintenanceJournalAclFixtureV2.cs'
       - 'scripts/sovereign-observation-offline-regression.test.mjs'
+      - 'scripts/sovereign-commander-native-inspect.mjs'
+      - 'scripts/sovereign-commander-native-inspect.test.mjs'
+      - 'shared/agents/sovereignControlSystemStatusV1.mjs'
+      - 'shared/agents/sovereignControlSystemStatusV1.test.mjs'
+      - 'scripts/windows/run-vr-resource-governor.ps1'
+      - 'shared/agents/sovereignCommanderVrResourceGovernor.test.mjs'
       - 'scripts/sovereign-frontend-start-only*'
       - 'scripts/battle-bridge-frontend-visibility-mailbox.test.mjs'
       - 'scripts/battle-bridge-github-command-mailbox.mjs'
@@ -47,11 +97,40 @@ on:
       - 'scripts/windows/read-sovereign-maintenance-boot-witness.ps1'
       - 'scripts/windows/sovereign-maintenance-audit-anchor.ps1'
       - 'shared/agents/sovereignCommanderV1*'
+      - 'shared/agents/sovereignCommanderRemoteMailboxV1*'
       - 'shared/agents/sovereignCommanderMcp*'
       - 'shared/agents/sovereignCommanderHttp*'
       - 'scripts/windows/SovereignCoreJobCustodyV1.cs'
       - 'scripts/windows/SovereignMaintenanceSourceJobV3.cs'
       - 'shared/agents/stephanosCoreDaemonV1*'
+      - 'scripts/battle-bridge-mobile-install-enrollment-bootstrap-v1.test.mjs'
+      - 'scripts/battle-bridge-mobile-install-enrollment-bootstrap-v1.mjs'
+      - 'scripts/battle-bridge-mobile-install-enrollment-review-v1.mjs'
+      - 'scripts/battle-bridge-mobile-install-enrollment-review-v1.test.mjs'
+      - 'scripts/battle-bridge-mobile-enrollment-authorization-v2.test.mjs'
+      - 'scripts/battle-bridge-mobile-key-retirement-review-v1.mjs'
+      - 'scripts/battle-bridge-mobile-key-retirement-v1.test.mjs'
+      - 'scripts/battle-bridge-mobile-partial-preservation-v1.test.mjs'
+      - 'scripts/battle-bridge-mobile-partial-preservation-review-v1.mjs'
+      - 'scripts/fixtures/sovereign-mobile-installer-native-source-v1.mjs'
+      - 'scripts/fixtures/mobile-device-pairing-v1.mjs'
+      - 'scripts/fixtures/sovereign-fixed-runtime-source-proof-fixture-v1.mjs'
+      - 'scripts/windows/SovereignMobileInstallAnchorV1.cs'
+      - 'scripts/windows/SovereignMobileInstallAssertionV1.cs'
+      - 'scripts/windows/SovereignMobileInstallEnrollmentV1.cs'
+      - 'scripts/windows/SovereignMobileInstallEntryV1.cs'
+      - 'scripts/windows/SovereignMobileInstallProvisioningV1.cs'
+      - 'scripts/windows/SovereignMobileInstallReleaseV1.cs'
+      - 'scripts/windows/SovereignMobileInstallJournalV1.cs'
+      - 'scripts/windows/SovereignMobileInstallRequestsV1.cs'
+      - 'scripts/windows/SovereignMobileInstallReceiptV1.cs'
+      - 'scripts/windows/SovereignMobileInstallReconciliationV1.cs'
+      - 'scripts/windows/SovereignMobileInstallExecutorV1.cs'
+      - 'scripts/windows/install-battle-bridge-mobile-installer-v1.ps1'
+      - 'scripts/windows/preserve-battle-bridge-mobile-partial-v1.ps1'
+      - 'scripts/windows/retire-battle-bridge-mobile-key-v1.ps1'
+      - 'shared/agents/sovereignMobileInstallerNativeClosureV1.json'
+      - 'shared/agents/battleBridgeMobileInstallationV1.mjs'
       - '.github/workflows/sovereign-core-repair-custody.yml'
 permissions:
   contents: read
@@ -81,6 +160,10 @@ jobs:
         run: node --test scripts/sovereign-maintenance-os-anchor-v1.test.mjs
       - name: Native installer source Job and pinned bootstrap proof
         run: node --test scripts/sovereign-maintenance-installer-source-job-v3.test.mjs
+      - name: Separate installed reviewer code custody and native physical fixtures
+        env:
+          STEPHANOS_REVIEWER_NATIVE_FIXTURE: ${{ runner.os == 'Windows' && '1' || '0' }}
+        run: node --test scripts/sovereign-installed-reviewer-v1.test.mjs scripts/sovereign-installed-reviewer-native-v1.test.mjs scripts/sovereign-high-risk-advisory-v1.test.mjs shared/agents/sovereignHighRiskReviewCandidateV1.test.mjs
       - name: Bootstrap-isolated source proof and native racy-index regression
         env:
           STEPHANOS_SHARED_WORKSPACE: ${{ runner.temp }}/stephanos-source-proof-fixture
@@ -93,8 +176,23 @@ jobs:
       - name: Retained migration and held-owner adversarial regressions
         run: node --test scripts/sovereign-maintenance-owner-observation-v2.test.mjs scripts/sovereign-maintenance-retained-migration-v2.test.mjs
 
+      - name: Original Core request continuation across restart and lost replies
+        run: >-
+          node --test
+          scripts/sovereign-core-repair-owner-transport-v1.test.mjs
+          scripts/sovereign-core-repair-custody-continuation-v1.test.mjs
+          scripts/sovereign-core-repair-continuation-integration.test.mjs
+          shared/agents/stephanosCoreRepairAttemptV1.test.mjs
+          scripts/stephanos-core-daemon-repair-continuation.test.mjs
+          shared/agents/durableFlywheelMaintenanceContinuation.test.mjs
       - name: Observation remains reachable without remote source proof
         run: node --test scripts/sovereign-observation-offline-regression.test.mjs
+      - name: Fresh governor diagnostics preserve native admission and original receipts
+        run: >-
+          node --test
+          scripts/sovereign-commander-native-inspect.test.mjs
+          shared/agents/sovereignControlSystemStatusV1.test.mjs
+          shared/agents/sovereignCommanderVrResourceGovernor.test.mjs
       - name: Disjoint constrained frontend start-only and existing server regression
         run: node --test scripts/sovereign-frontend-start-only.test.mjs scripts/serve-stephanos-dist.test.mjs
       - name: Fixed frontend mailbox authority and existing recovery regression
@@ -107,3 +205,85 @@ jobs:
         run: node --test scripts/sovereign-maintenance-custody-store-v1.test.mjs scripts/sovereign-maintenance-custody-recovery.test.mjs scripts/sovereign-commander-stephanos-repair.test.mjs scripts/sovereign-commander-goal-builder-repair.test.mjs scripts/sovereign-commander-control-plane-repair.test.mjs scripts/sovereign-core-job-custody-preflight-v1.test.mjs scripts/sovereign-core-job-custody-native.test.mjs scripts/sovereign-fixed-runtime-job-v1.test.mjs scripts/sovereign-fixed-runtime-identity-v1.test.mjs scripts/sovereign-fixed-runtime-adoption-v1.test.mjs scripts/sovereign-fixed-runtime-parent-v1.test.mjs scripts/sovereign-fixed-runtime-source-task-v1.test.mjs scripts/sovereign-fixed-runtime-spatial-v1.test.mjs scripts/sovereign-fixed-runtime-installer-v1.test.mjs scripts/sovereign-fixed-runtime-directory-package-v1.test.mjs scripts/sovereign-fixed-runtime-install-source-package-v1.test.mjs scripts/sovereign-fixed-runtime-worker-v1.test.mjs scripts/sovereign-core-directory-action-v1.test.mjs shared/agents/stephanosCoreDaemonV1.test.mjs shared/agents/sovereignCommanderV1.test.mjs shared/agents/sovereignCommanderMcp.test.mjs shared/agents/sovereignCommanderHttp.test.mjs shared/agents/sovereignMaintenanceAdmissionV1.test.mjs
       - name: Spatial preparation contract and isolated helper lifecycle
         run: node --test shared/agents/sovereignSpatialWorkspaceV1.test.mjs tests/spatial-window-lifecycle-v1.test.mjs tests/spatial-workspace-prepare-windows-v1.test.mjs tests/spatial-install-pins-windows-v1.test.mjs
+
+  # Ordinary source qualification only; do not run the attended 15-phase fixture
+  # or any production key, enrollment, installer or administrative operation.
+  mobile-source-fixtures:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Exact mobile source-only data and native fixture regressions
+        shell: powershell
+        env:
+          MOBILE_REPAIR_PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_MOBILE_SOURCE_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_MOBILE_SOURCE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:MOBILE_REPAIR_PR_NUMBER -notmatch '^[1-9][0-9]*$' -or
+              $env:EXPECTED_MOBILE_SOURCE_HEAD -notmatch '^[a-f0-9]{40}$' -or
+              $env:EXPECTED_MOBILE_SOURCE_BASE -notmatch '^[a-f0-9]{40}$') { throw 'MOBILE_FIXTURE_HEAD_UNPROVEN' }
+          $observedHead = (& git rev-parse HEAD)
+          if ($LASTEXITCODE -ne 0 -or $observedHead -cne $env:EXPECTED_MOBILE_SOURCE_HEAD) { throw 'MOBILE_FIXTURE_HEAD_UNPROVEN' }
+          $tests = @(
+            'scripts/battle-bridge-mobile-install-enrollment-bootstrap-v1.test.mjs'
+            'scripts/battle-bridge-mobile-partial-preservation-v1.test.mjs'
+          )
+          $newTests = @(
+            'scripts/battle-bridge-mobile-enrollment-authorization-v2.test.mjs'
+            'scripts/battle-bridge-mobile-key-retirement-v1.test.mjs'
+          )
+          $minimum = 12
+          # The immutable event base prevents simultaneous deletion of both
+          # future tests from silently downgrading to the pre-#3505 baseline.
+          # Fetch this one public Git object; a missing/failed read is a HOLD.
+          & git fetch --no-tags --depth=1 origin $env:EXPECTED_MOBILE_SOURCE_BASE
+          if ($LASTEXITCODE -ne 0) { throw 'MOBILE_FIXTURE_BASE_UNPROVEN' }
+          $baseHead = (& git rev-parse FETCH_HEAD)
+          if ($LASTEXITCODE -ne 0 -or $baseHead -cne $env:EXPECTED_MOBILE_SOURCE_BASE) { throw 'MOBILE_FIXTURE_BASE_UNPROVEN' }
+          function Read-MobileFixtureTreeCount([string]$commit, [string[]]$paths) {
+            $count = 0
+            foreach ($test in $paths) {
+              $entry = @(& git ls-tree $commit -- $test)
+              if ($LASTEXITCODE -ne 0 -or $entry.Count -gt 1) { throw 'MOBILE_FIXTURE_TREE_UNPROVEN' }
+              if ($entry.Count -eq 1) {
+                if ($entry[0] -cnotmatch ('^100644 blob [a-f0-9]{40}\t' + [regex]::Escape($test) + '$')) { throw 'MOBILE_FIXTURE_TREE_UNPROVEN' }
+                $count++
+              }
+            }
+            return $count
+          }
+          $baseCount = Read-MobileFixtureTreeCount $baseHead $newTests
+          $headCount = Read-MobileFixtureTreeCount $observedHead $newTests
+          if ($env:MOBILE_REPAIR_PR_NUMBER -ceq '3505' -or $headCount -gt 0 -or $baseCount -gt 0) {
+            if ($headCount -ne $newTests.Count) { throw 'MOBILE_FIXTURE_PAIR_INCOMPLETE' }
+            $tests += $newTests
+            $minimum = 18
+          }
+          if ((Read-MobileFixtureTreeCount $observedHead $tests) -ne $tests.Count) { throw 'MOBILE_FIXTURE_SOURCE_MISSING' }
+          foreach ($test in $tests) {
+            if (-not (Test-Path -LiteralPath $test -PathType Leaf)) { throw 'MOBILE_FIXTURE_SOURCE_MISSING' }
+          }
+          $lines = @(& node --test --test-concurrency=1 --test-reporter=tap @tests)
+          $result = $LASTEXITCODE
+          $lines | Write-Output
+          if ($result -ne 0) { exit $result }
+          $counts = @($lines -cmatch '^# tests [0-9]+$')
+          $passes = @($lines -cmatch '^# pass [0-9]+$')
+          $failures = @($lines -cmatch '^# fail 0$')
+          $skips = @($lines -cmatch '^# skipped 0$')
+          $cancelled = @($lines -cmatch '^# cancelled 0$')
+          $todos = @($lines -cmatch '^# todo 0$')
+          if ($counts.Count -ne 1 -or $passes.Count -ne 1 -or $failures.Count -ne 1 -or
+              $skips.Count -ne 1 -or $cancelled.Count -ne 1 -or $todos.Count -ne 1) { throw 'MOBILE_FIXTURE_COMPLETE_RESULT_UNPROVEN' }
+          $testCount = [int]($counts[0].Substring(8))
+          $passCount = [int]($passes[0].Substring(7))
+          if ($testCount -lt $minimum -or $passCount -ne $testCount) { throw 'MOBILE_FIXTURE_COMPLETE_RESULT_UNPROVEN' }
+          Write-Output "MOBILE_SOURCE_FIXTURES_OK head=$observedHead tests=$testCount passed=$passCount; attendedAdministratorQualification=false"
