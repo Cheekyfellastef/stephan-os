@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as missionLockFs from 'node:fs/promises';
+import { fstatSync, lstatSync } from 'node:fs';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
@@ -265,9 +266,9 @@ async function loadMissionLockLifecycle(overrides = {}) {
   assert.ok(start >= 0 && end > start, 'test the existing private lock lifecycle exactly');
   const block = source.slice(start, end);
   const deps = { open: missionLockFs.open, lstat: missionLockFs.lstat, link: missionLockFs.link,
-    unlink: missionLockFs.unlink, process, randomUUID, basename, LOCK_ATTEMPTS: 4, LOCK_DELAY_MS: 1,
+    unlink: missionLockFs.unlink, fstatSync, lstatSync, process, randomUUID, basename, LOCK_ATTEMPTS: 4, LOCK_DELAY_MS: 1,
     MISSION_STATE_LOCK_BUSY: 'MISSION_STATE_LOCK_BUSY', delay: async () => {}, ...overrides };
-  return { ...runInNewContext(block + '\n;({acquireLock,releaseLock})', deps), block };
+  return { ...runInNewContext(block + '\n;({acquireLock,releaseLock,observeOwnedMissionLockSynchronously})', deps), block };
 }
 
 test('ordinary post-open metadata write failures never expose a partial canonical mission lock', async () => {
@@ -370,4 +371,60 @@ test('published lock with uncertain alias cleanup holds with complete evidence a
     await missionLockFs.unlink(target); // Fixture root only.
     await missionLockFs.unlink(join(root,alias));
   } finally { await missionLockFs.rmdir(root); }
+});
+
+test('mission precondition callback receives only live incumbent lock observation, retired after return',async t=>{
+  const options=await roots();t.after(()=>missionLockFs.rm(join(options.root,'..'),{recursive:true,force:true}));
+  await createMissionRecord(base,options);
+  const statePath=join(options.root,base.missionId+'.state.json');
+  const original=await readFile(statePath,'utf8');let retained;
+  const result=await runWithMissionStatePrecondition(base.missionId,{expectedRevision:0},async (state,lock)=>{
+    retained=lock;assert.equal(state.revision,0);assert.deepEqual(Object.keys(lock),['assertStillHeld','verifyStillHeld']);
+    assert.equal(lock.assertStillHeld(),true);assert.equal(await lock.verifyStillHeld(),true);return 'observed';
+  },options);
+  assert.equal(result.result,'observed');assert.equal(retained.assertStillHeld(),false);assert.equal(await retained.verifyStillHeld(),false);
+  assert.equal(await readFile(statePath,'utf8'),original);
+  let called=false;
+  const moved=await runWithMissionStatePrecondition(base.missionId,{expectedRevision:99},async()=>{called=true},options);
+  assert.equal(moved.preconditionFailed,true);assert.equal(called,false);
+});
+
+test('mission observation refuses a replacement lock and existing release preserves foreign ownership',async t=>{
+  const options=await roots();t.after(()=>missionLockFs.rm(join(options.root,'..'),{recursive:true,force:true}));
+  await createMissionRecord(base,options);
+  const lockPath=join(options.root,base.missionId+'.lock'),displaced=lockPath+'.displaced-fixture';
+  const foreign=JSON.stringify({pid:99999,acquiredAt:'2026-10-24T00:00:00Z'})+'\n';let retained;
+  await assert.rejects(runWithMissionStatePrecondition(base.missionId,{expectedRevision:0},async (_state,lock)=>{
+    retained=lock;assert.equal(lock.assertStillHeld(),true);assert.equal(await lock.verifyStillHeld(),true);
+    await missionLockFs.rename(lockPath,displaced);await writeFile(lockPath,foreign,{flag:'wx'});
+    assert.equal(lock.assertStillHeld(),false);assert.equal(await lock.verifyStillHeld(),false);return null;
+  },options),error=>error.code==='MISSION_STATE_LOCK_OWNERSHIP_UNPROVEN');
+  assert.equal(retained.assertStillHeld(),false);assert.equal(await retained.verifyStillHeld(),false);
+  assert.equal(await readFile(lockPath,'utf8'),foreign);
+});
+
+test('synchronous incumbent lock identity uses a real held fd, rejects closed fd, extra alias and reparse',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'mission-sync-observation-'));
+  t.after(()=>missionLockFs.rm(root,{recursive:true,force:true}));
+  const path=join(root,'owned.lock'), alias=join(root,'extra.lock');
+  const {observeOwnedMissionLockSynchronously:observe}=await loadMissionLockLifecycle();
+  const handle=await missionLockFs.open(path,'wx+');
+  try {
+    assert.equal(observe(handle,path),true);
+    assert.equal(observe(handle,join(root,'missing.lock')),false);
+    await missionLockFs.link(path,alias);
+    assert.equal(observe(handle,path),false);
+    await missionLockFs.unlink(alias);
+    assert.equal(observe(handle,path),true);
+    const directory=join(root,'directory'), reparse=join(root,'reparse');
+    await missionLockFs.mkdir(directory);
+    await missionLockFs.symlink(directory,reparse,'junction');
+    assert.equal(observe(handle,reparse),false);
+    assert.equal(observe(handle,path),true);
+    const identity=fstatSync(handle.fd,{bigint:true});
+    const simulatedBad=await loadMissionLockLifecycle({lstatSync:()=>({
+      isFile:()=>true,isSymbolicLink:()=>true,ino:identity.ino,dev:identity.dev,nlink:identity.nlink})});
+    assert.equal(simulatedBad.observeOwnedMissionLockSynchronously(handle,path),false);
+  } finally { await handle.close(); }
+  assert.equal(observe(handle,path),false);
 });

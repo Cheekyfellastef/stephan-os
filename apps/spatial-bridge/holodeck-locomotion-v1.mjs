@@ -89,27 +89,49 @@ function rotate(x, z, yaw) {
 }
 
 export function createHolodeckLocomotion({
-  room = HOLODECK_ROOM, obstacles = HOLODECK_OBSTACLES, comfort, floorRelativeY = false, multiRegion = false,
+  room = HOLODECK_ROOM, obstacles = HOLODECK_OBSTACLES, comfort, floorRelativeY = false, multiRegion = false, deckWorld = null,
 } = {}) {
   const rig = { x: 0, y: 0, z: 0, yaw: 0 };
   let previousTime = null;
   let previousSource = 'none';
   let headYaw = 0;
   let armed = false;
+  let deckPosition=null,deckHeld=false;
+  const deckEnabled=!!deckWorld&&floorRelativeY===true&&typeof deckWorld.move==='function';
   const handArmed = { left: false, turn: false, reset: false };
 
-  function update({ time, pose, input, visible = true, dynamicObstacles = [], onWalk }) {
-    rig.y = comfort?.getState().heightOffset ?? 0;
+  function update({ time, pose, input, visible = true, dynamicObstacles = [], onWalk, heldObjects=false }) {
+    const heightOffset=comfort?.getState().heightOffset ?? 0;
+    rig.y = (deckEnabled&&deckPosition?deckPosition.y:0)+heightOffset;
     const head = headPose(pose, headYaw);
     const elapsed = previousTime === null ? 0 : time - previousTime;
     const validTime = Number.isFinite(time) && elapsed >= 0 && elapsed <= TRACKING_GAP_MS;
     const neutral = input.moveX === 0 && input.moveY === 0
       && Math.abs(input.turn) <= DEAD_ZONE && !input.reset;
+    function deckPositionCheck(){
+      const tracked=rotate(head.x,head.z,rig.yaw),here={x:rig.x+tracked.x,z:rig.z+tracked.z};
+      if(!Number.isFinite(heightOffset)||head.y+heightOffset+.12>1.95||head.y+heightOffset<=.3)return false;
+      if(!deckPosition){const origin={...here,y:0},r=deckWorld.move(origin,{x:0,z:0},dynamicObstacles);if(!r.ok||Math.abs(r.position.y)>1e-6)return false;deckPosition=r.position;return true;}
+      const physical={x:here.x-deckPosition.x,z:here.z-deckPosition.z};
+      if(Math.hypot(physical.x,physical.z)>.18)return false;
+      // After a hold, rearm only at exactly the previously validated pose.
+      if(deckHeld&&(!neutral||Math.hypot(physical.x,physical.z)>1e-6))return false;
+      if(physical.x===0&&physical.z===0){deckHeld=false;return true;}
+      const r=deckWorld.move(deckPosition,physical,dynamicObstacles);
+      if(!r.ok||Math.abs(r.position.y-deckPosition.y)>1e-6||Math.abs(r.position.x-here.x)>1e-6||Math.abs(r.position.z-here.z)>1e-6)return false;
+      deckPosition=r.position;deckHeld=false;return true;
+    }
+    if(deckEnabled&&visible&&head&&validTime&&input.source==='none'){
+      previousTime=time;armed=false;handArmed.left=handArmed.turn=handArmed.reset=false;previousSource=input.source;
+      if(!deckPositionCheck()){deckHeld=true;return {...rig,controller:input.label,state:'deck-tracking-hold',renderAllowed:false,deckFloorY:deckPosition?.y??0};}
+      return {...rig,controller:input.label,state:'paused',deckFloorY:deckPosition.y};
+    }
     if (!visible || !head || !validTime || input.source === 'none') {
       previousTime = null;
       armed = false;
       handArmed.left = handArmed.turn = handArmed.reset = false;
       previousSource = input.source;
+      if(deckEnabled){deckHeld=true;return {...rig,controller:input.label,state:'deck-tracking-hold',renderAllowed:false,deckFloorY:deckPosition?.y??0};}
       return { ...rig, controller: input.label, state: 'paused' };
     }
     previousTime = time;
@@ -132,18 +154,21 @@ export function createHolodeckLocomotion({
       if (typeof right?.resetPressed !== 'boolean') handArmed.reset = false;
       else if (right.resetPressed === false && right.turnNeutral === true) handArmed.reset = true;
     }
+    if(deckEnabled&&!deckPositionCheck()){deckHeld=true;armed=false;return {...rig,controller:input.label,state:'deck-tracking-hold',renderAllowed:false,deckFloorY:deckPosition?.y??0};}
     if (!armed) {
       armed = neutral;
-      return { ...rig, controller: input.label, state: armed ? 'ready' : 'release-sticks' };
+      return { ...rig, controller: input.label, state: armed ? 'ready' : 'release-sticks',...(deckEnabled?{deckFloorY:deckPosition.y}:{}) };
     }
     const xrInput = input.source === 'xr';
     if (input.reset && (!xrInput || handArmed.reset)) {
       rig.yaw = -headYaw;
       const headAtEntrance = rotate(head.x, head.z, rig.yaw);
-      rig.x = -headAtEntrance.x;
-      rig.z = -headAtEntrance.z;
+      // With an admitted deck, recenter orientation around current supported
+      // position. Never teleport from one level to another.
+      rig.x = (deckEnabled?deckPosition.x:0)-headAtEntrance.x;
+      rig.z = (deckEnabled?deckPosition.z:0)-headAtEntrance.z;
       armed = false;
-      return { ...rig, controller: input.label, state: 'release-sticks' };
+      return { ...rig, controller: input.label, state: 'release-sticks',...(deckEnabled?{deckFloorY:deckPosition.y}:{}) };
     }
     const dt = Math.min(MAX_FRAME_SECONDS, elapsed / 1000);
     const turn = (xrInput && !handArmed.turn) || Math.abs(input.turn) <= DEAD_ZONE ? 0
@@ -168,6 +193,14 @@ export function createHolodeckLocomotion({
     const delta = { x: direction.x * SPEED * dt, z: direction.z * SPEED * dt };
     // The ordinary Holodeck keeps the existing room clamp. Only an explicit
     // normal-entry owner opt-in uses the already bounded corridor resolver.
+    if(deckEnabled){
+      if(delta.x===0&&delta.z===0)return {...rig,controller:input.label,state:'ready',deckFloorY:deckPosition.y};
+      const result=deckWorld.move(deckPosition,delta,dynamicObstacles);
+      if(!result.ok||Math.abs(result.position.y-deckPosition.y)>.18+1e-6||(heldObjects&&Math.abs(result.position.y-deckPosition.y)>1e-6))return {...rig,controller:input.label,state:'deck-obstacle',deckFloorY:deckPosition.y};
+      rig.x+=result.position.x-deckPosition.x;rig.z+=result.position.z-deckPosition.z;
+      deckPosition=result.position;rig.y=deckPosition.y+heightOffset;
+      return {...rig,controller:input.label,state:'ready',deckFloorY:deckPosition.y};
+    }
     const travel = multiRegion === true
       ? resolveHolodeckMultiRegionMovement(position, delta, {
         radius: HOLODECK_BODY_RADIUS, dynamicObstacles: collisionObstacles, onWalk,

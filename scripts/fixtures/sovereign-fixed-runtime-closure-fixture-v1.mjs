@@ -176,9 +176,9 @@ if (!maintenance) {
   // must be reassessed; an optional-looking pathname is never a generic bypass.
   const applicabilityPins = {
   "scripts/sovereign-commander-http.mjs": "ab716780469f66247f1af8206c5a2fe1096cf44a9d23406f3762cfc7adc67bcb",
-  "scripts/sovereign-fixed-runtime-parent-v1.mjs": "92ea2a0f5b1c3ac1000a50ad6440ceebb62dcf6c360b9a0993044898f47db33e",
+  "scripts/sovereign-fixed-runtime-parent-v1.mjs": "fee0020db12b66f3870a19af3b7108e45bf69327ade9bc95acdc712ec26f774b",
   "shared/agents/sovereignMaintenanceAdmissionV1.mjs": "43e8549cdfe07ccc944afbe5dc52d87e41146db021e6ff9997bf4b559b590888",
-  "scripts/windows/SovereignFixedRuntimeHostV1.cs": "24f03a18fc7b81e807fc9c2ef0bfbafa205c2de871d55aad15c127b1b433812c"
+  "scripts/windows/SovereignFixedRuntimeHostV1.cs": "5f3212ad8918673515299980b43e9d8bdb93646e64f6cf1fef427166f5b0cb5e"
 };
   let scopeProven = true;
   for (const [file, pin] of Object.entries(applicabilityPins)) {

@@ -1417,38 +1417,87 @@ test('real concurrent readers cannot strand short BOUND writes and persistent re
   const result = run(realSharingReader + String.raw`
     $stateRoot='${root.replaceAll("'", "''")}';$statePath=Join-Path $stateRoot 'private-state.json'
     $CooldownSeconds=90;$ReleaseGraceSeconds=45
+    if(Test-Path Function:\Start-Sleep){throw 'FIXTURE_SLEEP_OVERRIDE_UNEXPECTED'}
     $script:governorMutationOwner=Enter-GovernorMutationOwner
     if(-not $script:governorMutationOwner.acquired){throw 'PRIVATE_FIXTURE_OWNER_UNAVAILABLE'}
-    $script:readerTask=$null;$script:readerMilliseconds=0
+    $script:fixtureReader=$null;$script:fixtureReaderMode='';$script:fixtureCapturedPreparing=$null;$script:fixtureReleasedAfterRetry=$false
     # This IO fixture substitutes epoch observations only. It does not grant
     # native qualification, run a governor probe or access production state.
     function Get-GovernorNativeEpochV1 {
-      $script:readerTask=[GovernorSharingReaderFixture]::Hold($statePath,$script:readerMilliseconds)
+      $script:fixtureReader=[IO.FileStream]::new($statePath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+      $script:fixtureCapturedPreparing=[IO.File]::ReadAllText($statePath)
       [pscustomobject]@{machineHash=('a'*64);bootIdentifier=('b'*32);ownerProcessId=$PID;ownerCreationFileTime=([Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().ToFileTimeUtc())}
+    }
+    # Only the fixture observes the actual production writer's first retry.
+    # Release the short-lived reader then, rather than depend on Task.Run timing.
+    # A persistent reader remains physically open until the write returns/refuses.
+    function Start-Sleep {
+      param([int]$Milliseconds)
+      if($script:fixtureReaderMode -eq 'short' -and $null -ne $script:fixtureReader){
+        # Keep the exact writer call-stack witness without starting a
+        # Where-Object pipeline on the first time-critical sharing retry.
+        foreach($frame in @(Get-PSCallStack)){
+          if($frame.Command -eq 'Write-GovernorOwnedStateJsonV1'){
+            if(-not $script:fixtureReader.CanRead){throw 'FIXTURE_READER_NOT_LIVE_AT_RETRY'}
+            $script:fixtureFirstRetryAtMs=$script:governorNativeClock.Elapsed.TotalMilliseconds
+            $script:fixtureReader.Dispose();$script:fixtureReader=$null;$script:fixtureReleasedAfterRetry=$true
+            $script:fixtureReaderReleaseAtMs=$script:governorNativeClock.Elapsed.TotalMilliseconds
+            break
+          }
+        }
+      }
+      # Still a real OS sleep for the exact production-requested duration.
+      [Threading.Thread]::Sleep($Milliseconds)
     }
     $rows=@()
     try {
-      foreach($milliseconds in @(100,600)){
-        $script:readerMilliseconds=$milliseconds;$script:readerTask=$null
+      # Warm the native sharing exception and PowerShell/.NET dispatch on a
+      # separate file in this test-owned temporary root, before any timed
+      # positive or negative observation. No retry or production change.
+      $warmPath=Join-Path $stateRoot 'private-sharing-warmup.json'
+      $warmBytes='fixture sharing warmup'
+      [IO.File]::WriteAllText($warmPath,$warmBytes,[Text.UTF8Encoding]::new($false))
+      $warmReader=[IO.FileStream]::new($warmPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+      try{
+        $warmCode=-1
+        try{[IO.File]::WriteAllText($warmPath,'fixture competing write',[Text.UTF8Encoding]::new($false))}
+        catch{$warmCode=Read-FixtureIOExceptionCode $_}
+        if($warmCode -ne 32){throw 'FIXTURE_SHARING_WARMUP_UNPROVEN'}
+      }finally{$warmReader.Dispose()}
+      if([IO.File]::ReadAllText($warmPath) -cne $warmBytes){throw 'FIXTURE_SHARING_WARMUP_CHANGED'}
+      $null=@(Get-PSCallStack)
+      [Threading.Thread]::Sleep(1)
+      foreach($mode in @('short','persistent')){
+        $script:fixtureReaderMode=$mode;$script:fixtureReader=$null;$script:fixtureCapturedPreparing=$null;$script:fixtureReleasedAfterRetry=$false
+        $script:fixtureFirstRetryAtMs=-1.0;$script:fixtureReaderReleaseAtMs=-1.0
         $script:governorNativeProbeOwnedHold=$false;$script:governorNativeAttemptDigest=''
         $initial=[pscustomobject]@{schemaVersion='stephanos.vr-resource-governor.v1';governorVersion=3;phase='NORMAL';active=$false;localModelAllowed=$true;heavyModelAllowed=$true;nativeProbeCustodyHeld=$false}
         [IO.File]::WriteAllText($statePath,($initial|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
         $script:governorNativeClock=[Diagnostics.Stopwatch]::StartNew()
         $completed=$false;$code=-1
-        try{Set-GovernorNativeCustodyHold -Held $true -Operation OllamaInventory -CommandSha256 ('c'*64);$completed=$true}catch{$code=Read-FixtureIOExceptionCode $_}
-        $elapsed=$script:governorNativeClock.Elapsed.TotalMilliseconds
-        if($null -ne $script:readerTask){[void]$script:readerTask.Wait(2000)}
+        try{
+          try{Set-GovernorNativeCustodyHold -Held $true -Operation OllamaInventory -CommandSha256 ('c'*64);$completed=$true}catch{$code=Read-FixtureIOExceptionCode $_}
+          $elapsed=$script:governorNativeClock.Elapsed.TotalMilliseconds
+        }finally{if($null -ne $script:fixtureReader){$script:fixtureReader.Dispose();$script:fixtureReader=$null}}
         $bytes=[IO.File]::ReadAllText($statePath);$after=$bytes|ConvertFrom-Json
-        $rows+=,[pscustomobject]@{milliseconds=$milliseconds;completed=$completed;code=$code;elapsedMs=$elapsed;phase=$after.nativeProbeAttempt.phase;held=$after.nativeProbeCustodyHeld;localAllowed=$after.localModelAllowed;heavyAllowed=$after.heavyModelAllowed;owned=$script:governorNativeProbeOwnedHold;originalPreparingPreserved=($bytes -ceq [GovernorSharingReaderFixture]::Captured)}
+        $rows+=,[pscustomobject]@{mode=$mode;releasedAfterRetry=$script:fixtureReleasedAfterRetry;completed=$completed;code=$code;elapsedMs=$elapsed;firstRetryCycleElapsedMs=$script:fixtureFirstRetryAtMs;readerReleaseCycleElapsedMs=$script:fixtureReaderReleaseAtMs;phase=$after.nativeProbeAttempt.phase;held=$after.nativeProbeCustodyHeld;localAllowed=$after.localModelAllowed;heavyAllowed=$after.heavyModelAllowed;owned=$script:governorNativeProbeOwnedHold;originalPreparingPreserved=($bytes -ceq $script:fixtureCapturedPreparing)}
       }
-    } finally {Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}
+    } finally {
+      try{
+        if($null -ne $script:fixtureReader){$script:fixtureReader.Dispose();$script:fixtureReader=$null}
+        Remove-Item -Path Function:\Start-Sleep -Force
+        if(Test-Path Function:\Start-Sleep){throw 'FIXTURE_SLEEP_OVERRIDE_NOT_REMOVED'}
+      }finally{Exit-GovernorMutationOwner -Owner $script:governorMutationOwner}
+    }
     ConvertTo-Json -InputObject $rows -Depth 5 -Compress
   `, isolatedMutexSources());
   const [short, persistent] = result;
-  assert.equal(short.completed, true);
+  assert.equal(short.completed, true, JSON.stringify(short));
+  assert.equal(short.releasedAfterRetry, true, 'short reader released only after observed production writer retry');
   assert.equal(short.phase, 'BOUND');
   assert.equal(short.owned, true);
-  assert.equal(persistent.completed, false);
+  assert.equal(persistent.completed, false, JSON.stringify(persistent));
+  assert.equal(persistent.releasedAfterRetry, false, 'persistent reader remains held throughout write attempts');
   assert.equal(persistent.code, 32);
   assert.equal(persistent.phase, 'PREPARING');
   assert.equal(persistent.owned, false);

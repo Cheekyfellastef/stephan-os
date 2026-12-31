@@ -80,6 +80,66 @@ test('one-shot Starfield telemetry and Sovereign reviewer calibration engines ar
   }
 });
 
+
+test('exact shared Spatial telemetry projection refreshes every existing resident consumer owner', () => {
+  // #3854 changed this source and its test. Browser command-deck imports it
+  // directly; backend VR feed, supervised worker and Core Daemon import it
+  // through the existing VR research/teaching and Flywheel dependency chain.
+  const source = 'shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs';
+  const fixture = 'tests/spatial-workspace-telemetry-state-fidelity.test.mjs';
+  for (const changedPaths of [[source, fixture], [fixture, source], [source, source]]) {
+    const plan = classifyPostSyncRefresh(changedPaths);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+    assert.deepEqual(plan.targetIds, [
+      POST_SYNC_REFRESH_TARGETS.UI_4173, POST_SYNC_REFRESH_TARGETS.BACKEND_8787,
+      POST_SYNC_REFRESH_TARGETS.MISSION_WORKER, POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER,
+    ]);
+    assert.equal(plan.unknownPathCount, 0);
+    assert.equal(plan.unsafePathCount, 0);
+    assert.equal(plan.spatialAdoptionRequired, false);
+    assert.equal(plan.openClawApprovalRequired, false);
+    assert.equal(plan.sovereignRelayRefreshRequired, false);
+    assert.equal(plan.governorRefreshRequired, false);
+    assert.equal(plan.automaticExecutionAllowed, true);
+  }
+  assert.equal(classifyPostSyncRefresh([fixture]).classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  for (const sibling of ['shared/vr/spatialWorkspaceTelemetryProjectionV2.mjs',
+    'shared/vr/spatialWorkspaceTelemetryProjectionV1.extra.mjs', 'shared/vr/unclassified-consumer.mjs']) {
+    const plan = classifyPostSyncRefresh([source,sibling]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(plan.internal.unknownPaths, [sibling]);
+    assert.equal(plan.automaticExecutionAllowed, false);
+  }
+  const resident = classifyPostSyncRefresh([source, 'shared/vr/spatialDesktopSurfaceContractV1.mjs']);
+  assert.equal(resident.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  assert.equal(resident.spatialAdoptionRequired,true);
+  const unsafe = classifyPostSyncRefresh([source,'../shared/vr/unclassified.mjs']);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed,false);
+});
+
+test('telemetry projection retains guarded Commander refusal after earlier owners pass', async () => {
+  const source = 'shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs';
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({beforeHead:A, afterHead:B, changedPaths:[source],
+    adapters:{
+      refreshUi:async()=>{calls.push('ui');return pass();},
+      restartBackend:async()=>{calls.push('backend');return pass();},
+      restartMissionWorker:async()=>{calls.push('worker');return pass();},
+      refreshSovereignCommander:async()=>{calls.push('commander');return {ok:false,exactHeadProofOk:false,
+        blocker:'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN'};},
+    }});
+  assert.deepEqual(calls,['ui','backend','worker','commander']);
+  assert.equal(result.ok,false);
+  assert.equal(result.exactHeadProofOk,false);
+  assert.equal(result.blocker,'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN');
+  assert.equal(result.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_REFRESH_FAILED);
+  const refused = await executePostSyncRefreshPlan({beforeHead:A,afterHead:B,changedPaths:[source,'shared/vr/neighbor-v2.mjs'],
+    adapters:{refreshUi:async()=>{throw Error('must not execute');}}});
+  assert.equal(refused.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  assert.deepEqual(refused.results,[]);
+});
+
 test('maintenance custody store changes refresh Sovereign Commander instead of fail-closing as unclassified', () => {
   const source = 'scripts/sovereign-maintenance-custody-store-v1.mjs';
   const plan = classifyPostSyncRefresh([source, source.replace('.mjs', '.test.mjs')]);
@@ -1016,6 +1076,7 @@ test('both exact 9 November unknowns clear while Spatial host and unsafe-path ho
 test('classifies the exact GitHub-hosted review toolchain as no-runtime', () => {
   const hostedReviewPaths = [
     'scripts/exact-head-qualified-escalation-v1.mjs',
+    'scripts/exact-head-review.mjs',
     'scripts/exact-head-review-dispatch.mjs',
     'scripts/exact-head-review-current-main-admission-v1.mjs',
     'scripts/bind-independent-review-handoff-provenance-v1.mjs',
@@ -1056,6 +1117,7 @@ test('mobile recovery attester allowance remains exact and does not admit arbitr
 
 test('hosted review dispatch changes do not poison unrelated safe runtime refresh targets', () => {
   const plan = classifyPostSyncRefresh([
+    'scripts/exact-head-review.mjs',
     'scripts/exact-head-review-dispatch.mjs',
     'shared/agents/unattendedReadinessV1.mjs',
   ]);
@@ -1064,9 +1126,35 @@ test('hosted review dispatch changes do not poison unrelated safe runtime refres
     POST_SYNC_REFRESH_TARGETS.BACKEND_8787,
     POST_SYNC_REFRESH_TARGETS.MISSION_WORKER,
   ]);
-  assert.equal(plan.noRuntimePathCount, 1);
+  assert.equal(plan.noRuntimePathCount, 2);
   assert.equal(plan.unknownPathCount, 0);
   assert.equal(plan.automaticExecutionAllowed, true);
+});
+
+test('deterministic hosted review engine exemption is exact and keeps resident adoption gates', () => {
+  const review = 'scripts/exact-head-review.mjs';
+  const only = classifyPostSyncRefresh([review]);
+  assert.equal(only.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(only.targetIds, []);
+  assert.equal(only.noRuntimePathCount, 1);
+  assert.equal(only.unknownPathCount, 0);
+  assert.equal(only.automaticExecutionAllowed, true);
+  const sibling = 'scripts/exact-head-review-unregistered.mjs';
+  const unknown = classifyPostSyncRefresh([review, sibling, 'stephanos-server/server.js']);
+  assert.deepEqual(unknown.internal.unknownPaths, [sibling]);
+  assert.equal(unknown.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  assert.equal(unknown.automaticExecutionAllowed, false);
+  const spatial = classifyPostSyncRefresh([review, 'scripts/spatial-window-host.mjs', 'stephanos-server/server.js']);
+  assert.equal(spatial.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  assert.equal(spatial.spatialAdoptionRequired, true);
+  assert.equal(spatial.unknownPathCount, 0);
+  const openClaw = classifyPostSyncRefresh([review, 'scripts/battle-bridge-github-sync-policy.mjs', 'stephanos-server/server.js']);
+  assert.equal(openClaw.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+  assert.equal(openClaw.openClawApprovalRequired, true);
+  assert.equal(openClaw.unknownPathCount, 0);
+  const unsafe = classifyPostSyncRefresh([review, '../untrusted.js']);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed, false);
 });
 
 test('classifies UI backend worker and natural reload targets deterministically', () => {
@@ -1988,6 +2076,10 @@ test('private plugin host proof refuses absent stale revoked and contradictory p
     adapters: { refreshSovereignCommander: () => pass(), verifySovereignPluginHost: () => proof } });
   const valid = authenticatedHostProof();
   assert.equal((await run(valid)).ok, true, 'inert synthetic well-formed receipt only');
+  const now = Date.now();
+  const futureObservedAtUtc = new Date(now + 1_200).toISOString();
+  assert.equal((await run({ ...valid, observedAtUtc: futureObservedAtUtc,
+    expiresAtUtc: new Date(now + 10_000).toISOString() })).ok, true, 'valid future observation with later expiry');
   const bad = [
     { ...valid, sessionId: '' },
     { ...valid, hostProcessId: 0 },
@@ -1997,15 +2089,15 @@ test('private plugin host proof refuses absent stale revoked and contradictory p
     { ...valid, hostProcessBirthVerified: false },
     { ...valid, loadedManifestSha256: 'e'.repeat(64) },
     { ...valid, manifestDigestVerified: false },
-    { ...valid, observedAtUtc: new Date(Date.now() - 60_000).toISOString() },
-    { ...valid, expiresAtUtc: new Date(Date.now() - 100).toISOString() },
+    { ...valid, observedAtUtc: new Date(now - 60_000).toISOString() },
+    { ...valid, expiresAtUtc: new Date(now - 100).toISOString() },
     // A future-dated observation must not accept an earlier expiry, even if
     // both timestamps individually sit within their wall-clock allowances.
-    { ...valid, observedAtUtc: new Date(Date.now() + 1_500).toISOString(),
-      expiresAtUtc: new Date(Date.now() + 1_000).toISOString() },
-    { ...valid, observedAtUtc: new Date(Date.now() + 1_200).toISOString(),
-      expiresAtUtc: new Date(Date.now() + 1_200).toISOString() },
-    { ...valid, hostProcessStartedAtUtc: new Date(Date.now() + 60_000).toISOString() },
+    { ...valid, observedAtUtc: new Date(now + 1_500).toISOString(),
+      expiresAtUtc: new Date(now + 1_000).toISOString() },
+    { ...valid, observedAtUtc: futureObservedAtUtc,
+      expiresAtUtc: futureObservedAtUtc },
+    { ...valid, hostProcessStartedAtUtc: new Date(now + 60_000).toISOString() },
     { ...valid, schemaVersion: 'foreign.proof.v1' },
   ];
   for (const [index, receipt] of bad.entries()) {
@@ -3192,6 +3284,7 @@ test('first release tools have no resident target and cannot clear unrelated ref
     'scripts/tests/reviewer-deployment-approval.test.py',
     'scripts/windows/reviewer-operator-receipt.ps1',
     'scripts/prepare-reviewer-policy-pin.mjs',
+    'scripts/reviewer-native-plan-evidence-v1.mjs',
   ];
   for (const path of offline) {
     const plan = classifyPostSyncRefresh([path]);
@@ -3232,4 +3325,44 @@ test('launcher diagnostics and Knowledge Graph use UI proof without claiming Spa
   assert.equal(mixed.spatialAdoptionRequired, true);
   assert.equal(mixed.spatialAdoptionPathCount, 2);
   assert.equal(mixed.unknownPathCount, 0);
+});
+
+
+test('machine reviewer commissioning fixtures are exact offline-only paths, never runtime owners', () => {
+  const fixtures = [
+    'scripts/tests/ReviewerMachineClaimFixtureV1.cs',
+    'scripts/tests/ReviewerMachineEvidenceFixtureV1.mjs',
+  ];
+  const commissioningTest = 'scripts/sovereign-reviewer-first-commissioning.test.mjs';
+  for (const paths of [...fixtures.map(path => [path]), [commissioningTest, ...fixtures], [...fixtures].reverse()]) {
+    const plan = classifyPostSyncRefresh(paths);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+    assert.deepEqual(plan.targetIds, []);
+    assert.deepEqual(plan.internal.noRuntimePaths, paths);
+    assert.equal(plan.unknownPathCount, 0);
+    assert.equal(plan.unsafePathCount, 0);
+    assert.equal(plan.sovereignRelayRefreshRequired, false);
+    assert.equal(plan.governorRefreshRequired, false);
+    assert.equal(plan.spatialAdoptionRequired, false);
+  }
+  for (const sibling of ['scripts/tests/ReviewerMachineClaimFixtureV2.cs',
+    'scripts/tests/ReviewerMachineEvidenceFixtureV2.mjs', 'scripts/tests/ReviewerMachineEvidenceFixtureV1.extra.mjs',
+    'scripts/tests/ReviewerMachineRuntimeV1.cs']) {
+    const plan = classifyPostSyncRefresh([...fixtures, sibling]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(plan.internal.unknownPaths, [sibling]);
+    assert.equal(plan.automaticExecutionAllowed, false);
+  }
+  const unsafe = classifyPostSyncRefresh([...fixtures, '../scripts/tests/ReviewerMachineClaimFixtureV1.cs']);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed, false);
+  const spatial = classifyPostSyncRefresh([...fixtures, 'shared/vr/spatialDesktopSurfaceContractV1.mjs']);
+  assert.equal(spatial.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  const openclaw = classifyPostSyncRefresh([...fixtures, 'integrations/openclaw/unknown-gateway.mjs']);
+  assert.equal(openclaw.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+  const relay = classifyPostSyncRefresh(fixtures,{sovereignRelayRefreshRequired:true,governorRefreshRequired:true});
+  assert.equal(relay.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(relay.targetIds,[POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER]);
+  assert.equal(relay.sovereignRelayRefreshRequired,true);
+  assert.equal(relay.governorRefreshRequired,true);
 });

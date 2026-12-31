@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   createBoundedParallelConstructionAuthority,
   evaluateConstructionLaneAdmission,
+  projectConstructionReservationInventory,
 } from './boundedParallelConstructionLanesV1.mjs';
 import { createVerifierResult } from './verificationHarness.mjs';
 
@@ -691,4 +692,68 @@ test('terminal lane outcomes cannot be converted into readiness receipts', async
       proofRefs:[authority.addEvidence('PROOF')],
     }), /authenticated active exact-head construction lease/);
   }
+});
+
+test('commit inventory projection matches actual authority fingerprint and lane count', async () => {
+  const harness=authorityHarness();
+  const snapshot=inventory({constructionLanes:[activeLane()],completedGoalIds:['2000','1999'],maxLanes:5});
+  const plan=projectConstructionReservationInventory(candidate(),snapshot);
+  assert.equal(plan.ok,true);
+  assert.equal(plan.activeLaneCount,1);
+  assert.equal(plan.maxLanes,5);
+  const admission=harness.api.evaluateAdmission(candidate(),snapshot,{maxLanes:snapshot.maxLanes});
+  await harness.api.issueLease(admission,{laneId:'lane-1618',inventorySnapshot:snapshot,maxLanes:5,
+    issuedAt:'2026-07-29T14:30:00Z',expiresAt:'2026-07-29T14:45:00Z'});
+  assert.equal(plan.inventoryFingerprint,harness.reserveCalls[0].expectedInventoryFingerprint);
+  assert.equal(plan.activeLaneCount,harness.reserveCalls[0].expectedActiveLaneCount);
+  assert.equal(plan.leaseIssueAllowed,false);
+  assert.equal(plan.runtimeMutationAllowed,false);
+  assert.equal(plan.mergeAuthority,false);
+  assert.equal(plan.approvalAuthority,false);
+});
+test('commit inventory projection requires explicit capacity and completed-goal inventory', () => {
+  const cases=[
+    inventory(),
+    {...inventory({maxLanes:5}),completedGoalIds:undefined},
+    inventory({maxLanes:0}),
+    inventory({maxLanes:5,completedGoalIds:new Array(1)}),
+    inventory({maxLanes:5,completedGoalIds:[' bad']}),
+    {constructionLanes:[],completedGoalIds:[],maxLanes:5},
+  ];
+  for(const snapshot of cases){
+    const r=projectConstructionReservationInventory(candidate(),snapshot);
+    assert.equal(r.ok,false);
+    assert.equal(r.inventoryFingerprint,null);
+    assert.equal(r.leaseIssueAllowed,false);
+  }
+});
+test('commit projection preserves exact conflict, capacity, dependency and invalid inventory denials',()=>{
+  const overlap=activeLane({ownership:candidate().ownership});
+  for(const [c,s,reason] of [
+    [candidate(),inventory({maxLanes:5,constructionLanes:[overlap]}),'PATH_OWNERSHIP_OVERLAP'],
+    [candidate(),inventory({maxLanes:1,constructionLanes:[activeLane()]}),'CONSTRUCTION_CAPACITY_FULL'],
+    [candidate({dependencies:['missing']}),inventory({maxLanes:5}),'DEPENDENCIES_INCOMPLETE'],
+    [candidate(),inventory({maxLanes:5,constructionLanes:[null]}),'ACTIVE_LANE_INVENTORY_INVALID'],
+    [candidate({headSha:null}),inventory({maxLanes:5}),'CANONICAL_COMMIT_SOURCE_HEAD_REQUIRED'],
+  ]) {
+    const r=projectConstructionReservationInventory(c,s);
+    assert.equal(r.ok,false);assert(r.reasonCodes.includes(reason));assert.equal(r.inventoryFingerprint,null);
+  }
+});
+test('commit fingerprint changes with moved inventory or capacity, not canonical goal order',()=>{
+  const s=inventory({maxLanes:5,completedGoalIds:['2','1']});
+  const initial=projectConstructionReservationInventory(candidate(),s);
+  assert.equal(initial.ok,true);
+  assert.equal(projectConstructionReservationInventory(candidate(),{...s,completedGoalIds:['1','2']}).inventoryFingerprint,initial.inventoryFingerprint);
+  assert.notEqual(projectConstructionReservationInventory(candidate(),{...s,completedGoalIds:['1','3']}).inventoryFingerprint,initial.inventoryFingerprint);
+  assert.notEqual(projectConstructionReservationInventory(candidate(),{...s,maxLanes:6}).inventoryFingerprint,initial.inventoryFingerprint);
+  assert.notEqual(projectConstructionReservationInventory(candidate(),{...s,constructionLanes:[activeLane()]}).inventoryFingerprint,initial.inventoryFingerprint);
+});
+test('read-only projection is not an issuable admission',async()=>{
+  const harness=authorityHarness(),s=inventory({maxLanes:5});
+  const plan=projectConstructionReservationInventory(candidate(),s);
+  assert.equal(plan.ok,true);
+  await assert.rejects(harness.api.issueLease(plan,{laneId:'lane-1618',inventorySnapshot:s,maxLanes:5,
+    issuedAt:'2026-07-29T14:30:00Z',expiresAt:'2026-07-29T14:45:00Z'}),/validated ADMITTED decision/);
+  assert.equal(harness.reserveCalls.length,0);
 });

@@ -185,9 +185,15 @@ export const STARFIELD_NATIVE_BUILD_ACTIVATION = Object.freeze({
   'VR-Research-Lab/native/starfield-paired-observer-v1/test-scoped-eye-ledger.cpp',
   ]),
 });
+// Shared data projection has resident consumers in the command deck, backend,
+// supervised Mission Worker and Core Daemon (through the existing Flywheel/VR
+// teaching closure). Use their existing guarded refresh targets only. This
+// neither launches Spatial Workspace nor proves a resident Core Daemon reload.
+const SPATIAL_TELEMETRY_PROJECTION_PATH = 'shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs';
 const GOVERNOR_RUNTIME_PATH = 'scripts/windows/run-vr-resource-governor.ps1';
 const SOVEREIGN_COMMANDER_RUNTIME_EXACT = new Set([
   GOVERNOR_RUNTIME_PATH,
+  SPATIAL_TELEMETRY_PROJECTION_PATH,
   ...SOVEREIGN_RELAY_RUNTIME_EXACT,
   // Recovery Guardian and GitHub observation tools are scheduled task observers.
   'scripts/recovery-mesh-guardian-github-observation.mjs',
@@ -536,8 +542,14 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/sovereign-reviewer-first-commissioning.mjs',
   'scripts/windows/ReviewerReleaseServiceV1.cs',
   'scripts/tests/reviewer-deployment-approval.test.py',
+  // #3852 commissioning fixtures are imported/compiled only by the offline test.
+  // Source sync never runs them and grants no native or signing authority.
+  'scripts/tests/ReviewerMachineClaimFixtureV1.cs',
+  'scripts/tests/ReviewerMachineEvidenceFixtureV1.mjs',
   'scripts/windows/reviewer-operator-receipt.ps1',
   'scripts/prepare-reviewer-policy-pin.mjs',
+  // Pure standalone plan comparator; not a native release-service entry.
+  'scripts/reviewer-native-plan-evidence-v1.mjs',
   'shared/agents/sovereignInstalledReviewerProfileV1.mjs',
   'scripts/windows/SovereignReviewerProfileV1.cs',
   'scripts/windows/SovereignReviewerHostV1.cs',
@@ -584,6 +596,9 @@ const NO_RUNTIME_EXACT = new Set([
   // runtime, so it cannot obstruct independent Backend/Mission Worker reload.
   // The two Spatial resident paths retain their independent adoption hold.
   'scripts/exact-head-qualified-escalation-v1.mjs',
+  // The deterministic review engine is invoked by the already admitted hosted
+  // review tools and their tests; it does not adopt any resident runtime.
+  'scripts/exact-head-review.mjs',
   'scripts/exact-head-review-dispatch.mjs',
   'scripts/exact-head-review-current-main-admission-v1.mjs',
   'scripts/bind-independent-review-handoff-provenance-v1.mjs',
@@ -770,7 +785,8 @@ function isOpenClawPath(path) {
 }
 
 function isUiPath(path) {
-  return LAUNCHER_CRITICAL_SOURCE_PATHS.has(path)
+  return path === SPATIAL_TELEMETRY_PROJECTION_PATH
+    || LAUNCHER_CRITICAL_SOURCE_PATHS.has(path)
     || UI_BUILD_AND_PROOF_TOOLCHAIN_PATHS.has(path)
     // This exact stylesheet is imported by stephanos-ui/src/main.jsx.
     // Classify it as a UI reload, not no-runtime or a generic styles allowance.
@@ -811,7 +827,8 @@ function isBackendPath(path) {
   if (NATURAL_EXACT.has(path)) return false;
   // Skill Forge modules are browser-consumed via stephanos-ui imports.
   // Removing from backend-only to require UI refresh target for served-UI proof.
-  return path.startsWith('stephanos-server/')
+  return path === SPATIAL_TELEMETRY_PROJECTION_PATH
+    || path.startsWith('stephanos-server/')
     || path.startsWith('shared/ai/')
     || path.startsWith('shared/runtime/')
     || (path.startsWith('shared/agents/') && !NATURAL_EXACT.has(path))
@@ -825,6 +842,7 @@ function isBackendPath(path) {
 }
 
 function isMissionWorkerPath(path) {
+  if (path === SPATIAL_TELEMETRY_PROJECTION_PATH) return true;
   if (path === MISSION_WORKER_POST_SYNC_COORDINATOR_PATH || path === GOAL_DISCOVERY_HEARTBEAT_RUNTIME_PATH) return true;
   // The supervised worker statically imports this guardian and calls it on
   // recurring ticks; its CLI entrypoint does not make it invocation-only.
