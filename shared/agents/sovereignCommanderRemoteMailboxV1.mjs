@@ -357,6 +357,7 @@ export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS = Object.freeze([
   UI_HEALTH_SNAPSHOT_ACTION,
   'publish-controller-activity',
   'repair-ui-4173',
+  'install-openclaw-history-reader',
   'reviewer-install-preflight',
   SPATIAL_PREPARE_ACTION,
   'restart-stephanos-runtime',
@@ -690,7 +691,7 @@ function sovereignCommanderRepairEnvelopeRequired(command = {}) {
 }
 
 export function sovereignCommanderRemoteNetworkTimeoutMs(command = {}, requestedTimeoutMs) {
-  const fallbackMs = [SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight'].includes(command.remoteAction)
+  const fallbackMs = [SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight', 'install-openclaw-history-reader'].includes(command.remoteAction)
     ? SOVEREIGN_SPATIAL_PREPARE_NETWORK_TIMEOUT_MS
     : sovereignCommanderRepairEnvelopeRequired(command)
       ? SOVEREIGN_COMMANDER_REMOTE_REPAIR_NETWORK_TIMEOUT_MS
@@ -3000,6 +3001,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
       actionId === 'status'
       || actionId === GOVERNOR_OBSERVER_ACTION
       || actionId === PRESERVE_DAEMON
+      || actionId === 'install-openclaw-history-reader'
       || actionId === 'reviewer-install-preflight'
       || actionId === SPATIAL_PREPARE_ACTION
       || actionId === 'sovereign-windows-reviewer-calibration'
@@ -4740,7 +4742,18 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     });
   }
 
-  const actionCall = await callMcp({
+  const isReader = shape.command.remoteAction === 'install-openclaw-history-reader';
+  const readerRequest = isReader ? createHash('sha256').update(JSON.stringify([
+    shape.command.requestId, sessionId, shape.expectedHead, shape.command.remoteAction,
+  ])).digest('hex') : '';
+  const unknownReader = () => fail('READER_INSTALL_UNKNOWN_NO_REPLAY', {
+    remoteAction: shape.command.remoteAction, publicReceiptSafe:true, retryAllowed:false });
+  // The existing GET_CONFIG call is the authenticated anchor for this
+  // handler. A contradictory config response is unproved *before* sending.
+  if (isReader && !readerConfigOwnerV1(configCall,sessionId)) return unknownReader();
+  let actionCall;
+  try {
+    actionCall = await callMcp({
     jsonrpc: '2.0',
     id: 4,
     method: 'tools/call',
@@ -4767,13 +4780,19 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
           }
           : shape.command.remoteAction === 'sovereign-windows-reviewer-calibration'
             ? { actionId: shape.command.remoteAction, reviewIdentity: shape.command.reviewIdentity }
+            : isReader ? {actionId:shape.command.remoteAction, expectedMain:shape.expectedHead, readerRequest}
             : shape.command.remoteAction === 'reviewer-install-preflight'
-              ? { actionId: 'reviewer-install-preflight', expectedMain: shape.expectedHead }
+              ? { actionId: shape.command.remoteAction, expectedMain: shape.expectedHead }
             : shape.command.remoteAction === SPATIAL_PREPARE_ACTION
               ? { actionId: SPATIAL_PREPARE_ACTION, expectedMain: shape.expectedHead }
             : { actionId: shape.command.remoteAction },
     },
-  }, sessionId);
+    }, sessionId);
+  } catch (error) {
+    if (isReader) return unknownReader();
+    throw error;
+  }
+  if (isReader) return projectReaderInstallV1(actionCall,shape,readerRequest,configCall,sessionId);
   if (!actionCall.ok) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_MAINTENANCE_FAILED', { status: actionCall.status });
   }
@@ -5875,4 +5894,96 @@ export function reviewerPreflightFailureV1(raw, envelope, expectedHead) {
   if (typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash))
     return 'REVIEWER_PREFLIGHT_PROOF_UNPROVEN';
   return 'REVIEWER_PREFLIGHT_OUTPUT_UNPROVEN';
+}
+
+// Anchor the private MCP handler identity in the already-required GET_CONFIG
+// receipt. HTTP transport session and handler mission UUID are distinct.
+function readerConfigOwnerV1(configCall,sessionId) {
+  const envelope=sovereignCommanderCompletionEnvelope(configCall);
+  const command=envelope.command;
+  const uuid4='[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+  const mission=typeof command?.missionId==='string'
+    ? new RegExp('^mcp-session-('+uuid4+')$','i').exec(command.missionId) : null;
+  const commandPrefix=mission?'mcp-'+mission[1]+'-':'';
+  const internalCommandId=value=>Boolean(commandPrefix && typeof value==='string'
+    && value.startsWith(commandPrefix) && new RegExp('^'+uuid4+'$','i').test(value.slice(commandPrefix.length)));
+  const schema='stephanos.sovereign-commander.v1';
+  if (typeof sessionId!=='string' || !sessionId || !configCall?.ok || configCall.sessionId!==sessionId
+      || configCall.body?.jsonrpc!=='2.0' || configCall.body.id!==3
+      || Object.hasOwn(configCall.body,'error') || configCall.body.result?.isError!==false
+      || envelope.schemaVersion!==schema || Object.hasOwn(envelope,'blocker')
+      || envelope.receiptRequired!==true || envelope.vendorMeterRequired!==false
+      || envelope.externalSaasRelayRequired!==false
+      || command?.schemaVersion!==schema || command.operation!=='GET_CONFIG'
+      || command.dispatchAllowed!==true || command.plan?.kind!=='config'
+      || !internalCommandId(command.commandId)
+      || envelope.proofHash!==createHash('sha256').update(JSON.stringify({
+        commandId:command.commandId,missionId:command.missionId,operation:command.operation,
+        plan:command.plan,contentText:envelope.contentText,structuredContent:envelope.structuredContent,
+      })).digest('hex')) return null;
+  return Object.freeze({missionId:command.missionId,commandId:command.commandId,internalCommandId});
+}
+
+// Only consume the authenticated exchange for this original mailbox request.
+// Do not derive authority from a public receipt or a matching marker alone.
+// The local native owner consumes the private terminal token; this adapter
+// checks the *serialized* envelope from the same authenticated handler.
+export function projectReaderInstallV1(actionCall,shape,readerRequest,configCall,sessionId) {
+  const remoteAction=shape.command.remoteAction;
+  const unknownReader=()=>fail('READER_INSTALL_UNKNOWN_NO_REPLAY',{
+    remoteAction,publicReceiptSafe:true,retryAllowed:false,secretMaterialReturned:false});
+  const owner=readerConfigOwnerV1(configCall,sessionId);
+  const request=owner && createHash('sha256').update(JSON.stringify([
+    shape.command.requestId,sessionId,shape.expectedHead,remoteAction,
+  ])).digest('hex');
+  if (!owner || !actionCall?.ok || actionCall.sessionId!==sessionId
+      || actionCall.body?.jsonrpc!=='2.0' || actionCall.body.id!==4
+      || Object.hasOwn(actionCall.body,'error')
+      || typeof readerRequest!=='string' || !/^[a-f0-9]{64}$/.test(readerRequest)
+      || readerRequest!==request || remoteAction!=='install-openclaw-history-reader') return unknownReader();
+  const envelope=findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);
+  const execution=envelope?.structuredContent;
+  const marker=typeof execution?.stdout==='string'?execution.stdout.trim():'';
+  const blocked=/^READER_INSTALL_V1=(OWNER_REQUIRED|RELEASE_REQUIRED|STAGE_REQUIRED|PREFLIGHT_FAILED)$/.exec(marker);
+  const command=envelope?.command;
+  const schema='stephanos.sovereign-commander.v1';
+  const fields=['ok','status','stdout','stderr','signal','errorCode','readerRequest','readerRun','descendantsExcluded'];
+  const target=envelope?.schemaVersion===schema && command?.schemaVersion===schema
+    && command.operation==='MAINTENANCE_ACTION' && command.dispatchAllowed===true
+    && command.missionId===owner.missionId && owner.internalCommandId(command.commandId)
+    && command.commandId!==owner.commandId
+    && command.plan?.kind==='fixed-process' && command.plan.processId===remoteAction
+    && command.plan.expectedMain===shape.expectedHead
+    && command.plan.readerRequest===readerRequest && execution?.readerRequest===readerRequest
+    && execution.descendantsExcluded===true && typeof execution.readerRun==='string'
+    && /^[a-f0-9]{64}$/.test(execution.readerRun)
+    && typeof execution==='object' && !Array.isArray(execution)
+    && Reflect.ownKeys(execution).length===fields.length
+    && fields.every(key=>Object.hasOwn(execution,key))
+    && typeof execution.ok==='boolean' && execution.ok===envelope.ok
+    && typeof execution.stdout==='string' && execution.stdout===marker
+    && execution.signal==='' && execution.errorCode==='' && execution.stderr===''
+    && envelope.contentText===marker;
+  if (target && blocked && execution.status===22 && envelope.ok===false
+      && actionCall.body.result?.isError===true
+      && envelope.finalVerdict==='SOVEREIGN_COMMANDER_EXECUTION_FAILED'
+      && envelope.blocker==='fixed-process-exit-22' && !Object.hasOwn(envelope,'proofHash'))
+    return fail('READER_INSTALL_'+blocked[1],{remoteAction,publicReceiptSafe:true,retryAllowed:false,secretMaterialReturned:false});
+  if (!target || envelope.ok!==true || execution?.status!==0
+      || actionCall.body.result?.isError!==false
+      || envelope.finalVerdict!=='SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+      || Object.hasOwn(envelope,'blocker')
+      || envelope.receiptRequired!==true || envelope.vendorMeterRequired!==false
+      || envelope.externalSaasRelayRequired!==false
+      || marker!=='READER_INSTALL_V1=SOURCE_INSTALLED'
+      || envelope.proofHash!==createHash('sha256').update(JSON.stringify({
+        commandId:command.commandId,missionId:command.missionId,operation:command.operation,
+        plan:command.plan,contentText:envelope.contentText,structuredContent:execution,
+      })).digest('hex')) return unknownReader();
+  const result=Object.freeze({ok:true,finalVerdict:'READER_SOURCE_INSTALLED_LIVE_UNPROVEN',
+    remoteAction,sourceHead:shape.expectedHead,processId:remoteAction,status:0,
+    proofHash:envelope.proofHash,liveVerified:false,publicReceiptSafe:true,secretMaterialReturned:false,
+    vendorMeterRequired:false,arbitraryShellAllowed:false,mergeAuthority:false,pcRestartAuthority:false});
+  return Object.freeze({...result,verdict:'COMMAND_EXECUTION_COMPLETE',
+    operation:SOVEREIGN_COMMANDER_REMOTE_OPERATION,requestId:text(shape.command.requestId),result});
 }
