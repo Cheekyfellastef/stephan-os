@@ -1061,12 +1061,12 @@ const coreNativeInspectSubject="#2573 integrated HOLD-only Core native read-only
 const newWindowsScopeStart=Date.parse('2026-12-31T00:16:29Z');
 const newWindowsScopeEnd=Date.parse('2027-01-01T00:16:29Z');
 
-// Separately operator-authorized exact #3719/#3874 source review only.
+// Historical #3874 scope and renewed independently bounded #3719/#3835 source review only.
 const openClawTunnelReviewTarget=Object.freeze({
   "prNumber": 3719,
   "branch": "fix/2573-openclaw-chat-tunnel-recovery",
-  "sourceHead": "7aa49d993a6110619a712c05923111289360b82c",
-  "qualificationBase": "29ba316e6ae9661d1d67bc7b383297441a2fdf9d",
+  "sourceHead": "26ab5815f44234eff46fa2f65f5c27e8c51703a2",
+  "qualificationBase": "19ca0b32ca2fde227d737a57c2534fde333b8b1d",
   "files": [
     "scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs",
     "scripts/sovereign-commander-http.mjs",
@@ -1102,11 +1102,32 @@ const governorRefusalReviewTarget=Object.freeze({
     "scripts/windows/run-vr-resource-governor.ps1"
   ]
 });
-const openClawTunnelReviewSubject="#1506 existing-alias OpenClaw Chat tunnel recovery qualified Windows-authority specialist review for #3719.";
+const lifeboatWakeReviewTarget=Object.freeze({
+  "prNumber": 3835,
+  "branch": "dot/lifeboat-backend-wake-coalescing-20261230",
+  "sourceHead": "5a8bc3a188a0804200c7f3e21c2f601082750a97",
+  "qualificationBase": "19ca0b32ca2fde227d737a57c2534fde333b8b1d",
+  "files": [
+    "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs",
+    "scripts/windows-launcher-defaults.test.mjs",
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ],
+  "paths": [
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ]
+});
+const openClawTunnelReviewSubject="#1506 corrected existing-alias OpenClaw Chat tunnel recovery qualified Windows-authority specialist review for #3719.";
+const lifeboatWakeReviewSubject="#1814 bounded automatic Lifeboat backend wake coalescing qualified Windows-authority specialist review for #3835.";
 const governorRefusalReviewSubject="#3709 bounded governor refusal diagnostic qualified Windows-authority specialist review for #3874.";
 const dualScopedReviewStart=Date.parse('2026-12-31T11:48:23Z');
 const dualScopedReviewEnd=Date.parse('2027-01-01T11:48:23Z');
-const targetFor = number => number === 3719 ? openClawTunnelReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const correctedTunnelReviewStart=Date.parse('2026-12-31T13:29:53Z');
+const correctedTunnelReviewEnd=Date.parse('2027-01-01T13:29:53Z');
+const lifeboatWakeReviewStart=Date.parse('2026-12-31T13:29:53Z');
+const lifeboatWakeReviewEnd=Date.parse('2027-01-01T13:29:53Z');
+const targetFor = number => number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -1121,13 +1142,15 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
-  if(target===openClawTunnelReviewTarget || target===governorRefusalReviewTarget) {
+  if(target===openClawTunnelReviewTarget || target===governorRefusalReviewTarget || target===lifeboatWakeReviewTarget) {
     if((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
     const tunnel=target===openClawTunnelReviewTarget;
-    return ['@codex review','',tunnel?openClawTunnelReviewSubject:governorRefusalReviewSubject,
+    const lifeboat=target===lifeboatWakeReviewTarget;
+    return ['@codex review','',tunnel?openClawTunnelReviewSubject:lifeboat?lifeboatWakeReviewSubject:governorRefusalReviewSubject,
       tunnel
-        ? 'Review the complete exact-head diff including fixed executable provenance, the existing configured alias, narrow maintenance ownership and identity, source pinning, exclusive original custody, bounded native recovery, same-request receipt correlation, no forced restart or paid fallback, and actual inert Windows fixtures. This scope does not activate the separate private conversation reader.'
+        ? 'Review the complete exact-head diff including fixed executable provenance, the existing configured alias, narrow maintenance ownership and identity, source pinning, exclusive original custody, bounded native recovery, same-request receipt correlation, no forced restart or paid fallback, and actual inert Windows fixtures. Explicitly adjudicate the unresolved earlier settings-preservation finding (wrapper-only evidence, not private native host qualification), native remote adapter status and authentic failed/uncertain receipt projection with existing distinct HTTP transport and internal handler identities. This scope does not activate the separate private conversation reader.'
+        : lifeboat ? 'Review the complete exact-head diff including existing fixed executable and task authority, bounded 45-second automatic backend wake coalescing, exact healthy owner and actual process/listener evidence, unknown fallthrough, unchanged manual and independent recovery paths, source pins, atomic custody and distinct A/B evidence. Do not infer actual native suppression from historical eligibility or inert tests.'
         : 'Review the complete exact-head diff including fixed executable provenance and unchanged refusal, recovery, owner and identity guards; fixed closed stage/blocker diagnostic projection, bounded read-only source identity observation, no raw data or authority, historical timestamping and actual Windows fixtures.',
       'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
       'Source review only. No live dispatch, lock retirement, process start or restart, installer, credential, trust change, merge, deployment or private-reader activation.'].join('\n');
@@ -1238,20 +1261,22 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
 export function adjudicateFirstInstall(input) {
   const original=adjudicateQualifiedSpecialistReview({...input,codexRequired:false});
   const now=Date.now();
-  const dualScopedReview=input.prNumber===3719||input.prNumber===3874;
+  const correctedTunnelReview=input.prNumber===3719;
+  const lifeboatWakeReview=input.prNumber===3835;
+  const dualScopedReview=input.prNumber===3874;
   const desktopWatchdogWmi=input.prNumber===3871;
   const coreNativeInspect=input.prNumber===3870;
   const newWindowsScope=desktopWatchdogWmi||coreNativeInspect;
   const commanderPolling=input.prNumber===3865;
   const coreObserver=input.prNumber===3864;
   const selector=input.prNumber===3858;
-  const windowStart=dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
-  const windowEnd=dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
+  const windowStart=correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
+  const windowEnd=correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
   if(!original.required || original.valid || !(now>=windowStart && now<windowEnd)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
-  if(dualScopedReview) {
-    const subject=input.prNumber===3719?openClawTunnelReviewSubject:governorRefusalReviewSubject;
+  if(correctedTunnelReview || lifeboatWakeReview || dualScopedReview) {
+    const subject=correctedTunnelReview?openClawTunnelReviewSubject:lifeboatWakeReview?lifeboatWakeReviewSubject:governorRefusalReviewSubject;
     if(!verifiedIntegration(input.integration,input.prNumber,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
          c.body.startsWith('@codex review\n\n'+subject)).length!==1) return original;
@@ -1371,7 +1396,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
       !firstInstallRequest({...input, sourceHead:target.sourceHead,
-        ...((prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
+        ...((prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
   const cache = new Map();
   async function read(kind,id) {
     if (!gitId(id)) throw new Error('invalid Git object identity');
@@ -1433,7 +1458,17 @@ export async function verifyFirstInstallIntegration(input, readGit) {
     const parents = commits[3].parents;
     // The two new scopes are exact current revisions and only a direct policy-only
     // protected-base successor. Other main motion is a HOLD, not new authority.
-    if (prNumber===3719 || prNumber===3874) {
+    if (prNumber===3719 || prNumber===3835) {
+      // Independently scoped exact revisions share only this exact protected
+      // policy-only successor fence. No arbitrary later protected main.
+      const pinnedMain='19ca0b32ca2fde227d737a57c2534fde333b8b1d';
+      const pinnedTree='7b59d83a5ed62570278d007f119db25a18e1d0c5';
+      if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
+    }
+    if (prNumber===3874) {
       // #3875 was the single protected Dream-only successor of the qualification base.
       // Bind its exact commit AND tree, never an arbitrary later main or path allowlist.
       const prePolicyMain='c8581daa5558edc259cd3e10a479a1a8ba79ff52';
