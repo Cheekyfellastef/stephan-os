@@ -9,6 +9,8 @@ import { renderProjectRegistry as renderLauncherProjectRegistry, launchProject a
 import { prepareLauncherTileLayout } from "./shared/runtime/launcherTileLayout.mjs";
 import { startLearningStatusUpdates } from "./shared/runtime/learningStatusIndicator.mjs";
 import { startMemoryUpdates } from "./shared/runtime/memoryInsightsDisplay.mjs";
+// DELUXE EDITION - Unified Intelligence (2026-12-23)
+import { configureIntelligenceTile, startUnifiedIntelligenceUpdates } from "./shared/runtime/unifiedIntelligenceDashboard.mjs";
 import { createEventBus } from "./system/core/event_bus.js";
 import { createSelfHealingService } from "./system/self_healing/self_healing_service.js";
 import { resolveLauncherRuntimeMode } from "./shared/runtime/launcherRuntimeMode.mjs";
@@ -35,7 +37,9 @@ import {
   attachStartupInteractionListeners,
   getStartupDiagnosticsSnapshot,
   markRootLandingLoaded,
-  markStartupSettled
+  markStartupSettled,
+  createStartupTimingObserver,
+  renderStartupTimingSummary
 } from "./shared/runtime/startupLaunchDiagnostics.mjs";
 import {
   emitPresenceEvent as emitGlobalPresenceEvent,
@@ -47,6 +51,8 @@ import {
   approvePresenceAction as approveSharedPresenceAction,
 } from "./shared/runtime/stephanosPresenceBridge.mjs";
 
+const startupTimingObservation = createStartupTimingObserver();
+startupTimingObservation.observe("moduleEvaluatedAtMs");
 console.log("Stephanos OS booting");
 console.info("[Stephanos Early Bootstrap] launcher main.js module evaluated", { href: globalThis.location?.href || "", readyState: document.readyState });
 console.log("[VALIDATOR LIVE] Command deck booted from root launcher shell");
@@ -112,6 +118,7 @@ function ensureLauncherDiagnosticsMount() {
       <section id="launcher-runtime-strip" class="launcher-runtime-strip"></section>
       <section id="mobile-companion-deck" class="mobile-companion-deck"></section>
       <p id="runtime-diagnostics-compact" class="runtime-diagnostics-compact" aria-live="polite">Runtime status: loading launcher diagnostics…</p>
+      <p id="launcher-startup-timing-summary" class="runtime-diagnostics-compact" style="display:none"></p>
       <div id="ignition-mode-banner" class="ignition-mode-banner" role="status" aria-live="polite">
         IGNITION MODE: launcher-root (loading…)
       </div>
@@ -126,6 +133,7 @@ function ensureLauncherDiagnosticsMount() {
     </details>
   `;
 
+  renderStartupTimingSummary(document.getElementById("launcher-startup-timing-summary"), startupTimingObservation.snapshot());
   return mount.querySelector("#launcher-diagnostics-panel");
 }
 
@@ -257,11 +265,12 @@ function applyLauncherSurfaceVisibility() {
   const diagnosticsSummary = document.getElementById("runtime-diagnostics-summary");
   const diagnosticsCompact = document.getElementById("runtime-diagnostics-compact");
   const diagnosticsJson = document.getElementById("runtime-diagnostics-json");
+  const startupTimingSummary = document.getElementById("launcher-startup-timing-summary");
   const runtimeStrip = document.getElementById("launcher-runtime-strip");
   const mobileDeck = document.getElementById("mobile-companion-deck");
   const ignitionBanner = document.getElementById("ignition-mode-banner");
   const systemStatus = document.getElementById("system-status-text");
-  [diagnosticsSummary, diagnosticsCompact, diagnosticsJson, runtimeStrip, mobileDeck, ignitionBanner, systemStatus].forEach((node) => {
+  [diagnosticsSummary, diagnosticsCompact, diagnosticsJson, startupTimingSummary, runtimeStrip, mobileDeck, ignitionBanner, systemStatus].forEach((node) => {
     if (node) {
       node.style.display = launcherSurfaceVisibility.runtimeDiagnosticsVisible ? "block" : "none";
     }
@@ -1104,13 +1113,20 @@ function renderProjectRegistryLocalFallback(projects, context) {
     return false;
   }
 
-  const layout = prepareLauncherTileLayout(container, projects, () => renderProjectRegistryLocalFallback(projects, context));
+  const intelligence = configureIntelligenceTile(container);
+  const layout = prepareLauncherTileLayout(container, intelligence.withProjects(projects), () => renderProjectRegistryLocalFallback(projects, context));
   if (layout.deferred) return container.querySelectorAll(".app-tile").length > 0;
   layout.beforeRender();
   container.innerHTML = "";
   layout.projects.forEach((project) => {
     const tile = document.createElement("div");
     tile.className = "app-tile";
+    if (project === intelligence.project) {
+      container.appendChild(tile);
+      intelligence.mount(tile);
+      layout.decorateTile(tile, project, () => intelligence.open(tile));
+      return;
+    }
     const icon = project?.icon || "🧩";
     const name = project?.name || "Unnamed Project";
     tile.innerHTML = `<div style="font-size:36px;">${icon}</div><div style="margin-top:8px;">${name}</div>`;
@@ -1163,6 +1179,7 @@ function hardenProjectRegistryHitTargets(container = document.getElementById("pr
 }
 
 function renderTileFirstLauncher(projects, context) {
+  configureIntelligenceTile(document.getElementById("project-registry"));
   renderLauncherProjectRegistry(projects, context, { enableSecondaryStatusSurfaces: false });
 
   const container = document.getElementById("project-registry");
@@ -1174,6 +1191,11 @@ function renderTileFirstLauncher(projects, context) {
   }
   if (typeof startMemoryUpdates === 'function') {
     startMemoryUpdates();
+  }
+
+  // DELUXE EDITION: Unified Intelligence Dashboard
+  if (typeof startUnifiedIntelligenceUpdates === 'function') {
+    startUnifiedIntelligenceUpdates();
   }
 
   const tileCount = container?.querySelectorAll(".app-tile").length || 0;
@@ -1284,7 +1306,9 @@ async function startStephanos() {
     }
   });
 
+  startupTimingObservation.observe("discoveryStartedAtMs");
   const { apps: projects, validationReport } = await discoverApps({ eventBus });
+  startupTimingObservation.observe("discoveryFinishedAtMs");
   updateRuntimeDiagnostics({ projects });
   const fallbackTileContext = {
     projects,
@@ -1297,9 +1321,11 @@ async function startStephanos() {
     },
   };
   renderTileFirstLauncher(projects, fallbackTileContext);
+  startupTimingObservation.observe("firstTileRenderAtMs");
   renderStephanosLawsPanel();
   updateTruthPanel({ projects, workspace: null });
 
+  let startupObservationMode = "FALLBACK";
   try {
     const { workspace } = await import("./system/workspace.js");
     const {
@@ -1587,6 +1613,7 @@ async function startStephanos() {
     updateRuntimeDiagnostics({ projects: getRuntimeProjects(context), workspace });
     renderTileFirstLauncher(getRuntimeProjects(context), context);
     applyLauncherSurfaceVisibility();
+    startupObservationMode = "ADVANCED";
   } catch (error) {
     console.error("Stephanos launcher advanced bootstrap failed; keeping tile landing fallback.", error);
     log("⚠ Advanced launcher services failed to initialize; tile launcher remains available.");
@@ -1600,16 +1627,17 @@ async function startStephanos() {
   log("System ready");
   console.log("system ready");
   markStartupSettled();
+  startupTimingObservation.observe("settledAtMs");
   if (typeof disposeStartupInteractionListeners === "function") {
     disposeStartupInteractionListeners();
   }
 
   const boot = document.getElementById("boot-screen");
   if (boot) {
-    setTimeout(() => {
-      boot.style.display = "none";
-    }, 1200);
+    boot.style.display = "none";
   }
+  startupTimingObservation.finish({ mode: startupObservationMode, bootHidden: boot?.style.display === "none", visible: document.visibilityState === "visible" });
+  renderStartupTimingSummary(document.getElementById("launcher-startup-timing-summary"), startupTimingObservation.snapshot());
 }
 
 window.reloadStephanos = reloadStephanos;

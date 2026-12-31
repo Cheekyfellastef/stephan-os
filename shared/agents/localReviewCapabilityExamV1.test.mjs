@@ -1,3 +1,5 @@
+import './sovereignWindowsSignerStoreV1.test.mjs';
+import './sovereignQualifiedSpecialistReviewV1.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';

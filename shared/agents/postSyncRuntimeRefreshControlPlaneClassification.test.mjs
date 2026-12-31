@@ -11,6 +11,8 @@ import {
 const invocationOnlyRecoveryPaths = [
   'scripts/qwen35-canary.mjs',
   'scripts/windows/read-sovereign-maintenance-owner-v2.ps1',
+  // #3826 compiles this source only during an explicit, attended observer request.
+  'scripts/windows/GovernorSessionZeroWitnessV1.cs',
   'scripts/windows/stephanos-core-process-observation.ps1',
   'scripts/sovereign-fixed-runtime-empty-version-quarantine-v1.mjs',
   'scripts/windows/quarantine-sovereign-fixed-runtime-empty-version-v1.ps1',
@@ -36,7 +38,7 @@ test('exact invocation-only recovery source uses only the established natural-ad
   for (const path of invocationOnlyRecoveryPaths) {
     const plan = classifyPostSyncRefresh([path]);
     assert.deepEqual(plan.targetIds, [POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD], path);
-    const unknown = classifyPostSyncRefresh([path.replace(/\.(?:mjs|ps1)$/, '-unreviewed$&')]);
+    const unknown = classifyPostSyncRefresh([path.replace(/\.(?:mjs|ps1|cs)$/, '-unreviewed$&')]);
     assert.equal(unknown.unknownPathCount, 1, 'no family-wide allow rule: ' + path);
   }
 });
@@ -304,4 +306,78 @@ test('Virtual Air Link acceptance delivery is fully classified for bounded post-
   assert.equal(plan.unknownPathCount, 0);
   assert.equal(plan.unsafePathCount, 0);
   assert.equal(plan.automaticExecutionAllowed, true);
+});
+
+test('#1574 attended approval is inert on sync and leaves unrelated refresh work intact', () => {
+  const tool = 'scripts/sovereign-commander-reviewer-approval.mjs';
+  const files = [tool, 'scripts/tests/commander-reviewer-approval.test.mjs'];
+  const plan = classifyPostSyncRefresh(files);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.equal(plan.noRuntimePathCount, 2);
+  assert.deepEqual(plan.targetIds, []);
+  const coordinator = 'shared/agents/postSyncRuntimeRefreshCoordinator.mjs';
+  const mixed = classifyPostSyncRefresh([...files, coordinator]);
+  assert.equal(mixed.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(mixed.targetIds, classifyPostSyncRefresh([coordinator]).targetIds);
+  const unknown = classifyPostSyncRefresh([...files, tool.replace('.mjs', '-copy.mjs')]);
+  assert.equal(unknown.unknownPathCount, 1);
+  assert.equal(unknown.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+});
+
+test('#3699 pre-login preparation and test stay on the attended installer path', () => {
+  const installer = 'scripts/windows/install-sovereign-boot-daemon-tasks-elevated.ps1';
+  const input = 'scripts/windows/prepare-sovereign-prelogin-v1.ps1';
+  const fixture = 'scripts/windows/prepare-sovereign-prelogin-v1.test.ps1';
+  const reboot = 'shared/agents/sovereignCommanderRebootV1.mjs';
+  const files = [installer, input, fixture];
+
+  const offline = classifyPostSyncRefresh(files);
+  assert.equal(offline.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(offline.internal.noRuntimePaths, files);
+  assert.deepEqual(offline.targetIds, []);
+
+  const mixed = classifyPostSyncRefresh([...files, reboot]);
+  const resident = classifyPostSyncRefresh([reboot]);
+  assert.equal(mixed.classification, resident.classification);
+  assert.deepEqual(mixed.targetIds, resident.targetIds);
+  assert.equal(mixed.unknownPathCount, 0);
+
+  for (const path of [input, fixture]) {
+    const lookalike = path.replace('.ps1', '-copy.ps1');
+    const held = classifyPostSyncRefresh([...files, lookalike]);
+    assert.deepEqual(held.internal.unknownPaths, [lookalike]);
+    assert.equal(held.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.equal(held.automaticExecutionAllowed, false);
+  }
+});
+
+// #1814/#3709: immutable A/B payload source adoption never establishes active bank promotion.
+test('Lifeboat bank runner exact source is classified without starting or installing a bank', async () => {
+  const bank = 'scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1';
+  const paths = [
+    'scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs',
+    'scripts/windows-launcher-defaults.test.mjs',
+    'scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1',
+    bank,
+  ];
+  const plan = classifyPostSyncRefresh(paths);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(plan.targetIds, [POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  assert.equal(plan.noRuntimePathCount, 2);
+  assert.equal(plan.unknownPathCount, 0);
+  for (const lookalike of [bank.replace('v1', 'v2'), bank.replace('bank-v1', 'bank-v1-copy'), 'scripts/windows/run-battle-bridge-recovery-lifeboat-active-v1.ps1']) {
+    assert.equal(classifyPostSyncRefresh([lookalike]).classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  }
+  assert.equal(classifyPostSyncRefresh(['../' + bank]).classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  let confirmations = 0;
+  const result = await executePostSyncRefreshPlan({
+    beforeHead: 'a'.repeat(40), afterHead: 'b'.repeat(40), changedPaths: paths,
+    adapters: { confirmNaturalReload: async ({ afterHead }) => {
+      confirmations++;
+      return { ok: true, exactHeadProofOk: true, sourceHead: afterHead, blocker: '', freshProcessLoaded: true };
+    } },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(confirmations, 1);
+  assert.deepEqual(result.plan.targetIds, [POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
 });

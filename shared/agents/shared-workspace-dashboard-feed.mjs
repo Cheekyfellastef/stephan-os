@@ -382,15 +382,21 @@ export async function readSharedWorkspaceDashboardFeed(input = {}) {
   const admission = resolved.ok && inspectStephanosNativeCapacityGamingAdmissionV1({
     workspaceRoot: resolved.root, repoRoot: input.repoRoot, env: input.env,
   });
-  const gamingHistoryDeferred = Boolean(admission && (
+  // An unreadable or legacy governor cannot certify idle. Suppress the
+  // advisory proof sweep without inferring gameplay or hiding decisions.
+  // Unmanaged workspaces keep their normal read contract.
+  const unconfirmedGovernor = ['native-capacity-gaming-evidence-unavailable',
+    'native-capacity-gaming-state-invalid', 'native-capacity-gaming-clock-unproved',
+    'native-capacity-gaming-observation-future'].includes(admission?.reason);
+  const gamingHistoryDeferred = unconfirmedGovernor || Boolean(admission && (
     ['native-capacity-gaming-prepare-pending', 'native-capacity-gaming-observation-stale',
       'native-capacity-gaming-override-unproved'].includes(admission.reason)
     || admission.governorPermission?.failed.some(key =>
-      ['ACTIVE', 'FLAT_GAME', 'AIR_LINK', 'COOLDOWN', 'PREPARE_LEASE'].includes(key))
+      ['ACTIVE', 'FLAT_GAME', 'AIR_LINK', 'REAL_AIR_LINK', 'VIRTUAL_AIR_LINK', 'COOLDOWN', 'PREPARE_LEASE'].includes(key))
   ));
   if (resolved.ok) {
     const directories = Object.entries(DIRECTORY_BY_KIND).filter(([directory]) => !(
-      gamingHistoryDeferred && (directory === 'proof' || HISTORICAL_DIRECTORIES.has(directory))
+      gamingHistoryDeferred && (directory === 'proof' || (!unconfirmedGovernor && HISTORICAL_DIRECTORIES.has(directory)))
     ) && !(
       recordScope === SHARED_WORKSPACE_FEED_RECORD_SCOPES.CURRENT_STATE
       && HISTORICAL_DIRECTORIES.has(directory)
@@ -442,7 +448,7 @@ export async function readSharedWorkspaceDashboardFeed(input = {}) {
   const classification = classifyFeed({ resolved, records, projection, errors });
   if (gamingHistoryDeferred && !errors.length) {
     classification.state = DASHBOARD_FEED_STATES.STALE;
-    classification.reason = 'GAMING_HISTORY_DEFERRED';
+    classification.reason = unconfirmedGovernor ? 'GOVERNOR_UNCONFIRMED_HISTORY_DEFERRED' : 'GAMING_HISTORY_DEFERRED';
     classification.exactNextAction = 'Refresh after the Governor reports fresh automatic idle status to read historical evidence.';
   }
   throwIfWorkspaceReadAborted(input.signal);

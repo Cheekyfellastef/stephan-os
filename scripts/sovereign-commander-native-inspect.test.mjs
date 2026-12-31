@@ -1,3 +1,5 @@
+// Run the reboot journal suite in the same Windows and Linux custody jobs.
+import '../shared/agents/sovereignCommanderRebootV1.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -627,6 +629,29 @@ test('native success is an observation for this caller, never a serialized execu
     assert.equal(JSON.stringify(publicStatus).includes(forbidden), false);
 });
 
+test('explicit Core read-only inventory never reports dispatch qualification and source drift removes its sibling', async()=>{
+  const coreOrphanObservation={schemaVersion:'stephanos.core-native-orphan-observation-public.v1',
+    state:'HOLD',available:true,reason:'CORE_NATIVE_ROLE_HISTORY_AND_EXCLUSIVE_RETIREMENT_UNPROVEN',
+    sourceHead:HEAD,observedAtUtc:NOW,observationsStable:true,lockRetainedDuringObservation:true,noRetirementAuthority:true,
+    historicalOwnerBirthAuthenticated:false,coreAbsentProven:false,exclusiveRetirementProven:false,
+    lockRetirementAllowed:false,coreStartAllowed:false,recoveryAuthority:false};
+  const native=()=>({ok:true,sourceHead:HEAD,observedAtUtc:NOW,profiles:['MAINTENANCE_GOAL_BUILDER_V1'],
+    dispatchAllowed:false,coreOrphanObservation});
+  const report=await inspectSovereignControlSystemV1(fixture({inspectRuntime:native}).options);
+  assert.equal(report.nativeRuntime.qualificationObserved,false);
+  assert.equal(report.nativeRuntime.reason,'FIXED_RUNTIME_QUALIFICATION_UNPROVEN');
+  assert.equal(Object.hasOwn(report.nativeRuntime,'profiles'),false);
+  assert.equal(report.coreOrphanObservation.state,'HOLD');
+  assert.equal(report.coreOrphanObservation.recoveryAuthority,false);
+  const projected=projectSovereignControlSystemStatusV1(report);
+  assert.equal(projected.nativeRuntime.qualificationObserved,false);
+  if(projected.coreOrphanObservation)assert.equal(projected.coreOrphanObservation.recoveryAuthority,false);
+  let reads=0;
+  const changed=await inspectSovereignControlSystemV1(fixture({inspectRuntime:native,
+    readSourceHead:()=>++reads===1?HEAD:'b'.repeat(40)}).options);
+  assert.equal(changed.source.stable,false);
+  assert.equal(Object.hasOwn(changed,'coreOrphanObservation'),false);
+});
 test('four declared compiled profiles remain observation-only and reject duplicate or unknown inventory', async () => {
   const profiles=['MAINTENANCE_GOAL_BUILDER_V1','SPATIAL_WORKSPACE_PREPARE_V1',
     'SOURCE_TASK_V1','CANONICAL_MAILBOX_NATIVE_EVIDENCE_V1'];
@@ -1152,4 +1177,15 @@ test('observation remains outside the immutable native execution closure', () =>
   assert.equal(Number(installerBounds[0][1]), maximumMembers, 'installer/native package bounds must agree');
   assert.ok(Number.isSafeInteger(maximumMembers) && maximumMembers >= 40);
   assert.ok(closure.paths.length >= 40 && closure.paths.length <= maximumMembers);
+});
+
+test('Windows parses attended boot installer and validates six synthetic pre-login tasks', {
+  skip: process.platform !== 'win32',
+}, () => {
+  const fixture = fileURLToPath(new URL('./windows/prepare-sovereign-prelogin-v1.test.ps1', import.meta.url));
+  const r = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-File', fixture],
+    {encoding:'utf8', shell:false, windowsHide:true, timeout:30000});
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'PRELOGIN_FIXTURE_PASS');
 });

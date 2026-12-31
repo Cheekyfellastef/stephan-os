@@ -1,14 +1,15 @@
 // Isolated, inert interaction slice. No launch, dispatch, permissions or I/O.
-export const GATE_ROOM = Object.freeze({ halfWidth: 4, frontZ: -7, backZ: 2, height: 3.4 });
-export const GATE_PLANE = Object.freeze({ x: 0, z: -3.55, halfWidth: 0.95 });
-export const DHD = Object.freeze({ x: -2.02, y: 1.18, z: -2.35, halfWidth: 0.60, halfHeight: 0.32 });
+export const GATE_ROOM = Object.freeze({ halfWidth: 8, frontZ: -16, backZ: 2, height: 3.4 });
+export const GATE_WINDOW = Object.freeze({z:GATE_ROOM.frontZ+.11,halfWidth:6.4,sill:.54,head:3.04});
+export const GATE_PLANE = Object.freeze({ x: 0, z: (GATE_ROOM.frontZ+GATE_ROOM.backZ)*.5, halfWidth: 0.95 });
+export const DHD = Object.freeze({ x: -2.02, y: 1.18, z: GATE_PLANE.z+1.2, halfWidth: 0.60, halfHeight: 0.32 });
 export const DESTINATION = Object.freeze({ id: 'starfield-preview', glyph: '◇', title: 'Starfield', icon: '✦' });
 
 export const GATE_ROOM_OBSTACLES = Object.freeze([
   // Gate pylons and DHD plinth. Clear center aperture remains walkable.
-  { minX: -1.61, maxX: -1.10, minZ: -3.74, maxZ: -3.36 },
-  { minX: 1.10, maxX: 1.61, minZ: -3.74, maxZ: -3.36 },
-  { minX: -2.59, maxX: -1.45, minZ: -2.66, maxZ: -2.37 },
+  { minX: -1.61, maxX: -1.10, minZ: GATE_PLANE.z-.19, maxZ: GATE_PLANE.z+.19 },
+  { minX: 1.10, maxX: 1.61, minZ: GATE_PLANE.z-.19, maxZ: GATE_PLANE.z+.19 },
+  { minX: DHD.x-.57, maxX: DHD.x+.57, minZ: DHD.z-.475, maxZ: DHD.z+.215 },
 ].map(Object.freeze));
 
 export function crossesGateForward(from, to, gate = GATE_PLANE) {

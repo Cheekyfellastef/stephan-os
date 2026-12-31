@@ -48,6 +48,30 @@ test('two overlapping discoveries cannot both obtain sessions after a slow stop'
   await h.client.discover();const one=h.client.discover(),two=h.client.discover();stop.resolve(response({status:'stopped'}));await Promise.all([one,two]);
   assert.equal(calls.filter(p=>p==='/session').length,2);assert.equal(h.client.getState().status,'selecting');
 });
+test('native revocation retires storage only after the accepted response body drains',async()=>{
+  const key='stephanos.spatial-window.session.v1';
+  for(const status of [200,403]){
+    const body=deferred(),entered=deferred();let attempts=0,settled=false;
+    const h=clientHarness(async(url,opts)=>{const path=new URL(url).pathname;
+      if(path==='/stop'){attempts++;assert.equal(opts.method,'POST');assert.equal(opts.keepalive,true);assert.equal(opts.headers['X-Spatial-Session'],token);assert.ok(opts.signal instanceof AbortSignal);return {ok:status===200,status,json:()=>{entered.resolve();return body.promise;}};}
+      return response(path==='/session'?{token}:{windows:[]});
+    });
+    await h.client.discover();const stopped=h.client.stop().then(()=>{settled=true;});await entered.promise;
+    assert.equal(h.client.getState().status,'idle');assert.equal(h.saved.get(key),token);assert.equal(settled,false);
+    body.resolve({status:status===200?'stopped':'session-expired'});await stopped;assert.equal(h.saved.has(key),false);assert.equal(attempts,1);
+  }
+});
+test('uncertain native revocation body failure retains exact stored session without retry',async()=>{
+  const key='stephanos.spatial-window.session.v1';
+  for(const failure of [new Error('response body interrupted'),new DOMException('deadline expired','TimeoutError')]){
+    let attempts=0;const h=clientHarness(async(url)=>{const path=new URL(url).pathname;
+      if(path==='/stop'){attempts++;return {ok:true,status:200,json:async()=>{throw failure;}};}
+      return response(path==='/session'?{token}:{windows:[]});
+    });
+    await h.client.discover();await h.client.stop();await h.tick();
+    assert.equal(h.client.getState().status,'idle');assert.equal(h.saved.get(key),token);assert.equal(attempts,1);
+  }
+});
 test('delayed session grants are revoked after disconnect',async()=>{
   const grant=deferred(),calls=[];
   const h=clientHarness(async(url,opts)=>{const path=new URL(url).pathname;calls.push({path,opts});return path==='/session'?grant.promise:response({status:'stopped'});});

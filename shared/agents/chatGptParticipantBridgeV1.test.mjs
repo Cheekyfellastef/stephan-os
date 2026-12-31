@@ -546,3 +546,16 @@ test('ChatGPT bridge projection turns a rejected native handoff into guarded mai
   assert.equal(projection.handoffContinuity.operatorActionRequired, false);
   assert.equal(projection.handoffContinuity.mergeAuthorityAdded, false);
 });
+
+
+test('bridge preserves omitted legacy status but fails closed on explicitly malformed status', async () => {
+  const base = { timestampUtc: '2026-10-03T17:30:00.000Z', scheduledMailboxAvailable: true };
+  const omitted = await createSanitizedSharedWorkspaceProjection(base);
+  assert.equal(omitted.handoffContinuity.selectedRoute, 'SCHEDULED_GITHUB_MAILBOX');
+  for (const status of [undefined, null, '', ['UNAVAILABLE'], ['ACCEPTED']]) {
+    const projected = await createSanitizedSharedWorkspaceProjection({ ...base, directHandoffStatus: status });
+    assert.equal(projected.handoffContinuity.directHandoffStatus, 'UNKNOWN');
+    assert.equal(projected.handoffContinuity.selectedRoute, 'HOLD_ORIGINAL_HANDOFF_RECONCILIATION');
+    assert.equal(projected.handoffContinuity.duplicateDispatchAllowed, false);
+  }
+});

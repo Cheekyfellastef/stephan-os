@@ -567,7 +567,9 @@ export function renderProjectRegistry(projects, context, options = {}) {
     return;
   }
 
-  const layout = prepareLauncherTileLayout(container, projects, () => renderProjectRegistry(projects, context, options));
+  const intelligence = container.__launcherIntelligenceTile;
+  const layoutProjects = intelligence ? intelligence.withProjects(projects) : projects;
+  const layout = prepareLauncherTileLayout(container, layoutProjects, () => renderProjectRegistry(projects, context, options));
   if (layout.deferred) return;
   const orderedProjects = layout.projects;
   ensureSpatialTelemetryLandingRefresh(projects, context);
@@ -592,6 +594,13 @@ export function renderProjectRegistry(projects, context, options = {}) {
   orderedProjects.forEach((project) => {
     const safeProject = normaliseProject(project);
     const tile = document.createElement('div');
+    if (intelligence && project === intelligence.project) {
+      tile.className = 'app-tile';
+      container.appendChild(tile);
+      intelligence.mount(tile);
+      layout.decorateTile(tile, project, () => intelligence.open(tile));
+      return;
+    }
     const isStephanos = isStephanosProject(safeProject);
     const hasLaunchTarget = isStephanos
       ? Boolean(resolveStephanosLaunchTarget(safeProject))

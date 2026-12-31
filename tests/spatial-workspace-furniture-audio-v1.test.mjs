@@ -2,7 +2,8 @@ import './spatial-workspace-carry-locomotion-v1.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { HOLODECK_CONSOLE, HOLODECK_TABLE } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
+import { runInNewContext } from 'node:vm';
+import { HOLODECK_ROOM, HOLODECK_CONSOLE, HOLODECK_TABLE } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 import { createHolodeckRoomGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
 import { createCubeSolids } from '../apps/spatial-bridge/holodeck-cube-physics-v1.mjs';
 import { createHolodeckComfortSolids } from '../apps/spatial-bridge/holodeck-comfort-v1.mjs';
@@ -52,7 +53,7 @@ test('released table preserves its horizontal placement on the floor while keybo
 test('out-of-room positions clamp to the room, invalid positions do not move furniture', () => {
   const storage=store(),furniture=createHolodeckFurniture({storage});
   furniture.setOffset('table',[100,100,100]);
-  vec(furniture.getOffset('table'),[3.75,2.312,4.48]);
+  vec(furniture.getOffset('table'),[HOLODECK_ROOM.halfWidth-HOLODECK_TABLE.halfWidth,2.312,4.48]);
   furniture.setOffset('keyboard',[NaN,2,0]);
   vec(furniture.getOffset('keyboard'),[0,0,0]);
   furniture.flush();
@@ -60,7 +61,7 @@ test('out-of-room positions clamp to the room, invalid positions do not move fur
     version:1,offsets:{table:[999,0,0],keyboard:[0,0,0]},
   }));
   const restored=createHolodeckFurniture({storage});
-  vec(restored.getOffset('table'),[3.75,0,0]);
+  vec(restored.getOffset('table'),[HOLODECK_ROOM.halfWidth-HOLODECK_TABLE.halfWidth,0,0]);
   vec(restored.getOffset('keyboard'),[0,0,0]);
 });
 
@@ -170,6 +171,17 @@ test('launcher exposes persistent furniture and real device testing without inve
   for(const asset of GATE_CACHE_MODULES) {
     assert.throws(()=>assertGateCacheContract(worker.replace("'"+asset+"',",'')),/mandatory Gate cache member/);
   }
+  for(const asset of NESTED_RUNTIME_CACHE_MODULES) {
+    assert.throws(()=>assertGateCacheContract(worker.replace("'"+asset+"',",'')),/mandatory nested runtime cache member/);
+  }
+  // The nested exception is only the audited runtime closure. A nearby tool,
+  // private model, API route, or traversal must still fail the original guard.
+  for(const asset of ['./tools/companion-offline-preview/preview-entry.mjs',
+    './tools/companion-offline-preview/unapproved.glb','./tools/freight-lift-offline-preview/preview.mjs',
+    './tools/freight-lift-offline-preview/model.mjs?private=1','./tools/private.mjs',
+    './private.glb','./private.gltf','./private.glb/secret','../../shared/runtime/../secret.mjs','/api/session']) {
+    assert.throws(()=>assertGateCacheContract(worker.replace('const CORE_ASSETS = [',"const CORE_ASSETS = [\n  '"+asset+"',")),/bounded public shell asset paths/);
+  }
 });
 
 const GATE_CACHE_MODULES = [
@@ -177,6 +189,18 @@ const GATE_CACHE_MODULES = [
   './holodeck-gate-room-v1.mjs',
   './holodeck-corridor-integration-v1.mjs',
   './holodeck-multi-region-collision-v1.mjs',
+];
+
+// Exact public runtime dependencies from #1717 v31, not a generic tools path
+// exception. All remain required so a cache install cannot omit a dependency.
+const NESTED_RUNTIME_CACHE_MODULES = [
+  './tools/companion-offline-preview/holodeck-companions-3d-v1.mjs',
+  './tools/companion-offline-preview/model-admission.mjs',
+  './tools/companion-offline-preview/glb-loader-v1.mjs',
+  './tools/companion-offline-preview/lobster-room-geometry.mjs',
+  './tools/companion-offline-preview/lobster-sample-adapter.mjs',
+  './tools/companion-offline-preview/lobster-clip-selector.mjs',
+  './tools/freight-lift-offline-preview/model.mjs',
 ];
 
 function assertGateCacheContract(worker) {
@@ -189,10 +213,57 @@ function assertGateCacheContract(worker) {
   const array=/^const CORE_ASSETS = \[([\s\S]*?)^\];$/m.exec(worker)?.[1];
   assert.ok(array,'missing authoritative precache array');
   const assets=array.trim().split('\n').filter(line=>line.trim()).map(line=>/^\s*'([^']+)'[,]?\s*$/.exec(line)?.[1]);
-  assert.ok(assets.every(asset=>asset==='./'||/^(?:\.\/|\.{2}\/\.{2}\/shared\/(?:runtime|vr)\/)[a-z0-9._-]+$/i.test(asset)),
+  assert.ok(assets.every(asset=>typeof asset==='string'&&!/\.(?:glb|gltf)$/i.test(asset)&&(asset==='./'||/^(?:\.\/|\.{2}\/\.{2}\/shared\/(?:runtime|vr)\/)[a-z0-9._-]+$/i.test(asset)||NESTED_RUNTIME_CACHE_MODULES.includes(asset))),
     'precache must contain only bounded public shell asset paths');
   assert.equal(new Set(assets).size,assets.length,'duplicate mandatory cache asset');
   for(const asset of GATE_CACHE_MODULES) assert.ok(assets.includes(asset),'mandatory Gate cache member: '+asset);
+  for(const asset of NESTED_RUNTIME_CACHE_MODULES) assert.ok(assets.includes(asset),'mandatory nested runtime cache member: '+asset);
   assert.match(worker,/event\.request\.headers\?\.has\?\.\('authorization'\)/);
-  assert.match(worker,/url\.origin!==self\.location\.origin \|\| url\.search \|\| !STATIC_PATHS\.has\(url\.pathname\)/);
+  assert.match(worker,/url\.origin!==self\.location\.origin \|\| !STATIC_PATHS\.has\(url\.pathname\)/);
+  assert.match(worker,/if\(url\.search&&!launcherNavigation\)return;/);
+  assert.match(worker,/request\.mode==='navigate'&&url\.href===PUBLIC_LAUNCHER_ENTRY_URL\.href/);
+  assert.match(worker,/launcherNavigation\?QUEST_ENTRY_URL\.href:event\.request/);
 }
+
+test('worker admits only exact public launcher navigations and keeps query state out of installed cache keys', async () => {
+  const worker=readFileSync(new URL('../apps/spatial-bridge/service-worker.js',import.meta.url),'utf8');
+  for(const href of ['https://fixture.invalid/stephan-os/apps/spatial-bridge/service-worker.js','http://localhost:8080/apps/spatial-bridge/service-worker.js']) {
+    const listeners=new Map(),reads=[],writes=[],network=[];
+    const canonical=new URL('./quest-entry.html',href);
+    const normal=new URL(canonical);
+    normal.searchParams.set('stephanosLauncherShellUrl',new URL('../../',href).href);
+    const installed=new Response('installed shell');
+    runInNewContext(worker,{
+      URL,Response,
+      self:{location:new URL(href),addEventListener:(name,fn)=>listeners.set(name,fn)},
+      fetch:async request=>{network.push(request.url);return new Response('new shell');},
+      caches:{open:async()=>({match:async key=>{reads.push(key);return installed;},put:async(...args)=>writes.push(args)})}
+    });
+    const request=(url,mode='navigate',opts={})=>{
+      let response;
+      const {headers,...rest}=opts;
+      listeners.get('fetch')({request:{url:String(url),method:'GET',cache:'default',mode,headers:new Headers(headers),...rest},
+        respondWith(value){response=value;},waitUntil(){}});
+      return response;
+    };
+    for(const [url,mode,opts] of [
+      [new URL(canonical.pathname,'https://outside.invalid'),'navigate',{}],
+      [new URL('./private.glb',href),'navigate',{}],
+      [new URL('./holodeck-room-v1.mjs?private=1',href),'navigate',{}],
+      [new URL('./quest-entry.html?private=1',href),'navigate',{}],
+      [normal.href+'&private=1','navigate',{}],
+      [normal.href+'&'+normal.search.slice(1),'navigate',{}],
+      [normal.href+'#fragment','navigate',{}],
+      [normal.href.replace('%3A','%3a'),'navigate',{}],
+      [normal.href.replace(encodeURIComponent(new URL('../../',href).href),encodeURIComponent('https://outside.invalid/')),'navigate',{}],
+      [normal,'cors',{}],
+      [normal,'navigate',{method:'POST'}],
+      [normal,'navigate',{method:'HEAD'}],
+      [normal,'navigate',{cache:'no-store'}],
+      [normal,'navigate',{headers:{authorization:'Bearer fixture'}}],
+    ])assert.equal(request(url,mode,opts),undefined,`must bypass: ${url} ${mode} ${JSON.stringify(opts)}`);
+    assert.deepEqual(network,[]);assert.deepEqual(reads,[]);assert.deepEqual(writes,[]);
+    assert.equal(await request(normal),installed);
+    assert.deepEqual(network,[normal.href]);assert.deepEqual(reads,[canonical.href]);assert.deepEqual(writes,[]);
+  }
+});

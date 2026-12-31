@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './tests/reviewer-first-install.test.mjs';
 // Existing custody workflows enumerate this suite on Linux and Windows.
 import '../shared/agents/sovereignReviewerOllamaBindingV1.test.mjs';
 import {

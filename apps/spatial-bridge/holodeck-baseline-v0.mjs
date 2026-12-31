@@ -1,7 +1,9 @@
-import { createHolodeckRoomRenderer } from './holodeck-room-v1.mjs';
+import {createGateExteriorOwner} from './gate-exterior-owner.mjs';
+import { createHolodeckRoomRenderer, createFrameRateCubeMeter } from './holodeck-room-v1.mjs';
+import { createManufacturingUnifiedWorld } from './manufacturing-deck-world-v1.mjs';
 import { createHolodeckLocomotion, sampleHolodeckControls } from './holodeck-locomotion-v1.mjs';
 import { createHolodeckCubeScene } from './holodeck-cube-scene-v1.mjs';
-import { createHolodeckCubeInteraction } from './holodeck-cube-interaction-v1.mjs';
+import { createHolodeckCubeInteraction, sampleControllerVisualHands } from './holodeck-cube-interaction-v1.mjs';
 import { createHolodeckScreenInput } from './holodeck-screen-input-v1.mjs';
 import { createHolodeckFurnitureInteraction } from './holodeck-furniture-v1.mjs';
 import { createHolodeckComfortSolids } from './holodeck-comfort-v1.mjs';
@@ -13,6 +15,45 @@ export function createHolodeckNavigationObstacles({cubeStates=[],furnitureObstac
   const cubes=createHolodeckDynamicObstacles(cubeStates);
   const objects=Array.isArray(furnitureObstacles)?furnitureObstacles:[];
   return [...cubes,...objects.filter(item=>!heldFurnitureId||item.id!==`furniture:${heldFurnitureId}`)];
+}
+
+// Local, read-only mirror of an already-rendered Cube value. No FPS estimation,
+// extra frame or telemetry export. A single deadline drops stale numeric text.
+export function createFrameRateCubeDiagnostic({
+  write=()=>{},now=()=>performance.now(),setTimeoutRef=globalThis.setTimeout,clearTimeoutRef=globalThis.clearTimeout,
+}={}) {
+  let owner='preview',timer=null,deadline=null,lastText=null,epoch=0;
+  const mode=()=>owner==='immersive'?'immersive app':'browser preview';
+  function display(text){if(lastText!==text){lastText=text;try{write(text);}catch{}}}
+  function cancel(){epoch++;if(timer!==null)clearTimeoutRef(timer);timer=null;deadline=null;}
+  function clear(source,state='unavailable'){
+    if(source!==owner)return;
+    cancel();
+    display((state==='stale'?'Stale':state==='stopped'?'Stopped':'Unavailable')+' · '+mode());
+  }
+  function select(source){
+    if(source!=='preview'&&source!=='immersive')return;
+    owner=source;clear(owner);
+  }
+  function expire(){
+    timer=null;
+    const current=now();
+    if(!Number.isFinite(current)||deadline===null||current>deadline){clear(owner,'stale');return;}
+    arm(current);
+  }
+  function arm(current){const ticket=epoch;timer=setTimeoutRef(()=>{if(ticket===epoch)expire();},Math.max(1,Math.ceil(deadline-current+1)));}
+  function publish(source,value,time){
+    if(source!==owner)return;
+    if(!Number.isInteger(value)||value<=0||value>999||!Number.isFinite(time)){clear(source);return;}
+    const current=now();
+    if(!Number.isFinite(current)||time-current>250){clear(source);return;}
+    if(current-time>250){clear(source,'stale');return;}
+    deadline=time+250;
+    display(String(value)+' fps · '+mode());
+    // Do not replace the pending timer on every rendered callback.
+    if(timer===null)arm(current);
+  }
+  return Object.freeze({select,clear,publish});
 }
 
 export const HOLODECK_BASELINE_SESSION_MODE = 'immersive-vr';
@@ -136,7 +177,12 @@ export async function enterHolodeckBaseline({
   rendererFactory = createHolodeckRoomRenderer,
   textureImage = null,
   gateRoomPreview = false,
+  spatialDecks = false,
+  gateExteriorEnabled = false,
+  onGateExteriorStatus = () => {},
   onFrame = () => {},
+  onFrameRateSample = () => {},
+  onEntryProgress = () => {},
   onLocomotionStatus = () => {},
   onCubeStatus = () => {},
   cubeScene = createHolodeckCubeScene(),
@@ -168,9 +214,26 @@ export async function enterHolodeckBaseline({
   let active = true, ended = false, sharedStateStopped = false, endPromise;
   let resolveClosed;
   const sessionClosed = new Promise(resolve => { resolveClosed = resolve; });
-  let renderer, cubeInteraction, screenInput, furnitureInput;
+  let renderer, cubeInteraction, screenInput, furnitureInput, gateExteriorOwner, deckResetSpace;
+  let lastGateExteriorStatus='';
+  function reportGate(state){if(!gateExteriorEnabled||state===lastGateExteriorStatus)return;lastGateExteriorStatus=state;try{onGateExteriorStatus(state)}catch{}}
+  function gateContextLost(event){event.preventDefault();reportGate('unavailable');void endSession();}
+  const frameRateMeter=createFrameRateCubeMeter();
+  const reportFrameRate=(value,time=null,state='unavailable')=>{try{onFrameRateSample(value,time,state);}catch{}};
+  const clearFrameRateDiagnostic=()=>reportFrameRate(null);
+  let entryStage='session-granted',firstVisibleViewReturned=false,frameFailureDetail=null;
+  const reportEntry=(stage,state,detail)=>{try{onEntryProgress({stage,state,detail});}catch{}};
   function releaseResources() {
+    frameRateMeter.reset();
+    canvas?.removeEventListener?.('webglcontextlost', stopUnifiedSession);
+    deckResetSpace?.removeEventListener?.('reset', stopUnifiedSession);
+    deckResetSpace = null;
+    session.removeEventListener?.('visibilitychange',frameRateMeter.reset);
+    session.removeEventListener?.('visibilitychange',clearFrameRateDiagnostic);
+    reportFrameRate(null,null,'stopped');
     active = false;
+    canvas?.removeEventListener?.('webglcontextlost',gateContextLost);
+    gateExteriorOwner?.dispose();gateExteriorOwner=null;reportGate('stopped');
     for (const value of [renderer, cubeInteraction, screenInput, furnitureInput]) {
       try { if (value === renderer) value?.dispose(); else value?.stop(); } catch {}
     }
@@ -179,7 +242,9 @@ export async function enterHolodeckBaseline({
     sharedStateStopped = true;
     for (const value of [furniture, comfort]) try { value?.flush(); } catch {}
     try { cubeScene.stop(); } catch {}
-    try { onLocomotionStatus({ controller: 'No active VR session', state: 'ended' }); } catch {}
+    try { onLocomotionStatus(frameFailureDetail&&!ended
+      ? {controller:'VR rendering stopped',state:'paused'}
+      : {controller:'No active VR session',state:'ended'}); } catch {}
   }
   function sessionEnded() {
     if (ended) return;
@@ -187,18 +252,36 @@ export async function enterHolodeckBaseline({
     resolveClosed();
     signal?.removeEventListener('abort', abortEntry);
     session.removeEventListener?.('end', sessionEnded);
+    const resourcesAlreadyStopped=sharedStateStopped;
     releaseResources();
+    if(frameFailureDetail){
+      reportEntry('frame-render','failed',`${frameFailureDetail} XR session closed.`);
+      if(resourcesAlreadyStopped)try { onLocomotionStatus({controller:'No active VR session',state:'ended'}); } catch {}
+    }
     try { onSessionEnd(session); } catch {}
   }
   function endSession() {
     releaseResources();
     if (ended) return Promise.resolve();
     endPromise ??= (async () => {
-      try { await Promise.race([session.end(), sessionClosed]); sessionEnded(); } catch {}
+      try { await Promise.race([session.end(), sessionClosed]); sessionEnded(); }
+      catch(error){
+        if(frameFailureDetail&&!ended)reportEntry('frame-render','failed',`${frameFailureDetail} XR session close was rejected: ${String(error?.message||'unknown error').slice(0,200)}. Waiting for the browser to end the owned session.`);
+      }
     })();
     return endPromise;
   }
   function abortEntry() { void endSession(); }
+  // Never reinterpret a discontinuous native tracking origin as walking. End
+  // this attempt at its last validated position; a fresh explicit entry is
+  // required. Graphics restoration cannot reactivate an ended attempt.
+  function stopUnifiedSession(event) {
+    if (!active) return;
+    active=false;
+    frameFailureDetail=event?.type==='reset'?'Immersive tracking origin reset.':'Immersive graphics context lost.';
+    reportEntry('frame-render','failed',`${frameFailureDetail} Rendering stopped; requesting closure of the owned XR session.`);
+    void endSession();
+  }
   function requireActive() {
     if (!active || signal?.aborted || ended) throw new Error('Immersive session ended or entry was cancelled during setup.');
   }
@@ -207,9 +290,14 @@ export async function enterHolodeckBaseline({
     // Observe cancellation/end before any asynchronous graphics setup. A grant
     // received after pagehide belongs to this attempt and must only be ended.
     session.addEventListener('end', sessionEnded, { once: true });
+    session.addEventListener?.('visibilitychange',frameRateMeter.reset);
+    session.addEventListener?.('visibilitychange',clearFrameRateDiagnostic);
     signal?.addEventListener('abort', abortEntry, { once: true });
     onSession(session);
     requireActive();
+    reportEntry('session-granted','ready','Immersive session granted; preparing graphics.');
+    requireActive();
+    entryStage='viewport-image';
     // Keep the click's XR request immediate. Image readiness belongs to the
     // granted session's guarded setup, so cancellation and failures close it.
     if (textureImage) {
@@ -223,11 +311,16 @@ export async function enterHolodeckBaseline({
         throw new Error('Viewport texture image is unavailable or has no decoded pixels.');
       }
     }
+    entryStage='graphics-context';
     const gl = canvas?.getContext?.('webgl', { xrCompatible: true, alpha: false, antialias: true });
     if (!gl || typeof xrWebGLLayerCtor !== 'function') throw new Error('WebXR graphics layer unavailable');
     if (typeof gl.makeXRCompatible === 'function') await Promise.race([gl.makeXRCompatible(), sessionClosed]);
     requireActive();
+    entryStage='graphics-layer';
     session.updateRenderState({ baseLayer: new xrWebGLLayerCtor(session, gl) });
+    reportEntry('graphics-layer','ready','Immersive graphics layer created; requesting reference space.');
+    requireActive();
+    entryStage='reference-space';
     let referenceSpaceType = 'local-floor';
     const referenceSpace = await Promise.race([session.requestReferenceSpace(referenceSpaceType)
       .catch(async () => {
@@ -237,14 +330,27 @@ export async function enterHolodeckBaseline({
       }), sessionClosed]);
     requireActive();
 
-    const gatePreviewEnabled = gateRoomPreview === true;
-    renderer = rendererFactory({ gl, screen, comfort, furniture, textureImage,
-      ...(gatePreviewEnabled ? {gateRoomPreview: true} : {}) });
+    reportEntry('reference-space','ready',`Reference space ready (${referenceSpaceType}); preparing the room.`);
     requireActive();
+    entryStage='room-renderer';
+    const gatePreviewEnabled = gateRoomPreview === true;
+    const deckWorld=gatePreviewEnabled&&spatialDecks===true&&referenceSpaceType==='local-floor'?createManufacturingUnifiedWorld():null;
+    if (deckWorld) {
+      deckResetSpace = referenceSpace;
+      canvas?.addEventListener?.('webglcontextlost', stopUnifiedSession);
+      referenceSpace?.addEventListener?.('reset', stopUnifiedSession);
+      if (gl.isContextLost?.()) stopUnifiedSession();
+      requireActive();
+    }
+    if(gatePreviewEnabled&&gateExteriorEnabled===true){gateExteriorOwner=createGateExteriorOwner(gl);canvas?.addEventListener?.('webglcontextlost',gateContextLost);reportGate('loading');}
+    renderer = rendererFactory({ gl, screen, comfort, furniture, textureImage,
+      ...(gatePreviewEnabled ? {gateRoomPreview: true} : {}),...(deckWorld?{manufacturingUnifiedSourcePreview:true,allowUnifiedXr:true}:{}),...(gateExteriorOwner?{gateExterior:gateExteriorOwner}:{}) });
+    requireActive();
+    entryStage='room-controls';
     const locomotion = createHolodeckLocomotion({ room: renderer.geometry.room,
       obstacles: furniture?[]:renderer.geometry.obstacles, comfort,
       floorRelativeY: referenceSpaceType === 'local-floor',
-      ...(gatePreviewEnabled ? {multiRegion: true} : {}) });
+      ...(gatePreviewEnabled ? {multiRegion: true} : {}),...(deckWorld?{deckWorld}:{}) });
     cubeInteraction = createHolodeckCubeInteraction({scene:cubeScene});
     screenInput = createHolodeckScreenInput({screen,comfort,furniture});
     furnitureInput = createHolodeckFurnitureInteraction({furniture,cubeScene});
@@ -262,35 +368,39 @@ export async function enterHolodeckBaseline({
     let lastCubeStatus = '';
     let lastLocomotionStatus = '';
     let activeController = 'none';
-    const draw = (time, frame) => {
+    const drawFrameBody = (time, frame) => {
       if (!active) return;
+      if (deckWorld && gl.isContextLost?.()) { stopUnifiedSession(); return; }
       let gamepads = [];
       try { gamepads = navigatorRef.getGamepads?.() ?? []; } catch {}
       const pose = frame.getViewerPose(referenceSpace);
       const input = sampleHolodeckControls({ inputSources: session.inputSources, gamepads,
         preferredSource: activeController });
+      if (!active) return;
+      if (deckWorld && gl.isContextLost?.()) { stopUnifiedSession(); return; }
       activeController = input.source;
+      const cubeStates=cubeScene.getStates?.()??[],heldFurnitureId=furnitureInput.getHeldId();
       const dynamicObstacles=createHolodeckNavigationObstacles({
-        cubeStates:cubeScene.getStates?.()??[],furnitureObstacles:furniture?.obstacles?.()??[],
-        heldFurnitureId:furnitureInput.getHeldId(),
+        cubeStates,furnitureObstacles:furniture?.obstacles?.()??[],heldFurnitureId,
       });
       // Gripping a cube, furniture or dial never commandeers the sticks.
       const navigation = locomotion.update({ time, pose, input,
-        visible: session.visibilityState === 'visible', dynamicObstacles });
+        visible: session.visibilityState === 'visible', dynamicObstacles,heldObjects:cubeStates.some(c=>c.heldBy)||!!heldFurnitureId });
       const statusKey = `${navigation.controller}:${navigation.state}`;
       if (statusKey !== lastLocomotionStatus) {
         lastLocomotionStatus = statusKey;
         try { onLocomotionStatus({ controller: navigation.controller, state: navigation.state }); } catch {}
       }
       if (!active) return;
-      const screenPointers = screenInput.update({time,frame,referenceSpace,pose,navigation,gamepads,visible:session.visibilityState==='visible'});
+      const deckInteractions= !deckWorld || navigation.renderAllowed!==false&&Math.abs(navigation.deckFloorY??0)<1e-6;
+      const screenPointers = screenInput.update({time,frame,referenceSpace,pose,navigation,gamepads,visible:session.visibilityState==='visible'&&deckInteractions});
       if (!active) return;
       furnitureInput.update({time,frame,referenceSpace,pose,navigation,gamepads,
-        blockedSources:screenInput.getCapturedSources(),visible:session.visibilityState==='visible'});
+        blockedSources:screenInput.getCapturedSources(),visible:session.visibilityState==='visible'&&deckInteractions});
       if (!active) return;
       const cube = cubeInteraction.update({ time, pose, frame, referenceSpace, navigation, gamepads,
         blockedSources:new Set([...screenInput.getCapturedSources(),...furnitureInput.getCapturedSources()]),
-        visible: session.visibilityState === 'visible' });
+        visible: session.visibilityState === 'visible'&&navigation.renderAllowed!==false,...(deckInteractions?{}:{hands:[]}) });
       if (!active) return;
       if(screenPointers.length)cube.pointers=screenPointers;
       const held = cube.cubes.find(c=>c.heldBy);
@@ -300,8 +410,18 @@ export async function enterHolodeckBaseline({
         try { onCubeStatus({ state: cubeStatus, controller: held?.heldBy }); } catch {}
       }
       if (!active) return;
-      const frameTruth = renderer.drawFrame(frame, referenceSpace, { pose, navigation, cube })
+      cube.frameRateSample=pose&&session.visibilityState==='visible'?frameRateMeter.read(time):null;
+      const hands=sampleControllerVisualHands({frame,referenceSpace,navigation,pose,visible:session.visibilityState==='visible'});
+      const frameTruth = renderer.drawFrame(frame, referenceSpace, { pose, navigation, cube, hands })
         || { poseAvailable: false, viewCount: 0 };
+      if(gateExteriorOwner)reportGate(renderer.getGateExteriorStatus?.()??'unavailable');
+      frameRateMeter.observe(time,session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0);
+      if (!active) return;
+      reportFrameRate(pose&&session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0?cube.frameRateSample:null,time);
+      if(!firstVisibleViewReturned&&pose&&session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0){
+        firstVisibleViewReturned=true;
+        reportEntry('first-view','ready',`Immersive rendering callback returned (${Number(frameTruth.viewCount)} views); physical display remains unverified.`);
+      }
       if (!active) return;
       try {
         onFrame({
@@ -312,6 +432,18 @@ export async function enterHolodeckBaseline({
       } catch {}
       if (active) frame.session.requestAnimationFrame(draw);
     };
+    const draw=(time,frame)=>{
+      try{drawFrameBody(time,frame);}catch(error){
+        if(!active)return;
+        active=false;
+        frameFailureDetail=`Immersive frame failed: ${String(error?.message||'unknown error').slice(0,200)}.`;
+        reportEntry('frame-render','failed',`${frameFailureDetail} Rendering stopped; requesting closure of the owned XR session.`);
+        void endSession();
+      }
+    };
+    entryStage='first-frame';
+    reportEntry('first-frame','waiting','Room prepared; waiting for a visible pose and returned immersive render view.');
+    requireActive();
     session.requestAnimationFrame(draw);
 
     return {
@@ -321,14 +453,14 @@ export async function enterHolodeckBaseline({
       referenceSpaceType,
       room: renderer.geometry.room,
       ideaCube: renderer.geometry.ideaCube,
-      reason: 'Stephanos Spatial Workspace chamber started; physical headset acceptance remains unproven',
+      reason: spatialDecks===true&&!deckWorld?'Stephanos Spatial Workspace lower rooms only: local-floor tracking unavailable for stairs.':'Stephanos Spatial Workspace chamber started; physical headset acceptance remains unproven',
     };
   } catch (error) {
     await endSession();
     return {
       ok: false,
       session: null,
-      reason: `Holodeck renderer setup failed: ${error?.message || 'unknown error'}`,
+      reason: `Holodeck renderer setup failed: ${error?.message || 'unknown error'} · stage ${entryStage}`,
     };
   }
 }
@@ -374,6 +506,11 @@ export function createHolodeckEntryLifecycle({
         ...roomOptions, signal: run.controller.signal,
         onSession: session => { run.session = session; },
         onSessionEnd: session => { if (session === run.session) onEnded(run); },
+        onEntryProgress: progress => { if(owns(run)||(current===run&&!run.sessionEnded&&progress.stage==='frame-render')) notify(roomOptions.onEntryProgress,progress); },
+        onGateExteriorStatus: state => {if(owns(run))notify(roomOptions.onGateExteriorStatus,state);},
+        onFrameRateSample: (value,time,state) => {
+          if(owns(run)||(value===null&&current===run&&!run.sessionEnded))try{roomOptions.onFrameRateSample?.(value,time,state);}catch{}
+        },
         onFrame: frame => {
           if (!owns(run)) return;
           try { if (run.telemetryAttached && !run.telemetryClosed) run.telemetry?.recordFrame(frame); } catch (error) { telemetryFailure(run, error); }
