@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import * as c from '../../../../shared/agents/spatialWorldFoundryContractsV1.mjs';
-import * as v from '../../../../shared/agents/spatialVoiceToBuildSimulationV1.mjs';
-import * as a from '../../../../shared/agents/spatialWorldFoundryAssetRegistryV1.mjs';
-import {planSpatialStaticMeshDraft as plan} from './spatial-static-mesh-draft-planner.mjs';
-import {inspectStaticScultaDraft as inspect} from './sculta-mesh-envelope-draft.mjs';
+import * as c from './spatialWorldFoundryContractsV1.mjs';
+import * as v from './spatialVoiceToBuildSimulationV1.mjs';
+import * as a from './spatialWorldFoundryAssetRegistryV1.mjs';
+import {planSpatialStaticMeshDraft as plan} from '../../apps/spatial-bridge/tools/foundry-offline/spatial-static-mesh-draft-planner.mjs';
+import {inspectStaticScultaDraft as inspect} from '../../apps/spatial-bridge/tools/foundry-offline/sculta-mesh-envelope-draft.mjs';
 
 // Independently authored format fixture, NOT Sculta output and NOT a world asset.
 // Extras emulate only the narrow parser profile. No private model/recipe is used.
