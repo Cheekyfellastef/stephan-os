@@ -380,8 +380,8 @@ test('repeated observations deduplicate into one durable capability entry', () =
   assert.equal(second.capabilities[0].observationCount, 2);
   assert.equal(second.buildableGapCount, 0);
   assert.equal(second.parityPresentCount, 1);
-  assert.equal(second.zeroGapInvariantSatisfied, true);
-  assert.equal(second.sourceGapClosureRequired, false);
+  assert.equal(second.zeroGapInvariantSatisfied, false); // Reference comparison still has known source gaps.
+  assert.equal(second.sourceGapClosureRequired, true);
   assert.equal(second.closureRequired, true);
   assert.equal(second.daemonMayReportGreen, false);
   assert.equal(second.mustContinueUntilZero, true);
@@ -427,7 +427,8 @@ test('empty, static and retained catalog observations never establish installed 
       assert.ok(ledger.capabilities.every(c => c.runtimeParityProven === false && c.newlyProvenParity === false));
       const projected = projectSovereignCapabilityCatalogTruth(ledger);
       assert.equal(projected.daemonMayReportGreen, false);
-      assert.equal(projected.finalVerdict, 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RUNTIME_UNPROVEN');
+      assert.equal(projected.finalVerdict, 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_GAPS_TRACKED');
+      assert.equal(projected.comparisonCapabilityCount, 31);
     }
   }
 });
@@ -452,5 +453,61 @@ test('public catalog truth rejects malformed counts and cannot launder asserted 
   assert.equal(project({ ...legacy, canonicalOwnerGoal: '#9999' }), null);
   const held = project({ ...legacy, parityPresentCount: 30, boundaryHoldCount: 1 });
   assert.equal(held.zeroGapInvariantSatisfied, false);
-  assert.equal(held.finalVerdict, 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_BOUNDARY_HOLD');
+  assert.equal(held.finalVerdict, 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_GAPS_TRACKED');
+  assert.equal(held.boundaryHoldCount, 1); // Historical boundary remains independent of baseline gaps.
+});
+
+test('fixed 31-name source comparison cannot be erased by empty queue or fabricated observations', async () => {
+  const { SOVEREIGN_COMMANDER_REFERENCE_COMPARISON_IDS: ids,
+    SOVEREIGN_COMMANDER_PARTIAL_PARITY_GAPS: partialSourceGaps,
+    projectSovereignCapabilityCatalogTruth: project } = await import('./sovereignCommanderCapabilityParityV1.mjs');
+  const expected = [
+    'read-file','read-multiple-files','get-file-info','write-file','edit-block','list-directory','list-processes','get-config',
+    'start-search','get-more-search-results','stop-search','list-searches','create-directory','move-file','write-pdf',
+    'start-process','read-process-output','interact-with-process','list-sessions','kill-process','force-terminate',
+    'set-config-value','get-usage-stats','get-recent-tool-calls','ping','list-devices','who-am-i','get-tool-result',
+    'list-remote-tool-calls','shutdown','give-feedback-to-desktop-commander',
+  ];
+  assert.deepEqual(ids,expected);
+  const expectedGaps = ['move-file','write-pdf','start-process','read-process-output','interact-with-process',
+    'list-sessions','kill-process','force-terminate','ping','list-devices','who-am-i'];
+  const empty = buildSovereignCommanderCapabilityParityLedger([]);
+  assert.equal(empty.retainedCapabilityCount,0); assert.equal(empty.observedCurrentCapabilityCount,0);
+  assert.equal(empty.capabilities.length,0); // Baseline comparison never enters observed work or drafts.
+  assert.equal(empty.comparisonCapabilityCount,31); assert.equal(empty.comparisonSourceMappedCount,19);
+  assert.equal(empty.comparisonBuildableGapCount,11); assert.deepEqual(empty.comparisonBuildableGapIds,expectedGaps);
+  assert.equal(empty.comparisonBoundaryHoldCount,1); assert.deepEqual(empty.comparisonBoundaryHoldIds,['shutdown']);
+  assert.equal(empty.zeroGapInvariantSatisfied,false); assert.equal(empty.sourceGapClosureRequired,true);
+  assert.equal(empty.comparisonRuntimeParityProven,false); assert.equal(empty.installedParityState,'UNKNOWN');
+  assert.deepEqual(empty.comparisonBaseline.map(row=>row.capabilityId),expected);
+  assert.ok(empty.comparisonBaseline.every(row=>!Object.hasOwn(row,'observationCount')&&!Object.hasOwn(row,'proofRefs')));
+  const find = id => empty.comparisonBaseline.find(row=>row.capabilityId===id);
+  assert.equal(find('ping').sourceScope,'MCP_PROTOCOL_PING_ONLY');
+  assert.equal(find('ping').sourceMappingKind,undefined); assert.equal(find('who-am-i').sourceMappingKind,undefined);
+  assert.equal(find('get-config').sourceMappingKind,'DIRECT_SOURCE_CATALOG_MAPPING');
+  assert.equal(find('interact-with-process').sourceScope,'FIXED_RUN_OR_SKIP_DIAGNOSTIC_DECISION_ONLY');
+  assert.equal(find('move-file').sourceScope,partialSourceGaps['move-file'].partialScope);
+  assert.equal(find('move-file').gapReason,partialSourceGaps['move-file'].parityGapReason);
+  assert.equal(find('list-devices').sourceScope,'LOCAL_BATTLE_BRIDGE_HOST_VISIBILITY_ONLY');
+  assert.equal(find('shutdown').state,'BOUNDARY_HOLD');
+  const old = buildSovereignCommanderCapabilityParityLedger([remote('source-construction')],{nowUtc:'2026-10-01T20:00:00.000Z'});
+  const retained = buildSovereignCommanderCapabilityParityLedger([], {priorLedger:old,nowUtc:'2026-10-02T20:00:00.000Z'});
+  assert.equal(retained.capabilities.length,1); assert.equal(retained.capabilities[0].observationCount,1);
+  assert.equal(retained.capabilities[0].firstSeenAtUtc,old.capabilities[0].firstSeenAtUtc);
+  assert.equal(retained.capabilities[0].lastSeenAtUtc,old.capabilities[0].lastSeenAtUtc);
+  assert.deepEqual(retained.capabilities[0].missionIds,old.capabilities[0].missionIds);
+  assert.equal(retained.capabilities[0].currentObserved,false);
+  assert.equal(retained.newlyProvenParityCount,0);
+  for(const extra of [{comparisonCapabilityCount:0,comparisonBuildableGapCount:0,comparisonBoundaryHoldCount:0},
+    {comparisonCapabilityCount:31,comparisonSourceMappedCount:31,comparisonBuildableGapIds:[],comparisonBoundaryHoldIds:[],
+      comparisonRuntimeParityProven:true,comparisonBaseline:[{capabilityId:'fake',state:'PARITY_PRESENT'}]}]){
+    const out=project({...retained,...extra,zeroGapInvariantSatisfied:true,sourceGapClosureRequired:false});
+    assert.equal(out.zeroGapInvariantSatisfied,false);assert.equal(out.sourceGapClosureRequired,true);
+    assert.equal(out.comparisonBuildableGapCount,expectedGaps.length);
+    assert.equal(out.comparisonBoundaryHoldCount,1);
+    assert.equal(out.comparisonBuildableGapIds,undefined);
+    assert.equal(out.comparisonBoundaryHoldIds,undefined);
+    assert.equal(out.comparisonRuntimeParityProven,false);
+    assert.equal(out.comparisonBaseline,undefined);assert.deepEqual(project(out),out);
+  }
 });

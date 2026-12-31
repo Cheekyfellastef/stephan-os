@@ -145,22 +145,100 @@ export const SOVEREIGN_COMMANDER_SEARCH_PARITY_GAPS = Object.freeze(Object.assig
   parityGapReason,
 })]))));
 
+// Fixed comparison from the existing #2573 Remote Desktop Commander 31-tool
+// inventory. This is source-catalog coverage, never a fabricated observation,
+// authenticated vendor account inventory or installed capability proof.
+export const SOVEREIGN_COMMANDER_REFERENCE_COMPARISON_IDS = Object.freeze([
+  'read-file',
+  'read-multiple-files',
+  'get-file-info',
+  'write-file',
+  'edit-block',
+  'list-directory',
+  'list-processes',
+  'get-config',
+  'start-search',
+  'get-more-search-results',
+  'stop-search',
+  'list-searches',
+  'create-directory',
+  'move-file',
+  'write-pdf',
+  'start-process',
+  'read-process-output',
+  'interact-with-process',
+  'list-sessions',
+  'kill-process',
+  'force-terminate',
+  'set-config-value',
+  'get-usage-stats',
+  'get-recent-tool-calls',
+  'ping',
+  'list-devices',
+  'who-am-i',
+  'get-tool-result',
+  'list-remote-tool-calls',
+  'shutdown',
+  'give-feedback-to-desktop-commander',
+]);
+const REFERENCE_COMPARISON_SPECIAL = Object.freeze({
+  'interact-with-process': Object.freeze({
+    sourceScope: 'FIXED_RUN_OR_SKIP_DIAGNOSTIC_DECISION_ONLY', gapReason: 'GENERAL_INTERACTIVE_PROCESS_SESSION_CONTRACT_UNQUALIFIED' }),
+  'kill-process': Object.freeze({ gapReason: 'GENERAL_PROCESS_TERMINATION_CUSTODY_UNQUALIFIED' }),
+  'ping': Object.freeze({ sourceScope: 'MCP_PROTOCOL_PING_ONLY', gapReason: 'EXPOSED_TOOL_TRANSPORT_PING_UNIMPLEMENTED' }),
+  'who-am-i': Object.freeze({ gapReason: 'VENDOR_IDENTITY_EQUIVALENT_UNIMPLEMENTED' }),
+  'shutdown': Object.freeze({ gapReason: 'UNRESTRICTED_SHUTDOWN_AUTHORITY_NOT_ADMITTED' }),
+});
+function referenceComparisonRow(id) {
+  const direct = DIRECT_PARITY[id];
+  const partial = !direct ? SOVEREIGN_COMMANDER_PARTIAL_PARITY_GAPS[id] : null;
+  const special = REFERENCE_COMPARISON_SPECIAL[id];
+  const state = id === 'shutdown' ? SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.BOUNDARY_HOLD
+    : direct ? SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.PARITY_PRESENT
+    : SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.BUILDABLE_GAP;
+  return Object.freeze({
+    capabilityId: id, state,
+    ...(direct ? { sourceMappingKind: 'DIRECT_SOURCE_CATALOG_MAPPING' } : {}),
+    ...(partial ? { sourceMappingKind: 'PARTIAL_SOURCE_SCOPE',
+      sourceScope: partial.partialScope, gapReason: partial.parityGapReason } : {}),
+    ...(special || {}),
+  });
+}
+const REFERENCE_COMPARISON = Object.freeze(SOVEREIGN_COMMANDER_REFERENCE_COMPARISON_IDS.map(referenceComparisonRow));
+const REFERENCE_BUILDABLE_GAP_IDS = Object.freeze(REFERENCE_COMPARISON
+  .filter(row => row.state === SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.BUILDABLE_GAP).map(row => row.capabilityId));
+const REFERENCE_BOUNDARY_HOLD_IDS = Object.freeze(REFERENCE_COMPARISON
+  .filter(row => row.state === SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.BOUNDARY_HOLD).map(row => row.capabilityId));
+const REFERENCE_SOURCE_MAPPED_COUNT = REFERENCE_COMPARISON.length
+  - REFERENCE_BUILDABLE_GAP_IDS.length - REFERENCE_BOUNDARY_HOLD_IDS.length;
+
 const BOUNDARY_PATTERN =
   /(?:^|[-_])(arbitrary[-_]?shell|run[-_]?shell|force[-_]?push|destructive[-_]?git|delete[-_]?file|pc[-_]?restart|credential[-_]?export|secret[-_]?export|merge)(?:$|[-_])/i;
 
 function catalogTruth(buildableGapCount, boundaryHoldCount) {
+  // The historical counts are real observed/retained rows. The fixed reference
+  // comparison is separate so an empty queue cannot erase known source gaps or
+  // create synthetic teaching events. Neither count can prove runtime parity.
+  const sourceGapsRemain = buildableGapCount > 0 || REFERENCE_BUILDABLE_GAP_IDS.length > 0;
+  const boundaryHoldsRemain = boundaryHoldCount > 0 || REFERENCE_BOUNDARY_HOLD_IDS.length > 0;
   return Object.freeze({
     parityEvidenceScope: 'SOURCE_CATALOG_ONLY',
     runtimeParityProven: false,
     installedParityState: 'UNKNOWN',
-    zeroGapInvariantSatisfied: buildableGapCount === 0 && boundaryHoldCount === 0,
-    sourceGapClosureRequired: buildableGapCount > 0 || boundaryHoldCount > 0,
+    comparisonEvidenceScope: 'SOURCE_CATALOG_ONLY',
+    comparisonRuntimeParityProven: false,
+    comparisonCapabilityCount: REFERENCE_COMPARISON.length,
+    comparisonSourceMappedCount: REFERENCE_SOURCE_MAPPED_COUNT,
+    comparisonBuildableGapCount: REFERENCE_BUILDABLE_GAP_IDS.length,
+    comparisonBoundaryHoldCount: REFERENCE_BOUNDARY_HOLD_IDS.length,
+    zeroGapInvariantSatisfied: !sourceGapsRemain && !boundaryHoldsRemain,
+    sourceGapClosureRequired: sourceGapsRemain || boundaryHoldsRemain,
     closureRequired: true,
     daemonMayReportGreen: false,
     mustContinueUntilZero: true,
-    finalVerdict: buildableGapCount > 0
+    finalVerdict: sourceGapsRemain
       ? 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_GAPS_TRACKED'
-      : boundaryHoldCount > 0
+      : boundaryHoldsRemain
         ? 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_BOUNDARY_HOLD'
         : 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RUNTIME_UNPROVEN',
   });
@@ -430,6 +508,9 @@ export function buildSovereignCommanderCapabilityParityLedger(entries = [], {
     boundaryHoldCount,
     ...catalogTruth(buildableGapCount, boundaryHoldCount),
     capabilities: Object.freeze(capabilities),
+    comparisonBaseline: REFERENCE_COMPARISON,
+    comparisonBuildableGapIds: REFERENCE_BUILDABLE_GAP_IDS,
+    comparisonBoundaryHoldIds: REFERENCE_BOUNDARY_HOLD_IDS,
     schedulerBypassAllowed: false,
     duplicateSchedulerAllowed: false,
     duplicateGoalCreationAllowed: false,
