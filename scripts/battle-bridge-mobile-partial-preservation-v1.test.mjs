@@ -16,9 +16,46 @@ const literal = value => "'" + value.replaceAll("'", "''") + "'";
 const run = script => spawnSync(PS, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
   { shell: false, windowsHide: true, encoding: 'utf8', timeout: 30000, maxBuffer: 20000 });
 
+// Fixture-only extraction of the exact native C# here-string. Git's Windows
+// checkout may use CRLF even when its canonical blob is LF; keep the captured
+// body bytes unchanged rather than silently normalizing source or relaxing it.
+function extractNativeFixtureSource(text) {
+  const starts=[...text.matchAll(/^\$native=@'\r?\n/gm)];
+  assert.equal(starts.length,1,'exact native fixture here-string opening required');
+  const tail=text.slice(starts[0].index+starts[0][0].length);
+  const ends=[...tail.matchAll(/\r?\n'@(?=\r?\n|$)/g)];
+  assert.equal(ends.length,1,'exact native fixture here-string closing required');
+  const source=tail.slice(0,ends[0].index);
+  assert.ok(source,'native fixture source required');
+  return source;
+}
+
+test('native preservation fixture extracts exact body from LF and CRLF and refuses ambiguous boundaries',()=>{
+  const lf="header\n$native=@'\nfirst line\nsecond line\n'@\nfooter";
+  const crlf=lf.replaceAll('\n','\r\n');
+  assert.equal(extractNativeFixtureSource(lf),'first line\nsecond line');
+  assert.equal(extractNativeFixtureSource(crlf),'first line\r\nsecond line');
+  const actual=readFileSync(entry,'utf8').replaceAll('\r\n','\n');
+  const actualLf=extractNativeFixtureSource(actual);
+  const actualCrlf=extractNativeFixtureSource(actual.replaceAll('\n','\r\n'));
+  assert.equal(actualCrlf,actualLf.replaceAll('\n','\r\n'));
+  assert.ok(actualLf.includes('class'));
+  for(const invalid of [
+    "header\nother=@'\nfirst\n'@\n",
+    "header\n$native=@'\nfirst\n",
+    "header\n$native=@'\n\n'@\n",
+    lf+"\n$native=@'\nother\n'@\n",
+    lf+"\n'@\n",
+    "$native=@'\nfirst line\n'@\n'@\n",
+  ]){
+    assert.throws(()=>extractNativeFixtureSource(invalid));
+    assert.throws(()=>extractNativeFixtureSource(invalid.replaceAll('\n','\r\n')));
+  }
+});
+
 test('fixed task absence accepts actual Windows COM missing-task marshaling and rejects denied, unknown and unrelated errors',
   { skip: process.platform !== 'win32', timeout: 40000 }, t => {
-    const source = readFileSync(entry, 'utf8').split("$native=@'\n")[1]?.split("\n'@\n")[0];
+    const source = extractNativeFixtureSource(readFileSync(entry, 'utf8'));
     assert.ok(source);
     const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'stephanos-task-absence-'))), native = join(base, 'adapter.cs');
     writeFileSync(native, source);
@@ -79,7 +116,7 @@ test('manual partial preservation refuses an unbound caller before observation o
 
 test('opaque NTFS object quarantine preserves concurrent children, streams and links without trusting or traversing them',
   { skip: process.platform !== 'win32', timeout: 40000 }, t => {
-    const source=readFileSync(entry,'utf8').split("$native=@'\n")[1]?.split("\n'@\n")[0];
+    const source=extractNativeFixtureSource(readFileSync(entry,'utf8'));
     assert.ok(source);
     const base=realpathSync.native(mkdtempSync(join(tmpdir(),'stephanos-opaque-data-'))), native=join(base,'adapter.cs');
     writeFileSync(native,source);
