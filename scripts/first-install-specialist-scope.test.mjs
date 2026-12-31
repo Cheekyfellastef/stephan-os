@@ -906,15 +906,40 @@ const renewedScopedTargets=[
 const renewedApprovalStart='2026-12-31T13:29:53Z';
 const renewedApprovalEnd='2027-01-01T13:29:53Z';
 const renewedPinnedTree='7b59d83a5ed62570278d007f119db25a18e1d0c5';
-for(const target of renewedScopedTargets) test('exact renewed source-only policy successor for #'+target.prNumber+' rejects all scope and custody widening',async t=>{
+const readerInstallScope={
+  "prNumber": 3886,
+  "branch": "codex/1506-guarded-reader-install",
+  "sourceHead": "0aeb69d8662571a68b8bd675b21757595c764e70",
+  "qualificationBase": "53fc7efbda8481241c0a82753a6d1cfee9155760",
+  "files": [
+    "scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs",
+    "scripts/sovereign-commander-http.mjs",
+    "scripts/sovereign-commander-mcp.mjs",
+    "scripts/windows/install-openclaw-history-reader.ps1",
+    "shared/agents/sovereignCommanderRemoteMailboxV1.mjs",
+    "shared/agents/sovereignCommanderV1.mjs",
+    "shared/agents/sovereignCommanderWindows.test.mjs",
+    "shared/agents/sovereignReaderInstall.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/install-openclaw-history-reader.ps1"
+  ],
+  "added": [
+    "scripts/windows/install-openclaw-history-reader.ps1",
+    "shared/agents/sovereignReaderInstall.test.mjs"
+  ]
+};
+for(const target of [...renewedScopedTargets,readerInstallScope]) test('exact renewed source-only policy successor for #'+target.prNumber+' rejects all scope and custody widening',async t=>{
   const other=renewedScopedTargets.find(x=>x.prNumber!==target.prNumber);
-  const startMs=Date.parse(renewedApprovalStart),endMs=Date.parse(renewedApprovalEnd);
+  const reader=target===readerInstallScope;
+  const startMs=Date.parse(reader?'2026-12-31T14:32:54Z':renewedApprovalStart);
+  const endMs=Date.parse(reader?'2027-01-01T14:32:54Z':renewedApprovalEnd);
   const at=ms=>new Date(ms).toISOString();
   const requested=at(startMs+1000),answered=at(startMs+2000);
   t.mock.method(Date,'now',()=>startMs+3000);
   const baseSha='a'.repeat(40),sourceHead='b'.repeat(40);
   const analysis={schemaVersion:'stephanos.independent-security-analysis.v1',verdict:'findings',
-    finalVerdict:'INDEPENDENT_SECURITY_REVIEW_FINDINGS',counts:{P0:2,P1:0,P2:0},proofRefs:[],
+    finalVerdict:'INDEPENDENT_SECURITY_REVIEW_FINDINGS',counts:{P0:target.paths.length,P1:0,P2:0},proofRefs:[],
     findings:target.paths.map(path=>({severity:'P0',code:'unsupported-high-risk-surface',path}))};
   const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,sourceHead,baseSha,analysis,
     files:target.files.map(filename=>({filename}))};
@@ -946,10 +971,17 @@ for(const target of renewedScopedTargets) test('exact renewed source-only policy
     const obj={sha,tree:{sha:tree(files)},parents:parents.map(sha=>({sha}))};
     objects.set('commits/'+sha,obj);return obj;
   }
-  const pinned=commit(target.qualificationBase,prior);commit(target.sourceHead,sourceEstate);
+  const pinned=commit(target.qualificationBase,prior);
+  const reviewed=commit(target.sourceHead,sourceEstate);
+  if(reader){
+    const reviewedTree='3e4619e00c95dbc078eda5233acb1c8b996806d5';
+    objects.set('trees/'+reviewedTree,{...objects.get('trees/'+reviewed.tree.sha),sha:reviewedTree});
+    reviewed.tree={sha:reviewedTree};
+  }
+  const priorTree=reader?'15ad5ba8d692c01505f09bdbe1c02358d7aa34eb':renewedPinnedTree;
   const pinnedTree=objects.get('trees/'+pinned.tree.sha);
-  objects.set('trees/'+renewedPinnedTree,{...pinnedTree,sha:renewedPinnedTree});
-  pinned.tree={sha:renewedPinnedTree};
+  objects.set('trees/'+priorTree,{...pinnedTree,sha:priorTree});
+  pinned.tree={sha:priorTree};
   const base=commit(baseSha,current,[target.qualificationBase]);
   const head=commit(sourceHead,headEstate,[target.sourceHead,baseSha]);
   const read=key=>objects.get(key);
@@ -968,8 +1000,15 @@ for(const target of renewedScopedTargets) test('exact renewed source-only policy
   assert.equal(ready({}).valid,true);
   assert.equal(ready({}).artifact?.sourceHead,sourceHead);
   assert.equal(ready({}).artifact?.baseSha,baseSha);
-  assert.ok(body.includes(target.prNumber===3719?'corrected existing-alias':'bounded automatic Lifeboat'));
-  if(target.prNumber===3719){
+  assert.ok(body.includes(reader?'private reader installation route':target.prNumber===3719?'corrected existing-alias':'bounded automatic Lifeboat'));
+  if(reader){
+    assert.ok(body.includes('Source review only.'));
+    const originalTree=reviewed.tree;
+    reviewed.tree={sha:id()};
+    assert.equal(await prove({}),null,'different reviewed tree');
+    reviewed.tree=originalTree;
+    assert.equal(ready({comments:[owner,reply,{...owner,id:5,body:body.replace(sourceHead,target.sourceHead)}]}).valid,false);
+  } else if(target.prNumber===3719){
     const old=dualScopedTargets[0];
     assert.equal(firstInstallRequest({...scope,sourceHead:old.sourceHead,baseSha:old.qualificationBase}),null,'retired earlier source');
     assert.ok(body.includes('wrapper-only evidence')&&body.includes('distinct HTTP transport and internal handler identities'));
@@ -991,8 +1030,8 @@ for(const target of renewedScopedTargets) test('exact renewed source-only policy
     ['forged integration',{integration:{...integration}}],
     ['wrong branch',{branch:target.branch+'x'}],
     ['wrong target',{prNumber:other.prNumber,branch:other.branch,files:other.files.map(filename=>({filename}))}],
-    ['wrong path',{analysis:{...analysis,findings:[analysis.findings[0],{...analysis.findings[1],path:other.paths[0]}]}}],
-    ['wrong count',{analysis:{...analysis,counts:{P0:1,P1:0,P2:0}}}],
+    ['wrong path',{analysis:{...analysis,findings:analysis.findings.map((f,i)=>i?f:{...f,path:other.paths[0]})}}],
+    ['wrong count',{analysis:{...analysis,counts:{P0:reader?2:1,P1:0,P2:0}}}],
     ['extra P0',{analysis:{...analysis,findings:[...analysis.findings,{severity:'P0',code:'other',path:target.files[0]}],counts:{P0:3,P1:0,P2:0}}}],
     ['missing file',{files:scope.files.slice(1)}],
     ['extra file',{files:[...scope.files,{filename:'extra'}]}],

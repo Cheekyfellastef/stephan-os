@@ -1127,7 +1127,30 @@ const correctedTunnelReviewStart=Date.parse('2026-12-31T13:29:53Z');
 const correctedTunnelReviewEnd=Date.parse('2027-01-01T13:29:53Z');
 const lifeboatWakeReviewStart=Date.parse('2026-12-31T13:29:53Z');
 const lifeboatWakeReviewEnd=Date.parse('2027-01-01T13:29:53Z');
-const targetFor = number => number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+// #1506: source review only for the single protected policy successor of #3886.
+const readerInstallTarget=Object.freeze({
+  "prNumber": 3886,
+  "branch": "codex/1506-guarded-reader-install",
+  "sourceHead": "0aeb69d8662571a68b8bd675b21757595c764e70",
+  "qualificationBase": "53fc7efbda8481241c0a82753a6d1cfee9155760",
+  "files": [
+    "scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs",
+    "scripts/sovereign-commander-http.mjs",
+    "scripts/sovereign-commander-mcp.mjs",
+    "scripts/windows/install-openclaw-history-reader.ps1",
+    "shared/agents/sovereignCommanderRemoteMailboxV1.mjs",
+    "shared/agents/sovereignCommanderV1.mjs",
+    "shared/agents/sovereignCommanderWindows.test.mjs",
+    "shared/agents/sovereignReaderInstall.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/install-openclaw-history-reader.ps1"
+  ]
+});
+const readerInstallSubject='#1506 one-time private reader installation route qualified Windows-authority specialist review for #3886.';
+const readerInstallStart=Date.parse('2026-12-31T14:32:54Z');
+const readerInstallEnd=Date.parse('2027-01-01T14:32:54Z');
+const targetFor = number => number === 3886 ? readerInstallTarget : number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -1142,6 +1165,14 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===readerInstallTarget) {
+    if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    return ['@codex review','',readerInstallSubject,
+      'Review the complete exact-head diff, including fixed executable provenance for the Windows installer, file and ancestor pins through dispatch, trusted release and private packet identities, rollback boundary, single-action custody, no replay, safe receipt projection and inert Windows tests.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No execution, release approval, deployment, restart or merge authority.'].join('\n');
+  }
   if(target===openClawTunnelReviewTarget || target===governorRefusalReviewTarget || target===lifeboatWakeReviewTarget) {
     if((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
@@ -1261,6 +1292,7 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
 export function adjudicateFirstInstall(input) {
   const original=adjudicateQualifiedSpecialistReview({...input,codexRequired:false});
   const now=Date.now();
+  const readerInstall=input.prNumber===3886;
   const correctedTunnelReview=input.prNumber===3719;
   const lifeboatWakeReview=input.prNumber===3835;
   const dualScopedReview=input.prNumber===3874;
@@ -1270,11 +1302,16 @@ export function adjudicateFirstInstall(input) {
   const commanderPolling=input.prNumber===3865;
   const coreObserver=input.prNumber===3864;
   const selector=input.prNumber===3858;
-  const windowStart=correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
-  const windowEnd=correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
+  const windowStart=readerInstall?readerInstallStart:correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
+  const windowEnd=readerInstall?readerInstallEnd:correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
   if(!original.required || original.valid || !(now>=windowStart && now<windowEnd)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(readerInstall) {
+    if(!verifiedIntegration(input.integration,3886,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+readerInstallSubject)).length!==1) return original;
+  }
   if(correctedTunnelReview || lifeboatWakeReview || dualScopedReview) {
     const subject=correctedTunnelReview?openClawTunnelReviewSubject:lifeboatWakeReview?lifeboatWakeReviewSubject:governorRefusalReviewSubject;
     if(!verifiedIntegration(input.integration,input.prNumber,input.sourceHead,input.baseSha) ||
@@ -1396,7 +1433,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
       !firstInstallRequest({...input, sourceHead:target.sourceHead,
-        ...((prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
+        ...((prNumber===3886 || prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
   const cache = new Map();
   async function read(kind,id) {
     if (!gitId(id)) throw new Error('invalid Git object identity');
@@ -1456,6 +1493,13 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   try {
     const commits = await Promise.all([target.qualificationBase ?? qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
     const parents = commits[3].parents;
+    if (prNumber===3886) {
+      const priorTree='15ad5ba8d692c01505f09bdbe1c02358d7aa34eb';
+      if (commits[0].tree?.sha!==priorTree || commits[1].tree?.sha!=='3e4619e00c95dbc078eda5233acb1c8b996806d5' ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==target.qualificationBase ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[priorTree,commits[2].tree.sha])) return null;
+    }
     // The two new scopes are exact current revisions and only a direct policy-only
     // protected-base successor. Other main motion is a HOLD, not new authority.
     if (prNumber===3719 || prNumber===3835) {
