@@ -1,6 +1,6 @@
 import { HOLODECK_TABLE, HOLODECK_CONSOLE, HOLODECK_DISPLAY, HOLODECK_CONSOLE_TRAY, HOLODECK_KEYCAP_RISE_METRES } from './holodeck-layout-v1.mjs';
 import { HOLODECK_KEYBOARD_HINGE, HOLODECK_KEYBOARD_DIALS, createHolodeckComfortSolids } from './holodeck-comfort-v1.mjs';
-import { trackedPose, cubeTargeted } from './holodeck-cube-interaction-v1.mjs';
+import { trackedPose, cubeTargeted, cubeDirectGripTargeted, cubeTableSolids, firstTableRayHit } from './holodeck-cube-interaction-v1.mjs';
 import { rotate3, subtract3, add3, scale3, createTableSolids, createConsoleSolids, solidMotionLimit, boxSolid } from './holodeck-cube-physics-v1.mjs';
 
 // Scene furniture is persistent *simulation* state. Mass is a damped visual and
@@ -269,12 +269,21 @@ export function createHolodeckFurnitureInteraction({furniture,cubeScene=null}={}
       const forward=rotate3([0,0,-1],hand.ray.orientation);
       const nearby=hand.kind==='quest'?furnitureGripTarget(hand.grip.position,furniture):null;
       const target=nearby??furnitureGrabTarget(hand.ray.position,forward,furniture);
-      const cubeInWay=!nearby&&Boolean(target)&&(cubeScene?.getStates?.().some(cube=>{
-        if(cube.heldBy||!cubeTargeted({kind:hand.kind,position:hand.grip.position,
-          rayOrigin:hand.ray.position,forward},cube))return false;
+      const tableSolids=cubeTableSolids(furniture);
+      const cubeInWay=Boolean(target)&&(cubeScene?.getStates?.().some(cube=>{
+        const intent={kind:hand.kind,position:hand.grip.position,rayOrigin:hand.ray.position,forward};
+        if(cube.heldBy||!cubeTargeted(intent,cube,tableSolids))return false;
+        // The existing direct cube grip has priority over the larger table rim.
+        // Other furniture and unrelated direct grips retain their prior ownership.
+        if(target.id==='table'&&cubeDirectGripTargeted(intent,cube,tableSolids))return true;
+        if(nearby)return false;
         const delta=subtract3(cube.position,hand.ray.position);
         const along=delta.reduce((v,x,i)=>v+x*forward[i],0);
-        return along>=0&&along<target.distance-0.02;
+        if(along<0)return false;
+        if(along<target.distance-0.02)return true;
+        if(target.id!=='table'||hand.kind!=='quest')return false;
+        const hit=firstTableRayHit(hand.ray.position,forward,tableSolids);
+        return hit!==null&&along<hit-0.02;
       })??false);
       if(!hold&&hand.down&&!last&&target&&!cubeInWay) {
         hold={id:target.id,handId:hand.id,source:hand.source??null,
