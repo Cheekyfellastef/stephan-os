@@ -45,7 +45,57 @@ $manifestMaterial = "runner=$runnerHash`naction=$actionHash`nclaim=$claimConsume
 $observedManifest = Get-TextSha256 $manifestMaterial
 if ($observedManifest -ne $expectedManifest) { throw 'Lifeboat bank payload hash does not match its immutable manifest.' }
 
+function Write-BankStartObservation($Record) {
+    $Path = Join-Path $statusRoot "bank-$bankId-start.json"
+    $temp = "$Path.tmp-$PID-$([Guid]::NewGuid().ToString('N'))"
+    try {
+        $Record | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $temp -Encoding UTF8
+        try {
+            [IO.File]::Move($temp, $Path)
+        } catch [IO.IOException] {
+            if (-not [IO.File]::Exists($Path)) { throw }
+            [IO.File]::Replace($temp, $Path, [System.Management.Automation.Language.NullString]::Value)
+        }
+    } finally {
+        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    }
+}
+
 $startedAt = [DateTime]::UtcNow
+$runnerProcess = $null
+$processHandle = $null
+try {
+    $processHandle = [Diagnostics.Process]::GetCurrentProcess()
+    $runnerProcess = [ordered]@{
+        pid = $processHandle.Id
+        createdAtUtc = $processHandle.StartTime.ToUniversalTime().ToString('o')
+    }
+} catch {
+    # Recovery can proceed without optional diagnostic evidence.
+    $runnerProcess = $null
+} finally {
+    if ($null -ne $processHandle) { $processHandle.Dispose() }
+}
+
+# Keep the last completed heartbeat available while a probe or claim is in flight.
+# A bank's own report identifies an invocation; it cannot attest Task Scheduler origin.
+$startObservationPublished = $false
+if (-not $SelfTestOnly -and $null -ne $runnerProcess) {
+    $startObservation = [ordered]@{
+        schemaVersion = 'stephanos.battle-bridge-recovery-lifeboat-bank-start.v1'
+        bankId = $bankId
+        manifestSha256 = $observedManifest
+        startedAtUtc = $startedAt.ToString('o')
+        runnerProcess = $runnerProcess
+        taskLaunchProven = $false
+    }
+    try {
+        Write-BankStartObservation $startObservation
+        $startObservationPublished = $true
+    } catch {
+        $startObservationPublished = $false
+    }
+}
 $probeOutput = @(& $powershellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $actionPath -Action PROBE_BATTLE_BRIDGE 2>&1)
 $probeExitCode = $LASTEXITCODE
 $probeText = $probeOutput -join [Environment]::NewLine
@@ -110,6 +160,8 @@ $heartbeat = [ordered]@{
     openClawGatewayRequired = $false
     startedAtUtc = $startedAt.ToString('o')
     completedAtUtc = [DateTime]::UtcNow.ToString('o')
+    runnerProcess = $runnerProcess
+    startObservationPublished = $startObservationPublished
     probeVerdict = if ($null -ne $probe) { [string]$probe.finalVerdict } else { 'PROBE_RESPONSE_INVALID' }
     remoteAccessAutoHealVerdict = $autoHealVerdict
     remoteAccessAutoHealBlocker = $autoHealBlocker
