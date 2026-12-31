@@ -204,7 +204,7 @@ jobs:
           test "${ADMITTED_TARGETS}" = "[{\"prNumber\":${PR_NUMBER}}]"
 
       - name: Run trusted engine regressions
-        run: node --test scripts/exact-head-review.test.mjs scripts/exact-head-qualified-escalation-v1.test.mjs shared/agents/protectedReadyReviewLifecycleV1.test.mjs scripts/protected-ready-review-lifecycle-v1.test.mjs
+        run: node --test scripts/exact-head-review.test.mjs scripts/exact-head-qualified-escalation-v1.test.mjs shared/agents/protectedReadyReviewLifecycleV1.test.mjs scripts/protected-ready-review-lifecycle-v1.test.mjs .github/scripts/exact-head-review-patch-capture-v1.test.mjs
 
       - name: Build immutable exact-head review input
         env:
@@ -223,8 +223,21 @@ jobs:
 
           gh api --paginate "/repos/${REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
             --jq '.[].filename' > review-proof/changed-files.txt
-          gh api "/repos/${REPOSITORY}/pulls/${PR_NUMBER}" \
-            -H 'Accept: application/vnd.github.v3.diff' > review-proof/pull-request.patch
+          node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          import { readExactHeadDiffBytesV1 } from './.github/scripts/exact-head-review-patch-capture-v1.mjs';
+          try {
+            const bytes = await readExactHeadDiffBytesV1({
+              repository: process.env.REPOSITORY,
+              prNumber: Number(process.env.PR_NUMBER),
+              token: process.env.GH_TOKEN,
+            });
+            writeFileSync('review-proof/pull-request.patch', bytes, { flag: 'wx', mode: 0o600 });
+          } catch {
+            process.stderr.write('EXACT_HEAD_PATCH_CAPTURE_UNPROVEN\n');
+            process.exitCode = 1;
+          }
+          NODE
 
           observed_after="$(gh api "/repos/${REPOSITORY}/pulls/${PR_NUMBER}" --jq '.head.sha')"
           test "${observed_after}" = "${HEAD_SHA}"
