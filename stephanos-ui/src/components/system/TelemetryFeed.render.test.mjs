@@ -85,3 +85,26 @@ test('TelemetryFeed projects mission trace owner and status from telemetry entri
   assert.match(rendered, /OpenClaw/);
   assert.match(rendered, /Blocked\/failure detected in mission trace/);
 });
+
+test('TelemetryFeed keeps newest matching input order across duplicate and overlapping missions', async () => {
+  const { renderTelemetryFeed } = await importBundledModule(
+    path.join(srcRoot, 'test/renderTelemetryFeedEntry.jsx'),
+    { '../../state/aiStore': storeModulePath },
+    'telemetry-feed-newest-matching-input',
+  );
+  globalThis.__STEPHANOS_TEST_AI_STORE__ = createStore();
+  const entries = Object.freeze([
+    Object.freeze({ id: 'evt-repeat', timestamp: '2026-04-23T00:05:00.000Z', change: 'Intent captured', owner: 'Earlier input', status: 'passed' }),
+    Object.freeze({ id: 'evt-plan', timestamp: '2026-04-23T00:04:00.000Z', change: 'Plan generated', owner: 'Agent' }),
+    Object.freeze({ id: 'evt-repeat', timestamp: '2026-04-23T00:03:00.000Z', change: 'Intent captured; OpenClaw handoff blocked', owner: 'Later input', status: 'blocked' }),
+  ]);
+  const rendered = renderTelemetryFeed(runtimeTruth, entries);
+  const rows = rendered.match(/<li class="telemetry-trace-entry [^"]+">[\s\S]*?<\/li>/g) || [];
+  assert.equal(rows.length, 10);
+  assert.match(rows[0], /telemetry-trace-entry blocked/);
+  assert.match(rows[0], /Later input/);
+  assert.match(rows[0], /2026-04-23T00:03:00\.000Z/);
+  assert.doesNotMatch(rows[0], /Earlier input/);
+  assert.match(rows[5], /OpenClaw action prepared[\s\S]*?Later input/);
+  assert.deepEqual(entries.map(event => event.owner), ['Earlier input', 'Agent', 'Later input']);
+});
