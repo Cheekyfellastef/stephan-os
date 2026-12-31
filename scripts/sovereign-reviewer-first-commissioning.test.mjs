@@ -384,8 +384,17 @@ test('machine cryptographic evidence fixture verifies both native purposes, neve
     size_in_bytes:reviewArchiveBytes.length,expired:false,workflow_run:{id:reviewRun},digest:'sha256:'+hash(reviewArchiveBytes)}]};
   const issued=new Date(Math.floor(Date.now()/1000)*1000),expiry=new Date(+issued+600000);
   const sourceHead='d'.repeat(40),sourceTree='e'.repeat(40);
-  const planFor=mode=>Buffer.from(['Stephanos.FirstReleaseSigner.v1',repository,machineName,mode,
-    sourceHead,String(+expiry/1000),'fixture-only native module list',''].join('\n'));
+  // Test-only native roster extraction; verify the signed plan matches the
+  // actual fixed source declaration instead of another fixture's fake list.
+  const nativeSource=readFileSync(new URL('./windows/ReviewerReleaseServiceV1.cs',import.meta.url),'utf8');
+  const modules=[...nativeSource.split('static readonly string[] Modules = {')[1].split('};')[0].matchAll(/@"([^"]+)"/g)].map(m=>m[1]);
+  const inputs=[...nativeSource.split('static readonly string[] Inputs = {')[1].split('};')[0].matchAll(/"([^"]+)"/g)].map(m=>m[1]);
+  assert.equal(modules.length,29);assert.equal(new Set(modules).size,29);
+  assert.equal(inputs.length,9);assert.equal(new Set(inputs).size,9);
+  const planFor=(mode,observation)=>Buffer.from(['Stephanos.FirstReleaseSigner.v1',repository,machineName,mode,
+    sourceHead,String(+expiry/1000),'C:\\Program Files\\Git\\cmd\\git.exe '+observation.git,
+    ...modules.map((p,i)=>p+' '+observation.moduleDigests[i]),
+    ...inputs.slice(0,observation.inputDigests.length).map((p,i)=>p+' '+observation.inputDigests[i]),''].join('\n'));
   const nativeSign=b=>sign('sha256',b,kp.nativePolicy.privateKey);
   const signed=(evidence,patch={})=>{
     const envelopeBytes=bytes({...evidence,...patch});
@@ -393,9 +402,18 @@ test('machine cryptographic evidence fixture verifies both native purposes, neve
       Buffer.from('Stephanos.MachineSeparatedEvidence.v1\n'),envelopeBytes]),kp.evidence.privateKey)};
   };
   const make=mode=>{
-    const nativePlanBytes=planFor(mode),statementSha256=hash('fixture statement-'+mode);
+    const statementSha256=hash('fixture statement-'+mode);
     const rosterBytes=mode==='COUNTERSIGN'?bytes({statementSha256,...roles}):null;
     const rosterSignature=rosterBytes?nativeSign(Buffer.concat([Buffer.from('Stephanos.FirstReleaseRoster.v1\n'),rosterBytes])):null;
+    const nativePlanObservation={git:hash('fixture git'),moduleDigests:modules.map(p=>hash('fixture module '+p)),
+      inputDigests:inputs.slice(0,mode==='PROVISION'?1:inputs.length).map((p,i)=>hash(i?'fixture input '+p:mode))};
+    if(mode==='COUNTERSIGN'){
+      nativePlanObservation.inputDigests[4]=hash('fixture qualification');
+      nativePlanObservation.inputDigests[5]=hash('fixture package');
+      nativePlanObservation.inputDigests[7]=hash(rosterBytes);
+      nativePlanObservation.inputDigests[8]=hash(rosterSignature);
+    }
+    const nativePlanBytes=planFor(mode,nativePlanObservation);
     const e={schemaVersion:'stephanos.machine-separated-evidence.v1',repository,repositoryId:'1179385578',
       route:'MACHINE_SEPARATED_PLAN_EVIDENCE',mode,sourceHead,sourceTree,baseSha,reviewHead,reviewTree:sourceTree,reviewPr,
       reviewWorkflowPath:'.github/workflows/independent-merge-security-review.yml',reviewWorkflowId:anchor.reviewWorkflowId,reviewWorkflowRevision:anchor.reviewWorkflowRevision,
@@ -413,7 +431,7 @@ test('machine cryptographic evidence fixture verifies both native purposes, neve
       issuedAtUtc:issued.toISOString(),expiresAtUtc:expiry.toISOString(),decision:'PLAN_EVIDENCE_ONLY'};
     const input={...signed(e),nativePlanBytes,nativePlanSignature:nativeSign(nativePlanBytes),
       rosterBytes,rosterSignature,reviewArchiveBytes,reviewArtifactBytes,reviewRunMetadata,reviewJobs,reviewArtifactSet,anchor,
-      current:{...e},expected:{...e,machineName},
+      current:{...e},expected:{...e,machineName,nativePlanObservation},
       revocation:{epoch:1,revoked:false,nonceSha256:e.nonceSha256,alreadyClaimed:false}};
     return {e,input};
   };
@@ -433,12 +451,13 @@ test('machine cryptographic evidence fixture verifies both native purposes, neve
     const {e,input}=make(mode),ok=verifyEvidence(wire(input));
     assert.equal(ok.state,'MACHINE_FIXTURE_CRYPTOGRAPHY_CHECKED',JSON.stringify(ok));
     assert.equal(ok.cryptographicEvidenceVerified,true);
+    assert.equal(ok.fullNativePlanStructureMatched,true);
     assert.equal(ok.structurallyQualifiedReview,false); // actual generic clean, NOT qualified specialist
     noAuthority(ok);claims.push(ok.requiredClaim);
     const held=(changes,reason)=>{
       const r=verifyEvidence(wire({...input,...changes}));
       assert.equal(r.state,'MACHINE_EVIDENCE_HELD',JSON.stringify(r));
-      assert.equal(r.cryptographicEvidenceVerified,false);noAuthority(r);
+      assert.equal(r.cryptographicEvidenceVerified,false);assert.equal(r.fullNativePlanStructureMatched,false);noAuthority(r);
       assert.equal(r.reason,reason,JSON.stringify(r));
     };
     held(signed(e,{decision:'APPROVE'}),'MACHINE_EVIDENCE_PURPOSE');
@@ -487,6 +506,50 @@ test('machine cryptographic evidence fixture verifies both native purposes, neve
     held({...signed(e,{planSha256:wrongDigest}),nativePlanBytes:wrongPlan,nativePlanSignature:nativeSign(wrongPlan),
       current:{...input.current,planSha256:wrongDigest},expected:{...input.expected,planSha256:wrongDigest}},
       'MACHINE_NATIVE_PLAN_SCOPE_INVALID');
+    // All modified plans below have fresh valid policy and evidence signatures.
+    // Their digest is also echoed by expected/current; only the independently
+    // supplied fixed byte inventory detects the substitution.
+    const reSigned=(plan,observation=input.expected.nativePlanObservation)=>{
+      const planSha256=hash(plan);
+      return {...signed(e,{planSha256}),nativePlanBytes:plan,nativePlanSignature:nativeSign(plan),
+        current:{...input.current,planSha256},expected:{...input.expected,planSha256,nativePlanObservation:observation}};
+    };
+    const original=input.nativePlanBytes.toString(),lines=original.split('\n'),observed=input.expected.nativePlanObservation;
+    const changed=(a,b)=>Buffer.from(original.replace(a,b));
+    const invalid=[
+      changed(observed.moduleDigests[0],hash('substituted module')),
+      changed(modules[0]+' ','unknown.exe '),
+      changed(modules[0]+' '+observed.moduleDigests[0]+'\n',''),
+      Buffer.from(original+'foreign.exe '+hash('foreign')+'\n'),
+      Buffer.from(lines.map((l,i)=>i===7?lines[8]:i===8?lines[7]:l).join('\n')),
+      changed(observed.git,hash('substituted git')),
+      changed(observed.inputDigests[0],hash('wrong mode')),
+      changed(inputs[0]+' '+observed.inputDigests[0]+'\n',''),
+      Buffer.from(original+inputs[0]+' '+observed.inputDigests[0]+'\n'),
+      Buffer.from(lines.slice(0,6).concat(['fixture-only native module list','']).join('\n'))
+    ];
+    if(mode==='COUNTERSIGN')for(const i of [4,5,7,8])invalid.push(changed(observed.inputDigests[i],hash('substituted input '+i)));
+    for(const plan of invalid)held(reSigned(plan),'MACHINE_NATIVE_PLAN_FULL_SCOPE_INVALID');
+    // Even a coherently substituted signed plan and caller-supplied roster
+    // observation establish structural equality only, never native authority.
+    const colluding={...observed,moduleDigests:observed.moduleDigests.slice()};
+    colluding.moduleDigests[1]=hash('coherently substituted fixture module');
+    const specimen=verifyEvidence(wire({...input,...reSigned(planFor(mode,colluding),colluding)}));
+    assert.equal(specimen.state,'MACHINE_FIXTURE_CRYPTOGRAPHY_CHECKED',JSON.stringify(specimen));
+    assert.equal(specimen.fullNativePlanStructureMatched,true);
+    noAuthority(specimen);
+    held({expected:{...input.expected,nativePlanObservation:{...observed,git:hash('wrong observation')}}},
+      'MACHINE_NATIVE_PLAN_FULL_SCOPE_INVALID');
+    if(mode==='COUNTERSIGN'){
+      // A colluding fixture observation is not authenticated. Even if both
+      // supplied estates match, exact envelope/raw roster input digests must
+      // still agree. No authority is granted even to a matching specimen.
+      for(const i of [4,5,7,8]){
+        const altered={...observed,inputDigests:observed.inputDigests.slice()};
+        altered.inputDigests[i]=hash('observed altered input '+i);
+        held(reSigned(planFor(mode,altered),altered),'MACHINE_NATIVE_PLAN_INPUT_BINDING_INVALID');
+      }
+    }
     const badArtifactBytes=Buffer.from(JSON.stringify({...artifact,sourceHead:'0'.repeat(40)},null,2)+'\n'),badArtifactHash=hash(badArtifactBytes);
     held({...signed(e,{reviewArtifactBytesSha256:badArtifactHash}),reviewArtifactBytes:badArtifactBytes,
       expected:{...input.expected,reviewArtifactBytesSha256:badArtifactHash}},'MACHINE_REVIEW_ARTIFACT_INVALID');

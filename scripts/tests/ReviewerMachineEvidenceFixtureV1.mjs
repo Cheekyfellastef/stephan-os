@@ -3,6 +3,7 @@
 // signing, profile selection, trust enrollment, policy change or installation.
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { types } from 'node:util';
+import { compareNativeReleasePlanEvidenceV1 } from '../reviewer-native-plan-evidence-v1.mjs';
 import { validateIndependentReviewArtifact, validateIndependentReviewArtifactSet } from '../../shared/agents/operatorMergeReviewArtifactV1.mjs';
 import { validateIndependentReviewWorkflowRun } from '../../shared/agents/operatorMergeApprovalGate.mjs';
 const repository = 'Cheekyfellastef/stephan-os';
@@ -58,7 +59,7 @@ function canonicalMachineObservationV1(value,max=1048576) {
 // The disabled public inspection must not substitute this result for authority.
 export function verifyMachineSeparatedEvidenceBytesV1(input) {
   const hold = reason => Object.freeze({state:'MACHINE_EVIDENCE_HELD',reason,
-    cryptographicEvidenceVerified:false,independenceFromSoleAdministrator:false,
+    cryptographicEvidenceVerified:false,fullNativePlanStructureMatched:false,independenceFromSoleAdministrator:false,
     independentApproval:false,durableNonceClaimed:false,authenticatedReviewProven:false,
     authenticatedNativePlanProven:false,protectedAnchorEnrolled:false,authenticatedNativeCustody:false,...noAuthority});
   try {
@@ -172,6 +173,15 @@ export function verifyMachineSeparatedEvidenceBytesV1(input) {
       planLines[3]===e.mode&&planLines[4]===e.sourceHead&&/^[0-9]{10}$/.test(planLines[5])&&
       planLines[5]===String(expiry/1000)&&
       planText.endsWith('\n'),'MACHINE_NATIVE_PLAN_SCOPE_INVALID');
+    // Fixture-only join to the complete native plan comparator. The bounded
+    // observation is still caller-supplied; this cannot authenticate custody.
+    const observed=expected.nativePlanObservation;
+    check(observed&&typeof observed==='object'&&!Array.isArray(observed)&&
+      JSON.stringify(Object.keys(observed).sort())===JSON.stringify(['git','inputDigests','moduleDigests'])&&
+      compareNativeReleasePlanEvidenceV1(nativePlanBytes,e.mode,{machine:expected.machineName,
+        head:expected.sourceHead,expiry:String(expiry/1000),now:Math.floor(now/1000),
+        git:observed.git,moduleDigests:observed.moduleDigests,inputDigests:observed.inputDigests}),
+      'MACHINE_NATIVE_PLAN_FULL_SCOPE_INVALID');
     check(bounded(reviewArchiveBytes,256*1024)&&digest(reviewArchiveBytes)===e.reviewArchiveSha256&&
       bounded(reviewArtifactBytes,256*1024)&&digest(reviewArtifactBytes)===e.reviewArtifactBytesSha256,
       'MACHINE_REVIEW_ARCHIVE_MISMATCH');
@@ -202,6 +212,12 @@ export function verifyMachineSeparatedEvidenceBytesV1(input) {
         exact(roster.independent,anchor.rosterIndependent,['principalSha256','spki']),
         'MACHINE_NATIVE_ROSTER_ROLE_INVALID');
     }
+    // COUNTERSIGN has actual package and qualification digests in its fixed
+    // input list. PROVISION has only mode.txt; neither is native authentication.
+    if(e.mode==='COUNTERSIGN')check(observed.inputDigests[4]===e.qualificationSha256&&
+      observed.inputDigests[5]===e.packageSha256&&observed.inputDigests[7]===e.rosterSha256&&
+      rosterSignature!==null&&observed.inputDigests[8]===digest(rosterSignature),
+      'MACHINE_NATIVE_PLAN_INPUT_BINDING_INVALID');
     // Check the incumbent exact PR-target workflow and artifact-set semantics, not
     // merely mutually agreeing fields. Actual API origin is a separate native requirement.
     check(reviewRunMetadata?.repository?.id===1179385578&&
@@ -234,7 +250,7 @@ export function verifyMachineSeparatedEvidenceBytesV1(input) {
       bindingSha256:digest(Buffer.concat([Buffer.from('Stephanos.MachineClaimBinding.v1\n'),envelopeBytes])),
       expiresAtUtc:e.expiresAtUtc,revocationEpoch:e.revocationEpoch});
     return Object.freeze({state:'MACHINE_FIXTURE_CRYPTOGRAPHY_CHECKED',
-      cryptographicEvidenceVerified:true,structurallyQualifiedReview,requiredClaim,
+      cryptographicEvidenceVerified:true,fullNativePlanStructureMatched:true,structurallyQualifiedReview,requiredClaim,
       independenceFromSoleAdministrator:false,independentApproval:false,
       durableNonceClaimed:false,authenticatedReviewProven:false,authenticatedNativePlanProven:false,
       protectedAnchorEnrolled:false,authenticatedNativeCustody:false,...noAuthority});
