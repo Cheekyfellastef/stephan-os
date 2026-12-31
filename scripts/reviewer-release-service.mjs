@@ -3,7 +3,7 @@
 import { createHash, createPrivateKey, createPublicKey, webcrypto } from 'node:crypto';
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { runFirstReleaseSignerV1 } from './sovereign-reviewer-first-commissioning.mjs';
+import { runFirstReleaseSignerV1, requireHumanReleaseProfileV1 } from './sovereign-reviewer-first-commissioning.mjs';
 
 const root=String.raw`C:\Program Files\Stephanos\FirstReleaseSignerV1`;
 const input=root+'\\input\\';
@@ -35,6 +35,7 @@ export function checkServicePermitV1(policy,snapshot,identity){
 async function main(){
   requireTrue(process.platform==='win32' && process.argv.length===2 &&
     process.argv[1]===root+'\\scripts\\reviewer-release-service.mjs' && process.cwd()===root);
+  requireHumanReleaseProfileV1();
   const data=readFileSync(0);
   try {
     const end=data.indexOf(10), second=data.indexOf(10,end+1);

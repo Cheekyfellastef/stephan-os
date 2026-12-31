@@ -1434,18 +1434,42 @@ test('real concurrent readers cannot strand short BOUND writes and persistent re
     function Start-Sleep {
       param([int]$Milliseconds)
       if($script:fixtureReaderMode -eq 'short' -and $null -ne $script:fixtureReader){
-        $writerFrames=@(Get-PSCallStack|Where-Object{$_.Command -eq 'Write-GovernorOwnedStateJsonV1'})
-        if($writerFrames.Count -gt 0){
-          if(-not $script:fixtureReader.CanRead){throw 'FIXTURE_READER_NOT_LIVE_AT_RETRY'}
-          $script:fixtureReader.Dispose();$script:fixtureReader=$null;$script:fixtureReleasedAfterRetry=$true
+        # Keep the exact writer call-stack witness without starting a
+        # Where-Object pipeline on the first time-critical sharing retry.
+        foreach($frame in @(Get-PSCallStack)){
+          if($frame.Command -eq 'Write-GovernorOwnedStateJsonV1'){
+            if(-not $script:fixtureReader.CanRead){throw 'FIXTURE_READER_NOT_LIVE_AT_RETRY'}
+            $script:fixtureFirstRetryAtMs=$script:governorNativeClock.Elapsed.TotalMilliseconds
+            $script:fixtureReader.Dispose();$script:fixtureReader=$null;$script:fixtureReleasedAfterRetry=$true
+            $script:fixtureReaderReleaseAtMs=$script:governorNativeClock.Elapsed.TotalMilliseconds
+            break
+          }
         }
       }
-      Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds
+      # Still a real OS sleep for the exact production-requested duration.
+      [Threading.Thread]::Sleep($Milliseconds)
     }
     $rows=@()
     try {
+      # Warm the native sharing exception and PowerShell/.NET dispatch on a
+      # separate file in this test-owned temporary root, before any timed
+      # positive or negative observation. No retry or production change.
+      $warmPath=Join-Path $stateRoot 'private-sharing-warmup.json'
+      $warmBytes='fixture sharing warmup'
+      [IO.File]::WriteAllText($warmPath,$warmBytes,[Text.UTF8Encoding]::new($false))
+      $warmReader=[IO.FileStream]::new($warmPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+      try{
+        $warmCode=-1
+        try{[IO.File]::WriteAllText($warmPath,'fixture competing write',[Text.UTF8Encoding]::new($false))}
+        catch{$warmCode=Read-FixtureIOExceptionCode $_}
+        if($warmCode -ne 32){throw 'FIXTURE_SHARING_WARMUP_UNPROVEN'}
+      }finally{$warmReader.Dispose()}
+      if([IO.File]::ReadAllText($warmPath) -cne $warmBytes){throw 'FIXTURE_SHARING_WARMUP_CHANGED'}
+      $null=@(Get-PSCallStack)
+      [Threading.Thread]::Sleep(1)
       foreach($mode in @('short','persistent')){
         $script:fixtureReaderMode=$mode;$script:fixtureReader=$null;$script:fixtureCapturedPreparing=$null;$script:fixtureReleasedAfterRetry=$false
+        $script:fixtureFirstRetryAtMs=-1.0;$script:fixtureReaderReleaseAtMs=-1.0
         $script:governorNativeProbeOwnedHold=$false;$script:governorNativeAttemptDigest=''
         $initial=[pscustomobject]@{schemaVersion='stephanos.vr-resource-governor.v1';governorVersion=3;phase='NORMAL';active=$false;localModelAllowed=$true;heavyModelAllowed=$true;nativeProbeCustodyHeld=$false}
         [IO.File]::WriteAllText($statePath,($initial|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
@@ -1456,7 +1480,7 @@ test('real concurrent readers cannot strand short BOUND writes and persistent re
           $elapsed=$script:governorNativeClock.Elapsed.TotalMilliseconds
         }finally{if($null -ne $script:fixtureReader){$script:fixtureReader.Dispose();$script:fixtureReader=$null}}
         $bytes=[IO.File]::ReadAllText($statePath);$after=$bytes|ConvertFrom-Json
-        $rows+=,[pscustomobject]@{mode=$mode;releasedAfterRetry=$script:fixtureReleasedAfterRetry;completed=$completed;code=$code;elapsedMs=$elapsed;phase=$after.nativeProbeAttempt.phase;held=$after.nativeProbeCustodyHeld;localAllowed=$after.localModelAllowed;heavyAllowed=$after.heavyModelAllowed;owned=$script:governorNativeProbeOwnedHold;originalPreparingPreserved=($bytes -ceq $script:fixtureCapturedPreparing)}
+        $rows+=,[pscustomobject]@{mode=$mode;releasedAfterRetry=$script:fixtureReleasedAfterRetry;completed=$completed;code=$code;elapsedMs=$elapsed;firstRetryCycleElapsedMs=$script:fixtureFirstRetryAtMs;readerReleaseCycleElapsedMs=$script:fixtureReaderReleaseAtMs;phase=$after.nativeProbeAttempt.phase;held=$after.nativeProbeCustodyHeld;localAllowed=$after.localModelAllowed;heavyAllowed=$after.heavyModelAllowed;owned=$script:governorNativeProbeOwnedHold;originalPreparingPreserved=($bytes -ceq $script:fixtureCapturedPreparing)}
       }
     } finally {
       try{
