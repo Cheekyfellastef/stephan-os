@@ -427,6 +427,9 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // Frozen reviewed status text is consumed only by the offline Core reviewer test.
+  // The actual status script keeps its existing Sovereign Commander refresh target.
+  'shared/agents/fixtures/stephanosCoreReviewedStatusV1.json',
   // Imported or forked only by the automatic-reply test/fixture chain.
   'shared/agents/fixtures/openclawAutoReplyCrashWorkerV1.mjs',
   'shared/agents/fixtures/openclawAutoReplyTestFixturesV1.mjs',

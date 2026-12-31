@@ -58,6 +58,39 @@ test('guarded Ignition sync preflight is loaded fresh and requires no runtime re
   assert.equal(plan.automaticExecutionAllowed, true);
 });
 
+test('the exact frozen Core reviewer status fixture is offline; siblings and actual status keep existing refresh targets', () => {
+  const fixture = 'shared/agents/fixtures/stephanosCoreReviewedStatusV1.json';
+  const tests = [
+    'shared/agents/stephanosCoreProcessObservationV1.test.mjs',
+    'shared/agents/windowsAuthorityStephanosCoreDaemonReviewV1.test.mjs',
+  ];
+  const offline = classifyPostSyncRefresh([fixture, ...tests]);
+  assert.equal(offline.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.equal(offline.noRuntimePathCount, 3);
+  assert.deepEqual(offline.targetIds, []);
+  assert.deepEqual(offline.internal.noRuntimePaths, [fixture, ...tests]);
+  const actualStatus = 'scripts/windows/status-stephanos-core-daemon.ps1';
+  const mixed = classifyPostSyncRefresh([actualStatus, fixture, ...tests]);
+  assert.equal(mixed.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(mixed.targetIds, [POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER]);
+  assert.equal(mixed.noRuntimePathCount, 3);
+  for (const sibling of [
+    'shared/agents/fixtures/stephanosCoreReviewedStatusV2.json',
+    'shared/agents/fixtures/stephanosCoreReviewedStatusV1.json.copy',
+    'shared/agents/fixtures/other-historical-status.json',
+    'shared/agents/fixtures/nested/stephanosCoreReviewedStatusV1.json',
+  ]) {
+    const unchanged = classifyPostSyncRefresh([sibling]);
+    assert.equal(unchanged.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY, sibling);
+    assert.deepEqual(unchanged.targetIds, [POST_SYNC_REFRESH_TARGETS.BACKEND_8787, POST_SYNC_REFRESH_TARGETS.MISSION_WORKER], sibling);
+    assert.equal(unchanged.noRuntimePathCount, 0, sibling);
+    assert.deepEqual(unchanged.internal.noRuntimePaths, [], sibling);
+  }
+  const unsafe = classifyPostSyncRefresh(['shared/agents/fixtures/../fixtures/stephanosCoreReviewedStatusV1.json']);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.noRuntimePathCount, 0);
+});
+
 test('one-shot Starfield telemetry and Sovereign reviewer calibration engines are exact no-runtime paths', () => {
   const exact = [
     'scripts/starfield-vr-project-performance-loop.mjs',
