@@ -376,6 +376,9 @@ const NATURAL_EXACT = new Set([
   'scripts/windows/install-desktop-commander-watchdog.ps1',
   'scripts/windows/run-desktop-commander-watchdog-hidden.ps1',
   'scripts/windows/install-battle-bridge-recovery-lifeboat-v1.ps1',
+  // Bank runner is an immutable installed payload: confirm checkout source only.
+  // Existing A/B installer, manifest validation and guarded promotion remain separate.
+  'scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1',
   'scripts/windows/invoke-battle-bridge-recovery-lifeboat-github-claim-v1.ps1',
   'scripts/windows/run-battle-bridge-recovery-lifeboat-windowless-v2.vbs',
   'scripts/windows/run-stephanos-scheduled-task-windowless.vbs',
