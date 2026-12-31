@@ -5,12 +5,12 @@ import { FURNITURE_MOVEMENT_BOUNDS,FURNITURE_PHYSICAL_EXTENTS } from '../apps/sp
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHolodeckRoomRenderer } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
+import { createHolodeckRoomRenderer,createHolodeckRoomGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
 import { ONEILL_CYLINDER_VIEWPORTS } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 import { appendGateRoomToHolodeckGeometry } from '../apps/spatial-bridge/gate-room-geometry-v1.mjs';
 import { getAllNavigationObstacles,resolveHolodeckMultiRegionMovement,TRANSFORMED_GATE_ROOM } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
 import { appendVirtualPrinterScenery,virtualPrinterNavigationObstacles } from '../apps/spatial-bridge/spatial-virtual-printer-placed-v1.mjs';
-import { PRINTERS as MANUFACTURING_PRINTERS,LOWER,createManufacturingDeckGeometry,createManufacturingUnifiedWorld } from '../apps/spatial-bridge/manufacturing-deck-world-v1.mjs';
+import { PRINTERS as MANUFACTURING_PRINTERS,LOWER,CATWALK,createManufacturingDeckGeometry,createManufacturingUnifiedGeometry,createManufacturingUnifiedWorld } from '../apps/spatial-bridge/manufacturing-deck-world-v1.mjs';
 import { createVirtualPrinterBay,printerBayMesh,PRINTER_BAY_FIXTURES,objectFitsPrinterBay,tracePrinterFrontExtraction } from '../apps/spatial-bridge/spatial-virtual-printer-bay-shell.mjs';
 
 function createTrackedGl() {
@@ -175,4 +175,118 @@ test('existing saved cube and furniture checkpoint bounds do not admit lower man
     const maximum=FURNITURE_PHYSICAL_EXTENTS[id][2][1]+bounds[2][1];
     assert.ok(createManufacturingDeckGeometry().footprints.every(p=>maximum<p[1]));
   }
+});
+
+test('factory catwalk guard geometry preserves metric height, connected posts and conservative collision envelope',()=>{
+  const factory=createManufacturingUnifiedGeometry(),guards=factory.m.catwalkGuards;
+  const g=createHolodeckRoomGeometry({gateRoomPreview:true,manufacturingUnifiedSourcePreview:true,freightCarDynamic:true});
+  const tol=1e-5,close=(a,b)=>Math.abs(a-b)<=tol;
+  const same=(a,b)=>a.length===b.length&&a.every((v,i)=>close(v,b[i]));
+  const at=(i)=>Array.from(g.solidPositions.slice(i*3,i*3+3));
+  const color=(i)=>Array.from(g.solidColors.slice(i*3,i*3+3));
+  const metricBounds=(start,count)=>{
+    const points=Array.from({length:count},(_,i)=>at(start+i));
+    return [0,1,2].map(axis=>Math.min(...points.map(p=>p[axis]))).concat([0,1,2].map(axis=>Math.max(...points.map(p=>p[axis]))));
+  };
+  const dark=i=>same(color(i),[.12,.16,.20])&&g.emissions[i]===0;
+  const corner=(point,bounds)=>point.map((v,k)=>close(v,bounds[k])?0:close(v,bounds[k+3])?1:-1);
+  const rectFace=(triangles,axis,outward)=>{
+    assert.equal(triangles.length,2,'each rectangular face has exactly two triangles');
+    const keys=triangles.map(t=>t.map(p=>p.join('')));
+    for(const [i,t] of triangles.entries()){
+      assert.equal(new Set(keys[i]).size,3,'face triangle has three distinct corners');
+      const [a,b,c]=t,u=(axis+1)%3,v=(axis+2)%3;
+      const cross=(b[u]-a[u])*(c[v]-a[v])-(b[v]-a[v])*(c[u]-a[u]);
+      assert.equal(Math.sign(cross),outward,'face winding is outward');
+    }
+    assert.equal(new Set(keys.flat()).size,4,'two triangles cover all four face corners');
+    const common=keys[0].filter(k=>keys[1].includes(k));
+    assert.equal(common.length,2,'two face triangles share exactly one diagonal');
+    assert.equal([...common[0]].filter((v,k)=>v!==common[1][k]).length,2,'shared edge spans opposite face corners');
+  };
+  const glow=i=>same(color(i),[.96,.48,.09])&&g.emissions[i]===1&&close(at(i)[1],CATWALK+1.1+.002);
+  const strips=[];
+  for(let i=0;i+5<g.solidVertexCount;i+=3){
+    if(Array.from({length:6},(_,k)=>glow(i+k)).every(Boolean)){
+      strips.push({start:i,bounds:metricBounds(i,6)});i+=3;
+    }
+  }
+  assert.equal(strips.length,guards.length,'every authored catwalk guard has exactly one rendered top strip, no extras');
+  const used=new Set(),usedDark=new Set(),blocks=[];
+  for(const guard of guards){
+    const b=guard.bounds,[x,y,z,X,Y,Z]=b;
+    assert.ok(close(y,CATWALK)&&close(Y-y,1.1),'metric floor-to-top height');
+    const matches=strips.filter(strip=>same(strip.bounds,[x,Y+.002,z,X,Y+.002,Z]));
+    assert.equal(matches.length,1,'exact rendered top strip matches authored footprint');
+    const strip=matches[0];assert.ok(!used.has(strip.start));used.add(strip.start);
+    const glowCorners=Array.from({length:6},(_,k)=>corner(at(strip.start+k),strip.bounds));
+    assert.ok(glowCorners.every(p=>p.every(v=>v>=0)&&p[1]===0),'glow occupies the top rectangle');
+    rectFace([glowCorners.slice(0,3),glowCorners.slice(3)],1,1);
+    // The actual dark render boxes are emitted consecutively before this
+    // non-colliding luminous top quad; validate mesh extents, not metadata.
+    let first=strip.start;while(first>0&&dark(first-1))first--;
+    assert.ok(strip.start>first&&(strip.start-first)%36===0,'whole dark solid boxes');
+    const boxes=[];
+    blocks.push({first,end:strip.start+6});
+    for(let i=first;i<strip.start;i+=36){
+      const bounds=metricBounds(i,36);
+      assert.ok([0,1,2].every(k=>bounds[k+3]-bounds[k]>tol),'dark box has three positive extents');
+      const corners=new Set(),faces=new Map();
+      for(let j=i;j<i+36;j+=3){
+        const points=[0,1,2].map(k=>corner(at(j+k),bounds));
+        assert.ok(points.every(p=>p.every(v=>v>=0)),'box vertices occupy actual corner positions');
+        for(let k=0;k<3;k++){assert.ok(!usedDark.has(j+k));usedDark.add(j+k);corners.add(points[k].join(''));}
+        const fixed=[0,1,2].filter(k=>points.every(p=>p[k]===points[0][k]));
+        assert.equal(fixed.length,1,'each triangle belongs to one nondegenerate box face');
+        const axis=fixed[0],side=points[0][axis],key=axis+':'+side;
+        if(!faces.has(key))faces.set(key,[]);faces.get(key).push(points);
+      }
+      assert.equal(corners.size,8,'no missing box corners');
+      assert.equal(faces.size,6,'all six dark box faces exist');
+      for(let axis=0;axis<3;axis++)for(const side of [0,1])
+        rectFace(faces.get(axis+':'+side)??[],axis,side===0?-1:1);
+      assert.ok([0,1,2].every(k=>bounds[k]>=b[k]-tol&&bounds[k+3]<=b[k+3]+tol),'posts and bars remain inside the physical envelope');
+      boxes.push(bounds);
+    }
+    const posts=boxes.filter(p=>close(p[1],y)&&close(p[4],Y));
+    const bars=boxes.filter(p=>!posts.includes(p)).sort((a,b)=>a[1]-b[1]);
+    assert.equal(bars.length,3,'bottom, middle and top bars');
+    assert.ok(bars.every(p=>same([p[0],p[2],p[3],p[5]],[x,z,X,Z])),'bars span the full guard footprint');
+    assert.ok(same(bars.flatMap(p=>[p[1]-y,p[4]-y]),[0,.10,.48,.55,1.01,1.10]),'physical bar heights');
+    const axis=(X-x)>(Z-z)?0:2,across=axis===0?2:0;
+    posts.sort((a,b)=>a[axis]-b[axis]);
+    const length=b[axis+3]-b[axis],segments=Math.max(1,Math.ceil(length/1.5));
+    assert.equal(posts.length,segments+1,'exact authored post count, no missing or extra posts');
+    for(let i=0;i<posts.length;i++)
+      assert.ok(close((posts[i][axis]+posts[i][axis+3])/2,b[axis]+.025+(length-.05)*i/segments),'exact authored metric post center');
+    assert.ok(close(posts[0][axis],b[axis])&&close(posts.at(-1)[axis+3],b[axis+3]),'end posts cover the guard length');
+    assert.ok(posts.every(p=>close(p[axis+3]-p[axis],.05)&&close(p[across],b[across])&&close(p[across+3],b[across+3])),
+      'full-height posts connect all bars across the guard width');
+    for(let i=1;i<posts.length;i++){
+      const previous=(posts[i-1][axis]+posts[i-1][axis+3])/2,current=(posts[i][axis]+posts[i][axis+3])/2;
+      assert.ok(current-previous>=.05-tol&&current-previous<=1.5+tol,'post centers remain at most 1.5 metres apart');
+    }
+    const collision=factory.geometry.guards.filter(p=>p.kind===guard.kind&&same(p.bounds,b));
+    assert.equal(collision.length,1,'one full-height conservative guard remains in the actual unified collision description');
+    assert.ok(close(collision[0].bounds[4],Y)&&strip.bounds[4]>collision[0].bounds[4],'decorative glow does not raise the physical guard');
+  }
+  assert.equal(used.size,strips.length,'no rendered top strip remains unmatched');
+  blocks.sort((a,b)=>a.first-b.first);
+  for(let i=1;i<blocks.length;i++)
+    assert.equal(blocks[i].first,blocks[i-1].end,'consecutive authored rails leave no unmatched mesh between them');
+  // A matching dark printer-floor material exists downstairs; do not treat
+  // every dark object in the room as rail geometry. The check is local to the
+  // occupied catwalk guard envelopes, and shared corners between adjoining
+  // guards are legal: a triangle need only belong to one verified block.
+  for(let i=0;i+2<g.solidVertexCount;i+=3) {
+    if(!dark(i)&&!dark(i+1)&&!dark(i+2))continue;
+    const triangleBounds=metricBounds(i,3);
+    const touchesGuard=guards.some(({bounds:b})=>[0,1,2].every(k=>
+      triangleBounds[k]<=b[k+3]+tol&&triangleBounds[k+3]>=b[k]-tol));
+    if(touchesGuard)
+      assert.ok([0,1,2].every(k=>usedDark.has(i+k)),'unassigned dark triangle in a guard envelope');
+  }
+  const guardKinds=new Set(guards.map(g=>g.kind));
+  assert.equal(factory.geometry.guards.filter(g=>guardKinds.has(g.kind)).length,guards.length,
+    'no extra catwalk collision guards of the authored kinds');
 });
