@@ -1060,7 +1060,53 @@ const coreNativeInspectSubject="#2573 integrated HOLD-only Core native read-only
 // Exact separately authorized review window only; no merge or runtime authority.
 const newWindowsScopeStart=Date.parse('2026-12-31T00:16:29Z');
 const newWindowsScopeEnd=Date.parse('2027-01-01T00:16:29Z');
-const targetFor = number => number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+
+// Separately operator-authorized exact #3719/#3874 source review only.
+const openClawTunnelReviewTarget=Object.freeze({
+  "prNumber": 3719,
+  "branch": "fix/2573-openclaw-chat-tunnel-recovery",
+  "sourceHead": "7aa49d993a6110619a712c05923111289360b82c",
+  "qualificationBase": "29ba316e6ae9661d1d67bc7b383297441a2fdf9d",
+  "files": [
+    "scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs",
+    "scripts/sovereign-commander-http.mjs",
+    "scripts/sovereign-commander-mcp.mjs",
+    "scripts/windows/repair-openclaw-chat-tunnel.ps1",
+    "scripts/windows/test-openclaw-chat-recovery.ps1",
+    "shared/agents/sovereignCommanderRemoteMailboxV1.mjs",
+    "shared/agents/sovereignCommanderRepairVerbs.test.mjs",
+    "shared/agents/sovereignCommanderV1.mjs",
+    "shared/agents/sovereignCommanderWindows.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/repair-openclaw-chat-tunnel.ps1",
+    "scripts/windows/test-openclaw-chat-recovery.ps1"
+  ]
+});
+const governorRefusalReviewTarget=Object.freeze({
+  "prNumber": 3874,
+  "branch": "dot/3709-governor-refusal-diagnostic-20261231",
+  "sourceHead": "606d267dc46aeaf9935fb03513e6ecd4526e9dc5",
+  "qualificationBase": "29ba316e6ae9661d1d67bc7b383297441a2fdf9d",
+  "files": [
+    "scripts/battle-bridge-post-sync-refresh.mjs",
+    "scripts/battle-bridge-post-sync-refresh.test.mjs",
+    "scripts/governor-progress-repair.test.mjs",
+    "scripts/windows/run-sovereign-commander-hidden.ps1",
+    "scripts/windows/run-vr-resource-governor.ps1",
+    "shared/agents/postSyncRuntimeRefreshCoordinator.mjs",
+    "shared/agents/postSyncRuntimeRefreshCoordinator.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/run-sovereign-commander-hidden.ps1",
+    "scripts/windows/run-vr-resource-governor.ps1"
+  ]
+});
+const openClawTunnelReviewSubject="#1506 existing-alias OpenClaw Chat tunnel recovery qualified Windows-authority specialist review for #3719.";
+const governorRefusalReviewSubject="#3709 bounded governor refusal diagnostic qualified Windows-authority specialist review for #3874.";
+const dualScopedReviewStart=Date.parse('2026-12-31T11:48:23Z');
+const dualScopedReviewEnd=Date.parse('2027-01-01T11:48:23Z');
+const targetFor = number => number === 3719 ? openClawTunnelReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -1075,6 +1121,17 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===openClawTunnelReviewTarget || target===governorRefusalReviewTarget) {
+    if((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+       JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    const tunnel=target===openClawTunnelReviewTarget;
+    return ['@codex review','',tunnel?openClawTunnelReviewSubject:governorRefusalReviewSubject,
+      tunnel
+        ? 'Review the complete exact-head diff including fixed executable provenance, the existing configured alias, narrow maintenance ownership and identity, source pinning, exclusive original custody, bounded native recovery, same-request receipt correlation, no forced restart or paid fallback, and actual inert Windows fixtures. This scope does not activate the separate private conversation reader.'
+        : 'Review the complete exact-head diff including fixed executable provenance and unchanged refusal, recovery, owner and identity guards; fixed closed stage/blocker diagnostic projection, bounded read-only source identity observation, no raw data or authority, historical timestamping and actual Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No live dispatch, lock retirement, process start or restart, installer, credential, trust change, merge, deployment or private-reader activation.'].join('\n');
+  }
   if(target===desktopWatchdogWmiTarget || target===coreNativeInspectTarget) {
     if((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
@@ -1181,17 +1238,24 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
 export function adjudicateFirstInstall(input) {
   const original=adjudicateQualifiedSpecialistReview({...input,codexRequired:false});
   const now=Date.now();
+  const dualScopedReview=input.prNumber===3719||input.prNumber===3874;
   const desktopWatchdogWmi=input.prNumber===3871;
   const coreNativeInspect=input.prNumber===3870;
   const newWindowsScope=desktopWatchdogWmi||coreNativeInspect;
   const commanderPolling=input.prNumber===3865;
   const coreObserver=input.prNumber===3864;
   const selector=input.prNumber===3858;
-  const windowStart=newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
-  const windowEnd=newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
+  const windowStart=dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
+  const windowEnd=dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
   if(!original.required || original.valid || !(now>=windowStart && now<windowEnd)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(dualScopedReview) {
+    const subject=input.prNumber===3719?openClawTunnelReviewSubject:governorRefusalReviewSubject;
+    if(!verifiedIntegration(input.integration,input.prNumber,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+subject)).length!==1) return original;
+  }
   if(newWindowsScope) {
     const subject=desktopWatchdogWmi?desktopWatchdogWmiSubject:coreNativeInspectSubject;
     if(!verifiedIntegration(input.integration,input.prNumber,input.sourceHead,input.baseSha) ||
@@ -1307,7 +1371,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
       !firstInstallRequest({...input, sourceHead:target.sourceHead,
-        ...((prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
+        ...((prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
   const cache = new Map();
   async function read(kind,id) {
     if (!gitId(id)) throw new Error('invalid Git object identity');
@@ -1367,6 +1431,20 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   try {
     const commits = await Promise.all([target.qualificationBase ?? qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
     const parents = commits[3].parents;
+    // The two new scopes are exact current revisions and only a direct policy-only
+    // protected-base successor. Other main motion is a HOLD, not new authority.
+    if (prNumber===3719 || prNumber===3874) {
+      // #3875 was the single protected Dream-only successor of the qualification base.
+      // Bind its exact commit AND tree, never an arbitrary later main or path allowlist.
+      const prePolicyMain='c8581daa5558edc259cd3e10a479a1a8ba79ff52';
+      const prePolicyTree='5a701ee671f440c18b5a4293b938a75797322e26';
+      const prePolicy=await read('commits',prePolicyMain);
+      if (prePolicy.parents?.length!==1 || prePolicy.parents[0]?.sha!==target.qualificationBase ||
+          prePolicy.tree?.sha!==prePolicyTree ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==prePolicyMain ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[prePolicyTree,commits[2].tree.sha])) return null;
+    }
     if (parents?.length !== 2 || parents[1]?.sha !== baseSha ||
         !await verifyDirectory('',commits.map(c=>c.tree.sha))) return null;
     let successor=null;
