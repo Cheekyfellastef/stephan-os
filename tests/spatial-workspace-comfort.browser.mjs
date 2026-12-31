@@ -618,6 +618,185 @@ try {
     await writeFile(path, bytes); result.screenshots.push(path);
     return { ...detail, image:{path,sha256:digest(bytes)} };
   });
+  await check('synthetic Dream greenhouse camera ray produces observable real stereo pixels through the isolated existing Holodeck renderer', async () => {
+    // Source-pinned synthetic fixture only. This never touches the room's
+    // live renderer, private companion slot, registry, journal, native host or lease.
+    const plannerPath=resolve(repoRoot,'shared/agents/spatialDreamPreviewPlannerV1.mjs');
+    const plannerBytes=await readFile(plannerPath);
+    assert.equal(createHash('sha1').update('blob '+plannerBytes.length+'\0').update(plannerBytes).digest('hex'),'f83157683198ffcd67a8c218aeb26b083f9d5904');
+    const roomBytes=await readFile(resolve(sourceRoot,'holodeck-room-v1.mjs'));
+    assert.equal(createHash('sha1').update('blob '+roomBytes.length+'\0').update(roomBytes).digest('hex'),'ca17bd905b89b376ece9a47b416a415e111425b6');
+    const plannerText=plannerBytes.toString('utf8');
+    // Read literal pins from the unchanged compiler for this synthetic mock,
+    // not current loaded renderer approval or a replacement source pin.
+    const producerLiteral=plannerText.match(/const expectedProducerBlobs=Object\.freeze\((\{[\s\S]*?\})\);/)?.[1];
+    const rendererLiteral=plannerText.match(/const expectedRendererBlobs=Object\.freeze\(Object\.fromEntries\((\[[\s\S]*?\])\)\);/)?.[1];
+    assert.ok(producerLiteral&&rendererLiteral);
+    const code=JSON.parse(producerLiteral),blobs=Object.fromEntries(JSON.parse(rendererLiteral));
+    const {planDreamPreview}=await import('../shared/agents/spatialDreamPreviewPlannerV1.mjs');
+    const sourceHead='1'.repeat(40),rendererHead='2'.repeat(40),slot=11,t=slot*1800000,iso=n=>new Date(n).toISOString();
+    const record=Object.freeze({id:'DB-3790-'+slot,slot,createdAt:iso(t),head:sourceHead,status:'concept',source:'local-trigram-v1',
+      interaction:'Each time you study the greenhouse glass, a colony of fireflies reveals the shape of a lake that remembers every crossing.'});
+    const producer={observedUtc:iso(t+5000),head:sourceHead,healthSchema:'stephanos.backend-health.v1',
+      runtimeIdentity:{schemaVersion:'stephanos.backend-runtime-identity.v1',runtimeId:'stephanos-battle-bridge-backend',sourceHead},
+      listener:{id:1,name:'node',startedUtc:iso(t-1000),canonicalExecutable:true,canonicalProcessBoundBootstrapCommand:true,canonicalCommandObservedUtc:iso(t+6000)},
+      dreamReport:{head:sourceHead,state:'SAVED',at:t+100,matching:1,localMatching:1,latest:t,fileLastWriteUtc:iso(t+100),total:1,totalLocal:1},
+      beacon:{observedAtUtc:iso(t+1000),postSyncBackendExactHeadProof:true,currentHeadLocalTrigram:1,latestSavedUtc:iso(t)},code};
+    const descriptor=planDreamPreview(record,producer,{head:rendererHead,blobs});
+    assert.equal(descriptor.status,'PREVIEW_PLANNED');assert.equal(descriptor.sourceEvidenceAuthenticityChecked,false);
+    assert.equal(descriptor.trigger,'gaze-at-greenhouse-frame');assert.equal(descriptor.objects.length,48);
+    const frame=descriptor.objects.find(o=>o.id.endsWith('-glass-mullion-0.25-0'));assert.ok(frame);
+    const eye=[frame.p[0],frame.p[1],-1.2],on=[...frame.p],off=[on[0]+.03,on[1],on[2]];
+    function hit(p,q){
+      const v=q.map((x,i)=>x-p[i]),l=Math.hypot(...v);if(!Number.isFinite(l)||l<1e-8)return null;
+      const ray=v.map(x=>x/l);let found=null;
+      for(const o of descriptor.objects){
+        if(o.reveal||!/-(?:glass-mullion|header|column|roof)-/.test(o.id))continue;
+        let lo=0,hi=1.5;
+        for(let i=0;i<3;i++){
+          const a=o.p[i]-o.size[i]/2,b=o.p[i]+o.size[i]/2;
+          if(Math.abs(ray[i])<1e-12){if(p[i]<a||p[i]>b){lo=Infinity;break;}continue;}
+          const x=(a-p[i])/ray[i],y=(b-p[i])/ray[i];lo=Math.max(lo,Math.min(x,y));hi=Math.min(hi,Math.max(x,y));if(lo>hi)break;
+        }
+        if(lo<=hi&&lo>0&&(!found||lo<found.distance))found={id:o.id,distance:lo};
+      }
+      return found;
+    }
+    // The following bounded TEST geometry builder mirrors the already proven
+    // synthetic box mesh. Require exact byte hashes from the independent native
+    // room-math fixture before sending arrays to actual WebGL. No eval or new renderer.
+    function geometry(show){
+      const g={solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]};
+      const triangle=(a,b,c,color,emission)=>{
+        const u=b.map((v,i)=>v-a[i]),v=c.map((n,i)=>n-a[i]);
+        const cross=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],l=Math.hypot(...cross);
+        for(const p of [a,b,c]){g.solidPositions.push(...p);g.solidColors.push(...color);g.normals.push(...cross.map(x=>x/l));g.emissions.push(emission);g.texCoords.push(0,0);}
+      };
+      for(const o of descriptor.objects){
+        if(o.reveal&&!show)continue;
+        const [x,y,z]=o.p,[w,h,d]=o.size.map(x=>x/2);
+        const p=[[x-w,y-h,z-d],[x+w,y-h,z-d],[x+w,y+h,z-d],[x-w,y+h,z-d],[x-w,y-h,z+d],[x+w,y-h,z+d],[x+w,y+h,z+d],[x-w,y+h,z+d]];
+        for(const f of [[0,3,2,1],[4,5,6,7],[0,4,7,3],[1,2,6,5],[3,7,6,2],[0,1,5,4]]){
+          const [a,b,c,d]=f.map(i=>p[i]);triangle(a,b,c,o.color,o.emission);triangle(a,c,d,o.color,o.emission);
+        }
+      }
+      const arrays=Object.fromEntries(Object.entries(g).map(([k,v])=>[k,new Float32Array(v)]));
+      const hash=digest(Buffer.concat(Object.values(arrays).map(a=>Buffer.from(a.buffer,a.byteOffset,a.byteLength))));
+      assert.equal(hash,show?'91dd35792dab4fcef1d6cad0157f19a3a214a045e386acb08dae4ec6fe63f8f3':'070c9e37bafa8e407308b6972eb3464498b10c8ca9f6b11ee271bc4cd8c32912');
+      return Object.fromEntries(Object.entries(arrays).map(([k,v])=>[k,Array.from(v)]));
+    }
+    const hidden=geometry(false),visible=geometry(true);
+    assert.equal(hidden.solidPositions.length/3,576);assert.equal(visible.solidPositions.length/3,1728);
+    const ids=descriptor.objects.map(o=>o.id);assert.deepEqual(ids,descriptor.buildOrder.objectIds);
+    let armed=true,latched=false,triggers=0;
+    const phases=[off,on,on,off,on].map(target=>{
+      const h=hit(eye,target);
+      if(!h){armed=true;latched=false;}else if(armed){latched=true;armed=false;triggers++;}
+      return {target,visible:latched,triggers};
+    });
+    assert.deepEqual(phases.map(p=>[p.visible,p.triggers]),[[false,0],[true,1],[true,1],[false,1],[true,2]]);
+    const observed=await page.evaluate(async ({eye,on,phases,hidden,visible,fireflies})=>{
+      const {createHolodeckRoomRenderer}=await import('./holodeck-room-v1.mjs');
+      const require=(condition,message)=>{if(!condition)throw Error(message)};
+      const canvas=document.createElement('canvas');canvas.width=960;canvas.height=640;
+      const gl=canvas.getContext('webgl',{alpha:false,antialias:false,preserveDrawingBuffer:true});
+      require(Boolean(gl),'Actual isolated WebGL required');
+      const width=canvas.width/2,height=canvas.height;
+      const mesh=(data)=>Object.fromEntries(Object.entries(data).map(([k,v])=>[k,new Float32Array(v)]));
+      const batches={hidden:mesh(hidden),visible:mesh(visible)};
+      let expected=null,boundPosition=null,draws=[];
+      const upload=gl.bufferData.bind(gl),draw=gl.drawArrays.bind(gl);
+      gl.bufferData=(...a)=>{upload(...a);if(expected&&a[0]===gl.ARRAY_BUFFER&&a[1]===expected.solidPositions)boundPosition=gl.getParameter(gl.ARRAY_BUFFER_BINDING);};
+      gl.drawArrays=(primitive,first,count)=>{
+        const program=gl.getParameter(gl.CURRENT_PROGRAM),attribute=gl.getAttribLocation(program,'aPosition');
+        if(boundPosition&&attribute>=0&&gl.getVertexAttrib(attribute,gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING)===boundPosition){
+          require(primitive===gl.TRIANGLES&&first===0&&count===expected.solidPositions.length/3,'Fixture GPU draw range mismatch.');
+          draws.push({first,count,viewport:Array.from(gl.getParameter(gl.VIEWPORT))});
+        }
+        return draw(primitive,first,count);
+      };
+      const renderer=createHolodeckRoomRenderer({gl}); // only disposable isolated renderer, no real companion data
+      function matrices(eye,target){
+        const norm=a=>{const n=Math.hypot(...a);return a.map(x=>x/n)},cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],dot=a=>a.reduce((s,x,i)=>s+x*eye[i],0);
+        const z=norm(eye.map((x,i)=>x-target[i])),x=norm(cross([0,1,0],z)),y=cross(z,x);
+        const view=new Float32Array([x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x),-dot(y),-dot(z),1]);
+        const f=1/Math.tan(Math.PI/6),near=.05,far=50;
+        const projection=new Float32Array([f/(width/height),0,0,0,0,f,0,0,0,0,(far+near)/(near-far),-1,0,0,2*far*near/(near-far),0]);
+        return{view,projection};
+      }
+      const multiply=(m,v)=>Array.from({length:4},(_,i)=>v.reduce((s,x,j)=>s+x*m[j*4+i],0));
+      function projectionMask(views){
+        const masks=views.map(()=>new Set());
+        for(const [i,v] of views.entries())for(const o of fireflies){
+          const corners=[];
+          for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1]){
+            const c=[o.p[0]+x*o.size[0]/2,o.p[1]+y*o.size[1]/2,o.p[2]+z*o.size[2]/2,1],p=multiply(v.projectionMatrix,multiply(v.transform.inverse.matrix,c));
+            if(p[3]>0)corners.push([(p[0]/p[3]+1)*width/2,(p[1]/p[3]+1)*height/2]);
+          }
+          if(corners.length!==8)continue;
+          const lo=[Math.floor(Math.min(...corners.map(c=>c[0])))-1,Math.floor(Math.min(...corners.map(c=>c[1])))-1],hi=[Math.ceil(Math.max(...corners.map(c=>c[0])))+1,Math.ceil(Math.max(...corners.map(c=>c[1])))+1];
+          for(let y=Math.max(0,lo[1]);y<Math.min(height,hi[1]);y++)for(let x=Math.max(0,lo[0]);x<Math.min(width,hi[0]);x++)masks[i].add((y*canvas.width+i*width+x)*4);
+        }
+        return masks;
+      }
+      function frame(batch,target){
+        expected=batches[batch];boundPosition=null;draws=[];
+        require(renderer.setStaticCompanions(expected)===true&&boundPosition,'Exact isolated fixture batch upload');
+        const views=[-0.032,.032].map((shift,index)=>{
+          const poseEye=[eye[0]+shift,eye[1],eye[2]],poseTarget=[target[0]+shift,target[1],target[2]],m=matrices(poseEye,poseTarget);
+          return {index,projectionMatrix:m.projection,transform:{inverse:{matrix:m.view}}};
+        });
+        const layer={framebuffer:null,getViewport:v=>({x:v.index*width,y:0,width,height})};
+        const receipt=renderer.drawFrame({session:{renderState:{baseLayer:layer}}},null,{pose:{views}});
+        require(receipt.poseAvailable&&receipt.viewCount===2&&draws.length===2,'Fixture must draw both actual WebGL eyes once');
+        draws.forEach((d,i)=>require(d.viewport.join(',')===[i*width,0,width,height].join(','),'Unexpected eye viewport'));
+        const pixels=new Uint8Array(canvas.width*height*4);gl.readPixels(0,0,canvas.width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        require(gl.getError()===gl.NO_ERROR,'Real WebGL errors in exact fixture');
+        return {pixels,draws,masks:projectionMask(views)};
+      }
+      function compare(a,b,masks){
+        return masks.map(mask=>{let changed=0,warm=0;for(const i of mask){
+          const diff=Math.abs(a.pixels[i]-b.pixels[i])+Math.abs(a.pixels[i+1]-b.pixels[i+1])+Math.abs(a.pixels[i+2]-b.pixels[i+2]);
+          if(diff>12){changed++;if(b.pixels[i]>b.pixels[i+2]+20)warm++;}
+        }return {samplePixels:mask.size,changed,warm};});
+      }
+      try {
+        // ON camera with hidden mesh is the controlled negative (same camera,
+        // no gaze inference). Actual sequence below is derived from camera ray.
+        const negative=frame('hidden',on),offVisible=frame('visible',phases[0].target),actual=phases.map(p=>frame(p.visible?'visible':'hidden',p.target));
+        const delta=compare(negative,actual[1],actual[1].masks);
+        require(delta.every(d=>d.samplePixels>10&&d.changed>0&&d.warm>0),'Visible warm firefly pixels required in each eye.');
+        require(compare(actual[1],actual[2],actual[1].masks).every(d=>d.changed===0),'Held ON must preserve exact sampled firefly pixels.');
+        require(compare(actual[1],actual[4],actual[1].masks).every(d=>d.changed===0),'Rearmed ON must restore exact sampled pixels.');
+        const hashMask=async(frame,masks)=>Promise.all(masks.map(async mask=>{
+          const bytes=new Uint8Array(mask.size*4);let offset=0;
+          for(const i of mask){bytes.set(frame.pixels.subarray(i,i+4),offset);offset+=4;}
+          return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');
+        }));
+        const pixelHashes={negative:await hashMask(negative,actual[1].masks),visible:await hashMask(actual[1],actual[1].masks),held:await hashMask(actual[2],actual[1].masks),rearmed:await hashMask(actual[4],actual[1].masks)};
+        require(pixelHashes.negative.every((x,i)=>x!==pixelHashes.visible[i]),'Actual eye-mask pixels must change on reveal.');
+        require(pixelHashes.visible.every((x,i)=>x===pixelHashes.held[i]&&x===pixelHashes.rearmed[i]),'Held and rearmed eye-mask pixels must restore exactly.');
+        // The same OFF camera pose is rendered before and after rearming. A
+        // deliberate visible comparator at that identical pose guards against
+        // passing the test just because the effect is hidden by geometry.
+        const offDelta=compare(actual[0],offVisible,actual[0].masks);
+        require(offDelta.every(d=>d.samplePixels>10&&d.changed>0&&d.warm>0),'OFF comparator must show visible warm pixels in both eyes; otherwise contrast qualification is inconclusive.');
+        const offPixelHashes={initial:await hashMask(actual[0],actual[0].masks),rearmed:await hashMask(actual[3],actual[0].masks),visibleComparator:await hashMask(offVisible,actual[0].masks)};
+        require(offPixelHashes.initial.every((x,i)=>x===offPixelHashes.rearmed[i]),'Rearmed OFF eye-mask pixels must exactly restore the initial hidden pixels.');
+        require(offPixelHashes.initial.every((x,i)=>x!==offPixelHashes.visibleComparator[i]),'Same-pose OFF visible comparator must differ from hidden pixels in each eye.');
+        const png=canvas.toDataURL('image/png');renderer.setStaticCompanions(null);
+        return {syntheticSourceFixture:true,syntheticStereoPose:true,physicalHeadsetVerified:false,nativeWindowConnected:false,realWebGL:true,
+          controlledNegative:negative.draws,phases:actual.map(x=>x.draws),pixelDeltaByEye:delta,pixelHashes,offComparator:offVisible.draws,offPixelDeltaByEye:offDelta,offPixelHashes,png};
+      }finally{renderer.dispose();}
+    },{eye,on,phases,hidden,visible,fireflies:descriptor.objects.filter(o=>o.reveal).map(o=>({p:o.p,size:o.size}))});
+    const {png,...detail}=observed;
+    assert.ok(png.startsWith('data:image/png;base64,'));
+    const bytes=Buffer.from(png.slice('data:image/png;base64,'.length),'base64');
+    assert.ok(bytes.length>100&&bytes.length<2*1024*1024);
+    const path=resolve(proofRoot,'spatial-dream-gaze-synthetic-stereo.png');await writeFile(path,bytes);result.screenshots.push(path);
+    return {...detail,objectCount:ids.length,orderedObjectIdsSha256:digest(Buffer.from(JSON.stringify(ids))),triggerCounts:phases.map(p=>p.triggers),sourceAuthorizationChecked:false,
+      livePlacement:false,privateCompanionSlotTouched:false,actualIwer:false,player:'UNRATED',image:{path,sha256:digest(bytes)}};
+  });
   await check('actual Enter preserves both Holodeck image views and renders scoped real Gate geometry in both immersive eyes', async () => {
     // Only WebXR/session timing is simulated. The production page, click handler,
     // entry adapter, renderer, existing decoded Holodeck JPEG and procedural Gate WebGL draws remain real.
