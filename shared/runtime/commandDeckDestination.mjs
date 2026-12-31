@@ -34,7 +34,7 @@ function deriveLauncherShellUrl(windowRef = globalThis.window) {
       const appsSegmentIndex = segments.indexOf('apps');
       if (appsSegmentIndex > 0) {
         launcherPath = `/${segments.slice(0, appsSegmentIndex).join('/')}/`;
-      } else if (appsSegmentIndex < 0) {
+      } else if (appsSegmentIndex < 0 && !(segments.length === 1 && segments[0] === 'index.html')) {
         launcherPath = `/${segments[0]}/`;
       }
     }
