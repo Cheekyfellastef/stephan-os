@@ -492,6 +492,7 @@ const TOOLS = Object.freeze([
         targetPrNumber: { type: 'integer', minimum: 1, maximum: 999999999 },
         targetBranch: { type: 'string', minLength: 1, maxLength: 160 },
         targetHead: { type: 'string', pattern: '^[0-9a-fA-F]{40}$' },
+        readerRequest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
         expectedMain: { type: 'string', pattern: '^[0-9a-fA-F]{40}$' },
         controllerActivityPayloadBase64: { type: 'string', minLength: 1, maxLength: 48000, pattern: '^[A-Za-z0-9_-]+$' },
         reviewIdentity: {
@@ -581,10 +582,11 @@ function payloadForTool(name, args = {}) {
   }
   if (name === 'maintenance_action') {
     if (args.actionId === 'install-openclaw-history-reader') {
-      if (Object.keys(args).sort().join(',') !== 'actionId,expectedMain'
+      if (Object.keys(args).sort().join(',') !== 'actionId,expectedMain,readerRequest'
+          || typeof args.readerRequest !== 'string' || !/^[a-f0-9]{64}$/.test(args.readerRequest)
           || typeof args.expectedMain !== 'string' || !/^[a-f0-9]{40}$/.test(args.expectedMain))
         throw new Error('READER_INSTALL_FIXED_SCOPE_REQUIRED');
-      return { actionId: args.actionId, expectedMain: args.expectedMain };
+      return { actionId: args.actionId, expectedMain: args.expectedMain, readerRequest: args.readerRequest };
     }
     if (args.actionId === 'reviewer-install-preflight') {
       if (typeof args.expectedMain !== 'string' || !/^[a-f0-9]{40}$/.test(args.expectedMain)

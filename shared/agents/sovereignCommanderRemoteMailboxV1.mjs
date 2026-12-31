@@ -4742,7 +4742,15 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     });
   }
 
-  const actionCall = await callMcp({
+  const isReader = shape.command.remoteAction === 'install-openclaw-history-reader';
+  const readerRequest = isReader ? createHash('sha256').update(JSON.stringify([
+    shape.command.requestId, sessionId, shape.expectedHead, shape.command.remoteAction,
+  ])).digest('hex') : '';
+  const unknownReader = () => fail('READER_INSTALL_UNKNOWN_NO_REPLAY', {
+    remoteAction: shape.command.remoteAction, publicReceiptSafe:true, retryAllowed:false });
+  let actionCall;
+  try {
+    actionCall = await callMcp({
     jsonrpc: '2.0',
     id: 4,
     method: 'tools/call',
@@ -4769,38 +4777,21 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
           }
           : shape.command.remoteAction === 'sovereign-windows-reviewer-calibration'
             ? { actionId: shape.command.remoteAction, reviewIdentity: shape.command.reviewIdentity }
-            : ['reviewer-install-preflight', 'install-openclaw-history-reader'].includes(shape.command.remoteAction)
+            : isReader ? {actionId:shape.command.remoteAction, expectedMain:shape.expectedHead, readerRequest}
+            : shape.command.remoteAction === 'reviewer-install-preflight'
               ? { actionId: shape.command.remoteAction, expectedMain: shape.expectedHead }
             : shape.command.remoteAction === SPATIAL_PREPARE_ACTION
               ? { actionId: SPATIAL_PREPARE_ACTION, expectedMain: shape.expectedHead }
             : { actionId: shape.command.remoteAction },
     },
-  }, sessionId);
+    }, sessionId);
+  } catch (error) {
+    if (isReader) return unknownReader();
+    throw error;
+  }
+  if (isReader) return projectReaderInstallV1(actionCall,shape,readerRequest);
   if (!actionCall.ok) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_MAINTENANCE_FAILED', { status: actionCall.status });
-  }
-  if (shape.command.remoteAction === 'install-openclaw-history-reader') {
-    const envelope = findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);
-    const remoteAction = shape.command.remoteAction;
-    const execution = envelope?.structuredContent;
-    const marker = typeof execution?.stdout === 'string' ? execution.stdout.trim() : '';
-    const blocked = /^READER_INSTALL_V1=(OWNER_REQUIRED|RELEASE_REQUIRED|STAGE_REQUIRED|PREFLIGHT_FAILED)$/.exec(marker);
-    const target = envelope?.command?.plan?.processId === remoteAction
-      && envelope.command.plan.expectedMain === shape.expectedHead
-      && !execution?.signal && !execution?.errorCode;
-    if (target && blocked && execution.status === 22 && envelope.ok === false)
-      return fail('READER_INSTALL_' + blocked[1], { remoteAction, publicReceiptSafe: true });
-    if (!target || envelope.ok !== true || execution?.status !== 0
-        || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
-        || typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash)
-        || marker !== 'READER_INSTALL_V1=SOURCE_INSTALLED')
-      return fail('READER_INSTALL_UNKNOWN_NO_REPLAY', { remoteAction, publicReceiptSafe: true });
-    const result = Object.freeze({ ok: true, finalVerdict: 'READER_SOURCE_INSTALLED_LIVE_UNPROVEN',
-      remoteAction, sourceHead: shape.expectedHead, processId: remoteAction, status: 0,
-      proofHash: envelope.proofHash, liveVerified: false, publicReceiptSafe: true, secretMaterialReturned: false,
-      vendorMeterRequired: false, arbitraryShellAllowed: false, mergeAuthority: false, pcRestartAuthority: false });
-    return Object.freeze({ ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
-      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION, requestId: text(shape.command.requestId), result });
   }
   if (shape.command.remoteAction === 'reviewer-install-preflight') {
     const envelope = findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);
@@ -5900,4 +5891,46 @@ export function reviewerPreflightFailureV1(raw, envelope, expectedHead) {
   if (typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash))
     return 'REVIEWER_PREFLIGHT_PROOF_UNPROVEN';
   return 'REVIEWER_PREFLIGHT_OUTPUT_UNPROVEN';
+}
+
+// Only consume the authenticated exchange for this original mailbox request.
+// Do not derive authority from a public receipt or a matching marker alone.
+export function projectReaderInstallV1(actionCall,shape,readerRequest) {
+  const unknownReader = () => fail('READER_INSTALL_UNKNOWN_NO_REPLAY', {
+    remoteAction: shape.command.remoteAction, publicReceiptSafe:true, retryAllowed:false });
+  if (!actionCall?.ok || actionCall.body?.id !== 4 || actionCall.body.error
+      || typeof readerRequest !== 'string' || !/^[a-f0-9]{64}$/.test(readerRequest)
+      || shape.command.remoteAction !== 'install-openclaw-history-reader') return unknownReader();
+    const envelope = findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);
+    const remoteAction = shape.command.remoteAction;
+    const execution = envelope?.structuredContent;
+    const marker = typeof execution?.stdout === 'string' ? execution.stdout.trim() : '';
+    const blocked = /^READER_INSTALL_V1=(OWNER_REQUIRED|RELEASE_REQUIRED|STAGE_REQUIRED|PREFLIGHT_FAILED)$/.exec(marker);
+    const command = envelope?.command;
+    const target = envelope?.command?.plan?.processId === remoteAction
+      && envelope.command.plan.expectedMain === shape.expectedHead
+      && envelope.command.plan.readerRequest === readerRequest && execution?.readerRequest === readerRequest
+      && execution.descendantsExcluded === true && typeof execution.readerRun === 'string'
+      && /^[a-f0-9]{64}$/.test(execution.readerRun)
+      && Object.keys(execution).every(key => ['ok','status','stdout','stderr','signal','errorCode',
+        'readerRequest','readerRun','descendantsExcluded'].includes(key))
+      && execution.ok === envelope.ok && !execution.signal && !execution.errorCode && !execution.stderr;
+    if (target && blocked && execution.status === 22 && envelope.ok === false)
+      return fail('READER_INSTALL_' + blocked[1], { remoteAction, publicReceiptSafe: true });
+    if (!target || envelope.ok !== true || execution?.status !== 0
+        || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+        || typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash)
+        || marker !== 'READER_INSTALL_V1=SOURCE_INSTALLED')
+      return unknownReader();
+    if (!command.commandId || command.operation !== 'MAINTENANCE_ACTION' || envelope.contentText !== marker
+        || envelope.proofHash !== createHash('sha256').update(JSON.stringify({
+          commandId:command.commandId,missionId:command.missionId,operation:command.operation,
+          plan:command.plan,contentText:envelope.contentText,structuredContent:execution,
+        })).digest('hex')) return unknownReader();
+    const result = Object.freeze({ ok: true, finalVerdict: 'READER_SOURCE_INSTALLED_LIVE_UNPROVEN',
+      remoteAction, sourceHead: shape.expectedHead, processId: remoteAction, status: 0,
+      proofHash: envelope.proofHash, liveVerified: false, publicReceiptSafe: true, secretMaterialReturned: false,
+      vendorMeterRequired: false, arbitraryShellAllowed: false, mergeAuthority: false, pcRestartAuthority: false });
+    return Object.freeze({ ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION, requestId: text(shape.command.requestId), result });
 }

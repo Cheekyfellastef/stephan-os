@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { appendFile, lstat, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, win32 } from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
@@ -804,8 +804,9 @@ export function buildSovereignCommanderCommandV1(envelope = {}, options = {}) {
       let args = [...fixed.args];
       if (processId === 'install-openclaw-history-reader') {
         if (operation !== SOVEREIGN_COMMANDER_OPERATION.MAINTENANCE_ACTION || payload.actionId !== processId
+            || typeof payload.readerRequest !== 'string' || !/^[a-f0-9]{64}$/.test(payload.readerRequest)
             || typeof payload.expectedMain !== 'string' || !/^[a-f0-9]{40}$/.test(payload.expectedMain)
-            || Object.keys(payload).sort().join(',') !== 'actionId,expectedMain') {
+            || Object.keys(payload).sort().join(',') !== 'actionId,expectedMain,readerRequest') {
           blockers.push('reader-install-fixed-scope-required');
         } else args.push('-ExpectedMain', payload.expectedMain);
       } else if (processId === 'reviewer-install-preflight') {
@@ -891,6 +892,7 @@ export function buildSovereignCommanderCommandV1(envelope = {}, options = {}) {
         if (blockers.length === 0) plan = frozen({ kind: 'core-publication-repair', processId, expectedMain: payload.expectedMain });
       } else if (blockers.length === 0) plan = frozen({
         kind: 'fixed-process', processId, ...fixed, args: frozen(args),
+        ...(processId === 'install-openclaw-history-reader' ? {readerRequest: payload.readerRequest} : {}),
         ...([SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight', 'install-openclaw-history-reader'].includes(processId) ? { expectedMain: payload.expectedMain } : {}),
         ...(processId === 'sovereign-windows-reviewer-calibration'
           ? { reviewIdentity: validateSovereignWindowsReviewIdentityV1(payload.reviewIdentity) }
@@ -1033,8 +1035,17 @@ function fixedProcessStructuredBlocker(result) {
 // must never lose its request identity, authenticated transport or loader.
 // PowerShell starts with a fixed in-memory bootstrap. Never dispatch a checked
 // pathname directly. The only substituted data is a validated main SHA.
-export const READER_WRAPPER_PIN = '4ba438b50882518ad6e19427c72af75c5504a6c43a8749e44ef939cd9f147853';
-export function readerInstallLaunchArgsV1(head) {
+export const READER_WRAPPER_PIN = '6f881a20ea6e027472c7c3477c748d0b7bb9bf02ad2ef85e7f5b144e4a7bb2ef';
+// Non-serializable proof. Only the real owned Windows child can mint this once.
+const readerTerminals = new WeakMap();
+export function consumeReaderTerminalV1(command, execution) {
+  const bound = readerTerminals.get(execution);
+  if (!bound || bound !== command?.plan) return false;
+  readerTerminals.delete(execution);
+  return true;
+}
+export function readerInstallLaunchArgsV1(head, run = randomBytes(32).toString('hex')) {
+  if (typeof run !== 'string' || !/^[a-f0-9]{64}$/.test(run)) throw Error('READER_RUN_INVALID');
   if (typeof head !== 'string' || !/^[a-f0-9]{40}$/.test(head)) throw Error('READER_HEAD_INVALID');
   const bootstrap = String.raw`
 $ErrorActionPreference='Stop'
@@ -1047,6 +1058,26 @@ using System;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 public static class ReaderDirectory {
+    // A nested job with no breakaway or kill-on-close. A surviving child
+    // holds maintenance for independent reconciliation, never a forced kill.
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
+    static extern SafeFileHandle CreateJobObject(IntPtr attr, string name);
+    [DllImport("kernel32.dll")]
+    static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+    [DllImport("kernel32.dll")]
+    static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, IntPtr data, int size, out int used);
+    public static SafeFileHandle Begin() {
+        var job = CreateJobObject(IntPtr.Zero, null);
+        if (job.IsInvalid || !AssignProcessToJobObject(job, new IntPtr(-1))) throw new InvalidOperationException();
+        return job;
+    }
+    public static bool Alone(SafeFileHandle job) {
+        var data = Marshal.AllocHGlobal(48);
+        try {
+            int used;
+            return QueryInformationJobObject(job, 1, data, 48, out used) && used == 48 && Marshal.ReadInt32(data,40) == 1;
+        } finally { Marshal.FreeHGlobal(data); }
+    }
     [DllImport("kernel32.dll", EntryPoint="CreateFileW", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
     static extern SafeFileHandle Open(string path, uint access, uint share, IntPtr sa, uint mode, uint flags, IntPtr template);
     public static SafeFileHandle Pin(string path) {
@@ -1069,6 +1100,8 @@ public static class ReaderDirectory {
             if (($a -band 0x410) -ne 0x10) { throw 'DIRECTORY_UNPROVEN' }
         }
     }
+    $job=[ReaderDirectory]::Begin()
+    $held.Add($job)
     $dir=[IO.Path]::Combine([Environment]::CurrentDirectory,'scripts','windows')
     Protect-ReaderDirectory $dir
     $file=[IO.Path]::Combine($dir,'install-openclaw-history-reader.ps1')
@@ -1086,8 +1119,12 @@ public static class ReaderDirectory {
     $digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($normal))).Replace('-','').ToLowerInvariant()
     if ($digest -cne '${READER_WRAPPER_PIN}') { throw 'PIN' }
     $entered=$true
+    $global:LASTEXITCODE=23
     & $file -ExpectedMain '${head}'
-    exit $LASTEXITCODE
+    $status=$LASTEXITCODE
+    if ($status -notin @(0,22) -or ![ReaderDirectory]::Alone($job)) { throw 'CUSTODY' }
+    [Console]::Out.WriteLine('READER_TERMINAL_V1=${run}:'+$PID+':'+$status)
+    exit $status
 } catch {
     if ($entered) { [Console]::Out.WriteLine('READER_INSTALL_V1=UNKNOWN_NO_REPLAY'); exit 23 }
     [Console]::Out.WriteLine('READER_INSTALL_V1=PREFLIGHT_FAILED')
@@ -1101,7 +1138,8 @@ public static class ReaderDirectory {
 
 function prepareFixedProcessLaunch(plan, options = {}) {
   if (plan.processId === 'install-openclaw-history-reader') {
-    return frozen({ ok: true, executable: plan.executable, args: readerInstallLaunchArgsV1(plan.expectedMain),
+    const readerRun = hash([plan.expectedMain,plan.readerRequest,randomBytes(32).toString('hex')]);
+    return frozen({ ok: true, executable: plan.executable, readerRun, args: readerInstallLaunchArgsV1(plan.expectedMain, readerRun),
       environment: fixedProcessRouteEnvironment(options) });
   }
   const routeEnvironment = fixedProcessRouteEnvironment(options);
@@ -1165,6 +1203,9 @@ export function isProvenSovereignWindowsReviewerPreExecutionDenialV1(command, re
 
 function runOwnedFixedProcess(plan, options = {}) {
   // Source-only executor fixtures inject the synchronous primitive explicitly.
+  const reader = plan.processId === 'install-openclaw-history-reader';
+  if (reader && (process.platform !== 'win32' || options.spawnSyncFn || options.spawnFn))
+    return Promise.resolve(frozen({ok:false,status:null,errorCode:'READER_NATIVE_REQUIRED'}));
   if (options.spawnSyncFn) return Promise.resolve(runFixedProcess(plan, options));
   const launch = prepareFixedProcessLaunch(plan, options);
   if (!launch.ok) return Promise.resolve(launch);
@@ -1181,8 +1222,22 @@ function runOwnedFixedProcess(plan, options = {}) {
           && (!Number.isInteger(status) || signal || errorCode)) {
         stdout = ''; stderr = '';
       }
+      let terminal = false;
+      if (reader) {
+        const lines = stdout.split(/\r?\n/);
+        terminal = spawned && Number.isSafeInteger(child?.pid) && child.pid > 0 && !signal && !errorCode && !stderr
+          && lines.length === 3 && lines[2] === ''
+          && lines[1] === 'READER_TERMINAL_V1='+launch.readerRun+':'+child.pid+':'+status
+          && ((status===0 && lines[0]==='READER_INSTALL_V1=SOURCE_INSTALLED')
+            || (status===22 && /^READER_INSTALL_V1=(OWNER_REQUIRED|RELEASE_REQUIRED|STAGE_REQUIRED|PREFLIGHT_FAILED)$/.test(lines[0])));
+        stdout = terminal ? lines[0] : '';
+        stderr = '';
+        if (!terminal) errorCode='READER_INSTALL_UNKNOWN_NO_REPLAY';
+      }
       const execution = frozen({ ok: status === 0 && !signal && !errorCode, status,
+        ...(terminal ? {readerRun:launch.readerRun,readerRequest:plan.readerRequest,descendantsExcluded:true} : {}),
         signal, errorCode, stdout, stderr });
+      if (terminal) readerTerminals.set(execution,plan);
       if (provenPreSpawn) provenReviewerPreExecution.add(execution);
       resolveResult(execution);
     };
@@ -1216,6 +1271,9 @@ function runOwnedFixedProcess(plan, options = {}) {
         if (settled) return;
         // Settle as unknown custody before a synchronous close can look green.
         finish(null, '', 'ETIMEDOUT');
+        // The private transaction owns rollback. Keep the durable reservation
+        // and let its process finish, even if the transport has disconnected.
+        if (reader) return;
         try { child.kill(); } catch {}
       }, safeInteger(plan.timeoutMs, DEFAULT_TIMEOUT_MS, 1000, MAX_FIXED_PROCESS_TIMEOUT_MS));
       timer?.unref?.();

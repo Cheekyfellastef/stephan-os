@@ -571,8 +571,8 @@ test('reader bootstrap physically holds reviewed bytes and ancestors and refuses
     catch [IO.IOException] {}
     [Console]::Out.WriteLine('HELD')
     exit 0`);
-  const run=()=>spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
-    [...args.slice(0,-1), Buffer.from(fixture,'utf16le').toString('base64')],
+  const run=(program=fixture)=>spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    [...args.slice(0,-1), Buffer.from(program,'utf16le').toString('base64')],
     {cwd:root,encoding:'utf8',shell:false,windowsHide:true,timeout:30000});
   try {
     await mkdir(dir,{recursive:true});
@@ -580,6 +580,14 @@ test('reader bootstrap physically holds reviewed bytes and ancestors and refuses
     const held=run();
     assert.equal(held.status,0,held.stderr+held.stdout);
     assert.equal(held.stdout.trim(),'HELD');
+    const terminal=run(script.replace(launch,"$global:LASTEXITCODE=22"));
+    assert.equal(terminal.status,22,terminal.stderr);
+    assert.match(terminal.stdout.trim(),/^READER_TERMINAL_V1=[a-f0-9]{64}:[0-9]+:22$/);
+    const pending=run(script.replace(launch,String.raw`
+      $child=Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 2'
+      $global:LASTEXITCODE=0`));
+    assert.equal(pending.status,23,pending.stderr);
+    assert.equal(pending.stdout.trim(),'READER_INSTALL_V1=UNKNOWN_NO_REPLAY');
     await rename(target,target+'.old');
     await copyFile(target+'.old',target);
     await appendFile(target,'# changed after validation');
