@@ -1020,7 +1020,47 @@ const sharedRpcTarget={
   ]
 };
 const sharedRpcSubject='#1506 integrated OpenClaw RPC qualified Windows-authority specialist review for #3819.';
-const targetFor = number => number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+// #3709 and #2573: exact separately authorized one-time Windows source reviews.
+const desktopWatchdogWmiTarget=Object.freeze({
+  "prNumber": 3871,
+  "branch": "dot/3709-desktop-watchdog-wmi-projection-20261231",
+  "sourceHead": "ae4e7134d10daacd3194e57352c9f5faf0716d51",
+  "qualificationBase": "c3850c6101c04a175848e671275d15d23f6ed2cd",
+  "files": [
+    "scripts/desktop-commander-watchdog.test.mjs",
+    "scripts/windows-launcher-defaults.test.mjs",
+    "scripts/windows/run-desktop-commander-watchdog-hidden.ps1"
+  ],
+  "paths": [
+    "scripts/windows/run-desktop-commander-watchdog-hidden.ps1"
+  ]
+});
+const desktopWatchdogWmiSubject="#3709 integrated bounded Desktop Commander watchdog WMI reduction qualified Windows-authority specialist review for #3871.";
+const coreNativeInspectTarget=Object.freeze({
+  "prNumber": 3870,
+  "branch": "dot/2573-core-readonly-native-inspect-20261231",
+  "sourceHead": "2f64f2564b0f26f3a494f88e5f76fb6b6f9cccc1",
+  "qualificationBase": "7f4956f8e699f822270f35f2e335ef5f93b3193e",
+  "files": [
+    "scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs",
+    "scripts/sovereign-commander-native-inspect.mjs",
+    "scripts/sovereign-commander-native-inspect.test.mjs",
+    "scripts/sovereign-fixed-runtime-directory-package-v1.test.mjs",
+    "scripts/sovereign-fixed-runtime-parent-v1.mjs",
+    "scripts/sovereign-fixed-runtime-parent-v1.test.mjs",
+    "scripts/windows/SovereignFixedRuntimeHostV1.cs",
+    "shared/agents/sovereignControlSystemStatusV1.mjs",
+    "shared/agents/sovereignControlSystemStatusV1.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/SovereignFixedRuntimeHostV1.cs"
+  ]
+});
+const coreNativeInspectSubject="#2573 integrated HOLD-only Core native read-only inspection qualified Windows-authority specialist review for #3870.";
+// Exact separately authorized review window only; no merge or runtime authority.
+const newWindowsScopeStart=Date.parse('2026-12-31T00:16:29Z');
+const newWindowsScopeEnd=Date.parse('2027-01-01T00:16:29Z');
+const targetFor = number => number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -1035,6 +1075,17 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===desktopWatchdogWmiTarget || target===coreNativeInspectTarget) {
+    if((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+       JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    const watchdog=target===desktopWatchdogWmiTarget;
+    return ['@codex review','',watchdog?desktopWatchdogWmiSubject:coreNativeInspectSubject,
+      watchdog
+        ? 'Review the complete exact-head diff including unchanged fixed executable provenance, WMI process identity projection and command-line ownership, strict original owner checks and actual Windows fixtures; no start, stop or restart expansion.'
+        : 'Review the complete exact-head diff including unchanged fixed executable provenance, exact installed runtime identity, read-only observation projection, HOLD-only truth, bounded Windows native process and file custody, package closure and actual Windows fixtures.',
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      'Source review only. No live dispatch, lock retirement, process start or restart, installer, credential, trust change, merge or deployment.'].join('\n');
+  }
   if(target===coreObserverTarget) {
     // Initial reviewed scope is the exact approved source/base pair. A
     // later source head requires the existing verified integration proof.
@@ -1130,14 +1181,23 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
 export function adjudicateFirstInstall(input) {
   const original=adjudicateQualifiedSpecialistReview({...input,codexRequired:false});
   const now=Date.now();
+  const desktopWatchdogWmi=input.prNumber===3871;
+  const coreNativeInspect=input.prNumber===3870;
+  const newWindowsScope=desktopWatchdogWmi||coreNativeInspect;
   const commanderPolling=input.prNumber===3865;
   const coreObserver=input.prNumber===3864;
   const selector=input.prNumber===3858;
-  const windowStart=commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
-  const windowEnd=commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
+  const windowStart=newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
+  const windowEnd=newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
   if(!original.required || original.valid || !(now>=windowStart && now<windowEnd)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(newWindowsScope) {
+    const subject=desktopWatchdogWmi?desktopWatchdogWmiSubject:coreNativeInspectSubject;
+    if(!verifiedIntegration(input.integration,input.prNumber,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+subject)).length!==1) return original;
+  }
   const successor=commanderPolling?commanderPollingSuccessorProofs.get(input.integration):null;
   if(commanderPolling) {
     if(!verifiedIntegration(input.integration,3865,input.sourceHead,input.baseSha)) return original;
@@ -1247,7 +1307,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
       !firstInstallRequest({...input, sourceHead:target.sourceHead,
-        ...((prNumber===3864 || prNumber===3865)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
+        ...((prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
   const cache = new Map();
   async function read(kind,id) {
     if (!gitId(id)) throw new Error('invalid Git object identity');

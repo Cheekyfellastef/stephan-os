@@ -202,13 +202,14 @@ function Request-CommanderIdleHandoff {
   return $false
 }
 function Get-SovereignCommanderProcesses { [pscustomobject]@{ProcessId=999} }
-function Wait-SovereignCommanderHealth { [pscustomobject]@{healthy=$true} }
+function Get-SovereignCommanderHealth { $script:singleHealth += 1; [pscustomobject]@{healthy=$true} }
+function Wait-SovereignCommanderHealth { $script:waitHealth += 1; [pscustomobject]@{healthy=$true} }
 function Test-CommanderSuccessor { return ($case -eq 'clean-exit') }
 function Stop-Process { $script:stops += 1 }
 function Start-Process { $script:starts += 1; return [pscustomobject]@{Id=999} }
 $rows = @()
 foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-idle-mismatch','timeout-held','maintenance-busy','clean-exit','refused','cold-start','drift','lost-successor','healthy-owner')) {
-  $script:requests=0; $startedPid=0
+  $script:requests=0; $startedPid=0; $startRequested=$false; $script:singleHealth=0; $script:waitHealth=0
   $script:stops=0; $script:starts=0; $blocker=''; $stoppedPidCount=0
   $serverScript='fixed-server'; $tokenPath='fixed-token'; $canonicalNode='fixed-node'; $repoRoot='fixed-repository'
   $before = @()
@@ -223,7 +224,7 @@ foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-
   if ($case -eq 'healthy-owner') { $offer = [pscustomobject]@{Value=[pscustomobject]@{installed='fixture-head'}} }
   $healthBefore=[pscustomobject]@{handoff=$offer;basicHealthy=($case -ne 'unreachable-owner' -and $case -ne 'cold-start');timeoutCustodyHeld=($case -eq 'timeout-held');maintenanceInFlight=($case -eq 'maintenance-busy');continuousRepairRunning=($case -eq 'legacy-running')}
   ${selection}
-  $rows += [pscustomobject]@{name=$case;stops=$script:stops;starts=$script:starts;blocker=$blocker;requests=$script:requests;completed=$handoffCompleted;disposition=$handoffDisposition;ok=$ok}
+  $rows += [pscustomobject]@{name=$case;stops=$script:stops;starts=$script:starts;blocker=$blocker;requests=$script:requests;completed=$handoffCompleted;disposition=$handoffDisposition;ok=$ok;singleHealth=$script:singleHealth;waitHealth=$script:waitHealth}
 }
 $rows | ConvertTo-Json -Compress
 `;
@@ -234,6 +235,9 @@ $rows | ConvertTo-Json -Compress
   const rows = JSON.parse(result.stdout.trim());
   for (const row of rows) {
     assert.equal(row.stops, 0, row.name);
+    const terminalLegacyHold = ['legacy-running', 'legacy-idle', 'current-idle-mismatch'].includes(row.name);
+    assert.equal(row.singleHealth, terminalLegacyHold ? 1 : 0, row.name);
+    assert.equal(row.waitHealth, terminalLegacyHold ? 0 : 1, row.name);
     assert.equal(row.starts, ['cold-start','clean-exit','lost-successor'].includes(row.name) ? 1 : 0, row.name);
     assert.equal(row.requests, ['clean-exit','refused','drift','lost-successor'].includes(row.name) ? 1 : 0, row.name);
     assert.equal(row.completed, row.name === 'clean-exit', row.name);
@@ -525,7 +529,8 @@ foreach ($mode in @('busy','abandoned','failed')) {
   assert.equal(result.status, 0, result.stderr);
   const receipts = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
   assert.equal(receipts.length, 3);
-  for (const receipt of receipts) {
+  for (const [index, receipt] of receipts.entries()) {
+    assert.equal(receipt.transitionObservation, ['CONTENDED', 'ABANDONED', 'ACQUISITION_ERROR'][index]);
     assert.equal(receipt.schemaVersion, 'stephanos.sovereign-commander-watchdog.v1');
     assert.equal(receipt.taskName, 'Stephanos Sovereign Commander');
     assert.equal(receipt.blocker, 'SOVEREIGN_COMMANDER_TRANSITION_BUSY');
