@@ -7,7 +7,7 @@ import {
   classifyHolodeckDevice,
   inspectHolodeckBaselineCapabilities,
 } from '../apps/spatial-bridge/holodeck-baseline-v0.mjs';
-import { createHolodeckRoomGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
+import { createHolodeckRoomGeometry, createHolodeckCubeGeometry, createHolodeckRoomRenderer } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
 
 const questEntry = readFileSync(new URL('../apps/spatial-bridge/quest-entry.html', import.meta.url), 'utf8');
 const manifest = JSON.parse(readFileSync(new URL('../apps/spatial-bridge/app.json', import.meta.url), 'utf8'));
@@ -239,4 +239,81 @@ test('actual page projection cannot enable Enter or replace session reason while
   context.livingWorld = null;
   context.apply({ immersiveSupported: true, device: 'browser', reason: 'available' });
   assert.equal(context.enterButton.disabled, false);
+});
+
+function createRoomOptimizationProbe() {
+  const gl={drawingBufferWidth:800,drawingBufferHeight:400},bound=new Map(),sizes=new Map(),enabled=new Set(),attributes=new Map();
+  const cubeHandles=[],cubeUploads=[],elementUploads=[],arrays=[],elements=[];
+  let initialized=false,viewport=null;
+  for(const key of ['VERTEX_SHADER','FRAGMENT_SHADER','COMPILE_STATUS','LINK_STATUS','ARRAY_BUFFER','ELEMENT_ARRAY_BUFFER','STATIC_DRAW','DYNAMIC_DRAW','DEPTH_TEST','LEQUAL','BLEND','CULL_FACE','SCISSOR_TEST','FRAMEBUFFER','FLOAT','TRIANGLES','LINES','FRONT','BACK','SRC_ALPHA','ONE_MINUS_SRC_ALPHA','TEXTURE_2D','TEXTURE_WRAP_S','TEXTURE_WRAP_T','CLAMP_TO_EDGE','TEXTURE_MIN_FILTER','TEXTURE_MAG_FILTER','LINEAR','RGBA','UNSIGNED_BYTE','UNSIGNED_SHORT','TEXTURE0'])gl[key]=key;
+  gl.COLOR_BUFFER_BIT=1;gl.DEPTH_BUFFER_BIT=2;gl.NO_ERROR=0;gl.getError=()=>0;
+  gl.createShader=gl.createProgram=gl.createBuffer=gl.createTexture=()=>({});
+  gl.getShaderParameter=gl.getProgramParameter=()=>true;
+  gl.getAttribLocation=(_p,key)=>key;gl.getUniformLocation=(_p,key)=>key;
+  for(const key of ['shaderSource','compileShader','deleteShader','attachShader','linkProgram','deleteProgram','vertexAttrib1f','vertexAttrib2f','vertexAttrib3f','bindFramebuffer','enable','depthFunc','depthMask','disable','clearColor','clear','useProgram','uniformMatrix4fv','uniform1f','uniform1i','uniform2f','uniform3f','uniform4f','uniform3fv','blendFunc','cullFace','deleteBuffer','bindTexture','texParameteri','texImage2D','activeTexture','deleteTexture'])gl[key]=()=>{};
+  gl.viewport=(...coords)=>{viewport=coords;};
+  gl.bindBuffer=(target,handle)=>bound.set(target,handle);
+  gl.bufferData=(target,data)=>{
+    const handle=bound.get(target);assert.ok(handle);sizes.set(handle,data.byteLength);
+    if(!initialized&&target===gl.ARRAY_BUFFER&&data instanceof Float32Array&&data.length===0)cubeHandles.push(handle);
+    if(initialized&&target===gl.ARRAY_BUFFER&&cubeHandles.includes(handle))cubeUploads.push({slot:cubeHandles.indexOf(handle),bytes:new Uint8Array(data.buffer,data.byteOffset,data.byteLength).slice()});
+    if(initialized&&target===gl.ELEMENT_ARRAY_BUFFER){assert.ok(data instanceof Uint16Array);elementUploads.push({viewport:[...viewport],indices:data.slice()});}
+  };
+  gl.bufferSubData=(target,offset,data)=>{assert.ok(sizes.get(bound.get(target))>=offset+data.byteLength);};
+  gl.enableVertexAttribArray=key=>enabled.add(key);gl.disableVertexAttribArray=key=>enabled.delete(key);
+  gl.vertexAttribPointer=(key,size,type,normalized,stride,offset)=>{
+    const componentBytes=type===gl.UNSIGNED_BYTE?1:4;
+    assert.ok(type===gl.UNSIGNED_BYTE||type===gl.FLOAT);
+    attributes.set(key,{handle:bound.get(gl.ARRAY_BUFFER),size,componentBytes,stride,offset});
+  };
+  gl.drawArrays=(mode,first,count)=>{
+    for(const key of enabled){const attr=attributes.get(key);assert.ok(attr,key);const bytes=count===0?0:attr.offset+(first+count-1)*(attr.stride||attr.size*attr.componentBytes)+attr.size*attr.componentBytes;assert.ok(sizes.get(attr.handle)>=bytes,key);}
+    if(initialized)arrays.push({mode,first,count,viewport:[...viewport]});
+  };
+  gl.drawElements=(mode,count,type,offset)=>{
+    assert.equal(mode,gl.TRIANGLES);assert.equal(type,gl.UNSIGNED_SHORT);assert.equal(offset,0);
+    assert.equal(count,elementUploads.at(-1).indices.length);assert.deepEqual(viewport,elementUploads.at(-1).viewport);
+    elements.push({count,viewport:[...viewport]});
+  };
+  return {gl,cubeHandles,cubeUploads,elementUploads,arrays,elements,begin(){
+    assert.equal(cubeHandles.length,6);initialized=true;cubeUploads.length=elementUploads.length=arrays.length=elements.length=0;
+  }};
+}
+function optimizationStereoFixture(yaws=[0,0]){
+  const matrix=(x,yaw)=>{const c=Math.cos(yaw),s=Math.sin(yaw);return new Float32Array([c,0,-s,0,0,1,0,0,s,0,c,0,x,-1.7,-12,1]);};
+  const views=yaws.map((yaw,eye)=>({eye,projectionMatrix:matrix(0,0),transform:{inverse:{matrix:matrix(eye?.032:-.032,yaw)}}}));
+  const frame={session:{renderState:{baseLayer:{framebuffer:{},getViewport:v=>({x:v.eye*400,y:0,width:400,height:400})}}}};
+  return {frame,pose:{views},navigation:{x:0,y:0,z:0,yaw:0,deckFloorY:0,renderAllowed:true}};
+}
+test('actual room renderer uploads exact original cube batch bytes once and draws each actual eye',()=>{
+  const probe=createRoomOptimizationProbe(),renderer=createHolodeckRoomRenderer({gl:probe.gl,gateRoomPreview:true});
+  try{
+    const keys=['solidPositions','solidColors','normals','emissions','positions','colors'];
+    for(const sample of [null,90,144]){
+      const state={frameRateSample:sample,cubes:[
+        {id:'small',position:[-0,1,-2],orientation:[0,0,0,1],size:.057,targeted:true},
+        {id:'large',position:[.28,.9451,-2.2],orientation:[0,.7071067811865475,0,.7071067811865476],size:.114}],pointers:[{origin:[0,.9,0],direction:[0,0,-1],distance:1.2,kind:sample===144?'xbox':'quest',targeted:sample!==144}]};
+      const parts=state.cubes.map((cube,i)=>createHolodeckCubeGeometry({...cube,frameRateSample:sample,pointers:i===0?state.pointers:[]}));
+      const fixture=optimizationStereoFixture();
+      probe.begin();assert.deepEqual(renderer.drawFrame(fixture.frame,{}, {...fixture,cube:state}),{poseAvailable:true,viewCount:2});
+      assert.equal(probe.cubeUploads.length,6);
+      for(let i=0;i<keys.length;i++){const original=new Float32Array(parts.flatMap(part=>Array.from(part[keys[i]])));assert.equal(probe.cubeUploads[i].slot,i);assert.deepEqual(probe.cubeUploads[i].bytes,new Uint8Array(original.buffer));}
+      for(const x of [0,400])assert.deepEqual(probe.arrays.filter(d=>d.viewport[0]===x&&d.mode===probe.gl.TRIANGLES&&d.count===36).map(d=>d.first).sort((a,b)=>a-b),[0,0,36,36]);
+    }
+  }finally{renderer.dispose();}
+});
+test('actual unified renderer retains exact parallel and canted canopy upload and draw order per eye',()=>{
+  const probe=createRoomOptimizationProbe(),renderer=createHolodeckRoomRenderer({gl:probe.gl,gateRoomPreview:true,manufacturingUnifiedSourcePreview:true,allowUnifiedXr:true});
+  try{
+    const positions=renderer.geometry.domeGlass.solidPositions,centres=[];
+    for(let i=0;i<positions.length;i+=9)centres.push([(positions[i]+positions[i+3]+positions[i+6])/3,(positions[i+1]+positions[i+4]+positions[i+7])/3,(positions[i+2]+positions[i+5]+positions[i+8])/3]);
+    assert.ok(centres.length>0);
+    const original=view=>{const depth=([x,y,z])=>view[2]*x+view[6]*y+view[10]*z;return Uint16Array.from(centres.map((centre,i)=>({i,z:depth(centre)})).sort((a,b)=>a.z-b.z||a.i-b.i).flatMap(({i})=>[3*i,3*i+1,3*i+2]));};
+    for(const yaws of [[0,0],[.1,-.1],[.2,.2]]){
+      const fixture=optimizationStereoFixture(yaws);probe.begin();
+      assert.deepEqual(renderer.drawFrame(fixture.frame,{},fixture),{poseAvailable:true,viewCount:2});
+      assert.equal(probe.elementUploads.length,2);assert.equal(probe.elements.length,2);
+      for(let i=0;i<2;i++){assert.deepEqual(probe.elementUploads[i].indices,original(fixture.pose.views[i].transform.inverse.matrix));assert.deepEqual(probe.elements[i].viewport,[i*400,0,400,400]);}
+    }
+  }finally{renderer.dispose();}
 });
