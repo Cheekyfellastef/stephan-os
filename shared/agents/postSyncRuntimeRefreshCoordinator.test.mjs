@@ -58,6 +58,39 @@ test('guarded Ignition sync preflight is loaded fresh and requires no runtime re
   assert.equal(plan.automaticExecutionAllowed, true);
 });
 
+test('the exact frozen Core reviewer status fixture is offline; siblings and actual status keep existing refresh targets', () => {
+  const fixture = 'shared/agents/fixtures/stephanosCoreReviewedStatusV1.json';
+  const tests = [
+    'shared/agents/stephanosCoreProcessObservationV1.test.mjs',
+    'shared/agents/windowsAuthorityStephanosCoreDaemonReviewV1.test.mjs',
+  ];
+  const offline = classifyPostSyncRefresh([fixture, ...tests]);
+  assert.equal(offline.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.equal(offline.noRuntimePathCount, 3);
+  assert.deepEqual(offline.targetIds, []);
+  assert.deepEqual(offline.internal.noRuntimePaths, [fixture, ...tests]);
+  const actualStatus = 'scripts/windows/status-stephanos-core-daemon.ps1';
+  const mixed = classifyPostSyncRefresh([actualStatus, fixture, ...tests]);
+  assert.equal(mixed.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(mixed.targetIds, [POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER]);
+  assert.equal(mixed.noRuntimePathCount, 3);
+  for (const sibling of [
+    'shared/agents/fixtures/stephanosCoreReviewedStatusV2.json',
+    'shared/agents/fixtures/stephanosCoreReviewedStatusV1.json.copy',
+    'shared/agents/fixtures/other-historical-status.json',
+    'shared/agents/fixtures/nested/stephanosCoreReviewedStatusV1.json',
+  ]) {
+    const unchanged = classifyPostSyncRefresh([sibling]);
+    assert.equal(unchanged.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY, sibling);
+    assert.deepEqual(unchanged.targetIds, [POST_SYNC_REFRESH_TARGETS.BACKEND_8787, POST_SYNC_REFRESH_TARGETS.MISSION_WORKER], sibling);
+    assert.equal(unchanged.noRuntimePathCount, 0, sibling);
+    assert.deepEqual(unchanged.internal.noRuntimePaths, [], sibling);
+  }
+  const unsafe = classifyPostSyncRefresh(['shared/agents/fixtures/../fixtures/stephanosCoreReviewedStatusV1.json']);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.noRuntimePathCount, 0);
+});
+
 test('one-shot Starfield telemetry and Sovereign reviewer calibration engines are exact no-runtime paths', () => {
   const exact = [
     'scripts/starfield-vr-project-performance-loop.mjs',
@@ -3436,4 +3469,53 @@ test('native governor refusal projection never invokes accessor or proxy and enf
   assert.equal(accept(accessor),null);
   assert.equal(accept(new Proxy(raw,{get(){calls++;throw Error('unexpected get')},getPrototypeOf(){calls++;throw Error('unexpected prototype')}})),null);
   assert.equal(calls,0);
+});
+
+// Exact four unclassified #3505 paths. These source files prepare a manual
+// retirement or a disposable attended Windows fixture; source sync must
+// never invoke either operation or confer administrator qualification.
+const CARAVAN_3505_OFFLINE_PATHS = Object.freeze([
+  'scripts/battle-bridge-mobile-key-retirement-review-v1.mjs',
+  'scripts/windows/retire-battle-bridge-mobile-key-v1.ps1',
+  'scripts/fixtures/prepare-mobile-enrollment-windows-phase-v2.mjs',
+  'scripts/windows/test-mobile-enrollment-windows-phase-v2.ps1',
+]);
+
+test('Caravan #3505 exact retirement and attended fixture sources schedule no runtime action', async () => {
+  for (const path of CARAVAN_3505_OFFLINE_PATHS) {
+    const plan = classifyPostSyncRefresh([path]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED, path);
+    assert.equal(plan.noRuntimePathCount, 1, path);
+    assert.equal(plan.unknownPathCount, 0, path);
+    assert.deepEqual(plan.targetIds, [], path);
+  }
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+    changedPaths: CARAVAN_3505_OFFLINE_PATHS, adapters: pending853343Adapters(calls) });
+  assert.equal(result.ok, true);
+  assert.equal(result.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.equal(result.plan.noRuntimePathCount, 4);
+  assert.deepEqual(result.plan.targetIds, []);
+  assert.deepEqual(result.results, []);
+  assert.deepEqual(calls, []);
+  const mixed = classifyPostSyncRefresh([...CARAVAN_RESIDENT_PATHS, ...CARAVAN_3505_OFFLINE_PATHS]);
+  assert.deepEqual(mixed.targetIds, [POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER]);
+  assert.equal(mixed.noRuntimePathCount, 4);
+});
+
+test('Caravan #3505 source classification is exact and unregistered neighbor or unsafe path invokes nothing', async () => {
+  const neighbors = CARAVAN_3505_OFFLINE_PATHS.map(path => path.replace(/(\.[^/.]+)$/, '-unregistered$1'));
+  for (const path of [...neighbors, '../retire-battle-bridge-mobile-key-v1.ps1']) {
+    const calls = [];
+    const result = await executePostSyncRefreshPlan({ beforeHead: A, afterHead: B,
+      changedPaths: [...CARAVAN_3505_OFFLINE_PATHS, path], adapters: pending853343Adapters(calls) });
+    const unsafe = path.startsWith('../');
+    assert.equal(result.ok, false, path);
+    assert.equal(result.classification, unsafe ? POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH
+      : POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH, path);
+    assert.equal(result.plan.automaticExecutionAllowed, false, path);
+    assert.deepEqual(unsafe ? result.plan.internal.unsafePaths : result.plan.internal.unknownPaths, [path], path);
+    assert.deepEqual(result.results, [], path);
+    assert.deepEqual(calls, [], path);
+  }
 });
