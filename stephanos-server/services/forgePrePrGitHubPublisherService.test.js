@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -158,4 +158,117 @@ test('cancellation cannot race a publisher waiting for remote response', async (
   assert.equal((await cancellation).state.cancelled, true);
   const after = await publishForgePrePrToGitHub({ ...input, receiptRoot });
   assert.equal(after.reason, 'ORIGINAL_SOURCE_ATTEMPT_FENCED');
+});
+
+
+test('worker forwards the existing optional native owner only from in-process options, not action or claim', async () => {
+  const worker=await readFile(new URL('../../scripts/mission-orchestrator-worker.mjs',import.meta.url),'utf8');
+  const from=worker.indexOf('export async function executeForgePublicationAction');
+  const to=worker.indexOf('function fixedSourceGrantClass',from);
+  assert.ok(from>=0&&to>from);
+  const actual=worker.slice(from,to);
+  assert.equal((actual.match(/assertCurrentConstructionAssignment/g)||[]).length,2);
+  assert.match(actual,/publishForgePrePrToGitHub\(\{[\s\S]+assertCurrentConstructionAssignment: options\.assertCurrentConstructionAssignment/);
+  assert.doesNotMatch(actual,/(action|claim)\.assertCurrentConstructionAssignment/);
+});
+
+const proofCallbacks=[
+  'getMain','getBranch','listOpenPulls','createBlob','createTree','createCommit','createBranch','getCommit','createPullRequest'
+];
+const mutationCalls=['createBlob','createTree','createCommit','createBranch','createPullRequest'];
+const actualMutations=input=>input.calls.filter(call=>mutationCalls.includes(call));
+
+test('valid borrowed owner rechecks exact current Mission state at each existing effect; legacy API call estate unchanged',async()=>{
+  const input=await fixture(),root=await mkdtemp(join(tmpdir(),'forge-publish-owner-valid-'));
+  const guarded=[];
+  try {
+    const validate=async ({state})=>{
+      assert.equal(state.missionId,input.escrow.missionId);
+      assert.equal(state.git.branch,input.escrow.canonicalBranch);
+      // Input is a snapshot: mutating this object must not replace the
+      // canonical locked state used by subsequent rechecks.
+      state.git.branch='fixture-foreign';
+      return ()=>{ guarded.push([...input.calls]); };
+    };
+    const result=await publishForgePrePrToGitHub({...input,receiptRoot:root,assertCurrentConstructionAssignment:validate});
+    assert.equal(result.ok,true,JSON.stringify(result));
+    assert.deepEqual(input.calls,proofCallbacks);
+    assert.equal(guarded.length,9); // preflight, grant, 5 creates, exact readback, final
+    assert.deepEqual(guarded.at(-1),proofCallbacks);
+    assert.equal((await readMissionRecord(input.escrow.missionId,{root:input.missionRoot})).state.git.branch,input.escrow.canonicalBranch);
+  } finally {await rm(root,{recursive:true,force:true});await rm(input.missionRoot,{recursive:true,force:true});}
+});
+
+for(const lossAt of ['listOpenPulls', ...mutationCalls.slice(0,4),'getCommit','createPullRequest'])
+  test('owner lost after '+lossAt+' blocks the next effect or positive result without replay',async()=>{
+    const input=await fixture(),root=await mkdtemp(join(tmpdir(),'forge-publish-owner-loss-'));
+    let current=true;
+    const original=input.githubApi[lossAt];
+    input.githubApi[lossAt]=async(...args)=>{
+      const result=await original(...args);
+      current=false;
+      return result;
+    };
+    const validate=async({state})=>{
+      assert.equal(state.missionId,input.escrow.missionId);
+      return ()=>{if(!current)throw new Error('fixture private owner information');};
+    };
+    try {
+      const result=await publishForgePrePrToGitHub({...input,receiptRoot:root,assertCurrentConstructionAssignment:validate});
+      assert.equal(result.ok,false);
+      assert.doesNotMatch(JSON.stringify(result),/fixture private owner information/);
+      const firstCalls=[...input.calls];
+      assert.deepEqual(firstCalls,proofCallbacks.slice(0,proofCallbacks.indexOf(lossAt)+1));
+      if(lossAt==='listOpenPulls'){
+        assert.equal(result.reason,'CURRENT_CONSTRUCTION_ASSIGNMENT_UNPROVEN');
+        assert.deepEqual(await readdir(root),[],'no signed grant reservation before validated owner');
+      }else{
+        assert.equal(result.reason,'GITHUB_PUBLICATION_BLOCKED');
+        assert.equal(result.blocker,'CURRENT_CONSTRUCTION_ASSIGNMENT_UNPROVEN');
+        assert.equal(result.grantConsumed,true);
+        current=true;
+        input.githubApi[lossAt]=original;
+        const replay=await publishForgePrePrToGitHub({...input,receiptRoot:root,assertCurrentConstructionAssignment:validate});
+        assert.equal(replay.reason,'PUBLICATION_GRANT_ALREADY_USED_OR_UNAVAILABLE');
+        assert.deepEqual(actualMutations(input),firstCalls.filter(call=>mutationCalls.includes(call)));
+      }
+    } finally {await rm(root,{recursive:true,force:true});await rm(input.missionRoot,{recursive:true,force:true});}
+  });
+
+for(const [label,validate] of [
+  ['nonfunction',false],['null',null],['missing borrowed fence',async()=>null],
+  ['contradictory sync fence',async()=>()=>false],['async fence',async()=>async()=>true],
+  ['rejected async fence',async()=>async()=>{throw Error('private failed fence');}],
+  ['collector failure',async()=>{throw Error('private collector data');}],
+])test('malformed provided owner '+label+' fails closed before any remote call or signed grant',async()=>{
+  const input=await fixture(),root=await mkdtemp(join(tmpdir(),'forge-publish-bad-owner-'));
+  try {
+    const result=await publishForgePrePrToGitHub({...input,receiptRoot:root,assertCurrentConstructionAssignment:validate});
+    assert.equal(result.reason,'CURRENT_CONSTRUCTION_ASSIGNMENT_UNPROVEN');
+    assert.deepEqual(input.calls,[]);
+    assert.deepEqual(await readdir(root),[]);
+    assert.doesNotMatch(JSON.stringify(result),/private/);
+  } finally {await rm(root,{recursive:true,force:true});await rm(input.missionRoot,{recursive:true,force:true});}
+});
+
+test('provided native construction fence cannot silently fall back outside the exact elastic owner',async()=>{
+  const input=await fixture(),root=await mkdtemp(join(tmpdir(),'forge-publish-nonelastic-owner-'));
+  try {
+    input.escrow.missionId='ordinary-fixture-mission';
+    const result=await publishForgePrePrToGitHub({...input,receiptRoot:root,assertCurrentConstructionAssignment:async()=>()=>true});
+    assert.equal(result.reason,'CURRENT_CONSTRUCTION_ASSIGNMENT_UNPROVEN');
+    assert.deepEqual(input.calls,[]);
+    assert.deepEqual(await readdir(root),[]);
+  } finally {await rm(root,{recursive:true,force:true});await rm(input.missionRoot,{recursive:true,force:true});}
+});
+
+test('a valid native owner cannot bypass canonical signed publication grant identity',async()=>{
+  const input=await fixture(),root=await mkdtemp(join(tmpdir(),'forge-publish-owner-no-grant-'));
+  try {
+    input.authorization.claims.resultTree='e'.repeat(40);
+    const result=await publishForgePrePrToGitHub({...input,receiptRoot:root,assertCurrentConstructionAssignment:async()=>()=>true});
+    assert.equal(result.reason,'SIGNED_PUBLICATION_GRANT_INVALID');
+    assert.deepEqual(actualMutations(input),[]);
+    assert.deepEqual(await readdir(root),[]);
+  } finally {await rm(root,{recursive:true,force:true});await rm(input.missionRoot,{recursive:true,force:true});}
 });

@@ -1159,6 +1159,7 @@ export async function executeForgePublicationAction(action, claim, options = {})
     escrow, outbox, bundleBytes, authorization, publicKeyPem,
     receiptRoot: join(root, 'publication-authorizations'),
     githubApi: options.forgeGithubApi || canonicalForgeGithubApi,
+    assertCurrentConstructionAssignment: options.assertCurrentConstructionAssignment,
     nowUtc: now.toISOString(),
     env,
   });
