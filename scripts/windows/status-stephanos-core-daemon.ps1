@@ -16,7 +16,58 @@ $gitExe = 'C:\Program Files\Git\cmd\git.exe'
 $coreHeartbeatFreshSeconds = 60
 $coreBusyGraceSeconds = 300
 . (Join-Path $scriptDir 'stephanos-core-process-observation.ps1')
+# Diagnostic-only projection of the existing observation. Partial counts and
+# closed refusal codes must never establish positive process or owner custody.
+function Get-CoreProcessDiagnosticProjection($Observation) {
+    $result = [ordered]@{
+        diagnosticCode = 'UNOBSERVED'
+        observedMatchingProcessCount = $null
+        uninspectableNodeCount = $null
+        nativeImageFallbackCount = $null
+    }
+    try {
+        if ($null -eq $Observation -or $Observation.complete -isnot [bool] -or
+            $Observation.diagnosticCode -isnot [string]) { return [pscustomobject]$result }
+        $knownRefusals = @(
+            'CORE_PROCESS_QUERY_FAILED', 'CORE_PROCESS_ROW_UNPROVEN',
+            'CORE_PROCESS_COMMAND_LINE_UNAVAILABLE', 'CORE_PROCESS_COMMAND_LINE_MISMATCH',
+            'CORE_PROCESS_IMAGE_UNAVAILABLE', 'CORE_PROCESS_IMAGE_MISMATCH',
+            'CORE_PROCESS_BIRTH_UNAVAILABLE', 'CORE_PROCESS_IDENTITY_UNPROVEN',
+            'CORE_PROCESS_NATIVE_FALLBACK_REQUIRES_LIMITED_TOKEN',
+            'CORE_PROCESS_NATIVE_OBSERVATION_BOUND_EXCEEDED',
+            'CORE_PROCESS_NATIVE_QUERY_UNAVAILABLE', 'CORE_PROCESS_NATIVE_PROCESS_EXITED',
+            'CORE_PROCESS_NATIVE_ACCESS_DENIED', 'CORE_PROCESS_NATIVE_OPEN_FAILED',
+            'CORE_PROCESS_NATIVE_BIRTH_UNPROVEN', 'CORE_PROCESS_NATIVE_BIRTH_MISMATCH',
+            'CORE_PROCESS_NATIVE_IMAGE_UNPROVEN', 'CORE_PROCESS_NATIVE_IMAGE_MISMATCH'
+        )
+        if ($Observation.complete -and $Observation.diagnosticCode -ceq '') {
+            $result.diagnosticCode = 'NONE'
+        } elseif (-not $Observation.complete -and $knownRefusals -ccontains $Observation.diagnosticCode) {
+            $result.diagnosticCode = $Observation.diagnosticCode
+        } else {
+            return [pscustomobject]$result
+        }
+        $matches = $Observation.observedMatchingProcessCount
+        $opaque = $Observation.uninspectableNodeCount
+        $fallback = $Observation.nativeImageFallbackCount
+        # These counters are typed partial observations, not a process census.
+        # Malformed or contradictory counters remain null as a group.
+        if ($matches -is [int] -and $opaque -is [int] -and $fallback -is [int] -and
+            $matches -ge 0 -and $opaque -ge 0 -and $fallback -ge 0 -and
+            $matches -le 1000000 -and $opaque -le 1000000 -and $fallback -le 64 -and
+            $fallback -le $matches -and (-not $Observation.complete -or
+                ($opaque -eq 0 -and $Observation.processCount -is [int] -and $Observation.processCount -eq $matches)) -and
+            ($Observation.complete -or $null -eq $Observation.processCount)) {
+            $result.observedMatchingProcessCount = $matches
+            $result.uninspectableNodeCount = $opaque
+            $result.nativeImageFallbackCount = $fallback
+        }
+    } catch { }
+    return [pscustomobject]$result
+}
+
 $processObservation = Get-StephanosCoreProcessObservation -CoreScript $coreScript
+$processDiagnostic = Get-CoreProcessDiagnosticProjection $processObservation
 $processes = @($processObservation.processes)
 
 $status = $null
@@ -149,6 +200,10 @@ $healthy = [bool](
     processCount = $processObservation.processCount
     processInventoryComplete = [bool]$processObservation.complete
     processObservationBlocker = [string]$processObservation.blocker
+    processObservationDiagnosticCode = $processDiagnostic.diagnosticCode
+    observedMatchingProcessCount = $processDiagnostic.observedMatchingProcessCount
+    uninspectableNodeCount = $processDiagnostic.uninspectableNodeCount
+    nativeImageFallbackCount = $processDiagnostic.nativeImageFallbackCount
     daemonHealthy = $healthy
     reportedDaemonHealthy = if ($null -ne $status) { [bool]$status.daemonHealthy } else { $false }
     singleWriterProven = $singleWriterProven
