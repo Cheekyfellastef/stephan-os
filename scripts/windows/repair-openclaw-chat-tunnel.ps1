@@ -74,27 +74,12 @@ function Invoke-PinnedChatRecovery {
     if (-not (Test-Checkout)) { return 'SOURCE_CHANGED' }
     $base = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
     if (-not $base -or $base -ine $env:LOCALAPPDATA) { return 'PROFILE_UNVERIFIED' }
-    $parent = Join-Path $base 'Stephanos'
-    $directory = Join-Path $parent 'OpenClawChatTunnel'
-    $helper = Join-Path $directory 'openclaw-chat-tunnel-host.ps1'
-    foreach ($item in @($base,$parent,$directory,$helper)) {
-        if ([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::ReparsePoint) {
-            return 'PATH_UNVERIFIED'
-        }
-    }
-    $pin = 'ed57555c560c323421a427544d87941f6ad7e5eeeb063b0827ee195c9c3fbfc6'
-    $stream = [IO.File]::Open($helper,'Open','Read','Read')
-    try {
-        if ($stream.Length -gt 262144 -or
-            (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ine $pin) {
-            return 'HOST_VERSION_UNVERIFIED'
-        }
-        # Dot sourcing Status imports the pinned owner without running its CLI.
-        . $helper -Mode Status
-        $context = Read-HostContext
-        Assert-RuntimeSources $context
-        return Invoke-ChatRecovery $context
-    } finally { $stream.Dispose() }
+
+    # No executable private helper is qualified for this corrected route yet.
+    # The historical ed57555c host could falsely report READY after changing
+    # settings. A reviewed, independently qualified source revision must replace
+    # this explicit hold in protected source; never accept a caller's hash.
+    return 'HOST_VERSION_UNVERIFIED'
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }

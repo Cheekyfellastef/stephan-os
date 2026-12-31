@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { inspectFixedRuntimeQualificationV1, executeFixedMaintenanceRuntimeV1, consumeFixedRuntimeCompletionV1, consumeFixedRuntimePrelaunchExclusionV1, fixedRuntimeMaintenanceActionQualifiedV1, FIXED_MAINTENANCE_RUNTIME_ROUTE_V1 } from './sovereign-fixed-runtime-parent-v1.mjs';
 import { createSovereignCommanderMcpHandler } from './sovereign-commander-mcp.mjs';
 import { createMaintenanceCustodyStoreV1, readMaintenanceRecoverySourceV1 } from './sovereign-maintenance-custody-store-v1.mjs';
-import { consumeReaderTerminalV1, READER_WRAPPER_PIN, isProvenSovereignWindowsReviewerPreExecutionDenialV1, buildSovereignCommanderCommandV1, SOVEREIGN_COMMANDER_OPERATION } from '../shared/agents/sovereignCommanderV1.mjs';
+import { consumeReaderTerminalV1, READER_WRAPPER_PIN, CHAT_RECOVERY_PIN, isProvenSovereignWindowsReviewerPreExecutionDenialV1, buildSovereignCommanderCommandV1, SOVEREIGN_COMMANDER_OPERATION } from '../shared/agents/sovereignCommanderV1.mjs';
 import { buildStephanosExecutionCommandEnvelopeV1, buildStephanosExecutionSurfaceCatalogV1, STEPHANOS_EXECUTION_SURFACE } from '../shared/agents/stephanosExecutionCommandFabricV1.mjs';
 import { publishSovereignCommanderRepairReport, SOVEREIGN_QUALIFIED_MAINTENANCE_SCOPE } from '../shared/agents/sovereignCommanderRepairReportV1.mjs';
 import { SOVEREIGN_MAINTENANCE_OWNER_VERSION, SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER, sovereignMaintenanceCustodyUnprovenV1, readSovereignMaintenanceTerminalReceiptV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
@@ -47,7 +47,7 @@ function text(value) {
 export { projectGoalBuilderChildBlockerV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
 
 const CHAT_RECOVERY_ID = 'repair-openclaw-chat-tunnel';
-const CHAT_RECOVERY_PIN = '0e2a422ad01952270b59daa95da48d0f40c55fbee621e452cd7403c1a482085b';
+// The actual fixed child independently verifies this same protected source pin.
 
 // The installed alias owner controls the persistent client. Only the
 // fixed, pinned helper runs as a child of the maintenance guardian.
@@ -62,7 +62,7 @@ export function chatRecoveryPlanMatchesV1(plan, repoRoot, current) {
     if (!Array.isArray(plan.args) || plan.args.length !== args.length
         || args.some((value, i) => plan.args[i] !== value)) return false;
     const info = lstatSync(file);
-    return info.isFile() && info.size <= 32768 && realpathSync.native(file) === file
+    return info.isFile() && info.nlink === 1 && info.size <= 32768 && realpathSync.native(file) === file
       && createHash('sha256').update(readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).digest('hex') === CHAT_RECOVERY_PIN;
   } catch { return false; }
 }
@@ -72,7 +72,7 @@ export function chatRecoveryPlanMatchesV1(plan, repoRoot, current) {
 // the installed owner and its terminal evidence are independently reconciled.
 export function isConclusiveChatRecoveryReceiptV1(result) {
   const execution = result?.structuredContent;
-  if (typeof execution?.stdout !== 'string' || execution.signal || execution.errorCode) return false;
+  if (typeof execution?.stdout !== 'string' || execution.signal || execution.errorCode || execution.stderr) return false;
   const marker = execution.stdout.trim();
   if (execution.status === 0 && result?.ok === true
       && /^OPENCLAW_CHAT_TUNNEL_V1=LOCAL_(ALREADY_READY|RECOVERED)$/.test(marker)) return true;

@@ -605,3 +605,56 @@ test('reader bootstrap physically holds reviewed bytes and ancestors and refuses
     assert.equal(stale.stdout.trim(),'READER_INSTALL_V1=PREFLIGHT_FAILED');
   } finally { await rm(root,{recursive:true,force:true}); }
 });
+
+
+test('guarded Chat recovery bootstrap physically refuses wrapper path swaps and hard links without entering a private helper', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const {chatRecoveryLaunchArgsV1}=await import('./sovereignCommanderV1.mjs');
+  const {mkdtemp,mkdir,copyFile,rm,appendFile,rename,link,unlink}=await import('node:fs/promises');
+  const {join}=await import('node:path');
+  const {tmpdir}=await import('node:os');
+  const root=await mkdtemp(join(tmpdir(),'chat-recovery-pin-'));
+  const dir=join(root,'scripts','windows');
+  const target=join(dir,'repair-openclaw-chat-tunnel.ps1');
+  const head='a'.repeat(40);
+  const args=chatRecoveryLaunchArgsV1(head);
+  const script=Buffer.from(args.at(-1),'base64').toString('utf16le');
+  const launch="& $file -ExpectedMain '"+head+"'";
+  assert.equal(script.split(launch).length,2);
+  // No wrapper execution, Git, private profile or tunnel in this fixture.
+  const fixture=script.replace(launch, () => `
+    foreach($subject in @($file,$dir,[IO.Path]::GetDirectoryName($dir))){
+      $denied=$false
+      try {
+        if ([IO.Directory]::Exists($subject)) { [IO.Directory]::Move($subject,($subject+'.moved')) }
+        else { [IO.File]::Move($subject,($subject+'.moved')) }
+      } catch [IO.IOException] { $denied=$true } catch [UnauthorizedAccessException] { $denied=$true }
+      if (!$denied) { throw 'SUBSTITUTABLE' }
+    }
+    try { [IO.File]::AppendAllText($file,'modified'); throw 'WRITABLE' }
+    catch [IO.IOException] {}
+    [Console]::Out.WriteLine('HELD')
+    exit 0`);
+  const run=()=>spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    [...args.slice(0,-1), Buffer.from(fixture,'utf16le').toString('base64')],
+    {cwd:root,encoding:'utf8',shell:false,windowsHide:true,timeout:30000});
+  try {
+    await mkdir(dir,{recursive:true});
+    await copyFile(new URL('../../scripts/windows/repair-openclaw-chat-tunnel.ps1',import.meta.url),target);
+    const held=run();
+    assert.equal(held.status,0,held.stderr+held.stdout);
+    assert.equal(held.stdout.trim(),'HELD');
+    await link(target,target+'.alias');
+    const linked=run();
+    assert.equal(linked.status,29,linked.stderr+linked.stdout);
+    assert.equal(linked.stdout.trim(),'OPENCLAW_CHAT_TUNNEL_V1=PATH_UNVERIFIED');
+    await unlink(target+'.alias');
+    await rename(target,target+'.old');
+    await copyFile(target+'.old',target);
+    await appendFile(target,'# changed after validation');
+    const stale=run();
+    assert.equal(stale.status,29,stale.stderr+stale.stdout);
+    assert.equal(stale.stdout.trim(),'OPENCLAW_CHAT_TUNNEL_V1=PATH_UNVERIFIED');
+  } finally { await rm(root,{recursive:true,force:true}); }
+});

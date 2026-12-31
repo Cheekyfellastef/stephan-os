@@ -516,3 +516,26 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
   }
   } finally { await handler.close(); }
 });
+
+
+test('Chat recovery source holds the fixed wrapper and admits no unqualified private host', async () => {
+  const {chatRecoveryLaunchArgsV1, CHAT_RECOVERY_PIN}=await import('./sovereignCommanderV1.mjs');
+  const {readFile}=await import('node:fs/promises');
+  const wrapper=await readFile(new URL('../../scripts/windows/repair-openclaw-chat-tunnel.ps1',import.meta.url),'utf8');
+  assert.equal(createHash('sha256').update(wrapper.replace(/\r\n/g,'\n')).digest('hex'),CHAT_RECOVERY_PIN);
+  const pinned=wrapper.slice(wrapper.indexOf('function Invoke-PinnedChatRecovery {'),wrapper.indexOf("\nif ($MyInvocation"));
+  assert.match(pinned,/return 'HOST_VERSION_UNVERIFIED'/);
+  assert.doesNotMatch(pinned,/Invoke-Connect|\. \$helper|Read-HostContext|Invoke-ChatRecovery/);
+  assert.throws(()=>chatRecoveryLaunchArgsV1('x'));
+  const args=chatRecoveryLaunchArgsV1(HEAD);
+  assert.deepEqual(args.slice(0,-1),['-NoProfile','-NonInteractive','-EncodedCommand']);
+  const command=Buffer.from(args.at(-1),'base64').toString('utf16le');
+  assert.ok(command.includes(CHAT_RECOVERY_PIN));
+  assert.ok(command.includes('info.Links != 1'));
+  assert.ok(command.includes('GetFileInformationByHandle'));
+  assert.ok(command.includes('$held.Add([ChatRecoveryDirectory]::Pin($ancestor,$true))'));
+  assert.ok(command.indexOf('$held.Add($stream)')<command.indexOf('& $file -ExpectedMain'));
+  assert.ok(command.indexOf('& $file -ExpectedMain')<command.indexOf('foreach ($handle in $held)'));
+  const stderrReceipt={ok:true,structuredContent:{status:0,stdout:'OPENCLAW_CHAT_TUNNEL_V1=LOCAL_RECOVERED',stderr:'uncertain'}};
+  assert.equal(isConclusiveChatRecoveryReceiptV1(stderrReceipt),false);
+});
