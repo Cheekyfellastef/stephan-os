@@ -1031,7 +1031,79 @@ function fixedProcessStructuredBlocker(result) {
 // Both observation and owner-reserved asynchronous execution use this same
 // admission and launch preparation. Moving a fixed action between runners
 // must never lose its request identity, authenticated transport or loader.
+// PowerShell starts with a fixed in-memory bootstrap. Never dispatch a checked
+// pathname directly. The only substituted data is a validated main SHA.
+export const READER_WRAPPER_PIN = '4ba438b50882518ad6e19427c72af75c5504a6c43a8749e44ef939cd9f147853';
+export function readerInstallLaunchArgsV1(head) {
+  if (typeof head !== 'string' || !/^[a-f0-9]{40}$/.test(head)) throw Error('READER_HEAD_INVALID');
+  const bootstrap = String.raw`
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$held=[Collections.Generic.List[IDisposable]]::new()
+$entered=$false
+try {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class ReaderDirectory {
+    [DllImport("kernel32.dll", EntryPoint="CreateFileW", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    static extern SafeFileHandle Open(string path, uint access, uint share, IntPtr sa, uint mode, uint flags, IntPtr template);
+    public static SafeFileHandle Pin(string path) {
+        // Read attributes, share read only, OPEN_EXISTING, BACKUP_SEMANTICS | OPEN_REPARSE_POINT.
+        var h = Open(path, 0x80, 1, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        if (h.IsInvalid) { h.Dispose(); throw new InvalidOperationException(); }
+        return h;
+    }
+}
+'@
+    function Protect-ReaderDirectory([string]$directory) {
+        $full=[IO.Path]::GetFullPath($directory)
+        if ($full -notmatch '^[a-zA-Z]:\\') { throw 'LOCAL_VOLUME_REQUIRED' }
+        $path=[IO.Path]::GetPathRoot($full)
+        foreach ($part in $full.Substring($path.Length).Split([char]92)) {
+            if (!$part) { throw 'EMPTY_COMPONENT' }
+            $path=[IO.Path]::Combine($path,$part)
+            $held.Add([ReaderDirectory]::Pin($path))
+            $a=[IO.File]::GetAttributes($path)
+            if (($a -band 0x410) -ne 0x10) { throw 'DIRECTORY_UNPROVEN' }
+        }
+    }
+    $dir=[IO.Path]::Combine([Environment]::CurrentDirectory,'scripts','windows')
+    Protect-ReaderDirectory $dir
+    $file=[IO.Path]::Combine($dir,'install-openclaw-history-reader.ps1')
+    $held.Add([ReaderDirectory]::Pin($file))
+    if (([IO.File]::GetAttributes($file) -band 0x410) -ne 0) { throw 'FILE_UNPROVEN' }
+    $stream=[IO.File]::Open($file,'Open','Read','Read')
+    $held.Add($stream)
+    if ($stream.Length -gt 16384) { throw 'SIZE' }
+    $bytes=[byte[]]::new([int]$stream.Length)
+    if ($stream.Read($bytes,0,$bytes.Length) -ne $bytes.Length) { throw 'SHORT_READ' }
+    if ($bytes.Where({$_ -gt 127},'First').Count -gt 0) { throw 'NON_ASCII' }
+    $normal=[Text.Encoding]::ASCII.GetString($bytes).Replace([string][char]13+[char]10,[string][char]10)
+    $sha=[Security.Cryptography.SHA256]::Create()
+    $held.Add($sha)
+    $digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($normal))).Replace('-','').ToLowerInvariant()
+    if ($digest -cne '${READER_WRAPPER_PIN}') { throw 'PIN' }
+    $entered=$true
+    & $file -ExpectedMain '${head}'
+    exit $LASTEXITCODE
+} catch {
+    if ($entered) { [Console]::Out.WriteLine('READER_INSTALL_V1=UNKNOWN_NO_REPLAY'); exit 23 }
+    [Console]::Out.WriteLine('READER_INSTALL_V1=PREFLIGHT_FAILED')
+    exit 22
+} finally {
+    foreach ($handle in $held) { $handle.Dispose() }
+}
+`;
+  return frozen(['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(bootstrap,'utf16le').toString('base64')]);
+}
+
 function prepareFixedProcessLaunch(plan, options = {}) {
+  if (plan.processId === 'install-openclaw-history-reader') {
+    return frozen({ ok: true, executable: plan.executable, args: readerInstallLaunchArgsV1(plan.expectedMain),
+      environment: fixedProcessRouteEnvironment(options) });
+  }
   const routeEnvironment = fixedProcessRouteEnvironment(options);
   const reviewer = plan.processId === 'sovereign-windows-reviewer-calibration';
   const candidateEnvironment = reviewer

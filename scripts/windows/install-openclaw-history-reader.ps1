@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $entered = $false
-$handles = [Collections.Generic.List[IO.FileStream]]::new()
+$handles = [Collections.Generic.List[IDisposable]]::new()
 
 function Stop-BeforeEntry([string]$Reason) {
     [Console]::Out.WriteLine('READER_INSTALL_V1=' + $Reason)
@@ -21,6 +21,8 @@ function Lock-VerifiedFile([string]$Path,[string]$Digest,[long]$Limit) {
         }
         $cursor = [IO.Path]::GetDirectoryName($cursor)
     }
+    $handles.Add([ReaderDirectory]::Pin($Path))
+    if (([IO.File]::GetAttributes($Path) -band 0x410) -ne 0) { throw 'INVALID_MEMBER' }
     $stream = [IO.File]::Open($Path,'Open','Read','Read')
     $handles.Add($stream)
     if ($stream.Length -lt 1 -or $stream.Length -gt $Limit) { throw 'INVALID_SIZE' }
@@ -62,6 +64,9 @@ try {
     }
     $homeRoot = Join-Path $local 'Stephanos\OpenClawChatTunnel'
     $stage = Join-Path $homeRoot 'reader-1506-r3'
+    Protect-ReaderDirectory $stage
+    Protect-ReaderDirectory (Join-Path $stage 'payload\server')
+    Protect-ReaderDirectory (Join-Path $stage 'payload\question-events')
     $entry = Join-Path $stage 'activate-existing-host.ps1'
     if (![IO.File]::Exists($entry)) { Stop-BeforeEntry 'STAGE_REQUIRED' }
     Lock-VerifiedFile $entry $installer 262144

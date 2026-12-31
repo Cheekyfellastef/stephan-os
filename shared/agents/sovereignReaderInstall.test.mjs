@@ -65,3 +65,17 @@ test('MCP advertises the same guarded operation', async () => {
   const listed=await handler('tools/list',{},call);
   assert.ok(listed.tools.find(t=>t.name==='maintenance_action').inputSchema.properties.actionId.enum.includes(actionId));
 });
+
+test('the launch bootstrap is fixed and rechecks the physical wrapper before execution', async () => {
+  const {readerInstallLaunchArgsV1,READER_WRAPPER_PIN}=await import('./sovereignCommanderV1.mjs');
+  assert.throws(()=>readerInstallLaunchArgsV1('main'));
+  assert.throws(()=>readerInstallLaunchArgsV1(expectedMain+';'));
+  const args=readerInstallLaunchArgsV1(expectedMain);
+  assert.deepEqual(args.slice(0,-1),['-NoProfile','-NonInteractive','-EncodedCommand']);
+  const script=Buffer.from(args[3],'base64').toString('utf16le');
+  const start=script.indexOf('Protect-ReaderDirectory $dir');
+  const lock=script.indexOf('$held.Add([ReaderDirectory]::Pin($file))');
+  const verify=script.indexOf(READER_WRAPPER_PIN);
+  const launch=script.indexOf('& $file -ExpectedMain');
+  assert.ok(start>0 && start<lock && lock<verify && verify<launch && launch<script.indexOf('$handle.Dispose()'));
+});
