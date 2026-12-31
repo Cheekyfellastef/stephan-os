@@ -280,12 +280,17 @@ test('Desktop Commander source handoff maps to Sovereign without claiming instal
   });
   assert.equal(ledger.buildableGapCount, 0);
   assert.equal(ledger.parityPresentCount, 1);
-  assert.equal(ledger.zeroGapInvariantSatisfied, true);
+  assert.equal(ledger.zeroGapInvariantSatisfied, false); // Fixed reference gaps remain despite zero observed gaps.
+  assert.equal(ledger.comparisonCapabilityCount, 31);
+  assert.equal(ledger.comparisonSourceMappedCount, 19);
+  assert.equal(ledger.comparisonBuildableGapCount, 11);
+  assert.equal(ledger.comparisonBoundaryHoldCount, 1);
+  assert.equal(ledger.comparisonRuntimeParityProven, false);
   assert.equal(ledger.parityEvidenceScope, 'SOURCE_CATALOG_ONLY');
   assert.equal(ledger.runtimeParityProven, false);
   assert.equal(ledger.installedParityState, 'UNKNOWN');
-  assert.equal(ledger.sourceGapClosureRequired, false);
+  assert.equal(ledger.sourceGapClosureRequired, true);
   assert.equal(ledger.closureRequired, true);
   assert.equal(ledger.daemonMayReportGreen, false);
-  assert.equal(ledger.finalVerdict, 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_RUNTIME_UNPROVEN');
+  assert.equal(ledger.finalVerdict, 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_GAPS_TRACKED');
 });
