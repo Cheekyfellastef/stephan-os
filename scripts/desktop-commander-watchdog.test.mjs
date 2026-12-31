@@ -32,6 +32,15 @@ test('Commander watchdog is fixed, hidden, limited and does not install packages
   assert.match(runner, /ArgumentList @\(\$quotedIndex, 'remote'\)/);
   assert.match(runner, /\$before = @\(Get-CommanderProcesses\)/);
   assert.match(runner, /\$after = @\(Get-CommanderProcesses\)/);
+  const matcher = runner.slice(runner.indexOf('function Get-CommanderProcesses {'), runner.indexOf('function Resolve-CommanderPackage {'));
+  assert.ok(matcher.includes('Get-CimInstance Win32_Process -Filter "Name=\'node.exe\'" -Property Name,CommandLine -ErrorAction SilentlyContinue |'));
+  assert.equal(matcher.split('Get-CimInstance Win32_Process').length, 2);
+  for (const predicate of [
+    "$_.Name -eq 'node.exe'",
+    "[string]$_.CommandLine -match 'desktop-commander'",
+    String.raw`[string]$_.CommandLine -match 'dist[\\/]index\.js'`,
+    String.raw`[string]$_.CommandLine -match '(?:^|\s)remote(?:\s|$)'`,
+  ]) assert.ok(matcher.includes(predicate), predicate);
   assert.match(runner, /-WindowStyle Hidden/);
   assert.match(runner, /SkipSovereignCrossHeal/);
   assert.match(runner, /Stephanos Sovereign Commander/);

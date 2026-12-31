@@ -12,6 +12,8 @@ const MAIN='a'.repeat(40), HEAD='b'.repeat(40), MERGED='c'.repeat(40);
 const NOW='2026-12-16T12:00:00.000Z', EXPIRES='2026-12-16T12:09:00.000Z';
 const REPO='Cheekyfellastef/stephan-os', API='https://api.github.com/repos/'+REPO;
 const hash=x=>createHash('sha256').update(x).digest('hex');
+const isEqualFixtureIdentity=(row,identity)=>row?.bindingSha256===identity.bindingSha256
+  && JSON.stringify(row.binding)===JSON.stringify(identity.binding);
 
 // All authentication, remote GitHub and protected completion observations in
 // this fixture are explicitly controlled adapters, not live grants or pickup.
@@ -22,9 +24,15 @@ async function fixture(t, options={}) {
   const missionRoot=join(root,'incumbent-missions'), snapshotRoot=join(root,'snapshots');
   const assignments=new Map(), tasks=new Map(), executions=new Map(), publications=new Map();
   let ownerDepth=0, scopeEntries=0, reserveCalls=0, releaseCalls=0, completeCalls=0;
-  let clock=Date.parse(NOW)+29, receiptClock=clock, commitCount=0;
+  let clock=Date.parse(NOW)+29, receiptClock=clock, commitCount=0, completionEffects=0, nextSelections=0;
   const recordFile=id=>join(root,'fixture-external-reservations',id+'.json');
   await mkdir(join(root,'fixture-external-reservations'));
+  await mkdir(join(root,'fixture-incumbent-completions'));
+  const completionFile=(id,kind)=>join(root,'fixture-incumbent-completions',id+'.'+kind+'.json');
+  const readCompletionFile=async(id,kind)=>{
+    try{return JSON.parse(await readFile(completionFile(id,kind),'utf8'));}
+    catch(error){if(error.code==='ENOENT')return null;throw error;}
+  };
   const readReservation=async id=>{
     if(options.readbackUnknown) return null;
     try{return JSON.parse(await readFile(recordFile(id),'utf8'));}
@@ -156,10 +164,42 @@ async function fixture(t, options={}) {
     },
     readExecution:async({commentId})=>executions.get(commentId),
     confirmProtectedMerge:async()=>options.protectedProof!==false,
-    completeAndRefillUnderOwnedScope:async()=>{
+    readCompletionDisposition:async identity=>{
+      assert.ok(ownerDepth>0);
+      if(options.completionReadbackUnknown || (options.hideCompletedReadback && completionEffects>0)) return null;
+      const key=identity.bindingSha256, intent=await readCompletionFile(key,'intent'), result=await readCompletionFile(key,'result');
+      const common={authenticated:true,immutable:true,binding:identity.binding,bindingSha256:key};
+      if(options.completionReadbackMismatch)return {...common,bindingSha256:'f'.repeat(64),
+        disposition:'NOT_STARTED',neverDispatched:true,completed:false,refillDisposition:'UNOBSERVED',nextMissionId:null};
+      if(!intent&&!result)return {...common,disposition:'NOT_STARTED',neverDispatched:true,completed:false,
+        refillDisposition:'UNOBSERVED',nextMissionId:null};
+      if(!intent||!isEqualFixtureIdentity(intent,identity))return null;
+      if(!result)return {...common,disposition:'UNKNOWN',neverDispatched:false,completed:false,
+        refillDisposition:'UNOBSERVED',nextMissionId:null};
+      if(!isEqualFixtureIdentity(result,identity))return null;
+      return result;
+    },
+    completeAndRefillUnderOwnedScope:async(context,identity)=>{
       assert.ok(ownerDepth>0);completeCalls++;
-      if(options.completionThrows>0){options.completionThrows--;throw new Error('fixture lost completion acknowledgement');}
+      assert.equal(identity.bindingSha256,hash(JSON.stringify(identity.binding)));
+      assert.equal(identity.binding.reservationId,context.execution.lease.reservationId);
+      assert.equal(identity.binding.mergedHead,context.pull.merge_commit_sha);
+      if(options.completionThrows>0){options.completionThrows--;throw new Error('fixture pre-dispatch failure');}
       if(options.completionFailures>0){options.completionFailures--;return {completed:false};}
+      const key=identity.bindingSha256;
+      // Controlled fixture of incumbent one-use intent and immutable durable
+      // result. The actual host is not registered or commissioned here.
+      await writeFile(completionFile(key,'intent'),JSON.stringify(identity),{flag:'wx'});
+      if(options.completionUnknown)throw new Error('fixture outcome unknown after durable intent');
+      completionEffects++;
+      const next=[...assignments.keys()].find(id=>id!==identity.binding.missionId)||null;
+      if(next)nextSelections++;
+      const result={authenticated:true,immutable:true,binding:identity.binding,bindingSha256:key,
+        disposition:'COMPLETED',neverDispatched:false,completed:true,
+        receiptSha256:hash('fixture-completion-'+key),proofRef:'proof/fixture-completion-'+key+'.json',
+        refillDisposition:next?'NEXT_SELECTION_OBSERVED':'NO_ELIGIBLE_NEXT',nextMissionId:next};
+      await writeFile(completionFile(key,'result'),JSON.stringify(result),{flag:'wx'});
+      if(options.loseCompletionAckAfterCommit)throw new Error('fixture lost ACK after durable completion');
       return {completed:true};
     },
     readAssignedPublicationClaim:async()=>null,verifyAssignedPublicationClaim:async()=>false,
@@ -173,6 +213,7 @@ async function fixture(t, options={}) {
     merge:request=>{const p=[...publications.values()].find(p=>p.commentId===(request||first).commentId);
       p.pull.merged=true;p.pull.draft=false;p.pull.merge_commit_sha=MERGED;},
     counts:()=>({scopeEntries,reserveCalls,releaseCalls,completeCalls,commitCount}),
+    completionStats:()=>({completionEffects,nextSelections}),
     expire:()=>{clock=Date.parse(EXPIRES)+1;},
   };
 }
@@ -212,6 +253,7 @@ test('missing real host registrations are named and cannot issue or publish anyt
   assert.ok(host.status.missing.includes('readAuthenticatedAssignment'));
   assert.ok(host.status.missing.includes('reserveConstructionLane'));
   assert.ok(host.status.missing.includes('releaseConstructionLane'));
+  assert.ok(host.status.missing.includes('readCompletionDisposition'));
   assert.equal((await host.runOnce({issueNumber:2002,commentId:1})).verdict,'HELD');
   assert.equal((await host.publishPrePr({laneId:'critical-2002-elastic-goal'})).verdict,'HELD');
 });
@@ -257,11 +299,112 @@ test('completion after a proven release resumes the same identity without repeat
   assert.equal(f.counts().releaseCalls,1);assert.equal(f.counts().completeCalls,2);
 });
 
-test('lost completion acknowledgement preserves the exact released reservation across restart',async t=>{
+test('proved never-dispatched completion failure preserves the exact released reservation across restart',async t=>{
   const f=await fixture(t,{completionThrows:1});await f.run();f.merge();
   assert.equal((await f.reconcile()).blocker,'PROGRAMME_CONSTRUCTION_COMPLETION_PENDING');
   assert.equal((await f.reconcile()).verdict,'MERGED_SOURCE_TASK_RECONCILED');
   assert.equal(f.counts().releaseCalls,1);assert.equal(f.counts().completeCalls,2);
+});
+
+test('committed completion with lost acknowledgement is read once across restart without repeating effect or next selection',async t=>{
+  const f=await fixture(t,{loseCompletionAckAfterCommit:true});await f.run();f.merge();
+  await f.addTask(123457);
+  assert.equal((await f.reconcile()).verdict,'MERGED_SOURCE_TASK_RECONCILED');
+  assert.equal((await f.reconcile()).verdict,'MERGED_SOURCE_TASK_RECONCILED');
+  assert.equal(f.counts().releaseCalls,1);assert.equal(f.counts().completeCalls,1);
+  assert.deepEqual(f.completionStats(),{completionEffects:1,nextSelections:1});
+});
+
+test('committed completion with unavailable readback holds and later reconciles the original result only',async t=>{
+  const options={hideCompletedReadback:true,loseCompletionAckAfterCommit:true};
+  const f=await fixture(t,options);await f.run();f.merge();
+  assert.equal((await f.reconcile()).blocker,'PROGRAMME_CONSTRUCTION_COMPLETION_READBACK_UNPROVEN');
+  assert.equal(f.counts().completeCalls,1);
+  options.hideCompletedReadback=false;
+  assert.equal((await f.reconcile()).verdict,'MERGED_SOURCE_TASK_RECONCILED');
+  assert.equal(f.counts().completeCalls,1);assert.equal(f.counts().releaseCalls,1);
+  assert.equal(f.completionStats().completionEffects,1);
+});
+
+test('unknown durable completion intent never repeats an effect across host restart',async t=>{
+  const f=await fixture(t,{completionUnknown:true});await f.run();f.merge();
+  assert.equal((await f.reconcile()).blocker,'PROGRAMME_CONSTRUCTION_COMPLETION_PENDING');
+  assert.equal((await f.reconcile()).blocker,'PROGRAMME_CONSTRUCTION_COMPLETION_PENDING');
+  assert.equal(f.counts().completeCalls,1);assert.equal(f.counts().releaseCalls,1);
+  assert.deepEqual(f.completionStats(),{completionEffects:0,nextSelections:0});
+});
+
+for(const option of ['completionReadbackUnknown','completionReadbackMismatch'])test(option+' refuses completion without executing it',async t=>{
+  const f=await fixture(t,{[option]:true});await f.run();f.merge();
+  assert.equal((await f.reconcile()).blocker,'PROGRAMME_CONSTRUCTION_COMPLETION_READBACK_UNPROVEN');
+  assert.equal(f.counts().completeCalls,0);
+});
+
+for(const extra of [{receiptSha256:'f'.repeat(64)},{proofRef:'proof/contradiction.json'},{dispatched:true}])
+  test('contradictory never-dispatched record cannot enter completion '+Object.keys(extra)[0],async t=>{
+    const f=await fixture(t), read=f.registration.readCompletionDisposition;
+    await f.run();f.merge();
+    f.registration.readCompletionDisposition=async identity=>({...await read(identity),...extra});
+    assert.equal((await f.reconcile()).blocker,'PROGRAMME_CONSTRUCTION_COMPLETION_PENDING');
+    assert.equal(f.counts().completeCalls,0);
+  });
+
+for(const proofRef of [' ','\t','x '.repeat(2),'x'.repeat(513)])
+  test('invalid completion proof reference cannot assert terminal result length '+proofRef.length,async t=>{
+    const f=await fixture(t), read=f.registration.readCompletionDisposition;
+    await f.run();f.merge();
+    f.registration.readCompletionDisposition=async identity=>{
+      const result=await read(identity);
+      return result?.disposition==='COMPLETED'?{...result,proofRef}:result;
+    };
+    assert.equal((await f.reconcile()).blocker,'PROGRAMME_CONSTRUCTION_COMPLETION_PENDING');
+    assert.equal((await f.reconcile()).blocker,'PROGRAMME_CONSTRUCTION_COMPLETION_PENDING');
+    assert.equal(f.counts().completeCalls,1);
+    f.registration.readCompletionDisposition=read;
+    assert.equal((await f.reconcile()).verdict,'MERGED_SOURCE_TASK_RECONCILED');
+    assert.equal(f.counts().completeCalls,1);
+  });
+
+for(const [label,mutate] of [
+  ['numeric next mission',r=>({...r,refillDisposition:'NEXT_SELECTION_OBSERVED',nextMissionId:123})],
+  ['boolean next mission',r=>({...r,refillDisposition:'NEXT_SELECTION_OBSERVED',nextMissionId:true})],
+  ['same mission array',r=>({...r,refillDisposition:'NEXT_SELECTION_OBSERVED',nextMissionId:[r.binding.missionId]})],
+  ['different mission array',r=>({...r,refillDisposition:'NEXT_SELECTION_OBSERVED',nextMissionId:['chatgpt-123457']})],
+  ['array receipt digest',r=>({...r,receiptSha256:[r.receiptSha256]})],
+])test('malformed completion terminal '+label+' cannot claim result or replay',async t=>{
+  const f=await fixture(t,{loseCompletionAckAfterCommit:true}), read=f.registration.readCompletionDisposition;
+  await f.run();f.merge();await f.addTask(123457);
+  f.registration.readCompletionDisposition=async identity=>{
+    const result=await read(identity);
+    return result?.disposition==='COMPLETED'?mutate(result):result;
+  };
+  assert.equal((await f.reconcile()).blocker,'PROGRAMME_CONSTRUCTION_COMPLETION_PENDING');
+  assert.equal((await f.reconcile()).blocker,'PROGRAMME_CONSTRUCTION_COMPLETION_PENDING');
+  assert.equal(f.counts().completeCalls,1);
+  assert.deepEqual(f.completionStats(),{completionEffects:1,nextSelections:1});
+  f.registration.readCompletionDisposition=read;
+  assert.equal((await f.reconcile()).verdict,'MERGED_SOURCE_TASK_RECONCILED');
+  assert.equal(f.counts().completeCalls,1);
+});
+
+test('trusted callback mutation cannot replace the original execution, release or completion binding',async t=>{
+  const f=await fixture(t,{loseCompletionAckAfterCommit:true});
+  await f.run();f.merge();
+  const confirm=f.registration.confirmProtectedMerge,release=f.registration.releaseConstructionLane;
+  f.registration.confirmProtectedMerge=async context=>{
+    const result=await confirm(context);context.execution.head='f'.repeat(40);
+    context.execution.lease.reservationId='foreign';context.pull.merge_commit_sha='f'.repeat(40);
+    return result;
+  };
+  f.registration.releaseConstructionLane=async context=>{
+    const result=await release(context);context.execution.head='e'.repeat(40);
+    context.execution.lease.reservationId='foreign';context.pull.merge_commit_sha='e'.repeat(40);
+    return result;
+  };
+  assert.equal((await f.reconcile()).verdict,'MERGED_SOURCE_TASK_RECONCILED');
+  assert.equal((await f.reconcile()).verdict,'MERGED_SOURCE_TASK_RECONCILED');
+  assert.equal(f.counts().completeCalls,1);assert.equal(f.counts().releaseCalls,1);
+  assert.equal(f.completionStats().completionEffects,1);
 });
 
 test('an owner decision changed during custody discovery cannot reserve under the old incumbent scope',async t=>{

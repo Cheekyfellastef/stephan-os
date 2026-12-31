@@ -350,3 +350,34 @@ test('#3699 pre-login preparation and test stay on the attended installer path',
     assert.equal(held.automaticExecutionAllowed, false);
   }
 });
+
+// #1814/#3709: immutable A/B payload source adoption never establishes active bank promotion.
+test('Lifeboat bank runner exact source is classified without starting or installing a bank', async () => {
+  const bank = 'scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1';
+  const paths = [
+    'scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs',
+    'scripts/windows-launcher-defaults.test.mjs',
+    'scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1',
+    bank,
+  ];
+  const plan = classifyPostSyncRefresh(paths);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(plan.targetIds, [POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  assert.equal(plan.noRuntimePathCount, 2);
+  assert.equal(plan.unknownPathCount, 0);
+  for (const lookalike of [bank.replace('v1', 'v2'), bank.replace('bank-v1', 'bank-v1-copy'), 'scripts/windows/run-battle-bridge-recovery-lifeboat-active-v1.ps1']) {
+    assert.equal(classifyPostSyncRefresh([lookalike]).classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  }
+  assert.equal(classifyPostSyncRefresh(['../' + bank]).classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  let confirmations = 0;
+  const result = await executePostSyncRefreshPlan({
+    beforeHead: 'a'.repeat(40), afterHead: 'b'.repeat(40), changedPaths: paths,
+    adapters: { confirmNaturalReload: async ({ afterHead }) => {
+      confirmations++;
+      return { ok: true, exactHeadProofOk: true, sourceHead: afterHead, blocker: '', freshProcessLoaded: true };
+    } },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(confirmations, 1);
+  assert.deepEqual(result.plan.targetIds, [POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+});

@@ -295,6 +295,21 @@ test('optional HTTP fallback is excluded only for the reviewed Windows profile g
     const changedWorker = closure(root);
     assert.ok(changedWorker.missing.some(row => row.file === workerEdge.file && row.fixedProfileApplicabilityUnproven));
     assert.ok(!changedWorker.edges.some(row => row.role === 'runtime-worker'));
+    // Restore the original HTTP bytes before testing each requalified pin in isolation.
+    writeFileSync(file,source);
+    for (const relative of ['scripts/windows/SovereignFixedRuntimeHostV1.cs','scripts/sovereign-fixed-runtime-parent-v1.mjs']) {
+      const exactPath=join(root,relative),exact=readFileSync(exactPath,'utf8');
+      try {
+        writeFileSync(exactPath,exact+'\n// isolated applicability drift\n');
+        const held=closure(root);
+        assert.ok(held.missing.some(row=>row.file===relative&&row.fixedProfileApplicabilityUnproven));
+        assert.equal(held.coverage[0].state,'SCOPE_UNPROVEN');
+        assert.ok(!held.edges.some(row=>row.role==='runtime-worker'));
+      } finally { writeFileSync(exactPath,exact); }
+      const restored=closure(root);
+      assert.deepEqual(restored.missing,[]);
+      assert.equal(restored.coverage[0].state,'EXCLUDED_BY_REVIEWED_PROFILE_GATES');
+    }
   } finally { dispose(root); }
 });
 

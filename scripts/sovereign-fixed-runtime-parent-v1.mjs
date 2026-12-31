@@ -410,7 +410,31 @@ export function inspectFixedRuntimeInstallationPresenceV1() {
   }
 }
 
+const CORE_ORPHAN_FALSE_FLAGS_V1=['NativeEvidenceAuthenticated','HistoricalOwnerBirthAuthenticated','CoreAbsentProven','ExclusiveNativeFileCustodyProven','LockRetirementAllowed','CoreStartAllowed','RecoveryAuthority'];
+const CORE_ORPHAN_HOLD_REASONS_V1=new Set(['CORE_NATIVE_EVIDENCE_UNPROVEN','CORE_NATIVE_INSTALLED_IDENTITY_REQUIRED','CORE_NATIVE_LOCK_READ_PIN_UNPROVEN','CORE_NATIVE_LOCK_RECORD_UNPROVEN','CORE_NATIVE_LOCK_TIME_UNPROVEN','CORE_NATIVE_OWNER_PID_PRESENT','CORE_NATIVE_NODE_CUSTODY_OPAQUE','CORE_NATIVE_NODE_IMAGE_BIRTH_UNPROVEN','CORE_NATIVE_CENSUS_CHANGED','CORE_NATIVE_LOCK_OR_WINDOW_CHANGED','CORE_NATIVE_ROLE_HISTORY_AND_EXCLUSIVE_RETIREMENT_UNPROVEN','CORE_NATIVE_READ_ONLY_EVIDENCE_UNPROVEN']);
+const CORE_ORPHAN_WIRE_FIELDS_V1=['State','Reason','CurrentHead','BootUtc','PotentialNodeCount','ObservationsStable','LockRetainedDuringObservation',...CORE_ORPHAN_FALSE_FLAGS_V1];
+function unavailableCoreOrphanObservationV1(){return Object.freeze({schemaVersion:'stephanos.core-native-orphan-observation-public.v1',state:'HOLD',available:false,reason:'CORE_NATIVE_CURRENT_OBSERVATION_UNAVAILABLE',historicalOwnerBirthAuthenticated:false,coreAbsentProven:false,exclusiveRetirementProven:false,lockRetirementAllowed:false,coreStartAllowed:false,recoveryAuthority:false});}
+function projectNativeCoreOrphanWireV1(row,inventory,observedAtUtc) {
+  const unavailable=unavailableCoreOrphanObservationV1;
+  if(!row||Array.isArray(row)||Object.keys(row).sort().join(',')!==[...CORE_ORPHAN_WIRE_FIELDS_V1].sort().join(',')||
+    row.State!=='HOLD'||!CORE_ORPHAN_HOLD_REASONS_V1.has(row.Reason)||
+    CORE_ORPHAN_FALSE_FLAGS_V1.some(key=>row[key]!==false))return unavailable();
+  const stable=row.Reason==='CORE_NATIVE_ROLE_HISTORY_AND_EXCLUSIVE_RETIREMENT_UNPROVEN';
+  if(stable?(row.ObservationsStable!==true||row.LockRetainedDuringObservation!==true||
+    !Number.isSafeInteger(row.PotentialNodeCount)||row.PotentialNodeCount<0||row.PotentialNodeCount>128||
+    row.CurrentHead!==inventory.SourceHead||row.BootUtc!==inventory.BootStartedAtUtc):
+    (row.ObservationsStable!==false||row.LockRetainedDuringObservation!==false||row.PotentialNodeCount!==0||
+      row.CurrentHead!==''||row.BootUtc!==''))return unavailable();
+  return Object.freeze({...unavailable(),available:true,reason:row.Reason,sourceHead:inventory.SourceHead,
+    observedAtUtc,observationsStable:stable,lockRetainedDuringObservation:stable,noRetirementAuthority:true});
+}
 export function inspectFixedRuntimeQualificationV1() {
+  return inspectFixedRuntimeInventoryV1(false);
+}
+export function inspectFixedRuntimeReadOnlyStatusV1() {
+  return inspectFixedRuntimeInventoryV1(true);
+}
+function inspectFixedRuntimeInventoryV1(coreStatus) {
   if(process.platform!=='win32') return denied('FIXED_RUNTIME_WINDOWS_REQUIRED');
   try {
     const initialGovernor=resourceObservation();
@@ -426,19 +450,27 @@ export function inspectFixedRuntimeQualificationV1() {
       return denied('FIXED_RUNTIME_CANONICAL_SOURCE_EXPIRED');
     const installation=protectedInstallation(sourceProof);
     const inspectionRemaining=25000-(performance.now()-authorityStarted);
-    if(inspectionRemaining<1)return denied('FIXED_RUNTIME_CANONICAL_SOURCE_EXPIRED');
+    if(inspectionRemaining<(coreStatus?10000:1))return denied('FIXED_RUNTIME_CANONICAL_SOURCE_EXPIRED');
+    const coreCaptureStarted=coreStatus?Date.now():0;
     const observed=spawnSync(installation.helper,['--inspect-v1'],{shell:false,windowsHide:true,
       timeout:Math.min(15000,Math.floor(inspectionRemaining)),maxBuffer:32768,encoding:'utf8',
-      input:sourceProof.raw+'\n',env:createBattleBridgeMinimalChildEnvironment()});
+      input:sourceProof.raw+'\n'+(coreStatus?'CORE_ORPHAN_OBSERVATION_V1\n':''),env:createBattleBridgeMinimalChildEnvironment()});
     if(observed.error || observed.status!==0 || observed.signal)
       return denied(fixedRuntimeInspectionFailureReason(observed));
-    const row=singleReport(observed.stdout,'SOVEREIGN_RUNTIME_INVENTORY_V1=',32768);
-    if(row.SchemaVersion!=='stephanos.fixed-runtime-inventory.v1' || row.Ok!==true ||
+    const coreCaptureEnded=coreStatus?Date.now():0,coreCaptureEndedMono=coreStatus?performance.now():0;
+    const wire=singleReport(observed.stdout,'SOVEREIGN_RUNTIME_INVENTORY_V1=',32768);
+    if(coreStatus&&(!wire||Array.isArray(wire)||Object.keys(wire).sort().join(',')!=='CoreOrphanObservation,Inventory,ObservedAtUtc'))
+      return denied('FIXED_RUNTIME_IDENTITY_INSPECTION_UNPROVEN');
+    const row=coreStatus?wire.Inventory:wire;
+    if(coreStatus&&(!row||Array.isArray(row)||Object.keys(row).sort().join(',')!==
+      'AuthenticatedCustodyIdle,AuthenticatedCustodyPhase,BootStartedAtUtc,CustodyRecordSha256,GitClosureSha256,HelperSha256,InstallationSourceHead,InstallationSourceTree,ManifestSha256,MutationAttempted,NativeRecordId,Ok,Profiles,RuntimeActivationGranted,SchemaVersion,SourceHead,SourceProofSha256,SourceTree'))
+      return denied('FIXED_RUNTIME_IDENTITY_INSPECTION_UNPROVEN');
+    if(!row||row.SchemaVersion!=='stephanos.fixed-runtime-inventory.v1' || row.Ok!==true ||
       row.SourceHead!==installation.executionHead || row.InstallationSourceHead!==installation.head ||
       row.SourceTree!==sourceProof.tree || row.InstallationSourceTree!==installation.sourceTree ||
       row.SourceProofSha256!==sourceProof.sourceProofSha256 || row.GitClosureSha256!==sourceProof.gitClosureSha256 ||
       row.HelperSha256!==installation.helperSha256 ||
-      row.ManifestSha256!==installation.manifestSha256 || row.AuthenticatedCustodyIdle!==true ||
+      row.ManifestSha256!==installation.manifestSha256 || (coreStatus?typeof row.AuthenticatedCustodyIdle!=='boolean':row.AuthenticatedCustodyIdle!==true) ||
       row.RuntimeActivationGranted!==false || row.MutationAttempted!==false ||
       !Array.isArray(row.Profiles) || row.Profiles.some(p=>!['MAINTENANCE_GOAL_BUILDER_V1','SOURCE_TASK_V1',FIXED_SPATIAL_PREPARE_RUNTIME_ROUTE_V1.profile,FIXED_MAILBOX_NATIVE_EVIDENCE_RUNTIME_PROFILE_V1.profile].includes(p)) ||
       !SHA.test(row.CustodyRecordSha256??'') || !Number.isSafeInteger(row.NativeRecordId) || row.NativeRecordId<1)
@@ -447,6 +479,26 @@ export function inspectFixedRuntimeQualificationV1() {
     if(!terminalGovernor.ok)return governorInspectionDenied(terminalGovernor);
     if(performance.now()-authorityStarted>=25000 || exactHead()!==executionHead)
       return denied('FIXED_RUNTIME_CANONICAL_SOURCE_EXPIRED');
+    // The explicit read-only status cannot enter qualifications or carry
+    // dispatch permission. The original qualification route is unchanged.
+    if(coreStatus) {
+      const observedAtUtc=new Date().toISOString();
+      const boot=Date.parse(row.BootStartedAtUtc);
+      if(typeof row.BootStartedAtUtc!=='string'||!Number.isFinite(boot)||boot>=Date.parse(observedAtUtc))
+        return denied('FIXED_RUNTIME_IDENTITY_INSPECTION_UNPROVEN');
+      const nativeCapture=typeof wire.ObservedAtUtc==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?Z$/.test(wire.ObservedAtUtc)
+        ?Date.parse(wire.ObservedAtUtc):NaN;
+      const coreOrphanObservation=Number.isFinite(nativeCapture)&&nativeCapture>=coreCaptureStarted&&
+        nativeCapture<=coreCaptureEnded&&Date.parse(observedAtUtc)>=nativeCapture&&Date.parse(observedAtUtc)-nativeCapture<5000&&
+        performance.now()-coreCaptureEndedMono>=0&&performance.now()-coreCaptureEndedMono<5000
+        ?projectNativeCoreOrphanWireV1(wire.CoreOrphanObservation,row,new Date(nativeCapture).toISOString())
+        :unavailableCoreOrphanObservationV1();
+      return Object.freeze({...(!row.AuthenticatedCustodyIdle?denied('FIXED_RUNTIME_AUTHENTICATED_IDLE_UNPROVEN'):
+        {ok:true,sourceHead:installation.executionHead,installationSourceHead:installation.head,
+          profiles:Object.freeze([...row.Profiles]),observedAtUtc,bootStartedAtUtc:row.BootStartedAtUtc,
+          custodyRecordSha256:row.CustodyRecordSha256,nativeRecordId:row.NativeRecordId}),
+        dispatchAllowed:false,coreOrphanObservation});
+    }
     const qualified=Object.freeze({ok:true,sourceHead:installation.executionHead,installationSourceHead:installation.head,
       profiles:Object.freeze([...row.Profiles]), observedAtUtc:new Date().toISOString(),
       bootStartedAtUtc:row.BootStartedAtUtc,custodyRecordSha256:row.CustodyRecordSha256,

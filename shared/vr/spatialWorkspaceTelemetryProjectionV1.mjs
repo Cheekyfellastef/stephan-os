@@ -46,6 +46,17 @@ function number(value) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
+// Already-sanitized producer evidence is numeric. Do not turn coercible
+// legacy or forged consumer data into measured frame timing.
+function boundedFrameNumber(value, max) {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, Math.min(max, value)) : 0;
+}
+
+function boundedFrameCount(value, max) {
+  return Number.isInteger(value) ? boundedFrameNumber(value, max) : 0;
+}
+
 function head(value) {
   const candidate = text(value).toLowerCase();
   return SHA40.test(candidate) ? candidate : '';
@@ -108,7 +119,13 @@ export function projectSpatialWorkspaceTelemetryForConsumersV1(input = {}) {
   const projectedState = evidence
     ? source.feedState
     : (source.feedState === 'unavailable' ? 'unavailable' : 'waiting');
-  const fps = number(evidence?.frame?.estimatedFps);
+  // These are cumulative app callback intervals, not the cube's recent
+  // successful-render cadence, physical headset refresh, or CPU/GPU timings.
+  const frameCount = boundedFrameCount(evidence?.frame?.count, 100000000);
+  const hasFrameIntervals = frameCount >= 2;
+  const fps = hasFrameIntervals ? boundedFrameNumber(evidence?.frame?.estimatedFps, 1000) : 0;
+  const averageFrameMs = hasFrameIntervals ? boundedFrameNumber(evidence?.frame?.averageFrameMs, 1000) : 0;
+  const maxFrameMs = hasFrameIntervals ? boundedFrameNumber(evidence?.frame?.maxFrameMs, 10000) : 0;
 
   return Object.freeze({
     schemaVersion: SPATIAL_WORKSPACE_TELEMETRY_CONSUMER_SCHEMA_V1,
@@ -126,12 +143,15 @@ export function projectSpatialWorkspaceTelemetryForConsumersV1(input = {}) {
     device: text(evidence?.device, 'Spatial Workspace').slice(0, 80),
     room: text(evidence?.room, 'holodeck-starting-chamber').slice(0, 80),
     frame: Object.freeze({
-      count: number(evidence?.frame?.count),
+      count: frameCount,
       poseFrames: number(evidence?.frame?.poseFrames),
       missingPoseFrames: number(evidence?.frame?.missingPoseFrames),
       trackingLossCount: number(evidence?.frame?.trackingLossCount),
       estimatedFps: fps,
-      maxFrameMs: number(evidence?.frame?.maxFrameMs),
+      averageFrameMs,
+      maxFrameMs,
+      maxViewCount: frameCount > 0 ? boundedFrameCount(evidence?.frame?.maxViewCount, 16) : 0,
+      timingBasis: 'cumulative-app-callback-intervals',
     }),
     input: Object.freeze({
       sourceCountMax: number(evidence?.input?.sourceCountMax),
@@ -143,7 +163,7 @@ export function projectSpatialWorkspaceTelemetryForConsumersV1(input = {}) {
     learningCandidate: source.learningCandidate,
     operatorAcceptance: false,
     summary: evidence
-      ? `${text(evidence.device, 'Spatial Workspace').slice(0, 80)} · ${text(evidence.phase, 'sample').slice(0, 24).toUpperCase()} · ${number(evidence.frame?.count)} frames · ${fps > 0 ? `${fps.toFixed(1)} fps` : 'fps pending'}`
+      ? `${text(evidence.device, 'Spatial Workspace').slice(0, 80)} · ${text(evidence.phase, 'sample').slice(0, 24).toUpperCase()} · ${frameCount} frames · ${fps > 0 ? `${fps.toFixed(1)} estimated app fps` : 'estimated app fps pending'}`
       : projectedState === 'unavailable'
         ? 'Spatial telemetry unavailable'
         : 'Spatial telemetry waiting for an immersive run',
@@ -163,7 +183,7 @@ export function buildSpatialWorkspaceTelemetryLandingLinesV1(feedOrProjection = 
   const actionCount = projection.input.selectCount + projection.input.squeezeCount;
   return Object.freeze([
     `Spatial telemetry ${projection.state} · ${projection.device}`,
-    `${projection.frame.count} frames · ${projection.frame.estimatedFps > 0 ? `${projection.frame.estimatedFps.toFixed(1)} fps` : 'fps pending'} · pose ${projection.frame.poseFrames}`,
+    `${projection.frame.count} frames · ${projection.frame.estimatedFps > 0 ? `${projection.frame.estimatedFps.toFixed(1)} estimated app fps` : 'estimated app fps pending'} · pose ${projection.frame.poseFrames}`,
     `tracking losses ${projection.frame.trackingLossCount} · interactions ${actionCount} · run ${projection.runId || 'unknown'} · head ${shortHead(projection.sourceHead)}`,
   ]);
 }

@@ -12,7 +12,7 @@ const REQUIRED = Object.freeze([
   'readAuthenticatedAssignment', 'reserveConstructionLane', 'resolveConstructionLaneReservation',
   'releaseConstructionLane', 'resolveVerifierEvidence', 'resolveReadinessAuthoritySnapshot',
   'withIncumbentWorkerScope', 'readCustody', 'verifyReservation', 'appendReceipt', 'readExecution',
-  'confirmProtectedMerge', 'completeAndRefillUnderOwnedScope', 'readAssignedPublicationClaim',
+  'confirmProtectedMerge', 'readCompletionDisposition', 'completeAndRefillUnderOwnedScope', 'readAssignedPublicationClaim',
   'verifyAssignedPublicationClaim', 'nowMs',
   'withIncumbentPublicationClaim',
 ]);
@@ -170,32 +170,99 @@ export function createProgrammeConstructionExecutionHostV1(registration = {}, op
     if (seen.reservationId !== lease.reservationId) stop('PROGRAMME_CONSTRUCTION_RESERVATION_MISMATCH');
     return seen;
   };
+  // Completion/refill is an existing owner effect distinct from release. Its
+  // independently authenticated one-use record must bind the original execution,
+  // assignment and protected merge. A missing file/sample is not NOT_STARTED.
+  const completionBinding = (assignment, context, reservationId) => {
+    const execution = context?.execution, pull = context?.pull;
+    if (!execution || !pull || execution.issueNumber !== assignment.issueNumber
+        || !Number.isSafeInteger(execution.commentId) || execution.commentId < 1
+        || assignment.missionId !== 'chatgpt-' + execution.commentId
+        || typeof execution.taskId !== 'string' || !/^[a-z0-9][a-z0-9-]{2,39}$/.test(execution.taskId)
+        || typeof execution.commentSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(execution.commentSha256)
+        || execution.branch !== assignment.lane.branch || typeof execution.head !== 'string' || !SHA.test(execution.head)
+        || !Number.isSafeInteger(execution.prNumber) || execution.prNumber < 1
+        || pull.number !== execution.prNumber || pull.merged !== true
+        || pull.head?.sha !== execution.head || pull.head?.ref !== execution.branch
+        || pull.head?.repo?.full_name !== REPOSITORY
+        || pull.base?.repo?.full_name !== REPOSITORY || pull.base?.ref !== 'main'
+        || typeof pull.merge_commit_sha !== 'string' || !SHA.test(pull.merge_commit_sha))
+      stop('PROGRAMME_CONSTRUCTION_COMPLETION_IDENTITY_UNPROVEN');
+    const binding = Object.freeze({repository:REPOSITORY,missionId:assignment.missionId,
+      missionRevision:assignment.revision,assignmentRef:assignment.proofRef,decisionSha256:assignment.decisionSha256,
+      reservationId,issueNumber:execution.issueNumber,commentId:execution.commentId,taskId:execution.taskId,
+      commentSha256:execution.commentSha256,branch:execution.branch,sourceHead:execution.head,
+      prNumber:execution.prNumber,mergedHead:pull.merge_commit_sha});
+    return Object.freeze({binding,bindingSha256:createHash('sha256').update(JSON.stringify(binding)).digest('hex')});
+  };
+  const observeCompletion = async identity => {
+    await inside();
+    let observation;
+    try { observation = await registration.readCompletionDisposition(identity); }
+    catch { stop('PROGRAMME_CONSTRUCTION_COMPLETION_READBACK_UNPROVEN'); }
+    assertOwned();
+    if (observation?.authenticated !== true || observation.immutable !== true
+        || !isDeepStrictEqual(observation.binding,identity.binding)
+        || observation.bindingSha256 !== identity.bindingSha256)
+      stop('PROGRAMME_CONSTRUCTION_COMPLETION_READBACK_UNPROVEN');
+    const commonFields = ['authenticated','immutable','binding','bindingSha256','disposition',
+      'neverDispatched','completed','refillDisposition','nextMissionId'];
+    const exactFields = fields => Reflect.ownKeys(observation).every(key => typeof key === 'string')
+      && isDeepStrictEqual(Object.keys(observation).sort(),[...fields].sort())
+      && Reflect.ownKeys(observation).length === fields.length;
+    if (exactFields(commonFields) && observation.disposition === 'NOT_STARTED' && observation.neverDispatched === true
+        && observation.completed === false && observation.refillDisposition === 'UNOBSERVED'
+        && observation.nextMissionId === null) return 'NOT_STARTED';
+    if (exactFields([...commonFields,'receiptSha256','proofRef']) && observation.disposition === 'COMPLETED' && observation.neverDispatched === false
+        && observation.completed === true && typeof observation.receiptSha256 === 'string'
+        && /^[a-f0-9]{64}$/.test(observation.receiptSha256)
+        && typeof observation.proofRef === 'string' && /^[!-~]{1,512}$/.test(observation.proofRef)
+        && ((observation.refillDisposition === 'NO_ELIGIBLE_NEXT' && observation.nextMissionId === null)
+          || (observation.refillDisposition === 'NEXT_SELECTION_OBSERVED'
+            && typeof observation.nextMissionId === 'string'
+            && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(observation.nextMissionId)
+            && observation.nextMissionId !== identity.binding.missionId)))
+      return 'COMPLETED';
+    stop('PROGRAMME_CONSTRUCTION_COMPLETION_PENDING');
+  };
   const finish = async context => {
+    const completionContext = structuredClone(context);
     const assignment = await inside();
-    let seen = await inspectLease(assignment,context.execution?.lease);
+    const reservationId = completionContext.execution?.lease?.reservationId;
+    if (typeof reservationId !== 'string' || !reservationId)
+      stop('PROGRAMME_CONSTRUCTION_RESERVATION_MISMATCH');
+    const identity = completionBinding(assignment,completionContext,reservationId);
+    let seen = await inspectLease(assignment,completionContext.execution.lease);
     if (seen.effect !== 'RELEASE_OBSERVED') {
       if (seen.effect !== 'ACTIVE_RESERVATION_OBSERVED')
         stop('PROGRAMME_CONSTRUCTION_RELEASE_CUSTODY_UNPROVEN');
-      if (await registration.confirmProtectedMerge(context) !== true)
+      if (await registration.confirmProtectedMerge(structuredClone(completionContext)) !== true)
         stop('PROTECTED_MERGE_RECEIPT_UNPROVEN');
       await inside();
       try {
-        await ownedEffect(registration.releaseConstructionLane)({ ...context,
+        await ownedEffect(registration.releaseConstructionLane)({ ...structuredClone(completionContext),
           reservationId:seen.reservationId, missionId:assignment.missionId,
           missionRevision:assignment.revision, assignmentRef:assignment.proofRef,
           decisionSha256:assignment.decisionSha256 });
       } catch { /* A lost acknowledgment is reconciled by independent readback. */ }
-      seen = await inspectLease(assignment,context.execution.lease);
+      seen = await inspectLease(assignment,completionContext.execution.lease);
     }
     if (seen.effect !== 'RELEASE_OBSERVED') stop('PROGRAMME_CONSTRUCTION_RELEASE_UNPROVEN');
     await inside();
-    // Release and completion are separate retained facts, not a newly claimed
-    // atomic transaction. Repeated reconciliation uses the same canonical key.
-    let completed;
-    try { completed = await ownedEffect(registration.completeAndRefillUnderOwnedScope)(context); }
-    catch { stop('PROGRAMME_CONSTRUCTION_COMPLETION_PENDING'); }
-    if (completed?.completed !== true) stop('PROGRAMME_CONSTRUCTION_COMPLETION_PENDING');
-    return completed;
+    // Release and completion are separate retained facts. Only the incumbent
+    // completion owner can attest NOT_STARTED or a durable completed disposition.
+    // Its existing operation must reserve this exact one-use identity before any
+    // effect; an uncertain outcome is held and independently read, never replayed.
+    if (await observeCompletion(identity) === 'COMPLETED') return Object.freeze({completed:true});
+    if (await registration.confirmProtectedMerge(structuredClone(completionContext)) !== true)
+      stop('PROTECTED_MERGE_RECEIPT_UNPROVEN');
+    await inside();
+    if (await observeCompletion(identity) === 'COMPLETED') return Object.freeze({completed:true});
+    try {
+      await ownedEffect(registration.completeAndRefillUnderOwnedScope)(structuredClone(completionContext),identity);
+    } catch { /* A lost acknowledgment is reconciled by independent readback. */ }
+    if (await observeCompletion(identity) !== 'COMPLETED') stop('PROGRAMME_CONSTRUCTION_COMPLETION_PENDING');
+    return Object.freeze({completed:true});
   };
   const executor = () => createChatgptGithubGoalExecutorV1({
     token:options.token, fetchImpl:ownedEffect(options.fetchImpl === undefined ? globalThis.fetch : options.fetchImpl),
@@ -228,8 +295,12 @@ export function createProgrammeConstructionExecutionHostV1(registration = {}, op
       await checkTask(context.task);
       return ownedEffect(registration.appendReceipt)(receipt,context);
     },
-    readExecution:registration.readExecution,
-    confirmProtectedMerge:async context => { await inside(); return registration.confirmProtectedMerge(context); },
+    readExecution:async context => structuredClone(await registration.readExecution(structuredClone(context))),
+    confirmProtectedMerge:async context => {
+      const confirmationContext = structuredClone(context);
+      await inside();
+      return registration.confirmProtectedMerge(confirmationContext);
+    },
     completeAndRefill:finish,
   });
   const ids = request => {

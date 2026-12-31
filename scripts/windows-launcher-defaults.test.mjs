@@ -399,3 +399,61 @@ test('Ignition offers exact retained-custody preparation without restart or rele
   assert.doesNotMatch(fn, /Invoke-Expression|cmd\.exe|git\s+reset|git\s+clean|git\s+push/i);
   assert.doesNotMatch(fn, /^\s+-(?:or|and)\b/m, 'Windows PowerShell 5.1 must not depend on a binary operator at the start of a continuation line');
 });
+
+// Real WMI/PowerShell 5.1 proof runs only on the existing hosted Windows job.
+// Exercise only the extracted query routine; no watchdog lifecycle is run.
+test('Desktop watchdog WMI projection preserves exact matcher and actual test-host Node metadata', { skip: process.platform !== 'win32' }, async () => {
+  const source = await readFile(new URL('./windows/run-desktop-commander-watchdog-hidden.ps1', import.meta.url), 'utf8');
+  const start = source.indexOf('function Get-CommanderProcesses {'), end = source.indexOf('function Resolve-CommanderPackage {');
+  assert.ok(start >= 0 && end > start);
+  const query = source.slice(start, end);
+  const script = String.raw`$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+${query}
+$script:fixtureRows=@(
+ [pscustomobject]@{FixtureId=1;Name='node.exe';CommandLine='C:\fixture\desktop-commander\dist\index.js remote'},
+ [pscustomobject]@{FixtureId=2;Name='NODE.EXE';CommandLine='C:\fixture\desktop-commander\dist\index.js remote '},
+ [pscustomobject]@{FixtureId=3;Name='powershell.exe';CommandLine='C:\fixture\desktop-commander\dist\index.js remote'},
+ [pscustomobject]@{FixtureId=4;Name='node.exe';CommandLine=$null},
+ [pscustomobject]@{FixtureId=5;Name='node.exe';CommandLine='C:\fixture\another-package\dist\index.js remote'},
+ [pscustomobject]@{FixtureId=6;Name='node.exe';CommandLine='C:\fixture\desktop-commander\other\index.js remote'},
+ [pscustomobject]@{FixtureId=7;Name='node.exe';CommandLine='C:\fixture\desktop-commander\dist\index.js local'},
+ [pscustomobject]@{FixtureId=8;Name='node.exe';CommandLine='C:\fixture\desktop-commander\dist\index.js remotely'}
+)
+$script:fixtureCalls=@();$script:fixtureDenied=$false
+function Get-CimInstance {
+ [CmdletBinding()]param([string]$ClassName,[string]$Filter,[string[]]$Property)
+ $script:fixtureCalls+=,[pscustomobject]@{className=$ClassName;filter=$Filter;properties=($Property -join ',');errorAction=[string]$PSBoundParameters['ErrorAction']}
+ if($script:fixtureDenied){Write-Error 'fixture query refused';return}
+ # Deliberately return non-Node and malformed rows even though filter is set;
+ # the unchanged local predicates must still decide which count contributes.
+ return $script:fixtureRows
+}
+try{
+ $selected=@(Get-CommanderProcesses|ForEach-Object{$_.FixtureId})
+ $script:fixtureDenied=$true
+ $denied=@(Get-CommanderProcesses)
+}finally{Remove-Item Function:\Get-CimInstance -Force}
+# Compare only the existing test-host Node PID; other runner processes may
+# change concurrently. No raw command-line value is returned or printed.
+$testPid=${process.pid}
+$baseline=@(Get-CimInstance Win32_Process -Filter ('ProcessId='+$testPid) -ErrorAction Stop)
+$projected=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -Property Name,CommandLine -ErrorAction Stop|Where-Object{[string]$_.Handle -ceq [string]$testPid})
+$actualParity=($baseline.Count -eq 1 -and $projected.Count -eq 1 -and
+ $baseline[0].Name -eq 'node.exe' -and $projected[0].Name -eq $baseline[0].Name -and
+ -not [string]::IsNullOrWhiteSpace([string]$baseline[0].CommandLine) -and
+ [string]$projected[0].CommandLine -ceq [string]$baseline[0].CommandLine)
+[pscustomobject]@{selected=$selected;deniedCount=$denied.Count;calls=$script:fixtureCalls;actualParity=$actualParity}|ConvertTo-Json -Depth 4 -Compress`;
+  const result = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+    { encoding: 'utf8', shell: false, windowsHide: true, timeout: 20000, maxBuffer: 65536 });
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, result.stderr);
+  const receipt = JSON.parse(result.stdout);
+  assert.deepEqual(receipt.selected, [1, 2]);
+  assert.equal(receipt.deniedCount, 0);
+  assert.deepEqual(receipt.calls, Array.from({ length: 2 }, () => ({
+    className: 'Win32_Process', filter: "Name='node.exe'", properties: 'Name,CommandLine', errorAction: 'SilentlyContinue',
+  })));
+  assert.equal(receipt.actualParity, true);
+});

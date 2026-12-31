@@ -1369,6 +1369,80 @@ async function sample(sourceHead) {
   });
 }
 
+// One shutdown request owns the existing cleanup. A repeated signal must await
+// its report, not exit while the first cleanup or diagnostic is still running.
+function buildCoreExitWorkspaceStatus(diagnostic) {
+  return {
+    ...createSharedWorkspaceStatusRecord({
+      statusId: 'stephanos-core-daemon-last-exit', participantId: 'stephanos-core',
+      timestampUtc: diagnostic.observedAtUtc, relatedIssue: RELATED_ISSUE,
+      status: 'UNKNOWN', summary: 'Core Daemon exit planned; inspect this exact generation before any recovery.',
+      proofRefs: [],
+    }),
+    exitDiagnostic: diagnostic,
+  };
+}
+
+function createCoreExitCoordinator({ closeOwnedLock, readExactOwner, unlinkOwnedLock,
+  writeExitDiagnostic, reportCleanupOutcome, exitProcess, now = () => new Date().toISOString(),
+  diagnosticTimeoutMs = 2_000, identity }) {
+  let pending;
+  return function requestExit({ reason, exitCode, startupStage, retentionReason }) {
+    if (pending) return pending;
+    pending = Promise.resolve().then(async () => {
+      const proposed = Object.freeze({
+        schemaVersion: 'stephanos.core-daemon-exit-diagnostic.v1',
+        pid: identity.pid, sourceHead: identity.sourceHead, startedAtUtc: identity.startedAtUtc,
+        observedAtUtc: now(), reason, startupStage, plannedExitCode: exitCode,
+        phase: 'EXIT_PLANNED', handleClosed: false, lockDisposition: 'UNLINK_NOT_ATTEMPTED',
+        retentionPlanned: retentionReason, processExitObserved: false,
+        currentOwnerProven: false, lockReleaseAuthority: false, runtimeActivationAllowed: false,
+      });
+      // Only persist before releasing original lock custody. Do not extend the
+      // old generation's life after unlink while asynchronous Core work could
+      // still settle. Diagnostic I/O must not indefinitely delay exit.
+      const budget = Number.isFinite(diagnosticTimeoutMs)
+        ? Math.max(1, Math.min(2_000, diagnosticTimeoutMs)) : 2_000;
+      let timer, persisted = false;
+      try {
+        persisted = await Promise.race([
+          Promise.resolve().then(() => writeExitDiagnostic(proposed)).then(value => value?.ok === true, () => false),
+          new Promise(resolveWait => { timer = setTimeout(() => resolveWait(false), budget); }),
+        ]);
+      } finally { clearTimeout(timer); }
+      let handleClosed = false, lockDisposition = 'RETAINED_HANDLE_CLOSE_UNPROVEN';
+      try { await closeOwnedLock(); handleClosed = true; } catch {}
+      if (handleClosed) {
+        if (retentionReason) lockDisposition = retentionReason;
+        else {
+          // Preserve the existing exact current owner predicate. A failed
+          // observation is not authority to remove a possibly foreign lock.
+          let exact = false;
+          try { exact = await readExactOwner() === true; } catch {}
+          lockDisposition = 'RETAINED_OWNER_UNPROVEN';
+          if (exact) {
+            try {
+              await unlinkOwnedLock();
+              lockDisposition = 'EXACT_OWNER_UNLINK_RETURNED';
+            } catch { lockDisposition = 'RETAINED_UNLINK_UNPROVEN'; }
+          }
+        }
+      }
+      const outcome = Object.freeze({
+        ...proposed, observedAtUtc: now(), phase: 'CLEANUP_RETURNED',
+        handleClosed, lockDisposition, diagnosticPersisted: persisted,
+      });
+      // Best effort synchronous reporting only. A hidden launcher may not
+      // retain stderr; this is not a durable terminal receipt. In particular,
+      // there must be no additional await between unlink and process.exit.
+      try { reportCleanupOutcome(outcome); } catch {}
+      exitProcess(exitCode);
+      return outcome;
+    });
+    return pending;
+  };
+}
+
 const sourceHead = currentHead();
 const ownedLock = await acquireSingleInstance(sourceHead);
 if (!ownedLock) {
@@ -1381,46 +1455,70 @@ if (!ownedLock) {
 }
 
 let shuttingDown = false;
-coreRepairAttempts = createCoreRepairAttemptControllerV1({
-  workspaceRoot, repoRoot, observerSourceHead: sourceHead,
-  assertCoreOwner: assertCoreRepairOwner,
-  readOwnerStatus: request => querySovereignMaintenanceRequestStatusV1(request),
-  prepareOwner: request => prepareSovereignMaintenanceRequestV1(request),
+let startupStage = 'REPAIR_RESTORE';
+let startupComplete = false;
+const coordinateExit = createCoreExitCoordinator({
+  identity: ownedLock.identity,
+  closeOwnedLock: () => ownedLock.handle.close(),
+  readExactOwner: async () => {
+    if (await readExactCurrentLock(ownedLock.identity)) {
+      return true;
+    }
+    return false;
+  },
+  unlinkOwnedLock: () => unlink(lockPath),
+  // Separate bounded diagnostic, never replace the ordinary heartbeat/proof.
+  // The recorded process generation must be checked by any consumer.
+  writeExitDiagnostic: diagnostic => writeAtomicJson(workspaceRoot,
+    ['status', 'stephanos-core-daemon-last-exit.json'], buildCoreExitWorkspaceStatus(diagnostic), { repoRoot, durable: true }),
+  reportCleanupOutcome: outcome => console.error(JSON.stringify(outcome)),
+  exitProcess: code => process.exit(code),
 });
-await coreRepairAttempts.restore();
+function requestCoreExit(reason, exitCode) {
+  shuttingDown = true;
+  const retentionReason = !startupComplete ? 'RETAINED_STARTUP_UNSETTLED'
+    : reason === 'OWNER_LOCK_CHANGED' ? 'RETAINED_OWNER_UNPROVEN' : '';
+  return coordinateExit({ reason, exitCode, startupStage, retentionReason });
+}
+process.on('SIGINT', () => { void requestCoreExit('SIGINT', 0); });
+process.on('SIGTERM', () => { void requestCoreExit('SIGTERM', 0); });
 
-// Restore retained parent intent before the first heartbeat can replace the
-// status record while background refill is still awaiting its own outcome.
-// This projection grants no execution, scheduler or merge authority.
-await restoreOnionContinuation();
+try {
+  coreRepairAttempts = createCoreRepairAttemptControllerV1({
+    workspaceRoot, repoRoot, observerSourceHead: sourceHead,
+    assertCoreOwner: assertCoreRepairOwner,
+    readOwnerStatus: request => querySovereignMaintenanceRequestStatusV1(request),
+    prepareOwner: request => prepareSovereignMaintenanceRequestV1(request),
+  });
+  await coreRepairAttempts.restore();
+  startupStage = 'ONION_RESTORE';
+  // Restore retained parent intent before the first heartbeat can replace the
+  // status record while background refill is still awaiting its own outcome.
+  // This projection grants no execution, scheduler or merge authority.
+  await restoreOnionContinuation();
+} catch {
+  // Startup never had the authority of a settled runtime. Retain its lock,
+  // but record exactly which stage failed rather than leaving no diagnosis.
+  await requestCoreExit('STARTUP_FAILED', 2);
+}
 
 // This bridge reuses the ALREADY locked Core Daemon task and continues even
 // if Recovery Mesh wake/elastic admission is broken. No new controller.
-const sovereignOuterBridge = createSovereignOuterBridgeSupervisorV1({
-  root: repoRoot, workspaceRoot,
-});
-
-async function cleanup() {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  try { await ownedLock.handle.close(); } catch {}
-  // The lock may have changed custody while this process was exiting.
-  // PID equality alone is insufficient, and must never delete a new lock.
-  if (await readExactCurrentLock(ownedLock.identity)) {
-    try { await unlink(lockPath); } catch {}
-  }
-}
-process.on('SIGINT', async () => { await cleanup(); process.exit(0); });
-process.on('SIGTERM', async () => { await cleanup(); process.exit(0); });
-
 try {
+  if (shuttingDown) await requestCoreExit('STARTUP_FAILED', 2);
+  startupStage = 'BRIDGE_CREATE';
+  const sovereignOuterBridge = createSovereignOuterBridgeSupervisorV1({
+    root: repoRoot, workspaceRoot,
+  });
+  startupComplete = true;
+  startupStage = 'RUN_LOOP';
   while (true) {
+    if (shuttingDown) await requestCoreExit('RUNTIME_FAILED', 2);
     // Even if a stale-lock contender displaced this record, only the
     // exact current owner may continue Core work. No second source writer.
     if (!(await readExactCurrentLock(ownedLock.identity))) {
-      await cleanup();
       console.error('STEPHANOS_CORE_OWNER_LOCK_CHANGED_HELD');
-      process.exit(76);
+      await requestCoreExit('OWNER_LOCK_CHANGED', 76);
     }
     const observedHead = currentHead();
     if (shouldReloadStephanosCoreDaemon(sourceHead, observedHead)) {
@@ -1436,10 +1534,10 @@ try {
         new Date().toISOString(),
         persistentFlywheelStatus(),
       );
-      await cleanup();
-      process.exit(75);
+      await requestCoreExit('SOURCE_ADVANCED', 75);
     }
     const observedState = await sample(sourceHead);
+    if (shuttingDown) await requestCoreExit('RUNTIME_FAILED', 2);
     // A side path from the healthy Core heartbeat to the canonical lease
     // reconciler. Never await this optional cycle on the 15s heartbeat;
     // the supervisor enforces single-flight and a 60s minimum interval.
@@ -1464,6 +1562,5 @@ try {
     blocker: String(error?.message || error),
     finalVerdict: 'STEPHANOS_CORE_DAEMON_FAILED',
   }));
-  await cleanup();
-  process.exit(2);
+  await requestCoreExit(startupComplete ? 'RUNTIME_FAILED' : 'STARTUP_FAILED', 2);
 }

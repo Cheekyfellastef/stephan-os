@@ -1,6 +1,7 @@
 import { generateDream, examples, MODEL, cylinderExamples, hasCylinderVocabulary } from './dreamLanguage.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -169,4 +170,152 @@ test('cylinder corpus includes Earth orbit, workplace and possible destinations 
   const first=generateDream(999100,'unrelated label');
   assert.ok(first && hasCylinderVocabulary(first.interaction));
   assert.ok(cylinderExamples.some(sentence=>sentence.split(',')[0]===first.interaction.split(',')[0]));
+});
+
+const COMPAT_PERIOD=1800000;
+function compatOpts(opts,index){const now=time+index*COMPAT_PERIOD;return {...opts,now:()=>now,check:async()=>snapshot(now)}}
+function compatRows(file){const db=new DatabaseSync(file,{readOnly:true});try{return db.prepare('SELECT * FROM ideas ORDER BY slot').all()}finally{db.close()}}
+function compassFixtureRecord(opts,index){
+ const at=time+index*COMPAT_PERIOD,slot=Math.floor(at/COMPAT_PERIOD);
+ const p={schemaVersion:'stephanos.dream-causal-concept.v2',familyId:'cylinder-compass-wayfinding',triggerId:'turn-cylinder-compass',mechanismId:'tabletop-axis-lightbar',targetId:'axial-hub',responseLaw:'point-along-cylinder-axis',parameters:{selectedHub:'axial-positive',fixtureOrientationQuarterTurns:0},control:{selectedHub:'axial-negative'},expected:{axisDirection:1,controlAxisDirection:-1},siteBinding:'UNPROVEN',geometry:'UNTESTED',buildability:'UNKNOWN',player:'UNRATED'};
+ const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+ const {familyId,triggerId,mechanismId,targetId,responseLaw,parameters,control,expected}=p;
+ const semanticSignature=createHash('sha256').update(JSON.stringify(canonical({familyId,triggerId,mechanismId,targetId,responseLaw,parameters,control,expected}))).digest('hex');
+ return {id:'DB-3790-'+slot,createdAt:new Date(at).toISOString(),head:opts.head,source:'local-causal-template-v2',category:'improve',status:'concept',slot,title:'Cylinder compass · axial-positive',interaction:'In a cylinder compass tabletop proposal, turn the selector to axial-positive at 0 quarter-turns; the axis lightbar points +X along the fixed table axis.',test:'At the same 0 quarter-turns, select axial-negative; the lightbar must switch to -X, with no change to tabletop geometry. Repeat the original input to restore the first direction.',causalProposal:p,semanticSignature};
+}
+function insertCompatFixture(file, record){
+ const db=new DatabaseSync(file);
+ try{
+  db.exec("CREATE TABLE dream_pilot_slots_v2(slot INTEGER PRIMARY KEY, profile TEXT NOT NULL, token TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('RESERVED','SAVED','EXHAUSTED','DUPLICATE')))");
+  const identity=record.interaction.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+  db.prepare('INSERT INTO ideas(slot,identity,record) VALUES(?,?,?)').run(record.slot,identity,JSON.stringify(record));
+  db.prepare('INSERT INTO ideas(slot) VALUES(?)').run(record.slot+1);
+  const insert=db.prepare('INSERT INTO dream_pilot_slots_v2 VALUES(?,?,?,?)');
+  const profile='stephanos.dream-pilot-profile.v2:cylinder-compass-wayfinding';
+  insert.run(record.slot,profile,'12345678-1234-4123-8123-1234567890ab','SAVED');insert.run(record.slot+1,profile,'12345678-1234-4123-8123-1234567890ac','EXHAUSTED');
+ }finally{db.close()}
+}
+test('inert compatibility collector cannot activate typed generation or create a typed table',async t=>{
+ const opts=await setup(t);
+ assert.match(await collect({...opts,profile:{familyId:'cylinder-compass-wayfinding'},pilot:true,authorized:true}),/saved .* local-trigram-v1/);
+ const db=new DatabaseSync(opts.file,{readOnly:true});try{assert.equal(db.prepare("SELECT count(*) n FROM sqlite_master WHERE name='dream_pilot_slots_v2'").get().n,0)}finally{db.close()}
+ assert.deepEqual(Object.keys(readDreamCounts(opts.file,opts.head)).sort(),['lastLocal','latest','local','localMatching','matching','saved','total','totalLocal'].sort());
+});
+test('compatibility recognizes exact typed records separately, skips consumed slots and preserves legacy phase and bytes',async t=>{
+ const a=await setup(t),b=await setup(t);
+ for(let i=0;i<61;i++){await collect(compatOpts(a,i));await collect(compatOpts(b,i))}
+ const before=compatRows(b.file),baseline=readDreamCounts(a.file,a.head),fixture=compassFixtureRecord(b,61);
+ insertCompatFixture(b.file,fixture);
+ const typed=readDreamCounts(b.file,b.head);
+ for(const k of Object.keys(baseline))assert.equal(typed[k],baseline[k],k);
+ assert.deepEqual({typed:typed.typed,typedMatching:typed.typedMatching,typedLatest:typed.typedLatest,totalTyped:typed.totalTyped,lastTyped:typed.lastTyped,totalAllConcepts:typed.totalAllConcepts},{typed:1,typedMatching:1,typedLatest:time+61*COMPAT_PERIOD,totalTyped:1,lastTyped:time+61*COMPAT_PERIOD,totalAllConcepts:62});
+ assert.equal(readDreamCounts(b.file,'b'.repeat(40)).typedMatching,0);
+ assert.equal(await collect(compatOpts(b,61)),'already attempted');
+ assert.equal(await collect(compatOpts(b,62)),'already attempted');
+ assert.equal(await collect(compatOpts(a,63)),await collect(compatOpts(b,63)));
+ assert.deepEqual(compatRows(a.file).at(-1),compatRows(b.file).at(-1));
+ assert.deepEqual(compatRows(b.file).slice(0,61),before);
+});
+test('typed compatibility rejects wrong state, shape, nested forgery and invalid head without erasing records',async t=>{
+ const opts=await setup(t);await collect(opts);
+ const record=compassFixtureRecord(opts,1);insertCompatFixture(opts.file,record);
+ const db=new DatabaseSync(opts.file);
+ try{
+  const update=db.prepare('UPDATE ideas SET record=? WHERE slot=?');
+  const check=v=>{update.run(v,record.slot);assert.throws(()=>readDreamCounts(opts.file,opts.head),/DREAM_PILOT_HISTORY_UNKNOWN/)};
+  check(JSON.stringify({...record,head:[opts.head]}));
+  check(JSON.stringify({...record,causalProposal:{...record.causalProposal,geometry:'QUALIFIED'}}));
+  const marker='{"forgery":"sentinel"}';
+  check(JSON.stringify({...record,causalProposal:JSON.parse(marker)}).replace(marker,'{"forgery":'+'['.repeat(12000)+'0'+']'.repeat(12000)+'}'));
+  update.run(JSON.stringify(record),record.slot);
+  db.prepare("UPDATE dream_pilot_slots_v2 SET state='RESERVED' WHERE slot=?").run(record.slot);
+  assert.throws(()=>readDreamCounts(opts.file,opts.head),/DREAM_PILOT_HISTORY_UNKNOWN/);
+  assert.equal(db.prepare('SELECT count(*) n FROM ideas').get().n,3);
+ }finally{db.close()}
+});
+
+test('malformed side table refuses before reservation, does not inflate or silently hide history',async t=>{
+ for(const ddl of [
+  'CREATE TABLE dream_pilot_slots_v2(slot INTEGER, profile TEXT, token TEXT, state TEXT)',
+  'CREATE TABLE dream_pilot_slots_v2(profile TEXT NOT NULL, token TEXT NOT NULL,state TEXT NOT NULL)',
+  'CREATE TABLE dream_pilot_slots_v2(slot INTEGER PRIMARY KEY, profile TEXT, token TEXT NOT NULL,state TEXT NOT NULL)',
+  'CREATE VIEW dream_pilot_slots_v2 AS SELECT slot FROM ideas'
+ ]){
+  const opts=await setup(t);await collect(opts);
+  const db=new DatabaseSync(opts.file);try{db.exec(ddl);if(ddl.startsWith('CREATE TABLE dream_pilot_slots_v2(slot INTEGER,')){db.exec("INSERT INTO dream_pilot_slots_v2 VALUES(1,NULL,'x','SAVED'),(1,NULL,'x','SAVED')")}}finally{db.close()}
+  const before=compatRows(opts.file);
+  assert.throws(()=>readDreamCounts(opts.file,opts.head),/DREAM_PILOT_HISTORY_UNKNOWN/);
+  assert.equal(await collect(compatOpts(opts,1)),'held');
+  assert.deepEqual(compatRows(opts.file),before);
+ }
+});
+test('exact table rejects wrong profile, bad token, invalid state, missing slot and excessive rows before reservation',async t=>{
+ const opts=await setup(t);await collect(opts);const record=compassFixtureRecord(opts,1);insertCompatFixture(opts.file,record);
+ const db=new DatabaseSync(opts.file);
+ try{
+  const update=db.prepare('UPDATE dream_pilot_slots_v2 SET profile=?,token=?,state=? WHERE slot=?');
+  const profile='stephanos.dream-pilot-profile.v2:cylinder-compass-wayfinding',token='12345678-1234-4123-8123-1234567890ab';
+  const before=compatRows(opts.file);
+  for(const [p,k,s] of [['foreign',token,'SAVED'],[profile,'not-a-uuid','SAVED'],[profile,token,'WRONG']]){
+   db.exec('PRAGMA ignore_check_constraints=ON');update.run(p,k,s,record.slot);
+   assert.throws(()=>readDreamCounts(opts.file,opts.head),/DREAM_PILOT_HISTORY_UNKNOWN/);
+   assert.equal(await collect(compatOpts(opts,3)),'held');assert.deepEqual(compatRows(opts.file),before);
+  }
+  update.run(profile,token,'SAVED',record.slot);db.exec('PRAGMA ignore_check_constraints=OFF');
+  db.prepare("INSERT INTO dream_pilot_slots_v2 VALUES(?,?,?,'RESERVED')").run(record.slot+100,profile,token);
+  assert.equal(await collect(compatOpts(opts,3)),'held');assert.deepEqual(compatRows(opts.file),before);
+  db.exec('BEGIN');const insert=db.prepare("INSERT INTO dream_pilot_slots_v2 VALUES(?,?,?,'EXHAUSTED')");for(let i=0;i<4097;i++)insert.run(record.slot+1000+i,profile,token);db.exec('COMMIT');
+  assert.throws(()=>readDreamCounts(opts.file,opts.head),/DREAM_PILOT_HISTORY_UNKNOWN/);
+  assert.equal(await collect(compatOpts(opts,3)),'held');assert.deepEqual(compatRows(opts.file),before);
+ }finally{db.close()}
+});
+test('loss of genuine typed side-table is held both before reservation and between final observation and save',async t=>{
+ const opts=await setup(t);await collect(opts);const record=compassFixtureRecord(opts,1);insertCompatFixture(opts.file,record);
+ const before=compatRows(opts.file),o=compatOpts(opts,3);let calls=0;
+ assert.equal(await collect({...o,check:async()=>{
+   if(++calls===2){const db=new DatabaseSync(opts.file);try{db.exec('DROP TABLE dream_pilot_slots_v2')}finally{db.close()}}
+   return snapshot(o.now());
+ }}),'held');
+ const after=compatRows(opts.file);
+ assert.deepEqual(after.slice(0,before.length),before);assert.equal(after.at(-1).slot,Math.floor(o.now()/COMPAT_PERIOD));assert.equal(after.at(-1).identity,null);assert.equal(after.at(-1).record,null);
+ assert.throws(()=>readDreamCounts(opts.file,opts.head),/DREAM_PILOT_HISTORY_UNKNOWN/);
+ assert.equal(await collect(compatOpts(opts,4)),'held');assert.deepEqual(compatRows(opts.file),after);
+});
+
+test('counterfeit ideas table without exact primary and unique identity constraints cannot enter compatibility contract',async t=>{
+ const opts=await setup(t);const db=new DatabaseSync(opts.file);
+ try{db.exec('CREATE TABLE ideas(slot INTEGER,identity TEXT,record TEXT)')}finally{db.close()}
+ assert.equal(await collect(opts),'held');
+ assert.throws(()=>readDreamCounts(opts.file,opts.head),/DREAM_PILOT_HISTORY_UNKNOWN/);
+ assert.deepEqual(compatRows(opts.file),[]);
+});
+test('oversized side metadata is refused without returning or parsing it',async t=>{
+ const opts=await setup(t);await collect(opts);const record=compassFixtureRecord(opts,1);insertCompatFixture(opts.file,record);
+ const db=new DatabaseSync(opts.file);try{db.prepare('UPDATE dream_pilot_slots_v2 SET token=? WHERE slot=?').run('x'.repeat(20000),record.slot)}finally{db.close()}
+ const before=compatRows(opts.file);assert.equal(await collect(compatOpts(opts,3)),'held');
+ assert.throws(()=>readDreamCounts(opts.file,opts.head),/DREAM_PILOT_HISTORY_UNKNOWN/);
+ assert.deepEqual(compatRows(opts.file),before);
+});
+
+test('a typed owner tagging a legacy reservation during final check prevents both save and null-row cleanup',async t=>{
+ for(const [existingTable,admittedFinal] of [[true,true],[false,true],[true,false],[false,false]]){
+  const opts=await setup(t);await collect(opts);
+  const atIndex=existingTable?3:1;
+  if(existingTable)insertCompatFixture(opts.file,compassFixtureRecord(opts,1));
+  const o=compatOpts(opts,atIndex),slot=Math.floor(o.now()/COMPAT_PERIOD);let calls=0;
+  assert.equal(await collect({...o,check:async()=>{
+   if(++calls!==2)return snapshot(o.now());
+   const db=new DatabaseSync(opts.file);
+   try{
+    if(!existingTable)db.exec("CREATE TABLE dream_pilot_slots_v2(slot INTEGER PRIMARY KEY, profile TEXT NOT NULL, token TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('RESERVED','SAVED','EXHAUSTED','DUPLICATE')))");
+    db.prepare("INSERT INTO dream_pilot_slots_v2 VALUES(?,?,?,'RESERVED')").run(slot,'stephanos.dream-pilot-profile.v2:cylinder-compass-wayfinding','12345678-1234-4123-8123-1234567890af');
+   }finally{db.close()}
+   return admittedFinal?snapshot(o.now()):null;
+  }}),'held');
+  assert.equal(calls,2);
+  const db=new DatabaseSync(opts.file,{readOnly:true});try{
+   const row=db.prepare('SELECT * FROM ideas WHERE slot=?').get(slot);assert.equal(row.identity,null);assert.equal(row.record,null);
+   assert.equal(db.prepare('SELECT state FROM dream_pilot_slots_v2 WHERE slot=?').get(slot).state,'RESERVED');
+  }finally{db.close()}
+ }
 });
