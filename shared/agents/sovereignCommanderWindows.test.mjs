@@ -15,6 +15,7 @@ const coreDaemon = await readFile(new URL('../../scripts/stephanos-core-daemon.m
 test('boot recovery installers parse with the Windows PowerShell used by the bootstrap', { skip: process.platform !== 'win32' }, () => {
   const paths = [
     'install-sovereign-commander.ps1',
+    'install-openclaw-history-reader.ps1',
     'install-sovereign-boot-daemon-tasks-elevated.ps1',
     'install-battle-bridge-recovery-mesh.ps1',
     'stephanos-core-process-observation.ps1',

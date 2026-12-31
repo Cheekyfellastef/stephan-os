@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { lstatSync, realpathSync, readFileSync } from 'node:fs';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { readFile, open, lstat, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -45,6 +46,34 @@ function text(value) {
 
 export { projectGoalBuilderChildBlockerV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
 
+const READER_INSTALL_ID = 'install-openclaw-history-reader';
+const READER_WRAPPER_PIN = '3e4d48f04c495067d3ae550177a2ee0c262d7b6e8a190504a2ac41c808f71137';
+
+export function readerInstallPlanMatchesV1(plan, root, current) {
+  try {
+    const file = resolve(root, 'scripts', 'windows', 'install-openclaw-history-reader.ps1');
+    const args = ['-NoProfile', '-NonInteractive', '-File', file, '-ExpectedMain', current];
+    if (typeof current !== 'string' || !/^[a-f0-9]{40}$/.test(current)
+        || plan?.expectedMain !== current || plan.processId !== READER_INSTALL_ID
+        || plan.kind !== 'fixed-process' || plan.timeoutMs !== 180000
+        || plan.executable !== 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+        || !Array.isArray(plan.args) || plan.args.length !== args.length
+        || args.some((value, index) => value !== plan.args[index])) return false;
+    const info = lstatSync(file);
+    return info.isFile() && info.nlink === 1 && info.size <= 16384 && realpathSync.native(file) === file
+      && createHash('sha256').update(readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).digest('hex') === READER_WRAPPER_PIN;
+  } catch { return false; }
+}
+
+export function readerInstallSettledV1(result) {
+  const x = result?.structuredContent;
+  if (typeof x?.stdout !== 'string' || x.signal || x.errorCode || x.stderr) return false;
+  const marker = x.stdout.trim();
+  return (result.ok === true && x.status === 0 && marker === 'READER_INSTALL_V1=SOURCE_INSTALLED')
+    || (result.ok === false && x.status === 22
+      && /^READER_INSTALL_V1=(OWNER_REQUIRED|RELEASE_REQUIRED|STAGE_REQUIRED|PREFLIGHT_FAILED)$/.test(marker));
+}
+
 export function reviewerProbePlanMatchesV1(plan, repoRoot, current) {
   return typeof current === 'string' && /^[a-f0-9]{40}$/.test(current)
     && plan?.processId === 'reviewer-install-preflight' && plan.expectedMain === current
@@ -61,6 +90,7 @@ export function classifySovereignMaintenanceExecutionRouteV1(
   const actionId = text(processId);
   if (!nativeWindows) return 'DIRECT_CHILD';
   if (fixedRuntimeMaintenanceActionQualifiedV1(actionId)) return 'FIXED_RUNTIME';
+  if (actionId === READER_INSTALL_ID) return 'OWNED_READER_INSTALL';
   if (actionId === 'reviewer-install-preflight') return 'OWNED_REVIEWER_SOURCE_PROBE';
   if (actionId === 'sovereign-windows-reviewer-calibration') return 'DIRECT_CHILD_REVIEWER';
   return 'BLOCKED_UNQUALIFIED';
@@ -251,6 +281,10 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
     const maintenanceRoute = classifySovereignMaintenanceExecutionRouteV1(
       command?.plan?.processId, { nativeWindows },
     );
+    const readerInstall = command?.plan?.processId === READER_INSTALL_ID;
+    if (readerInstall && (maintenanceRoute !== 'OWNED_READER_INSTALL' || !custodyStore
+        || !readerInstallPlanMatchesV1(command.plan, repoRoot, continuationSource())))
+      return prelaunchBlocked('READER_INSTALL_CUSTODY_OR_SOURCE_UNPROVEN');
     if (maintenanceRoute === 'BLOCKED_UNQUALIFIED')
       return prelaunchBlocked('FIXED_RUNTIME_PROFILE_NOT_QUALIFIED');
     // The existing owner retains reservation, timeout and terminal custody.
@@ -332,9 +366,9 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
       // descendant custody. No caller retry or timer clears this hold.
       const execution = result?.structuredContent;
       const provenPreExecutionDenial = isProvenSovereignWindowsReviewerPreExecutionDenialV1(command, result);
-      if (!provenPreExecutionDenial
+      if ((readerInstall && !readerInstallSettledV1(result)) || (!provenPreExecutionDenial
           && sovereignMaintenanceCustodyUnprovenV1(execution,
-            readSovereignMaintenanceTerminalReceiptV1(execution?.stdout, command?.plan?.processId), command?.plan?.processId)) {
+            readSovereignMaintenanceTerminalReceiptV1(execution?.stdout, command?.plan?.processId), command?.plan?.processId))) {
         state.timeoutCustodyHeld = true;
         state.lastOk = false;
         state.lastBlocker = SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER;

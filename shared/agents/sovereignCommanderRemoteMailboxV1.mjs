@@ -357,6 +357,7 @@ export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS = Object.freeze([
   UI_HEALTH_SNAPSHOT_ACTION,
   'publish-controller-activity',
   'repair-ui-4173',
+  'install-openclaw-history-reader',
   'reviewer-install-preflight',
   SPATIAL_PREPARE_ACTION,
   'restart-stephanos-runtime',
@@ -690,7 +691,7 @@ function sovereignCommanderRepairEnvelopeRequired(command = {}) {
 }
 
 export function sovereignCommanderRemoteNetworkTimeoutMs(command = {}, requestedTimeoutMs) {
-  const fallbackMs = [SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight'].includes(command.remoteAction)
+  const fallbackMs = [SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight', 'install-openclaw-history-reader'].includes(command.remoteAction)
     ? SOVEREIGN_SPATIAL_PREPARE_NETWORK_TIMEOUT_MS
     : sovereignCommanderRepairEnvelopeRequired(command)
       ? SOVEREIGN_COMMANDER_REMOTE_REPAIR_NETWORK_TIMEOUT_MS
@@ -3000,6 +3001,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
       actionId === 'status'
       || actionId === GOVERNOR_OBSERVER_ACTION
       || actionId === PRESERVE_DAEMON
+      || actionId === 'install-openclaw-history-reader'
       || actionId === 'reviewer-install-preflight'
       || actionId === SPATIAL_PREPARE_ACTION
       || actionId === 'sovereign-windows-reviewer-calibration'
@@ -4767,8 +4769,8 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
           }
           : shape.command.remoteAction === 'sovereign-windows-reviewer-calibration'
             ? { actionId: shape.command.remoteAction, reviewIdentity: shape.command.reviewIdentity }
-            : shape.command.remoteAction === 'reviewer-install-preflight'
-              ? { actionId: 'reviewer-install-preflight', expectedMain: shape.expectedHead }
+            : ['reviewer-install-preflight', 'install-openclaw-history-reader'].includes(shape.command.remoteAction)
+              ? { actionId: shape.command.remoteAction, expectedMain: shape.expectedHead }
             : shape.command.remoteAction === SPATIAL_PREPARE_ACTION
               ? { actionId: SPATIAL_PREPARE_ACTION, expectedMain: shape.expectedHead }
             : { actionId: shape.command.remoteAction },
@@ -4776,6 +4778,29 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
   }, sessionId);
   if (!actionCall.ok) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_MAINTENANCE_FAILED', { status: actionCall.status });
+  }
+  if (shape.command.remoteAction === 'install-openclaw-history-reader') {
+    const envelope = findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);
+    const remoteAction = shape.command.remoteAction;
+    const execution = envelope?.structuredContent;
+    const marker = typeof execution?.stdout === 'string' ? execution.stdout.trim() : '';
+    const blocked = /^READER_INSTALL_V1=(OWNER_REQUIRED|RELEASE_REQUIRED|STAGE_REQUIRED|PREFLIGHT_FAILED)$/.exec(marker);
+    const target = envelope?.command?.plan?.processId === remoteAction
+      && envelope.command.plan.expectedMain === shape.expectedHead
+      && !execution?.signal && !execution?.errorCode;
+    if (target && blocked && execution.status === 22 && envelope.ok === false)
+      return fail('READER_INSTALL_' + blocked[1], { remoteAction, publicReceiptSafe: true });
+    if (!target || envelope.ok !== true || execution?.status !== 0
+        || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+        || typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash)
+        || marker !== 'READER_INSTALL_V1=SOURCE_INSTALLED')
+      return fail('READER_INSTALL_UNKNOWN_NO_REPLAY', { remoteAction, publicReceiptSafe: true });
+    const result = Object.freeze({ ok: true, finalVerdict: 'READER_SOURCE_INSTALLED_LIVE_UNPROVEN',
+      remoteAction, sourceHead: shape.expectedHead, processId: remoteAction, status: 0,
+      proofHash: envelope.proofHash, liveVerified: false, publicReceiptSafe: true, secretMaterialReturned: false,
+      vendorMeterRequired: false, arbitraryShellAllowed: false, mergeAuthority: false, pcRestartAuthority: false });
+    return Object.freeze({ ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
+      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION, requestId: text(shape.command.requestId), result });
   }
   if (shape.command.remoteAction === 'reviewer-install-preflight') {
     const envelope = findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);
