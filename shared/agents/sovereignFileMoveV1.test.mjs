@@ -590,3 +590,251 @@ test('a lost Windows transfer receipt remains UNKNOWN without a second attempt',
     await assert.rejects(lstat(source), { code: 'ENOENT' });
   });
 });
+
+// Private Windows interruption controls. Production C#/PowerShell are byte
+// pinned and unchanged. Only this test's child receives an instrumented copy;
+// a checkpoint cannot be selected via the real private move arguments.
+const TRANSFER_NATIVE_SHA = '589e7593a274811102d788f137a3953c497ce266e7ac30de8e07663a22ee15b9';
+const TRANSFER_SCRIPT_SHA = '3ab70cd9aef575650851f69f72284bf933ec5e7a35a9e60c817ed967cb5879ca';
+const TRANSFER_CHECKPOINTS = Object.freeze({
+  CREATED_EMPTY: Object.freeze({
+    anchor: '            Budget();\n            if (data.Length > 0 && (!WriteFile(target, data,',
+    insertAt: 'before', expected: 'empty',
+  }),
+  // This one fixture-only short write proves preservation of a genuinely
+  // partial new target; it is not an observation of the original single write.
+  PARTIAL_FIXTURE_WRITE: Object.freeze({
+    anchor: '            Budget();\n            if (data.Length > 0 && (!WriteFile(target, data,',
+    insertAt: 'before', expected: 'partial', partial: true,
+  }),
+  VERIFIED_TARGET: Object.freeze({
+    anchor: '            bytesRead += data.Length;\n            if (ObserveHash(original, sourceCanonical) != expectedHash)',
+    insertAt: 'after-first-line', expected: 'both',
+  }),
+  BEFORE_DISPOSITION: Object.freeze({
+    anchor: '            Stage = "RETIRE_SOURCE";\n            int disposition = 1;',
+    insertAt: 'after-first-line', expected: 'both',
+  }),
+  AFTER_SOURCE_CLOSE: Object.freeze({
+    anchor: '            source.Dispose();\n            Stage = "POSTCONDITION";',
+    insertAt: 'after-first-line', expected: 'target-only',
+  }),
+});
+function replaceUniqueTransferFixture(text, old, replacement) {
+  assert.equal(text.split(old).length, 2, 'exact fixture anchor must occur once');
+  return text.replace(old, replacement);
+}
+function transferFixtureSource(stage, original) {
+  assert.ok(Object.hasOwn(TRANSFER_CHECKPOINTS, stage));
+  assert.equal(digest(original), TRANSFER_NATIVE_SHA);
+  const descriptor = TRANSFER_CHECKPOINTS[stage];
+  const text = original.toString('utf8');
+  assert.equal(Buffer.from(text, 'utf8').equals(original), true);
+  // Keep the pause strictly in the fixture child. If the parent fails to
+  // cancel at this boundary, abort this synthetic operation; never continue.
+  const partial = descriptor.partial ? [
+    '            byte[] prefix = new byte[data.Length / 2];',
+    '            Array.Copy(data, prefix, prefix.Length);',
+    '            if (!WriteFile(target, prefix, (uint)prefix.Length, out count, IntPtr.Zero) || count != prefix.Length)',
+    '                throw new InvalidOperationException("FIXTURE_PARTIAL_WRITE_FAILED");',
+    '            if (!FlushFileBuffers(target)) throw new InvalidOperationException("FIXTURE_PARTIAL_FLUSH_FAILED");',
+  ].join('\n') + '\n' : '';
+  const pause = partial + '            FixturePause("SOVEREIGN_TRANSFER_FIXTURE_CHECKPOINT:' + stage + '");\n';
+  const pauseMethod = [
+    '    static void FixturePause(string marker) {',
+    '        Console.Error.WriteLine(marker); Console.Error.Flush();',
+    '        System.Threading.Thread.Sleep(15000);',
+    '        Console.Error.WriteLine("SOVEREIGN_TRANSFER_FIXTURE_FALLBACK"); Console.Error.Flush();',
+    '        throw new InvalidOperationException("FIXTURE_CHECKPOINT_NOT_CANCELLED");',
+    '    }',
+    '',
+  ].join('\n');
+  const anchor = descriptor.anchor;
+  const at = descriptor.insertAt === 'after-first-line' ? anchor.indexOf('\n') + 1 : 0;
+  const instrumented = replaceUniqueTransferFixture(text, anchor, anchor.slice(0, at) + pause + anchor.slice(at));
+  return replaceUniqueTransferFixture(instrumented, '    Receipt Transfer() {', pauseMethod + '    Receipt Transfer() {');
+}
+
+test('transfer interruption instrumentation is fixed, byte-pinned and fixture-only', () => {
+  const original = readFileSync(new URL('../../scripts/windows/SovereignFileMoveV1.cs', import.meta.url));
+  const script = readFileSync(new URL('../../scripts/windows/sovereign-move-file.ps1', import.meta.url));
+  assert.equal(digest(script), TRANSFER_SCRIPT_SHA);
+  for (const stage of Object.keys(TRANSFER_CHECKPOINTS)) {
+    const instrumented = transferFixtureSource(stage, original);
+    assert.notEqual(digest(instrumented), TRANSFER_NATIVE_SHA);
+    assert.equal(instrumented.split('SOVEREIGN_TRANSFER_FIXTURE_CHECKPOINT:' + stage).length, 2);
+    assert.equal(instrumented.includes('FIXTURE_PARTIAL_WRITE_FAILED'), stage === 'PARTIAL_FIXTURE_WRITE');
+    assert.equal(instrumented.includes('FIXTURE_CHECKPOINT_NOT_CANCELLED'), true);
+    assert.equal(instrumented.split('SOVEREIGN_TRANSFER_FIXTURE_FALLBACK').length, 2);
+  }
+  assert.throws(() => transferFixtureSource('UNKNOWN', original));
+  assert.throws(() => transferFixtureSource('CREATED_EMPTY', Buffer.concat([original, Buffer.from(' ')])));
+  assert.equal(digest(readFileSync(new URL('../../scripts/windows/SovereignFileMoveV1.cs', import.meta.url))), TRANSFER_NATIVE_SHA);
+});
+
+function observeTransferFixtureStderr(marker, abort) {
+  let markerCount = 0, unexpectedMarker = false, fallback = false, overflow = false, buffered = '', stderrBytes = 0;
+  const observeLine = line => {
+    if (line === 'SOVEREIGN_TRANSFER_FIXTURE_FALLBACK') fallback = true;
+    if (!line.startsWith('SOVEREIGN_TRANSFER_FIXTURE_CHECKPOINT:')) return;
+    if (line !== marker) { unexpectedMarker = true; return; }
+    markerCount++;
+    if (markerCount === 1) abort();
+  };
+  return Object.freeze({
+    ingest(chunk) {
+      stderrBytes += chunk.length;
+      if (stderrBytes > 16384) { overflow = true; return; }
+      buffered += chunk.toString('utf8');
+      let newline;
+      while ((newline = buffered.indexOf('\n')) >= 0) {
+        const line = buffered.slice(0, newline).replace(/\r$/, '');
+        buffered = buffered.slice(newline + 1);
+        observeLine(line);
+      }
+    },
+    snapshot() {
+      return { markerCount, unexpectedMarker, fallback, overflow,
+        incomplete: buffered.includes('SOVEREIGN_TRANSFER_FIXTURE_') };
+    },
+  });
+}
+test('fixture cancellation parser counts all complete markers and rejects natural fallback or malformed terminal evidence', () => {
+  const marker = 'SOVEREIGN_TRANSFER_FIXTURE_CHECKPOINT:CREATED_EMPTY';
+  let aborts = 0;
+  const observation = observeTransferFixtureStderr(marker, () => { aborts++; });
+  const ingest = text => observation.ingest(Buffer.from(text));
+  ingest(marker.slice(0, 12)); assert.equal(aborts, 0);
+  ingest(marker.slice(12) + '\r\n'); assert.equal(aborts, 1);
+  assert.equal(observation.snapshot().markerCount, 1);
+  ingest(marker + '\n'); assert.equal(aborts, 1); assert.equal(observation.snapshot().markerCount, 2);
+  ingest('SOVEREIGN_TRANSFER_FIXTURE_CHECKPOINT:OTHER\n');
+  ingest('SOVEREIGN_TRANSFER_FIXTURE_FALLBACK\n');
+  ingest(marker); // no complete line: no second abort
+  assert.deepEqual(observation.snapshot(), { markerCount: 2,unexpectedMarker:true,fallback:true,overflow:false,incomplete:true });
+  observation.ingest(Buffer.alloc(16385));
+  assert.equal(observation.snapshot().overflow, true);
+});
+
+for (const stage of Object.keys(TRANSFER_CHECKPOINTS)) test('Windows interrupted transfer retains observed endpoint state: ' + stage, WINDOWS, async () => {
+  const original = readFileSync(new URL('../../scripts/windows/SovereignFileMoveV1.cs', import.meta.url));
+  const script = readFileSync(new URL('../../scripts/windows/sovereign-move-file.ps1', import.meta.url));
+  assert.equal(digest(script), TRANSFER_SCRIPT_SHA);
+  const bytes = Buffer.from('fixture-only content for interruption and recovery');
+    // Do not use withDirectory: a failed/unknown fixture must not
+    // automatically delete either endpoint. Clean only after observation.
+    const root = await mkdtemp(join(homedir(), 'sovereign-transfer-interrupt-'));
+    const targetDir = join(root, 'target'); await mkdir(targetDir);
+    const rootBefore = await lstat(root, { bigint: true });
+    const dirBefore = await lstat(targetDir, { bigint: true });
+    const source = join(root, 'fixture.txt'), destination = join(targetDir, 'fixture.txt');
+    await writeFile(source, bytes, { flag: 'wx' });
+    const sourceBefore = await lstat(source, { bigint: true });
+    const request = { source, destination, expectedSha256: digest(bytes), verifiedContentTransfer: true };
+    const fixtureSource = transferFixtureSource(stage, original);
+    const fixtureSha = digest(fixtureSource);
+    const fixtureScript = replaceUniqueTransferFixture(script.toString('utf8'), TRANSFER_NATIVE_SHA, fixtureSha);
+    const controller = new AbortController();
+    const marker = 'SOVEREIGN_TRANSFER_FIXTURE_CHECKPOINT:' + stage;
+    let calls = 0, observedInput = false, closePromise, killCount = 0, killReturned = false;
+    const observation = observeTransferFixtureStderr(marker, () => controller.abort());
+    const result = await move(request, { signal: controller.signal, spawnFn(executable, args, options) {
+      calls++;
+      // Fail closed before spawn if the real adapter no longer supplies the
+      // exact pinned script. No arbitrary executable or path is accepted.
+      assert.equal(executable, POWERSHELL);
+      assert.equal(options.shell, false);
+      assert.equal(Buffer.from(args.at(-1), 'base64').toString('utf16le'), script.toString('utf8'));
+      const child = spawn(executable, [...args.slice(0, -1), Buffer.from(fixtureScript, 'utf16le').toString('base64')], options);
+      closePromise = new Promise(resolve => child.once('close', (status, signal) => resolve({ status, signal })));
+      const kill = child.kill.bind(child);
+      child.kill = (...args) => {
+        killCount++; killReturned = kill(...args); return killReturned;
+      };
+      const end = child.stdin.end.bind(child.stdin);
+      child.stdin.end = input => {
+        // Capture the real adapter payload exactly once. Replace only the
+        // byte-pinned native source with this test's in-memory source copy.
+        let captured;
+        try { captured = JSON.parse(input); } catch { return end('{}'); }
+        if (observedInput || !captured || typeof captured.nativeSource !== 'string' || digest(captured.nativeSource) !== TRANSFER_NATIVE_SHA
+            || captured.source !== source || captured.destination !== destination
+            || captured.expectedSha256 !== request.expectedSha256 || captured.verifiedContentTransfer !== true
+            || Object.keys(captured).sort().join('|') !== 'destination|expectedSha256|nativeSource|source|verifiedContentTransfer')
+          return end('{}');
+        observedInput = true;
+        return end(JSON.stringify({ ...captured, nativeSource: fixtureSource }));
+      };
+      child.stderr.on('data', chunk => observation.ingest(chunk));
+      return child;
+    } });
+    assert.ok(closePromise, 'fixture process admitted');
+    let closeTimer, terminal;
+    try {
+      terminal = await Promise.race([closePromise, new Promise((_, reject) => {
+        closeTimer = setTimeout(() => reject(Error('FIXTURE_CLOSE_UNPROVEN')), 3000);
+      })]);
+    } finally { clearTimeout(closeTimer); } // Observe actual close; UNKNOWN alone is insufficient.
+    assert.equal(observedInput, true);
+    assert.equal(calls, 1);
+    assert.deepEqual(observation.snapshot(), { markerCount:1,unexpectedMarker:false,fallback:false,overflow:false,incomplete:false });
+    assert.equal(killCount, 1); assert.equal(killReturned, true);
+    assert.deepEqual(terminal, { status: null, signal: 'SIGTERM' });
+    assert.equal(result.ok, false); assert.equal(result.blocker, 'SOVEREIGN_MOVE_CANCELLED');
+    assert.equal(result.mutationState, 'UNKNOWN'); assert.equal(result.retryAllowed, false);
+    const expected = TRANSFER_CHECKPOINTS[stage].expected;
+    const target = await readFile(destination);
+    const observedTarget = await lstat(destination, { bigint: true });
+    assert.ok(observedTarget.isFile() && !observedTarget.isSymbolicLink());
+    assert.equal(observedTarget.dev, sourceBefore.dev);
+    assert.notEqual(observedTarget.ino, sourceBefore.ino);
+    const exists = expected !== 'target-only';
+    if (exists) {
+      const observedSource = await lstat(source, { bigint: true });
+      assert.equal(observedSource.ino, sourceBefore.ino);
+      assert.equal(observedSource.dev, sourceBefore.dev);
+      assert.deepEqual(await readFile(source), bytes);
+    } else await assert.rejects(lstat(source), { code: 'ENOENT' });
+    const expectedBytes = expected === 'empty' ? Buffer.alloc(0)
+      : expected === 'partial' ? bytes.subarray(0, Math.floor(bytes.length / 2)) : bytes;
+    assert.deepEqual(target, expectedBytes);
+    // A new exclusive open of each observed existing endpoint establishes
+    // the fixture child released its retained file handles. This is fixed
+    // test data, not an exposed private tool or production recovery.
+    const exclusive = String.raw`
+$ErrorActionPreference='Stop'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+foreach($p in $r.paths){
+ $h=[IO.File]::Open($p,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+ try { if(!$h.CanRead){throw 'FIXTURE_HANDLE_UNPROVEN'} } finally {$h.Dispose()}
+}
+'FIXTURE_HANDLES_RELEASED'
+`;
+    const handles = spawnSync(POWERSHELL, ['-NoProfile','-NonInteractive','-EncodedCommand',
+      Buffer.from(exclusive,'utf16le').toString('base64')],{
+      input:JSON.stringify({paths:exists?[source,destination]:[destination]}),
+      encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:4096,
+    });
+    assert.equal(handles.error,undefined);
+    assert.equal(handles.status,0);
+    assert.equal(handles.stdout.trim(),'FIXTURE_HANDLES_RELEASED');
+    // An explicit disposable-fixture recovery rehearsal after a verified
+    // target-only state uses the original, uninstrumented move route with a
+    // fresh reverse request. No replay or cleanup on the uncertain operation.
+    if (!exists) {
+      const recovered = await move({ source: destination, destination: source,
+        expectedSha256: digest(bytes), verifiedContentTransfer: true });
+      assert.equal(recovered.ok, true, JSON.stringify(recovered));
+      assert.deepEqual(await readFile(source), bytes);
+      await assert.rejects(lstat(destination), { code: 'ENOENT' });
+    }
+    // Preserve these synthetic fixture endpoints after exact observations and
+    // any explicit recovery. No fixture cleanup is inferred from UNKNOWN;
+    // independent CI/fixture ownership can retain or retire the scratch data.
+    for (const [path, prior] of [[root,rootBefore],[targetDir,dirBefore]]) {
+      const now = await lstat(path,{bigint:true});
+      assert.ok(now.isDirectory() && !now.isSymbolicLink());
+      assert.equal(now.dev,prior.dev); assert.equal(now.ino,prior.ino);
+    }
+    // No auto-cleanup, even for fixture-owned names.
+});
