@@ -113,3 +113,39 @@ test('unsupported synthetic emissive material refuses',()=>{const s=inspectSynth
 test('unsupported synthetic alpha mode refuses',()=>{const s=inspectSynthetic(syntheticGlb(doc=>{doc.materials[0].alphaMode='BLEND'}));assert.equal(s.status,'DRAFT_MESH_FORMAT_REJECTED');assert.equal(s.error,'UNSUPPORTED_STATIC_MATERIAL_OR_SCENE_DATA');});
 test('synthetic degenerate face refuses',()=>{const s=inspectSynthetic(syntheticGlb(()=>{},(d,{pBytes,nBytes})=>{d.setUint16(pBytes+nBytes,d.getUint16(pBytes+nBytes+2,true),true)}));assert.equal(s.status,'DRAFT_MESH_FORMAT_REJECTED');assert.equal(s.error,'DEGENERATE_TRIANGLE');});
 test('synthetic nonunit normal refuses',()=>{const s=inspectSynthetic(syntheticGlb(()=>{},(d,{pBytes})=>d.setFloat32(pBytes,99,true)));assert.equal(s.status,'DRAFT_MESH_FORMAT_REJECTED');assert.equal(s.error,'METRIC_OR_NORMAL_INVALID');});
+
+// Strict source-only layout hold: duplicate raw fields and overlapping semantic
+// byte ranges are rejected before the ordinary shared companion parser.
+function strictParts(raw){const dv=new DataView(raw),jl=dv.getUint32(12,true),at=20+jl;return {doc:JSON.parse(new TextDecoder().decode(new Uint8Array(raw,20,jl))),bin:new Uint8Array(raw,at+8)};}
+function strictPack(doc,bin,rawJson){const j=rawJson??JSON.stringify(doc),jb=new TextEncoder().encode(j),n=(jb.length+3)&~3,bn=(bin.length+3)&~3,out=new Uint8Array(28+n+bn),d=new DataView(out.buffer);d.setUint32(0,0x46546c67,true);d.setUint32(4,2,true);d.setUint32(8,out.length,true);d.setUint32(12,n,true);d.setUint32(16,0x4e4f534a,true);out.fill(32,20,20+n);out.set(jb,20);d.setUint32(20+n,bn,true);d.setUint32(24+n,0x004e4942,true);out.set(bin,28+n);return out;}
+function strictEditRaw(fn){const p=strictParts(syntheticGlb().buffer);return strictPack(p.doc,p.bin,fn(JSON.stringify(p.doc)));}
+function strictEditDoc(fn){const p=strictParts(syntheticGlb().buffer);fn(p.doc);return strictPack(p.doc,p.bin);}
+function strictReject(data,reason){const result=inspectSynthetic(data);assert.equal(result.status,'DRAFT_MESH_FORMAT_REJECTED');assert.equal(result.error,reason);assert(Object.values(result.authority).every(v=>v===false));}
+test('strict raw root duplicate JSON key refused before ordinary parser',()=>strictReject(strictEditRaw(j=>j.replace('"scene":0','"scene":1,"scene":0')),'duplicate-json-key'));
+test('strict escaped equivalent duplicate key refused',()=>strictReject(strictEditRaw(j=>j.replace('"scene":0','"\\u0073cene":1,"scene":0')),'duplicate-json-key'));
+test('strict nested duplicate key refused',()=>strictReject(strictEditRaw(j=>j.replace('"roughnessFactor":0.6','"roughnessFactor":0.7,"roughnessFactor":0.6')),'duplicate-json-key'));
+test('strict nested escaped equivalent duplicate key refused',()=>strictReject(strictEditRaw(j=>j.replace('"roughnessFactor":0.6','"roughness\\u0046actor":0.7,"roughnessFactor":0.6')),'duplicate-json-key'));
+test('strict nonduplicate equivalent escaped key accepted',()=>assert.equal(inspectSynthetic(strictEditRaw(j=>j.replace('"scene":0','"\\u0073cene":0'))).status,'DRAFT_MESH_FORMAT_ONLY'));
+test('strict POSITION and NORMAL accessor alias refused',()=>strictReject(strictEditDoc(d=>{d.meshes[0].primitives[0].attributes.NORMAL=0}),'accessor-alias'));
+test('strict distinct accessors with shared buffer view refused',()=>strictReject(strictEditDoc(d=>{d.accessors[1].bufferView=0}),'buffer-view-alias'));
+test('strict distinct overlapping POSITION/NORMAL views refused',()=>strictReject(strictEditDoc(d=>{d.bufferViews[1].byteOffset=4}),'buffer-view-overlap'));
+test('strict distinct overlapping NORMAL/index views refused',()=>strictReject(strictEditDoc(d=>{d.bufferViews[2].byteOffset=d.bufferViews[1].byteOffset+4}),'buffer-view-overlap'));
+test('strict out-of-bounds used view refused',()=>strictReject(strictEditDoc(d=>{d.bufferViews[2].byteOffset=d.buffers[0].byteLength}),'binary-layout'));
+test('strict extra unclaimed buffer view refused',()=>strictReject(strictEditDoc(d=>{d.bufferViews.push({...d.bufferViews[0]})}),'binary-layout'));
+test('strict internal nonzero accessor offset refused',()=>strictReject(strictEditDoc(d=>{d.accessors[0].byteOffset=4}),'binary-layout'));
+// Concrete 8-byte overlapping layout independently demonstrated valid-looking
+// local normals. Translating position Y simultaneously changed original normal Z.
+function strictAlias(y){
+ const mesh=syntheticGlb(d=>{d.nodes[0].name='synthetic-alias';d.meshes[0].name='synthetic-alias';d.accessors[0].max[1]=.25;},(dv,{pBytes})=>{for(let k=4;k<pBytes;k+=12)dv.setFloat32(k,dv.getFloat32(k,true)===0?0:.25,true);});
+ const {doc,bin}=strictParts(mesh.buffer),[p,n,i]=doc.bufferViews,pb=p.byteLength,nb=n.byteLength,ib=i.byteLength,po=nb-8,io=po+pb,b=new Uint8Array(io+ib);
+ b.set(bin.subarray(n.byteOffset,n.byteOffset+nb),0);
+ const source=new DataView(bin.buffer,bin.byteOffset,bin.byteLength),target=new DataView(b.buffer);
+ for(let k=0;k<pb;k+=12){target.setFloat32(po+k,source.getFloat32(k,true)+1.300000011920929,true);target.setFloat32(po+k+4,source.getFloat32(k+4,true)+y,true);target.setFloat32(po+k+8,source.getFloat32(k+8,true),true);}
+ b.set(bin.subarray(i.byteOffset,i.byteOffset+ib),io);p.byteOffset=po;n.byteOffset=0;i.byteOffset=io;doc.buffers[0].byteLength=b.length;doc.accessors[0].min=[1,y,-.2];doc.accessors[0].max=[1.600000023841858,y+.25,.2];return strictPack(doc,b);
+}
+test('strict concrete eight-byte alias refuses valid-looking local and elevated mesh',()=>{
+ const local=strictAlias(0),elevated=strictAlias(.5),a=strictParts(local.buffer),b=strictParts(elevated.buffer);
+ const lastNormal=p=>[0,1,2].map(k=>new DataView(p.bin.buffer,p.bin.byteOffset,p.bin.byteLength).getFloat32(p.doc.bufferViews[1].byteLength-12+k*4,true));
+ assert.deepEqual(lastNormal(a),[0,1,0]);assert.deepEqual(lastNormal(b),[0,1,.5]);
+ strictReject(local,'buffer-view-overlap');strictReject(elevated,'buffer-view-overlap');
+});

@@ -13,6 +13,59 @@ const freeze=o=>Array.isArray(o)?Object.freeze(o.map(freeze)):o&&typeof o==='obj
 const sub=(a,b)=>a.map((x,i)=>x-b[i]);
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 const dot=(a,b)=>a.reduce((n,x,i)=>n+x*b[i],0);
+// Reject ambiguous raw JSON before the ordinary parser, including equivalent escaped keys.
+function parseUniqueJson(text){
+ let i=0,remaining=200000;
+ const atom=/(?:true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)/y;
+ const ws=()=>{while(i<text.length&&/[ \t\r\n]/.test(text[i]))i++};
+ function str(){
+  if(text[i]!=='"')throw Error('json-syntax');
+  const start=i++;
+  while(i<text.length){const c=text[i++];if(c==='"')return JSON.parse(text.slice(start,i));
+   if(c==='\\'){if(i>=text.length)throw Error('json-syntax');const e=text[i++];if(e==='u'){if(!/^[0-9a-fA-F]{4}$/.test(text.slice(i,i+4)))throw Error('json-syntax');i+=4;}else if(!'"\\/bfnrt'.includes(e))throw Error('json-syntax');}
+   else if(c.charCodeAt(0)<32)throw Error('json-syntax');
+  }throw Error('json-syntax');
+ }
+ function value(depth){
+  if(--remaining<0||depth>48)throw Error('json-budget');ws();const c=text[i];
+  if(c==='"'){str();return;}
+  if(c==='{'){
+   i++;ws();const keys=new Set();if(text[i]==='}'){i++;return;}
+   for(;;){ws();const k=str();if(keys.has(k))throw Error('duplicate-json-key');keys.add(k);ws();if(text[i++]!==':')throw Error('json-syntax');value(depth+1);ws();const close=text[i++];if(close==='}')return;if(close!==',')throw Error('json-syntax');}
+  }
+  if(c==='['){i++;ws();if(text[i]===']'){i++;return;}for(;;){value(depth+1);ws();const close=text[i++];if(close===']')return;if(close!==',')throw Error('json-syntax');}}
+  atom.lastIndex=i;const token=atom.exec(text);if(!token)throw Error('json-syntax');i=atom.lastIndex;
+ }
+ value(0);ws();if(i!==text.length)throw Error('json-syntax');return JSON.parse(text);
+}
+function staticBinaryLayout(doc,binLength){
+ if(!Array.isArray(doc.buffers)||doc.buffers.length!==1||!Number.isSafeInteger(doc.buffers[0]?.byteLength)||doc.buffers[0].byteLength<1||doc.buffers[0].byteLength>binLength||binLength-doc.buffers[0].byteLength>3||
+    !Array.isArray(doc.accessors)||doc.accessors.length!==3||!Array.isArray(doc.bufferViews)||doc.bufferViews.length!==3)throw Error('binary-layout');
+ const primitive=doc.meshes?.[0]?.primitives?.[0],ids=[primitive?.attributes?.POSITION,primitive?.attributes?.NORMAL,primitive?.indices];
+ if(ids.some(k=>!Number.isSafeInteger(k)||k<0||k>=3)||new Set(ids).size!==3)throw Error('accessor-alias');
+ const ranges=[];const views=new Set();let n;
+ for(let k=0;k<3;k++){
+  const a=doc.accessors[ids[k]],viewId=a?.bufferView;
+  if(!Number.isSafeInteger(viewId)||viewId<0||viewId>=3||views.has(viewId))throw Error('buffer-view-alias');views.add(viewId);
+  const v=doc.bufferViews[viewId],off=v?.byteOffset??0,width=k<2?(a.componentType===5126&&a.type==='VEC3'?12:0):a.type==='SCALAR'?({5121:1,5123:2,5125:4}[a.componentType]??0):0;
+  if(!width||a.sparse!==undefined||a.normalized!==undefined&&a.normalized!==false||a.byteOffset!==undefined&&a.byteOffset!==0||v.byteStride!==undefined||v.buffer!==0||!Number.isSafeInteger(a.count)||a.count<3||!Number.isSafeInteger(off)||off<0||off%Math.min(width,4)!==0||v.byteLength!==a.count*width||!Number.isSafeInteger(v.byteLength)||off+v.byteLength>doc.buffers[0].byteLength)throw Error('binary-layout');
+  if(k===0)n=a.count;else if(k===1&&a.count!==n||k===2&&a.count%3!==0)throw Error('binary-layout');
+  ranges.push([off,off+v.byteLength]);
+ }
+ ranges.sort((a,b)=>a[0]-b[0]);if(ranges.some((r,i)=>i>0&&r[0]<ranges[i-1][1]))throw Error('buffer-view-overlap');
+ return {a:doc.accessors[ids[0]],off:doc.bufferViews[doc.accessors[ids[0]].bufferView].byteOffset??0,n};
+}
+// Narrow static-only reader; callers own fixed private bytes, no world authority.
+export function parseUniqueStaticGlbLayout(b){
+ if(types.isProxy(b)||!types.isArrayBuffer(b)||Object.getPrototypeOf(b)!==ArrayBuffer.prototype||Reflect.ownKeys(b).length||getResizable?.call(b)||getLength.call(b)<32||getLength.call(b)>MAX)throw Error('byte-buffer');
+ const dv=new DataView(b),n=dv.getUint32(12,true);
+ if(dv.getUint32(0,true)!==0x46546c67||dv.getUint32(4,true)!==2||dv.getUint32(8,true)!==b.byteLength||n%4||dv.getUint32(16,true)!==0x4e4f534a||20+n+8>b.byteLength)throw Error('glb');
+ const doc=parseUniqueJson(new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array(b,20,n))),at=20+n,binLength=dv.getUint32(at,true);
+ if(dv.getUint32(at+4,true)!==0x004e4942||at+8+binLength!==b.byteLength||binLength%4)throw Error('glb');
+ const layout=staticBinaryLayout(doc,binLength);
+ return {doc,...layout,bin:new Uint8Array(b,at+8,binLength)};
+}
+const LAYOUT_ERRORS=new Set(['duplicate-json-key','json-budget','json-syntax','binary-layout','accessor-alias','buffer-view-alias','buffer-view-overlap','byte-buffer']);
 export function inspectStaticScultaDraft(bytes, expectedContentHash) {
  if(typeof expectedContentHash!=='string'||!SHA.test(expectedContentHash))return fail('EXPECTED_CONTENT_DIGEST_REQUIRED');
  // Reject active/cross-realm objects, shared/resizable buffers, and non-byte input.
@@ -22,7 +75,7 @@ export function inspectStaticScultaDraft(bytes, expectedContentHash) {
  const contentHash='sha256:'+createHash('sha256').update(new Uint8Array(copy)).digest('hex');
  if(contentHash!==expectedContentHash)return fail('CONTENT_DIGEST_MISMATCH');
  try{
-  const g=parseGLB(copy), dv=new DataView(copy),raw=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array(copy,20,dv.getUint32(12,true))));
+  const {doc:raw}=parseUniqueStaticGlbLayout(copy),g=parseGLB(copy);
   // Narrow literal profile: original static metre Y-up GLB, no extension/texture/animation/transform.
   if(raw.asset.extras?.sculta_unit!=='m'||raw.asset.extras?.sculta_yup!==true||raw.asset.extras?.sculta_version!=='0.4.7'||
      raw.extensions||raw.extensionsUsed||raw.animations||g.nodes.length!==1||g.meshes.length!==1||g.materials.length!==1||
@@ -59,5 +112,5 @@ export function inspectStaticScultaDraft(bytes, expectedContentHash) {
   for(const l of links){if(!l.size||[...l.values()].some(neighbors=>neighbors.size!==2))return fail('NONMANIFOLD_VERTEX_LINK');const start=l.keys().next().value,reached=new Set([start]),q=[start];while(q.length){for(const next of l.get(q.pop()))if(!reached.has(next)){reached.add(next);q.push(next)}}if(reached.size!==l.size)return fail('NONMANIFOLD_VERTEX_LINK');}
   const seen=new Set([0]),todo=[0];while(todo.length){for(const j of adjacency[todo.pop()])if(!seen.has(j)){seen.add(j);todo.push(j)}}if(seen.size!==vertices.length)return fail('SINGLE_COMPONENT_REQUIRED');
   return freeze({status:'DRAFT_MESH_FORMAT_ONLY',sourceContentHash:contentHash,byteLength:copy.byteLength,units:'metre',up:'Y',bounds,triangleCount:ix.length/3,indexedVertexCount:n,weldedVertexCount:vertices.length,edgeCount:edges.size,eulerCharacteristic:vertices.length-edges.size+ix.length/3,positiveSignedVolumeM3:volume,material:{baseColorFactor:color,metallicFactor:mat.metallicFactor,roughnessFactor:mat.roughnessFactor},assetRecord:null,region:null,order:null,lease:null,authority:ZERO_AUTHORITY});
- }catch{return fail('GLB_PARSER_OR_GEOMETRY_REFUSAL')}
+ }catch(error){return fail(LAYOUT_ERRORS.has(error?.message)?error.message:'GLB_PARSER_OR_GEOMETRY_REFUSAL')}
 }
