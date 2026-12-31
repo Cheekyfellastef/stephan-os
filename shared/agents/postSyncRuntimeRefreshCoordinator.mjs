@@ -650,6 +650,10 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/fixtures/sovereign-directory-package-fixture-v1.mjs',
   'scripts/windows/stephanos-core-absent-bootstrap.test.ps1',
   'scripts/windows/test-starfield-vr-telemetry-invocation.ps1',
+  // #3692 hosted inert fixtures; source adoption does not execute these scripts.
+  'scripts/windows/test-starfield-vr-button-two-splash-chain.ps1',
+  'scripts/windows/test-starfield-vr-meta-window-evidence.ps1',
+  'scripts/windows/test-starfield-vr-visual-identity-evidence.ps1',
   // Hosted protected-review and bounded reviewer entrypoints load afresh;
   // adoption neither runs inference nor grants review or merge authority.
   'scripts/protected-ready-review-lifecycle-v1.mjs',
