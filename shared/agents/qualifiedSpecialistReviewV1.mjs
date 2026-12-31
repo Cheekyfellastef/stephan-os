@@ -1268,6 +1268,49 @@ const lifeboatWhatIfTarget=Object.freeze({
 const lifeboatWhatIfSubject="#3905 one-time exact Lifeboat WhatIf refusal qualified Windows-authority specialist source review.";
 const lifeboatWhatIfStart=Date.parse('2026-12-31T19:40:56Z');
 const lifeboatWhatIfEnd=Date.parse('2027-01-01T19:40:56Z');
+// Exact #3621 Seed Canopy source review only; no native authority.
+const seedCanopyInventoryTarget=Object.freeze({
+  "prNumber": 3621,
+  "branch": "seed/3620-last-working-stephanos",
+  "sourceHead": "3a64719730f6b6827a09c5709c2724578ff109d9",
+  "qualificationBase": "90dd7c28274551a49f7d8f7d70cd08e4a6188dde",
+  "files": [
+    "shared/agents/postSyncRuntimeRefreshCoordinator.mjs",
+    "shared/agents/postSyncRuntimeRefreshCoordinator.test.mjs",
+    "shared/agents/starfieldVrOutcomeOwnershipSeedV1.test.mjs",
+    "shared/project/fixtures/seedCanopyCanonicalInventoryV1.vectors.json",
+    "shared/project/seedCanopyCanonicalInventoryV1.json",
+    "shared/project/seedGardenProjectionV1.mjs",
+    "shared/project/seedGardenProjectionV1.test.mjs",
+    "shared/runtime/upliftWorkspaceProjectionV1.mjs",
+    "shared/runtime/upliftWorkspaceProjectionV1.test.mjs",
+    "src/windows/Stephanos.SeedParallelCustody.Tests/CanonicalInventoryDerivationTests.cs"
+  ],
+  "paths": [
+    "src/windows/Stephanos.SeedParallelCustody.Tests/CanonicalInventoryDerivationTests.cs"
+  ]
+});
+const seedCanopyInventorySubject="#3621 one-time exact Seed Canopy canonical inventory qualified Windows-authority specialist source review.";
+const seedCanopyInventoryStart=Date.parse('2026-12-31T23:13:53Z');
+const seedCanopyInventoryEnd=Date.parse('2027-01-01T23:13:53Z');
+// Exact #3891 WMI property projection source review only; no native authority.
+const missionWorkerWmiTarget=Object.freeze({
+  "prNumber": 3891,
+  "branch": "dot/3709-mission-worker-cim-property-projection-20261231",
+  "sourceHead": "a85c32d8e0c784dabc2763b72103cc4a3bc46314",
+  "qualificationBase": "afff1c34e682291dee5bb4d90c777d02da82dff8",
+  "files": [
+    "scripts/battle-bridge-worker-watchdog-policy.test.mjs",
+    "scripts/mission-worker-probe-legacy-heartbeat.test.mjs",
+    "scripts/windows/probe-mission-orchestrator-worker-watchdog.ps1"
+  ],
+  "paths": [
+    "scripts/windows/probe-mission-orchestrator-worker-watchdog.ps1"
+  ]
+});
+const missionWorkerWmiSubject="#3891 one-time exact Mission Worker watchdog WMI projection qualified Windows-authority specialist source review.";
+const missionWorkerWmiStart=Date.parse('2026-12-31T21:46:38Z');
+const missionWorkerWmiEnd=Date.parse('2027-01-01T21:46:38Z');
 // Exact #3877 hosted Windows fixture source review only; no gameplay or installation authority.
 const starfieldFixtureTarget=Object.freeze({
   "prNumber": 3877,
@@ -1289,7 +1332,7 @@ const starfieldFixtureTarget=Object.freeze({
 const starfieldFixtureSubject="#3877 one-time exact hosted Starfield monitor fixture and cube arbitration qualified Windows-authority specialist source review.";
 const starfieldFixtureStart=Date.parse('2026-12-31T21:04:03Z');
 const starfieldFixtureEnd=Date.parse('2027-01-01T21:04:03Z');
-const targetFor = number => number === 3877 ? starfieldFixtureTarget : number === 3905 ? lifeboatWhatIfTarget : number === 3894 ? coreDiagnosticTarget : number === 3505 ? mobileInstallTarget : number === 3886 ? readerInstallTarget : number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const targetFor = number => number === 3621 ? seedCanopyInventoryTarget : number === 3891 ? missionWorkerWmiTarget : number === 3877 ? starfieldFixtureTarget : number === 3905 ? lifeboatWhatIfTarget : number === 3894 ? coreDiagnosticTarget : number === 3505 ? mobileInstallTarget : number === 3886 ? readerInstallTarget : number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -1304,6 +1347,22 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===seedCanopyInventoryTarget) {
+    if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    return ['@codex review','',seedCanopyInventorySubject,
+      "Perform a qualified Windows-authority specialist review: Review the complete exact-head diff across all ten paths, including fixed executable provenance, the exact C# test-only increase from sixteen to seventeen canonical vectors, added single-presence assertion and test rename, unchanged existing per-vector parity assertion and product build inclusion exclusion, byte-preserved six C1 U+0085 sequences, source-derived canonical inventory and existing guarded four resident refresh targets plus natural source adoption, exact inert fixture exemptions and fail-closed adjacent paths. Assess the complete original Seed Garden and uplift contracts; preserve all existing native custody, approval, identity, signing and installation boundaries. No actual native invocation, Core adoption, build completion or runtime commissioning is established.",
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      "Source review only. No native execution, administrator consent, process or task launch, signing, installation, rollback, merge or deployment authority."].join('\n');
+  }
+  if(target===missionWorkerWmiTarget) {
+    if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    return ['@codex review','',missionWorkerWmiSubject,
+      "Perform a qualified Windows-authority specialist review: Review the complete exact-head diff across all three paths, including fixed executable provenance, the exact four existing process properties PID, executable path, command line and birth time requested by the watchdog, preservation of existing native identity, launch, custody, receipt and fallback safeguards, and the direct hosted fixture invocation. No actual CPU savings or runtime adoption is established.",
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      "Source review only. No native execution, administrator consent, process or task launch, installation, merge or deployment authority."].join('\n');
+  }
   if(target===starfieldFixtureTarget) {
     if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
         JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
@@ -1463,6 +1522,8 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
 export function adjudicateFirstInstall(input) {
   const original=adjudicateQualifiedSpecialistReview({...input,codexRequired:false});
   const now=Date.now();
+  const seedCanopyInventory=input.prNumber===3621;
+  const missionWorkerWmi=input.prNumber===3891;
   const starfieldFixture=input.prNumber===3877;
   const lifeboatWhatIf=input.prNumber===3905;
   const coreDiagnostic=input.prNumber===3894;
@@ -1477,11 +1538,21 @@ export function adjudicateFirstInstall(input) {
   const commanderPolling=input.prNumber===3865;
   const coreObserver=input.prNumber===3864;
   const selector=input.prNumber===3858;
-  const windowStart=starfieldFixture?starfieldFixtureStart:lifeboatWhatIf?lifeboatWhatIfStart:coreDiagnostic?coreDiagnosticStart:mobileInstall?mobileInstallStart:readerInstall?readerInstallStart:correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
-  const windowEnd=starfieldFixture?starfieldFixtureEnd:lifeboatWhatIf?lifeboatWhatIfEnd:coreDiagnostic?coreDiagnosticEnd:mobileInstall?mobileInstallEnd:readerInstall?readerInstallEnd:correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
+  const windowStart=seedCanopyInventory?seedCanopyInventoryStart:missionWorkerWmi?missionWorkerWmiStart:starfieldFixture?starfieldFixtureStart:lifeboatWhatIf?lifeboatWhatIfStart:coreDiagnostic?coreDiagnosticStart:mobileInstall?mobileInstallStart:readerInstall?readerInstallStart:correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
+  const windowEnd=seedCanopyInventory?seedCanopyInventoryEnd:missionWorkerWmi?missionWorkerWmiEnd:starfieldFixture?starfieldFixtureEnd:lifeboatWhatIf?lifeboatWhatIfEnd:coreDiagnostic?coreDiagnosticEnd:mobileInstall?mobileInstallEnd:readerInstall?readerInstallEnd:correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
   if(!original.required || original.valid || !(now>=windowStart && now<windowEnd)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(seedCanopyInventory) {
+    if(!verifiedIntegration(input.integration,3621,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+seedCanopyInventorySubject)).length!==1) return original;
+  }
+  if(missionWorkerWmi) {
+    if(!verifiedIntegration(input.integration,3891,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+missionWorkerWmiSubject)).length!==1) return original;
+  }
   if(starfieldFixture) {
     if(!verifiedIntegration(input.integration,3877,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
@@ -1628,7 +1699,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
       !firstInstallRequest({...input, sourceHead:target.sourceHead,
-        ...((prNumber===3877 || prNumber===3905 || prNumber===3894 || prNumber===3505 || prNumber===3886 || prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
+        ...((prNumber===3621 || prNumber===3891 || prNumber===3877 || prNumber===3905 || prNumber===3894 || prNumber===3505 || prNumber===3886 || prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
   const cache = new Map();
   async function read(kind,id) {
     if (!gitId(id)) throw new Error('invalid Git object identity');
@@ -1698,6 +1769,26 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   try {
     const commits = await Promise.all([target.qualificationBase ?? qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
     const parents = commits[3].parents;
+    if (prNumber===3621) {
+      // Exact Seed Canopy source only; a direct policy-only child of the approved base.
+      const pinnedMain='90dd7c28274551a49f7d8f7d70cd08e4a6188dde';
+      const pinnedTree='d913085fa4beceba45f4d88d2a80dcd666aa09e1';
+      if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
+          commits[1].tree?.sha!=='256c360222896d5a1a02f4f2e37746dd566c9f1b' ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
+    }
+    if (prNumber===3891) {
+      // Exact WMI source only; a direct policy-only child of the approved base.
+      const pinnedMain='afff1c34e682291dee5bb4d90c777d02da82dff8';
+      const pinnedTree='773af7c7ee551edfb1327175cfae39ec2753e9fb';
+      if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
+          commits[1].tree?.sha!=='94ada3e1b963c2ab09023459cbbd250b1262c4d5' ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
+    }
     if (prNumber===3877) {
       // Exact one-time hosted fixture source; only a direct policy-only child.
       const pinnedMain='be97d840600d5517a3991fb3c2750a52ae3205d5';
