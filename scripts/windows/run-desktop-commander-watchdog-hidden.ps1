@@ -55,7 +55,9 @@ function Get-SovereignCommanderHealthContract {
 
 function Get-CommanderProcesses {
     return @(
-        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        # Request only the Node inventory fields used by the unchanged
+        # matcher. Keep both independent before/after lifecycle observations.
+        Get-CimInstance Win32_Process -Filter "Name='node.exe'" -Property Name,CommandLine -ErrorAction SilentlyContinue |
             Where-Object {
                 $_.Name -eq 'node.exe' -and
                 [string]$_.CommandLine -match 'desktop-commander' -and

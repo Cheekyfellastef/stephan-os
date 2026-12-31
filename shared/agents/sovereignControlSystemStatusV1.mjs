@@ -378,6 +378,31 @@ function projectGovernorObservation(value, source, inspectionStartedAtUtc) {
 
 // Accepts an inspection or an already-public receipt. Re-projecting a valid
 // public receipt is idempotent, so ledger/beacon/chat share this single boundary.
+const CORE_ORPHAN_PUBLIC_REASONS_V1=new Set(['CORE_NATIVE_EVIDENCE_UNPROVEN','CORE_NATIVE_INSTALLED_IDENTITY_REQUIRED','CORE_NATIVE_LOCK_READ_PIN_UNPROVEN','CORE_NATIVE_LOCK_RECORD_UNPROVEN','CORE_NATIVE_LOCK_TIME_UNPROVEN','CORE_NATIVE_OWNER_PID_PRESENT','CORE_NATIVE_NODE_CUSTODY_OPAQUE','CORE_NATIVE_NODE_IMAGE_BIRTH_UNPROVEN','CORE_NATIVE_CENSUS_CHANGED','CORE_NATIVE_LOCK_OR_WINDOW_CHANGED','CORE_NATIVE_ROLE_HISTORY_AND_EXCLUSIVE_RETIREMENT_UNPROVEN','CORE_NATIVE_READ_ONLY_EVIDENCE_UNPROVEN']);
+export function projectCoreNativeOrphanStatusV1(value,sourceHead,statusAtUtc) {
+  const unavailable=()=>frozen({schemaVersion:'stephanos.core-native-orphan-observation-public.v1',
+    state:'HOLD',available:false,reason:'CORE_NATIVE_CURRENT_OBSERVATION_UNAVAILABLE',
+    historicalOwnerBirthAuthenticated:false,coreAbsentProven:false,exclusiveRetirementProven:false,
+    lockRetirementAllowed:false,coreStartAllowed:false,recoveryAuthority:false});
+  try {
+    const row=record(value), time=utc(row.observedAtUtc), reportTime=utc(statusAtUtc);
+    const noAuthority=['historicalOwnerBirthAuthenticated','coreAbsentProven','exclusiveRetirementProven',
+      'lockRetirementAllowed','coreStartAllowed','recoveryAuthority'];
+    const expected=['schemaVersion','state','available','reason',...noAuthority,'sourceHead','observedAtUtc',
+      'observationsStable','lockRetainedDuringObservation','noRetirementAuthority'];
+    if(Object.keys(row).sort().join(',')!==expected.sort().join(',')||
+      row.schemaVersion!=='stephanos.core-native-orphan-observation-public.v1'||row.state!=='HOLD'||row.available!==true||
+      noAuthority.some(key=>row[key]!==false)||row.noRetirementAuthority!==true||
+      !CORE_ORPHAN_PUBLIC_REASONS_V1.has(row.reason)||typeof sourceHead!=='string'||!SHA.test(sourceHead)||
+      row.sourceHead!==sourceHead||!time||!reportTime||Date.parse(time)>Date.parse(reportTime)||
+      Date.parse(reportTime)-Date.parse(time)>=5000)return unavailable();
+    const stable=row.reason==='CORE_NATIVE_ROLE_HISTORY_AND_EXCLUSIVE_RETIREMENT_UNPROVEN';
+    if(row.observationsStable!==stable||row.lockRetainedDuringObservation!==stable)return unavailable();
+    return frozen({...unavailable(),available:true,reason:row.reason,sourceHead,observedAtUtc:time,
+      observationsStable:stable,lockRetainedDuringObservation:stable,noRetirementAuthority:true});
+  }catch{return unavailable();}
+}
+
 export function projectSovereignControlSystemStatusV1(value) {
   try {
     const input = record(value), observedAtUtc = utc(input.observedAtUtc);
@@ -473,6 +498,14 @@ export function projectSovereignControlSystemStatusV1(value) {
       } : {}) });
     if (new TextEncoder().encode(JSON.stringify(projected)).byteLength > SOVEREIGN_CONTROL_SYSTEM_STATUS_MAX_BYTES_V1)
       return refusal('SOVEREIGN_CONTROL_SYSTEM_STATUS_BOUND_EXCEEDED', observedAtUtc);
+    // Optional evidence never displaces a prior receipt or increases the cap.
+    if(Object.hasOwn(input,'coreOrphanObservation')&&source.available&&source.stable&&
+      source.reason===''&&source.expectedMainMatches!==false) {
+      const coreOrphanObservation=projectCoreNativeOrphanStatusV1(input.coreOrphanObservation,sourceHead,n.result.observedAtUtc);
+      const withObservation=frozen({...projected,coreOrphanObservation});
+      if(new TextEncoder().encode(JSON.stringify(withObservation)).byteLength<=SOVEREIGN_CONTROL_SYSTEM_STATUS_MAX_BYTES_V1)
+        return withObservation;
+    }
     return projected;
   } catch { return refusal('SOVEREIGN_CONTROL_SYSTEM_STATUS_INVALID'); }
 }
