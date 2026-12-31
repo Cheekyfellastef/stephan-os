@@ -1,6 +1,7 @@
 // Local commissioning coordinator for the existing #1574 custodian. No trigger,
 // remote command, credential, registry writer, or alternative approval path.
 import { readFileSync, lstatSync } from 'node:fs';
+import { types } from 'node:util';
 import { createHash, createPublicKey, verify, webcrypto } from 'node:crypto';
 import { validateIndependentReviewArtifact } from '../shared/agents/operatorMergeReviewArtifactV1.mjs';
 import { preflight } from './sovereign-reviewer-preflight.mjs';
@@ -156,8 +157,74 @@ export function observeCommissioningAuditV1({pr,comments,paths,threads}={}) {
 // principalSha256) before first use. Never use keys from the proposed install.
 // The same RSA-3072+ public modulus (exponent 65537) as the protected
 // host. The one-release roster may only be published after provisioning.
+
+// Fixed native release-profile seam. Default human mode retains the original
+// raw RSA roster and all original role/statement/permit checks. Neither caller
+// arguments, mode.txt, ambient environment nor sidecar omission selects it.
+const releaseProfileKind = 'HUMAN_V1';
+const machineProfileDigest = '';
+const machineProfileMachine = '';
+const machineProfileServiceSid = '';
+const machineProfileProducerSid = '';
+const machineProfileVerifierRevision = '';
+const machineProfileVerifierDigest = '';
+const machineProfilePolicySpki = '';
+const machineProfileEvidenceSpki = '';
+const humanProfileSpki = 'UNENROLLED';
+const operatorProfileSpki = 'b5301b18840790c10acf7feb4fe860e18291af153466c075f5924cef28b56673';
+const profileSid = value=>typeof value==='string'&&/^S-1-5-80(?:-[0-9]{1,10}){5}$/.test(value)&&
+  value.split('-').slice(4).every(n=>Number(n)<=4294967295&&String(Number(n))===n);
+// Pure structural check for the installed profile; the caller-supplied
+// parameters are NOT authority. Actual child checks only its compiled pins.
+export function inspectNativeReleaseProfileV1(kind,pin,profile,machine,serviceSid,producerSid,
+  verifierRevision,verifierDigest,machinePolicySpki,evidenceSpki,humanPolicySpki,operatorSpki) {
+  if(kind==='HUMAN_V1')return 'HUMAN_DEFAULT';
+  if(kind!=='MACHINE_V1'||!sha(pin)||!sha(machine)||!profileSid(serviceSid)||!profileSid(producerSid)||serviceSid===producerSid||
+    typeof verifierRevision!=='string'||!/^[a-f0-9]{40}$/.test(verifierRevision)||!sha(verifierDigest)||
+    !sha(machinePolicySpki)||!sha(evidenceSpki)||!sha(operatorSpki)||
+    (humanPolicySpki!=='UNENROLLED'&&!sha(humanPolicySpki))||
+    new Set([machinePolicySpki,evidenceSpki,operatorSpki,humanPolicySpki]).size!==4) return 'HOLD';
+  try {
+    if(!profile||typeof profile!=='object'||types.isProxy(profile)||!Buffer.isBuffer(profile)||
+      Object.getPrototypeOf(profile)!==Buffer.prototype)return 'HOLD';
+    const proto=Object.getPrototypeOf(Uint8Array.prototype);
+    const raw=Object.getOwnPropertyDescriptor(proto,'buffer').get.call(profile);
+    const offset=Object.getOwnPropertyDescriptor(proto,'byteOffset').get.call(profile);
+    const len=Object.getOwnPropertyDescriptor(proto,'byteLength').get.call(profile);
+    if(len<=0||len>2048||types.isSharedArrayBuffer(raw))return 'HOLD';
+    const copy=Buffer.from(new Uint8Array(raw,offset,len));
+    const expected=Buffer.from(['Stephanos.NativeReleaseProfile.v1','MACHINE_V1',machine,serviceSid,producerSid,
+      verifierRevision,verifierDigest,machinePolicySpki,evidenceSpki,humanPolicySpki,operatorSpki,''].join('\n'));
+    if(digest(copy)!==pin||!copy.equals(expected))return 'HOLD';
+    return 'MACHINE_PROFILE_STRUCTURE_CHECKED_NOT_ENABLED';
+  }catch{return 'HOLD';}
+}
+// Actual entry guard has no arguments; both child operations independently
+// require the same default profile. Machine pin enrollment alone is not
+// sufficient: no machine raw policy/signing/approval path is implemented here.
+export function requireHumanReleaseProfileV1() {
+  if(releaseProfileKind==='HUMAN_V1')return;
+  check(releaseProfileKind==='MACHINE_V1'&&sha(machineProfileDigest)&&
+    sha(machineProfileMachine)&&profileSid(machineProfileServiceSid)&&profileSid(machineProfileProducerSid)&&
+    machineProfileServiceSid!==machineProfileProducerSid,'MACHINE_PROFILE_UNENROLLED');
+  const dir='C:\\Program Files\\Stephanos\\FirstReleaseSignerV1\\profile';
+  const file=dir+'\\release-profile.txt';
+  const directory=lstatSync(dir),stat=lstatSync(file);
+  check(directory.isDirectory()&&!directory.isSymbolicLink()&&stat.isFile()&&stat.nlink===1&&
+    stat.size>0&&stat.size<=2048,'MACHINE_PROFILE_FILE_REQUIRED');
+  const bytes=readFileSync(file);
+  check(bytes.length===stat.size&&inspectNativeReleaseProfileV1(releaseProfileKind,machineProfileDigest,bytes,
+    machineProfileMachine,machineProfileServiceSid,machineProfileProducerSid,machineProfileVerifierRevision,machineProfileVerifierDigest,
+    machineProfilePolicySpki,machineProfileEvidenceSpki,humanProfileSpki,operatorProfileSpki)
+    ==='MACHINE_PROFILE_STRUCTURE_CHECKED_NOT_ENABLED','MACHINE_PROFILE_INVALID');
+  // Existing C# native owner/ACL/custody must also independently validate the
+  // profile. This supplementary structural check cannot authorize a release.
+  throw Error('MACHINE_PROFILE_NOT_COMMISSIONED');
+}
+
 const policyModulus = '';
 function releaseAuthority() {
+  requireHumanReleaseProfileV1();
   if(!policyModulus || process.platform!=='win32')return null;
   const dir='C:\\Program Files\\Stephanos\\FirstReleaseSignerV1\\input\\';
   const read=(name,max)=>{

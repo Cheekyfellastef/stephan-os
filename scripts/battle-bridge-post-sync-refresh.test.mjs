@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile, symlink } from 'node:fs/promises';
+import { readFileSync, realpathSync, constants as fsConstants } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import {
   createFixedPostSyncRuntimeAdapter,
+  readBoundedWatchdogSource,
   projectControlPlaneFailureBlocker,
   runBattleBridgePostSyncRefresh,
 } from './battle-bridge-post-sync-refresh.mjs';
@@ -852,4 +854,137 @@ test('CLI accepts only before and after SHAs and emits one result marker', () =>
   assert.match(source, /POST_SYNC_REFRESH_RESULT=/);
   assert.match(source, /POST_SYNC_REFRESH_ARGUMENT_NOT_ALLOWED/);
   assert.match(source, /POST_SYNC_HEADS_INVALID/);
+});
+
+test('fixed Commander adapter projects only closed governor refusal with before/after fixed-source observations', () => {
+  const afterHead='b'.repeat(40), otherHead='c'.repeat(40), paths={repoRoot:'C:/fixture/repo'};
+  const canonical=Buffer.from('fixed fixture source\n');
+  const blob=createHash('sha1').update('blob '+canonical.length+'\0').update(canonical).digest('hex');
+  const baseline={schemaVersion:'stephanos.sovereign-commander-watchdog.v1',taskName:'Stephanos Sovereign Commander',
+    healthy:false,healthyAfter:false,vrResourceGovernorHealthy:false,vrResourceGovernorRefusalStage:'RECOVERY_EPOCH',
+    vrResourceGovernorBlocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN',
+    arbitraryShellAllowed:false,pcRestartAllowed:false,vendorMeterRequired:false,externalSaasRelayRequired:false,
+    visiblePowerShellRequired:false,privateDiagnostic:'PRIVATE_STAGE_RAW',tokenPath:'PRIVATE_STAGE_RAW'};
+  function observe(exitStatus, extra={}, opts={}) {
+    let heads=0, bytesReads=0, hits=0;
+    const receipt={...baseline,daemonHealthy:exitStatus===4,finalVerdict:exitStatus===2
+      ? 'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED' : 'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_BLOCKED',
+      blocker:exitStatus===2?'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN':baseline.vrResourceGovernorBlocker,...extra};
+    const material=opts.crlf?Buffer.from('fixed fixture source\r\n'):canonical;
+    const a=createFixedPostSyncRuntimeAdapter({readWatchdogSourceFn(file) {
+      assert.match(file,/run-sovereign-commander-hidden\.ps1$/);
+      bytesReads++;
+      if(opts.readFailure===bytesReads)throw Error('private read error');
+      return opts.changedBytes===bytesReads?Buffer.from('DIFFERENT'):material;
+    },spawnSyncFn(command,args) {
+      if(String(command).toLowerCase().includes('powershell')) {
+        hits++; assert.equal(args[args.indexOf('-RequireCapabilityVersion')+1],'2026-10-18-island-action-contract-v6');
+        return {status:exitStatus,signal:opts.signal,stdout:JSON.stringify(receipt),stderr:''};
+      }
+      if(args[0]==='ls-tree') {
+        assert.deepEqual(args,['ls-tree',afterHead,'--','scripts/windows/run-sovereign-commander-hidden.ps1']);
+        return {status:opts.treeFailure?1:0,stdout:'100644 blob '+(opts.wrongBlob?otherHead:blob)+'\tscripts/windows/run-sovereign-commander-hidden.ps1\n'};
+      }
+      assert.deepEqual(args,['rev-parse','HEAD']);heads++;
+      return {status:opts.headFailure===heads?1:0,stdout:(opts.changedHead===heads?otherHead:afterHead)+'\n'};
+    }});
+    const result=a.refreshSovereignCommander({afterHead,paths,requireGovernorProof:true});
+    assert.equal(hits,1);
+    return result;
+  }
+  for(const exitStatus of [2,4]) {
+    const result=observe(exitStatus), observation=result.governorRefusalObservation;
+    assert.equal(result.ok,false);assert.equal(result.governorProof,null);
+    assert.equal(observation?.stage,'RECOVERY_EPOCH');assert.equal(observation.sourceHead,afterHead);
+    assert.equal(observation.watchdogSourceBlob,blob);
+    assert.equal(observation.sourceAttribution,'FIXED_WATCHDOG_SOURCE_OBSERVED_BEFORE_AFTER');
+    assert.equal(observation.watchdogExitStatus,exitStatus);assert.equal(observation.executionAuthority,false);
+    assert.equal(observation.diagnosticOnly,true);
+    assert.ok(Date.parse(observation.invocationStartedAtUtc)<=Date.parse(observation.observedAtUtc));
+    assert.doesNotMatch(JSON.stringify(observation),/PRIVATE_STAGE_RAW/);
+    const deadlineBlocker='SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_OWNER_UNPROVEN';
+    const deadline={vrResourceGovernorRefusalStage:'OBSERVATION_RETRY_DEADLINE',vrResourceGovernorBlocker:deadlineBlocker,
+      ...(exitStatus===4?{blocker:deadlineBlocker}:{})};
+    assert.equal(observe(exitStatus,deadline).governorRefusalObservation?.stage,'OBSERVATION_RETRY_DEADLINE');
+    const impossible='SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_SCRIPT_MISSING';
+    for(const bad of [{vrResourceGovernorRefusalStage:'NONE'},{vrResourceGovernorRefusalStage:'PRIVATE_STAGE_RAW'},
+      {vrResourceGovernorRefusalStage:'recovery_epoch'},{vrResourceGovernorBlocker:'PRIVATE_STAGE_RAW'},
+      {vrResourceGovernorBlocker:impossible,...(exitStatus===4?{blocker:impossible}:{})},
+      {vrResourceGovernorHealthy:true},{healthy:true},{daemonHealthy:exitStatus!==4},
+      {finalVerdict:'SOVEREIGN_COMMANDER_WATCHDOG_HEALTHY'},{pcRestartAllowed:true}]) {
+      assert.equal(observe(exitStatus,bad).governorRefusalObservation,undefined);
+    }
+    assert.ok(observe(exitStatus,{}, {crlf:true}).governorRefusalObservation);
+    for(const badSource of [{changedHead:1},{changedHead:2},{headFailure:1},{headFailure:2},{treeFailure:true},
+      {wrongBlob:true},{readFailure:1},{readFailure:2},{changedBytes:1},{changedBytes:2},{signal:'SIGTERM'}]) {
+      assert.equal(observe(exitStatus,{},badSource).governorRefusalObservation,undefined);
+    }
+  }
+});
+
+test('watchdog source preflight refuses links, special files and changed identities before opening or reading',()=>{
+  const root=resolve('watchdog-source-fixture'), file=join(root,'scripts','windows','run-sovereign-commander-hidden.ps1');
+  const paths=[root,join(root,'scripts'),join(root,'scripts','windows'),file], bytes=Buffer.from('source bytes');
+  const stat=(i,kind=i===3?'file':'directory',identity=BigInt(i+10))=>({
+    isSymbolicLink:()=>kind==='link',isFile:()=>kind==='file',isDirectory:()=>kind==='directory',
+    dev:1n,ino:identity,size:i===3?BigInt(bytes.length):0n,nlink:1n,mtimeNs:100n,ctimeNs:100n,
+  });
+  function fixture(opts={}) {
+    let opens=0,reads=0,closes=0,checks=0,fstats=0;
+    const io={lstatSync(item){const i=paths.indexOf(item);assert.ok(i>=0);checks++;
+      if(i===opts.linkAt)return stat(i,'link');
+      if(i===3&&opts.special)return stat(i,'fifo');
+      if(i===3&&opts.hardlink)return {...stat(i),nlink:2n};
+      if(i===2&&opts.changedAncestor&&checks>4)return stat(i,'directory',99n);
+      return stat(i);
+    },realpathSync(item){return paths.indexOf(item)===opts.aliasAt?join(root,'unexpected-source'):item;},
+    openSync(item,flags){assert.equal(item,file);assert.equal(flags,fsConstants.O_RDONLY|(fsConstants.O_NOFOLLOW??0)|(fsConstants.O_NONBLOCK??0));opens++;return 123;},
+    fstatSync(fd){assert.equal(fd,123);fstats++;return opts.swap&&fstats===1?stat(3,'file',99n):opts.lateSwap&&fstats===2?stat(3,'file',99n):stat(3);},
+    readSync(fd,buffer,offset,length,position){assert.equal(fd,123);reads++;if(position>=bytes.length)return 0;
+      return bytes.copy(buffer,offset,position,position+length);},
+    closeSync(fd){assert.equal(fd,123);closes++;if(opts.closeFailure)throw Error('PRIVATE_CLOSE_FAILURE');}};
+    const output=readBoundedWatchdogSource(opts.wrongFile?join(root,'other.ps1'):file,root,io);
+    return {output,opens,reads,closes};
+  }
+  assert.deepEqual(fixture(),{output:bytes,opens:1,reads:2,closes:1});
+  for(const opts of [{linkAt:0},{linkAt:1},{linkAt:2},{linkAt:3},{aliasAt:0},{aliasAt:2},{aliasAt:3},
+    {special:true},{hardlink:true},{wrongFile:true}]) {
+    assert.deepEqual(fixture(opts),{output:null,opens:0,reads:0,closes:0});
+  }
+  for(const opts of [{swap:true},{changedAncestor:true}])assert.deepEqual(fixture(opts),{output:null,opens:1,reads:0,closes:1});
+  assert.deepEqual(fixture({lateSwap:true}),{output:null,opens:1,reads:2,closes:1});
+  assert.deepEqual(fixture({closeFailure:true}),{output:null,opens:1,reads:2,closes:1});
+});
+
+test('actual isolated fixed watchdog source reader accepts normal file and rejects noncanonical root',async()=>{
+  const temporary=await mkdtemp(join(tmpdir(),'governor-source-check-'));
+  try{
+    const root=realpathSync.native(temporary), folder=join(root,'scripts','windows');
+    const file=join(folder,'run-sovereign-commander-hidden.ps1'), data=Buffer.from('source fixture\n');
+    await mkdir(folder,{recursive:true});await writeFile(file,data);
+    assert.deepEqual(readBoundedWatchdogSource(file,root),data);
+    assert.equal(readBoundedWatchdogSource(file,folder),null);
+  }finally{await rm(temporary,{recursive:true,force:true});}
+});
+
+test('actual isolated watchdog symlink suppresses diagnostic without changing original lifecycle',{skip:process.platform==='win32'},async()=>{
+  const temporary=await mkdtemp(join(tmpdir(),'governor-source-link-'));
+  try{
+    const root=realpathSync.native(temporary), folder=join(root,'scripts','windows');
+    const file=join(folder,'run-sovereign-commander-hidden.ps1'), target=join(root,'fixture-target.ps1'), afterHead='b'.repeat(40);
+    await mkdir(folder,{recursive:true});await writeFile(target,'fixture-only bytes');await symlink(target,file);
+    assert.equal(readBoundedWatchdogSource(file,root),null);
+    const blocker='SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN';
+    let watchdogCalls=0,gitCalls=0;
+    const a=createFixedPostSyncRuntimeAdapter({spawnSyncFn(command,args){
+      if(String(command).toLowerCase().includes('powershell')){
+        watchdogCalls++;return {status:2,stdout:JSON.stringify({schemaVersion:'stephanos.sovereign-commander-watchdog.v1',
+          healthy:false,daemonHealthy:false,vrResourceGovernorHealthy:false,blocker}),stderr:''};
+      }
+      gitCalls++;assert.deepEqual(args,['rev-parse','HEAD']);return {status:0,stdout:afterHead,stderr:''};
+    }});
+    const result=a.refreshSovereignCommander({afterHead,paths:{repoRoot:root}});
+    assert.equal(result.ok,false);assert.equal(result.blocker,blocker);
+    assert.equal(result.governorRefusalObservation,undefined);assert.equal(watchdogCalls,1);assert.equal(gitCalls,1);
+  }finally{await rm(temporary,{recursive:true,force:true});}
 });

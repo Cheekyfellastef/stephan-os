@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { fstatSync, lstatSync } from 'node:fs';
 import { KNOWN_MALFORMED_PATCH_REPAIR_V1, knownMalformedPatchEvidenceMatchesV1 } from '../../shared/agents/knownMalformedPatchRetryV1.mjs';
 import {
   appendFile,
@@ -197,6 +198,16 @@ function sameMissionLockIdentity(handleInfo, pathInfo) {
 
 function sameOwnedMissionLock(handleInfo, pathInfo) {
   return sameMissionLockIdentity(handleInfo, pathInfo) && handleInfo.nlink === 1n && pathInfo.nlink === 1n;
+}
+
+function observeOwnedMissionLockSynchronously(lockHandle, lockPath) {
+  try {
+    const fd=lockHandle.fd;
+    // Node FileHandle.fd is the live numeric descriptor; closed handles have
+    // no usable descriptor. Never open a replacement path to regain custody.
+    if (!Number.isInteger(fd) || fd < 0) return false;
+    return sameOwnedMissionLock(fstatSync(fd,{bigint:true}),lstatSync(lockPath,{bigint:true}));
+  } catch { return false; }
 }
 
 async function removeOwnedMissionLockAlias(handle, stagedPath, expectedLinks) {
@@ -716,6 +727,23 @@ export async function runWithMissionStatePrecondition(
   const paths = missionPaths(root, missionId);
   await mkdir(paths.root, { recursive: true });
   const lockHandle = await acquireLock(paths.lockPath);
+  // Observe only this incumbent cooperative mission lock. The callback still
+  // must authenticate its exact assignment/state and use the existing source
+  // operation fence; this is neither mutation nor reservation authority.
+  let active=true;
+  const missionLockObservation=Object.freeze({
+    assertStillHeld() {
+      return active && observeOwnedMissionLockSynchronously(lockHandle,paths.lockPath);
+    },
+    async verifyStillHeld() {
+      if(!active)return false;
+      try {
+        const owned=sameOwnedMissionLock(await lockHandle.stat({bigint:true}),
+          await lstat(paths.lockPath,{bigint:true}));
+        return active && owned;
+      } catch { return false; }
+    },
+  });
   try {
     await assertNoOtherIdentity(paths);
     const stored = JSON.parse(await readFile(paths.statePath, 'utf8'));
@@ -735,9 +763,10 @@ export async function runWithMissionStatePrecondition(
       state: current,
       preconditionFailed: false,
       reason: '',
-      result: await operation(current),
+      result: await operation(current,missionLockObservation),
     };
   } finally {
+    active=false;
     await releaseLock(lockHandle, paths.lockPath);
   }
 }

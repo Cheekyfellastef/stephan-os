@@ -21,18 +21,16 @@ test('requires fingerprint and exact DER match',()=>{
 });
 test('rejects small test key',()=>assert.throws(()=>proposePin(...fixture(2048)),/RSA_PROFILE_REQUIRED/));
 test('rejects changed source',()=>assert.throws(()=>proposePin(data,fp,()=>Buffer.from('changed')),/SOURCE_CHANGED/));
-test('only proposes matching pins on the original two source blobs',t=>{
+test('only proposes matching pins on the exact independently reviewed unpinned source pair',()=>{
   const read = p=>readFileSync(new URL('../'+p,import.meta.url));
-  let diff;
-  try { diff=proposePin(data,fp,read); }
-  catch(e) {
-    if(e.code==='ENOENT'||e.message==='SOURCE_CHANGED_REVIEW_REQUIRED') {
-      t.skip('Requires the exact #3781 unpinned source pair');return;
-    }
-    throw e;
-  }
+  const diff=proposePin(data,fp,read);
   const pins=[...diff.matchAll(/^\+.*Modulus = ['"]([A-Za-z0-9+/=]+)['"];$/gmi)];
   assert.equal(pins.length,2);
   assert.equal(pins[0][1],pins[1][1]);
+  const added=diff.split('\n').filter(line=>line.startsWith('+')&&!line.startsWith('+++'));
+  assert.equal(added.length,2);
+  assert.match(added[0],/^\+const policyModulus = '[A-Za-z0-9+/=]+';$/);
+  assert.match(added[1],/^\+    static readonly string PolicyModulus = "[A-Za-z0-9+/=]+";$/);
+  assert.throws(()=>proposePin(data,fp,p=>p.endsWith('.mjs')?Buffer.from('changed'):read(p)),/SOURCE_CHANGED/);
   assert.throws(()=>proposePin(data,fp,p=>p.endsWith('.cs')?Buffer.from('changed'):read(p)),/SOURCE_CHANGED/);
 });
