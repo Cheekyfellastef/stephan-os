@@ -10,6 +10,7 @@ import {
   parseGitChangedPathStatus,
   projectPostSyncSovereignRelayProof,
   projectPostSyncTargetFailureHistory,
+  projectPostSyncGovernorWatchdogRefusal,
   reducePostSyncTargetFailureHistory as reduceTargetFailureHistory,
 } from './postSyncRuntimeRefreshCoordinator.mjs';
 import { collectPostSyncRefreshDebt, projectPostSyncSovereignRelayProof as projectSyncPolicyRelayProof }
@@ -78,6 +79,66 @@ test('one-shot Starfield telemetry and Sovereign reviewer calibration engines ar
     assert.deepEqual(refused.internal.unknownPaths, [sibling], sibling);
     assert.equal(refused.automaticExecutionAllowed, false, sibling);
   }
+});
+
+
+test('exact shared Spatial telemetry projection refreshes every existing resident consumer owner', () => {
+  // #3854 changed this source and its test. Browser command-deck imports it
+  // directly; backend VR feed, supervised worker and Core Daemon import it
+  // through the existing VR research/teaching and Flywheel dependency chain.
+  const source = 'shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs';
+  const fixture = 'tests/spatial-workspace-telemetry-state-fidelity.test.mjs';
+  for (const changedPaths of [[source, fixture], [fixture, source], [source, source]]) {
+    const plan = classifyPostSyncRefresh(changedPaths);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+    assert.deepEqual(plan.targetIds, [
+      POST_SYNC_REFRESH_TARGETS.UI_4173, POST_SYNC_REFRESH_TARGETS.BACKEND_8787,
+      POST_SYNC_REFRESH_TARGETS.MISSION_WORKER, POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER,
+    ]);
+    assert.equal(plan.unknownPathCount, 0);
+    assert.equal(plan.unsafePathCount, 0);
+    assert.equal(plan.spatialAdoptionRequired, false);
+    assert.equal(plan.openClawApprovalRequired, false);
+    assert.equal(plan.sovereignRelayRefreshRequired, false);
+    assert.equal(plan.governorRefreshRequired, false);
+    assert.equal(plan.automaticExecutionAllowed, true);
+  }
+  assert.equal(classifyPostSyncRefresh([fixture]).classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  for (const sibling of ['shared/vr/spatialWorkspaceTelemetryProjectionV2.mjs',
+    'shared/vr/spatialWorkspaceTelemetryProjectionV1.extra.mjs', 'shared/vr/unclassified-consumer.mjs']) {
+    const plan = classifyPostSyncRefresh([source,sibling]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(plan.internal.unknownPaths, [sibling]);
+    assert.equal(plan.automaticExecutionAllowed, false);
+  }
+  const resident = classifyPostSyncRefresh([source, 'shared/vr/spatialDesktopSurfaceContractV1.mjs']);
+  assert.equal(resident.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  assert.equal(resident.spatialAdoptionRequired,true);
+  const unsafe = classifyPostSyncRefresh([source,'../shared/vr/unclassified.mjs']);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed,false);
+});
+
+test('telemetry projection retains guarded Commander refusal after earlier owners pass', async () => {
+  const source = 'shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs';
+  const calls = [];
+  const result = await executePostSyncRefreshPlan({beforeHead:A, afterHead:B, changedPaths:[source],
+    adapters:{
+      refreshUi:async()=>{calls.push('ui');return pass();},
+      restartBackend:async()=>{calls.push('backend');return pass();},
+      restartMissionWorker:async()=>{calls.push('worker');return pass();},
+      refreshSovereignCommander:async()=>{calls.push('commander');return {ok:false,exactHeadProofOk:false,
+        blocker:'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN'};},
+    }});
+  assert.deepEqual(calls,['ui','backend','worker','commander']);
+  assert.equal(result.ok,false);
+  assert.equal(result.exactHeadProofOk,false);
+  assert.equal(result.blocker,'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN');
+  assert.equal(result.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_REFRESH_FAILED);
+  const refused = await executePostSyncRefreshPlan({beforeHead:A,afterHead:B,changedPaths:[source,'shared/vr/neighbor-v2.mjs'],
+    adapters:{refreshUi:async()=>{throw Error('must not execute');}}});
+  assert.equal(refused.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  assert.deepEqual(refused.results,[]);
 });
 
 test('maintenance custody store changes refresh Sovereign Commander instead of fail-closing as unclassified', () => {
@@ -3224,6 +3285,7 @@ test('first release tools have no resident target and cannot clear unrelated ref
     'scripts/tests/reviewer-deployment-approval.test.py',
     'scripts/windows/reviewer-operator-receipt.ps1',
     'scripts/prepare-reviewer-policy-pin.mjs',
+    'scripts/reviewer-native-plan-evidence-v1.mjs',
   ];
   for (const path of offline) {
     const plan = classifyPostSyncRefresh([path]);
@@ -3264,4 +3326,114 @@ test('launcher diagnostics and Knowledge Graph use UI proof without claiming Spa
   assert.equal(mixed.spatialAdoptionRequired, true);
   assert.equal(mixed.spatialAdoptionPathCount, 2);
   assert.equal(mixed.unknownPathCount, 0);
+});
+
+
+test('machine reviewer commissioning fixtures are exact offline-only paths, never runtime owners', () => {
+  const fixtures = [
+    'scripts/tests/ReviewerMachineClaimFixtureV1.cs',
+    'scripts/tests/ReviewerMachineEvidenceFixtureV1.mjs',
+  ];
+  const commissioningTest = 'scripts/sovereign-reviewer-first-commissioning.test.mjs';
+  for (const paths of [...fixtures.map(path => [path]), [commissioningTest, ...fixtures], [...fixtures].reverse()]) {
+    const plan = classifyPostSyncRefresh(paths);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+    assert.deepEqual(plan.targetIds, []);
+    assert.deepEqual(plan.internal.noRuntimePaths, paths);
+    assert.equal(plan.unknownPathCount, 0);
+    assert.equal(plan.unsafePathCount, 0);
+    assert.equal(plan.sovereignRelayRefreshRequired, false);
+    assert.equal(plan.governorRefreshRequired, false);
+    assert.equal(plan.spatialAdoptionRequired, false);
+  }
+  for (const sibling of ['scripts/tests/ReviewerMachineClaimFixtureV2.cs',
+    'scripts/tests/ReviewerMachineEvidenceFixtureV2.mjs', 'scripts/tests/ReviewerMachineEvidenceFixtureV1.extra.mjs',
+    'scripts/tests/ReviewerMachineRuntimeV1.cs']) {
+    const plan = classifyPostSyncRefresh([...fixtures, sibling]);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(plan.internal.unknownPaths, [sibling]);
+    assert.equal(plan.automaticExecutionAllowed, false);
+  }
+  const unsafe = classifyPostSyncRefresh([...fixtures, '../scripts/tests/ReviewerMachineClaimFixtureV1.cs']);
+  assert.equal(unsafe.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed, false);
+  const spatial = classifyPostSyncRefresh([...fixtures, 'shared/vr/spatialDesktopSurfaceContractV1.mjs']);
+  assert.equal(spatial.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  const openclaw = classifyPostSyncRefresh([...fixtures, 'integrations/openclaw/unknown-gateway.mjs']);
+  assert.equal(openclaw.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+  const relay = classifyPostSyncRefresh(fixtures,{sovereignRelayRefreshRequired:true,governorRefreshRequired:true});
+  assert.equal(relay.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(relay.targetIds,[POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER]);
+  assert.equal(relay.sovereignRelayRefreshRequired,true);
+  assert.equal(relay.governorRefreshRequired,true);
+});
+
+test('governor refusal retains only bounded same-head historical evidence, without fresh replay or target/debt authority', () => {
+  const targetId=POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER;
+  const nowMs=Date.now(), observedAtUtc=new Date(nowMs-1000).toISOString();
+  const refusal={schemaVersion:'stephanos.post-sync-governor-refusal-observation.v1',sourceHead:B,
+    sourceAttribution:'FIXED_WATCHDOG_SOURCE_OBSERVED_BEFORE_AFTER',watchdogSourceBlob:'d'.repeat(40),
+    invocationStartedAtUtc:new Date(nowMs-2000).toISOString(),observedAtUtc,stage:'RECOVERY_EPOCH',
+    blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN',watchdogExitStatus:2,
+    diagnosticOnly:true,executionAuthority:false};
+  const result={ok:false,exactHeadProofOk:false,sourceHead:B,targetId,watchdogExitStatus:2,
+    blocker:'SOVEREIGN_COMMANDER_MAINTENANCE_QUIESCENCE_UNPROVEN',governorRefusalObservation:refusal};
+  const plan={targetIds:[targetId],governorRefreshRequired:true};
+  const opts={expectedSourceHead:B,observedAtUtc:new Date(nowMs).toISOString(),nowMs,targetId,result,failureKind:'RESULT_UNPROVEN'};
+  const projection=entry=>buildPostSyncRefreshProjection({ok:false,plan,results:[entry]},{beforeHead:A,afterHead:B});
+  const row=projection(result).resultTargets[0];
+  assert.deepEqual(row.governorRefusalObservation,refusal);
+  assert.equal(row.ok,false);assert.equal(row.exactHeadProofOk,false);assert.equal(row.blocker,result.blocker);
+  assert.equal(row.governorProof,undefined);assert.equal(postSyncRefreshTargetResultPass(result,{targetId,plan,expectedHead:B}),false);
+  assert.equal(projection({...result,resumed:true}).resultTargets[0].governorRefusalObservation,undefined);
+  assert.equal(projection({...result,watchdogExitStatus:0}).resultTargets[0].governorRefusalObservation,undefined);
+  assert.equal(projection({...result,watchdogExitStatus:undefined}).resultTargets[0].governorRefusalObservation,undefined);
+  const history=reduceTargetFailureHistory(null,opts);
+  assert.deepEqual(history.failures[0].governorRefusalObservation,refusal);
+  assert.deepEqual(projectPostSyncTargetFailureHistory(history,{expectedSourceHead:B,nowMs}),history);
+  assert.equal(projectPostSyncTargetFailureHistory(history,{expectedSourceHead:A,nowMs}),null);
+  assert.deepEqual(projectPostSyncTargetFailureHistory(history,{expectedSourceHead:B,nowMs:nowMs+86400000}),history);
+  assert.deepEqual(reduceTargetFailureHistory(history,{...opts,observedAtUtc:new Date(nowMs-120000).toISOString(),result:{...result,governorRefusalObservation:null}}),history);
+  assert.deepEqual(reduceTargetFailureHistory(history,{...opts,result:{...result,resumed:true}}),history);
+  assert.equal(reduceTargetFailureHistory(history,{...opts,failureKind:'',result:{...pass(B),blocker:''}}).failures.length,0);
+  for(const stage of ['LIFECYCLE_FAILURE'])for(const suffix of ['START_FAILED','STALE_RECYCLE_FAILED']){
+    const valid={...refusal,stage,blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_'+suffix};
+    assert.deepEqual(projection({...result,governorRefusalObservation:valid}).resultTargets[0].governorRefusalObservation,valid);
+  }
+  const ancient={...refusal,invocationStartedAtUtc:'2000-01-01T00:00:00.000Z',observedAtUtc:'2000-01-01T00:00:01.000Z'};
+  const impossible={...refusal,blocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_SCRIPT_MISSING'};
+  for(const bad of [{...refusal,stage:'PRIVATE_RAW'}, {...refusal,sourceHead:A}, {...refusal,executionAuthority:true},
+    {...refusal,observedAtUtc:new Date(nowMs+120000).toISOString()},{...refusal,raw:'PRIVATE_RAW'},
+    {...refusal,watchdogSourceBlob:'PRIVATE_RAW'},{...refusal,sourceAttribution:'LOADED_RUNTIME_PROVED'},
+    {...refusal,invocationStartedAtUtc:new Date(nowMs-126000-1000).toISOString()},ancient,impossible]){
+    const forged={...result,governorRefusalObservation:bad};
+    assert.equal(projection(forged).resultTargets[0].governorRefusalObservation,undefined);
+    assert.equal(reduceTargetFailureHistory(null,{...opts,result:forged}).failures[0].governorRefusalObservation,undefined);
+  }
+  const forgedHistory={...history,failures:[{...history.failures[0],governorRefusalObservation:impossible}]};
+  assert.equal(projectPostSyncTargetFailureHistory(forgedHistory,{expectedSourceHead:B,nowMs}).failures[0].governorRefusalObservation,undefined);
+  let accessed=0;const accessor={...refusal};Object.defineProperty(accessor,'stage',{get(){accessed++;return 'PRIVATE_RAW'}});
+  for(const forged of [accessor,new Proxy(refusal,{ownKeys(){accessed++;throw Error('PRIVATE_RAW')}})]){
+    assert.equal(projection({...result,governorRefusalObservation:forged}).resultTargets[0].governorRefusalObservation,undefined);
+    assert.equal(reduceTargetFailureHistory(null,{...opts,result:{...result,governorRefusalObservation:forged}}).failures[0].governorRefusalObservation,undefined);
+  }
+  assert.equal(accessed,0);
+});
+
+test('native governor refusal projection never invokes accessor or proxy and enforces stage/blocker pairing',()=>{
+  const nowMs=Date.now(), source={watchdogSourceBlob:'d'.repeat(40),invocationStartedAtUtc:new Date(nowMs-1000).toISOString(),
+    observedAtUtc:new Date(nowMs).toISOString()};
+  const raw={schemaVersion:'stephanos.sovereign-commander-watchdog.v1',taskName:'Stephanos Sovereign Commander',
+    healthy:false,daemonHealthy:false,vrResourceGovernorHealthy:false,arbitraryShellAllowed:false,pcRestartAllowed:false,
+    vendorMeterRequired:false,externalSaasRelayRequired:false,visiblePowerShellRequired:false,
+    finalVerdict:'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED',vrResourceGovernorRefusalStage:'RECOVERY_EPOCH',
+    vrResourceGovernorBlocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_CHILD_CUSTODY_UNPROVEN'};
+  const result={status:2,exitedNormally:true};
+  const accept=payload=>projectPostSyncGovernorWatchdogRefusal(payload,result,B,B,source);
+  assert.equal(accept(raw)?.stage,'RECOVERY_EPOCH');
+  assert.equal(accept({...raw,vrResourceGovernorBlocker:'SOVEREIGN_COMMANDER_VR_RESOURCE_GOVERNOR_SCRIPT_MISSING'}),null);
+  let calls=0;const accessor={...raw};Object.defineProperty(accessor,'vrResourceGovernorRefusalStage',{get(){calls++;return 'RECOVERY_EPOCH'}});
+  assert.equal(accept(accessor),null);
+  assert.equal(accept(new Proxy(raw,{get(){calls++;throw Error('unexpected get')},getPrototypeOf(){calls++;throw Error('unexpected prototype')}})),null);
+  assert.equal(calls,0);
 });

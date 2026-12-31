@@ -202,24 +202,59 @@ namespace Stephanos.Sovereign {
         receipt.OperationOk=stage.OperationOk && (bool)result;
       } catch { receipt.Reason="ACTION_TERMINAL_PROTOCOL_UNPROVEN"; }
     }
+    const string CoreStatusInspectMarkerV1="CORE_ORPHAN_OBSERVATION_V1";
+    static bool RuntimeCoreStatusInspectSuffixV1() {
+      // The existing private parent closes stdin after one proof line. Only the
+      // explicit read-only owner adds the exact fixed second line and EOF.
+      var read=Task.Factory.StartNew(delegate {
+        int next=Console.In.Read(); if(next<0)return false;
+        foreach(char expected in CoreStatusInspectMarkerV1) {
+          if(next!=(int)expected)throw new InvalidOperationException("FIXED_RUNTIME_INSPECTION_UNPROVEN");
+          next=Console.In.Read();
+        }
+        if(next!=10||Console.In.Read()!=-1)throw new InvalidOperationException("FIXED_RUNTIME_INSPECTION_UNPROVEN");
+        return true;
+      },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+      if(!read.Wait(1000))throw new InvalidOperationException("FIXED_RUNTIME_INSPECTION_UNPROVEN");
+      return read.Result;
+    }
     internal static int InspectFixedRuntimeHostV1() {
       // A read-only inventory, not an execution or enrolment endpoint.
       // The original parent still owns admission and reservation adjudication.
       try {
+        var inspectClock=Stopwatch.StartNew();
         string sourceProof=RuntimeReadLineV1(3145728,10000);
+        bool coreStatus=RuntimeCoreStatusInspectSuffixV1();
         using(var pins=OpenFixedRuntimeIdentityForSourceV1(sourceProof)) {
           var custody=ReadRuntimeCustodyV1(pins);
           bool sameMachine=custody.MachineHash==pins.MachineHash;
           bool bootOrdered=RuntimeInstantV1(custody.BootStartedAtUtc)<=RuntimeInstantV1(pins.BootStartedAtUtc);
           bool idle=sameMachine && bootOrdered && custody.Phase=="IDLE" && !RuntimeCurrentBootFenceExistsV1(pins);
-          Console.WriteLine("SOVEREIGN_RUNTIME_INVENTORY_V1="+new JavaScriptSerializer().Serialize(new {
+          var inventory=new {
             SchemaVersion="stephanos.fixed-runtime-inventory.v1",Ok=true,SourceHead=pins.ExecutionHead,
             SourceTree=pins.ExecutionTree,InstallationSourceHead=pins.SourceHead,InstallationSourceTree=pins.SourceTree,
             SourceProofSha256=pins.SourceProofSha256,GitClosureSha256=pins.GitClosureSha256,
             HelperSha256=pins.HelperSha256,ManifestSha256=pins.ManifestSha256,
             BootStartedAtUtc=pins.BootStartedAtUtc,AuthenticatedCustodyPhase=custody.Phase,
             AuthenticatedCustodyIdle=idle,CustodyRecordSha256=custody.RecordSha256,NativeRecordId=custody.NativeRecordId,Profiles=new string[]{"MAINTENANCE_GOAL_BUILDER_V1","SPATIAL_WORKSPACE_PREPARE_V1","SOURCE_TASK_V1","CANONICAL_MAILBOX_NATIVE_EVIDENCE_V1"},
-            RuntimeActivationGranted=false,MutationAttempted=false }));
+            RuntimeActivationGranted=false,MutationAttempted=false };
+          if(!coreStatus) {
+            Console.WriteLine("SOVEREIGN_RUNTIME_INVENTORY_V1="+new JavaScriptSerializer().Serialize(inventory));
+            return 0;
+          }
+          // Explicit read-only diagnostic only. Never create a job or
+          // maintenance qualification; no historic owner or role inference.
+          if(!sameMachine||!bootOrdered)throw new InvalidOperationException("FIXED_RUNTIME_INSPECTION_UNPROVEN");
+          var observation=inspectClock.ElapsedMilliseconds<5500
+            ?ObserveCoreOrphanInputsFromInstalledIdentityV1(pins)
+            :new CoreOrphanNativeObservationV1();
+          var wire=new { Inventory=inventory,ObservedAtUtc=DateTime.UtcNow.ToString("O"),CoreOrphanObservation=new {
+            observation.State,observation.Reason,observation.CurrentHead,observation.BootUtc,
+            observation.PotentialNodeCount,observation.ObservationsStable,observation.LockRetainedDuringObservation,
+            observation.NativeEvidenceAuthenticated,observation.HistoricalOwnerBirthAuthenticated,
+            observation.CoreAbsentProven,observation.ExclusiveNativeFileCustodyProven,
+            observation.LockRetirementAllowed,observation.CoreStartAllowed,observation.RecoveryAuthority }};
+          Console.WriteLine("SOVEREIGN_RUNTIME_INVENTORY_V1="+new JavaScriptSerializer().Serialize(wire));
           return 0;
         }
       } catch(Exception error) {

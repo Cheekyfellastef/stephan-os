@@ -1,5 +1,5 @@
 import { generateDream, MODEL } from './dreamLanguage.mjs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -10,6 +10,122 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { getRuntimePath } from '../../shared/agents/runtimeBoundaryRegistry.mjs';
 import { isParallelSeedLocalWorkAllowedV1 } from '../../shared/runtime/seedCanopyParallelResourceV1.mjs';
+
+// Inert typed-history compatibility: reconstruct expected compass records only for read validation.
+// No typed writer, profile admission, reservation creation or public activation is included.
+const COMPASS_MODEL='local-causal-template-v2';
+const COMPASS_SCHEMA='stephanos.dream-causal-concept.v2';
+const range=(n,start=0)=>Array.from({length:n},(_,i)=>i+start);
+const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+function compassSignature(p){
+ const {familyId,triggerId,mechanismId,targetId,responseLaw,parameters,control,expected}=p;
+ return createHash('sha256').update(JSON.stringify(canonical({familyId,triggerId,mechanismId,targetId,responseLaw,parameters,control,expected}))).digest('hex');
+}
+function typed(familyId,triggerId,mechanismId,targetId,responseLaw,parameters,control,expected,title,interaction,test){
+ const causalProposal={schemaVersion:COMPASS_SCHEMA,familyId,triggerId,mechanismId,targetId,responseLaw,parameters,control,expected,siteBinding:'UNPROVEN',geometry:'UNTESTED',buildability:'UNKNOWN',player:'UNRATED'};
+ return {title,interaction,test,causalProposal,semanticSignature:compassSignature(causalProposal)};
+}
+function grid(keys,axes,produce){
+ const size=axes.reduce((a,b)=>a*b.length,1);
+ return {size,produce(index){
+   const value={};for(let i=axes.length-1;i>=0;i--){value[keys[i]]=axes[i][index%axes[i].length];index=Math.floor(index/axes[i].length)}
+   return produce(value);
+ }};
+}
+const compass=grid(['selectedHub','fixtureOrientationQuarterTurns'],[['axial-positive','axial-negative'],range(4)],p=>{
+   const selected=p.selectedHub==='axial-positive'?1:-1;
+   const control={selectedHub:selected===1?'axial-negative':'axial-positive'};
+   return typed('cylinder-compass-wayfinding','turn-cylinder-compass','tabletop-axis-lightbar','axial-hub','point-along-cylinder-axis',p,control,{axisDirection:selected,controlAxisDirection:-selected},
+     'Cylinder compass · '+p.selectedHub,
+     'In a cylinder compass tabletop proposal, turn the selector to '+p.selectedHub+' at '+p.fixtureOrientationQuarterTurns+' quarter-turns; the axis lightbar points '+(selected===1?'+X':'-X')+' along the fixed table axis.',
+     'At the same '+p.fixtureOrientationQuarterTurns+' quarter-turns, select '+control.selectedHub+'; the lightbar must switch to '+(selected===1?'-X':'+X')+', with no change to tabletop geometry. Repeat the original input to restore the first direction.');
+ });
+
+const normalize=v=>v.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+const COMPASS_PROFILE = Object.freeze({schemaVersion:'stephanos.dream-pilot-profile.v2',familyId:'cylinder-compass-wayfinding',source:COMPASS_MODEL,conceptOnly:true});
+// Bound shape traversal by the authored expected record, not untrusted journal depth.
+function equalExpectedCompass(actual, expected) {
+  if (expected===null || typeof expected!=='object') return actual===expected;
+  if (!actual || typeof actual!=='object' || Array.isArray(actual)!==Array.isArray(expected)) return false;
+  const keys=Object.keys(expected);
+  return Object.keys(actual).length===keys.length
+    && keys.every(k=>Object.hasOwn(actual,k)&&equalExpectedCompass(actual[k],expected[k]));
+}
+// Internal contextual validator; outer readDreamCounts checks ID, status and time/slot. This is shape and deterministic-content validation only, never native provenance or approval.
+function isCompassPilotRecord(record,identity,slot){
+ if(!record||typeof identity!=='string'||typeof record.head!=='string'||!/^([0-9a-f]{40})$/.test(record.head)||record.source!==COMPASS_MODEL||record.slot!==slot)return false;
+ const keys=['id','createdAt','head','source','category','status','slot','title','interaction','test','causalProposal','semanticSignature'];
+ if(Object.keys(record).sort().join('|')!==keys.sort().join('|'))return false;
+ if(!['improve','discover','combine','experiment','speculate','wildcard'].includes(record.category))return false;
+ for(let i=0;i<compass.size;i++){
+  const d=compass.produce(i);
+  if(record.semanticSignature!==d.semanticSignature)continue;
+  return record.title===d.title&&record.interaction===d.interaction&&record.test===d.test&&
+   identity===normalize(d.interaction)&&equalExpectedCompass(record.causalProposal,d.causalProposal);
+ }
+ return false;
+}
+
+const DREAM_IDEAS_TABLE_SQL="CREATE TABLE ideas(slot INTEGER PRIMARY KEY, identity TEXT UNIQUE, record TEXT)";
+const COMPASS_TABLE_SQL="CREATE TABLE dream_pilot_slots_v2(slot INTEGER PRIMARY KEY, profile TEXT NOT NULL, token TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('RESERVED','SAVED','EXHAUSTED','DUPLICATE')))";
+const COMPASS_PROFILE_ID=COMPASS_PROFILE.schemaVersion+':'+COMPASS_PROFILE.familyId;
+const COMPASS_HISTORY_CAP=4096;
+const COMPASS_RECORD_CAP=8192;
+const COMPASS_UNKNOWN='DREAM_PILOT_HISTORY_UNKNOWN';
+function compassHistoryUnknown(){throw Error(COMPASS_UNKNOWN)}
+function validateCompassHistory(db) {
+  try{return validateCompassHistoryRows(db)}catch{compassHistoryUnknown()}
+}
+function validateCompassHistoryRows(db) {
+  const schema=db.prepare("SELECT name,type,CASE WHEN length(sql)<=512 THEN sql END AS sql FROM sqlite_master WHERE name=? COLLATE NOCASE");
+  const ideas=schema.all('ideas');
+  if(ideas.length!==1||ideas[0].name!=='ideas'||ideas[0].type!=='table'||ideas[0].sql!==DREAM_IDEAS_TABLE_SQL)compassHistoryUnknown();
+  const table=schema.all('dream_pilot_slots_v2');
+  if(table.length>1 || (table.length && (table[0].name!=='dream_pilot_slots_v2' || table[0].type!=='table' || table[0].sql!==COMPASS_TABLE_SQL))) compassHistoryUnknown();
+  const tagged=table.length===1;
+  const savedSlots=new Set();
+  const getRecord=db.prepare('SELECT record FROM ideas WHERE slot=?');
+  if(tagged){
+    // Bound row count and avoid loading hostile oversized record text.
+    const rows=db.prepare("SELECT p.slot,CASE WHEN typeof(p.profile)='text' AND length(p.profile)<=128 THEN p.profile END AS profile,CASE WHEN typeof(p.token)='text' AND length(p.token)=36 THEN p.token END AS token,CASE WHEN typeof(p.state)='text' AND length(p.state)<=16 THEN p.state END AS state,i.slot AS ideaSlot,typeof(i.identity) AS identityType,length(i.identity) AS identityLength,typeof(i.record) AS recordType,length(i.record) AS recordLength FROM dream_pilot_slots_v2 p LEFT JOIN ideas i ON i.slot=p.slot LIMIT ?").all(COMPASS_HISTORY_CAP+1);
+    if(rows.length>COMPASS_HISTORY_CAP) compassHistoryUnknown();
+    const identities=db.prepare('SELECT identity FROM ideas WHERE slot=?');
+    for(const row of rows){
+      if(!Number.isSafeInteger(row.slot) || row.slot<0 || row.ideaSlot!==row.slot || row.profile!==COMPASS_PROFILE_ID
+        || typeof row.token!=='string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(row.token)
+        || !['RESERVED','SAVED','EXHAUSTED','DUPLICATE'].includes(row.state)) compassHistoryUnknown();
+      if(row.state!=='SAVED'){
+        if(row.identityType!=='null'||row.recordType!=='null') compassHistoryUnknown();
+        continue;
+      }
+      if(savedSlots.size>=8 || row.identityType!=='text' || !Number.isInteger(row.identityLength) || row.identityLength>1024 || row.recordType!=='text' || !Number.isInteger(row.recordLength) || row.recordLength>COMPASS_RECORD_CAP) compassHistoryUnknown();
+      let entry;
+      try{entry=JSON.parse(getRecord.get(row.slot).record)}catch{compassHistoryUnknown()}
+      if(!entry||entry.id!=='DB-3790-'+row.slot||entry.status!=='concept'||Math.floor(Date.parse(entry.createdAt)/period)!==row.slot
+        || !isCompassPilotRecord(entry,identities.get(row.slot).identity,row.slot)) compassHistoryUnknown();
+      savedSlots.add(row.slot);
+    }
+  }
+  // The eight canonical identities are indexed by the original UNIQUE
+  // identity constraint. No whole-journal scan or arbitrary record traversal.
+  // A lost side-table with a valid previously saved compass record is a hold.
+  const lookup=db.prepare('SELECT slot,typeof(record) AS recordType,length(record) AS recordLength FROM ideas WHERE identity=?');
+  for(let i=0;i<compass.size;i++){
+    const row=lookup.get(normalize(compass.produce(i).interaction));
+    if(!row)continue;
+    if(row.recordType!=='text'||!Number.isInteger(row.recordLength)||row.recordLength>COMPASS_RECORD_CAP) compassHistoryUnknown();
+    let entry;
+    try{entry=JSON.parse(getRecord.get(row.slot).record)}catch{compassHistoryUnknown()}
+    if(!entry||typeof entry.source!=='string') compassHistoryUnknown();
+    if(entry.source===COMPASS_MODEL&&!savedSlots.has(row.slot)) compassHistoryUnknown();
+  }
+  return tagged;
+}
+function compassAtomic(db,fn,mode='IMMEDIATE'){
+  db.exec('BEGIN '+mode);
+  try{const value=fn();db.exec('COMMIT');return value}
+  catch(e){db.exec('ROLLBACK');throw e}
+}
 
 const identityFor = idea => idea.interaction.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 const period = 30 * 60_000;
@@ -113,13 +229,34 @@ export async function collect({ file, head, check, signal, now = Date.now }) {
   const db = new DatabaseSync(file);
   const slot = Math.floor(now()/period);
   try {
-    db.exec('CREATE TABLE IF NOT EXISTS ideas(slot INTEGER PRIMARY KEY, identity TEXT UNIQUE, record TEXT)');
-    if (!db.prepare('INSERT OR IGNORE INTO ideas(slot) VALUES (?)').run(slot).changes) return 'already attempted';
-    // No outside inference or GPU allocation. Admission uses read-only observations. Avoid the latest
-    // saved sentences. The unique identity index protects the full history.
-    const n = db.prepare('SELECT count(*) AS n FROM ideas').get().n - 1;
-    const category = categories[n % categories.length];
-    const recent = db.prepare('SELECT record FROM ideas WHERE record IS NOT NULL ORDER BY slot DESC LIMIT 48').all();
+    let reservation;
+    try{
+      reservation=compassAtomic(db,()=>{
+        db.exec('CREATE TABLE IF NOT EXISTS ideas(slot INTEGER PRIMARY KEY, identity TEXT UNIQUE, record TEXT)');
+        const tagged=validateCompassHistory(db);
+        if (!db.prepare('INSERT OR IGNORE INTO ideas(slot) VALUES (?)').run(slot).changes) return null;
+        const legacyFilter=tagged ? ' WHERE NOT EXISTS(SELECT 1 FROM dream_pilot_slots_v2 p WHERE p.slot=ideas.slot)' : '';
+        const n=db.prepare('SELECT count(*) AS n FROM ideas'+legacyFilter).get().n-1;
+        const recent=db.prepare('SELECT record FROM ideas WHERE record IS NOT NULL'+(legacyFilter?' AND NOT EXISTS(SELECT 1 FROM dream_pilot_slots_v2 p WHERE p.slot=ideas.slot)':'')+' ORDER BY slot DESC LIMIT 48').all();
+        return {n,recent,tagged};
+      });
+    }catch(e){if(e?.message===COMPASS_UNKNOWN)return 'held';throw e}
+    if(!reservation)return 'already attempted';
+    const {n,recent}=reservation;
+    // A concurrent qualified owner may add a tag while the resource check awaits.
+    // Never modify an empty row we can no longer prove belongs to the legacy lane.
+    const ownLegacySlot=()=>{
+      const tagged=validateCompassHistory(db);
+      if(tagged!==reservation.tagged || (tagged && db.prepare('SELECT 1 FROM dream_pilot_slots_v2 WHERE slot=?').get(slot))) compassHistoryUnknown();
+    };
+    const releaseLegacySlot=()=>{
+      try{compassAtomic(db,()=>{
+        ownLegacySlot();
+        db.prepare('DELETE FROM ideas WHERE slot=? AND identity IS NULL AND record IS NULL').run(slot);
+      })}catch(e){if(e?.message!==COMPASS_UNKNOWN)throw e}
+    };
+    const category=categories[n % categories.length];
+    // No outside inference or GPU allocation. Preserve the full-history unique identity.
     const avoid = new Set(recent.map(row=>JSON.parse(row.record).interaction));
     let idea, source;
     const exists = db.prepare('SELECT 1 FROM ideas WHERE identity=?');
@@ -135,14 +272,23 @@ export async function collect({ file, head, check, signal, now = Date.now }) {
     if (!permitted(final, now()) || signal.aborted || Math.floor(now()/period) !== slot) {
       // This invocation inserted the reservation. Release only an empty slot
       // so a later eligible tick can resume without deleting saved concepts.
-      db.prepare('DELETE FROM ideas WHERE slot=? AND identity IS NULL AND record IS NULL').run(slot);
+      releaseLegacySlot();
       return 'held';
     }
     const identity = identityFor(idea);
     const record = { id:'DB-3790-' + slot, createdAt:new Date(now()).toISOString(), head,
       source, category, status:'concept', ...idea };
-    return db.prepare('UPDATE OR IGNORE ideas SET identity=?,record=? WHERE slot=? AND record IS NULL')
-      .run(identity,JSON.stringify(record),slot).changes ? 'saved ' + record.id + ' ' + source : 'duplicate';
+    try{
+      return compassAtomic(db,()=>{
+        ownLegacySlot();
+        return db.prepare('UPDATE OR IGNORE ideas SET identity=?,record=? WHERE slot=? AND record IS NULL')
+          .run(identity,JSON.stringify(record),slot).changes ? 'saved ' + record.id + ' ' + source : 'duplicate';
+      });
+    }catch(e){
+      if(e?.message!==COMPASS_UNKNOWN)throw e;
+      releaseLegacySlot();
+      return 'held';
+    }
   } finally { db.close(); }
 }
 
@@ -151,16 +297,28 @@ export function readDreamCounts(file, head) {
   const db = new DatabaseSync(file, {readOnly:true});
   try {
     db.exec('PRAGMA trusted_schema=OFF');
-    const rows = db.prepare('SELECT slot,record FROM ideas WHERE record IS NOT NULL ORDER BY slot DESC').iterate();
-    let total=0,totalLocal=0,lastLocal=null;
+    db.exec('BEGIN'); // one read-only snapshot for contract validation and counts
+    const tagged=validateCompassHistory(db);
+    const profileId=COMPASS_PROFILE.schemaVersion+':'+COMPASS_PROFILE.familyId;
+    const rows = db.prepare(tagged ? 'SELECT ideas.slot,identity,record,p.profile AS pilotProfile,p.state AS pilotState FROM ideas LEFT JOIN dream_pilot_slots_v2 p ON p.slot=ideas.slot WHERE record IS NOT NULL ORDER BY ideas.slot DESC' : 'SELECT slot,identity,record FROM ideas WHERE record IS NOT NULL ORDER BY slot DESC').iterate();
+    let total=0,totalLocal=0,lastLocal=null,totalTyped=0,lastTyped=null,typed=0,typedMatching=0,typedLatest=null;
     let saved = 0, matching = 0, latest = null, local = 0, localMatching = 0;
-    for (const {slot,record} of rows) {
+    for (const {slot,identity,record,pilotProfile,pilotState} of rows) {
       let entry;
       try { entry = JSON.parse(record); } catch { continue; }
       if (!entry) continue;
       const at = Date.parse(entry.createdAt);
       if (!Number.isSafeInteger(slot) || Math.floor(at/period) !== slot || entry.id !== 'DB-3790-' + slot
-        || entry.status !== 'concept' || !['procedural', MODEL].includes(entry.source) || !entry.interaction || !entry.test) continue;
+        || entry.status !== 'concept' || !entry.interaction || !entry.test) continue;
+      const typedConcept=pilotProfile===profileId && pilotState==='SAVED' && entry.source===COMPASS_MODEL && isCompassPilotRecord(entry,identity,slot);
+      if (typedConcept) {
+        // Separate pilot chronology: legacy source, latest, and 48-row window remain exact.
+        totalTyped++; lastTyped ??= at;
+        if (typed<48) { typed++; if (entry.head===head) {typedMatching++; typedLatest ??= at;} }
+        continue;
+      }
+      if (pilotProfile!==undefined && pilotProfile!==null) continue;
+      if (!['procedural', MODEL].includes(entry.source)) continue;
       total++;
       if (entry.source === MODEL) { totalLocal++; lastLocal ??= at; }
       if (saved >= 48) continue;
@@ -171,7 +329,8 @@ export function readDreamCounts(file, head) {
       }
       if (entry.head === head) { matching++; latest ??= at; }
     }
-    return {saved,matching,latest,local,localMatching,total,totalLocal,lastLocal};
+    db.exec('COMMIT');
+    return {saved,matching,latest,local,localMatching,total,totalLocal,lastLocal,...(totalTyped?{typed,typedMatching,typedLatest,totalTyped,lastTyped,totalAllConcepts:total+totalTyped}:{})};
   } finally { db.close(); }
 }
 
@@ -207,6 +366,17 @@ export function governorHold(g) {
   return 'GOVERNOR';
 }
 
+// Historical fallback is metadata only. Never turn an impossible fixture tally into observed progress.
+function historicalTypedCounts(prior,now=Date.now()) {
+  const {total,totalTyped,lastTyped,totalAllConcepts}=prior;
+  const countAt=prior.countAt ?? prior.at;
+  return Number.isSafeInteger(total)&&total>=0&&Number.isSafeInteger(totalTyped)&&totalTyped>=1&&totalTyped<=8
+    &&Number.isSafeInteger(totalAllConcepts)&&totalAllConcepts===total+totalTyped
+    &&Number.isSafeInteger(prior.at)&&prior.at>0&&prior.at<=now
+    &&Number.isSafeInteger(countAt)&&countAt>0&&countAt<=prior.at
+    &&Number.isSafeInteger(lastTyped)&&lastTyped>0&&lastTyped<=countAt
+    ? {totalTyped,lastTyped,totalAllConcepts}: {};
+}
 async function report(root,head,state,counts,stats) {
   const path = join(root,'status','spatial-dream-bubble-v1.json');
   // Preserve the previous tally as explicitly historical on a read error.
@@ -214,7 +384,7 @@ async function report(root,head,state,counts,stats) {
     try {
       const prior=JSON.parse(await readFile(path,'utf8'));
       const {total,totalLocal,lastLocal}=prior;
-      counts={total,totalLocal,lastLocal,countAt:prior.countAt ?? prior.at};
+      counts={total,totalLocal,lastLocal,...historicalTypedCounts(prior),countAt:prior.countAt ?? prior.at};
     } catch { /* no verified prior tally */ }
   }
   const temp = path + '.' + randomUUID();
