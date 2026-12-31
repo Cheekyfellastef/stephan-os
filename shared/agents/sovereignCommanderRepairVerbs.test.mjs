@@ -446,7 +446,7 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
     [{ ...owner, ok: true }, false, unavailable],
     [{ ...owner, finalVerdict: 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED' }, false, unavailable],
     [{ ...owner, proofHash: 'a'.repeat(64) }, false, unavailable],
-    [{ ...owner, blocker: SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER }, false, unavailable],
+    [{ ...owner, finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_FAILED', blocker: 'fixed-process-exit-22' }, false, unavailable],
     [{ ...uncertain, finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_FAILED', blocker: 'fixed-process-exit-26' }, false, unavailable],
     [{ ...uncertain, blocker: 'other' }, false, unavailable],
     [{ ...sourceChanged, finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED', blocker: SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER }, false, unavailable],
