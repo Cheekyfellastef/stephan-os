@@ -12,10 +12,12 @@ import {
 } from '../../scripts/sovereign-commander-mcp.mjs';
 import { buildSovereignControllerLaneStatus } from '../../scripts/sovereign-controller-lane-status.mjs';
 
-import { buildSovereignCommanderCommandV1 } from './sovereignCommanderV1.mjs';
+import { buildSovereignCommanderCommandV1, executeSovereignCommanderCommandV1 } from './sovereignCommanderV1.mjs';
 import { STEPHANOS_EXECUTION_COMMAND_FABRIC_SCHEMA, STEPHANOS_EXECUTION_SURFACE } from './stephanosExecutionCommandFabricV1.mjs';
 
-import { chatRecoveryPlanMatchesV1, classifySovereignMaintenanceExecutionRouteV1, reviewerProbePlanMatchesV1, isConclusiveChatRecoveryReceiptV1 } from '../../scripts/sovereign-commander-http.mjs';
+import { chatRecoveryPlanMatchesV1, classifySovereignMaintenanceExecutionRouteV1, reviewerProbePlanMatchesV1, isConclusiveChatRecoveryReceiptV1, projectMaintenanceOwnerCustodyHoldV1 } from '../../scripts/sovereign-commander-http.mjs';
+
+import { SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER } from './sovereignMaintenanceAdmissionV1.mjs';
 
 const HEAD = 'a'.repeat(40);
 
@@ -287,36 +289,118 @@ test('Chat recovery retains custody for ambiguous, contradictory and unrecognize
 });
 
 test('Chat recovery projects only exact nested authenticated maintenance outcomes, not cloud acceptance', async () => {
+  const sessionId = 'fixture-1'; // outer transport identity, never the handler session UUID
   const actionId = 'repair-openclaw-chat-tunnel';
-  const clean = (status, marker, overrides = {}, execution = {}) => ({
-    ok: status === 0,
-    finalVerdict: status === 0 ? 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED' : 'SOVEREIGN_COMMANDER_EXECUTION_FAILED',
-    proofHash: 'a'.repeat(64),
-    command: { plan: { processId: actionId, expectedMain: HEAD } },
-    structuredContent: { status, stdout: 'OPENCLAW_CHAT_TUNNEL_V1=' + marker, ...execution },
-    ...overrides,
-  });
   const failureNames = ['OWNER_OR_ALIAS_UNPROVEN', 'PROCESS_VISIBILITY_UNPROVEN',
     'EXISTING_PROCESS_HELD', 'CUSTODY_BUSY', 'OUTCOME_UNKNOWN_NO_REPLAY', 'RECOVERY_UNVERIFIED',
     'PROFILE_UNVERIFIED', 'PATH_UNVERIFIED', 'HOST_VERSION_UNVERIFIED', 'HOST_CHECK_FAILED', 'SOURCE_CHANGED'];
+  const conclusive = new Set([22, 28, 29, 30, 32]);
+  let processFixture = null, launches = 0;
+  const authenticated = { isRequest: true, isNotification: false,
+    transportKind: 'authenticated-http-jsonrpc', transportAuthenticated: true };
+  // Exercise the real MCP handler's independently generated internal UUID,
+  // actual GET_CONFIG proof, fixed-process executor and guardian's existing
+  // hold projection. Only the inert child primitive is substituted.
+  const handler = createSovereignCommanderMcpHandler({
+    repoRoot: process.cwd(),
+    withMaintenanceOwner: async (command, run) => {
+      const actual = await run();
+      return projectMaintenanceOwnerCustodyHoldV1(command, actual, true) || actual;
+    },
+    executor: (envelope, options) => executeSovereignCommanderCommandV1(envelope, {
+      ...options,
+      spawnSyncFn: (_executable, args) => {
+        launches += 1;
+        assert.ok(processFixture, 'only inert fixture may launch');
+        assert.deepEqual(args.slice(-2), ['-ExpectedMain', HEAD]);
+        return processFixture;
+      },
+    }),
+  });
+  try {
+    await handler('initialize', { protocolVersion: '2025-11-25', clientInfo: { name: 'inert-fixture' } },
+      authenticated);
+    await handler('notifications/initialized', {}, { ...authenticated, isRequest: false, isNotification: true });
+    const advertised = await handler('tools/list', {}, authenticated);
+    assert.ok(advertised.tools.some(tool => tool.name === 'get_config'));
+    assert.ok(advertised.tools.some(tool => tool.name === 'maintenance_action'));
+    const config = (await handler('tools/call', { name: 'get_config', arguments: {} }, authenticated)).structuredContent;
+    assert.equal(config.ok, true);
+    const missionId = config.command.missionId;
+    assert.match(missionId, /^mcp-session-[0-9a-f-]{36}$/);
+    const internalSession = missionId.slice('mcp-session-'.length);
+    assert.notEqual(internalSession, sessionId);
+    const execute = async (status, marker, override = {}) => {
+      const before = launches;
+      processFixture = { status, stdout: 'OPENCLAW_CHAT_TUNNEL_V1=' + marker, stderr: '', ...override };
+      try {
+        const producer = (await handler('tools/call', {
+          name: 'maintenance_action', arguments: { actionId, expectedMain: HEAD },
+        }, authenticated)).structuredContent;
+        assert.equal(launches, before + 1);
+        assert.equal(producer.command.missionId, missionId);
+        assert.notEqual(producer.command.commandId, config.command.commandId);
+        if (status !== 0) assert.equal(Object.hasOwn(producer, 'proofHash'), false);
+        return producer;
+      } finally { processFixture = null; }
+    };
+  const successReady = await execute(0, 'LOCAL_ALREADY_READY');
+  const successRecovered = await execute(0, 'LOCAL_RECOVERED');
+  const failures = [];
+  for (const [index, marker] of failureNames.entries()) failures.push(await execute(22 + index, marker));
+  const owner = failures[0], uncertain = failures[4], sourceChanged = failures[10];
+  const commandId = owner.command.commandId;
+  for (const [index, row] of failures.entries()) {
+    const code = 22 + index;
+    assert.equal(row.structuredContent.ok, false);
+    assert.equal(row.finalVerdict, conclusive.has(code)
+      ? 'SOVEREIGN_COMMANDER_EXECUTION_FAILED' : 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED');
+    assert.equal(row.blocker, conclusive.has(code)
+      ? 'fixed-process-exit-' + code : SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER);
+  }
+  const updateCommand = (row, overrides) => ({ ...row, command: { ...row.command, ...overrides } });
+  const updatePlan = (row, overrides) => updateCommand(row, { plan: { ...row.command.plan, ...overrides } });
+  const updateExecution = (row, overrides) => ({ ...row,
+    structuredContent: { ...row.structuredContent, ...overrides } });
+  const unavailable = 'CHAT_TUNNEL_PROOF_UNAVAILABLE';
   const cases = [
-    [clean(0, 'LOCAL_ALREADY_READY'), true, 'CHAT_TUNNEL_LOCAL_READY_CLOUD_UNVERIFIED'],
-    [clean(0, 'LOCAL_RECOVERED'), true, 'CHAT_TUNNEL_LOCAL_READY_CLOUD_UNVERIFIED'],
-    ...failureNames.map((marker, index) => [clean(22 + index, marker), false, 'CHAT_TUNNEL_' + marker]),
-    [clean(22, failureNames[0], { command: { plan: { processId: actionId, expectedMain: 'b'.repeat(40) } } }), false, 'CHAT_TUNNEL_PROOF_UNAVAILABLE'],
-    [clean(22, failureNames[0], { command: { plan: { processId: 'foreign', expectedMain: HEAD } } }), false, 'CHAT_TUNNEL_PROOF_UNAVAILABLE'],
-    [clean(22, failureNames[1]), false, 'CHAT_TUNNEL_PROOF_UNAVAILABLE'],
-    [clean(0, failureNames[0]), false, 'CHAT_TUNNEL_PROOF_UNAVAILABLE'],
-    [clean(22, failureNames[0], { ok: true }), false, 'CHAT_TUNNEL_PROOF_UNAVAILABLE'],
-    [clean(22, failureNames[0], { finalVerdict: 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED' }), false, 'CHAT_TUNNEL_PROOF_UNAVAILABLE'],
-    [clean(22, failureNames[0], { proofHash: 'bad' }), false, 'CHAT_TUNNEL_PROOF_UNAVAILABLE'],
-    [clean(22, failureNames[0], {}, { errorCode: 'EACCES' }), false, 'CHAT_TUNNEL_PROOF_UNAVAILABLE'],
-    [clean(0, 'LOCAL_RECOVERED', {}, { signal: 'SIGTERM' }), false, 'CHAT_TUNNEL_PROOF_UNAVAILABLE'],
-    [clean(22, failureNames[0], {}, { stdout: 'malformed' }), false, 'CHAT_TUNNEL_PROOF_UNAVAILABLE'],
-    [{ malformed: true }, false, 'CHAT_TUNNEL_PROOF_UNAVAILABLE'],
-    [null, false, 'CHAT_TUNNEL_PROOF_UNAVAILABLE'],
+    [successReady, true, 'CHAT_TUNNEL_LOCAL_READY_CLOUD_UNVERIFIED'],
+    [successRecovered, true, 'CHAT_TUNNEL_LOCAL_READY_CLOUD_UNVERIFIED'],
+    ...failures.map((row, index) => [row, false, 'CHAT_TUNNEL_' + failureNames[index], !conclusive.has(22 + index)]),
+    [updatePlan(owner, { expectedMain: 'b'.repeat(40) }), false, unavailable],
+    [updatePlan(owner, { processId: 'foreign' }), false, unavailable],
+    [updatePlan(owner, { kind: 'other' }), false, unavailable],
+    [updateCommand(owner, { commandId: commandId.replace(internalSession, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc') }), false, unavailable],
+    [updateCommand(owner, { missionId: 'mcp-session-foreign' }), false, unavailable],
+    [updateCommand(owner, { operation: 'START_PROCESS' }), false, unavailable],
+    [updateCommand(owner, { dispatchAllowed: false }), false, unavailable],
+    [updateExecution(owner, { stdout: 'OPENCLAW_CHAT_TUNNEL_V1=SOURCE_CHANGED' }), false, unavailable],
+    [updateExecution(owner, { status: 0 }), false, unavailable],
+    [updateExecution(owner, { ok: true }), false, unavailable],
+    [{ ...owner, ok: true }, false, unavailable],
+    [{ ...owner, finalVerdict: 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED' }, false, unavailable],
+    [{ ...owner, proofHash: 'a'.repeat(64) }, false, unavailable],
+    [{ ...owner, blocker: SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER }, false, unavailable],
+    [{ ...uncertain, finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_FAILED', blocker: 'fixed-process-exit-26' }, false, unavailable],
+    [{ ...uncertain, blocker: 'other' }, false, unavailable],
+    [{ ...sourceChanged, finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED', blocker: SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER }, false, unavailable],
+    [await execute(22, failureNames[0], { error: { code: 'EACCES' } }), false, unavailable],
+    [await execute(0, 'LOCAL_RECOVERED', { signal: 'SIGTERM' }), false, unavailable],
+    [await execute(null, failureNames[4], { error: { code: 'ETIMEDOUT' } }), false, unavailable],
+    [await execute(22, 'malformed'), false, unavailable],
+    [owner, false, unavailable, false, { id: 9 }],
+    [owner, false, unavailable, false, { session: 'foreign' }],
+    [owner, false, unavailable, false, { isError: false }],
+    [updateCommand(owner, { commandId: config.command.commandId }), false, unavailable],
+    [updateCommand(owner, { commandId: commandId.replace(internalSession, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'),
+      missionId: 'mcp-session-cccccccc-cccc-4ccc-8ccc-cccccccccccc' }), false, unavailable],
+    [owner, false, unavailable, false, { configSession: 'foreign' }],
+    [owner, false, unavailable, false, { configId: 99 }],
+    [owner, false, unavailable, false, { configProof: 'a'.repeat(64) }],
+    [{ malformed: true }, false, unavailable],
+    [null, false, unavailable],
   ];
-  for (const [maintenance, ok, finalVerdict] of cases) {
+  for (const [maintenance, ok, finalVerdict, custodyHeld = false, rpc = {}] of cases) {
     const outbound = [];
     const token = 'x'.repeat(44);
     const respond = (body, status = 200, session = 'fixture-1') => ({
@@ -339,19 +423,16 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
         jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'get_config' }, { name: 'maintenance_action' }] },
       });
       if (msg.method === 'tools/call' && msg.params?.name === 'get_config') return respond({
-        jsonrpc: '2.0', id: 3, result: { structuredContent: {
-          ok: true, finalVerdict: 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED', proofHash: 'c'.repeat(64),
-          structuredContent: { implementation: 'stephanos-local-node', vendorMeterRequired: false,
-            externalSaasRelayRequired: false, sourceControlledMaintenanceOnly: true, arbitraryUnboundedCommandAllowed: false,
-            mergeAuthority: false, pcRestartAuthority: false, canRunFocusedNodeTests: false },
+        jsonrpc: '2.0', id: rpc.configId ?? 3, result: { isError: false, structuredContent: {
+          ...config, ...(rpc.configProof ? { proofHash: rpc.configProof } : {}),
         } },
-      });
+      }, 200, rpc.configSession ?? sessionId);
       if (msg.method === 'tools/call' && msg.params?.name === 'maintenance_action') {
         outbound.push(msg.params.arguments);
-        return respond({ jsonrpc: '2.0', id: 4, result: {
-          isError: maintenance?.ok === false,
+        return respond({ jsonrpc: '2.0', id: rpc.id ?? 4, result: {
+          isError: rpc.isError ?? (maintenance?.ok === false),
           structuredContent: { structuredContent: maintenance },
-        } });
+        } }, 200, rpc.session ?? sessionId);
       }
       throw Error('unexpected fixture request');
     };
@@ -378,5 +459,11 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
     assert.equal(result.secretMaterialReturned, false);
     assert.doesNotMatch(JSON.stringify(result), new RegExp(token));
     if (ok) assert.equal(result.result.finalVerdict, 'CHAT_TUNNEL_LOCAL_READY_CLOUD_UNVERIFIED');
+    else {
+      assert.equal(result.retryAllowed, false);
+      assert.equal(result.maintenanceCustodyHeld === true, custodyHeld);
+      assert.equal(Object.hasOwn(result, 'proofHash'), false);
+    }
   }
+  } finally { await handler.close(); }
 });

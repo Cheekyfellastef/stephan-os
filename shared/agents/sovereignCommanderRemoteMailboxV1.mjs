@@ -4789,14 +4789,53 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       'EXISTING_PROCESS_HELD', 'CUSTODY_BUSY', 'OUTCOME_UNKNOWN_NO_REPLAY',
       'RECOVERY_UNVERIFIED', 'PROFILE_UNVERIFIED', 'PATH_UNVERIFIED',
       'HOST_VERSION_UNVERIFIED', 'HOST_CHECK_FAILED', 'SOURCE_CHANGED'];
+    // A fixed-process failure has no success proofHash. Its bounded refusal
+    // is evidence only inside the authenticated response to this same call.
+    // The owner preserves the original envelope when custody remains held.
+    const conclusivePreflight = failure && [22, 28, 29, 30, 32].includes(execution.status);
+    const custodyHeld = failure && envelope?.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED'
+      && envelope.blocker === SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER;
+    const command = envelope?.command;
+    // HTTP session and handler session are DIFFERENT UUIDs. Anchor the
+    // handler identity in the already-required successful get_config call
+    // on the same authenticated transport before accepting a refusal.
+    const configEnvelope = sovereignCommanderCompletionEnvelope(configCall);
+    const configCommand = configEnvelope.command;
+    const uuid4 = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+    const internalMission = typeof configCommand?.missionId === 'string'
+      ? new RegExp('^mcp-session-(' + uuid4 + ')$', 'i').exec(configCommand.missionId) : null;
+    const commandPrefix = internalMission ? 'mcp-' + internalMission[1] + '-' : '';
+    const internalCommandId = value => Boolean(commandPrefix && typeof value === 'string'
+      && value.startsWith(commandPrefix) && new RegExp('^' + uuid4 + '$', 'i').test(value.slice(commandPrefix.length)));
+    const configOwnerBound = configCall.sessionId === sessionId && configCall.body?.jsonrpc === '2.0'
+      && configCall.body.id === 3 && configCall.body.result?.isError === false
+      && configEnvelope.schemaVersion === 'stephanos.sovereign-commander.v1'
+      && configCommand?.schemaVersion === configEnvelope.schemaVersion
+      && configCommand.operation === 'GET_CONFIG' && configCommand.dispatchAllowed === true
+      && configCommand.plan?.kind === 'config' && internalCommandId(configCommand.commandId)
+      && configEnvelope.proofHash === createHash('sha256').update(JSON.stringify({
+        commandId: configCommand.commandId, missionId: configCommand.missionId,
+        operation: configCommand.operation, plan: configCommand.plan,
+        contentText: configEnvelope.contentText, structuredContent: configEnvelope.structuredContent,
+      })).digest('hex');
     const failureBound = failure
-      && envelope?.command?.plan?.processId === remoteAction
-      && envelope.command.plan.expectedMain === shape.expectedHead
-      && envelope.ok === false
-      && envelope.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_FAILED'
-      && typeof envelope.proofHash === 'string' && PROOF_HASH_PATTERN.test(envelope.proofHash)
+      && actionCall.sessionId === sessionId && actionCall.body?.jsonrpc === '2.0'
+      && actionCall.body.id === 4 && actionCall.body.result?.isError === true
+      && envelope.schemaVersion === 'stephanos.sovereign-commander.v1'
+      && command?.schemaVersion === envelope.schemaVersion
+      && command.operation === 'MAINTENANCE_ACTION' && command.dispatchAllowed === true
+      && configOwnerBound && command.missionId === configCommand.missionId
+      && internalCommandId(command.commandId) && command.commandId !== configCommand.commandId
+      && command.plan?.kind === 'fixed-process' && command.plan.processId === remoteAction
+      && command.plan.expectedMain === shape.expectedHead
+      && envelope.ok === false && execution.ok === false
+      && !Object.hasOwn(envelope, 'proofHash')
       && execution.status === 22 + failureCodes.indexOf(failure[1])
-      && !execution.signal && !execution.errorCode;
+      && !execution.signal && !execution.errorCode
+      && (conclusivePreflight
+        ? envelope.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_FAILED'
+          && envelope.blocker === 'fixed-process-exit-' + execution.status
+        : custodyHeld);
     if (envelope?.command?.plan?.processId !== remoteAction
         || envelope.command.plan.expectedMain !== shape.expectedHead || envelope.ok !== true
         || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
@@ -4805,6 +4844,7 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
         || !/^OPENCLAW_CHAT_TUNNEL_V1=LOCAL_(ALREADY_READY|RECOVERED)$/.test(marker)) {
       return fail('CHAT_TUNNEL_RECOVERY_UNPROVEN', { remoteAction,
         finalVerdict: failureBound ? 'CHAT_TUNNEL_' + failure[1] : 'CHAT_TUNNEL_PROOF_UNAVAILABLE',
+        retryAllowed: false, ...(failureBound && custodyHeld ? { maintenanceCustodyHeld: true } : {}),
         publicReceiptSafe: true, secretMaterialReturned: false });
     }
     const result = Object.freeze({ ok: true, remoteAction, sourceHead: shape.expectedHead,

@@ -90,6 +90,22 @@ export function isConclusiveChatRecoveryReceiptV1(result) {
     && marker === 'OPENCLAW_CHAT_TUNNEL_V1=' + reason);
 }
 
+// Export only the existing owner receipt decision so inert fixtures can drive
+// the actual executor result through precisely the same guardian projection.
+// This helper cannot reserve, release, retry or start a process.
+export function projectMaintenanceOwnerCustodyHoldV1(command, result, chatRecovery) {
+  const execution = result?.structuredContent;
+  const provenPreExecutionDenial = isProvenSovereignWindowsReviewerPreExecutionDenialV1(command, result);
+  const chatUnknown = chatRecovery && !isConclusiveChatRecoveryReceiptV1(result);
+  if (chatUnknown || !provenPreExecutionDenial
+      && sovereignMaintenanceCustodyUnprovenV1(execution,
+        readSovereignMaintenanceTerminalReceiptV1(execution?.stdout, command?.plan?.processId), command?.plan?.processId)) {
+    return Object.freeze({ ...result, ok: false, blocker: SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER,
+      finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED' });
+  }
+  return null;
+}
+
 export function reviewerProbePlanMatchesV1(plan, repoRoot, current) {
   return typeof current === 'string' && /^[a-f0-9]{40}$/.test(current)
     && plan?.processId === 'reviewer-install-preflight' && plan.expectedMain === current
@@ -384,18 +400,14 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
       const result = await run();
       // A direct-child timeout/unknown result cannot release Windows
       // descendant custody. No caller retry or timer clears this hold.
-      const execution = result?.structuredContent;
       const provenPreExecutionDenial = isProvenSovereignWindowsReviewerPreExecutionDenialV1(command, result);
-      const chatUnknown = chatRecovery && !isConclusiveChatRecoveryReceiptV1(result);
-      if (chatUnknown || !provenPreExecutionDenial
-          && sovereignMaintenanceCustodyUnprovenV1(execution,
-            readSovereignMaintenanceTerminalReceiptV1(execution?.stdout, command?.plan?.processId), command?.plan?.processId)) {
+      const custodyHold = projectMaintenanceOwnerCustodyHoldV1(command, result, chatRecovery);
+      if (custodyHold) {
         state.timeoutCustodyHeld = true;
         state.lastOk = false;
         state.lastBlocker = SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER;
         state.lastFinalVerdict = 'SOVEREIGN_COMMANDER_CONTINUOUS_REPAIR_BLOCKED';
-        return Object.freeze({ ...result, ok: false, blocker: SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER,
-          finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED' });
+        return custodyHold;
       }
       if (provenPreExecutionDenial) {
         // Keep the typed independent reviewer HOLD visible and allow only
