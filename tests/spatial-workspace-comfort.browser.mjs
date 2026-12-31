@@ -621,12 +621,21 @@ try {
   await check('synthetic Dream greenhouse camera ray produces observable real stereo pixels through the isolated existing Holodeck renderer', async () => {
     // Source-pinned synthetic fixture only. This never touches the room's
     // live renderer, private companion slot, registry, journal, native host or lease.
+    function pinnedText(bytes,expected) {
+      const raw=bytes.toString('utf8');
+      assert.ok(Buffer.from(raw,'utf8').equals(bytes),'Pinned checkout must be lossless UTF-8.');
+      // Accept only Git's exact uniform CRLF checkout translation, never
+      // arbitrary source edits, mixed endings or a different trusted blob.
+      const canonical=raw.replace(/\r\n/g,'\n');
+      assert.ok(!raw.includes('\r')||(!canonical.includes('\r')&&raw===canonical.replace(/\n/g,'\r\n')),
+        'Pinned checkout has noncanonical line endings.');
+      const normalized=Buffer.from(canonical,'utf8');
+      assert.equal(createHash('sha1').update('blob '+normalized.length+'\0').update(normalized).digest('hex'),expected);
+      return canonical;
+    }
     const plannerPath=resolve(repoRoot,'shared/agents/spatialDreamPreviewPlannerV1.mjs');
-    const plannerBytes=await readFile(plannerPath);
-    assert.equal(createHash('sha1').update('blob '+plannerBytes.length+'\0').update(plannerBytes).digest('hex'),'f83157683198ffcd67a8c218aeb26b083f9d5904');
-    const roomBytes=await readFile(resolve(sourceRoot,'holodeck-room-v1.mjs'));
-    assert.equal(createHash('sha1').update('blob '+roomBytes.length+'\0').update(roomBytes).digest('hex'),'ca17bd905b89b376ece9a47b416a415e111425b6');
-    const plannerText=plannerBytes.toString('utf8');
+    const plannerText=pinnedText(await readFile(plannerPath),'f83157683198ffcd67a8c218aeb26b083f9d5904');
+    pinnedText(await readFile(resolve(sourceRoot,'holodeck-room-v1.mjs')),'ca17bd905b89b376ece9a47b416a415e111425b6');
     // Read literal pins from the unchanged compiler for this synthetic mock,
     // not current loaded renderer approval or a replacement source pin.
     const producerLiteral=plannerText.match(/const expectedProducerBlobs=Object\.freeze\((\{[\s\S]*?\})\);/)?.[1];
