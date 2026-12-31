@@ -909,8 +909,8 @@ const renewedPinnedTree='7b59d83a5ed62570278d007f119db25a18e1d0c5';
 const readerInstallScope={
   "prNumber": 3886,
   "branch": "codex/1506-guarded-reader-install",
-  "sourceHead": "0aeb69d8662571a68b8bd675b21757595c764e70",
-  "qualificationBase": "53fc7efbda8481241c0a82753a6d1cfee9155760",
+  "sourceHead": "94111d917346432d9784aef8f577ad2a97d37e6a",
+  "qualificationBase": "0f23cd52ca668de5e326bea6c3cd99e63b882419",
   "files": [
     "scripts/fixtures/sovereign-fixed-runtime-closure-fixture-v1.mjs",
     "scripts/sovereign-commander-http.mjs",
@@ -932,8 +932,8 @@ const readerInstallScope={
 for(const target of [...renewedScopedTargets.filter(x=>x.prNumber!==3835),readerInstallScope]) test('exact renewed source-only policy successor for #'+target.prNumber+' rejects all scope and custody widening',async t=>{
   const other=renewedScopedTargets.find(x=>x.prNumber!==target.prNumber);
   const reader=target===readerInstallScope;
-  const startMs=Date.parse(reader?'2026-12-31T14:32:54Z':renewedApprovalStart);
-  const endMs=Date.parse(reader?'2027-01-01T14:32:54Z':renewedApprovalEnd);
+  const startMs=Date.parse(reader?'2026-12-31T20:15:47Z':renewedApprovalStart);
+  const endMs=Date.parse(reader?'2027-01-01T20:15:47Z':renewedApprovalEnd);
   const at=ms=>new Date(ms).toISOString();
   const requested=at(startMs+1000),answered=at(startMs+2000);
   t.mock.method(Date,'now',()=>startMs+3000);
@@ -974,42 +974,32 @@ for(const target of [...renewedScopedTargets.filter(x=>x.prNumber!==3835),reader
   const pinned=commit(target.qualificationBase,prior);
   const reviewed=commit(target.sourceHead,sourceEstate);
   if(reader){
-    const reviewedTree='3e4619e00c95dbc078eda5233acb1c8b996806d5';
+    const reviewedTree='ef69251779129799f982cd7006eb615d974c42bd';
     objects.set('trees/'+reviewedTree,{...objects.get('trees/'+reviewed.tree.sha),sha:reviewedTree});
     reviewed.tree={sha:reviewedTree};
   }
-  const priorTree=reader?'15ad5ba8d692c01505f09bdbe1c02358d7aa34eb':renewedPinnedTree;
+  const priorTree=reader?'e352572466dd4018c804723035983fd2af6e3776':renewedPinnedTree;
   const pinnedTree=objects.get('trees/'+pinned.tree.sha);
   objects.set('trees/'+priorTree,{...pinnedTree,sha:priorTree});
   pinned.tree={sha:priorTree};
-  let prePolicy;
-  if(reader){
-    current['docs/retained.md']=headEstate['docs/retained.md']=id();
-    prePolicy=commit('33be2713f2f9e897f9e4dfa1107961e525428f24',{...current,...priorPolicy},[target.qualificationBase]);
-    const preTree='505c53d6fb957169021192765ea7ed51ceae9f62';
-    objects.set('trees/'+preTree,{...objects.get('trees/'+prePolicy.tree.sha),sha:preTree});
-    prePolicy.tree={sha:preTree};
-  }
-  const base=commit(baseSha,current,[reader?prePolicy.sha:target.qualificationBase]);
+  const base=commit(baseSha,current,[target.qualificationBase]);
   const head=commit(sourceHead,headEstate,[target.sourceHead,baseSha]);
   const read=key=>objects.get(key);
   const prove=overrides=>verifyFirstInstallIntegration({...scope,...overrides},read);
   const integration=await prove({});assert.ok(integration,'exact policy-only integration');
   if(reader){
-    const saved=prePolicy.tree;
-    prePolicy.tree={sha:id()};assert.equal(await prove({}),null,'wrong #3880 tree');prePolicy.tree=saved;
-    prePolicy.parents=[];assert.equal(await prove({}),null,'missing #3880 parent');prePolicy.parents=[{sha:target.qualificationBase}];
-    const original=head.tree;
-    head.tree={sha:tree({...headEstate,'docs/retained.md':retained['docs/retained.md']})};
-    assert.equal(await prove({}),null,'reverted #3880');head.tree=original;
+    const parents=base.parents;
+    base.parents=[{sha:'33be2713f2f9e897f9e4dfa1107961e525428f24'}];
+    assert.equal(await prove({}),null,'retired historical pre-policy parent');base.parents=parents;
+    base.parents=[...parents,{sha:id()}];assert.equal(await prove({}),null,'two-parent policy base');base.parents=parents;
   }
   const bound={...scope,integration};
   const body=firstInstallRequest(bound);
   assert.ok(body?.includes('#'+target.prNumber+'.')&&body.includes('Head '+sourceHead)&&body.includes('Base '+baseSha));
   assert.ok(!body.includes('#'+other.prNumber+'.'));
-  const owner={id:3,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
+  const owner={id:reader?9000000000:3,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
     created_at:requested,updated_at:requested,body};
-  const reply={id:4,user:{login:'chatgpt-codex-connector[bot]',type:'Bot',id:199175422},
+  const reply={id:reader?9000000001:4,user:{login:'chatgpt-codex-connector[bot]',type:'Bot',id:199175422},
     performed_via_github_app:{id:1144995,slug:'chatgpt-codex-connector'},created_at:answered,updated_at:answered,
     resolved_commit_id:sourceHead,body:"Codex Review: Didn't find any major issues. Reviewed commit: "+sourceHead};
   const ready=overrides=>adjudicateFirstInstall({...bound,comments:[owner,reply],...overrides});
@@ -1018,7 +1008,20 @@ for(const target of [...renewedScopedTargets.filter(x=>x.prNumber!==3835),reader
   assert.equal(ready({}).artifact?.baseSha,baseSha);
   assert.ok(body.includes(reader?'private reader installation route':target.prNumber===3719?'corrected existing-alias':'bounded automatic Lifeboat'));
   if(reader){
-    assert.ok(body.includes('Source review only.'));
+    assert.ok(body.includes('Source review only. No execution, release approval, deployment, restart or merge authority.'));
+    const oldHead='0aeb69d8662571a68b8bd675b21757595c764e70',oldBase='53fc7efbda8481241c0a82753a6d1cfee9155760';
+    assert.equal(firstInstallRequest({...scope,sourceHead:oldHead,baseSha:oldBase}),null,'retired old source');
+    assert.equal(firstInstallRequest({...scope,sourceHead:target.sourceHead,baseSha:oldBase}),null,'retired base');
+    const oldIntegrated='6a5d7f0545e2543d7587f42d6db0caa54b4f8a34',oldIntegratedBase='80e71d3ed6c1b51fcb00aaec9f4595f849888ad3';
+    const oldBody=body.replace('#1506 one-time exact corrected private reader installation route qualified Windows-authority specialist review for #3886.','#1506 one-time private reader installation route qualified Windows-authority specialist review for #3886.').replace(sourceHead,oldIntegrated).replace(baseSha,oldIntegratedBase);
+    const oldOwner={...owner,id:8257101415,body:oldBody,created_at:'2026-12-31T14:44:52Z',updated_at:'2026-12-31T14:44:52Z'};
+    const oldReply={...reply,id:8257136217,body:"Codex Review: Didn't find any major issues. Reviewed commit: "+oldIntegrated,resolved_commit_id:oldIntegrated,created_at:'2026-12-31T14:46:23Z',updated_at:'2026-12-31T14:46:23Z'};
+    const laterOld={...reply,id:8257971398,body:"Codex Review: Didn't find any major issues. Reviewed commit: 0d47d8d0b746249c1ba0319d6af1107c32b54b0a",resolved_commit_id:'0d47d8d0b746249c1ba0319d6af1107c32b54b0a',created_at:'2026-12-31T15:22:22Z',updated_at:'2026-12-31T15:22:22Z'};
+    assert.equal(ready({comments:[oldOwner,oldReply,laterOld]}).valid,false,'historical invocation not admission');
+    assert.equal(ready({comments:[oldOwner,oldReply,laterOld,owner,reply]}).valid,true,'fresh exact response distinct from retained historical request');
+    assert.equal(ready({comments:[{...owner,body:body.replace('#1506 one-time exact corrected private reader installation route qualified Windows-authority specialist review for #3886.','#1506 one-time private reader installation route qualified Windows-authority specialist review for #3886.')},reply]}).valid,false,'old subject cannot cover current source');
+    assert.equal(ready({analysis:{...analysis,findings:[{...analysis.findings[0],code:'different-high-risk-finding'}]}}).valid,false,'only generic exact P0 may qualify');
+    assert.equal(ready({analysis:{...analysis,counts:{P0:1,P1:0,P2:1},findings:[...analysis.findings,{severity:'P2',code:'DYNAMIC_EXECUTION',path:null}]}}).valid,false,'extra P2 remains held');
     const originalTree=reviewed.tree;
     reviewed.tree={sha:id()};
     assert.equal(await prove({}),null,'different reviewed tree');
