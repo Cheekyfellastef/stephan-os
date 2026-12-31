@@ -250,12 +250,12 @@ test('Chat recovery only admits a single fixed maintenance action on a bound che
 test('Chat recovery retains custody for ambiguous, contradictory and unrecognized receipts', () => {
   const envelope = (status, reason, ok = false) => ({
     ok,
-    structuredContent: { status, stdout: 'OPENCLAW_CHAT_TUNNEL_V1=' + reason },
+    structuredContent: { ok,status,signal:'',errorCode:'',stdout:'OPENCLAW_CHAT_TUNNEL_V1=' + reason,stderr:'' },
   });
   const cases = [
-    [envelope(0, 'LOCAL_ALREADY_READY', true), true],
-    [envelope(0, 'LOCAL_RECOVERED', true), true],
-    [envelope(22, 'OWNER_OR_ALIAS_UNPROVEN'), true],
+    [envelope(0, 'LOCAL_ALREADY_READY', true), false],
+    [envelope(0, 'LOCAL_RECOVERED', true), false],
+    [envelope(22, 'OWNER_OR_ALIAS_UNPROVEN'), false],
     [envelope(28, 'PROFILE_UNVERIFIED'), true],
     [envelope(29, 'PATH_UNVERIFIED'), true],
     [envelope(30, 'HOST_VERSION_UNVERIFIED'), true],
@@ -281,6 +281,7 @@ test('Chat recovery retains custody for ambiguous, contradictory and unrecognize
     if (receipt?.structuredContent) {
       for (const contradiction of [
         { errorCode: 'EIO' }, { errorCode: 'EACCES' }, { errorCode: 'ETIMEDOUT' }, { signal: 'SIGTERM' },
+        { stderr: 'unexpected' }, { ok: true }, { extra: 1 },
       ]) {
         const inconsistent = { ...receipt, structuredContent: { ...receipt.structuredContent, ...contradiction } };
         assert.equal(isConclusiveChatRecoveryReceiptV1(inconsistent), false, JSON.stringify(inconsistent));
@@ -295,7 +296,7 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
   const failureNames = ['OWNER_OR_ALIAS_UNPROVEN', 'PROCESS_VISIBILITY_UNPROVEN',
     'EXISTING_PROCESS_HELD', 'CUSTODY_BUSY', 'OUTCOME_UNKNOWN_NO_REPLAY', 'RECOVERY_UNVERIFIED',
     'PROFILE_UNVERIFIED', 'PATH_UNVERIFIED', 'HOST_VERSION_UNVERIFIED', 'HOST_CHECK_FAILED', 'SOURCE_CHANGED'];
-  const conclusive = new Set([22, 28, 29, 30, 32]);
+  const conclusive = new Set([28, 29, 30, 32]);
   let processFixture = null, launches = 0;
   const authenticated = { isRequest: true, isNotification: false,
     transportKind: 'authenticated-http-jsonrpc', transportAuthenticated: true };
@@ -313,7 +314,11 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
       spawnSyncFn: (_executable, args) => {
         launches += 1;
         assert.ok(processFixture, 'only inert fixture may launch');
-        assert.deepEqual(args.slice(-2), ['-ExpectedMain', HEAD]);
+        assert.deepEqual(args.slice(0,-1), ['-NoProfile','-NonInteractive','-EncodedCommand']);
+        const encoded=Buffer.from(args.at(-1),'base64').toString('utf16le');
+        assert.ok(encoded.includes("& $file -ExpectedMain '"+HEAD+"'"));
+        assert.ok(encoded.includes('repair-openclaw-chat-tunnel.ps1'));
+        assert.ok(encoded.includes('SingleRegular($stream.SafeFileHandle)'));
         return processFixture;
       },
     }),
@@ -345,8 +350,23 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
         return producer;
       } finally { processFixture = null; }
     };
-  const successReady = await execute(0, 'LOCAL_ALREADY_READY');
-  const successRecovered = await execute(0, 'LOCAL_RECOVERED');
+  // A prior release could emit these exact positives. Current guardian
+  // must hold them; reconstruct historical envelopes only in the inert
+  // test to prove even valid old exchange identities cannot imply success.
+  const heldReady = await execute(0, 'LOCAL_ALREADY_READY');
+  const heldRecovered = await execute(0, 'LOCAL_RECOVERED');
+  for (const row of [heldReady,heldRecovered]) {
+    assert.equal(row.ok,false);
+    assert.equal(row.finalVerdict,'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED');
+    assert.equal(row.blocker,SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER);
+    assert.equal(Object.hasOwn(row,'proofHash'),false);
+  }
+  const asHistoricalPositive = row => {
+    const {blocker,...historical}=row;
+    return {...historical,ok:true,finalVerdict:'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'};
+  };
+  const successReady=asHistoricalPositive(heldReady);
+  const successRecovered=asHistoricalPositive(heldRecovered);
   const failures = [];
   for (const [index, marker] of failureNames.entries()) failures.push(await execute(22 + index, marker));
   const owner = failures[0], uncertain = failures[4], sourceChanged = failures[10];
@@ -370,8 +390,10 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
   })).digest('hex') });
   const unavailable = 'CHAT_TUNNEL_PROOF_UNAVAILABLE';
   const cases = [
-    [successReady, true, 'CHAT_TUNNEL_LOCAL_READY_CLOUD_UNVERIFIED'],
-    [successRecovered, true, 'CHAT_TUNNEL_LOCAL_READY_CLOUD_UNVERIFIED'],
+    [rehash(successReady), false, unavailable],
+    [rehash(successRecovered), false, unavailable],
+    [heldReady,false,unavailable],
+    [heldRecovered,false,unavailable],
     [successReady, false, unavailable, false, { id: 9 }],
     [successReady, false, unavailable, false, { session: 'foreign' }],
     [successReady, false, unavailable, false, { isError: true }],
@@ -408,6 +430,7 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
     [updateExecution(owner, { signal: null }), false, unavailable],
     [updateExecution(owner, { errorCode: false }), false, unavailable],
     [updateExecution(owner, { stderr: null }), false, unavailable],
+    [updateExecution(owner, { stderr: 'unexpected' }), false, unavailable],
     [updateExecution(owner, { forged: true }), false, unavailable],
     ...failures.map((row, index) => [row, false, 'CHAT_TUNNEL_' + failureNames[index], !conclusive.has(22 + index)]),
     [updatePlan(owner, { expectedMain: 'b'.repeat(40) }), false, unavailable],
@@ -507,8 +530,8 @@ test('Chat recovery projects only exact nested authenticated maintenance outcome
     assert.equal(result.publicReceiptSafe, true);
     assert.equal(result.secretMaterialReturned, false);
     assert.doesNotMatch(JSON.stringify(result), new RegExp(token));
-    if (ok) assert.equal(result.result.finalVerdict, 'CHAT_TUNNEL_LOCAL_READY_CLOUD_UNVERIFIED');
-    else {
+    assert.equal(ok,false,'inactive source never yields current success');
+    {
       assert.equal(result.retryAllowed, false);
       assert.equal(result.maintenanceCustodyHeld === true, custodyHeld);
       assert.equal(Object.hasOwn(result, 'proofHash'), false);

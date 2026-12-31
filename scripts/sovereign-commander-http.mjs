@@ -72,16 +72,19 @@ export function chatRecoveryPlanMatchesV1(plan, repoRoot, current) {
 // the installed owner and its terminal evidence are independently reconciled.
 export function isConclusiveChatRecoveryReceiptV1(result) {
   const execution = result?.structuredContent;
-  if (typeof execution?.stdout !== 'string' || execution.signal || execution.errorCode || execution.stderr) return false;
+  if (!execution || typeof execution !== 'object' || Array.isArray(execution)
+      || Reflect.ownKeys(execution).length !== 6
+      || !['ok','status','signal','errorCode','stdout','stderr'].every(key => Object.hasOwn(execution,key))
+      || execution.ok !== false || typeof execution.stdout !== 'string'
+      || execution.signal !== '' || execution.errorCode !== '' || execution.stderr !== '') return false;
   const marker = execution.stdout.trim();
-  if (execution.status === 0 && result?.ok === true
-      && /^OPENCLAW_CHAT_TUNNEL_V1=LOCAL_(ALREADY_READY|RECOVERED)$/.test(marker)) return true;
+  // This protected wrapper deliberately cannot activate an unqualified
+  // private host. A historical or fabricated LOCAL_* success cannot settle
+  // its current maintenance reservation, even if the old receipt was valid.
   if (result?.ok !== false) return false;
-  // These are direct preflight returns from the existing wrapper. The exit
-  // status must match the marker exactly. An unknown or ambiguous refusal
-  // must never release custody or permit a subsequent recovery attempt.
+  // Only pre-entry refusals reachable with the current inactive wrapper
+  // can release custody. Everything else remains unknown and non-replayable.
   return [
-    [22, 'OWNER_OR_ALIAS_UNPROVEN'],
     [28, 'PROFILE_UNVERIFIED'],
     [29, 'PATH_UNVERIFIED'],
     [30, 'HOST_VERSION_UNVERIFIED'],
@@ -101,7 +104,10 @@ export function projectMaintenanceOwnerCustodyHoldV1(command, result, chatRecove
   if (readerUnknown || chatUnknown || !provenPreExecutionDenial
       && sovereignMaintenanceCustodyUnprovenV1(execution,
         readSovereignMaintenanceTerminalReceiptV1(execution?.stdout, command?.plan?.processId), command?.plan?.processId)) {
-    return Object.freeze({ ...result, ok: false, blocker: SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER,
+    // An impossible Chat success must not leave a positive proof digest in
+    // the current blocked result. Other action families retain prior shape.
+    const held = chatUnknown && result ? Object.fromEntries(Object.entries(result).filter(([key]) => key !== 'proofHash')) : result;
+    return Object.freeze({ ...held, ok: false, blocker: SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER,
       finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED' });
   }
   return null;

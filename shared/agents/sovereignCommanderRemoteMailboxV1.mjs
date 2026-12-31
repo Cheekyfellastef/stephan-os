@@ -4819,7 +4819,7 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     // A fixed-process failure has no success proofHash. Its bounded refusal
     // is evidence only inside the authenticated response to this same call.
     // The owner preserves the original envelope when custody remains held.
-    const conclusivePreflight = failure && [22, 28, 29, 30, 32].includes(execution.status);
+    const conclusivePreflight = failure && [28, 29, 30, 32].includes(execution.status);
     const custodyHeld = failure && envelope?.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED'
       && envelope.blocker === SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER;
     const command = envelope?.command;
@@ -4864,7 +4864,7 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
       && ['ok', 'status', 'signal', 'errorCode', 'stdout', 'stderr'].every(key => Object.hasOwn(execution, key))
       && execution.signal === '' && execution.errorCode === ''
       && typeof execution.stdout === 'string' && execution.stdout.length <= 16 * 1024
-      && typeof execution.stderr === 'string' && execution.stderr.length <= 16 * 1024
+      && execution.stderr === ''
       && envelope.contentText === [execution.stdout, execution.stderr].filter(Boolean).join('\n').slice(0, 16 * 1024);
     const failureBound = failure && actionOwnerBound && exactExecution
       && actionCall.body.result?.isError === true
@@ -4875,31 +4875,13 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
         ? envelope.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_FAILED'
           && envelope.blocker === 'fixed-process-exit-' + execution.status
         : custodyHeld);
-    const successBound = actionOwnerBound && exactExecution && actionCall.body.result?.isError === false
-      && envelope.ok === true && execution.ok === true
-      && envelope.finalVerdict === 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
-      && !Object.hasOwn(envelope, 'blocker')
-      && envelope.receiptRequired === true && envelope.vendorMeterRequired === false
-      && envelope.externalSaasRelayRequired === false
-      && execution.status === 0
-      && /^OPENCLAW_CHAT_TUNNEL_V1=LOCAL_(ALREADY_READY|RECOVERED)$/.test(marker)
-      && envelope.proofHash === createHash('sha256').update(JSON.stringify({
-        commandId: command.commandId, missionId: command.missionId,
-        operation: command.operation, plan: command.plan,
-        contentText: envelope.contentText, structuredContent: envelope.structuredContent,
-      })).digest('hex');
-    if (!successBound) {
-      return fail('CHAT_TUNNEL_RECOVERY_UNPROVEN', { remoteAction,
-        finalVerdict: failureBound ? 'CHAT_TUNNEL_' + failure[1] : 'CHAT_TUNNEL_PROOF_UNAVAILABLE',
-        retryAllowed: false, ...(failureBound && custodyHeld ? { maintenanceCustodyHeld: true } : {}),
-        publicReceiptSafe: true, secretMaterialReturned: false });
-    }
-    const result = Object.freeze({ ok: true, remoteAction, sourceHead: shape.expectedHead,
-      processId: remoteAction, status: 0, proofHash: envelope.proofHash,
-      finalVerdict: 'CHAT_TUNNEL_LOCAL_READY_CLOUD_UNVERIFIED',
+    // Inactive source cannot produce local readiness. Even an otherwise
+    // exact authenticated historical positive is not current release proof.
+    // Never replay or infer a successful/settled native outcome from it.
+    return fail('CHAT_TUNNEL_RECOVERY_UNPROVEN', { remoteAction,
+      finalVerdict: failureBound ? 'CHAT_TUNNEL_' + failure[1] : 'CHAT_TUNNEL_PROOF_UNAVAILABLE',
+      retryAllowed: false, ...(failureBound && custodyHeld ? { maintenanceCustodyHeld: true } : {}),
       publicReceiptSafe: true, secretMaterialReturned: false });
-    return Object.freeze({ ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
-      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION, requestId: text(shape.command.requestId), result });
   }
   if (shape.command.remoteAction === 'reviewer-install-preflight') {
     const envelope = findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);
