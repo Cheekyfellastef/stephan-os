@@ -1262,12 +1262,14 @@ test('exact #3505 mobile source-only policy successor'+' rejects all scope and c
 });
 
 
-test('exact #3835 corrected Lifeboat source-only policy successor'+' rejects all scope and custody widening',async t=>{
+test('exact #3835 corrected partial-failure aggregate Lifeboat source-only policy successor'+' rejects all scope and custody widening',async t=>{
   const target={
   "prNumber": 3835,
   "branch": "dot/lifeboat-backend-wake-coalescing-20261230",
-  "sourceHead": "9099e86171f951a1b0e41a7ace56db07b7c275f3",
-  "qualificationBase": "2e53022d721a6680fc02bad081865efd9e1b3de4",
+  "sourceHead": "3311dc1442681587c7e20c4786eba28e869fbf91",
+  "sourceTree": "15139eb5df71547a9ade766d32bd9044fb9c5a4c",
+  "qualificationBase": "5f40cd9dfb559a26e5ff1c94ac9232ce3b434042",
+  "qualificationTree": "38eafd8adca5f2f0dbff372c5a8adecf36171e74",
   "files": [
     "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs",
     "scripts/windows-launcher-defaults.test.mjs",
@@ -1278,16 +1280,14 @@ test('exact #3835 corrected Lifeboat source-only policy successor'+' rejects all
     "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
     "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
   ],
-  "sourceTree": "aae269171e52fb7eb0d8ec7418936291437da4ed",
-  "qualificationTree": "67e1931a4d7ce72a61ca85249b0dcf9fa3ded94d",
   "added": [
     "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs"
   ]
 };
   const other=renewedScopedTargets.find(x=>x.prNumber===3719);
   const historical=renewedScopedTargets.find(x=>x.prNumber===3835);
-  const startMs=Date.parse('2026-12-31T16:40:41Z');
-  const endMs=Date.parse('2027-01-01T16:40:41Z');
+  const startMs=Date.parse('2026-12-31T17:07:40Z');
+  const endMs=Date.parse('2027-01-01T17:07:40Z');
   const at=ms=>new Date(ms).toISOString();
   const requested=at(startMs+1000),answered=at(startMs+2000);
   t.mock.method(Date,'now',()=>startMs+3000);
@@ -1352,15 +1352,25 @@ test('exact #3835 corrected Lifeboat source-only policy successor'+' rejects all
   assert.equal(ready({}).valid,true);
   assert.equal(ready({}).artifact?.sourceHead,sourceHead);
   assert.equal(ready({}).artifact?.baseSha,baseSha);
-  assert.ok(body.includes('corrected automatic Lifeboat backend wake coalescence'));
-  assert.ok(body.includes('No bank installation, promotion, restart, execution or runtime authority.'));
-  assert.ok(body.includes('5109938931')&&body.includes('5109938939'));
+  assert.ok(body.includes('corrected partial-failure aggregate Lifeboat backend wake coalescence'));
+  assert.ok(body.includes('Do not infer live suppression, bank promotion or installation from inert tests.'));
+  assert.ok(body.includes('5109938931')&&body.includes('5109938939')&&body.includes('5111088886'));
   assert.equal(firstInstallRequest({...scope,sourceHead:historical.sourceHead,baseSha:historical.qualificationBase}),null,'retired source/base cannot be selected');
   // Historical authenticated request/dirty summary, intentionally not current qualification.
-  const oldOwner={...owner,id:8256552108,created_at:"2026-12-31T14:23:45Z",updated_at:"2026-12-31T14:23:45Z",body:"@codex review\n\n#1814 bounded automatic Lifeboat backend wake coalescing qualified Windows-authority specialist review for #3835.\nReview the complete exact-head diff including existing fixed executable and task authority, bounded 45-second automatic backend wake coalescing, exact healthy owner and actual process/listener evidence, unknown fallthrough, unchanged manual and independent recovery paths, source pins, atomic custody and distinct A/B evidence. Do not infer actual native suppression from historical eligibility or inert tests.\nHead cfa9ca59c446b0412141fc15ddde8120d065dce6\nBase 53fc7efbda8481241c0a82753a6d1cfee9155760\n- scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs\n- scripts/windows-launcher-defaults.test.mjs\n- scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1\n- scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1\nSource review only. No live dispatch, lock retirement, process start or restart, installer, credential, trust change, merge, deployment or private-reader activation."};
-  const oldReply={...reply,id:8256558882,created_at:"2026-12-31T14:23:57Z",updated_at:"2026-12-31T14:25:35Z",resolved_commit_id:'cfa9ca59c446b0412141fc15ddde8120d065dce6',body:"<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"cfa9ca59c446b0412141fc15ddde8120d065dce6\",\"has_any_findings\":true,\"has_unresolved_findings\":true,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n\nThis comment shows the latest Codex review activity on this pull request.\n\n| Review | Status | Commit | Review trigger |\n| --- | --- | --- | --- |\n| 📝 **Code Review** | ✅ **Completed** <relative-time datetime=\"2026-12-31T14:25:34.462150Z\">2026-12-31T14:25:34.462150Z</relative-time> | `cfa9ca5` | Manual request |\n\n\n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\n[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n- Open a pull request for review\n- Mark a draft as ready\n- Comment \"@codex review\" or \"@codex security review\".\n\nCodex reacts with 👀 while any review is running, comments if it has suggestions, and reacts with 👍 once all reviews finish with no findings.\n\n</details>\n\n</details>"};
-  assert.equal(ready({comments:[oldOwner,oldReply,owner,reply]}).valid,true,'prior historical record is retained but does not count as new request');
-  assert.equal(ready({comments:[oldOwner,oldReply]}).valid,false,'old response cannot qualify corrected source');
+  const oldOwner={"id":8256552108,"body":"@codex review\n\n#1814 bounded automatic Lifeboat backend wake coalescing qualified Windows-authority specialist review for #3835.\nReview the complete exact-head diff including existing fixed executable and task authority, bounded 45-second automatic backend wake coalescing, exact healthy owner and actual process/listener evidence, unknown fallthrough, unchanged manual and independent recovery paths, source pins, atomic custody and distinct A/B evidence. Do not infer actual native suppression from historical eligibility or inert tests.\nHead cfa9ca59c446b0412141fc15ddde8120d065dce6\nBase 53fc7efbda8481241c0a82753a6d1cfee9155760\n- scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs\n- scripts/windows-launcher-defaults.test.mjs\n- scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1\n- scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1\nSource review only. No live dispatch, lock retirement, process start or restart, installer, credential, trust change, merge, deployment or private-reader activation.","created_at":"2026-12-31T14:23:45Z","updated_at":"2026-12-31T14:23:45Z","user":{"id":267490109,"login":"Cheekyfellastef","type":"User"},"author_association":"OWNER","performed_via_github_app":{"id":1144995,"slug":"chatgpt-codex-connector"}};
+  const oldOwner2={"id":8260257333,"body":"@codex review\n\n#3835 one-time corrected automatic Lifeboat backend wake coalescence qualified Windows-authority specialist source review.\nPerform a qualified Windows-authority specialist review: Review the complete exact-head diff and explicitly adjudicate prior listener-identity P1 (5109938931) and durable bank outcome P2 (5109938939): fixed executable and task authority, bounded 45-second automatic backend wake coalescing, exact current listener-to-process PID, canonical command and process birth before and after fresh health observation, source/task/receipt rechecks, unknown fallthrough, unchanged manual and independent recovery paths, exact bank and manifest identity, typed backend-specific coalescence/start outcome consistent with the aggregate, and all four changed source/test files. Do not infer native suppression from historical eligibility or inert tests. No bank installation, promotion, restart, execution or runtime authority.\nHead b07c8e6383a56ba544a01e097d7dcaef1b20cfaf\nBase 5f40cd9dfb559a26e5ff1c94ac9232ce3b434042\n- scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs\n- scripts/windows-launcher-defaults.test.mjs\n- scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1\n- scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1\nSource review only. No live dispatch, lock retirement, process start or restart, installer, credential, trust change, merge, deployment or private-reader activation.","created_at":"2026-12-31T16:57:44Z","updated_at":"2026-12-31T16:57:44Z","user":{"id":267490109,"login":"Cheekyfellastef","type":"User"},"author_association":"OWNER","performed_via_github_app":{"id":1144995,"slug":"chatgpt-codex-connector"}};
+  const oldReply={"id":8256558882,"body":"<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"b07c8e6383a56ba544a01e097d7dcaef1b20cfaf\",\"has_any_findings\":true,\"has_unresolved_findings\":true,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n\nThis comment shows the latest Codex review activity on this pull request.\n\n| Review | Status | Commit | Review trigger |\n| --- | --- | --- | --- |\n| 📝 **Code Review** | ✅ **Completed** <relative-time datetime=\"2026-12-31T16:59:07.499305Z\">2026-12-31T16:59:07.499305Z</relative-time> | `b07c8e6` | Manual request |\n\n\n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\n[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n- Open a pull request for review\n- Mark a draft as ready\n- Comment \"@codex review\" or \"@codex security review\".\n\nCodex reacts with 👀 while any review is running, comments if it has suggestions, and reacts with 👍 once all reviews finish with no findings.\n\n</details>\n\n</details>","created_at":"2026-12-31T14:23:57Z","updated_at":"2026-12-31T16:59:08Z","user":{"id":199175422,"login":"chatgpt-codex-connector[bot]","type":"Bot"},"author_association":"NONE","performed_via_github_app":{"id":1144995,"slug":"chatgpt-codex-connector"}};
+  const retiredCorrected={sourceHead:'9099e86171f951a1b0e41a7ace56db07b7c275f3',baseSha:'2e53022d721a6680fc02bad081865efd9e1b3de4'};
+  const consumedIntegrated={sourceHead:'b07c8e6383a56ba544a01e097d7dcaef1b20cfaf',baseSha:'5f40cd9dfb559a26e5ff1c94ac9232ce3b434042'};
+  for(const retired of [retiredCorrected,consumedIntegrated]){
+    assert.equal(firstInstallRequest({...scope,...retired}),null,'retired corrected source/base cannot be selected');
+    assert.equal(await prove(retired),null,'retired corrected integration no longer brands');
+  }
+  assert.equal(ready({comments:[oldOwner,oldOwner2,oldReply,owner,reply]}).valid,true,'both prior invocations and dirty record retained without authorizing new source');
+  assert.equal(ready({comments:[oldOwner,oldOwner2,oldReply]}).valid,false,'old or dirty responses cannot qualify corrected source');
+  assert.equal(ready({comments:[oldOwner2,reply]}).valid,false,'old subject cannot authorize new review');
+  assert.equal(ready({comments:[owner,oldReply]}).valid,false,'dirty prior App cannot qualify current head');
+
   const originalTree=reviewed.tree;
   reviewed.tree={sha:id()};
   assert.equal(await prove({}),null,'different reviewed tree');

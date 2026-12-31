@@ -1121,7 +1121,8 @@ const historicalLifeboatWakeReviewTarget=Object.freeze({
   ]
 });
 // Corrected source-only scope on the exact current protected qualification base.
-const lifeboatWakeReviewTarget=Object.freeze({
+// Retired corrected scope consumed by the subsequent App finding; audit only.
+const historicalCorrectedLifeboatWakeReviewTarget=Object.freeze({
   "prNumber": 3835,
   "branch": "dot/lifeboat-backend-wake-coalescing-20261230",
   "sourceHead": "9099e86171f951a1b0e41a7ace56db07b7c275f3",
@@ -1137,17 +1138,35 @@ const lifeboatWakeReviewTarget=Object.freeze({
     "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
   ]
 });
+// Exact corrected P2 revision, source-only.
+const lifeboatWakeReviewTarget=Object.freeze({
+  "prNumber": 3835,
+  "branch": "dot/lifeboat-backend-wake-coalescing-20261230",
+  "sourceHead": "3311dc1442681587c7e20c4786eba28e869fbf91",
+  "qualificationBase": "5f40cd9dfb559a26e5ff1c94ac9232ce3b434042",
+  "files": [
+    "scripts/tests/lifeboat-backend-automatic-wake-coalescing.test.mjs",
+    "scripts/windows-launcher-defaults.test.mjs",
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ],
+  "paths": [
+    "scripts/windows/battle-bridge-lifeboat-fixed-control-plane-actions-v1.ps1",
+    "scripts/windows/run-battle-bridge-recovery-lifeboat-bank-v1.ps1"
+  ]
+});
 const openClawTunnelReviewSubject="#1506 corrected existing-alias OpenClaw Chat tunnel recovery qualified Windows-authority specialist review for #3719.";
 // Retired subject (never admitted by the corrected scope): #1814 bounded automatic Lifeboat backend wake coalescing qualified Windows-authority specialist review for #3835.
-const lifeboatWakeReviewSubject="#3835 one-time corrected automatic Lifeboat backend wake coalescence qualified Windows-authority specialist source review.";
+// Retired corrected subject: #3835 one-time corrected automatic Lifeboat backend wake coalescence qualified Windows-authority specialist source review.
+const lifeboatWakeReviewSubject="#3835 one-time corrected partial-failure aggregate Lifeboat backend wake coalescence qualified Windows-authority specialist source review.";
 const governorRefusalReviewSubject="#3709 bounded governor refusal diagnostic qualified Windows-authority specialist review for #3874.";
 const dualScopedReviewStart=Date.parse('2026-12-31T11:48:23Z');
 const dualScopedReviewEnd=Date.parse('2027-01-01T11:48:23Z');
 const correctedTunnelReviewStart=Date.parse('2026-12-31T13:29:53Z');
 const correctedTunnelReviewEnd=Date.parse('2027-01-01T13:29:53Z');
 // The retired window 2026-12-31T13:29:53Z–2027-01-01T13:29:53Z is not carried forward.
-const lifeboatWakeReviewStart=Date.parse('2026-12-31T16:40:41Z');
-const lifeboatWakeReviewEnd=Date.parse('2027-01-01T16:40:41Z');
+const lifeboatWakeReviewStart=Date.parse('2026-12-31T17:07:40Z');
+const lifeboatWakeReviewEnd=Date.parse('2027-01-01T17:07:40Z');
 // #1506: source review only for the single protected policy successor of #3886.
 const readerInstallTarget=Object.freeze({
   "prNumber": 3886,
@@ -1249,7 +1268,7 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
     return ['@codex review','',tunnel?openClawTunnelReviewSubject:lifeboat?lifeboatWakeReviewSubject:governorRefusalReviewSubject,
       tunnel
         ? 'Review the complete exact-head diff including fixed executable provenance, the existing configured alias, narrow maintenance ownership and identity, source pinning, exclusive original custody, bounded native recovery, same-request receipt correlation, no forced restart or paid fallback, and actual inert Windows fixtures. Explicitly adjudicate the unresolved earlier settings-preservation finding (wrapper-only evidence, not private native host qualification), native remote adapter status and authentic failed/uncertain receipt projection with existing distinct HTTP transport and internal handler identities. This scope does not activate the separate private conversation reader.'
-        : lifeboat ? 'Perform a qualified Windows-authority specialist review: Review the complete exact-head diff and explicitly adjudicate prior listener-identity P1 (5109938931) and durable bank outcome P2 (5109938939): fixed executable and task authority, bounded 45-second automatic backend wake coalescing, exact current listener-to-process PID, canonical command and process birth before and after fresh health observation, source/task/receipt rechecks, unknown fallthrough, unchanged manual and independent recovery paths, exact bank and manifest identity, typed backend-specific coalescence/start outcome consistent with the aggregate, and all four changed source/test files. Do not infer native suppression from historical eligibility or inert tests. No bank installation, promotion, restart, execution or runtime authority.'
+        : lifeboat ? 'Perform a qualified Windows-authority specialist review: Review the complete exact-head diff and explicitly adjudicate prior listener-identity P1 (5109938931), durable bank backend outcome P2 (5109938939), and corrected partial-failure aggregate P2 (5111088886): fixed executable and task authority, bounded 45-second automatic backend coalescing, current unique listener PID and canonical process identity/birth before and after fixed health, source/task/receipt rechecks, unknown fallthrough, unchanged manual and independent recovery, exact bank manifest, typed backend-specific outcome and coherent blocked aggregate preservation only after validated manifest-bound exit-1 response, unchanged blocked verdict, and actual runner-level native regression. Do not infer live suppression, bank promotion or installation from inert tests.'
         : 'Review the complete exact-head diff including fixed executable provenance and unchanged refusal, recovery, owner and identity guards; fixed closed stage/blocker diagnostic projection, bounded read-only source identity observation, no raw data or authority, historical timestamping and actual Windows fixtures.',
       'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
       'Source review only. No live dispatch, lock retirement, process start or restart, installer, credential, trust change, merge, deployment or private-reader activation.'].join('\n');
@@ -1605,10 +1624,10 @@ export async function verifyFirstInstallIntegration(input, readGit) {
     }
     if (prNumber===3835) {
       // Corrected exact source revision only; preserve all protected paths.
-      const pinnedMain='2e53022d721a6680fc02bad081865efd9e1b3de4';
-      const pinnedTree='67e1931a4d7ce72a61ca85249b0dcf9fa3ded94d';
+      const pinnedMain='5f40cd9dfb559a26e5ff1c94ac9232ce3b434042';
+      const pinnedTree='38eafd8adca5f2f0dbff372c5a8adecf36171e74';
       if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
-          commits[1].tree?.sha!=='aae269171e52fb7eb0d8ec7418936291437da4ed' ||
+          commits[1].tree?.sha!=='15139eb5df71547a9ade766d32bd9044fb9c5a4c' ||
           commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
           parents?.[0]?.sha!==target.sourceHead ||
           !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
