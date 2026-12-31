@@ -1229,7 +1229,26 @@ const mobileInstallTarget=Object.freeze({
 const mobileInstallSubject="#3505 one-time exact mobile enrollment, preservation and key retirement qualified Windows-authority specialist source review.";
 const mobileInstallStart=Date.parse('2026-12-31T15:39:56Z');
 const mobileInstallEnd=Date.parse('2027-01-01T15:39:56Z');
-const targetFor = number => number === 3505 ? mobileInstallTarget : number === 3886 ? readerInstallTarget : number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+// Exact #3894 closed diagnostic projection; never another runtime or recovery scope.
+const coreDiagnosticTarget=Object.freeze({
+  "prNumber": 3894,
+  "branch": "dot/2593-core-diagnostic-projection-20261231",
+  "sourceHead": "b9b193a7809464ebecde5aaba33e5a69e0a73c72",
+  "qualificationBase": "92a1aab03411587091ef9705d23ba19a856240d7",
+  "files": [
+    "scripts/windows/status-stephanos-core-daemon.ps1",
+    "shared/agents/fixtures/stephanosCoreReviewedStatusV1.json",
+    "shared/agents/stephanosCoreProcessObservationV1.test.mjs",
+    "shared/agents/windowsAuthorityStephanosCoreDaemonReviewV1.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/status-stephanos-core-daemon.ps1"
+  ]
+});
+const coreDiagnosticSubject="#3894 one-time exact closed Core inventory diagnostic qualified Windows-authority specialist source review.";
+const coreDiagnosticStart=Date.parse('2026-12-31T18:22:58Z');
+const coreDiagnosticEnd=Date.parse('2027-01-01T18:22:58Z');
+const targetFor = number => number === 3894 ? coreDiagnosticTarget : number === 3505 ? mobileInstallTarget : number === 3886 ? readerInstallTarget : number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -1244,6 +1263,14 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===coreDiagnosticTarget) {
+    if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    return ['@codex review','',coreDiagnosticSubject,
+      "Perform a qualified Windows-authority specialist review: Review the complete exact-head diff including unchanged fixed executable and read-only status authority, closed diagnostic vocabulary and typed bounded counters, suppression of raw values and contradictory count/identity evidence, unchanged complete inventory, process owner, lock, liveness, singleton, rescue and gaming custody gates, frozen historical reviewer byte provenance isolated from the current status source, and the exact fixed PowerShell 5.1 named-function inert projection fixture. Independently assess all four changed source and test paths. Do not infer native liveness, health, same-boot exclusion, lock retirement or recovery from diagnostic fields or offline fixtures.",
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      "Source review only. No live dispatch, process or task start/stop/restart, lock retirement, administrator consent, credential or key access, signer enrollment, approval issuance, native installation, merge or deployment authority."].join('\n');
+  }
   if(target===mobileInstallTarget) {
     if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
         JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
@@ -1379,6 +1406,7 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
 export function adjudicateFirstInstall(input) {
   const original=adjudicateQualifiedSpecialistReview({...input,codexRequired:false});
   const now=Date.now();
+  const coreDiagnostic=input.prNumber===3894;
   const mobileInstall=input.prNumber===3505;
   const readerInstall=input.prNumber===3886;
   const correctedTunnelReview=input.prNumber===3719;
@@ -1390,11 +1418,16 @@ export function adjudicateFirstInstall(input) {
   const commanderPolling=input.prNumber===3865;
   const coreObserver=input.prNumber===3864;
   const selector=input.prNumber===3858;
-  const windowStart=mobileInstall?mobileInstallStart:readerInstall?readerInstallStart:correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
-  const windowEnd=mobileInstall?mobileInstallEnd:readerInstall?readerInstallEnd:correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
+  const windowStart=coreDiagnostic?coreDiagnosticStart:mobileInstall?mobileInstallStart:readerInstall?readerInstallStart:correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
+  const windowEnd=coreDiagnostic?coreDiagnosticEnd:mobileInstall?mobileInstallEnd:readerInstall?readerInstallEnd:correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
   if(!original.required || original.valid || !(now>=windowStart && now<windowEnd)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
+  if(coreDiagnostic) {
+    if(!verifiedIntegration(input.integration,3894,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+coreDiagnosticSubject)).length!==1) return original;
+  }
   if(mobileInstall) {
     if(!verifiedIntegration(input.integration,3505,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
@@ -1526,7 +1559,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
       !firstInstallRequest({...input, sourceHead:target.sourceHead,
-        ...((prNumber===3505 || prNumber===3886 || prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
+        ...((prNumber===3894 || prNumber===3505 || prNumber===3886 || prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
   const cache = new Map();
   async function read(kind,id) {
     if (!gitId(id)) throw new Error('invalid Git object identity');
@@ -1586,6 +1619,15 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   try {
     const commits = await Promise.all([target.qualificationBase ?? qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
     const parents = commits[3].parents;
+    if (prNumber===3894) {
+      const pinnedMain='92a1aab03411587091ef9705d23ba19a856240d7';
+      const pinnedTree='d590ec7a214a09c5c254133fa4cbd7f3b37e1bb0';
+      if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
+          commits[1].tree?.sha!=='dc4c0477b5a0d8da55f8eab0db15f2c768b0ccd5' ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
+    }
     if (prNumber===3505) {
       // Exact approved source and single direct policy-only successor; all
       // original feature postimages and unrelated protected paths preserved.
