@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { resolveMissionWorkerQueueRoot } from './missionOrchestratorWorkerService.js';
+import { readLane7CurrentAcceptedPickupV1 } from './missionOrchestratorWorkerConsumer.js';
 import {
   GITHUB_LIFEBOAT_LANE7_OUTBOX_COMMENT_ID,
   GITHUB_LIFEBOAT_LANE7_OUTBOX_MARKER,
@@ -209,16 +210,37 @@ export async function refreshGitHubLifeboatLane7ClaimAck(options = {}) {
     });
   }
 
+  const proof = await readLane7CurrentAcceptedPickupV1(item, { ...options, sourceHead,
+    sharedWorkspaceRoot: options.workerWorkspaceRoot || options.sharedWorkspaceRoot });
+  if (!proof || entries[0] !== `${validated.handoff.actionId}.json`) {
+    return Object.freeze({ schemaVersion: GITHUB_LIFEBOAT_LANE7_CLAIM_ACK_KEEPER_SCHEMA,
+      ok: false, published: false, state: 'SAFE_HOLD', reason: 'LANE7_CURRENT_PICKUP_UNPROVEN',
+      processingOccupied: true, pickupProven: false, materialProgressProven: false,
+      ...authorityBoundary(), finalVerdict: 'GITHUB_LIFEBOAT_LANE7_CLAIM_ACK_SAFE_HOLD' });
+  }
   const payload = Object.freeze({
     schemaVersion: GITHUB_LIFEBOAT_LANE7_OUTBOX_SCHEMA,
     state: 'CLAIM_ACCEPTED',
     sourceHead,
-    handoff: validated.handoff,
+    handoff: Object.freeze({ ...validated.handoff, ...proof }),
   });
   const writeOutbox = options.writeOutbox || ((body) => defaultWriteOutbox(body, options));
-  try { assertCanonicalMissionWorkerCustody(options); }
-  catch { return Object.freeze({ schemaVersion: GITHUB_LIFEBOAT_LANE7_CLAIM_ACK_KEEPER_SCHEMA,
-    ok: false, published: false, state: 'SAFE_HOLD', reason: 'MISSION_WORKER_CUSTODY_UNPROVEN',
+  try {
+    const current = (await readdir(processingRoot, { withFileTypes: true }))
+      .filter(entry => entry.isFile() && entry.name.endsWith('.json'));
+    if (current.length !== 1 || current[0].name !== entries[0]
+        || JSON.stringify(JSON.parse(await readFile(resolve(processingRoot, entries[0]), 'utf8'))) !== JSON.stringify(item))
+      throw new Error('LANE7_CURRENT_PICKUP_CHANGED');
+    const finalProof = await readLane7CurrentAcceptedPickupV1(item, { ...options, sourceHead,
+      sharedWorkspaceRoot: options.workerWorkspaceRoot || options.sharedWorkspaceRoot });
+    if (!finalProof || JSON.stringify(finalProof) !== JSON.stringify(proof))
+      throw new Error('LANE7_CURRENT_PICKUP_CHANGED');
+    assertCanonicalMissionWorkerCustody(options);
+  }
+  catch (error) { return Object.freeze({ schemaVersion: GITHUB_LIFEBOAT_LANE7_CLAIM_ACK_KEEPER_SCHEMA,
+    ok: false, published: false, state: 'SAFE_HOLD',
+    reason: error?.message === 'MISSION_WORKER_CUSTODY_UNPROVEN' ? error.message : 'LANE7_CURRENT_PICKUP_CHANGED',
+    processingOccupied: true, pickupProven: false, materialProgressProven: false,
     ...authorityBoundary(), finalVerdict: 'GITHUB_LIFEBOAT_LANE7_CLAIM_ACK_SAFE_HOLD' }); }
   const publication = await writeOutbox(renderOutbox(payload));
   return Object.freeze({
@@ -227,6 +249,7 @@ export async function refreshGitHubLifeboatLane7ClaimAck(options = {}) {
     published: publication?.ok === true,
     state: publication?.ok === true ? 'CLAIM_ACCEPTED' : 'SAFE_HOLD',
     sourceHead,
+    ...proof,
     actionId: validated.handoff.actionId,
     missionId: validated.handoff.missionId,
     payload,
