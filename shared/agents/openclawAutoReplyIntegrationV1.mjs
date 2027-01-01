@@ -39,7 +39,7 @@
  * envelopes are captured together. Adapter authority remains live through the
  * bound isCurrent method; caller mutation cannot select a new journal or route.
  */
-import { isDeepStrictEqual as same } from 'node:util';
+import { isDeepStrictEqual as same, types } from 'node:util';
 import { engineeringJournal, fingerprint } from './sharedWorkspaceEngineeringContinuationV1.mjs';
 import {
   createSharedWorkspaceEventRecord, createSharedWorkspaceReceiptRecord,
@@ -126,9 +126,39 @@ function payloadTuple(payload) {
   return [payload.triggerType, c.kind, c.subject, c.body, c.status,
     c.operatorActionRequired, c.nextOperatorAction];
 }
+// Capture only the existing identity/semantic fields without executing
+// caller accessors. Ignored source/destination display metadata must not
+// change the selected identity; closed payload records reject all extras.
+function ownData(record, name) {
+  if (!record || typeof record !== 'object' || types.isProxy(record) || !object(record))
+    throw Error('INVALID_DELIVERY_RECORD');
+  const d = Object.getOwnPropertyDescriptor(record, name);
+  if (!d) return undefined;
+  if (!Object.hasOwn(d, 'value') || !d.enumerable) throw Error('INVALID_DELIVERY_FIELD');
+  return d.value;
+}
+function selectedData(record, names, closed = false) {
+  if (!record || typeof record !== 'object' || types.isProxy(record) || !object(record))
+    throw Error('INVALID_DELIVERY_RECORD');
+  if (closed && Reflect.ownKeys(record).some(k => !names.includes(k)))
+    throw Error('INVALID_DELIVERY_FIELD');
+  const fields = {};
+  for (const k of names) {
+    if (Object.hasOwn(record,k)) fields[k] = ownData(record,k);
+  }
+  return fields;
+}
 function canonicalDeliveryEnvelopeV1(input) {
-  const rawSource = snapshot(input.source), rawDestination = snapshot(input.destination);
-  const rawPayload = snapshot(input.payload);
+  const rawSource = selectedData(ownData(input,'source'),
+    ['goalId','key','id','participant','requestId','runId','messageId','correlationId']);
+  const proposedDestination = ownData(input,'destination');
+  const type = ownData(proposedDestination,'type');
+  const rawDestination = selectedData(proposedDestination,
+    ['type','providerId','recipientId', ...(type === 'external' ? ['conversationRef'] : ['agentId','sessionKey','sessionId'])]);
+  const rawPayload = selectedData(ownData(input,'payload'),
+    ['schemaVersion','requestId','correlationId','targetChannel','triggerType','content'], true);
+  rawPayload.content = selectedData(rawPayload.content,
+    ['kind','subject','body','status','operatorActionRequired','nextOperatorAction'], true);
   const s = sourceTuple(rawSource), r = recipientTuple(rawDestination);
   payloadTuple(rawPayload);
   const source = { goalId: s[0], key: s[1], id: s[2], participant: s[3],
@@ -148,7 +178,11 @@ function canonicalDeliveryEnvelopeV1(input) {
       operatorActionRequired: c.operatorActionRequired, nextOperatorAction: c.nextOperatorAction } };
   return freeze({ source, destination, payload });
 }
+const PAYLOAD_BUILD_FIELDS = ['requestId','correlationId','targetChannel','triggerType',
+  'subject','body','status','operatorActionRequired','nextOperatorAction'];
+const DELIVERY_OPTION_FIELDS = ['workspaceRoot','recipientAdapter','source','config','multiRecipient', ...PAYLOAD_BUILD_FIELDS];
 export function buildAutoReplyPayload(input = {}) {
+  input = selectedData(input, PAYLOAD_BUILD_FIELDS);
   return freeze({
     schemaVersion: OPENCLAW_AUTO_REPLY_SCHEMA_VERSION,
     requestId: text(input.requestId), correlationId: text(input.correlationId),
@@ -209,18 +243,32 @@ export function deriveAutoReplyIdentityV1(input) {
   return identityForCanonicalEnvelope(canonicalDeliveryEnvelopeV1(input));
 }
 function adapterPort(adapter) {
-  if (!object(adapter) || !['qualify','isCurrent','send','readAcknowledgement']
-    .every(k => typeof adapter[k] === 'function')) return null;
-  return Object.freeze(Object.fromEntries(['qualify','isCurrent','send','readAcknowledgement']
-    .map(k => [k, adapter[k].bind(adapter)])));
+  const methods = ['qualify','isCurrent','send','readAcknowledgement'];
+  let captured;
+  try { captured = selectedData(adapter, methods); } catch { return null; }
+  if (!methods.every(k => typeof captured[k] === 'function' && !types.isProxy(captured[k]))) return null;
+  // Do not bind callable metadata: Function#bind reads name/length on the
+  // target. Capture the exact method and fixed receiver without inspecting it.
+  return Object.freeze(Object.fromEntries(methods.map(k => [k,
+    (...args)=>Reflect.apply(captured[k],adapter,args)])));
 }
 function deliveryContext(input) {
-  const workspaceRoot = input.workspaceRoot, port = adapterPort(input.recipientAdapter);
-  if (!port) return Object.freeze({ result: outcome('unbound', 'QUALIFIED_RECIPIENT_ADAPTER_REQUIRED') });
-  if (typeof workspaceRoot !== 'string' || !workspaceRoot) {
-    return Object.freeze({ result: outcome('unbound', 'CANONICAL_WORKSPACE_ROOT_REQUIRED') });
-  }
-  return Object.freeze({ workspaceRoot, port });
+  try {
+    const workspaceRoot = ownData(input,'workspaceRoot'), port = adapterPort(ownData(input,'recipientAdapter'));
+    if (!port) return Object.freeze({ result: outcome('unbound', 'QUALIFIED_RECIPIENT_ADAPTER_REQUIRED') });
+    if (typeof workspaceRoot !== 'string' || !workspaceRoot) {
+      return Object.freeze({ result: outcome('unbound', 'CANONICAL_WORKSPACE_ROOT_REQUIRED') });
+    }
+    return Object.freeze({ workspaceRoot, port });
+  } catch { return Object.freeze({ result: outcome('blocked', 'INVALID_OR_UNQUALIFIED_DELIVERY') }); }
+}
+function captureDestinations(config) {
+  const destinations = ownData(config,'destinations');
+  if (!destinations || typeof destinations !== 'object' || types.isProxy(destinations) || !object(destinations))
+    throw Error('INVALID_DESTINATIONS');
+  const keys = Reflect.ownKeys(destinations);
+  if (!keys.length || keys.length > 16 || keys.some(k=>typeof k !== 'string')) throw Error('INVALID_DESTINATIONS');
+  return keys.map(k=>[k,ownData(destinations,k)]);
 }
 function prepareDeliveryPlan(input, context = deliveryContext(input)) {
   if (context.result) return context;
@@ -405,9 +453,11 @@ async function executeDeliveryPlan(plan) {
 }
 
 export async function orchestrateMultiRecipientDelivery(input = {}) {
-  const destinations = input.config?.destinations;
-  if (!object(destinations) || Object.keys(destinations).length === 0
-      || Object.keys(destinations).length > 16) {
+  let entries;
+  try {
+    input = selectedData(input, DELIVERY_OPTION_FIELDS);
+    entries = captureDestinations(input.config);
+  } catch {
     return outcome('blocked', 'BOUNDED_DESTINATIONS_REQUIRED', {
       recipientResults: [], allAcknowledged: false, partialAck: false, acknowledgedCount: 0, unknownCount: 0,
     });
@@ -416,7 +466,6 @@ export async function orchestrateMultiRecipientDelivery(input = {}) {
   try { payload = buildAutoReplyPayload(input); } catch {
     return outcome('blocked', 'INVALID_PAYLOAD', { recipientResults: [], allAcknowledged: false });
   }
-  const entries = Object.entries(destinations);
   const context = deliveryContext(input), source = input.source;
   // Complete every plan before the first qualify callback can mutate caller
   // input. Invalid recipients retain their own result in the bounded fanout.
@@ -443,8 +492,15 @@ export async function orchestrateMultiRecipientDelivery(input = {}) {
     });
 }
 export async function orchestrateAutoReplyDelivery(input = {}) {
-  if (input.multiRecipient === true) return orchestrateMultiRecipientDelivery(input);
-  const destination = input.config?.destinations?.[input.targetChannel];
+  let destination;
+  try {
+    input = selectedData(input, DELIVERY_OPTION_FIELDS);
+    if (input.multiRecipient === true) return orchestrateMultiRecipientDelivery(input);
+    const entries = captureDestinations(input.config);
+    destination = entries.find(([key])=>key===input.targetChannel)?.[1];
+  } catch {
+    return outcome('unbound', 'DESTINATION_NOT_CONFIGURED');
+  }
   if (!destination) return outcome('unbound', 'DESTINATION_NOT_CONFIGURED');
   const context = deliveryContext(input);
   return executeDeliveryPlan(prepareDeliveryPlan({
