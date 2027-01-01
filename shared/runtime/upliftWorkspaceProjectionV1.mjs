@@ -262,14 +262,14 @@ function isRecoverySignal(record = {}) {
   return proofRefs(record).length > 0;
 }
 
-function deriveGapHistory(records = []) {
+function deriveGapHistory(records = [], gapSignal = isGapSignal) {
   // Index this observation only. Do not retain a cache across worker cycles:
   // new failure/recovery evidence must be reflected on the very next read.
   const ordered = records.map((record) => ({ record, atMs: recordTimeMs(record) }))
     .sort((a, b) => a.atMs - b.atMs);
   const gaps = ordered
     .map(({ record, atMs }, index) => ({ record, atMs, index }))
-    .filter(({ record }) => isGapSignal(record))
+    .filter(({ record }) => gapSignal(record))
     .map(({ record, atMs, index }) => ({
       gapId: gapIdentity(record, index),
       record,
@@ -1040,9 +1040,9 @@ function deriveAutonomousProjectSeedGrowth(payload = {}, nowMs = Date.now()) {
   const planted = relevant.length > 0;
   // A typed phase failure stops that phase's proof; it is not by itself a
   // new capability-gap identity that could create another planner pressure.
-  const gapHistory = deriveGapHistory(observed.filter(record =>
-    !Object.values(AUTONOMY_PHASE_EVIDENCE_KINDS).some(kinds => kinds.has(autonomyPhaseKind(record)))
-    || canonicalGapId(record)));
+  const gapHistory = deriveGapHistory(observed, record => isGapSignal(record)
+    && (!Object.values(AUTONOMY_PHASE_EVIDENCE_KINDS).some(kinds => kinds.has(autonomyPhaseKind(record)))
+      || canonicalGapId(record)));
   const currentGaps = gapHistory.current.slice(0, 8).map((gap) => Object.freeze({
     capabilityId: gap.capabilityId,
     owner: gap.owner,

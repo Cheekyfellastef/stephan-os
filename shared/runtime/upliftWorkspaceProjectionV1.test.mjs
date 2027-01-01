@@ -1826,3 +1826,28 @@ test('an earlier contradiction cannot be relabeled as positive using the same ph
  const distinct=autonomousPhaseEvidenceFixture([{}, {}, {...pickup,status:'BLOCKED'}, {...pickup,eventId:'genuine-pickup',proofRefs:['proof/genuine-pickup']},completion,cycle,cycle]);
  assert.equal(distinct.pickupProofCount,1);assert.equal(distinct.completionProofCount,1);
 });
+
+test('typed phase recovery closes explicit gap aliases without manufacturing a new one',()=>{
+ const gap={eventKind:'capability-gap',rootGapId:'actual-gap',capabilityId:'actual-gap',status:'BLOCKED',summary:'Gap was blocked'};
+ for(const alias of [{resolvedGapId:'actual-gap'},{supersedesGapId:'actual-gap'},{closureOf:'actual-gap'},{resolvedGapRefs:['actual-gap']},{rootGapRefs:['actual-gap']},{supersedes:['actual-gap']}]) {
+   const recovery={eventKind:'build-completed',status:'PASS',summary:'Resolved verified capability',...alias};
+   const result=autonomousPhaseEvidenceFixture([{}, {}, gap,recovery]);
+   assert.equal(result.currentGaps.length,0,JSON.stringify(alias));
+   assert.doesNotMatch(result.nextBestAction,/Close the next evidenced autonomy gap/);
+   const misleading={...recovery,reason:'previous capability blocked'};
+   const noNewGap=autonomousPhaseEvidenceFixture([{}, {}, gap,misleading]);
+   assert.equal(noNewGap.currentGaps.length,0,JSON.stringify(alias));
+ }
+});
+test('unbound typed phase failure and false or future recovery cannot close actual gap',()=>{
+ const gap={eventKind:'capability-gap',rootGapId:'actual-gap',capabilityId:'actual-gap',status:'BLOCKED'};
+ for(const recovery of [
+  {eventKind:'build-completed',status:'PASS',state:'BLOCKED',resolvedGapId:'actual-gap'},
+  {eventKind:'build-completed',status:'PASS',resolvedGapId:'wrong-gap'},
+  {eventKind:'build-completed',status:'PASS',resolvedGapId:'actual-gap',timestampUtc:'2027-01-02T00:00:00.000Z'},
+  {eventKind:'build-completed',status:'PASS',resolvedGapId:'actual-gap',proofRefs:[]}
+ ]) {
+   const result=autonomousPhaseEvidenceFixture([{}, {},gap,recovery,{eventKind:'worker-pickup-proof',status:'BLOCKED'}]);
+   assert.deepEqual(result.currentGaps.map(x=>x.capabilityId),['actual-gap']);
+ }
+});
