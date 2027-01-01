@@ -292,7 +292,7 @@ async function collectMeasured({ file, head, check, signal, now = Date.now }) {
       });
       const committed=performance.now();
       if(!verdict.startsWith('saved '))return verdict;
-      return {verdict,saveTiming:{dreamId:record.id,createdAtUtc:record.createdAt,sourceHead:head,
+      return {verdict,saveTiming:{dreamId:record.id,createdAtUtc:record.createdAt,sourceHead:head,source:record.source,
         reservationAndGenerationMs:finalStarted-started,finalResourceCheckMs:finalEnded-finalStarted,
         atomicJournalWriteMs:committed-commitStarted,totalAfterInitialPermissionMs:committed-started}};
     }catch(e){
@@ -315,16 +315,19 @@ export async function collect(options) {
 // Timing is a local observation of the matching current saved record, never
 // a renderer or headset latency. A historical tally cannot retain fresh timing.
 export function dreamSaveTimingForCurrentReport(value,counts,state,head) {
-  if(state!=='SAVED'||!counts||!value||value.sourceHead!==head||
+  if(state!=='SAVED'||!counts||!value||typeof head!=='string'||head.length!==40||!/^[a-f0-9]+$/.test(head)||
+     value.sourceHead!==head||![MODEL,'procedural'].includes(value.source)||counts.latestSource!==value.source||
      typeof value.createdAtUtc!=='string'||typeof value.dreamId!=='string'||
-     !Number.isSafeInteger(counts.matching)||counts.matching<=0)return null;
+     !Number.isSafeInteger(counts.matching)||counts.matching<=0||
+     !Number.isSafeInteger(counts.localMatching)||counts.localMatching<0||counts.localMatching>counts.matching||
+     (value.source===MODEL?counts.localMatching===0:counts.localMatching===counts.matching))return null;
   const createdAt=Date.parse(value.createdAtUtc);
-  if(!Number.isFinite(createdAt)||counts.latest!==createdAt||
-     value.dreamId!=='DB-3790-'+Math.floor(createdAt/period))return null;
+  if(!Number.isFinite(createdAt)||createdAt<0||new Date(createdAt).toISOString()!==value.createdAtUtc||
+     counts.latest!==createdAt||value.dreamId!=='DB-3790-'+Math.floor(createdAt/period))return null;
   const names=['reservationAndGenerationMs','finalResourceCheckMs','atomicJournalWriteMs','totalAfterInitialPermissionMs'];
   if(names.some(name=>!Number.isFinite(value[name])||value[name]<0||value[name]>86_400_000)||
      value.totalAfterInitialPermissionMs+0.001<value.reservationAndGenerationMs+value.finalResourceCheckMs+value.atomicJournalWriteMs)return null;
-  return Object.freeze({dreamId:value.dreamId,createdAtUtc:value.createdAtUtc,sourceHead:head,
+  return Object.freeze({dreamId:value.dreamId,createdAtUtc:value.createdAtUtc,sourceHead:head,source:value.source,
     ...Object.fromEntries(names.map(name=>[name,Math.round(value[name]*1000)/1000]))});
 }
 
@@ -338,7 +341,7 @@ export function readDreamCounts(file, head) {
     const profileId=COMPASS_PROFILE.schemaVersion+':'+COMPASS_PROFILE.familyId;
     const rows = db.prepare(tagged ? 'SELECT ideas.slot,identity,record,p.profile AS pilotProfile,p.state AS pilotState FROM ideas LEFT JOIN dream_pilot_slots_v2 p ON p.slot=ideas.slot WHERE record IS NOT NULL ORDER BY ideas.slot DESC' : 'SELECT slot,identity,record FROM ideas WHERE record IS NOT NULL ORDER BY slot DESC').iterate();
     let total=0,totalLocal=0,lastLocal=null,totalTyped=0,lastTyped=null,typed=0,typedMatching=0,typedLatest=null;
-    let saved = 0, matching = 0, latest = null, local = 0, localMatching = 0;
+    let saved = 0, matching = 0, latest = null, latestSource = null, local = 0, localMatching = 0;
     for (const {slot,identity,record,pilotProfile,pilotState} of rows) {
       let entry;
       try { entry = JSON.parse(record); } catch { continue; }
@@ -363,10 +366,20 @@ export function readDreamCounts(file, head) {
         local++;
         if (entry.head === head) localMatching++;
       }
-      if (entry.head === head) { matching++; latest ??= at; }
+      if (entry.head === head) {
+        matching++;
+        // Same selected legacy row, not the separately aggregated local history.
+        if (latest === null) {
+          latest = at;
+          // Keep historical counts and chronology, but only the producer's exact
+          // primitive UTC field can bind fresh timing. Do not borrow an older row.
+          latestSource = typeof entry.createdAt === 'string'
+            && new Date(at).toISOString() === entry.createdAt ? entry.source : null;
+        }
+      }
     }
     db.exec('COMMIT');
-    return {saved,matching,latest,local,localMatching,total,totalLocal,lastLocal,...(totalTyped?{typed,typedMatching,typedLatest,totalTyped,lastTyped,totalAllConcepts:total+totalTyped}:{})};
+    return {saved,matching,latest,latestSource,local,localMatching,total,totalLocal,lastLocal,...(totalTyped?{typed,typedMatching,typedLatest,totalTyped,lastTyped,totalAllConcepts:total+totalTyped}:{})};
   } finally { db.close(); }
 }
 
