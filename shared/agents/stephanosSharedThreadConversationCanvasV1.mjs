@@ -86,6 +86,9 @@ export function buildStephanosSharedThreadConversationCanvasV1(input = {}, optio
     const thread = threadProjection.thread;
     const latest = thread.transcript.at(-1);
     const items = transcriptItems(thread);
+    // Durable protocol attribution alone does not prove native model execution.
+    const latestOpenClawUnverified = latest?.senderParticipantId === 'openclaw';
+    const state = latestOpenClawUnverified ? 'PARTIAL' : 'READY';
     const rawStatusMessage = typeof input.statusMessage === 'string' ? input.statusMessage.trim() : '';
     if (rawStatusMessage && (rawStatusMessage.length > 1000 || SECRET_SHAPED_TEXT.test(rawStatusMessage))) {
       return blocked(['status-message-unsafe']);
@@ -113,17 +116,19 @@ export function buildStephanosSharedThreadConversationCanvasV1(input = {}, optio
     const core = Object.freeze({
       schemaVersion: UI_AGENT_CONVERSATION_CANVAS_PRESENTER_SCHEMA_VERSION,
       valid: true,
-      state: 'READY',
+      state,
       surface,
       layoutProfile,
       stateBanner: Object.freeze({
-        state: 'READY',
-        label: 'Shared conversation continuity is ready.',
+        state,
+        label: latestOpenClawUnverified
+          ? 'Shared OpenClaw turn retained; assistant reply unverified.'
+          : 'Shared conversation continuity is ready.',
         detail: rawStatusMessage,
         colorOnlyStatusAllowed: false,
       }),
       summary: Object.freeze({
-        kind: 'DIRECT_ANSWER',
+        kind: 'CONVERSATION_TURN',
         text: latest?.text || 'Shared conversation ready.',
         continuity,
         visibleByDefault: true,
