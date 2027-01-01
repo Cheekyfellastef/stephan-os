@@ -263,6 +263,36 @@ export function createStartupTimingObserver(performanceRef = globalThis.performa
   });
 }
 
+// The normal launcher does not mount the optional diagnostics panel. Publish
+// only its existing bounded, navigation-relative summary on the existing
+// diagnostics mount; never create visible UI or expose a runtime payload.
+export function renderStartupTimingDataAttribute(node,summary) {
+  if(!node)return;
+  try {
+    const own=key=>summary&&typeof summary==='object'?Object.getOwnPropertyDescriptor(summary,key)?.value:undefined;
+    const number=key=>{
+      const value=own(key);
+      return Number.isSafeInteger(value)&&value>=0&&value<=MAX_MS?value:null;
+    };
+    const status=own('status');
+    const settled=number('settledMs');
+    const qualified=(status==='VISIBLE_SETTLE_GATE_OBSERVED'||status==='SETTLED_GATE_NOT_OBSERVED')&&settled!==null;
+    const boot=number('visibleBootGateMs');
+    const gate=qualified&&status==='VISIBLE_SETTLE_GATE_OBSERVED'&&own('gateObserved')===true&&boot!==null&&boot>=settled;
+    const row={
+      schemaVersion:1,
+      mode:qualified?boundedEnum(own('mode'),MODES):'UNKNOWN',
+      htmlResponseMs:qualified?number('htmlResponseMs'):null,
+      moduleEvaluatedMs:qualified?number('moduleEvaluatedMs'):null,
+      discoveryMs:qualified?number('discoveryMs'):null,
+      firstTileRenderMs:qualified?number('firstTileRenderMs'):null,
+      settledMs:qualified?settled:null,
+      visibleBootGateMs:gate?boot:null,
+    };
+    node.setAttribute('data-stephanos-startup-timing',JSON.stringify(row));
+  } catch {}
+}
+
 export function renderStartupTimingSummary(node, summary) {
   if(!node)return;
   try {
