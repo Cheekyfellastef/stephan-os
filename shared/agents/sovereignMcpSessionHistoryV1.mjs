@@ -145,7 +145,7 @@ function privateSnapshot(value, maximum) {
         refuse('RESULT_SHAPE_UNSAFE');
       if (sensitiveResultKey(key)) refuse('RESULT_SENSITIVE_KEY');
       const descriptor = Object.getOwnPropertyDescriptor(item, key);
-      if (!descriptor || !Object.hasOwn(descriptor, 'value')) refuse('RESULT_SHAPE_UNSAFE');
+      if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) refuse('RESULT_SHAPE_UNSAFE');
       reserve(Buffer.byteLength(JSON.stringify(key)) + 2);
       output[key] = copy(descriptor.value, depth + 1);
     }
@@ -332,6 +332,47 @@ export function createSovereignMcpSessionHistoryV1({
       resultAvailable: entry.resultJson !== null });
   }
 
+  // Derived only from existing retained metadata in this handler. Never add
+  // persistence, result access, native outcome or metering assertions.
+  function retainedToolMetrics() {
+    const buckets = new Map();
+    for (const entry of records.values()) {
+      let bucket = buckets.get(entry.tool);
+      if (!bucket) {
+        bucket = { retainedCalls: 0, pendingResponses: 0, thrownResponses: 0,
+          explicitOkReturns: 0, explicitNotOkReturns: 0, unknownReturns: 0, durationsMs: [] };
+        buckets.set(entry.tool, bucket);
+      }
+      bucket.retainedCalls++;
+      if (entry.responseState === 'PENDING') bucket.pendingResponses++;
+      else {
+        bucket.durationsMs.push(entry.responseAtMs - entry.startedAtMs);
+        if (entry.responseState === 'THREW') bucket.thrownResponses++;
+        else if (entry.responseOk === true) bucket.explicitOkReturns++;
+        else if (entry.responseOk === false) bucket.explicitNotOkReturns++;
+        else bucket.unknownReturns++;
+      }
+    }
+    const columns = freeze(['tool', 'retainedCalls', 'pendingResponses', 'thrownResponses',
+      'explicitOkReturns', 'explicitNotOkReturns', 'unknownReturns', 'knownReturnedResponses',
+      'explicitOkReturnRate', 'terminalDurationSamples', 'p50HandlerDurationMs', 'p95HandlerDurationMs']);
+    const rows = [...buckets.keys()].sort().map(tool => {
+      const { durationsMs, ...counts } = buckets.get(tool);
+      durationsMs.sort((a, b) => a - b);
+      const known = counts.explicitOkReturns + counts.explicitNotOkReturns;
+      const percentile = fraction => durationsMs.length
+        ? durationsMs[Math.ceil(fraction * durationsMs.length) - 1] : null;
+      return freeze([tool, counts.retainedCalls, counts.pendingResponses, counts.thrownResponses,
+        counts.explicitOkReturns, counts.explicitNotOkReturns, counts.unknownReturns, known,
+        known ? counts.explicitOkReturns / known : null,
+        durationsMs.length, percentile(0.5), percentile(0.95)]);
+    });
+    return freeze({ coverage: 'RETAINED_METADATA_IN_THIS_HANDLER_ONLY',
+      ratesBasis: 'EXPLICIT_BOOLEAN_RETURNED_RESPONSE_OK_ONLY',
+      durationBasis: 'NEAREST_RANK_TERMINAL_HANDLER_OBSERVATIONS_NOT_NATIVE_RUNTIME',
+      columns, rows: freeze(rows) });
+  }
+
   function execute(tool, args = {}) {
     if (disposed) return failure('SOVEREIGN_HISTORY_SESSION_CLOSED');
     if (!HISTORY_TOOLS.has(tool)) return failure('SOVEREIGN_HISTORY_TOOL_UNKNOWN');
@@ -350,6 +391,7 @@ export function createSovereignMcpSessionHistoryV1({
       retainedPendingResponses: [...records.values()].filter(entry => entry.responseState === 'PENDING').length,
       retainedResults: [...records.values()].filter(entry => entry.resultJson !== null).length,
       byteBudgetBasis: 'UTF8_METADATA_PLUS_RETAINED_RESULT_JSON', limits,
+      retainedToolMetrics: retainedToolMetrics(),
     });
     if (tool === 'get_tool_result') {
       if (typeof input.callId !== 'string' || !CALL_ID.test(input.callId))

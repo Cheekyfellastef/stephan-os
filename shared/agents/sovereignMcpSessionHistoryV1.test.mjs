@@ -504,3 +504,88 @@ test('session-key and whitespace-separated credential aliases are never retained
   assert.equal(stored(history, 'ordinary-session-status').resultAvailable, true);
   assert.equal(usage(history).retainedResults, 1);
 });
+
+
+test('usage metrics report retained explicit outcome rates and nearest-rank handler timing without native proof', () => {
+  const { history, advance }=fixture();
+  start(history, 'a'); advance(5); history.finish('a',{ok:true, content:'private never in metrics'});
+  start(history, 'b'); advance(20); history.finish('b',{ok:false});
+  start(history, 'c'); advance(40); history.finish('c',{ok:true,isError:true});
+  start(history, 'd'); advance(100); history.finish('d',new Error('secret path'),{threw:true});
+  start(history,'pending');
+  complete(history,'other',{ok:true},{tool:'not_a_known_vendor_tool'});
+  const stats=usage(history), metrics=stats.retainedToolMetrics;
+  assert.equal(metrics.coverage,'RETAINED_METADATA_IN_THIS_HANDLER_ONLY');
+  assert.equal(metrics.ratesBasis,'EXPLICIT_BOOLEAN_RETURNED_RESPONSE_OK_ONLY');
+  assert.equal(metrics.durationBasis,'NEAREST_RANK_TERMINAL_HANDLER_OBSERVATIONS_NOT_NATIVE_RUNTIME');
+  const tools=metrics.rows.map(row=>Object.fromEntries(metrics.columns.map((key,i)=>[key,row[i]])));
+  assert.deepEqual(tools[0], { tool:'read_file',retainedCalls:5,pendingResponses:1,
+    thrownResponses:1,explicitOkReturns:1,explicitNotOkReturns:1,unknownReturns:1,
+    knownReturnedResponses:2,explicitOkReturnRate:.5,terminalDurationSamples:4,
+    p50HandlerDurationMs:20,p95HandlerDurationMs:100 });
+  assert.equal(tools[1].tool,'unknown_tool');
+  assert.equal(tools[1].explicitOkReturnRate,1);
+  assert.equal(tools[1].p95HandlerDurationMs,0);
+  assert.equal(stats.nativeOutcome,'UNKNOWN'); assert.equal(stats.executionAuthority,false);
+  assert.equal(stats.billingUsage,'NOT_OBSERVED'); assert.ok(!JSON.stringify(metrics).includes('private never'));
+  assert.ok(!JSON.stringify(metrics).includes('secret path')); assert.ok(!JSON.stringify(metrics).includes('not_a_known_vendor_tool'));
+  assert.ok(Object.isFrozen(metrics.rows[0])); assert.ok(Object.isFrozen(metrics.rows));
+  assert.equal(usage(fixture().history).retainedToolMetrics.rows.length,0);
+});
+test('usage metrics preserve retention, no known-return and no terminal-sample semantics', () => {
+  const {history,advance}=fixture({maxEntries:3,maxPending:2,maxAgeMs:20});
+  start(history,'old'); advance(1); history.finish('old',{ok:true});
+  start(history,'b'); advance(1); history.finish('b',{status:'UNKNOWN'});
+  start(history,'c'); advance(1); history.finish('c',new Error('x'),{threw:true});
+  start(history,'pending',{tool:'list_directory'});
+  const metrics=usage(history).retainedToolMetrics;
+  const rows=metrics.rows.map(row=>Object.fromEntries(metrics.columns.map((key,i)=>[key,row[i]])));
+  assert.equal(rows[0].tool,'list_directory'); assert.equal(rows[0].terminalDurationSamples,0);
+  assert.equal(rows[0].p50HandlerDurationMs,null); assert.equal(rows[0].explicitOkReturnRate,null);
+  assert.equal(rows[1].retainedCalls,2); assert.equal(rows[1].explicitOkReturns,0);
+  assert.equal(rows[1].knownReturnedResponses,0); assert.equal(rows[1].explicitOkReturnRate,null);
+  advance(21); assert.equal(usage(history).retainedToolMetrics.rows.length,0);
+});
+
+test('private history never re-exposes own data omitted by original JSON serialization', () => {
+  const { history } = fixture();
+  const hiddenRoot = { ok: true, publicNote: 'ordinary visible note' };
+  Object.defineProperty(hiddenRoot, 'traceNote', { enumerable: false, value: 'synthetic-internal-root-note' });
+  const hiddenChild = { publicNote: 'ordinary visible note' };
+  Object.defineProperty(hiddenChild, 'traceNote', { enumerable: false, value: 'synthetic-internal-child-note' });
+  for (const [callId, value, omitted] of [
+    ['hidden-root-data', hiddenRoot, 'synthetic-internal-root-note'],
+    ['hidden-child-data', { ok: true, value: hiddenChild }, 'synthetic-internal-child-note'],
+  ]) {
+    assert.equal(JSON.stringify(value).includes(omitted), false);
+    complete(history, callId, value);
+    const response = stored(history, callId);
+    assert.equal(response.call.retentionReason, 'RESULT_SHAPE_UNSAFE');
+    assert.equal(response.resultAvailable, false);
+    assert.equal(response.result, null);
+    assert.equal(JSON.stringify(response).includes(omitted), false);
+  }
+});
+test('ordinary JSON arrays keep their non-enumerable length without exposing hidden index data', () => {
+  const { history } = fixture();
+  const value = { ok: true, nested: [{ x: 1 }, 'visible', false, null, []] };
+  complete(history, 'normal-json-array-control', value);
+  assert.deepEqual(stored(history, 'normal-json-array-control').result, value);
+  // JSON.stringify serializes own array indexes even when non-enumerable;
+  // conservatively refuse descriptor shapes outside ordinary JSON data.
+  const unusual = ['synthetic-index'];
+  Object.defineProperty(unusual, '0', { enumerable: false });
+  complete(history, 'hidden-array-index-control', { ok: true, value: unusual });
+  const response = stored(history, 'hidden-array-index-control');
+  assert.equal(response.call.retentionReason, 'RESULT_SHAPE_UNSAFE');
+  assert.equal(response.resultAvailable, false);
+});
+test('hidden accessors are untouched when private result retention is refused', () => {
+  const { history } = fixture();
+  let calls = 0;
+  const value = { ok: true };
+  Object.defineProperty(value, 'traceNote', { enumerable: false, get() { calls++; throw Error('synthetic'); } });
+  complete(history, 'hidden-accessor-control', value);
+  assert.equal(calls, 0);
+  assert.equal(stored(history, 'hidden-accessor-control').call.retentionReason, 'RESULT_SHAPE_UNSAFE');
+});
