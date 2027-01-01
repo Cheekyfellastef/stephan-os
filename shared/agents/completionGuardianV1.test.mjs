@@ -124,3 +124,67 @@ test('projection exposes repair queue and ready goals without inventing another 
   assert.equal(projected.duplicateSchedulerCreated, false);
   assert.equal(projected.mergeAuthority, false);
 });
+
+test('an agent phase with no durable pickup is pending and requires existing-owner reconciliation, not progress or a new handoff', () => {
+  for (const currentPhase of ['AGENT_IMPLEMENTATION', 'LIVE_RUNTIME_INVESTIGATION', 'REPAIR_REQUIRED']) {
+    const queued = mission({ currentPhase, dispatch: { status: 'pending', startedAt: '' } });
+    assert.equal(classifyCompletionMission(queued), 'PICKUP_PENDING');
+    const p = buildCompletionGuardianProjection({ missions: [queued], backlog });
+    assert.equal(p.finalVerdict, 'COMPLETION_GUARDIAN_ACTION_REQUIRED');
+    assert.equal(p.counts.PICKUP_PENDING, 1);
+    assert.equal(p.counts.IN_PROGRESS, 0);
+    assert.equal(p.actionableCount, 1);
+    assert.equal(p.pickupPendingCount, 1);
+    assert.deepEqual(p.repairQueue, []);
+    assert.deepEqual(p.pickupFollowUps, [{
+      missionId: queued.missionId, issueNumbers: [1284, 1286],
+      owner: 'mission-orchestrator-worker', nextAction: 'RECONCILE_EXISTING_MISSION_PICKUP',
+      pickupProven: false, responsibilityRetained: true,
+      duplicateDispatchAllowed: false, publicationIsTerminal: false,
+    }]);
+  }
+});
+test('running label without valid start or with unresolved physical pickup audit stays pending', () => {
+  for (const overrides of [
+    { dispatch: { status: 'running', startedAt: '' } },
+    { dispatch: { status: 'running', startedAt: 'malformed' } },
+    { dispatch: { status: 'running', startedAt: '0' } },
+    { dispatch: { status: 'running', startedAt: '2027-01-01T15:00:00Z' } },
+    { dispatch: { status: 'running', startedAt: '2027-01-01T16:30:00.000Z' } },
+    { dispatch: { status: 'running', startedAt: '2027-01-01T15:00:00.000Z' }, storeMetadata: { pendingWorkerPickupAuditV1: {} } },
+    { dispatch: undefined },
+  ]) assert.equal(classifyCompletionMission(mission({ currentPhase: 'AGENT_IMPLEMENTATION', ...overrides }), { observedAtUtc: '2027-01-01T16:00:00.000Z' }), 'PICKUP_PENDING');
+  const running = mission({ currentPhase: 'AGENT_IMPLEMENTATION', dispatch: { status: 'running', startedAt: '2027-01-01T15:00:00.000Z' } });
+  assert.equal(classifyCompletionMission(running, { observedAtUtc: '2027-01-01T16:00:00.000Z' }), COMPLETION_GUARDIAN_STATE.IN_PROGRESS);
+  assert.deepEqual(buildCompletionGuardianProjection({ missions: [running], observedAtUtc: '2027-01-01T16:00:00.000Z' }).pickupFollowUps, []);
+});
+test('approval, cancellation and blocked repair remain distinct from pickup follow-up', () => {
+  const pending = mission({ currentPhase: 'AGENT_IMPLEMENTATION', dispatch: { status: 'pending', startedAt: '' } });
+  assert.equal(classifyCompletionMission({ ...pending, currentPhase: 'CANCELLED' }), COMPLETION_GUARDIAN_STATE.TERMINAL_INACTIVE);
+  assert.equal(classifyCompletionMission({ ...pending, approval: { status: 'pending' } }), COMPLETION_GUARDIAN_STATE.APPROVAL_GATED);
+  assert.equal(classifyCompletionMission({ ...pending, pullRequest: { merged: true, mergeCommitSha: 'a'.repeat(40) } }), COMPLETION_GUARDIAN_STATE.PROOF_PENDING);
+  const blocked = mission({ missionId: 'critical-1645-parked', currentPhase: 'BLOCKED', blockers: ['ORPHANED_ACTIVE_MISSION'], continuity: { parkingStatus: 'PARKED_BLOCKED', repairOwner: 'goal-building-agent' } });
+  const p = buildCompletionGuardianProjection({ missions: [pending, blocked], backlog });
+  assert.equal(p.actionableCount, 2);
+  assert.equal(p.pickupPendingCount, 1);
+  assert.equal(p.repairQueue.length, 1);
+  assert.equal(p.repairQueue[0].missionId, blocked.missionId);
+  assert.equal(p.pickupFollowUps[0].missionId, pending.missionId);
+});
+
+test('observation timestamp must be coherent before running can retain nominal progress', () => {
+  const running = mission({ currentPhase: 'AGENT_IMPLEMENTATION', dispatch: { status: 'running', startedAt: '2027-01-01T15:00:00.000Z' } });
+  for (const observedAtUtc of ['0', '9999', 'not-a-date', '2027-01-01T14:59:59.999Z']) {
+    assert.equal(classifyCompletionMission(running, { observedAtUtc }), 'PICKUP_PENDING');
+  }
+  assert.equal(classifyCompletionMission(running, { observedAtUtc: '2027-01-01T15:00:00Z' }), COMPLETION_GUARDIAN_STATE.IN_PROGRESS);
+});
+
+test('projection cannot coerce explicit invalid observation into fresh evidence', () => {
+  const running = mission({ currentPhase: 'AGENT_IMPLEMENTATION', dispatch: { status: 'running', startedAt: '2027-01-01T15:00:00.000Z' } });
+  for (const observedAtUtc of ['', ' 2027-01-01T16:00:00.000Z ', ['2027-01-01T16:00:00.000Z'], { toString(){ throw Error('not a timestamp'); } }]) {
+    const p = buildCompletionGuardianProjection({ missions: [running], observedAtUtc });
+    assert.equal(p.missionRows[0].classification, 'PICKUP_PENDING');
+    assert.equal(p.finalVerdict, 'COMPLETION_GUARDIAN_ACTION_REQUIRED');
+  }
+});
