@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { pagesAttemptIdentity, inspectPagesAttemptArtifact, waitForPagesAttemptArtifact } from './pages-artifact-readiness.mjs';
+import { pagesAttemptIdentity, inspectPagesAttemptArtifact, waitForPagesAttemptArtifact } from '../.github/scripts/pages-artifact-readiness.mjs';
 
 const expected = {
   repository: 'Cheekyfellastef/stephan-os', runId: '53152301073', attempt: '2',
@@ -42,6 +42,7 @@ test('exact attempt names match both official upload and deployment and retain e
   assert.match(workflow, /permissions:\s*\n  contents: read\n  pages: write\n  id-token: write\n\njobs:/);
   assert.match(workflow, /uses: actions\/upload-pages-artifact@v3\n        with:\n          path: _site\n          name: github-pages-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /uses: actions\/deploy-pages@v4\n        with:\n          artifact_name: github-pages-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(workflow, /run: node \.github\/scripts\/pages-artifact-readiness\.mjs/);
   assert.match(workflow, /STEPHANOS_PAGES_ARTIFACT_ID: \$\{\{ steps\.upload_pages\.outputs\.artifact_id \}\}/);
   assert.ok(workflow.indexOf('Await exact Pages attempt artifact visibility') > workflow.indexOf('Upload Pages artifact'));
   assert.ok(workflow.indexOf('Await exact Pages attempt artifact visibility') < workflow.indexOf('Deploy current main to GitHub Pages'));

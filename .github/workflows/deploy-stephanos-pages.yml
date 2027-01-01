@@ -201,7 +201,7 @@ jobs:
         env:
           STEPHANOS_PAGES_ARTIFACT_NAME: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           STEPHANOS_PAGES_ARTIFACT_ID: ${{ steps.upload_pages.outputs.artifact_id }}
-        run: node scripts/pages-artifact-readiness.mjs
+        run: node .github/scripts/pages-artifact-readiness.mjs
 
       - name: Deploy current main to GitHub Pages
         id: deployment
