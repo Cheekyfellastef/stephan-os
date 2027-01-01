@@ -1259,6 +1259,23 @@ function startStephanosHealthMonitor(projects, context) {
   };
 }
 
+// Only side-effect-free launcher definition modules use this path. Start
+// their reads together, but consume outcomes in the original import order.
+// Already-started failures are observed even if an earlier import rejects.
+async function importIndependentLauncherDefinitions(loaders) {
+  const pending = loaders.map(load => Promise.resolve().then(load).then(
+    value => ({ ok: true, value }),
+    error => ({ ok: false, error })
+  ));
+  const modules = [];
+  for (const outcome of pending) {
+    const result = await outcome;
+    if (!result.ok) throw result.error;
+    modules.push(result.value);
+  }
+  return modules;
+}
+
 async function startStephanos() {
   ensureLauncherDiagnosticsMount();
   applyLauncherSurfaceVisibility();
@@ -1339,14 +1356,21 @@ async function startStephanos() {
       disableModule,
       enableModule
     } = await import("./system/module_loader.js");
-    const { createSystemState } = await import("./system/core/system_state.js");
-    const { createServiceRegistry } = await import("./system/core/service_registry.js");
+    const [{ createSystemState }, { createServiceRegistry }] =
+      await importIndependentLauncherDefinitions([
+        () => import("./system/core/system_state.js"),
+        () => import("./system/core/service_registry.js"),
+      ]);
     const { createUIRenderer } = await import("./system/ui_renderer.js");
-    const { createTaskQueue } = await import("./system/tasks/task_queue.js");
-    const { createTaskScheduler } = await import("./system/tasks/task_scheduler.js");
-    const { createAgentRegistry } = await import("./system/agents/agent_registry.js");
-    const { createAgentRuntime } = await import("./system/agents/agent_runtime.js");
-    const { sampleAgent } = await import("./system/agents/sample_agent.js");
+    const [{ createTaskQueue }, { createTaskScheduler }, { createAgentRegistry },
+      { createAgentRuntime }, { sampleAgent }] =
+      await importIndependentLauncherDefinitions([
+        () => import("./system/tasks/task_queue.js"),
+        () => import("./system/tasks/task_scheduler.js"),
+        () => import("./system/agents/agent_registry.js"),
+        () => import("./system/agents/agent_runtime.js"),
+        () => import("./system/agents/sample_agent.js"),
+      ]);
 
     const systemState = createSystemState();
     systemState.set("projects", projects);
