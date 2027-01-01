@@ -1318,6 +1318,126 @@ function analyzeGovernorPr3662(input, repository, prNumber, branch, sourceHead, 
 // END exact PR #3662 reviewed-source profile.
 
 
+// BEGIN exact PR #3984 AutoReply reviewed-source profile.
+// Fixed source admission only. A new material byte or non-direct policy/source
+// convergence requires separate independent assessment; this is not custody.
+const AUTO_REPLY_PR3984_ORIGINAL = Object.freeze({
+  head: 'c6b91a3b24078036d0ee0e1c67ff7b4bbd7aeb16',
+  tree: 'df9f3301db1bc6d089ceaad7b3af2fa1b53db385',
+  base: '266886b904e49385415e15d548442258193585a6',
+  branch: 'fix/1506-auto-reply-own-data-identity-20270101',
+});
+const AUTO_REPLY_PR3984_REVIEWED = Object.freeze({
+  'shared/agents/openclawAutoReplyIntegrationV1.mjs': Object.freeze({
+    gitBlobSha: '77a6bf38c43e4c879b59b4d468275c4e41244894',
+    sha256: 'e1a668f5fc4a96d937543b11ba911b64461dd1ab6577fa159a4036a4dabacc39', bytes: 27405,
+  }),
+  'shared/agents/openclawAutoReplyIntegrationV1.test.mjs': Object.freeze({
+    gitBlobSha: '5ea8d2334d6357c1b289c5b1660e50e32860810f',
+    sha256: 'c788aca34b86e57d9e27d4119974d8424d35e2bd82b47525b7f886f221bf386b', bytes: 48241,
+  }),
+});
+export const OPENCLAW_AUTO_REPLY_PR3984_SPECIALIST_PATHS_V1 = Object.freeze(Object.keys(AUTO_REPLY_PR3984_REVIEWED));
+const AUTO_REPLY_PR3984_BASE_PREIMAGES = Object.freeze({
+  'shared/agents/openclawAutoReplyIntegrationV1.mjs':Object.freeze({gitBlobSha:'40682d5aa2850543c45a95178b7e188d138a7575',sha256:'ef7459d21c44e7afe3bcca3c385baf5ffc4d68c20fe1711ff8571a92bdf47433',bytes:24402}),
+  'shared/agents/openclawAutoReplyIntegrationV1.test.mjs':Object.freeze({gitBlobSha:'9d051b08d72d8b3877a2e897e8d39953e9073080',sha256:'6c6f0818de099fd7a95253d901b8fe601b48f3512548e0c5237bcf9a3ce8ddab',bytes:42254}),
+});
+function exact3984Modes(modes,pins){
+  const paths=OPENCLAW_AUTO_REPLY_PR3984_SPECIALIST_PATHS_V1;
+  return Array.isArray(modes)&&modes.length===paths.length&&paths.every(path=>
+    modes.filter(item=>item?.path===path&&item.mode==='100644'&&item.type==='blob'
+      &&item.sha===pins[path].gitBlobSha).length===1)
+    &&new Set(modes.map(item=>item?.path)).size===paths.length;
+}
+function exact3984BasePreimages(sources,baseSha){
+  const paths=OPENCLAW_AUTO_REPLY_PR3984_SPECIALIST_PATHS_V1;
+  if(!Array.isArray(sources)||sources.length!==paths.length)return false;
+  return paths.every(path=>{
+    const matching=sources.filter(s=>s?.path===path), src=matching[0], pin=AUTO_REPLY_PR3984_BASE_PREIMAGES[path];
+    return matching.length===1&&exactSource(src,baseSha,path,pin.gitBlobSha)&&src.blobSha===pin.gitBlobSha
+      &&src.size===pin.bytes&&createHash('sha256').update(src.content,'utf8').digest('hex')===pin.sha256;
+  });
+}
+const AUTO_REPLY_PR3984_POLICY_PATHS = Object.freeze([
+  'scripts/independent-merge-security-review-with-openclaw-specialist-v1.mjs',
+  'scripts/independent-merge-security-review-with-openclaw-specialist-v1.test.mjs',
+  'shared/agents/openClawBuilderProviderSpecialistReviewSuccessorV1.mjs',
+  'shared/agents/openClawBuilderProviderSpecialistReviewSuccessorV1.test.mjs',
+]);
+const strictArrayEquals3984 = (a,b) => Array.isArray(a) && a.length === b.length && a.every((x,i)=>x===b[i]);
+function exact3984Files(files, paths, pins = null) {
+  return Array.isArray(files) && files.length === paths.length
+    && paths.every(path => files.filter(f=>f?.filename===path && f.status==='modified'
+      && typeof f.sha==='string' && FULL_SHA.test(f.sha)
+      && (!pins || f.sha===pins[path].gitBlobSha)).length===1)
+    && new Set(files.map(f=>f?.filename)).size===paths.length;
+}
+function exactAutoReplyPr3984Escalation(analysis) {
+  const paths=OPENCLAW_AUTO_REPLY_PR3984_SPECIALIST_PATHS_V1;
+  const refs=Array.isArray(analysis?.proofRefs)?analysis.proofRefs.filter(x=>typeof x==='string'&&x.startsWith('proofs/changed-file/')):[];
+  return analysis?.schemaVersion==='stephanos.independent-security-analysis.v1'
+    && analysis.verdict==='findings' && analysis.finalVerdict==='INDEPENDENT_SECURITY_REVIEW_FINDINGS'
+    && analysis.counts && typeof analysis.counts==='object' && !Array.isArray(analysis.counts)
+    && strictArrayEquals3984(Object.keys(analysis.counts).sort(),['P0','P1','P2'])
+    && analysis.counts.P0===2 && analysis.counts.P1===0 && analysis.counts.P2===0
+    && refs.length===2 && new Set(refs).size===2 && paths.every(path=>refs.includes('proofs/changed-file/'+path))
+    && exactUnsupportedEscalation(analysis,paths)
+    && analysis.findings.every(item=>item.severity==='P0'&&item.code==='unsupported-high-risk-surface'&&paths.includes(item.path));
+}
+function exactAutoReplyPr3984Lineage(lineage, sourceHead, baseSha) {
+  const o=AUTO_REPLY_PR3984_ORIGINAL, x=lineage?.autoReply3984;
+  const prior=x?.policyPriorBaseSha;
+  return exactLineage(lineage,sourceHead,baseSha)
+    && sourceHead!==o.head && baseSha!==o.base
+    && strictArrayEquals3984(lineage.parents,[o.head,baseSha])
+    && lineage.comparison.aheadBy===2
+    && x?.schemaVersion==='stephanos.openclaw-auto-reply-pr3984-lineage.v1'
+    && x.originalHead===o.head && x.originalTree===o.tree
+    && strictArrayEquals3984(x.originalParents,[o.base])
+    && x.sourceHead===sourceHead && FULL_SHA.test(x.sourceTreeSha||'') && x.sourceTreeSha!==o.tree
+    && x.policyBaseSha===baseSha && FULL_SHA.test(x.policyBaseTreeSha||'')
+    && typeof prior==='string' && FULL_SHA.test(prior) && prior!==baseSha
+    && strictArrayEquals3984(x.policyBaseParents,[prior])
+    && x.policyComparison?.status==='ahead' && x.policyComparison.aheadBy===1 && x.policyComparison.behindBy===0
+    && x.policyComparison.baseCommitSha===prior && x.policyComparison.mergeBaseCommitSha===prior
+    && strictArrayEquals3984(x.policyComparison.commitShas,[baseSha])
+    && exact3984Files(x.policyComparison.files,AUTO_REPLY_PR3984_POLICY_PATHS)
+    && exact3984BasePreimages(x.baseSources,baseSha)
+    && exact3984Modes(x.sourceModes,AUTO_REPLY_PR3984_REVIEWED)
+    && exact3984Modes(x.baseModes,AUTO_REPLY_PR3984_BASE_PREIMAGES)
+    && exact3984Files(x.sourceFiles,OPENCLAW_AUTO_REPLY_PR3984_SPECIALIST_PATHS_V1,AUTO_REPLY_PR3984_REVIEWED)
+    && Array.isArray(x.sourceComparisonCommitShas) && x.sourceComparisonCommitShas.length===2
+    && new Set(x.sourceComparisonCommitShas).size===2
+    && x.sourceComparisonCommitShas.includes(o.head) && x.sourceComparisonCommitShas.includes(sourceHead);
+}
+function analyzeAutoReplyPr3984(input,repository,prNumber,branch,sourceHead,baseSha) {
+  const paths=OPENCLAW_AUTO_REPLY_PR3984_SPECIALIST_PATHS_V1;
+  if(repository!==CANONICAL_REPOSITORY || input.repository!==repository || prNumber!==3984 || input.prNumber!==prNumber
+    || branch!==AUTO_REPLY_PR3984_ORIGINAL.branch || input.branch!==branch
+    || !FULL_SHA.test(sourceHead)||input.sourceHead!==sourceHead||!FULL_SHA.test(baseSha)||input.baseSha!==baseSha
+    || sourceHead===baseSha || !exactAutoReplyPr3984Escalation(input.analysis))return null;
+  const findings=[];
+  if(!exactAutoReplyPr3984Lineage(input.lineageEvidence,sourceHead,baseSha))
+    findings.push(finding('auto-reply-pr3984-exact-lineage-invalid',paths[0]));
+  const sources=Array.isArray(input.sources)?input.sources:[];
+  if(sources.length!==paths.length)findings.push(finding('auto-reply-pr3984-source-estate-mismatch',paths[0]));
+  for(const path of paths){
+    const matching=sources.filter(s=>s?.path===path), src=matching[0], pin=AUTO_REPLY_PR3984_REVIEWED[path];
+    if(matching.length!==1||!exactSource(src,sourceHead,path,pin.gitBlobSha)||src.blobSha!==pin.gitBlobSha||src.size!==pin.bytes
+      ||createHash('sha256').update(src.content,'utf8').digest('hex')!==pin.sha256)
+      findings.push(finding('auto-reply-pr3984-reviewed-source-evidence-invalid',path));
+  }
+  const clean=findings.length===0;
+  return Object.freeze({
+    schemaVersion:'stephanos.openclaw-auto-reply-pr3984-specialist-review.v1', eligible:true,clean,
+    reviewedPaths:paths,findings:Object.freeze(findings),
+    proofRefs:Object.freeze(clean?paths.map(path=>{const pin=AUTO_REPLY_PR3984_REVIEWED[path];return 'proofs/openclaw-auto-reply-pr3984-specialist/'+path+'@'+sourceHead+'#'+pin.gitBlobSha+':'+pin.sha256+':'+pin.bytes;}):[]),
+    sourceMutationAllowed:false,mergeAuthority:false,runtimeMutationAllowed:false,providerQualificationAuthority:false,
+    finalVerdict:clean?'OPENCLAW_AUTO_REPLY_PR3984_SPECIALIST_CLEAN':'OPENCLAW_AUTO_REPLY_PR3984_SPECIALIST_FINDINGS',
+  });
+}
+// END exact PR #3984 AutoReply reviewed-source profile.
+
 export function analyzeOpenClawBuilderProviderSpecialistReviewSuccessorV1(input = {}) {
   const repository = text(input.repository);
   const prNumber = Number(input.prNumber);
@@ -1338,6 +1458,8 @@ export function analyzeOpenClawBuilderProviderSpecialistReviewSuccessorV1(input 
   if (sharedConversation) return sharedConversation;
   const autoReply = analyzeAutoReplyPr3659(input, repository, prNumber, branch, sourceHead, baseSha);
   if (autoReply) return autoReply;
+  const autoReply3984 = analyzeAutoReplyPr3984(input, repository, prNumber, branch, sourceHead, baseSha);
+  if (autoReply3984) return autoReply3984;
   const governor = analyzeGovernorPr3662(input, repository, prNumber, branch, sourceHead, baseSha);
   if (governor) return governor;
   return Object.freeze({

@@ -3656,3 +3656,153 @@ test('PR #3662 reviewer extension retains protected bootstrap P0 findings and ca
   assert.equal(JSON.stringify(analysis), original);
 });
 // END exact PR #3662 reviewed-source profile regressions.
+
+ // BEGIN exact PR #3984 successor profile regressions.
+const AUTO_REPLY_3984_TRANSFORMS={
+  "shared/agents/openclawAutoReplyIntegrationV1.mjs": [
+    {
+      "anchor": "import { isDeepStrictEqual as same } from 'node:util';",
+      "replacement": "import { isDeepStrictEqual as same, types } from 'node:util';"
+    },
+    {
+      "anchor": "function canonicalDeliveryEnvelopeV1(input) {\n  const rawSource = snapshot(input.source), rawDestination = snapshot(input.destination);\n  const rawPayload = snapshot(input.payload);",
+      "replacement": "// Capture only the existing identity/semantic fields without executing\n// caller accessors. Ignored source/destination display metadata must not\n// change the selected identity; closed payload records reject all extras.\nfunction ownData(record, name) {\n  if (!record || typeof record !== 'object' || types.isProxy(record) || !object(record))\n    throw Error('INVALID_DELIVERY_RECORD');\n  const d = Object.getOwnPropertyDescriptor(record, name);\n  if (!d) return undefined;\n  if (!Object.hasOwn(d, 'value') || !d.enumerable) throw Error('INVALID_DELIVERY_FIELD');\n  return d.value;\n}\nfunction selectedData(record, names, closed = false) {\n  if (!record || typeof record !== 'object' || types.isProxy(record) || !object(record))\n    throw Error('INVALID_DELIVERY_RECORD');\n  if (closed && Reflect.ownKeys(record).some(k => !names.includes(k)))\n    throw Error('INVALID_DELIVERY_FIELD');\n  const fields = {};\n  for (const k of names) {\n    if (Object.hasOwn(record,k)) fields[k] = ownData(record,k);\n  }\n  return fields;\n}\nfunction canonicalDeliveryEnvelopeV1(input) {\n  const rawSource = selectedData(ownData(input,'source'),\n    ['goalId','key','id','participant','requestId','runId','messageId','correlationId']);\n  const proposedDestination = ownData(input,'destination');\n  const type = ownData(proposedDestination,'type');\n  const rawDestination = selectedData(proposedDestination,\n    ['type','providerId','recipientId', ...(type === 'external' ? ['conversationRef'] : ['agentId','sessionKey','sessionId'])]);\n  const rawPayload = selectedData(ownData(input,'payload'),\n    ['schemaVersion','requestId','correlationId','targetChannel','triggerType','content'], true);\n  rawPayload.content = selectedData(rawPayload.content,\n    ['kind','subject','body','status','operatorActionRequired','nextOperatorAction'], true);"
+    },
+    {
+      "anchor": "export function buildAutoReplyPayload(input = {}) {\n  return freeze({",
+      "replacement": "const PAYLOAD_BUILD_FIELDS = ['requestId','correlationId','targetChannel','triggerType',\n  'subject','body','status','operatorActionRequired','nextOperatorAction'];\nconst DELIVERY_OPTION_FIELDS = ['workspaceRoot','recipientAdapter','source','config','multiRecipient', ...PAYLOAD_BUILD_FIELDS];\nexport function buildAutoReplyPayload(input = {}) {\n  input = selectedData(input, PAYLOAD_BUILD_FIELDS);\n  return freeze({"
+    },
+    {
+      "anchor": "function adapterPort(adapter) {\n  if (!object(adapter) || !['qualify','isCurrent','send','readAcknowledgement']\n    .every(k => typeof adapter[k] === 'function')) return null;\n  return Object.freeze(Object.fromEntries(['qualify','isCurrent','send','readAcknowledgement']\n    .map(k => [k, adapter[k].bind(adapter)])));\n}\nfunction deliveryContext(input) {\n  const workspaceRoot = input.workspaceRoot, port = adapterPort(input.recipientAdapter);\n  if (!port) return Object.freeze({ result: outcome('unbound', 'QUALIFIED_RECIPIENT_ADAPTER_REQUIRED') });\n  if (typeof workspaceRoot !== 'string' || !workspaceRoot) {\n    return Object.freeze({ result: outcome('unbound', 'CANONICAL_WORKSPACE_ROOT_REQUIRED') });\n  }\n  return Object.freeze({ workspaceRoot, port });\n}",
+      "replacement": "function adapterPort(adapter) {\n  const methods = ['qualify','isCurrent','send','readAcknowledgement'];\n  let captured;\n  try { captured = selectedData(adapter, methods); } catch { return null; }\n  if (!methods.every(k => typeof captured[k] === 'function' && !types.isProxy(captured[k]))) return null;\n  return Object.freeze(Object.fromEntries(methods.map(k => [k,\n    Function.prototype.bind.call(captured[k],adapter)])));\n}\nfunction deliveryContext(input) {\n  try {\n    const workspaceRoot = ownData(input,'workspaceRoot'), port = adapterPort(ownData(input,'recipientAdapter'));\n    if (!port) return Object.freeze({ result: outcome('unbound', 'QUALIFIED_RECIPIENT_ADAPTER_REQUIRED') });\n    if (typeof workspaceRoot !== 'string' || !workspaceRoot) {\n      return Object.freeze({ result: outcome('unbound', 'CANONICAL_WORKSPACE_ROOT_REQUIRED') });\n    }\n    return Object.freeze({ workspaceRoot, port });\n  } catch { return Object.freeze({ result: outcome('blocked', 'INVALID_OR_UNQUALIFIED_DELIVERY') }); }\n}\nfunction captureDestinations(config) {\n  const destinations = ownData(config,'destinations');\n  if (!destinations || typeof destinations !== 'object' || types.isProxy(destinations) || !object(destinations))\n    throw Error('INVALID_DESTINATIONS');\n  const keys = Reflect.ownKeys(destinations);\n  if (!keys.length || keys.length > 16 || keys.some(k=>typeof k !== 'string')) throw Error('INVALID_DESTINATIONS');\n  return keys.map(k=>[k,ownData(destinations,k)]);\n}"
+    },
+    {
+      "anchor": "export async function orchestrateMultiRecipientDelivery(input = {}) {\n  const destinations = input.config?.destinations;\n  if (!object(destinations) || Object.keys(destinations).length === 0\n      || Object.keys(destinations).length > 16) {\n    return outcome('blocked', 'BOUNDED_DESTINATIONS_REQUIRED', {\n      recipientResults: [], allAcknowledged: false, partialAck: false, acknowledgedCount: 0, unknownCount: 0,\n    });\n  }\n  let payload;\n  try { payload = buildAutoReplyPayload(input); } catch {\n    return outcome('blocked', 'INVALID_PAYLOAD', { recipientResults: [], allAcknowledged: false });\n  }\n  const entries = Object.entries(destinations);\n  const context = deliveryContext(input), source = input.source;",
+      "replacement": "export async function orchestrateMultiRecipientDelivery(input = {}) {\n  let entries;\n  try {\n    input = selectedData(input, DELIVERY_OPTION_FIELDS);\n    entries = captureDestinations(input.config);\n  } catch {\n    return outcome('blocked', 'BOUNDED_DESTINATIONS_REQUIRED', {\n      recipientResults: [], allAcknowledged: false, partialAck: false, acknowledgedCount: 0, unknownCount: 0,\n    });\n  }\n  let payload;\n  try { payload = buildAutoReplyPayload(input); } catch {\n    return outcome('blocked', 'INVALID_PAYLOAD', { recipientResults: [], allAcknowledged: false });\n  }\n  const context = deliveryContext(input), source = input.source;"
+    },
+    {
+      "anchor": "export async function orchestrateAutoReplyDelivery(input = {}) {\n  if (input.multiRecipient === true) return orchestrateMultiRecipientDelivery(input);\n  const destination = input.config?.destinations?.[input.targetChannel];\n  if (!destination) return outcome('unbound', 'DESTINATION_NOT_CONFIGURED');\n  const context = deliveryContext(input);\n  return executeDeliveryPlan(prepareDeliveryPlan({\n    source: input.source, destination, payload: buildAutoReplyPayload(input),\n  }, context));\n}",
+      "replacement": "export async function orchestrateAutoReplyDelivery(input = {}) {\n  let destination;\n  try {\n    input = selectedData(input, DELIVERY_OPTION_FIELDS);\n    if (input.multiRecipient === true) return orchestrateMultiRecipientDelivery(input);\n    const entries = captureDestinations(input.config);\n    destination = entries.find(([key])=>key===input.targetChannel)?.[1];\n  } catch {\n    return outcome('unbound', 'DESTINATION_NOT_CONFIGURED');\n  }\n  if (!destination) return outcome('unbound', 'DESTINATION_NOT_CONFIGURED');\n  const context = deliveryContext(input);\n  return executeDeliveryPlan(prepareDeliveryPlan({\n    source: input.source, destination, payload: buildAutoReplyPayload(input),\n  }, context));\n}"
+    },
+    {
+      "anchor": "  return Object.freeze(Object.fromEntries(methods.map(k => [k,\n    Function.prototype.bind.call(captured[k],adapter)])));",
+      "replacement": "  // Do not bind callable metadata: Function#bind reads name/length on the\n  // target. Capture the exact method and fixed receiver without inspecting it.\n  return Object.freeze(Object.fromEntries(methods.map(k => [k,\n    (...args)=>Reflect.apply(captured[k],adapter,args)])));"
+    }
+  ],
+  "shared/agents/openclawAutoReplyIntegrationV1.test.mjs": [
+    {
+      "append": "\ntest('canonical identity preparation never invokes metadata or semantic accessors',()=>{\n  const payload=delivery.buildAutoReplyPayload({body:'Synthetic result'});\n  const request={source,destination:destination(),payload};\n  const expected=delivery.deriveAutoReplyIdentityV1(request);\n  let reads=0;\n  const ignored={};\n  Object.defineProperty(ignored,'label',{enumerable:true,get(){\n    reads++; ignored.requestId='mutated-request'; return 'ignored';\n  }});\n  Object.assign(ignored,source);\n  assert.deepEqual(delivery.deriveAutoReplyIdentityV1({...request,source:ignored}),expected);\n  assert.equal(reads,0);\n  const withGetter=(record,key)=>{\n    const changed={...record};\n    Object.defineProperty(changed,key,{enumerable:true,get(){reads++; return record[key];}});\n    return changed;\n  };\n  for(const candidate of [\n    {...request,source:withGetter(source,'requestId')},\n    {...request,destination:withGetter(request.destination,'conversationRef')},\n    {...request,payload:{...payload,content:withGetter(payload.content,'body')}},\n    withGetter(request,'source'),\n  ]) assert.throws(()=>delivery.deriveAutoReplyIdentityV1(candidate));\n  assert.equal(reads,0);\n  const hidden={...payload.content};\n  Object.defineProperty(hidden,'unexpected',{value:true,enumerable:false});\n  assert.throws(()=>delivery.deriveAutoReplyIdentityV1({...request,payload:{...payload,content:hidden}}));\n  assert.throws(()=>delivery.deriveAutoReplyIdentityV1({...request,payload:{...payload,[Symbol('unexpected')]:true}}));\n  const proxy=new Proxy(source,{get(){reads++;return undefined},getPrototypeOf(){reads++;return null}});\n  assert.throws(()=>delivery.deriveAutoReplyIdentityV1({...request,source:proxy}));\n  assert.equal(reads,0);\n  assert.equal(delivery.deriveAutoReplyIdentityV1({...request,payload:delivery.buildAutoReplyPayload({body:'Changed'})}).effectId,\n    expected.effectId);\n  assert.notEqual(delivery.deriveAutoReplyIdentityV1({...request,destination:destination({conversationRef:'distinct-thread'})}).effectId,\n    expected.effectId);\n});\n"
+    },
+    {
+      "append": "\ntest('host option getter cannot substitute another source before qualification',async()=>{\n  const payload=delivery.buildAutoReplyPayload({body:'Synthetic result'});\n  const original={...source};\n  const request={source:original,destination:destination(),payload};\n  const expected=delivery.deriveAutoReplyIdentityV1(request);\n  let reads=0, qualified=0, sent=0, observed;\n  Object.defineProperty(request,'workspaceRoot',{enumerable:true,get(){\n    reads++;original.requestId='mutated-request';return '/synthetic-unused';\n  }});\n  request.recipientAdapter={\n    qualify:async ({identity})=>{qualified++;observed=identity;return null;},\n    isCurrent:async()=>false,send:async()=>{sent++;throw Error('no send')},\n    readAcknowledgement:async()=>{throw Error('no readback')},\n  };\n  const result=await delivery.deliverToSingleRecipient(request);\n  assert.equal(result.recipientAcknowledged,false);\n  assert.equal(sent,0);\n  assert.equal(reads,0);\n  assert.equal(qualified,0);\n  assert.equal(observed,undefined);\n});\n\ntest('every delivery entry captures host options and recipient methods without getters',async()=>{\n  let reads=0,qualifies=0,sends=0;\n  const baseSource={...source};\n  const ordinary={source:baseSource,workspaceRoot:'/synthetic-unused',recipientAdapter:{\n    qualify:async()=>{qualifies++; return null;},isCurrent:async()=>false,\n    send:async()=>{sends++;throw Error('no send')},readAcknowledgement:async()=>{throw Error('no readback')},\n  },targetChannel:'dot',body:'Synthetic result',config:{destinations:{dot:destination()}},};\n  const withGetter=(record,key)=>{\n    const changed={...record};\n    Object.defineProperty(changed,key,{enumerable:true,get(){reads++;return record[key];}});\n    return changed;\n  };\n  for(const candidate of [\n    withGetter(ordinary,'source'),withGetter(ordinary,'config'),withGetter(ordinary,'body'),\n    {...ordinary,config:withGetter(ordinary.config,'destinations')},\n    {...ordinary,config:{destinations:withGetter(ordinary.config.destinations,'dot')}},\n    {...ordinary,recipientAdapter:withGetter(ordinary.recipientAdapter,'qualify')},\n  ]){\n    const a=await delivery.orchestrateAutoReplyDelivery(candidate);\n    const b=await delivery.orchestrateMultiRecipientDelivery(candidate);\n    assert.equal(a.recipientAcknowledged,false);assert.equal(b.recipientAcknowledged,false);\n  }\n  const proxied={...ordinary,recipientAdapter:new Proxy(ordinary.recipientAdapter,{get(){reads++;throw Error('unexpected');}})};\n  assert.equal((await delivery.orchestrateAutoReplyDelivery(proxied)).recipientAcknowledged,false);\n  assert.equal(reads,0);assert.equal(qualifies,0);assert.equal(sends,0);\n  assert.equal((await delivery.orchestrateAutoReplyDelivery(ordinary)).recipientAcknowledged,false);\n  assert.equal((await delivery.orchestrateMultiRecipientDelivery(ordinary)).recipientAcknowledged,false);\n  assert.equal(qualifies,2);assert.equal(sends,0);\n});\n"
+    },
+    {
+      "append": "\ntest('capturing an exact owner callable never reads its function metadata',async()=>{\n  const original={...source};\n  const request={source:original,destination:destination(),payload:delivery.buildAutoReplyPayload({body:'Synthetic'}),\n    workspaceRoot:'/synthetic-unused'};\n  const expected=delivery.deriveAutoReplyIdentityV1(request);\n  let reads=0,calls=0,send=0;\n  function qualify({identity}){\n    assert.equal(this,request.recipientAdapter);calls++;assert.deepEqual(identity,expected);return null;\n  }\n  for(const field of ['name','length'])Object.defineProperty(qualify,field,{configurable:true,get(){\n    reads++;original.requestId='mutated-request';return field==='name'?'mutated':1;\n  }});\n  request.recipientAdapter={qualify,isCurrent:async()=>false,send:async()=>{send++;throw Error('no send')},readAcknowledgement:async()=>{throw Error('no readback')}};\n  assert.equal((await delivery.deliverToSingleRecipient(request)).recipientAcknowledged,false);\n  assert.equal(reads,0);assert.equal(calls,1);assert.equal(send,0);\n});\n"
+    }
+  ]
+};
+const AR3984_PATHS=Object.keys(AUTO_REPLY_3984_TRANSFORMS);
+const AR3984_ORIGINAL_HEAD='c6b91a3b24078036d0ee0e1c67ff7b4bbd7aeb16';
+const AR3984_ORIGINAL_TREE='df9f3301db1bc6d089ceaad7b3af2fa1b53db385';
+const AR3984_ORIGINAL_BASE='266886b904e49385415e15d548442258193585a6';
+const AR3984_HEAD='a'.repeat(40),AR3984_BASE='b'.repeat(40),AR3984_PRIOR='c'.repeat(40);
+const AR3984_POLICY_PATHS=[
+ 'scripts/independent-merge-security-review-with-openclaw-specialist-v1.mjs',
+ 'scripts/independent-merge-security-review-with-openclaw-specialist-v1.test.mjs',
+ 'shared/agents/openClawBuilderProviderSpecialistReviewSuccessorV1.mjs',
+ 'shared/agents/openClawBuilderProviderSpecialistReviewSuccessorV1.test.mjs',
+];
+function ar3984Sources(){
+ return AR3984_PATHS.map(path=>{
+  let content=AUTO_REPLY_COMPLETE_SOURCE_FIXTURES[path];
+  for(const step of AUTO_REPLY_3984_TRANSFORMS[path]){
+   if(step.append){content+=step.append;continue;}
+   assert.equal(content.split(step.anchor).length,2);
+   content=content.replace(step.anchor,()=>step.replacement);
+  }
+  return {...source(path,content),ref:AR3984_HEAD};
+ });
+}
+function ar3984Input(){
+ const sources=ar3984Sources();
+ return {
+  repository:REPOSITORY,prNumber:3984,branch:'fix/1506-auto-reply-own-data-identity-20270101',
+  sourceHead:AR3984_HEAD,baseSha:AR3984_BASE,
+  analysis:{schemaVersion:'stephanos.independent-security-analysis.v1',counts:{P0:2,P1:0,P2:0},verdict:'findings',finalVerdict:'INDEPENDENT_SECURITY_REVIEW_FINDINGS',
+    findings:AR3984_PATHS.map(path=>({severity:'P0',code:'unsupported-high-risk-surface',path})),
+    proofRefs:AR3984_PATHS.map(path=>'proofs/changed-file/'+path)},
+  lineageEvidence:lineage({sourceHead:AR3984_HEAD,sourceCommitSha:AR3984_HEAD,baseSha:AR3984_BASE,liveMainBeforeSha:AR3984_BASE,liveMainAfterSha:AR3984_BASE,
+    parents:[AR3984_ORIGINAL_HEAD,AR3984_BASE],comparison:{status:'ahead',aheadBy:2,behindBy:0,baseCommitSha:AR3984_BASE,mergeBaseCommitSha:AR3984_BASE},
+    autoReply3984:{schemaVersion:'stephanos.openclaw-auto-reply-pr3984-lineage.v1',originalHead:AR3984_ORIGINAL_HEAD,originalTree:AR3984_ORIGINAL_TREE,
+     originalParents:[AR3984_ORIGINAL_BASE],sourceHead:AR3984_HEAD,sourceTreeSha:'d'.repeat(40),policyBaseSha:AR3984_BASE,policyBaseTreeSha:'e'.repeat(40),
+     policyPriorBaseSha:AR3984_PRIOR,policyBaseParents:[AR3984_PRIOR],
+     baseSources:AR3984_PATHS.map(path=>({...source(path,AUTO_REPLY_COMPLETE_SOURCE_FIXTURES[path]),ref:AR3984_BASE})),
+     sourceModes:sources.map(x=>({path:x.path,mode:'100644',type:'blob',sha:x.blobSha})),
+     baseModes:AR3984_PATHS.map(path=>({path,mode:'100644',type:'blob',sha:blobSha(AUTO_REPLY_COMPLETE_SOURCE_FIXTURES[path])})),
+     sourceFiles:sources.map(x=>({filename:x.path,status:'modified',sha:x.blobSha})),sourceComparisonCommitShas:[AR3984_ORIGINAL_HEAD,AR3984_HEAD],
+     policyComparison:{status:'ahead',aheadBy:1,behindBy:0,baseCommitSha:AR3984_PRIOR,mergeBaseCommitSha:AR3984_PRIOR,commitShas:[AR3984_BASE],
+      files:AR3984_POLICY_PATHS.map(filename=>({filename,status:'modified',sha:'f'.repeat(40)}))}}}),
+  sources,
+ };
+}
+const ar3984Review=input=>analyzeOpenClawBuilderProviderSpecialistReviewSuccessorV1(input);
+test('PR #3984 specialist exact two source bytes and direct policy/source lineage only',()=>{
+ const i=ar3984Input();
+ assert.deepEqual(i.sources.map(x=>[x.blobSha,x.size,createHash('sha256').update(x.content,'utf8').digest('hex')]),[
+ ['77a6bf38c43e4c879b59b4d468275c4e41244894',27405,'e1a668f5fc4a96d937543b11ba911b64461dd1ab6577fa159a4036a4dabacc39'],
+ ['5ea8d2334d6357c1b289c5b1660e50e32860810f',48241,'c788aca34b86e57d9e27d4119974d8424d35e2bd82b47525b7f886f221bf386b']
+ ]);
+ const r=ar3984Review(i);assert.equal(r.clean,true);assert.equal(r.eligible,true);assert.deepEqual(r.reviewedPaths,AR3984_PATHS);
+ assert.equal(r.proofRefs.length,2);assert.equal(r.sourceMutationAllowed,false);assert.equal(r.mergeAuthority,false);
+ assert.equal(r.runtimeMutationAllowed,false);assert.equal(r.providerQualificationAuthority,false);
+});
+test('PR #3984 specialist remains held without fresh authenticated direct lineage or exact policy estate',()=>{
+ const mutations=[
+ i=>delete i.lineageEvidence.autoReply3984,
+ i=>i.lineageEvidence.parents.reverse(),
+ i=>i.lineageEvidence.parents.push('9'.repeat(40)),
+ i=>i.lineageEvidence.comparison.aheadBy=1,
+ i=>i.lineageEvidence.autoReply3984.originalTree='8'.repeat(40),
+ i=>i.lineageEvidence.autoReply3984.originalHead='8'.repeat(40),
+ i=>i.lineageEvidence.autoReply3984.originalParents=['8'.repeat(40)],
+ i=>delete i.lineageEvidence.autoReply3984.sourceTreeSha,
+ i=>i.lineageEvidence.autoReply3984.sourceTreeSha=AR3984_ORIGINAL_TREE,
+ i=>i.lineageEvidence.autoReply3984.policyBaseTreeSha='bad',
+ i=>i.lineageEvidence.autoReply3984.policyBaseParents=['8'.repeat(40)],
+ i=>i.lineageEvidence.autoReply3984.policyComparison.commitShas=['8'.repeat(40)],
+ i=>i.lineageEvidence.autoReply3984.policyComparison.files.pop(),
+ i=>i.lineageEvidence.autoReply3984.policyComparison.files.push({filename:'other',status:'modified',sha:'8'.repeat(40)}),
+ i=>i.lineageEvidence.autoReply3984.sourceFiles[0].sha='8'.repeat(40),
+ i=>delete i.lineageEvidence.autoReply3984.baseSources,
+ i=>i.lineageEvidence.autoReply3984.baseSources[0]={...source(AR3984_PATHS[0],i.lineageEvidence.autoReply3984.baseSources[0].content+'\\n'),ref:AR3984_BASE},
+ i=>i.lineageEvidence.autoReply3984.baseSources[0].ref=AR3984_ORIGINAL_BASE,
+ i=>i.lineageEvidence.autoReply3984.baseSources.push(i.lineageEvidence.autoReply3984.baseSources[0]),
+ i=>delete i.lineageEvidence.autoReply3984.sourceModes,
+ i=>delete i.lineageEvidence.autoReply3984.baseModes,
+ i=>i.lineageEvidence.autoReply3984.sourceModes[0].mode='100755',
+ i=>i.lineageEvidence.autoReply3984.baseModes[0].mode='100755',
+ i=>i.lineageEvidence.autoReply3984.sourceModes[0].type='tree',
+ i=>i.lineageEvidence.autoReply3984.baseModes[0].sha='8'.repeat(40),
+ i=>i.lineageEvidence.autoReply3984.sourceModes[1]=i.lineageEvidence.autoReply3984.sourceModes[0],
+ i=>i.lineageEvidence.autoReply3984.sourceComparisonCommitShas=[AR3984_HEAD,AR3984_HEAD],
+ i=>i.lineageEvidence.liveMainAfterSha='8'.repeat(40),
+ i=>i.sources[0].content+='\n',
+ i=>i.sources.push(i.sources[0]),
+ i=>i.sources=[],
+ ];
+ for(const mutate of mutations){
+  const i=ar3984Input();mutate(i);const r=ar3984Review(i);
+  assert.equal(r.eligible,true);assert.equal(r.clean,false);assert.deepEqual(r.proofRefs,[]);
+ }
+});
+test('PR #3984 specialist refuses wrong identity, old six-path and unrelated findings',()=>{
+ const mutations=[
+ i=>i.prNumber='3984',i=>i.branch='wrong',i=>i.sourceHead=i.sourceHead.toUpperCase(),
+ i=>i.analysis.counts.P1=1,i=>i.analysis.findings[0].code='actual-defect',
+ i=>i.analysis.proofRefs.push('proofs/changed-file/other'),
+ i=>i.analysis.proofRefs[1]=i.analysis.proofRefs[0],
+ i=>i.analysis=autoReplyAnalysis(),
+ ];
+ for(const mutate of mutations){const i=ar3984Input();mutate(i);const r=ar3984Review(i);assert.equal(r.eligible,false);assert.equal(r.clean,false);assert.deepEqual(r.proofRefs,[]);}
+});
+ // END exact PR #3984 successor profile regressions.

@@ -66,3 +66,28 @@ test('wrapper grants no repository, merge, deployment or host mutation authority
   assert.doesNotMatch(text, /contents:\s*write|pull-requests:\s*write|deployments:\s*write/i);
   assert.doesNotMatch(text, /spawnSync\([^\n]+shell:\s*true/i);
 });
+
+
+test('PR #3984 wrapper alone collects exact original, current tree and direct policy comparison from existing Git reads',async()=>{
+ const text=await source();
+ assert.match(text,/artifact\.prNumber === 3984/);
+ assert.match(text,/artifact\.branch === 'fix\/1506-auto-reply-own-data-identity-20270101'/);
+ assert.match(text,/exact3984\s*\? await exactReconciliationLineage\(artifact\.repository, artifact\.sourceHead, artifact\.baseSha, true\)/);
+ assert.match(text,/exact3984 = false/);
+ assert.match(text,/originalHead='c6b91a3b24078036d0ee0e1c67ff7b4bbd7aeb16'/);
+ assert.match(text,/policyBaseParents\.length!==1/);
+ assert.match(text,/sourceTreeSha:text\(sourceCommit\?\.tree\?\.sha\)/);
+ assert.match(text,/policyBaseTreeSha:text\(policyBase\?\.tree\?\.sha\)/);
+ assert.match(text,/policyComparison=await githubJson/);
+ assert.match(text,/baseSources=await Promise\.all/);
+ assert.match(text,/exactAutoReply3984Modes\(owner,repo,text\(sourceCommit\?\.tree\?\.sha\)\.toLowerCase\(\)\)/);
+ assert.match(text,/exactAutoReply3984Modes\(owner,repo,text\(policyBase\?\.tree\?\.sha\)\.toLowerCase\(\)\)/);
+ assert.match(text,/pick\(root,'shared','tree','040000'\)/);
+ assert.match(text,/pick\(shared,'agents','tree','040000'\)/);
+ assert.match(text,/pick\(agents,name,'blob','100644'\)/);
+ assert.match(text,/tree\.truncated!==false/);
+ assert.match(text,/exactHeadSource\(owner\+'\/'\+repo,path,baseSha\)/);
+ assert.match(text,/sourceFiles:Object\.freeze\(filesOf\(comparison\)\)/);
+ assert.match(text,/\.\.\.\(exact3984 \? \{ autoReply3984 \} : \{\}\)/);
+ assert.doesNotMatch(text,/method\s*:\s*['"](?:POST|PUT|PATCH|DELETE)['"]/i);
+});
