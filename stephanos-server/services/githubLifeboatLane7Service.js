@@ -1,4 +1,6 @@
 import { assertCanonicalMissionWorkerCustody } from '../../shared/agents/canonicalMissionWorkerEvidenceV1.mjs';
+import { resolveBattleBridgeGitExecutable, battleBridgeGitFixedConfigArgs, battleBridgeCanonicalRepositoryArgs,
+  createBattleBridgeMinimalChildEnvironment } from '../../shared/agents/battleBridgeExecutionBoundaryV1.mjs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, rename, writeFile, lstat, open } from 'node:fs/promises';
@@ -122,6 +124,22 @@ function defaultReadSourceHead(repoRoot, options = {}) {
   const result = capture(options.gitCommand || 'git.exe', ['-C', repoRoot, 'rev-parse', 'HEAD'], options);
   const head = text(result.stdout).toLowerCase();
   return result.ok && SHA40.test(head) ? head : '';
+}
+
+// Observation consumers may call only the incumbent fixed local read.
+// Generic execution/test injection remains private to this module.
+export function readGitHubLifeboatLane7LocalHeadV1(repoRoot) {
+  if (typeof repoRoot !== 'string' || !repoRoot || resolve(repoRoot) !== repoRoot) return '';
+  try {
+    const result = spawnSync(resolveBattleBridgeGitExecutable(), [
+      ...battleBridgeGitFixedConfigArgs(), ...battleBridgeCanonicalRepositoryArgs(repoRoot), 'rev-parse', '--verify', 'HEAD',
+    ], { cwd: repoRoot, env: createBattleBridgeMinimalChildEnvironment(process.env, { git: true }),
+      encoding: 'utf8', shell: false, windowsHide: true, timeout: 5000, maxBuffer: 4096,
+      stdio: ['ignore', 'pipe', 'pipe'] });
+    const head = typeof result?.stdout === 'string' ? result.stdout.trim() : '';
+    return !result?.error && result?.status === 0 && !result.signal
+      && head.length === 40 && /^[a-f0-9]{40}$/.test(head) ? head : '';
+  } catch { return ''; }
 }
 
 export function createFixedGitHubLifeboatLane7Adapter(options = {}) {
