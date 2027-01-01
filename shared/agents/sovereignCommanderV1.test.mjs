@@ -911,3 +911,129 @@ test('forged public reviewer denial cannot release unknown child custody', async
     assert.equal(guardian.status().scheduled, false);
   } finally { guardian.stop(); }
 });
+
+test('read-only process listing refuses missing/non-numeric exit status without repeating the probe', async () => {
+  for (const status of [null, '0', false]) {
+    let calls = 0;
+    const result = await executeSovereignCommanderCommandV1(envelope(
+      SOVEREIGN_COMMANDER_OPERATION.LIST_PROCESSES,
+    ), { repoRoot: REPO, allowNonWindowsForTest: true, spawnSyncFn(_exe, _args, options) {
+      calls++;
+      assert.equal(options.shell, false);
+      assert.equal(options.timeout, 10_000);
+      return { status, signal: status === null ? 'SIGTERM' : null, stdout: '', stderr: '' };
+    }});
+    assert.equal(calls, 1);
+    assert.equal(result.ok, false, 'an absent or non-numeric exit status does not establish successful observation');
+  }
+});
+
+test('read-only process listing must not publish truncated JSON as a successful snapshot', async () => {
+  const record = (i) => ({ Id: i + 1, ProcessName: 'synthetic-process-' + i, CPU: 100, WorkingSet64: 123456 });
+  const rows = Array.from({ length: 500 }, (_, i) => record(i));
+  const stdout = JSON.stringify(rows);
+  assert.ok(stdout.length > 16 * 1024);
+  let calls = 0;
+  const result = await executeSovereignCommanderCommandV1(envelope(
+    SOVEREIGN_COMMANDER_OPERATION.LIST_PROCESSES,
+  ), { repoRoot: REPO, allowNonWindowsForTest: true, spawnSyncFn(_exe, _args, options) {
+    calls++;
+    assert.equal(options.shell, false);
+    return { status: 0, stdout, stderr: '' };
+  }});
+  assert.equal(calls, 1);
+  if (result.ok) {
+    const returned = JSON.parse(result.structuredContent.stdout);
+    assert.ok(Array.isArray(returned));
+    if (returned.length < rows.length) assert.equal(result.structuredContent.snapshotPartial, true);
+  } else assert.ok(result.blocker);
+});
+
+test('read-only process listing preserves exact successful bounded observations', async () => {
+  const stdout = JSON.stringify([{ Id: 1, ProcessName: 'fixture', CPU: 2.5, WorkingSet64: 4096 }]);
+  let calls = 0;
+  const result = await executeSovereignCommanderCommandV1(envelope(
+    SOVEREIGN_COMMANDER_OPERATION.LIST_PROCESSES,
+  ), { repoRoot: REPO, allowNonWindowsForTest: true, spawnSyncFn() {
+    calls++; return { status: 0, stdout, stderr: '' };
+  }});
+  assert.equal(calls, 1);
+  assert.equal(result.ok, true);
+  assert.deepEqual(JSON.parse(result.structuredContent.stdout), JSON.parse(stdout));
+  assert.match(result.proofHash, /^[a-f0-9]{64}$/);
+  assert.equal(result.command.arbitraryUnboundedCommandAllowed, false);
+});
+
+test('process listing validates complete fixed rows, preserving singleton and unavailable metric values', async () => {
+  const row = { Id: 0, ProcessName: 'System Idle Process', CPU: null, WorkingSet64: null };
+  for (const parsed of [row, [row], []]) {
+    const stdout = JSON.stringify(parsed);
+    const r = await executeSovereignCommanderCommandV1(envelope(SOVEREIGN_COMMANDER_OPERATION.LIST_PROCESSES),
+      { repoRoot: REPO, allowNonWindowsForTest: true, spawnSyncFn: () => ({status:0,signal:null,stdout,stderr:''}) });
+    assert.equal(r.ok,true);
+    assert.equal(r.structuredContent.stdout,stdout);
+    assert.equal(r.structuredContent.snapshotPartial,false);
+    assert.equal(r.structuredContent.snapshotCoverage,'FIXED_VISIBLE_PROCESS_QUERY_NOT_COMPLETE_HOST_INVENTORY');
+  }
+  for (const stdout of ['', 'null', 'broken', JSON.stringify({...row,Extra:'never return'}), JSON.stringify({...row,Id:'0'}),
+    JSON.stringify({...row,CPU:-3}), JSON.stringify({...row,WorkingSet64:1.5}), JSON.stringify([false])]) {
+    const r = await executeSovereignCommanderCommandV1(envelope(SOVEREIGN_COMMANDER_OPERATION.LIST_PROCESSES),
+      { repoRoot: REPO, allowNonWindowsForTest: true, spawnSyncFn: () => ({status:0,stdout,stderr:''}) });
+    assert.equal(r.ok,false);
+    assert.equal(r.structuredContent.stdout,'');
+    assert.ok(r.blocker);
+  }
+});
+
+test('process listing never accepts signalled zero nor clips the successful combined output', async () => {
+  const stdout = JSON.stringify([{Id:0,ProcessName:'x',CPU:0,WorkingSet64:0}]);
+  for (const result of [{status:0,signal:'SIGTERM',stdout,stderr:''},{status:0,stdout,stderr:'x'.repeat(16*1024)},
+    {status:1,stdout,stderr:'failure'}, {status:0,error:{code:'ENOBUFS'},stdout,stderr:''}]) {
+    let count = 0;
+    const observed = await executeSovereignCommanderCommandV1(envelope(SOVEREIGN_COMMANDER_OPERATION.LIST_PROCESSES),
+      {repoRoot:REPO,allowNonWindowsForTest:true,spawnSyncFn(exe,args,options) {
+        count++;
+        assert.equal(exe,'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+        assert.deepEqual(args,['-NoProfile','-NonInteractive','-Command',
+          "$ErrorActionPreference='Stop'; Get-Process | Sort-Object ProcessName,Id | Select-Object -First 500 Id,ProcessName,CPU,WorkingSet64 | ConvertTo-Json -Compress"]);
+        assert.equal(options.shell,false);
+        assert.equal(options.timeout,10_000);
+        assert.equal(options.maxBuffer,64*1024);
+        return result;
+      }});
+    assert.equal(count,1);
+    assert.equal(observed.ok,false);
+    assert.equal(observed.structuredContent.stdout,'');
+  }
+});
+
+test('process listing rejects ambiguous identity and diagnostics without discarding legitimate fixed-row syntax', async () => {
+  const row = {Id:1,ProcessName:'fixture',CPU:null,WorkingSet64:0};
+  const raw = JSON.stringify(row);
+  const run = async (stdout, stderr) => {
+    let calls = 0;
+    const result = await executeSovereignCommanderCommandV1(envelope(SOVEREIGN_COMMANDER_OPERATION.LIST_PROCESSES),
+      {repoRoot:REPO,allowNonWindowsForTest:true,spawnSyncFn() {
+        calls++;return {status:0,signal:null,stdout,stderr};
+      }});
+    assert.equal(calls,1);
+    return result;
+  };
+  for (const stderr of ['incomplete enumeration', ' ', 123, null, undefined])
+    assert.equal((await run(raw,stderr)).ok,false);
+  for (const stdout of [JSON.stringify([row,{...row,ProcessName:'other'}]),
+    '{"Id":123,'+raw.slice(1), '{"\\u0049d":123,'+raw.slice(1),
+    '{"CPU":{} ,'+raw.slice(1), JSON.stringify({...row,Id:4294967296}),
+    JSON.stringify({...row,ProcessName:''}), JSON.stringify({...row,ProcessName:'  '})]) {
+    const result=await run(stdout,'');
+    assert.equal(result.ok,false);
+    assert.equal(result.structuredContent.stdout,'');
+  }
+  for (const stdout of [JSON.stringify({ ...row, ProcessName:'contains "Id":123 and \\ quote' }),
+    '{"\\u0049d":4294967295,"ProcessName":"escaped \\u0027 and colon:","CPU":0.0,"WorkingSet64":null}',
+    ' [ '+raw+' , '+JSON.stringify({...row,Id:2})+' ] ']) {
+    const result=await run(stdout,'');
+    assert.equal(result.ok,true);
+    assert.equal(result.structuredContent.stdout,stdout);
+  }
+});
