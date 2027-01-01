@@ -832,3 +832,42 @@ test('unconfirmed governor defers proof history only, preserves live status and 
   await rm(join(root, 'proof', 'current.json'));
   assert.deepEqual((await run()).records.proofRecords, []);
 });
+
+test('directory timestamp ordering retains equal-time identity and fresh changed records', async () => {
+  const root = await tempWorkspace();
+  const old = '2026-07-07T00:00:00.000Z';
+  const newer = '2026-07-07T00:00:01.000Z';
+  const newest = '2026-07-07T00:00:02.000Z';
+  const times = new Map([['a.json', old], ['b.json', newer], ['c.json', newer], ['d.json', old]]);
+  try {
+    for (const [name, timestampUtc] of times) {
+      await writeJson(root, 'status', name, createSharedWorkspaceStatusRecord({
+        statusId: name, timestampUtc, status: 'CURRENT',
+      }));
+    }
+    await writeFile(join(root, 'status', 'bad.json'), '{broken', 'utf8');
+    let reads = 0;
+    const options = {
+      nowMs: Date.parse(newest),
+      readFile: async (...args) => { reads++; return readFile(...args); },
+    };
+    const first = await readSharedWorkspaceRecordDirectory(root, 'status', options);
+    assert.deepEqual(first.records.map(record => record.timestampUtc), [newer, newer, old, old]);
+    assert.deepEqual(first.records.slice(0, 2).map(record => record.statusId).sort(), ['b.json', 'c.json']);
+    assert.deepEqual(first.records.slice(2).map(record => record.statusId).sort(), ['a.json', 'd.json']);
+    assert.equal(first.errors.length, 1);
+    assert.match(first.errors[0], /bad\.json:PARSE_FAILED/);
+    assert.equal(reads, 5);
+    await writeJson(root, 'status', 'd.json', createSharedWorkspaceStatusRecord({
+      statusId: 'd.json', timestampUtc: newest, status: 'CURRENT',
+    }));
+    const next = await readSharedWorkspaceRecordDirectory(root, 'status', options);
+    assert.equal(next.records[0].statusId, 'd.json');
+    assert.equal(next.records[0].timestampUtc, newest);
+    assert.deepEqual(next.errors, first.errors);
+    assert.equal(reads, 10);
+    assert.equal(first.records.find(record => record.statusId === 'd.json').timestampUtc, old);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
