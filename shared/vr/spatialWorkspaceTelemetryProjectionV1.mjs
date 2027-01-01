@@ -86,6 +86,8 @@ function sourceRecord(input = {}) {
       evidence: canonicalEvidence,
       feedState: state(input.state, 'waiting'),
       learningCandidate: input?.latest?.learningCandidate === true,
+      ...(input.latest.spatialTrust ? { recordedAttestation: input.latest.spatialTrust.recordedAttestation === 'attested-exact-head'
+        ? 'attested-exact-head' : 'observation-only' } : {}),
       sourceSchemaVersion: input.schemaVersion,
     };
   }
@@ -98,6 +100,8 @@ function sourceRecord(input = {}) {
       evidence: input,
       feedState: state(input.state, 'waiting'),
       learningCandidate: input?.learningCandidate === true,
+      ...(input.spatialTrust ? { recordedAttestation: input.spatialTrust.recordedAttestation === 'attested-exact-head'
+        ? 'attested-exact-head' : 'observation-only' } : {}),
       sourceSchemaVersion: text(input.sourceSchemaVersion),
     };
   }
@@ -161,6 +165,13 @@ export function projectSpatialWorkspaceTelemetryForConsumersV1(input = {}) {
     }),
     errorCount: number(evidence?.errorCount),
     learningCandidate: source.learningCandidate,
+    ...(source.recordedAttestation ? { spatialTrust: Object.freeze({
+      recordedAttestation: source.recordedAttestation,
+      independentlyReverified: false,
+      observationOnlyForConsumer: true,
+      physicalHeadsetTimingMeasured: false,
+      dispatchAuthority: false,
+    }) } : {}),
     operatorAcceptance: false,
     summary: evidence
       ? `${text(evidence.device, 'Spatial Workspace').slice(0, 80)} · ${text(evidence.phase, 'sample').slice(0, 24).toUpperCase()} · ${frameCount} frames · ${fps > 0 ? `${fps.toFixed(1)} estimated app fps` : 'estimated app fps pending'}`
