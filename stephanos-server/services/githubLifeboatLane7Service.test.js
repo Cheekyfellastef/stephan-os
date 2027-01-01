@@ -467,3 +467,121 @@ test('actual failed collector reconciles the original Lane 7 claim after late cu
   await assert.rejects(readFile(processingPath), { code: 'ENOENT' });
   assert.equal(await readFile(join(failed, `${actionId}.json`), 'utf8'), JSON.stringify(item));
 });
+
+test('missing receipt cannot report external build claimed and never returns processing to pending', async () => {
+  const root=await mkdtemp(join(tmpdir(),'lane7-no-receipt-'));
+  const processing=join(root,'processing'),pending=join(root,'pending');
+  await mkdir(processing);await mkdir(pending);
+  const entry=queueEntry();const processingPath=join(processing,'held.json');
+  await writeFile(processingPath,'original');
+  const fixture=baseOptions(inbox('CLAIMED',{claim:{actionId:entry.item.actionId,missionId:entry.item.missionId}}),{
+    readQueue:async()=>[entry],
+    readWorkspaceHandoff:async()=>({handoffId:entry.item.actionId,toParticipantId:'chatgpt',correlationId:entry.item.missionId}),
+    claimNext:async()=>({item:entry.item,processingPath,paths:{pending}}),
+  });
+  try {
+    const result=await runGitHubLifeboatLane7(fixture.options);
+    assert.equal(result.ok,false);
+    assert.equal(result.blocker,'LANE7_CURRENT_PICKUP_UNPROVEN');
+    assert.equal(await readFile(processingPath,'utf8'),'original');
+    await assert.rejects(readFile(join(pending,'held.json')),{code:'ENOENT'});
+  } finally {await import('node:fs/promises').then(({rm})=>rm(root,{recursive:true,force:true}));}
+});
+
+for (const mode of ['complete','custody-loss-after-queued','receipt-loss-before-completion']) test('actual canonical Lane 7 grant accountability: '+mode, async t => {
+  const root=await mkdtemp(join(tmpdir(),'lane7-native-current-pickup-'));
+  t.after(()=>import('node:fs/promises').then(({rm})=>rm(root,{recursive:true,force:true})));
+  const stateRoot=join(root,'state'),queueRoot=join(root,'queue'),workspaceRoot=join(root,'workspace'),repoRoot=join(root,'repo');
+  await mkdir(repoRoot);await mkdir(workspaceRoot);
+  const {exactElasticExternalGrant}=await import('./criticalBacklogConveyorServiceCore.js');
+  const {publishMissionWorkerAction,readMissionWorkerQueue}=await import('./missionOrchestratorWorkerService.js');
+  const {readExecutionReceiptHistory}=await import('../../shared/agents/executionReceiptV1.mjs');
+  const {refreshGitHubLifeboatLane7ClaimAck}=await import('./githubLifeboatLane7ClaimAckKeeper.js');
+  const options={root:stateRoot,queueRoot,sharedWorkspaceRoot:workspaceRoot,repoRoot,snapshotRoot:join(root,'proof'),env:{},now:NOW};
+  const missionId='critical-9843-elastic-goal';
+  const created=await createMissionRecord({missionId,operatorIntent:'Synthetic focused repair',intendedOutcome:'Native test fixture only',
+    missionKind:'implementation',repository:'Cheekyfellastef/stephan-os',repositoryRoot:repoRoot,
+    branch:'openclaw/elastic-goal-9843',worktreePath:repoRoot,allowedFiles:[PATH],
+    requiredEvidence:['focused tests'],requiredTests:['node --test lane7.test.mjs']},options);
+  const ready=await appendMissionEvent(missionId,{eventId:'native-lane7-worktree',eventType:'WORKTREE_READY',worktreePath:repoRoot,clean:true,
+    receipt:{receiptId:'worktree-native',requirement:'isolated worktree',source:'test',evidenceType:'command-output',verified:true,exitCode:0}},options);
+  const grant=exactElasticExternalGrant(ready.state,{route:'CHATGPT_GITHUB',adapter:'chatgpt-github',
+    workerId:GITHUB_LIFEBOAT_LANE7_WORKER_ID,receiptId:'native-lane7-capacity',proofRefs:['proof/lane7-capacity.json']},HEAD,NOW);
+  assert.ok(grant);assert.equal(grant.headSha,null);
+  const admission=await publishMissionWorkerAction(ready.state,{...options,actionGrant:grant});
+  assert.equal(admission.published,true,JSON.stringify(admission));
+  const prior=await readExecutionReceiptHistory(workspaceRoot,{executionId:grant.actionId,leaseKey:`${missionId}-r${grant.missionRevision}-lease`.slice(0,80)},{repoRoot});
+  assert.equal(prior.latestReceipt,null);
+  const {readFileSync}=await import('node:fs');
+  const receiptFile=join(workspaceRoot,'receipts','execution-receipts.jsonl');
+  const fixture=baseOptions(inbox('CLAIMED',{claim:{actionId:grant.actionId,missionId}}),{
+    ...options,paths:{repoRoot,workspaceRoot,orchestratorRoot:stateRoot},
+    readQueue:()=>readMissionWorkerQueue(options),
+    readWorkerHeartbeatAgeMs:()=>{
+      if(mode!=='custody-loss-after-queued')return 0;
+      try {return readFileSync(receiptFile,'utf8').length?null:0;}catch{return 0;}
+    },
+  });
+  const result=await runGitHubLifeboatLane7(fixture.options);
+  if(mode==='custody-loss-after-queued'){
+    assert.equal(result.blocker,'MISSION_WORKER_CUSTODY_UNPROVEN',JSON.stringify(result));
+    const persisted=await readExecutionReceiptHistory(workspaceRoot,{executionId:grant.actionId},{repoRoot});
+    assert.deepEqual(persisted.receipts.map(row=>row.state),['queued']);
+    assert.equal((await readMissionRecord(missionId,options)).state.dispatch.status,'running');
+    assert.ok(await readFile(join(queueRoot,'chatgpt-github','processing',grant.actionId+'.json')));
+    await assert.rejects(readFile(join(queueRoot,'chatgpt-github','pending',grant.actionId+'.json')),{code:'ENOENT'});
+    const ack=await refreshGitHubLifeboatLane7ClaimAck({...options,sourceHead:HEAD,workerWorkspaceRoot:workspaceRoot,readWorkerHeartbeatAgeMs:()=>0,writeOutbox:async()=>{throw new Error('must not publish')}});
+    assert.equal(ack.pickupProven,false);
+    return;
+  }
+  assert.equal(result.claim?.pickupProven,true,JSON.stringify(result));
+  assert.equal(result.claim.materialProgressProven,false);
+  assert.equal(result.claim.executionReceipt.state,'accepted');
+  const history=await readExecutionReceiptHistory(workspaceRoot,{executionId:grant.actionId,leaseKey:`${missionId}-r${grant.missionRevision}-lease`.slice(0,80)},{repoRoot});
+  assert.deepEqual(history.receipts.map(row=>row.state),['queued','accepted']);
+  const current=await readMissionRecord(missionId,options);
+  assert.equal(current.state.dispatch.status,'running');
+  assert.equal(current.state.storeMetadata.lastEventId,`pickup-${grant.actionId}`);
+  const ack=await refreshGitHubLifeboatLane7ClaimAck({...options,sourceHead:HEAD,workerWorkspaceRoot:workspaceRoot,readWorkerHeartbeatAgeMs:()=>0,writeOutbox:async()=>({ok:true})});
+  assert.equal(ack.pickupProven,true,JSON.stringify(ack));assert.equal(ack.materialProgressProven,false);
+
+  const escrow = {
+    schemaVersion:'stephanos.source-artifact-escrow.v1',artifactKind:'EXACT_COMMIT',repository:grant.repository,
+    missionId,actionId:grant.actionId,canonicalIssue:grant.issueNumber,canonicalPr:null,canonicalBranch:grant.branch,
+    exactParentHead:HEAD,exactParentTree:'b'.repeat(40),exactResultTree:'c'.repeat(40),localCommitSha:RESULT,
+    completeArtifactSha256:'',artifactRef:`https://github.com/${grant.repository}/commit/${RESULT}`,
+    externallyReadable:true,commitMessage:'Synthetic bounded source evidence',executorIdentity:'chatgpt-github',
+    changedFiles:[{path:PATH,beforeBlobSha:'1'.repeat(40),afterBlobSha:'2'.repeat(40),sha256:'3'.repeat(64)}],
+    testsRun:['node --test lane7.test.mjs'],testVerdicts:['PASS'],diffCheckVerdict:'PASS',
+    createdAtUtc:NOW.toISOString(),expiresAtUtc:new Date(NOW.getTime()+10*60*1000).toISOString(),
+  };
+  escrow.completeArtifactSha256=digestEscrow(escrow);
+  const completion={missionId,actionId:grant.actionId,success:true,resultId:'native-lane7-result',changedFiles:[PATH],
+    receipt:{requirement:'source proof',source:'chatgpt-github',evidenceType:'EXTERNAL_LANE_COMPLETION',verified:true,sha256:'4'.repeat(64)},
+    evidenceReceipts:[{requirement:'focused tests',source:'github-actions',evidenceType:'TEST',verified:true,sha256:'5'.repeat(64),receiptPath:'receipts/lane7-test.json'}],
+    completedAtUtc:NOW.toISOString(),sourceArtifactEscrow:escrow};
+  const finished=baseOptions(inbox('COMPLETED',{completion}),{...options,
+    paths:{repoRoot,workspaceRoot,orchestratorRoot:stateRoot},readQueue:()=>readMissionWorkerQueue(options),
+    adapter: adapter(inbox('COMPLETED',{completion}),[],{
+      readGitCommit:async sha=>sha===RESULT?{ok:true,parents:[HEAD],treeSha:'c'.repeat(40)}:{ok:true,parents:[],treeSha:'b'.repeat(40)},
+      readBranchHead:async()=>({ok:true,sha:RESULT}),readCommitChangedFiles:async()=>({ok:true,files:[PATH]}),
+      readFileAt:async(path,sha)=>({ok:true,blobSha:sha===HEAD?'1'.repeat(40):'2'.repeat(40),sha256:'3'.repeat(64)}),
+    }),
+  });
+  if(mode==='receipt-loss-before-completion'){
+    await import('node:fs/promises').then(({rm})=>rm(receiptFile));
+    const refused=await runGitHubLifeboatLane7(finished.options);
+    assert.equal(refused.blocker,'LANE7_COMPLETION_RECEIPT_UNPROVEN',JSON.stringify(refused));
+    assert.equal((await readMissionRecord(missionId,options)).state.dispatch.status,'running');
+    assert.ok(await readFile(join(queueRoot,'chatgpt-github','processing',grant.actionId+'.json')));
+    return;
+  }
+  const final=await runGitHubLifeboatLane7(finished.options);
+  assert.equal(final.completion?.ok,true,JSON.stringify(final));
+  assert.equal(final.finalVerdict,'GITHUB_LIFEBOAT_LANE7_SOURCE_CHANGED_AND_TESTED');
+  const settled=await readExecutionReceiptHistory(workspaceRoot,{executionId:grant.actionId,leaseKey:`${missionId}-r${grant.missionRevision}-lease`.slice(0,80)},{repoRoot});
+  assert.deepEqual(settled.receipts.map(row=>row.state),['queued','accepted','started','completed']);
+  assert.equal(settled.latestReceipt.phase,'external-github-lifeboat-result-validated');
+  assert.equal((await readMissionRecord(missionId,options)).state.dispatch.status,'complete');
+  await assert.rejects(readFile(join(queueRoot,'chatgpt-github','processing',grant.actionId+'.json')),{code:'ENOENT'});
+});
