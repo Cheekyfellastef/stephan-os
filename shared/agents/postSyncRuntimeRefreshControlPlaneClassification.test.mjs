@@ -476,3 +476,62 @@ test('exact Event Monitor launcher module requires only existing UI refresh; sib
   assert.equal(stale.ok,false);
   assert.equal(stale.exactHeadProofOk,false);
 });
+
+const boundedOwnerObservationSourceStageV7 = [
+  "scripts/windows/SovereignOwnerObservationNativeV1.cs",
+  "scripts/windows/SovereignOwnerObservationIdentityV1.cs",
+  "scripts/windows/SovereignOwnerObservationPipeV1.cs",
+  "scripts/windows/fixtures/OwnerObservationNativeFixturesV1.cs",
+  "scripts/windows/test-sovereign-owner-observation-v1.ps1"
+];
+
+test('#2961 exact managed-only observer stage does not activate or qualify a native owner', async () => {
+  const paths = boundedOwnerObservationSourceStageV7;
+  const plan = classifyPostSyncRefresh(paths);
+  assert.equal(plan.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(plan.internal.noRuntimePaths,paths);
+  assert.deepEqual(plan.targetIds,[]);
+  assert.equal(plan.unknownPathCount,0);
+  assert.equal(plan.openClawApprovalRequired,false);
+  assert.equal(plan.pluginHostActivationRequired,false);
+  const forbidden = () => assert.fail('source-only stage attempted runtime activation');
+  const result = await executePostSyncRefreshPlan({beforeHead:'a'.repeat(40),afterHead:'b'.repeat(40),
+    changedPaths:paths,adapters:{confirmNaturalReload:forbidden,refreshUi:forbidden,
+      restartBackend:forbidden,restartMissionWorker:forbidden,restartGitHubMailbox:forbidden,
+      refreshSovereignCommander:forbidden}});
+  assert.equal(result.ok,true);
+  assert.deepEqual(result.plan.targetIds,[]);
+});
+
+test('#2961 stage classification has no new family, traversal or runtime exemption', () => {
+  for(const path of boundedOwnerObservationSourceStageV7){
+    const sibling=path.replace(/\.(?:cs|ps1)$/, '-unreviewed$&');
+    const plan=classifyPostSyncRefresh([...boundedOwnerObservationSourceStageV7,sibling]);
+    assert.equal(plan.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH,sibling);
+    assert.deepEqual(plan.internal.unknownPaths,[sibling]);
+    assert.equal(plan.automaticExecutionAllowed,false);
+  }
+  const traversal=classifyPostSyncRefresh([...boundedOwnerObservationSourceStageV7,'scripts/windows/../SovereignOwnerObservationNativeV1.cs']);
+  assert.equal(traversal.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(traversal.unsafePathCount,1);
+  assert.equal(traversal.automaticExecutionAllowed,false);
+  const classifier=classifyPostSyncRefresh([...boundedOwnerObservationSourceStageV7,
+    'shared/agents/postSyncRuntimeRefreshCoordinator.mjs']);
+  assert.deepEqual(classifier.targetIds,[POST_SYNC_REFRESH_TARGETS.GITHUB_MAILBOX,POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+});
+
+test('#2961 source-only stage preserves existing natural and resident refresh debt', () => {
+  const paths=[...boundedOwnerObservationSourceStageV7,'scripts/windows/new-vr-telemetry-session.ps1'];
+  assert.deepEqual(classifyPostSyncRefresh(paths).targetIds,[POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  const governor=classifyPostSyncRefresh(paths,{governorRefreshRequired:true});
+  assert.equal(governor.governorRefreshRequired,true);
+  assert.deepEqual(governor.targetIds,[POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER,POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  const relay=classifyPostSyncRefresh(paths,{sovereignRelayRefreshRequired:true});
+  assert.equal(relay.sovereignRelayRefreshRequired,true);
+  assert.deepEqual(relay.targetIds,[POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER,POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  const spatial=classifyPostSyncRefresh([...paths,'scripts/spatial-window-host.mjs']);
+  assert.equal(spatial.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  const plugin=classifyPostSyncRefresh([...paths,'plugins/sovereign-commander/plugin.json']);
+  assert.equal(plugin.pluginHostActivationRequired,true);
+  assert.ok(plugin.targetIds.includes(POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER));
+});
