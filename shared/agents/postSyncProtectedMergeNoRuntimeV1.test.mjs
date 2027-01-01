@@ -70,3 +70,30 @@ test('current coalesced protected-merge and ignition repair debt has no unclassi
   assert.equal(plan.automaticExecutionAllowed, true);
   assert.ok(plan.internal.noRuntimePaths.includes('scripts/ignite-stephanos-local.mjs'));
 });
+
+test('standalone independent evidence collector is an exact no-runtime path only', () => {
+  const collector = 'scripts/selected-independent-review-evidence-v1.mjs';
+  const fixture = 'scripts/selected-independent-review-evidence-v1.test.mjs';
+  const offline = classifyPostSyncRefresh([collector, fixture]);
+  assert.equal(offline.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(offline.internal.noRuntimePaths, [collector, fixture]);
+  assert.deepEqual(offline.targetIds, []);
+  assert.equal(offline.unknownPathCount, 0);
+  for (const path of [collector.replace('.mjs', '-copy.mjs'), collector + 'x',
+    collector.replace('selected-', 'unreviewed-selected-'), collector.toUpperCase()]) {
+    const held = classifyPostSyncRefresh([collector, path]);
+    assert.equal(held.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(held.internal.unknownPaths, [path]);
+    assert.equal(held.automaticExecutionAllowed, false);
+  }
+  const sibling = collector.replace('scripts/', 'shared/agents/');
+  assert.equal(classifyPostSyncRefresh([sibling]).noRuntimePathCount, 0);
+  const traversal = classifyPostSyncRefresh(['scripts/../' + collector]);
+  assert.equal(traversal.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  const coordinator = 'shared/agents/postSyncRuntimeRefreshCoordinator.mjs';
+  assert.deepEqual(classifyPostSyncRefresh([collector, coordinator]).targetIds, classifyPostSyncRefresh([coordinator]).targetIds);
+  assert.equal(classifyPostSyncRefresh([collector], {spatialAdoptionRequired:true}).classification,
+    POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  for (const obligation of [{governorRefreshRequired:true}, {sovereignRelayRefreshRequired:true}])
+    assert.deepEqual(classifyPostSyncRefresh([collector], obligation).targetIds, ['sovereign-commander']);
+});
