@@ -114,6 +114,56 @@ function train() {
 }
 
 export function generateDream(slot, place, avoid = new Set()) {
+  return generateDreamFromTriggers(slot,place,avoid,cylinderTriggers);
+}
+
+// Candidate source-only experiment: no existing collector caller.
+// Bounds use the existing last-48 journal interactions plus up to three retry exclusions.
+export function generateDreamWithBoundedTriggerDiversityV1(slot,place,avoid=new Set()) {
+  const boundedAvoid=snapshotDiversityInputV1(slot,place,avoid);
+  if(boundedAvoid===null)return null;
+  const counts=new Map();
+  for(const sentence of boundedAvoid) {
+    const trigger=sentence.split(',')[0];
+    if(cylinderTriggers.includes(trigger))counts.set(trigger,(counts.get(trigger)||0)+1);
+  }
+  const pool=cylinderTriggers.filter(trigger=>(counts.get(trigger)||0)<4);
+  if(!pool.length)return null;
+  return generateDreamFromTriggers(slot,place,boundedAvoid,pool);
+}
+
+// Bound strings before any split, hashing or interpolation. UTF-8 count is
+// bounded by the code-unit ceiling, including malformed surrogate replacement.
+function boundedStringV1(value,maxUnits,maxBytes) {
+  if(typeof value!=='string'||value.length>maxUnits)return false;
+  let bytes=0;
+  for(const symbol of value) {
+    const cp=symbol.codePointAt(0);
+    bytes+=cp<=0x7f?1:cp<=0x7ff?2:cp<=0xffff?3:4;
+    if(bytes>maxBytes)return false;
+  }
+  return true;
+}
+function snapshotDiversityInputV1(slot,place,avoid) {
+  if(!Number.isSafeInteger(slot)||slot<0||!boundedStringV1(place,128,256))return null;
+  // Native size and values brand checks reject proxies and set-like objects.
+  // Never dispatch caller-overridden size, iterator, values or has methods.
+  try {
+    const size=Object.getOwnPropertyDescriptor(Set.prototype,'size').get.call(avoid);
+    if(size>51)return null;
+    const snapshot=new Set();
+    let count=0;
+    for(const sentence of Set.prototype.values.call(avoid)) {
+      if(++count>51||!boundedStringV1(sentence,512,1024))return null;
+      snapshot.add(sentence);
+    }
+    if(count!==size||snapshot.size!==size)return null;
+    return snapshot;
+  } catch {
+    return null;
+  }
+}
+function generateDreamFromTriggers(slot,place,avoid,allowedTriggers) {
   model ??= train();
   let state = slot >>> 0;
   const random = () => {
@@ -123,7 +173,7 @@ export function generateDream(slot, place, avoid = new Set()) {
   for (let attempt=0; attempt<24; attempt++) {
     // Start with an authored habitat-specific trigger; let the learned
     // probabilities imagine the response within the existing word budget.
-    const trigger = cylinderTriggers[Math.floor(random()*cylinderTriggers.length)];
+    const trigger = allowedTriggers[Math.floor(random()*allowedTriggers.length)];
     const words = ['^','^',...(trigger+',').split(' ')];
     for (let step=words.length-2; step<36; step++) {
       const choices = model.get(words.at(-2)+' '+words.at(-1));
