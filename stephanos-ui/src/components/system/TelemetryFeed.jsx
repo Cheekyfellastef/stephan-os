@@ -108,8 +108,9 @@ function eventText(event = {}) {
 }
 
 function projectMissionTrace(events = []) {
+  const newestFirst = [...events].reverse();
   return MISSION_TRACE_STEPS.map((step) => {
-    const matched = [...events].reverse().find((event) => step.patterns.some((pattern) => pattern.test(eventText(event))));
+    const matched = newestFirst.find((event) => step.patterns.some((pattern) => pattern.test(eventText(event))));
     const matchedText = eventText(matched || {});
     const explicitStatus = asText(matched?.status).toLowerCase();
     const inferredStatus = explicitStatus || parseStatusFromText(matchedText) || (matched ? 'passed' : 'pending');
