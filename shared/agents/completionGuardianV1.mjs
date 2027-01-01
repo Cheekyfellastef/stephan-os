@@ -33,6 +33,33 @@ function recordedDispatchStartObserved(mission, options) {
   return (observedRaw === canonical || observedRaw === canonical.replace('.000Z', 'Z')) && started <= observed;
 }
 
+// The selected Lane 7 owner must independently observe administrative
+// acceptance of the current exact pickup, not merely a running state.
+function currentLane7PickupObserved(mission, proof) {
+  return proof?.state === 'CURRENT_PICKUP_OBSERVED' && proof.ok === true
+    && proof.published === false && proof.pickupProven === true && proof.materialProgressProven === false
+    && proof.mergeAuthority === false && proof.deploymentAuthority === false
+    && proof.runtimeMutationAuthority === false && proof.leaseSeizureAllowed === false
+    && proof.arbitraryCommandAllowed === false
+    && typeof proof.sourceHead === 'string' && /^[0-9a-f]{40}$/.test(proof.sourceHead) && proof.sourceHead.length === 40
+    && typeof proof.actionId === 'string' && /^[a-z0-9][a-z0-9._-]{2,120}$/.test(proof.actionId)
+    && typeof proof.receiptId === 'string' && proof.receiptId.length > 0
+    && typeof proof.repository === 'string' && proof.repository.length > 0 && proof.repository.trim() === proof.repository
+    && typeof proof.branch === 'string' && proof.branch.length > 0 && proof.branch.trim() === proof.branch
+    && typeof proof.currentPhase === 'string' && AGENT_PICKUP_PHASES.has(proof.currentPhase)
+    && proof.repository === mission.repository && proof.branch === mission.git?.branch
+    && proof.currentPhase === mission.currentPhase
+    && proof.missionId === mission.missionId
+    && Number.isSafeInteger(proof.runningRevision) && proof.runningRevision === mission.revision
+    && proof.pickupEventId === `pickup-${proof.actionId}`
+    && proof.pickupEventId === mission.storeMetadata?.lastEventId
+    && Array.isArray(mission.storeMetadata?.processedEventIds)
+    && mission.storeMetadata.processedEventIds.includes(proof.pickupEventId)
+    && mission.cancelled !== true && !mission.storeMetadata?.pendingMissionCreationV1
+    && !mission.storeMetadata?.originalSourceAttemptFence
+    && !mission.storeMetadata?.supervisedRecoveryMaintenance;
+}
+
 function text(value, fallback = '') {
   const normalized = String(value ?? '').trim();
   return normalized || fallback;
@@ -93,7 +120,9 @@ export function classifyCompletionMission(mission = {}, options = {}) {
   if (AGENT_PICKUP_PHASES.has(phase)
     && (mission?.dispatch?.status !== 'running'
       || !recordedDispatchStartObserved(mission, options)
-      || Boolean(mission?.storeMetadata?.pendingWorkerPickupAuditV1))) {
+      || Boolean(mission?.storeMetadata?.pendingWorkerPickupAuditV1)
+      || (mission?.dispatch?.adapter === 'chatgpt-github'
+        && !currentLane7PickupObserved(mission, options.lane7PickupObservation)))) {
     return COMPLETION_GUARDIAN_STATE.PICKUP_PENDING;
   }
   return COMPLETION_GUARDIAN_STATE.IN_PROGRESS;

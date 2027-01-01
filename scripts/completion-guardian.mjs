@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { SELF_HOSTING_CRITICAL_BACKLOG } from '../shared/agents/criticalBacklogGoalBuildingBootstrapV1.mjs';
 import { buildCompletionGuardianProjection } from '../shared/agents/completionGuardianV1.mjs';
 import { reconcileExternalMergeObservation } from '../stephanos-server/services/completionGuardianMergeObservationService.js';
+import { observeGitHubLifeboatLane7CurrentPickupV1 } from '../stephanos-server/services/githubLifeboatLane7ClaimAckKeeper.js';
 import {
   createSharedWorkspaceHandoffRecord,
   createSharedWorkspaceProofRecord,
@@ -90,7 +91,16 @@ export async function runCompletionGuardian(options = {}) {
   });
   const missions = retainedMissions.map(mission => mission.missionId === mergeObservation.missionId
     && mergeObservation.state ? mergeObservation.state : mission);
+  // One bounded read-only owner observation for the selected external lane.
+  // Other workers retain their existing pickup semantics.
+  const lane7PickupObservation = missions.some(mission => mission.dispatch?.adapter === 'chatgpt-github'
+      && mission.dispatch?.status === 'running')
+    ? await observeGitHubLifeboatLane7CurrentPickupV1({
+      ...(options.testOnly === true ? {testOnly:true, ...options.lane7PickupTestOptions} : {}),
+      root: paths.missionRoot, repoRoot: paths.repoRoot, sharedWorkspaceRoot: paths.workspaceRoot, workerWorkspaceRoot: paths.workspaceRoot, env: options.env,
+    }) : null;
   const projection = buildCompletionGuardianProjection({
+    lane7PickupObservation,
     goals,
     missions,
     backlog: options.backlog || SELF_HOSTING_CRITICAL_BACKLOG,
