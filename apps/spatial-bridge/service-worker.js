@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v45';
+const CACHE_NAME = 'stephanos-spatial-workspace-v1-preview-camera-v46';
 const CACHE_PREFIX = 'stephanos-spatial-workspace-v1-';
 const CORE_ASSETS = [
   './',

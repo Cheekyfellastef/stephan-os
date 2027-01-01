@@ -239,6 +239,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     let previewRenderer = null,previewGateExterior=null;
     function showGateExterior(state){const node=document.getElementById('gate-exterior-status'),labels={'loading':'Preparing true-scale cylinder geometry','rendered-unverified':'Geometry render returned · physical display unverified','unavailable':'Real cylinder view unavailable · no true-scale view','legacy-miniature-no-true-scale':'Legacy miniature preview · not a true-scale cylinder view','stopped':'View stopped','not-yet-drawn':'Awaiting cylinder render'},text=Object.hasOwn(labels,state)?labels[state]:'Cylinder render not admitted';if(node.textContent!==text)node.textContent=text;}
     let companionGeneration=0,companionVisible=null,companionPending=false;
+    let companionAccepted=null,companionAcceptedGeneration=-1,companionGeometryReader=null,previewCompanionGeometry=null,companionStaging=false,previewCompanionUploadFailed=false;
     const companionInput=document.getElementById('companion-originals'),companionShow=document.getElementById('companion-show'),companionHide=document.getElementById('companion-hide'),companionStatus=document.getElementById('companion-status');
     let previewReady = false;
     let immersiveActive = false;
@@ -569,9 +570,24 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       companionHide.disabled=!companionVisible&&!companionPending;
     }
     function hideCompanions({lost=false}={}){
-      companionGeneration++;companionPending=false;companionVisible=null;companionInput.value='';
+      companionGeneration++;companionPending=false;companionVisible=null;companionAccepted=null;companionAcceptedGeneration=-1;companionGeometryReader=null;previewCompanionGeometry=null;companionStaging=false;previewCompanionUploadFailed=false;companionInput.value='';
       if(!lost)previewRenderer?.setStaticCompanions(null);
       companionStatus.textContent='Hidden. Select three originals to show again.';refreshCompanionControls();
+    }
+    function readCompanionGeometry(current,accepted=()=>companionAccepted){
+      return companionGeometryReader?.({current,accepted,obstacles:()=>furniture.obstacles()})??null;
+    }
+    function beginCompanionEntry(){
+      if(!companionAccepted||companionAcceptedGeneration!==companionGeneration||companionPending){try{hideCompanions();}catch{}return null;}
+      const generation=++companionGeneration;companionAcceptedGeneration=generation;companionPending=false;companionInput.value='';
+      companionStatus.textContent='Verified originals retained for this immersive attempt (static pose).';
+      return ()=>readCompanionGeometry(()=>generation===companionGeneration&&companionAcceptedGeneration===generation&&!previewContextLost&&!previewPageHidden&&!document.hidden&&!livingWorld);
+    }
+    function retireCompanionEntry(){
+      const retained=!!companionAccepted&&companionAcceptedGeneration===companionGeneration;
+      companionGeneration++;
+      if(retained)companionAcceptedGeneration=companionGeneration;
+      else if(companionAccepted){try{hideCompanions();}catch{}}
     }
     companionInput.addEventListener('change',()=>{companionGeneration++;companionPending=false;companionStatus.textContent='Selection changed. Files remain unread until Show.';refreshCompanionControls();});
     companionHide.addEventListener('click',event=>{if(!event.isTrusted)return;hideCompanions();drawPreview();});
@@ -579,15 +595,16 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       if(!event.isTrusted||!canDrawPreview()||livingWorld||companionPending||companionInput.files.length!==3)return;
       const generation=++companionGeneration,files=Array.from(companionInput.files),current=()=>generation===companionGeneration&&canDrawPreview()&&!livingWorld;
       companionPending=true;companionStatus.textContent='Verifying exact private original files...';refreshCompanionControls();
-      try{const {bakeSelectedCompanionGeometry}=await import('./companion-static-geometry-v1.mjs');if(!current())return;const result=await bakeSelectedCompanionGeometry(files,{current});if(!current())return;
+      try{const {bakeSelectedCompanionGeometry,readAcceptedCompanionGeometry}=await import('./companion-static-geometry-v1.mjs');if(!current())return;const result=await bakeSelectedCompanionGeometry(files,{current});if(!current())return;
+        if(readAcceptedCompanionGeometry({current,accepted:()=>result,obstacles:()=>furniture.obstacles()})!==result.geometry)throw Error('Companion placement conflicts with current furniture');
         if(!previewRenderer&&!drawPreview({requireClean:true}))throw Error('Room preview unavailable');
-        const old=companionVisible,renderer=previewRenderer;renderer.setStaticCompanions(result.geometry);
+        const old=companionVisible,renderer=previewRenderer;companionStaging=true;renderer.setStaticCompanions(result.geometry);previewCompanionGeometry=result.geometry;previewCompanionUploadFailed=false;
         if(!drawPreview({requireClean:true})){
           // A failed draw is not acceptance. Context loss and hide invalidate
           // this generation, so never resurrect the former CPU/GPU selection.
           if(current()&&previewRenderer===renderer){
             try{
-              renderer.setStaticCompanions(old);
+              const restored=old&&readCompanionGeometry(current);renderer.setStaticCompanions(restored);previewCompanionGeometry=restored;
               if(!drawPreview({requireClean:true})){if(current())hideCompanions();return;}
               if(current()&&previewRenderer===renderer)companionVisible=old;
             }catch{if(current())hideCompanions();return;}
@@ -595,10 +612,10 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           throw Error('Room draw unavailable');
         }
         if(!current()||previewRenderer!==renderer)return;
-        companionVisible=result.geometry;
+        companionVisible=result.geometry;companionAccepted=result;companionAcceptedGeneration=generation;companionGeometryReader=readAcceptedCompanionGeometry;
         companionStatus.textContent='Three original companions visible (static local desktop pose).';
       }catch(error){if(current())companionStatus.textContent='Could not show originals; '+(companionVisible?'existing view retained. ':'no companion view retained. ') + error.message;}
-      finally{if(generation===companionGeneration){companionPending=false;refreshCompanionControls();}}
+      finally{companionStaging=false;if(generation===companionGeneration){companionPending=false;refreshCompanionControls();}}
     });
     function refreshPreviewControls() {
       const enabled = previewControls?.syncEnabled() ?? false;
@@ -648,7 +665,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
       void owner.settled.then(settle,settle);
     }
     function discardDeckRenderer(dispose=true){
-      const renderer=previewRenderer;previewRenderer=null;
+      const renderer=previewRenderer;previewRenderer=null;previewCompanionGeometry=null;previewCompanionUploadFailed=false;
       previewGateExterior?.dispose();previewGateExterior=null;
       if(dispose)renderer?.dispose();
     }
@@ -739,6 +756,8 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           catch(error){owner.dispose();previewGateExterior=null;throw error;}
           observeGateExteriorSettlement(owner,previewRenderer);
         }
+        if(!companionStaging&&companionAccepted){const geometry=previewCompanionUploadFailed?null:readCompanionGeometry(()=>canDrawPreview()&&!livingWorld);
+          if(geometry!==previewCompanionGeometry){try{previewRenderer.setStaticCompanions(geometry);previewCompanionGeometry=geometry;}catch{previewCompanionUploadFailed=true;previewRenderer.setStaticCompanions(null);previewCompanionGeometry=null;}}}
         const scale = Math.min(window.devicePixelRatio || 1, 2);
         const width = Math.max(1, Math.round(canvas.clientWidth * scale));
         const height = Math.max(1, Math.round(canvas.clientHeight * scale));
@@ -757,6 +776,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         // Check for rendering errors
         const renderError = gl.getError();
         if (renderError !== gl.NO_ERROR) {
+          if(companionAccepted)companionStatus.textContent='Verified companions retained · desktop rendering unavailable.';
           frameRateDiagnostic.clear('preview');
           if(livingWorld)throw new Error('Living deck graphics error');
           console.error('❌ WebGL rendering error:', renderError, 'Possible causes: shader compilation failure, texture not ready, context loss');
@@ -767,6 +787,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
             && getCorridorGuidance({x:frameCamera.eye[0],z:frameCamera.eye[2]}).inGateRoom;
           gatePreviewSound.updateFrame(frameCamera,cameraInGateRoom);
           frameRateDiagnostic.publish('preview',frameRateSample,previewTime);
+          if(!companionPending&&companionAccepted)companionStatus.textContent=previewCompanionGeometry?'Three original companions visible (static local desktop pose).':'Verified companions hidden · current furniture placement unavailable.';
         }
         canvas.style.border = '';
         return true;
@@ -775,6 +796,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
         frameRateDiagnostic.clear('preview');
         gatePreviewSound.pause();
         if(livingWorld){leaveLivingDeck();drawPreview();return false;}
+        if(companionAccepted)companionStatus.textContent='Verified companions retained · desktop rendering unavailable.';
         console.error('❌ Preview failed:', error.message || error);
         showGateExterior('unavailable');
         document.getElementById('preview-status').textContent = `Room preview unavailable: ${error.message || 'WebGL error'}`;
@@ -865,7 +887,6 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           entryDiagnostic=null;
           enterButton.disabled = true;
           sessionReason.textContent = 'Enter pressed · Requesting bounded immersive-vr session.';
-          hideCompanions();
           immersiveActive = true;
           gatePreviewSound.pause();
           stopPreviewFrame();
@@ -885,7 +906,9 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
           sessionReason.textContent=entryDiagnostic.detail;
           return;
         }
+        if(state==='ended'||state==='failed')retireCompanionEntry();
         immersiveActive = false;
+        if(companionAccepted)companionStatus.textContent='Verified companions retained · desktop rendering pending.';
         for (const id of ['cube-drop','cube-throw','cube-reset','cube-inspect','preview-cube']) document.getElementById(id).disabled = false;
         playPreview();
         sessionStatus.textContent = state === 'stopping' ? 'stopping' : 'fallback';
@@ -899,10 +922,13 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     capabilityObserver = createHolodeckCapabilityObserver({ onCapability: applyCapabilities });
     enterButton.addEventListener('click', () => {
       if(livingWorld)return;
+      if(workspaceEntry.isBusy())return;
+      const getCompanionGeometry=beginCompanionEntry();
       // The adapter calls requestSession now, within this click. Remote telemetry
       // and its timeouts never precede or delay the browser's user-activation gate.
       void workspaceEntry.enter({
         canvas, cubeScene,screen,comfort,furniture, textureImage: viewportTextureImage, gateRoomPreview: true,spatialDecks:true,gateExteriorEnabled:true,onGateExteriorStatus:showGateExterior,
+        getCompanionGeometry,onCompanionStatus:state=>{if(companionAccepted)companionStatus.textContent=state==='submitted-unverified'?'Original companions submitted in immersive view · physical display unverified.':state==='unavailable'?'Verified companions hidden · placement or graphics unavailable.':'Verified companions retained (static pose).';},
         onFrameRateSample:(value,time,state)=>value===null?frameRateDiagnostic.clear('immersive',state):frameRateDiagnostic.publish('immersive',value,time),
         onEntryProgress: progress=>{entryDiagnostic=progress;sessionReason.textContent=progress.detail;
           if(progress.stage==='frame-render'&&progress.state==='failed')sessionStatus.textContent='stopping';},

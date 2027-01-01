@@ -161,17 +161,18 @@ test('old owner, old renderer, pagehide, XR, busy, context loss, hidden and exis
 test('unexpected synchronous drawing failure reports unavailable without retry',async()=>{const f=fixture();f.ctx.drawPreview=()=>{f.ctx.draws.push('attempt');throw Error('draw')};await f.finish();assert.deepEqual(f.ctx.draws,['attempt']);assert.deepEqual(f.ctx.status,['unavailable']);assert.equal(f.scheduled(),0);});
 }
 
-test('v45 refuses activation after missing any exact habitat core asset, preserving v39, v40 and v44 caches',async()=>{
- const src=source('service-worker.js').toString('utf8'),names=['./gate-exterior-owner.mjs','./gate-exterior-batch.mjs','./oneill-pass-plan.mjs','./procedural-oneill.mjs','./holodeck-room-v1.mjs','./quest-entry.html'];
+test('v46 refuses activation after missing any exact habitat core asset, preserving v39, v40, v44 and v45 caches',async()=>{
+ const src=source('service-worker.js').toString('utf8'),names=['./gate-exterior-owner.mjs','./gate-exterior-batch.mjs','./oneill-pass-plan.mjs','./procedural-oneill.mjs','./holodeck-room-v1.mjs','./quest-entry.html','./holodeck-baseline-v0.mjs','./companion-static-geometry-v1.mjs'];
  for(const missing of names){
-  const listeners={},events=[],prior=new Map([['old-shell','retained-v39']]),prior40=new Map([['old-shell','retained-v40']]),prior44=new Map([['old-shell','retained-v44']]),stores=new Map([['stephanos-spatial-workspace-v1-preview-camera-v39',prior],['stephanos-spatial-workspace-v1-preview-camera-v40',prior40],['stephanos-spatial-workspace-v1-preview-camera-v44',prior44]]);
+  const listeners={},events=[],prior=new Map([['old-shell','retained-v39']]),prior40=new Map([['old-shell','retained-v40']]),prior44=new Map([['old-shell','retained-v44']]),prior45=new Map([['old-shell','retained-v45']]),stores=new Map([['stephanos-spatial-workspace-v1-preview-camera-v39',prior],['stephanos-spatial-workspace-v1-preview-camera-v40',prior40],['stephanos-spatial-workspace-v1-preview-camera-v44',prior44],['stephanos-spatial-workspace-v1-preview-camera-v45',prior45]]);
   vm.runInNewContext(src,{URL,self:{location:new URL('https://fixture.invalid/apps/spatial-bridge/service-worker.js'),addEventListener:(n,f)=>listeners[n]=f,skipWaiting(){events.push('skip')},clients:{claim(){events.push('claim')}}},
    caches:{keys:async()=>[...stores.keys()],delete:async n=>{events.push(n);return stores.delete(n)},open:async n=>{const candidate=new Map;stores.set(n,candidate);return {addAll:async a=>{for(const x of names)assert.ok(a.includes(x));if(a.includes(missing))throw Error('missing asset');for(const x of a)candidate.set(x,true)},add:async()=>{}}}}});
   let promise;listeners.install({waitUntil:p=>promise=p});await assert.rejects(promise,/missing asset/);
   assert.deepEqual(events,[]);assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v39'),prior);assert.equal(prior.get('old-shell'),'retained-v39');
   assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v40'),prior40);assert.equal(prior40.get('old-shell'),'retained-v40');
   assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v44'),prior44);assert.equal(prior44.get('old-shell'),'retained-v44');
-   assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v45').size,0);
+  assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v45'),prior45);assert.equal(prior45.get('old-shell'),'retained-v45');
+   assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v46').size,0);
  }
  assert.doesNotMatch(src,/\.f32le/);
 });

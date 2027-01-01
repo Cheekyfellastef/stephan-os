@@ -37,3 +37,31 @@ export async function bakeSelectedCompanionGeometry(files,{current=()=>true,dige
  if(groups.some((a,i)=>groups.slice(i+1).some(b=>overlaps(a,b))))throw Error('companion overlap');
  return {geometry,groups,stats};
 }
+const companionGroupNames=Object.freeze(['pylon','stackyGold','openClawLobster']);
+const furnitureObstacleIds=Object.freeze(['furniture:table','furniture:keyboard','furniture:display']);
+const finiteTriplet=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
+const intersects=(a,b)=>[0,1,2].every(i=>a.min[i]<b.max[i]&&a.max[i]>b.min[i]);
+// Only the current page's already accepted Show result may be supplied here.
+// A transfer owns no File, loader, persistent store or new selection.
+export function readAcceptedCompanionGeometry({current,accepted,obstacles}={}){
+ try{
+  if(current?.()!==true)return null;
+  const result=accepted?.(),geometry=result?.geometry,groups=result?.groups;
+  if(!geometry||!Array.isArray(groups)||groups.length!==3||new Set(groups.map(g=>g?.id)).size!==3||companionGroupNames.some(id=>!groups.some(g=>g?.id===id)))return null;
+  const n=geometry.solidPositions?.length/3;
+  if(!(geometry.solidPositions instanceof Float32Array)||!Number.isInteger(n)||n<9||n>MAX_VERTICES||n%3)return null;
+  let end=0;
+  for(const g of groups){
+   if(g.first!==end||!Number.isInteger(g.count)||g.count<3||g.count%3||!finiteTriplet(g.min)||!finiteTriplet(g.max)||g.min.some((v,i)=>v>g.max[i]))return null;
+   if(g.min[0]<-HOLODECK_ROOM.halfWidth||g.max[0]>HOLODECK_ROOM.halfWidth||g.min[2]<HOLODECK_ROOM.frontZ||g.max[2]>=HOLODECK_ROOM.backZ||Math.abs(g.min[1])>1e-5||g.max[1]>HOLODECK_ROOM.height||HOLODECK_OBSTACLES.some(o=>g.min[0]<o.maxX&&g.max[0]>o.minX&&g.min[2]<o.maxZ&&g.max[2]>o.minZ))return null;
+   end+=g.count;
+  }
+  if(end!==n||groups.some((g,i)=>groups.slice(i+1).some(other=>intersects(g,other))))return null;
+  const raw=obstacles?.();
+  if(!Array.isArray(raw)||raw.length!==3||new Set(raw.map(o=>o?.id)).size!==3||furnitureObstacleIds.some(id=>!raw.some(o=>o?.id===id)))return null;
+  const boxes=raw.map(o=>({min:[o.minX,o.minY,o.minZ],max:[o.maxX,o.maxY,o.maxZ]}));
+  if(boxes.some(b=>!finiteTriplet(b.min)||!finiteTriplet(b.max)||b.min.some((v,i)=>v>=b.max[i]))||groups.some(g=>boxes.some(b=>intersects(g,b))))return null;
+  if(current?.()!==true||accepted?.()!==result)return null;
+  return geometry;
+ }catch{return null;}
+}

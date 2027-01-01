@@ -367,19 +367,22 @@ test('the actual Enter handler requests XR in the click before any telemetry wor
   const start = html.indexOf("    enterButton.addEventListener('click'");
   const end = html.indexOf("    pingButton.addEventListener('click'", start);
   assert.ok(start > 0 && end > start);
+  const transferStart=html.indexOf('    function hideCompanions('),transferEnd=html.indexOf("    companionInput.addEventListener('change'",transferStart);
+  assert.ok(transferStart>=0&&transferEnd>transferStart);
   const pageContext={
     workspaceEntry: h.entry, canvas: h.canvas, livingWorld:null,
+    companionAccepted:null,companionAcceptedGeneration:-1,companionGeneration:0,companionVisible:null,companionPending:false,companionGeometryReader:null,previewCompanionGeometry:null,companionStaging:false,previewCompanionUploadFailed:false,companionInput:{value:'unaccepted-selection'},companionStatus:{},previewRenderer:null,refreshCompanionControls:()=>{},
     cubeScene: undefined, screen: undefined, comfort: undefined, furniture: undefined,
     lastCapability: { device: 'Quest/browser' }, controllerStatus: {}, viewportTextureImage, entryDiagnostic:null,sessionReason:{},
     document: { getElementById: () => ({}) },
     enterButton: { addEventListener: (_name, callback) => { click = callback; } },
   };
-  vm.runInNewContext(gateStatusSource+'\n'+html.slice(start,end),pageContext);
+  vm.runInNewContext(gateStatusSource+'\n'+html.slice(transferStart,transferEnd)+'\n'+html.slice(start,end),pageContext);
   pageContext.livingWorld={};click();assert.deepEqual(h.events,[],'upper mode must not request XR');pageContext.livingWorld=null;
   activated = true;
   click();
   activated = false;
-  assert.deepEqual(h.events, ['request']);
+  assert.deepEqual(h.events, ['request']);assert.equal(pageContext.companionInput.value,'');assert.equal(pageContext.companionAccepted,null);
   await flush();
   assert.equal(h.states.at(-1).state, 'active');
   assert.equal(h.entry.isBusy(), true);
