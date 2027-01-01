@@ -286,3 +286,117 @@ test('unsampled or malformed XR evidence cannot authorize travel, turn, or recen
   const stillRefused = frame(60,held);
   close(stillRefused.x,0);close(stillRefused.z,0);close(stillRefused.yaw,0);
 });
+
+test('malformed used Xbox axes cannot stand in for neutral on a Touch-to-Xbox handoff',()=>{
+ const nav=createHolodeckLocomotion({obstacles:[]}),head=pose();
+ const questNeutral=sampleHolodeckControls({inputSources:[quest('left')]});
+ const malformed=input([NaN,Infinity,NaN,0]),held=input([0,-1,0,0]);
+ const frame=(time,input)=>nav.update({time,pose:head,input});
+ assert.equal(frame(0,questNeutral).state,'ready');
+ assert.equal(malformed.source,'none');assert.equal(frame(20,malformed).state,'paused');
+ const firstHeld=frame(40,held);assert.equal(firstHeld.state,'release-sticks');close(firstHeld.z,0);
+ close(frame(60,held).z,0);
+ assert.equal(frame(80,neutral).state,'ready');
+ close(frame(100,held).z,-.024);
+});
+test('already armed Xbox dropout requires real neutral before motion resumes; valid Touch remains available',()=>{
+ const nav=createHolodeckLocomotion({obstacles:[]}),head=pose();
+ const frame=(time,input)=>nav.update({time,pose:head,input});
+ const held=input([0,-1,0,0]);
+ frame(0,neutral);const moving=frame(20,held);close(moving.z,-.024);
+ for(const axes of [[0,-1,NaN,0],[undefined,0,0,0],[0,Infinity,0,0]]){
+  const invalid=input(axes);assert.equal(invalid.source,'none');
+ }
+ const bad=frame(40,input([0,-1,NaN,0]));assert.equal(bad.state,'paused');close(bad.z,moving.z);
+ const returning=frame(60,held);assert.equal(returning.state,'release-sticks');close(returning.z,moving.z);
+ frame(80,neutral);close(frame(100,held).z,-.048);
+ const both=sampleHolodeckControls({inputSources:[quest('left',[0,0,0,-1])],gamepads:[xbox([0,-1,NaN,0])],preferredSource:'gamepad:0'});
+ assert.equal(both.source,'xr');assert.equal(both.moveY,-1);
+ const switchFrame=frame(120,both);assert.equal(switchFrame.state,'release-sticks');close(switchFrame.z,-.048);
+ frame(140,sampleHolodeckControls({inputSources:[quest('left')],gamepads:[xbox([NaN,0,0,0])]}));
+ close(frame(160,both).z,-.072);
+});
+test('unused Xbox axis and optional recenter metadata do not change valid movement routing',()=>{
+ const a=input([0,-1,0,NaN],{buttons:[]});
+ assert.equal(a.source,'gamepad:0');assert.equal(a.moveY,-1);assert.equal(a.reset,false);
+ const b=input([0,0,1,undefined]);assert.equal(b.turn,1);assert.equal(b.source,'gamepad:0');
+});
+
+test('malformed preferred standard pad does not hide a valid idle alternate pad',()=>{
+ const malformed=xbox([NaN,0,0,0]),alternate=xbox([0,0,0,0],{index:1});
+ const selected=sampleHolodeckControls({gamepads:[malformed,alternate],preferredSource:'gamepad:0'});
+ assert.equal(selected.source,'gamepad:1');assert.equal(selected.moveY,0);
+ const nav=createHolodeckLocomotion({obstacles:[]}),head=pose();
+ assert.equal(nav.update({time:0,pose:head,input:selected}).state,'ready');
+ const returning=sampleHolodeckControls({gamepads:[xbox([0,-1,0,0]),alternate],preferredSource:selected.source});
+ const result=nav.update({time:20,pose:head,input:returning});
+ assert.equal(result.state,'release-sticks');close(result.z,0);
+});
+
+test('already armed malformed left Touch axes block travel until genuine neutral without stopping valid right turn', () => {
+  const nav = createHolodeckLocomotion({ obstacles: [] }), head = pose();
+  const moving = quest('left', [0, 0, 0, -1]);
+  const turning = quest('right', [0, 0, 1, 0]);
+  const frame = (time, left, right) => nav.update({ time, pose: head,
+    input: sampleHolodeckControls({ inputSources: [left, right] }) });
+  frame(0, quest('left'), quest('right'));
+  const first = frame(20, moving, turning);
+  close(Math.hypot(first.x, first.z), .024);
+  for (const [time, axes] of [[40, [0, 0, NaN, -1]], [60, [0, 0, 1, Infinity]], [80, [0, 0, undefined, 0]]]) {
+    const held = frame(time, quest('left', axes), turning);
+    close(held.x, first.x); close(held.z, first.z);
+    assert.notEqual(held.yaw, first.yaw);
+  }
+  const restoredHeld = frame(100, moving, turning);
+  close(restoredHeld.x, first.x); close(restoredHeld.z, first.z);
+  const released = frame(120, quest('left'), turning);
+  const resumed = frame(140, moving, turning);
+  close(Math.hypot(resumed.x-released.x, resumed.z-released.z), .024);
+});
+
+test('already armed malformed right Touch axis clears turn and recenter while valid left keeps walking', () => {
+  const nav = createHolodeckLocomotion({ obstacles: [] }), head = pose();
+  const walking = quest('left', [0, 0, 0, -1]);
+  const frame = (time, right) => nav.update({ time, pose: head,
+    input: sampleHolodeckControls({ inputSources: [walking, right] }) });
+  nav.update({ time: 0, pose: head, input: sampleHolodeckControls({inputSources:[quest('left'),quest('right')]}) });
+  const first = frame(20, quest('right', [0, 0, 1, 0]));
+  close(first.yaw, -Math.PI / 100);
+  const bad = frame(40, quest('right', [0, 0, NaN, 0], {buttons:buttons(3)}));
+  close(bad.yaw, first.yaw);
+  close(Math.hypot(bad.x-first.x,bad.z-first.z), .024);
+  const held = frame(60, quest('right', [0, 0, 1, 0], {buttons:buttons(3)}));
+  close(held.yaw, bad.yaw);
+  close(Math.hypot(held.x-bad.x,held.z-bad.z), .024);
+  const neutralHeldReset = frame(80, quest('right', [0,0,0,0], {buttons:buttons(3)}));
+  close(neutralHeldReset.yaw, held.yaw);
+  close(Math.hypot(neutralHeldReset.x-held.x,neutralHeldReset.z-held.z), .024);
+  frame(100, quest('right'));
+  const deliberate = frame(120, quest('right',[0,0,1,0]));
+  close(deliberate.yaw, first.yaw-Math.PI/100);
+  assert.equal(frame(140, quest('right',[0,0,0,0],{buttons:buttons(3)})).state,'release-sticks');
+});
+
+test('both malformed Quest hands cannot mask an available standard pad or authorize motion', () => {
+  const invalid = [quest('left',[0,0,NaN,-1]),quest('right',[0,0,Infinity,0],{buttons:buttons(3)})];
+  assert.equal(sampleHolodeckControls({inputSources:invalid}).source,'none');
+  const validPad = sampleHolodeckControls({inputSources:invalid,gamepads:[xbox([0,-1,0,NaN])]});
+  assert.equal(validPad.source,'gamepad:0'); assert.equal(validPad.moveY,-1);
+  const activeRight = sampleHolodeckControls({inputSources:[invalid[0],quest('right',[NaN,Infinity,1,NaN],{buttons:[]})]});
+  assert.equal(activeRight.source,'xr');assert.equal(activeRight.moveY,0);assert.equal(activeRight.turn,1);
+  const activeLeft = sampleHolodeckControls({inputSources:[quest('left',[NaN,Infinity,0,-1]),invalid[1]]});
+  assert.equal(activeLeft.source,'xr');assert.equal(activeLeft.moveY,-1);assert.equal(activeLeft.turn,0);assert.equal(activeLeft.reset,false);
+});
+
+test('all malformed Touch hands drop the source and require a fresh neutral before held input resumes', () => {
+  const nav = createHolodeckLocomotion({obstacles:[]}), head=pose();
+  const frame=(time,...inputSources)=>nav.update({time,pose:head,input:sampleHolodeckControls({inputSources})});
+  frame(0,quest('left'),quest('right'));
+  const first=frame(20,quest('left',[0,0,0,-1]));
+  close(first.z,-.024);
+  const bad=frame(40,quest('left',[0,0,NaN,-1]),quest('right',[0,0,NaN,0]));
+  assert.equal(bad.state,'paused');close(bad.z,first.z);
+  close(frame(60,quest('left',[0,0,0,-1])).z,first.z);
+  assert.equal(frame(80,quest('left')).state,'ready');
+  close(frame(100,quest('left',[0,0,0,-1])).z,-.048);
+});
