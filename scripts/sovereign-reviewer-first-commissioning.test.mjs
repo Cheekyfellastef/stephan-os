@@ -585,3 +585,70 @@ test('Windows fixture-only machine release claim: process race, restart, lost AC
       assert.match(result.stdout,/^FIXTURE_ONLY_MACHINE_CLAIM_PROCESS_CONTROLS_PASSED\s*$/m);
     } finally{rmSync(dir,{recursive:true,force:true});}
   });
+
+test('actual reviewer gate successor binds request and offline source preparation without signing or authority',async()=>{
+  const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const blob=bytes=>createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+  const source=readFileSync(new URL('./sovereign-reviewer-first-commissioning.mjs',import.meta.url),'utf8');
+  const checkoutGate=readFileSync(new URL('./windows/confirm-sovereign-reviewer-first-install.ps1',import.meta.url));
+  // Repository fixtures can be CRLF on Windows; normalize only this source
+  // specimen, never actual bytes presented to the production release gate.
+  const gate=Buffer.from(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(checkoutGate).replaceAll('\r\n','\n'));
+
+  const prep=readFileSync(new URL('./prepare-reviewer-policy-pin.mjs',import.meta.url),'utf8');
+  const oldGateDigest='fd5d250c2cabf3166aae84aa5851002e858138409a0ae3f53624cdf9edfe1452';
+  const newGateDigest='7e4ab9fd173b8149cb62a56172605f2260e83b805c65f3e6e4492a38d2a83ded';
+  const oldProfile='175ae7736cb76d4c71a3b54b8b89f3ba423f74621535d87f9872ec19346b2ade';
+  const newProfile='02e199db82de0b09da74081cf79ddefedd11b193cc0a8e5c8cf0dbb0beb956fe';
+  assert.equal(hash(gate),newGateDigest);
+  assert.equal(blob(gate),'7f5e294870ee414aae98b42684b457c0bca618c1');
+  const gateText=gate.toString('utf8');
+  assert.equal(gateText.split(newProfile).length,2);
+  const priorGate=Buffer.from(gateText.replace(newProfile,oldProfile));
+  assert.equal(hash(priorGate),oldGateDigest);
+  assert.equal(blob(priorGate),'05b721102633aabe723c1e89404ed8959d180fc8');
+  assert.equal(blob(Buffer.from(source)),'ed57a7a05ccc3e5cc8921eea1d73ef518b31b5be');
+  assert.equal(source.split(newGateDigest).length,2);
+  const priorSource=source.replace(newGateDigest,oldGateDigest);
+  assert.equal(blob(Buffer.from(priorSource)),'9acbf2c8e6ffc46dd468c4d625162ed008aec63f');
+  // Exercise the actual production gate/request source unchanged; replace
+  // only the subsequent preparation boundary with an inert counted return.
+  // No live preflight, roster, signing, permit or native operation is called.
+  const isolated=async bytes=>{
+    const begin=bytes.indexOf('const gateDigest='),end=bytes.indexOf('export function issueFirstReleaseV1');
+    assert.ok(begin>=0&&end>begin);
+    const stub=`
+      const { createHash }=await import('node:crypto');
+      const check=(ok,code)=>{if(!ok)throw Error(code)};
+      const digest=b=>createHash('sha256').update(b).digest('hex');
+      const repository='fixture';const noAuthority={installationAuthority:false,qualified:false};
+      let preparationCalls=0; export const calls=()=>preparationCalls;
+      const prepareFirstCommissioningV1=()=>{preparationCalls++;return {packet:{},packetSha256:'a'.repeat(64)}};
+    `;
+    return import('data:text/javascript;base64,'+Buffer.from(stub+bytes.slice(begin,end)).toString('base64'));
+  };
+  const prior=await isolated(priorSource),current=await isolated(source);
+  const evidence=Buffer.from('synthetic evidence'),wrapper=Buffer.from('synthetic wrapper');
+  const packet={qualificationSha256:hash(evidence),artifactSha256:hash(wrapper),bytes:wrapper.length};
+  const ask=(mod,script)=>mod.firstReleaseRequestV1([],packet,'S-1-5-21-1-2-3-4',evidence,script,wrapper);
+  assert.equal(ask(prior,priorGate).installationAuthority,false);
+  assert.throws(()=>ask(prior,gate),/GATE_CHANGED/);
+  assert.equal(prior.calls(),1);
+  const request=ask(current,gate);
+  assert.equal(request.statement.gateDigest,newGateDigest);
+  assert.equal(request.installationAuthority,false);
+  assert.equal(request.qualified,false);
+  assert.throws(()=>ask(current,priorGate),/GATE_CHANGED/);
+  assert.throws(()=>ask(current,Buffer.concat([gate,Buffer.from(' ')])),/GATE_CHANGED/);
+  const rawCrlf=Buffer.from(gateText.replaceAll('\n','\r\n'));
+  assert.notEqual(hash(rawCrlf),newGateDigest);
+  assert.throws(()=>ask(current,rawCrlf),/GATE_CHANGED/);
+  assert.equal(current.calls(),1);
+  // Inspect the fixed offline source pin without generating, reading or
+  // accepting any key, or invoking its proposal function.
+  const pinned=prep.match(/\['scripts\/sovereign-reviewer-first-commissioning\.mjs', '([a-f0-9]{40})',/);
+  assert.equal(pinned?.[1],blob(Buffer.from(source)));
+  assert.equal(prep.includes('9acbf2c8e6ffc46dd468c4d625162ed008aec63f'),false);
+  assert.match(prep,/\['scripts\/windows\/ReviewerReleaseServiceV1\.cs', '94762f83c6b48c6adaa1c0594b8ca8d19c957bdf'/);
+  assert.match(source,/const policyModulus = '';/);
+});

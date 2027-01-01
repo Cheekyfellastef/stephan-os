@@ -584,3 +584,32 @@ test('actual sync writer retains scoped Governor obligation across advance, fetc
     git: fakeGit({ localBefore: C, remote: C, mergeBase: C }) });
   assert.equal((await readStatus(fx.workspaceRoot)).pendingRefresh, null);
 });
+
+test('uncommissioned reader obligation prevents legacy status writer from replacing either original record', async t => {
+  for (const scenario of ['sync', 'refresh', 'both']) {
+    const fx = await fixture(); t.after(() => rm(fx.root, { recursive: true, force: true }));
+    const directory = path.join(fx.workspaceRoot, 'status');
+    await mkdir(directory, { recursive: true });
+    const syncPath = path.join(directory, 'battle-bridge-github-sync-current.json');
+    const refreshPath = path.join(directory, 'post-sync-runtime-refresh-current.json');
+    const marker = { state: 'SOURCE_ONLY', liveVerified: false };
+    const sync = { schemaVersion: 'shared-agent-workspace-record.v1', kind: 'stephanos.shared_workspace.status',
+      statusId: 'battle-bridge-github-sync-current', classification: 'SYNC_NO_CHANGE',
+      localHeadBefore: B, remoteHeadObserved: B, pendingRefresh: null,
+      ...(scenario !== 'refresh' ? { readerDebt: marker } : {}) };
+    const refresh = { schemaVersion: 'shared-agent-workspace-record.v1', kind: 'stephanos.shared_workspace.status',
+      statusId: 'post-sync-runtime-refresh-current', beforeHead: A, afterHead: B, phase: 'complete',
+      classification: 'NO_RUNTIME_REFRESH_REQUIRED', finalVerdict: 'POST_SYNC_RUNTIME_REFRESH_PASS',
+      exactHeadProofOk: true, blocker: '', targetIds: [], resultTargets: [], changedPathCount: 1, noRuntimePathCount: 1,
+      unknownPathCount: 0, unsafePathCount: 0, openClawPathCount: 0, pluginHostActivationRequired: false,
+      ...(scenario !== 'sync' ? { readerSourceInstall: marker } : {}) };
+    await writeFile(syncPath, JSON.stringify(sync)); await writeFile(refreshPath, JSON.stringify(refresh));
+    const beforeSync = await readFile(syncPath), beforeRefresh = await readFile(refreshPath), git = fakeGit({ remote: B });
+    const result = await runBattleBridgeGitHubSync({ paths: fx.paths, expectedPaths: fx.paths, git });
+    assert.equal(result.ok, false); assert.equal(result.readerObligationHeld, true);
+    assert.equal(result.evaluation.classification, SYNC_CLASSIFICATIONS.BLOCKED_POST_SYNC_REFRESH_REQUIRED);
+    assert.equal(result.publication, null); assert.deepEqual(git.calls, []);
+    assert.deepEqual(await readFile(syncPath), beforeSync); assert.deepEqual(await readFile(refreshPath), beforeRefresh);
+    assert.doesNotMatch(JSON.stringify(result), /SOURCE_ONLY/);
+  }
+});

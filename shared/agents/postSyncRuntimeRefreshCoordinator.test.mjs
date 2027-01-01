@@ -13,6 +13,8 @@ import {
   projectPostSyncGovernorWatchdogRefusal,
   projectPostSyncTransitionWatchdogRefusal,
   projectPostSyncTransitionRefusalObservation,
+  projectPostSyncRemainingIgnitionObligationsV1,
+  projectIgnitionSettledRefreshEvidenceV1,
   reducePostSyncTargetFailureHistory as reduceTargetFailureHistory,
 } from './postSyncRuntimeRefreshCoordinator.mjs';
 import { collectPostSyncRefreshDebt, projectPostSyncSovereignRelayProof as projectSyncPolicyRelayProof }
@@ -3695,4 +3697,28 @@ test('Seed Canopy golden fixture-only adoption executes no runtime target', asyn
   assert.equal(result.ok, true);
   assert.deepEqual(result.results, []);
   assert.deepEqual(calls, []);
+});
+
+test('ignition cannot discard uncommissioned reader evidence from a generic settled proof', () => {
+  const refresh = { schemaVersion: 'shared-agent-workspace-record.v1', kind: 'stephanos.shared_workspace.status',
+    statusId: 'post-sync-runtime-refresh-current', beforeHead: A, afterHead: B, phase: 'complete',
+    classification: 'NO_RUNTIME_REFRESH_REQUIRED', finalVerdict: 'POST_SYNC_RUNTIME_REFRESH_PASS',
+    exactHeadProofOk: true, blocker: '', targetIds: [], resultTargets: [],
+    changedPathCount: 1, noRuntimePathCount: 1, unknownPathCount: 0, unsafePathCount: 0,
+    openClawPathCount: 0, spatialAdoptionPathCount: 0, spatialAdoptionRequired: false,
+    pluginHostActivationRequired: false, sovereignRelayRefreshRequired: false, governorRefreshRequired: false };
+  const sync = { schemaVersion: 'shared-agent-workspace-record.v1', kind: 'stephanos.shared_workspace.status',
+    statusId: 'battle-bridge-github-sync-current', classification: 'SYNC_NO_CHANGE',
+    localHeadBefore: B, remoteHeadObserved: B, pendingRefresh: null };
+  const witness = { schemaVersion: 'stephanos.ignition-settled-refresh.v1', sourceHead: B,
+    syncStatusRecord: sync, refreshCompletionRecord: refresh,
+    ancestry: [{ beforeHead: B, afterHead: A, ancestor: false }, { beforeHead: A, afterHead: B, ancestor: true }] };
+  assert.deepEqual(projectPostSyncRemainingIgnitionObligationsV1(refresh, B).remaining, []);
+  assert.ok(projectIgnitionSettledRefreshEvidenceV1(witness, B));
+  for (const key of ['readerDebt', 'readerDebtRequired', 'readerSourceInstall']) {
+    const marked = { ...refresh, [key]: { state: 'SOURCE_ONLY', liveVerified: false } };
+    assert.equal(projectPostSyncRemainingIgnitionObligationsV1(marked, B), null);
+    assert.equal(projectIgnitionSettledRefreshEvidenceV1({ ...witness, refreshCompletionRecord: marked }, B), null);
+    assert.equal(projectIgnitionSettledRefreshEvidenceV1({ ...witness, syncStatusRecord: { ...sync, [key]: true } }, B), null);
+  }
 });
