@@ -68,6 +68,15 @@ export function engineeringJournal(root) {
   return { put, read };
 }
 
+// A selected native message ID must name exactly one observed record. Do not
+// infer absence outside this bounded authenticated history or require IDs on
+// unrelated legacy rows. Repeated IDs cannot prove distinct input/effect/terminal.
+function uniqueObservedId(messages,selected) {
+  return id(selected) && messages.filter(m=>m?.__openclaw?.id===selected).length===1;
+}
+function uniqueObservedMessageId(messages,row) {
+  return uniqueObservedId(messages,row?.__openclaw?.id);
+}
 // Use only the authenticated gateway's history. A notification never selects a target.
 export function nativeEngineeringObservation(a, history) {
   const run = a.runId;
@@ -75,13 +84,13 @@ export function nativeEngineeringObservation(a, history) {
       (history.sessionKey !== undefined && history.sessionKey !== a.source.key) || !Array.isArray(history.messages)
       || 'regular-chat-' + fingerprint([a.source.key, a.source.id, a.requestId]) !== run) return null;
   const user = history.messages.filter(m => m.role === 'user' && m.__openclaw?.idempotencyKey === run + ':user');
-  if (user.length !== 1 || !id(user[0].__openclaw.id)) return null;
+  if (user.length !== 1 || !uniqueObservedMessageId(history.messages,user[0])) return null;
   const rows = history.messages.slice(history.messages.indexOf(user[0]) + 1);
   if (rows.some(m => m.role === 'user')) return null;
   const matches = rows.filter(m => m.__openclaw?.runId === run);
   const final = matches.at(-1);
   const terminal = m => m.role === 'assistant' && ['stop','error','aborted'].includes(m.stopReason);
-  if (!final || rows.at(-1) !== final || !terminal(final) || !id(final.__openclaw.id)
+  if (!final || rows.at(-1) !== final || !terminal(final) || !uniqueObservedMessageId(history.messages,final)
     || matches.filter(terminal).length !== 1
     || matches.some(m => m.role === 'assistant' && m.provider !== 'ollama')) return null;
   return { ...a, inputId: user[0].__openclaw.id, messageId: final.__openclaw.id,
@@ -432,7 +441,7 @@ export function nativeExecutionObservation(facts, history) {
       !id(facts.requestId) || !Array.isArray(history.messages)) return null;
   const runId = 'regular-chat-' + fingerprint([facts.target.key, facts.target.id, facts.requestId]);
   const users = history.messages.filter(m => m.role === 'user' && m.__openclaw?.idempotencyKey === runId + ':user');
-  if (users.length !== 1 || !id(users[0].__openclaw.id)) return null;
+  if (users.length !== 1 || !uniqueObservedMessageId(history.messages,users[0])) return null;
   const user = users[0];
   const prefix = 'ChatGPT bridge conversational message (request ' + encodeURIComponent(facts.requestId) +
     '; no new operator approval).\n';
@@ -445,11 +454,15 @@ export function nativeExecutionObservation(facts, history) {
   const pickup = rows.find(m => m.role === 'assistant' && m.stopReason === 'toolUse' &&
     id(m.__openclaw.id) && Array.isArray(m.content) && m.content.some(c => c.type === 'toolCall' && id(c.id)));
   if (!pickup) return proof;
+  if (!uniqueObservedMessageId(history.messages,pickup)) return null;
   proof.pickupId = pickup.__openclaw.id;
   const calls = pickup.content.filter(c => c.type === 'toolCall' && id(c.id) && id(c.name));
   const executed = rows.slice(rows.indexOf(pickup)+1).find(m => m.role === 'toolResult' &&
     m.isError === false && id(m.__openclaw.id) && calls.some(c => c.id === m.toolCallId && c.name === m.toolName));
-  if (executed) proof.executionId = executed.__openclaw.id;
+  if (executed) {
+    if (!uniqueObservedMessageId(history.messages,executed)) return null;
+    proof.executionId = executed.__openclaw.id;
+  }
   return proof;
 }
 
@@ -500,13 +513,14 @@ export function bindNativeEngineeringContinuationV1({ root, client, router, owne
     const h = await history(source,runId);
     if (h?.sessionId !== source.id || (h.sessionKey !== undefined && h.sessionKey !== source.key) || !Array.isArray(h.messages)) return result('RECONCILE');
     const users = h.messages.filter(m => m.role === 'user' && m.__openclaw?.idempotencyKey === runId+':user');
-    if (users.length !== 1) return result('RECONCILE');
+    if (users.length !== 1 || !uniqueObservedMessageId(h.messages,users[0])) return result('RECONCILE');
     const user = users[0];
     const rows = h.messages.slice(h.messages.indexOf(user)+1);
     if (rows.some(m => m.role === 'user' || m.__openclaw?.runId !== runId ||
         (m.role === 'assistant' && (m.provider !== 'ollama' || m.stopReason !== 'toolUse'))))
       return result('RECONCILE');
     const last = rows.at(-1) ?? user;
+    if (!uniqueObservedMessageId(h.messages,last)) return result('RECONCILE');
     const a = { ...attempt, inputId:user.__openclaw.id, messageId:last.__openclaw.id };
     const e = await owner.stopEvidence(a);
     const now = Date.now();
@@ -600,7 +614,9 @@ export function bindNativeEngineeringContinuationV1({ root, client, router, owne
     const terminal = h.messages.indexOf(terminals[0]);
     const native = nativeEngineeringObservation(attempt,{ ...h, messages:h.messages.slice(0,terminal+1) });
     if (!native || native.outcome !== reply.state || !Array.isArray(reply.replyMessageIds) ||
-        !reply.replyMessageIds.includes(native.messageId)) return result('RECONCILE');
+        !reply.replyMessageIds.includes(native.messageId) ||
+        !uniqueObservedId(h.messages,native.inputId) ||
+        !uniqueObservedId(h.messages,native.messageId)) return result('RECONCILE');
     const evidence = await owner.stopEvidence?.(native);
     if (evidence && evidence.terminal !== native.outcome) return result('RECONCILE');
     const outcome = evidence ? classifyEngineeringStop(native,evidence) : native.outcome;
