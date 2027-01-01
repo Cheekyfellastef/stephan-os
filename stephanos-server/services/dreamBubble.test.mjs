@@ -455,3 +455,23 @@ test('private qualification: no persistent state from optional diversity generat
   beforeRows:state.rows.length,afterRows:after.rows.length,typedRows:after.typed.length};
  console.log('PRIVATE_STATE_FINGERPRINT '+JSON.stringify(summary));
 });
+
+test('final admission timestamp owns the exact saved half-hour slot and timing report',async()=>{
+ const boundary=Date.parse('2026-12-28T12:30:00.000Z'),pre=boundary-1,head='a'.repeat(40),period=1800000;
+ const opts={file:':memory:',head,signal:new AbortController().signal,check:async()=>snapshot(pre)};
+ let calls=0;
+ const saved=await collectWithTiming({...opts,now:()=>++calls<=4?pre:boundary});
+ assert.match(saved.verdict,/^saved /);assert(saved.saveTiming);
+ assert.equal(saved.saveTiming.createdAtUtc,new Date(pre).toISOString());
+ assert.equal(saved.saveTiming.dreamId,'DB-3790-'+Math.floor(Date.parse(saved.saveTiming.createdAtUtc)/period));
+ assert.ok(dreamSaveTimingForCurrentReport(saved.saveTiming,{matching:1,latest:pre},'SAVED',head));
+ assert.equal(calls,3);
+ calls=0;
+ const crossed=await collectWithTiming({...opts,now:()=>++calls<=2?pre:boundary});
+ assert.equal(crossed.verdict,'held');assert.equal(crossed.saveTiming,null);
+ let checks=0;
+ const lost=await collectWithTiming({...opts,now:()=>pre,check:async()=>++checks===1?snapshot(pre):null});
+ assert.equal(lost.verdict,'held');assert.equal(lost.saveTiming,null);
+ const ordinary=await collectWithTiming({...opts,now:()=>pre});
+ assert.match(ordinary.verdict,/^saved /);assert.equal(ordinary.saveTiming.createdAtUtc,new Date(pre).toISOString());
+});
