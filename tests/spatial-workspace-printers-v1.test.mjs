@@ -316,7 +316,6 @@ test('factory catwalk guard geometry preserves metric height, connected posts an
 // Exact CPU geometry and closed-car model only: no GPU, boarding or actual cargo.
 test('factory freight platform and closed landing guards match emitted solid geometry and bounded Y-only movement',()=>{
 
-  const source=readFileSync(new URL('../apps/spatial-bridge/holodeck-room-v1.mjs',import.meta.url),'utf8');
   const options={gateRoomPreview:true,manufacturingUnifiedSourcePreview:true},g=createManufacturingUnifiedGeometry(),stat=createHolodeckRoomGeometry(options),dyn=createHolodeckRoomGeometry({...options,freightCarDynamic:true});
   const eq=(a,b)=>Math.abs(a-b)<2e-5;
   const sameBox=(a,b)=>a.length===b.length&&a.every((x,i)=>eq(x,b[i]));
@@ -336,13 +335,53 @@ test('factory freight platform and closed landing guards match emitted solid geo
   // The expected guard span is independently derived from the shaft center,
   // not the source guard's own bounds. A too-narrow emitted guard cannot pass.
   for(const [i,level] of [LOWER,UPPER].entries()){const expected=[x-1.8,level,N-.08,x+1.8,level+1.1,N];assert.ok(sameBox(guards[i].bounds,expected),'Full closed guard must cover the independent 3.60m door aperture');verifyClosedFaces(selectFaces(dyn.solidPositions,expected),expected);}
-  const from=source.indexOf('  function updateFreightCar(height){'),to=source.indexOf('  const roomArrays=',from);assert.ok(from>=0&&to>from);
-  let captured=null,calls=0;const freightBatch={base,updated:base.slice(),height:LOWER,Position:{id:'test-only'}};
-  const sink={ARRAY_BUFFER:1,bindBuffer(t,h){assert.equal(h,freightBatch.Position)},bufferSubData(t,o,v){assert.equal(o,0);assert.equal(v.length,108);captured=v.slice();calls++}};
-  const update=new Function('freightBatch','unifiedMode','closedManufacturingPlatformBounds','closedFreightPlatformBounds','MANUFACTURING_FLOOR','gl',source.slice(from,to)+'\nreturn updateFreightCar;')(freightBatch,true,closedManufacturingPlatformBounds,()=>{throw Error('legacy path')},LOWER,sink);
-  function inspectHeight(y){let prev=calls;update(y);let v=freightBatch.updated;assert.ok(sameBox(bounds(v),closedManufacturingPlatformBounds(y)));for(let i=0;i<v.length;i++)assert.equal(v[i],i%3===1?Math.fround(base[i]+y-LOWER):base[i]);if(calls!==prev)assert.deepEqual(captured,v);}
+  // Drive the actual public renderer entry point; bind the exact freight
+  // position handle allocated once with DYNAMIC_DRAW, not an extracted function.
+  const tracked=createTrackedGl(),{gl,resources}=tracked;
+  gl.ELEMENT_ARRAY_BUFFER='ELEMENT_ARRAY_BUFFER';gl.UNSIGNED_SHORT='UNSIGNED_SHORT';
+  let boundArray=null,boundElement=null,freightPosition=null,captured=null,calls=0,initialUploads=0;
+  const indicesByHandle=new Map(),originalBind=gl.bindBuffer,originalData=gl.bufferData;
+  gl.bindBuffer=(target,handle)=>{
+    if(target===gl.ARRAY_BUFFER)boundArray=handle;
+    if(target===gl.ELEMENT_ARRAY_BUFFER)boundElement=handle;
+    originalBind(target,handle);
+  };
+  gl.bufferData=(target,data,usage)=>{
+    if(target===gl.ARRAY_BUFFER&&freightPosition&&boundArray===freightPosition)
+      assert.fail('Freight position data store must never be reinitialized');
+    if(target===gl.ARRAY_BUFFER&&usage===gl.DYNAMIC_DRAW&&data instanceof Float32Array&&data.length===base.length&&data.every((v,i)=>v===base[i])){
+      assert.equal(initialUploads,0,'single actual freight position allocation');
+      assert.ok(boundArray);freightPosition=boundArray;initialUploads++;captured=data.slice();
+    }
+    if(target===gl.ELEMENT_ARRAY_BUFFER){assert.ok(boundElement);assert.ok(data instanceof Uint16Array);indicesByHandle.set(boundElement,data);}
+    originalData(target,data,usage);
+  };
+  gl.bufferSubData=(target,offset,data)=>{
+    assert.equal(target,gl.ARRAY_BUFFER);assert.equal(offset,0);
+    assert.ok(boundArray&&resources.buffers.includes(boundArray));assert.ok(ArrayBuffer.isView(data));
+    if(boundArray===freightPosition){assert.equal(data.length,108);captured=data.slice();calls++;}
+  };
+  // The unified preview also submits indexed canopy triangles. The test's
+  // existing array-draw mock remains unchanged; validate index binding here.
+  gl.drawElements=(primitive,count,type,offset)=>{
+    assert.equal(primitive,gl.TRIANGLES);assert.equal(type,gl.UNSIGNED_SHORT);assert.equal(offset,0);
+    const data=indicesByHandle.get(boundElement);assert.ok(data&&data.length===count&&count%3===0);
+  };
+  const renderer=createHolodeckRoomRenderer({gl,...options});
+  assert.equal(initialUploads,1);assert.ok(resources.buffers.includes(freightPosition));
+  assert.deepEqual(renderer.geometry.freightCar.solidPositions,base);
+  const bufferCount=resources.buffers.length;
+  function inspectHeight(y){
+    const previous=calls;tracked.calls.length=0;renderer.drawPreview({freightHeight:y});
+    assert.ok(calls===previous||calls===previous+1,'at most one position update per rendered frame');
+    assert.equal(resources.buffers.length,bufferCount,'no new buffer allocation during freight movement');
+    assert.equal(initialUploads,1);const v=captured;
+    assert.ok(sameBox(bounds(v),closedManufacturingPlatformBounds(y)));
+    for(let i=0;i<v.length;i++)assert.equal(v[i],i%3===1?Math.fround(base[i]+y-LOWER):base[i]);
+    assert.deepEqual(tracked.calls.filter(c=>c[0]==='positionDraw'&&c[1]===freightPosition).map(c=>c.slice(2)),[[gl.TRIANGLES,0,36]],'actual freight buffer drawn once per normal preview frame');
+  }
   const demo=createClosedManufacturingFreightDemo();function guardState(s){assert.ok(s.guardsClosed&&!s.boardingEnabled);assert.ok(Number.isFinite(s.height)&&s.height>=LOWER&&s.height<=UPPER);}
   guardState(demo.snapshot());inspectHeight(LOWER);assert.equal(demo.request(1),true);for(let i=0;i<600;i++){assert.equal(demo.advance(.02),true);let s=demo.snapshot();guardState(s);inspectHeight(s.height)}assert.equal(demo.snapshot().height,UPPER);assert.equal(demo.request(0),true);for(let i=0;i<600;i++){assert.equal(demo.advance(.02),true);let s=demo.snapshot();guardState(s);inspectHeight(s.height)}assert.equal(demo.snapshot().height,LOWER);assert.deepEqual(base,baseCopy);assert.equal(calls,400); // model tick 0.02s scaled threefold: 1200 calls, 400 changed heights
-  assert.throws(()=>guardState({...demo.snapshot(),guardsClosed:false}));assert.throws(()=>guardState({...demo.snapshot(),boardingEnabled:true}));assert.throws(()=>update(UPPER+.001));assert.throws(()=>verifyClosedFaces(base.slice(0,-9),b));let shifted=base.slice();shifted[0]+=.01;assert.throws(()=>verifyClosedFaces(shifted,b));
+  assert.throws(()=>guardState({...demo.snapshot(),guardsClosed:false}));assert.throws(()=>guardState({...demo.snapshot(),boardingEnabled:true}));const callsBeforeInvalid=calls,uploadedBeforeInvalid=captured.slice();tracked.calls.length=0;assert.throws(()=>renderer.drawPreview({freightHeight:UPPER+.001}));assert.equal(calls,callsBeforeInvalid);assert.deepEqual(captured,uploadedBeforeInvalid);assert.equal(tracked.calls.filter(c=>c[0]==='positionDraw').length,0);renderer.dispose();assert.deepEqual(new Set(tracked.calls.filter(c=>c[0]==='deleteBuffer').map(c=>c[1])),new Set(resources.buffers));assert.throws(()=>verifyClosedFaces(base.slice(0,-9),b));let shifted=base.slice();shifted[0]+=.01;assert.throws(()=>verifyClosedFaces(shifted,b));
 
 });
