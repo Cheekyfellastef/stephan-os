@@ -26,6 +26,8 @@ const groups = [
 const canonicalHistory = [];
 const PENDING_KEY = 'stephanos.ai.pending-turn.v1';
 let pendingDraft = null;
+let composerRevision = 0;
+let pendingComposerOwner = null;
 let selected = agents[0];
 let busy = false;
 let currentSessionId = null; // For conversation memory
@@ -45,6 +47,28 @@ const memoryStatus = $('memoryStatus');
 const reloadThread = $('reloadThread');
 const releaseDraft = $('releaseDraft');
 const stephanosAiMemory = $('stephanosAiMemory'); // Memory indicator
+
+function composerSnapshot() {
+  return { revision: composerRevision, text: prompt.value, targetId: selected.id };
+}
+function composerStillOwned(snapshot) {
+  return !!snapshot && snapshot.revision === composerRevision
+    && snapshot.text === prompt.value && snapshot.targetId === selected.id;
+}
+function setComposerText(text) {
+  prompt.value = text;
+  composerRevision++;
+  autoGrow();
+}
+function associatePendingComposer(draft, snapshot) {
+  pendingComposerOwner = { requestId: draft.requestId, ...snapshot };
+}
+function updateOwnedPendingComposer(draft, text) {
+  if (!draft || pendingComposerOwner?.requestId !== draft.requestId || !composerStillOwned(pendingComposerOwner)) return false;
+  if (prompt.value !== text) setComposerText(text);
+  associatePendingComposer(draft, composerSnapshot());
+  return true;
+}
 
 function historyFor(_id) {
   return canonicalHistory;
@@ -149,9 +173,9 @@ async function loadCanonicalThread() {
     canonicalHistory.splice(0, canonicalHistory.length, ...turns.map(translateTurn), ...controlCards);
     if (pendingDraft?.turnId && turns.some(turn =>
       turn.turnId === pendingDraft.turnId && turn.senderParticipantId === 'operator')) {
+      updateOwnedPendingComposer(pendingDraft, '');
       writePendingDraft(null);
-      prompt.value = '';
-      autoGrow();
+      pendingComposerOwner = null;
     }
     memoryStatus.dataset.state = pendingDraft ? 'checking' : 'reachable';
     memoryStatus.textContent = pendingDraft
@@ -249,6 +273,7 @@ function updateNavSelection() {
 }
 
 function selectTarget(item, { focus = false } = {}) {
+  if (selected.id !== item.id) composerRevision++;
   selected = item;
   updateNavSelection();
   $('routeLabel').textContent = 'Canonical AI route';
@@ -352,35 +377,44 @@ async function send(text) {
     return;
   }
 
-  // Load memory context based on message content
-  await loadMemoryContextForMessage(clean);
-
-  // Acquire UI single-flight before await to prevent duplicate dispatch.
+  // Capture the displayed target and acquire single-flight before any asynchronous preparation.
+  const activeTarget = selected;
+  const submittedComposer = composerSnapshot();
   busy = true;
   sendButton.disabled = true;
-  const activeTarget = selected;
   const history = historyFor(activeTarget.id);
   let draft = null;
+  let memoryReady = false;
+  let queryStarted = false;
 
   try {
+    try {
+      await loadMemoryContextForMessage(clean);
+      memoryReady = true;
+    } catch {
+      memoryStatus.dataset.state = 'unavailable';
+      memoryStatus.textContent = 'Unable to prepare message · nothing sent';
+      return;
+    }
     draft = await createPendingDraft(clean, activeTarget.label);
     writePendingDraft(draft);
+    if (submittedComposer.text.trim() === clean) associatePendingComposer(draft, submittedComposer);
 
     // Save user message to persistent memory
     saveToMemory('user', clean);
 
     history.push({ role: 'user', text: clean, turnId: draft.turnId });
     renderMessages({ forceBottom: true });
-    prompt.value = '';
-    autoGrow();
+    updateOwnedPendingComposer(draft, '');
     showPendingStatus();
-    $('routeLabel').textContent = `Routing to ${activeTarget.label}…`;
+    if (selected.id === activeTarget.id) $('routeLabel').textContent = `Routing to ${activeTarget.label}…`;
 
     // Build context-enhanced message if we have memory
     const enhancedMessage = activeMemoryContext && activeMemoryContext.hasPreviousContext
       ? `\n\n[MEMORY CONTEXT - Internal Reference]\nRelevant past conversations loaded: ${activeMemoryContext.messages.length} entries\nUser preferences and decisions: ${JSON.stringify(activeMemoryContext.userPreferences)}\n\nCurrent message: ${clean}`
       : clean;
 
+    queryStarted = true;
     const result = await queryStephanosAI({
       requestId: draft.requestId,
       messages: [{ role: 'user', content: enhancedMessage }],
@@ -428,6 +462,14 @@ async function send(text) {
     lastRouteResults.set(activeTarget.id, result);
     noteRouteTruth(result, activeTarget.id);
   } catch (error) {
+    if (!queryStarted) {
+      if (pendingDraft && draft?.requestId === pendingDraft.requestId) updateOwnedPendingComposer(pendingDraft, pendingDraft.text);
+      memoryStatus.dataset.state = 'unavailable';
+      memoryStatus.textContent = pendingDraft
+        ? 'Message not dispatched · draft retained'
+        : 'Unable to prepare message · nothing sent';
+      return;
+    }
     history.push({
       role: 'assistant',
       author: 'Route status',
@@ -444,12 +486,13 @@ async function send(text) {
   } finally {
     busy = false;
     sendButton.disabled = false;
-    if (selected.id === activeTarget.id) renderMessages({ forceBottom: true });
-    const recovered = await loadCanonicalThread();
-    if (!recovered && pendingDraft) {
-      prompt.value = pendingDraft.text;
-      autoGrow();
-      showPendingStatus();
+    if (memoryReady && queryStarted) {
+      if (selected.id === activeTarget.id) renderMessages({ forceBottom: true });
+      const recovered = await loadCanonicalThread();
+      if (!recovered && pendingDraft && pendingDraft.requestId === draft?.requestId) {
+        updateOwnedPendingComposer(pendingDraft, pendingDraft.text);
+        showPendingStatus();
+      }
     }
     if (window.matchMedia?.('(pointer: fine)')?.matches) prompt.focus();
   }
@@ -465,9 +508,9 @@ composer.addEventListener('submit', (event) => {
   send(prompt.value);
 });
 
-prompt.addEventListener('input', autoGrow);
+prompt.addEventListener('input', () => { composerRevision++; autoGrow(); });
 prompt.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' && !event.shiftKey) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
     send(prompt.value);
   }
@@ -477,8 +520,7 @@ document.querySelectorAll('[data-prompt]').forEach((button) => {
   button.addEventListener('click', () => {
     const target = agents.find(item => item.id === button.dataset.controlTarget);
     if (target) selectTarget(target);
-    prompt.value = button.dataset.prompt || '';
-    autoGrow();
+    setComposerText(button.dataset.prompt || '');
     prompt.focus();
   });
 });
@@ -500,8 +542,10 @@ selectTarget(selected);
 pendingDraft = readPendingDraft();
 if (pendingDraft) {
   releaseDraft.hidden = false;
-  prompt.value = pendingDraft.text;
-  autoGrow();
+  if (!prompt.value) {
+    setComposerText(pendingDraft.text);
+    associatePendingComposer(pendingDraft, composerSnapshot());
+  }
   showPendingStatus();
 }
 reloadThread?.addEventListener('click', () => { void loadCanonicalThread(); });
@@ -509,12 +553,12 @@ releaseDraft?.addEventListener('click', () => {
   if (!pendingDraft || busy) return;
   const approved = window.confirm('The turn has not been confirmed in the canonical thread. Allow a new send? This may duplicate a turn if the backend received it.');
   if (!approved) return;
-  const text = pendingDraft.text;
+  const restored = updateOwnedPendingComposer(pendingDraft, pendingDraft.text);
   writePendingDraft(null);
-  prompt.value = text;
-  autoGrow();
+  pendingComposerOwner = null;
   memoryStatus.dataset.state = 'unavailable';
-  memoryStatus.textContent = 'Draft released · verify before resend';
+  memoryStatus.textContent = restored ? 'Draft released · verify before resend'
+    : 'Draft released · newer composer text preserved · verify before resend';
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && !busy) void loadCanonicalThread();

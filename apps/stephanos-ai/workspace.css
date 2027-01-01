@@ -109,3 +109,5 @@ color: var(--muted);
 border-color: rgba(142, 162, 200, .2);
 }
 .stephanos-ai-memory[hidden]{display:none}
+
+.dictation-note{position:relative;margin:4px 8px 8px;font-size:11px;line-height:1.4;color:#9fb6d8;overflow-wrap:anywhere}
