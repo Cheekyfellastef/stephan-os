@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -593,4 +595,92 @@ test('existing failed inspection preserves one explicit unknown measurement, not
     assert.equal(probes, 1);
     assert.deepEqual((await readCurrentStatus(paths)).inspectWmiMeasurements, [null]);
   });
+});
+
+test('actual PowerShell pure Mission Worker WMI caller measurement has bounded honest outcomes', async t => {
+  const source = (await readFile(new URL('./windows/probe-mission-orchestrator-worker-watchdog.ps1', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  const start = 'function Get-WorkerWmiCallerCpuMillisecondsV1 {';
+  const end = 'function Get-CanonicalTrackedSourceAssessment {';
+  assert.equal(source.split(start).length, 2);
+  assert.equal(source.split(end).length, 2);
+  assert.ok(source.indexOf(start) < source.indexOf(end));
+  const helpers = source.slice(source.indexOf(start), source.indexOf(end));
+  // Execution is limited to the exact independently inspected helper bytes.
+  assert.equal(createHash('sha1').update(`blob ${Buffer.byteLength(helpers)}\0`).update(helpers).digest('hex'),
+    'b035c42d26dabf2b0a3eb8b2252a08f9a2f3b7ac');
+  // Never execute the watchdog entry point, invoke WMI, start a task, or touch
+  // the real workspace. Only the three fixed helper definitions run here.
+  assert.deepEqual([...helpers.matchAll(/^function ([^ ]+) \{/gm)].map(m => m[1]), [
+    'Get-WorkerWmiCallerCpuMillisecondsV1',
+    'New-WorkerWmiQueryMeasurementV1',
+    'Complete-WorkerWmiQueryMeasurementV1',
+  ]);
+  assert.doesNotMatch(helpers, /Get-CimInstance|Start-ScheduledTask|Start-Process|Invoke-Expression/);
+  const fixture = [
+    "$ErrorActionPreference = 'Stop'",
+    'Set-StrictMode -Version Latest',
+    helpers,
+    "$script:cpuValue = [double]100",
+    '$script:throwCpu = $false',
+    '$script:cpuCalls = 0',
+    '$script:checks = 0',
+    'function Get-WorkerWmiCallerCpuMillisecondsV1 {',
+    '  $script:cpuCalls++',
+    "  if ($script:throwCpu) { throw 'fixture CPU failure' }",
+    '  return $script:cpuValue',
+    '}',
+    'function Check([bool]$condition, [string]$name) {',
+    '  if (-not $condition) { throw "failed: $name" }',
+    '  $script:checks++',
+    '}',
+    'function Sample([double]$elapsed, [double]$cpu) {',
+    '  return [pscustomobject]@{ clock = [pscustomobject]@{ Elapsed = [pscustomobject]@{ TotalMilliseconds = $elapsed } }; cpuMilliseconds = $cpu }',
+    '}',
+    'function IsUnavailable($r) {',
+    "  return ($r.queryAttempted -eq $true -and $r.status -eq 'UNAVAILABLE' -and $null -eq $r.elapsedMilliseconds -and $null -eq $r.selfCpuMilliseconds)",
+    '}',
+    '$s = New-WorkerWmiQueryMeasurementV1',
+    "Check ($null -ne $s -and $s.cpuMilliseconds -eq 100 -and $s.clock -is [Diagnostics.Stopwatch]) 'start'",
+    '$script:cpuValue = [double]112.34567',
+    '$r = Complete-WorkerWmiQueryMeasurementV1 (Sample 23.45678 100) $true',
+    "Check ($r.status -eq 'AVAILABLE' -and $r.elapsedMilliseconds -eq 23.457 -and $r.selfCpuMilliseconds -eq 12.346) 'rounded positive'",
+    "Check ($r.schemaVersion -eq 'stephanos.worker-watchdog-wmi-query-measurement.v1' -and $r.scope -eq 'one-existing-inspect-wmi-query-caller' -and $r.excludesChildAndWmiProviderCpu -eq $true -and $r.wholeMachineCpuMeasured -eq $false -and $r.cpuSavingsProven -eq $false) 'scope'",
+    '$script:cpuValue = [double]100',
+    '$r = Complete-WorkerWmiQueryMeasurementV1 (Sample 1 100) $true',
+    "Check ($r.status -eq 'AVAILABLE' -and $r.selfCpuMilliseconds -eq 0) 'zero CPU valid'",
+    '$beforeCalls = $script:cpuCalls',
+    '$r = Complete-WorkerWmiQueryMeasurementV1 $null $false',
+    "Check ($r.status -eq 'NOT_ATTEMPTED' -and $r.queryAttempted -eq $false -and $null -eq $r.elapsedMilliseconds -and $null -eq $r.selfCpuMilliseconds -and $beforeCalls -eq $script:cpuCalls) 'no query'",
+    "Check (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 $null $true)) 'missing start'",
+    "Check (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 (Sample 0.0001 100) $true)) 'rounded zero elapsed'",
+    "Check (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 (Sample -1 100) $true)) 'negative elapsed'",
+    "Check (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 (Sample ([double]::NaN) 100) $true)) 'NaN elapsed'",
+    '$script:cpuValue = [double]99',
+    "Check (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 (Sample 1 100) $true)) 'negative CPU delta'",
+    '$script:cpuValue = [double]::PositiveInfinity',
+    "Check (($null -eq (New-WorkerWmiQueryMeasurementV1)) -and (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 (Sample 1 100) $true))) 'invalid CPU'",
+    '$script:throwCpu = $true',
+    "Check (($null -eq (New-WorkerWmiQueryMeasurementV1)) -and (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 (Sample 1 100) $true))) 'throwing CPU'",
+    'Write-Output ("PASS:" + $script:checks)',
+  ].join('\n');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'worker-wmi-pure-'));
+  try {
+    const fixturePath = path.join(root, 'measurement-fixture.ps1');
+    await writeFile(fixturePath, fixture, 'utf8');
+    const executable = process.platform === 'win32' ? CANONICAL_WINDOWS_POWERSHELL : 'pwsh';
+    const child = spawnSync(executable, ['-NoProfile', '-NonInteractive', '-File', fixturePath], {
+      cwd: root, encoding: 'utf8', shell: false, windowsHide: true, timeout: 15_000,
+    });
+    // The maintained Actions job already requires pwsh to parse the Windows
+    // sources. Missing PowerShell there is a test failure, never a quiet skip.
+    if (child.error?.code === 'ENOENT' && process.env.GITHUB_ACTIONS !== 'true') {
+      t.skip('PowerShell is not installed in this non-hosted developer environment');
+      return;
+    }
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr || child.stdout);
+    assert.match(child.stdout.trim(), /^PASS:12$/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
