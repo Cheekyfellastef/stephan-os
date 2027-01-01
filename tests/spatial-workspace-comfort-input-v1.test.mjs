@@ -254,13 +254,17 @@ test('recentring changes horizontal placement without losing or accumulating eit
   h.comfort.setMode('standing'); h.comfort.setHeightOffset(-0.1);
   const locomotion = createHolodeckLocomotion({ comfort: h.comfort });
   const head = poseAt([0.6, 1.2, 0.4], [0, Math.sin(0.2), 0, Math.cos(0.2)]);
-  const input = { source: 'gamepad:0', label: 'Xbox', moveX: 0, moveY: 0, turn: 0, reset: false };
+  const sample = (pressed) => {
+    const pad = { mapping: 'standard', connected: true, index: 0, axes: [0, 0, 0, 0], buttons: buttons() };
+    pad.buttons[11].pressed = pressed; pad.buttons[11].value = pressed ? 1 : 0;
+    return sampleHolodeckControls({ gamepads: [pad] });
+  };
   let time = 0;
   for (let cycle = 0; cycle < 3; cycle++) {
     for (const [mode, height] of [['seated', 0.45], ['standing', -0.1]]) {
       h.comfort.setMode(mode);
-      locomotion.update({ time: time += 16, pose: head, input });
-      const nav = locomotion.update({ time: time += 16, pose: head, input: { ...input, reset: true } });
+      locomotion.update({ time: time += 16, pose: head, input: sample(false) });
+      const nav = locomotion.update({ time: time += 16, pose: head, input: sample(true) });
       const world = trackedPose(head, nav);
       close(world.position[0], 0); close(world.position[2], 0);
       close(world.position[1], 1.2 + height); close(nav.y, height);

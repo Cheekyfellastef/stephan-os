@@ -80,16 +80,16 @@ function singleEntryZip({ payload = '{"ready":true}', fileName = ARTIFACT_FILE, 
 const repository='Cheekyfellastef/stephan-os',prefix='/repos/'+repository;
 const clean={schemaVersion:'stephanos.independent-security-analysis.v1',findings:[],counts:{P0:0,P1:0,P2:0},verdict:'clean',proofRefs:['proofs/diff/complete'],finalVerdict:'INDEPENDENT_SECURITY_REVIEW_CLEAN'};
 const bootstrap={...clean, findings:[{severity:'P0',code:'approval-boundary-v2-self-change-requires-qualified-review',summary:'Approval boundary requires protected bootstrap.',path:'shared/agents/operatorMergeApprovalGate.mjs'}],counts:{P0:1,P1:0,P2:0},verdict:'findings',finalVerdict:'INDEPENDENT_SECURITY_REVIEW_FINDINGS'};
-function fixture({analysis=clean,prNumber=1600,branch='fix/existing-owner',mutateRun,mutateList,zipOverride,payloadOverride}={}) {
+function fixture({analysis=clean,prNumber=1600,branch='fix/existing-owner',mutateRun,mutateJobs,mutateList,zipOverride,payloadOverride}={}) {
   const sourceHead='a'.repeat(40),baseSha='b'.repeat(40),workflowRunId=67890,workflowRunAttempt=2,artifactId=24680,workflowId=6789;
   const artifact=buildIndependentReviewArtifact({repository,prNumber,branch,sourceHead,baseSha,workflowRunId,workflowRunAttempt,createdAtUtc:'2026-07-31T00:00:00.000Z',analysis});
   const archive=zipOverride??singleEntryZip({payload:JSON.stringify(payloadOverride?.(artifact)??artifact)}).archive;
   const digest='sha256:'+createHash('sha256').update(archive).digest('hex');
   const id={repository,prNumber,branch,sourceHead,baseSha,independentReviewWorkflowRunId:workflowRunId,independentReviewWorkflowRunAttempt:workflowRunAttempt,independentReviewArtifactId:artifactId,independentReviewArtifactDigest:digest,independentReviewPayloadSha256:artifact.payloadSha256};
-  const run={id:workflowRunId,run_attempt:workflowRunAttempt,workflow_id:workflowId,name:independentReviewWorkflowDispatchRunNameV1({prNumber,sourceHead,handoffBindingSha256:'legacy-pull-request-target'}),path:INDEPENDENT_REVIEW_WORKFLOW_PATH,event:'pull_request_target',repository:{full_name:repository,id:1179385578},status:'completed',conclusion:'success',display_title:independentReviewWorkflowDispatchRunNameV1({prNumber,sourceHead,handoffBindingSha256:'legacy-pull-request-target'}),pull_requests:[{number:prNumber,head:{sha:sourceHead,ref:branch},base:{sha:baseSha,ref:'main'}}]};
+  const run={id:workflowRunId,run_attempt:workflowRunAttempt,workflow_id:workflowId,name:independentReviewWorkflowDispatchRunNameV1({prNumber,sourceHead,handoffBindingSha256:'legacy-pull-request-target'}),path:INDEPENDENT_REVIEW_WORKFLOW_PATH,event:'pull_request_target',repository:{full_name:repository,id:1179385578},head_repository:{full_name:repository,id:1179385578},head_sha:sourceHead,head_branch:branch,status:'completed',conclusion:'success',display_title:independentReviewWorkflowDispatchRunNameV1({prNumber,sourceHead,handoffBindingSha256:'legacy-pull-request-target'}),pull_requests:[{number:prNumber,head:{sha:sourceHead,ref:branch,repo:{id:1179385578}},base:{sha:baseSha,ref:'main',repo:{id:1179385578}}}]};
   mutateRun?.(run);
-  const jobs=[{name:INDEPENDENT_REVIEW_JOB,run_attempt:workflowRunAttempt,run_url:'https://api.github.com'+prefix+'/actions/runs/'+workflowRunId,status:'completed',conclusion:'success'}];
-  const listed={totalCount:1,items:[{id:artifactId,name:independentReviewArtifactName(workflowRunId,workflowRunAttempt),size_in_bytes:archive.length,expired:false,digest,workflow_run:{id:workflowRunId}}]};mutateList?.(listed);
+  const jobs=[{id:12345,run_id:workflowRunId,name:INDEPENDENT_REVIEW_JOB,run_attempt:workflowRunAttempt,head_sha:sourceHead,run_url:'https://api.github.com'+prefix+'/actions/runs/'+workflowRunId,status:'completed',conclusion:'success'}];mutateJobs?.(jobs);
+  const listed={totalCount:1,items:[{id:artifactId,name:independentReviewArtifactName(workflowRunId,workflowRunAttempt),size_in_bytes:archive.length,expired:false,digest,workflow_run:{id:workflowRunId,repository_id:1179385578,head_repository_id:1179385578,head_branch:branch,head_sha:sourceHead}}]};mutateList?.(listed);
   const calls=[];
   const reader={
     async apiCollection(path,key){calls.push(path);if(path===prefix+'/actions/workflows'&&key==='workflows')return {items:[{id:workflowId,name:INDEPENDENT_REVIEW_WORKFLOW_NAME,path:INDEPENDENT_REVIEW_WORKFLOW_PATH,state:'active'}]};if(path===prefix+'/actions/runs/'+workflowRunId+'/attempts/'+workflowRunAttempt+'/jobs?filter=all'&&key==='jobs')return {items:jobs};if(path===prefix+'/actions/runs/'+workflowRunId+'/artifacts'&&key==='artifacts')return listed;throw Error('unexpected collection');},
@@ -204,4 +204,120 @@ test('strict evidence refuses raw run/attempt/PR identifier coercions before art
   assert.equal(strict.calls.length,3);
   assert.ok(!strict.calls.some(path=>path.endsWith('/artifacts')||path.endsWith('/zip')));
  }
+});
+
+test('strict raw PR repositories, workflow head and exact job context must precede listing or archive',async()=>{
+ const missingOrWrong=[undefined,null,'1179385578',1179385579];
+ const runVariants=[...missingOrWrong.flatMap(value=>[
+  r=>{r.pull_requests[0].head.repo={id:value}},
+  r=>{r.pull_requests[0].base.repo={id:value}},
+  r=>{r.head_repository={id:value}},
+ ]),r=>{delete r.pull_requests[0].head.repo},r=>{delete r.pull_requests[0].base.repo},r=>{delete r.head_repository},
+ ...[undefined,null,42,'f'.repeat(39),'A'.repeat(40)].map(value=>r=>{r.head_sha=value}),
+ ...[undefined,null,'','  raw','raw\nbranch',42].map(value=>r=>{r.head_branch=value})];
+ for(const mutateRun of runVariants){
+  const legacy=fixture({mutateRun});
+  assert.equal((await readSelectedReviewRunV1(legacy.context,legacy.id,legacy.reader)).workflowValidation.valid,true);
+  const f=fixture({mutateRun});
+  await assert.rejects(()=>readStrictSelectedIndependentReviewV1(f.id,f.reader),/raw workflow head/);
+  assert.equal(f.calls.length,3);assert.ok(!f.calls.some(path=>path.endsWith('/artifacts')||path.endsWith('/zip')));
+ }
+ const jobVariants=[...([undefined,null,0,-1,'12345',1.2].map(value=>j=>{j[0].id=value})),
+ ...[undefined,null,'67890',67891].map(value=>j=>{j[0].run_id=value}),
+ ...[undefined,null,42,'f'.repeat(40)].map(value=>j=>{j[0].head_sha=value}),
+ j=>{j.push({...j[0],id:22222,run_attempt:1})}];
+ for(const mutateJobs of jobVariants){
+  const legacy=fixture({mutateJobs});assert.equal((await readSelectedReviewRunV1(legacy.context,legacy.id,legacy.reader)).workflowValidation.valid,true);
+  const f=fixture({mutateJobs});await assert.rejects(()=>readStrictSelectedIndependentReviewV1(f.id,f.reader),/raw job identity/);
+  assert.equal(f.calls.length,3);assert.ok(!f.calls.some(path=>path.endsWith('/artifacts')||path.endsWith('/zip')));
+ }
+ for(const mutateJobs of [j=>{j[0].run_attempt='2'},j=>{j[0].run_attempt=1},j=>{j[0].status='queued'},j=>{j[0].conclusion='failure'}]){
+  const f=fixture({mutateJobs});await assert.rejects(()=>readStrictSelectedIndependentReviewV1(f.id,f.reader));
+  assert.equal(f.calls.length,3);assert.ok(!f.calls.some(path=>path.endsWith('/artifacts')||path.endsWith('/zip')));
+ }
+});
+test('strict selected artifact binds all raw workflow context before download, legacy remains unchanged',async()=>{
+ const variants=[];
+ for(const key of ['repository_id','head_repository_id'])for(const value of [undefined,null,'1179385578',1179385579])variants.push(l=>{l.items[0].workflow_run[key]=value});
+ for(const [key,values] of [['head_branch',[undefined,null,42,'wrong-branch']],['head_sha',[undefined,null,42,'f'.repeat(40)]]])for(const value of values)variants.push(l=>{l.items[0].workflow_run[key]=value});
+ for(const mutateList of variants){
+  const legacy=fixture({mutateList});assert.ok((await readSelectedReviewArtifactV1(legacy.context,legacy.reader)).archiveBytes.length>0);
+  const f=fixture({mutateList});await assert.rejects(()=>readStrictSelectedIndependentReviewV1(f.id,f.reader),/artifact workflow context does not match/);
+  assert.equal(f.calls.length,4);assert.ok(!f.calls.some(path=>path.endsWith('/zip')));
+ }
+ const f=fixture();for(const strictRunBinding of [null,{runId:f.id.independentReviewWorkflowRunId,attempt:f.id.independentReviewWorkflowRunAttempt}]){await assert.rejects(()=>readSelectedReviewArtifactV1(f.context,{...f.reader,strictSelection:true,strictRunBinding}),/archive run binding is missing/);assert.equal(f.calls.length,0);}
+});
+test('strict raw workflow head may differ from PR source when job and selected artifact agree',async()=>{
+ const head='c'.repeat(40),branch='main';
+ const f=fixture({mutateRun:r=>{r.head_sha=head;r.head_branch=branch},mutateJobs:j=>{j[0].head_sha=head},
+  mutateList:l=>{l.items[0].workflow_run.head_sha=head;l.items[0].workflow_run.head_branch=branch}});
+ const proof=await readStrictSelectedIndependentReviewV1(f.id,f.reader);
+ assert.equal(proof.run.head_sha,head);assert.notEqual(proof.run.head_sha,f.id.sourceHead);
+ assert.equal(proof.approvalGranted,false);assert.equal(proof.transportAuthenticationVerified,false);
+});
+
+test('strict exported archive helper refuses foreign, malformed or unminted bindings before transport',async()=>{
+ const f=fixture();
+ const binding={runId:f.id.independentReviewWorkflowRunId,attempt:f.id.independentReviewWorkflowRunAttempt,
+  repositoryId:1179385578,headRepositoryId:1179385578,headSha:f.id.sourceHead,headBranch:f.id.branch};
+ for(const [context,strictRunBinding] of [
+  [f.context,binding],
+  [{...f.context,owner:'other-owner'},binding],
+  [{...f.context,repo:'other-repo'},binding],
+  [{...f.context,repository:'other-owner/other-repo'},binding],
+  [{...f.context,dispatch:{identity:{...f.id,independentReviewWorkflowRunId:String(binding.runId)}}},{...binding,runId:String(binding.runId)}],
+  [{...f.context,dispatch:{identity:{...f.id,independentReviewWorkflowRunId:-5}}},{...binding,runId:-5}],
+  [{...f.context,dispatch:{identity:{...f.id,independentReviewWorkflowRunAttempt:'2'}}},{...binding,attempt:'2'}],
+  [{...f.context,dispatch:{identity:{...f.id,independentReviewWorkflowRunAttempt:-2}}},{...binding,attempt:-2}],
+  [f.context,{...binding,runId:'67890'}],[f.context,{...binding,runId:-5}],
+  [f.context,{...binding,attempt:'2'}],[f.context,{...binding,attempt:-2}],
+  [f.context,{...binding,extra:true}],
+ ]){
+  await assert.rejects(()=>readSelectedReviewArtifactV1(context,{...f.reader,strictSelection:true,strictRunBinding}),/Strict independent review/);
+  assert.equal(f.calls.length,0);
+ }
+ for(const [field,bindingField] of [['independentReviewWorkflowRunId','runId'],['independentReviewWorkflowRunAttempt','attempt']]){
+  for(const value of [0,-1,Number.MAX_SAFE_INTEGER+1,1.5,'1suffix','1',undefined,null]){
+   const context={...f.context,dispatch:{identity:{...f.id,[field]:value}}};
+   await assert.rejects(()=>readSelectedReviewArtifactV1(context,{...f.reader,strictSelection:true,strictRunBinding:{...binding,[bindingField]:value}}),/Strict independent review/);
+   assert.equal(f.calls.length,0);
+  }
+ }
+ let traps=0;const trap=()=>{traps++;throw Error('caller metadata trap')};
+ for(const [context,strictRunBinding] of [
+  [new Proxy(f.context,{get:trap,ownKeys:trap,getPrototypeOf:trap}),binding],
+  [Object.defineProperty({...f.context},'dispatch',{get:trap}),binding],
+  [{...f.context,dispatch:new Proxy(f.context.dispatch,{get:trap,ownKeys:trap,getPrototypeOf:trap})},binding],
+  [f.context,new Proxy(binding,{get:trap,ownKeys:trap,getPrototypeOf:trap})],
+  [f.context,Object.defineProperty({...binding},'runId',{get:trap})]
+ ]){
+  await assert.rejects(()=>readSelectedReviewArtifactV1(context,{...f.reader,strictSelection:true,strictRunBinding}),/Strict independent review/);
+  assert.equal(f.calls.length,0);
+ }
+ assert.equal(traps,0);
+});
+test('strict run terminal state must be raw exact, legacy normalization remains intact',async()=>{
+ for(const mutateRun of [r=>r.status='COMPLETED',r=>r.status=' Completed ',r=>r.conclusion='SUCCESS',r=>r.conclusion=' success ']){
+  const legacy=fixture({mutateRun});assert.equal((await readSelectedReviewRunV1(legacy.context,legacy.id,legacy.reader)).workflowValidation.valid,true);
+  const f=fixture({mutateRun});await assert.rejects(()=>readStrictSelectedIndependentReviewV1(f.id,f.reader),/run is not exact and successful/);
+  assert.equal(f.calls.length,3);assert.ok(!f.calls.some(path=>path.endsWith('/artifacts')||path.endsWith('/zip')));
+ }
+});
+
+test('strict exported archive cannot bypass refusal through a caller failure callback',async()=>{
+ const f=fixture(),binding={runId:f.id.independentReviewWorkflowRunId,attempt:f.id.independentReviewWorkflowRunAttempt,
+  repositoryId:1179385578,headRepositoryId:1179385578,headSha:f.id.sourceHead,headBranch:f.id.branch};
+ let calls=0;const callbacks=[()=>{calls++},()=>{calls++;return true},async()=>{calls++;return true},()=>{calls++;throw Error('untrusted callback invoked')}];
+ for(const fail of callbacks){
+  await assert.rejects(()=>readSelectedReviewArtifactV1(f.context,{...f.reader,strictSelection:true,strictRunBinding:binding,fail}),/archive run binding is missing/);
+  assert.equal(f.calls.length,0);
+  await assert.rejects(()=>readSelectedReviewArtifactV1({...f.context,owner:'foreign'},{...f.reader,strictSelection:true,strictRunBinding:binding,fail}),/archive context is invalid/);
+  assert.equal(f.calls.length,0);
+ }
+ assert.equal(calls,0);
+ // The incumbent ordinary caller still owns its existing injected failure behavior.
+ const legacy=fixture({mutateList:l=>{l.items[0].digest='sha256:'+'0'.repeat(64)}});
+ let legacyFailures=0;
+ await assert.rejects(()=>readSelectedReviewArtifactV1(legacy.context,{...legacy.reader,fail:message=>{legacyFailures++;throw Error('legacy callback: '+message)}}),/legacy callback: Independent review artifact archive digest changed/);
+ assert.equal(legacyFailures,1);assert.ok(legacy.calls.some(path=>path.endsWith('/zip')));
 });

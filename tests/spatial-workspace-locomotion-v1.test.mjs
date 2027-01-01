@@ -400,3 +400,75 @@ test('all malformed Touch hands drop the source and require a fresh neutral befo
   assert.equal(frame(80,quest('left')).state,'ready');
   close(frame(100,quest('left',[0,0,0,-1])).z,-.048);
 });
+
+test('missing or malformed Xbox recenter evidence never impersonates release after valid recenter', () => {
+ const invalidButtons=[undefined,null,[],buttons().slice(0,11),
+  Object.assign(buttons(),{11:null}),Object.assign(buttons(),{11:{}}),
+  Object.assign(buttons(),{11:{pressed:'false'}}),Object.assign(buttons(),{11:{pressed:0}}),
+  Object.assign(buttons(),{11:{pressed:NaN}}),Object.assign(buttons(),{11:{value:0}})];
+ for(const missing of invalidButtons){
+  const nav=createHolodeckLocomotion({obstacles:[]}),head=pose(.2,.3,.4),movedHead=pose(.3,.35,.5);
+  const frame=(time,input,tracked=head)=>nav.update({time,pose:tracked,input});
+  const held=input([0,0,0,0],{buttons:buttons(11)});
+  assert.equal(frame(0,neutral).state,'ready');
+  const first=frame(20,held);assert.equal(first.state,'release-sticks');
+  frame(40,input([0,0,0,0],{buttons:missing}));
+  const stillHeld=frame(60,held,movedHead);
+  close(stillHeld.x,first.x);close(stillHeld.z,first.z);close(stillHeld.yaw,first.yaw);
+  assert.equal(frame(80,neutral,movedHead).state,'ready');
+  const fresh=frame(100,held,movedHead);
+  assert.equal(fresh.state,'release-sticks');close(fresh.yaw,-.5);
+  assert.ok(Math.hypot(fresh.x-first.x,fresh.z-first.z)>.05);
+ }
+});
+
+test('Xbox reset absence before first press does not disable otherwise valid movement or turning',()=>{
+ const nav=createHolodeckLocomotion({obstacles:[]}),head=pose(.2,.3,.4);
+ const frame=(time,sample)=>nav.update({time,pose:head,input:sample});
+ frame(0,neutral);
+ const noButton=input([0,-1,0,0],{buttons:[]});
+ const moved=frame(20,noButton);close(Math.hypot(moved.x,moved.z),.024);
+ const turned=frame(40,input([0,0,1,0],{buttons:[]}));
+ assert.notEqual(turned.yaw,moved.yaw);
+ const held=input([0,0,0,0],{buttons:buttons(11)});
+ const blocked=frame(60,held);close(blocked.x,turned.x);close(blocked.z,turned.z);close(blocked.yaw,turned.yaw);
+ frame(80,neutral);
+ const fresh=frame(100,held);assert.equal(fresh.state,'release-sticks');close(fresh.yaw,-.4);
+ assert.equal(noButton.standardResetPressed,null);assert.equal(neutral.standardResetPressed,false);assert.equal(held.standardResetPressed,true);
+});
+
+test('observed Xbox disconnect, source switch, visibility loss and tracking gap invalidate reset release',()=>{
+ const firstHead=pose(.2,.3,.4),movedHead=pose(.3,.35,.5);
+ const held=input([0,0,0,0],{buttons:buttons(11)});
+ const missing=input([0,0,0,0],{buttons:[]});
+ for(const interruption of [
+  {input:sampleHolodeckControls({gamepads:[xbox([0,0,0,0],{connected:false})]})},
+  {input:sampleHolodeckControls({gamepads:[xbox([0,0,0,0],{index:1})]})},
+  {input:sampleHolodeckControls({inputSources:[quest('left')]})},
+  {visible:false}, {pose:null}, {time:1000},
+ ]){
+  const nav=createHolodeckLocomotion({obstacles:[]});
+  const frame=(time,input,tracked=firstHead)=>nav.update({time,pose:tracked,input});
+  frame(0,neutral);const first=frame(20,held);
+  // A genuine release before interruption must not survive a return to this pad.
+  frame(30,neutral);
+  nav.update({time:40,pose:firstHead,input:neutral,...interruption});
+  const next=interruption.time?1020:60;
+  frame(next,missing,movedHead);
+  const blocked=frame(next+20,held,movedHead);
+  close(blocked.x,first.x);close(blocked.z,first.z);close(blocked.yaw,first.yaw);
+  frame(next+40,neutral,movedHead);
+  const fresh=frame(next+60,held,movedHead);assert.equal(fresh.state,'release-sticks');close(fresh.yaw,-.5);
+ }
+});
+
+test('unsampled standard reset evidence cannot authorize recenter and contradictory evidence is refused',()=>{
+ const nav=createHolodeckLocomotion({obstacles:[]}),head=pose(.2,.3,.4);
+ const frame=(time,input)=>nav.update({time,pose:head,input});
+ const raw={source:'gamepad:0',label:'unproven',moveX:0,moveY:0,turn:0,reset:false};
+ frame(0,raw);const refused=frame(20,{...raw,reset:true});close(refused.yaw,0);
+ frame(40,neutral);
+ const contradiction=frame(60,{...raw,reset:true,standardResetPressed:false});close(contradiction.yaw,0);
+ const sampled=frame(80,input([0,0,0,0],{buttons:buttons(11)}));
+ assert.equal(sampled.state,'release-sticks');close(sampled.yaw,-.4);
+});
