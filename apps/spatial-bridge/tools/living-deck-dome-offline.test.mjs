@@ -6,7 +6,7 @@ const modules=['manufacturing-deck-world-v1.mjs','living-deck-expanded-dome-prev
 const companionModules=['companion-static-geometry-v1.mjs', 'tools/companion-offline-preview/holodeck-companions-3d-v1.mjs', 'tools/companion-offline-preview/model-admission.mjs', 'tools/companion-offline-preview/glb-loader-v1.mjs', 'tools/companion-offline-preview/lobster-room-geometry.mjs', 'tools/companion-offline-preview/lobster-sample-adapter.mjs', 'tools/companion-offline-preview/lobster-clip-selector.mjs'];
 const freightModules=['living-deck-closed-freight-demo-v1.mjs','tools/freight-lift-offline-preview/model.mjs'];
 const script=fs.readFileSync(worker,'utf8');
-const maps=new Map([['stephanos-spatial-workspace-v1-preview-camera-v30',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v31',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v32',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v33',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v34',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v35',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v36',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v37',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v38',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v39',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v40',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v41',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v42',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v43',new Map()],['unrelated-cache',new Map()]]), handlers={};
+const maps=new Map([['stephanos-spatial-workspace-v1-preview-camera-v30',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v31',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v32',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v33',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v34',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v35',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v36',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v37',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v38',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v39',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v40',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v41',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v42',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v43',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v44',new Map()],['stephanos-spatial-workspace-v1-preview-camera-v45',new Map()],['unrelated-cache',new Map()]]), handlers={};
 let offline=false,missing=null,forcePrivate=false,forceHttpStatus=200,skip=0,claims=0;
 const path=x=>new URL(x?.url??x,base).href;
 const cacheFor=name=>{
@@ -19,21 +19,21 @@ const sandbox={URL,Response,caches:{open:async n=>cacheFor(n),keys:async()=>[...
  self:{location:new URL(base+'service-worker.js'),addEventListener:(n,h)=>handlers[n]=h,skipWaiting:()=>{skip++;},clients:{claim:()=>{claims++;}}},
  fetch:async req=>{if(offline)throw Error('offline');return new Response(forcePrivate?'SENSITIVE_NO_STORE':'WARM:'+path(req),{status:forceHttpStatus,headers:forcePrivate?{'cache-control':'private, no-store'}:{}});}};
 vm.runInNewContext(script,sandbox);
-assert.match(script,/preview-camera-v44/);
+assert.match(script,/preview-camera-v46/);
 const lifecycle=async name=>{let p;handlers[name]({waitUntil(x){p=x;}});await p;};
-const retainedEpochs=Array.from({length:14},(_,i)=>'stephanos-spatial-workspace-v1-preview-camera-v'+(i+30));
-const v43=retainedEpochs.at(-1);
-const previous=maps.get(v43);previous.set(path('./quest-entry.html'),new Response('PREVIOUS_COHERENT_SHELL'));
+const retainedEpochs=Array.from({length:16},(_,i)=>'stephanos-spatial-workspace-v1-preview-camera-v'+(i+30));
+const v45=retainedEpochs.at(-1);
+const previous=maps.get(v45);previous.set(path('./quest-entry.html'),new Response('PREVIOUS_COHERENT_SHELL'));
 const predecessors=new Map(maps);maps.clear();
 missing='./quest-entry.html';await assert.rejects(lifecycle('install'),/required module missing/);
-assert.equal(skip,0);assert.equal(claims,0);assert.equal(maps.get('stephanos-spatial-workspace-v1-preview-camera-v44').size,0);
+assert.equal(skip,0);assert.equal(claims,0);assert.equal(maps.get('stephanos-spatial-workspace-v1-preview-camera-v46').size,0);
 maps.clear();for(const [n,cache] of predecessors)maps.set(n,cache);
 for(const key of [...[...modules,...companionModules,...freightModules].map(name=>'./'+name),'./holodeck-room-v1.mjs','./quest-entry.html','./holodeck-baseline-v0.mjs','./gate-exterior-owner.mjs','./gate-exterior-batch.mjs','./oneill-pass-plan.mjs','./procedural-oneill.mjs']){missing=key;await assert.rejects(lifecycle('install'),/required module missing/);assert.ok(retainedEpochs.every(name=>maps.has(name)));assert.equal(skip,0);assert.equal(claims,0);}
-assert.equal(skip,0);assert.ok(retainedEpochs.every(name=>maps.has(name)));assert.equal(await previous.get(path('./quest-entry.html')).clone().text(),'PREVIOUS_COHERENT_SHELL');assert.equal(maps.get('stephanos-spatial-workspace-v1-preview-camera-v44').size,0);
-missing='./gate-local-sound-pilot.mjs';await lifecycle('install');assert.equal(skip,1);assert.equal(maps.get('stephanos-spatial-workspace-v1-preview-camera-v44').has(path(missing)),false);assert.ok(maps.get('stephanos-spatial-workspace-v1-preview-camera-v44').has(path('./holodeck-room-v1.mjs')));
+assert.equal(skip,0);assert.ok(retainedEpochs.every(name=>maps.has(name)));assert.equal(await previous.get(path('./quest-entry.html')).clone().text(),'PREVIOUS_COHERENT_SHELL');assert.equal(maps.get('stephanos-spatial-workspace-v1-preview-camera-v46').size,0);
+missing='./gate-local-sound-pilot.mjs';await lifecycle('install');assert.equal(skip,1);assert.equal(maps.get('stephanos-spatial-workspace-v1-preview-camera-v46').has(path(missing)),false);assert.ok(maps.get('stephanos-spatial-workspace-v1-preview-camera-v46').has(path('./holodeck-room-v1.mjs')));
 missing=null;await lifecycle('install');assert.equal(skip,2);await lifecycle('activate');assert.equal(claims,1);
 assert.ok(retainedEpochs.every(name=>!maps.has(name))&&maps.has('unrelated-cache'));
-const newName=[...maps.keys()].find(x=>x==='stephanos-spatial-workspace-v1-preview-camera-v44');
+const newName=[...maps.keys()].find(x=>x==='stephanos-spatial-workspace-v1-preview-camera-v46');
 function intercepted(url,opts={},mode=null){
  let response;const pending=[];
  const request=new Request(path(url),opts);if(mode)Object.defineProperty(request,'mode',{value:mode});

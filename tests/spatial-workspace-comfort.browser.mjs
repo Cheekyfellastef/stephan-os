@@ -508,7 +508,7 @@ try {
     }
     return { ...contextState, firstTextures, image: await shot('spatial-room-initial') };
   });
-  await check('real WebGL cylinder viewport draws keep attributes in bounds, ignore decorative images and preserve light and line colors', async () => {
+  await check('explicit non-normal legacy miniature WebGL fixture keeps attributes in bounds, ignores decorative images and preserves room light and line colors', async () => {
     const observed = await page.evaluate(async () => {
       const { createHolodeckRoomRenderer } = await import('./holodeck-room-v1.mjs');
       const require = (condition, message) => { if (!condition) throw new Error(message); };
@@ -571,6 +571,7 @@ try {
           for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
             require(gl.getTexParameter(gl.TEXTURE_2D, axis) === gl.CLAMP_TO_EDGE, 'Both NPOT texture axes must clamp in actual WebGL state.');
           renderer.drawPreview({ eye, target });
+          require(renderer.getGateExteriorStatus()==='legacy-miniature-no-true-scale','Isolated non-normal miniature must not advertise true-scale cylinder');
           require(gl.getError() === gl.NO_ERROR, 'Real WebGL draw reported an error.');
           const pixels = new Uint8Array(canvas.width * canvas.height * 4);
           gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -618,7 +619,7 @@ try {
     await writeFile(path, bytes); result.screenshots.push(path);
     return { ...detail, image:{path,sha256:digest(bytes)} };
   });
-  await check('actual Enter preserves both Holodeck image views and renders scoped real Gate geometry in both immersive eyes', async () => {
+  await check('actual Enter renders one shared true-scale four-aperture exterior in both immersive eyes', async () => {
     // Only WebXR/session timing is simulated. The production page, click handler,
     // entry adapter, renderer, existing decoded Holodeck JPEG and procedural Gate WebGL draws remain real.
     const immersivePage = await context.newPage();
@@ -658,7 +659,7 @@ try {
         const nativeViewport = WebGLRenderingContext.prototype.viewport;
         const proto=WebGLRenderingContext.prototype;
         const nativeDraw=proto.drawArrays,nativeClear=proto.clear,nativeLocation=proto.getUniformLocation;
-        const nativeMatrix=proto.uniformMatrix4fv,nativeVec3=proto.uniform3f,nativeFloat=proto.uniform1f,nativeInt=proto.uniform1i;
+        const nativeMatrix=proto.uniformMatrix4fv,nativeVec3=proto.uniform3f,nativeVec4=proto.uniform4f,nativeFloat=proto.uniform1f,nativeInt=proto.uniform1i;
         const uniformNames=new WeakMap(),programState=new WeakMap();
         let trace=null;
         const state=program=>{let value=programState.get(program);if(!value){value={};programState.set(program,value);}return value;};
@@ -666,6 +667,7 @@ try {
         proto.getUniformLocation=function(program,name){const loc=nativeLocation.call(this,program,name);if(loc){uniformNames.set(loc,{program,name});if(name==='uPane'){state(program).gate=true;if(proof.requests)proof.immersiveExteriorProgram=true;}}return loc;};
         proto.uniformMatrix4fv=function(loc,transpose,value){note(this,loc,Array.from(value));return nativeMatrix.call(this,loc,transpose,value);};
         proto.uniform3f=function(loc,...v){note(this,loc,v);return nativeVec3.call(this,loc,...v);};
+        proto.uniform4f=function(loc,...v){note(this,loc,v);return nativeVec4.call(this,loc,...v);};
         proto.uniform1f=function(loc,v){note(this,loc,v);return nativeFloat.call(this,loc,v);};
         proto.uniform1i=function(loc,v){note(this,loc,v);return nativeInt.call(this,loc,v);};
         const rect=gl=>Array.from(gl.getParameter(gl.VIEWPORT));
@@ -677,7 +679,8 @@ try {
           if(!trace||!actual||(!actual.gate&&actual.uGlass===undefined))return nativeDraw.apply(this,args);
           const event={kind:actual.gate?'exterior':'room',count:args[2],primitive:args[0]===this.TRIANGLES?'triangles':'other',
             rect:rect(this),box:scissor(this),depth:this.isEnabled(this.DEPTH_TEST),depthWrite:this.getParameter(this.DEPTH_WRITEMASK),
-            blend:this.isEnabled(this.BLEND),projection:actual.uProjection,view:actual.uView,eye:actual.uEye,glass:actual.uGlass,texture:actual.uUseTexture,gateLighting:actual.uGateLighting};
+            blend:this.isEnabled(this.BLEND),projection:actual.uProjection,view:actual.uView,eye:actual.uEye,glass:actual.uGlass,texture:actual.uUseTexture,gateLighting:actual.uGateLighting,
+            apertures:actual.gate?{left:actual.uLeft,right:actual.uRight,front:actual.uFront,upper:actual.uUpper,gate:actual.uPane}:null,legacySideAperture:actual.uSideAperture};
           trace.events.push(event);
           if(actual.gate&&trace.failExterior){event.failed=true;throw Error('Synthetic test-only exterior draw failure');}
           const result=nativeDraw.apply(this,args);
@@ -737,23 +740,29 @@ try {
             const near = .05, far = 50, f = 1 / Math.tan(Math.PI / 6);
             const projection = new Float32Array([f / (width / height),0,0,0,0,f,0,0,0,0,
               (far + near) / (near - far),-1,0,0,2 * far * near / (near - far),0]);
-            const side=wall==='left'?1:-1,gate=wall.startsWith('gate-'),factory=wall.startsWith('factory-');
+            const side=wall==='left'?1:-1,gate=wall.startsWith('gate-'),factory=wall.startsWith('factory-'),front=wall==='front';
             const factoryPos=wall==='factory-obstructed'?[0,1.6,-2]:wall==='factory-shifted'?[.08,1.6,0]:[0,1.6,0];
             const pos=wall==='gate-dhd'?[2.02,1.2,9]:[0,wall==='gate-near'?2.8:1.2,18];
             const views=[0,1].map(eye=>({eye,projectionMatrix:projection,transform:{inverse:{matrix:new Float32Array(gate
               ?[-1,0,0,0,0,1,0,0,0,0,-1,0,pos[0]+(eye===0?.032:-.032),-pos[1],pos[2],1]
-               :factory?[1,0,0,0,0,1,0,0,0,0,1,0,-factoryPos[0]+(eye===0?.032:-.032),-factoryPos[1],-factoryPos[2],1]:[0,0,side,0,0,1,0,0,-side,0,0,0,-2*side+(eye===0?.032:-.032),-1.6,0,1])}}}));
-            const pose={views,transform:{position:gate?{x:pos[0],y:pos[1],z:pos[2]}:factory?{x:factoryPos[0],y:factoryPos[1],z:factoryPos[2]}:{x:0,y:1.6,z:-2},
-              orientation:gate?{x:0,y:1,z:0,w:0}:factory?{x:0,y:0,z:0,w:1}:{x:0,y:side*Math.SQRT1_2,z:0,w:Math.SQRT1_2}}};
+               :factory?[1,0,0,0,0,1,0,0,0,0,1,0,-factoryPos[0]+(eye===0?.032:-.032),-factoryPos[1],-factoryPos[2],1]
+               :front?[1,0,0,0,0,1,0,0,0,0,1,0,eye===0?.032:-.032,-1.6,6,1]:[0,0,side,0,0,1,0,0,-side,0,0,0,-2*side+(eye===0?.032:-.032),-1.6,0,1])}}}));
+            const pose={views,transform:{position:gate?{x:pos[0],y:pos[1],z:pos[2]}:factory?{x:factoryPos[0],y:factoryPos[1],z:factoryPos[2]}:front?{x:0,y:1.6,z:-6}:{x:0,y:1.6,z:-2},
+              orientation:gate?{x:0,y:1,z:0,w:0}:factory||front?{x:0,y:0,z:0,w:1}:{x:0,y:side*Math.SQRT1_2,z:0,w:Math.SQRT1_2}}};
             const targets=wall==='gate-far'?[{label:'visible-far',p:[1,1.79,24.34]},{label:'gate-foreground',p:[0,1.79,24.34]},{label:'wall',p:[1,3.6,24.34]}]:
               wall==='gate-near'?[{label:'visible-near',p:[1,.75,24.34]}]:
-              wall==='gate-dhd'?[{label:'DHD-foreground',p:[2.02,1.18,24.34]}]:[];
+              wall==='gate-dhd'?[{label:'DHD-foreground',p:[2.02,1.18,24.34]}]:
+              wall==='left'||wall==='right'?[{label:'visible-'+wall,p:[-side*9.92,1.6,-4]},{label:'side-wall',p:[-side*9.92,1.6,1.25]}]:
+              front?[{label:'visible-front',p:[3,1.6,-14.92]},{label:'front-wall',p:[0,3.12,-14.92]}]:[];
             const patches=[];
             for(const view of views)for(const target of targets){
-              const m=view.transform.inverse.matrix,eye=[m[12],-m[13],m[14]],z=target.p[2]-eye[2];
-              const nx=-(target.p[0]-eye[0])/z*projection[0],ny=(target.p[1]-eye[1])/z*projection[5];
+              const m=view.transform.inverse.matrix;
+              // Project the independently fixed world target through this exact rigid eye matrix.
+              const camera=[0,1,2].map(row=>m[row]*target.p[0]+m[4+row]*target.p[1]+m[8+row]*target.p[2]+m[12+row]);
+              if(!(camera[2]<0))throw Error('Exterior witness must be in front of its eye');
+              const nx=-camera[0]/camera[2]*projection[0],ny=-camera[1]/camera[2]*projection[5];
               const cx=Math.floor((nx+1)*width/2),cy=Math.floor((ny+1)*height/2);
-              const pixels=[];for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const x=cx+dx,y=cy+dy;if(x<0||x>=width||y<0||y>=height)throw Error('Gate witness outside viewport');pixels.push([view.eye*width+x,y]);}
+              const pixels=[];for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const x=cx+dx,y=cy+dy;if(x<0||x>=width||y<0||y>=height)throw Error('Exterior witness outside viewport');pixels.push([view.eye*width+x,y]);}
               patches.push({label:target.label,logicalEye:view.eye,rect:[view.eye*width,0,width,height],pixels});
             }
             if(typeof callback!=='function')throw Error('Production adapter did not schedule an immersive frame');
@@ -797,6 +806,7 @@ try {
       const same=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>v===b[i]);
       const bounds=p=>[p[14]/(p[10]-1),p[14]/(p[10]+1)];
       const close=(a,b,t)=>Math.abs(a-b)<=t;
+      const exactPaneUniforms={left:[-9.92,-6,6,.2],right:[9.92,-6,6,.2],front:[-14.92,0,8,.2],upper:[3,3,3],gate:[24.34,6.4,.54,3.04]};
       function qualifyFrame(frame,failed=false){
         const ev=frame.frameTrace.events,logical=ev.filter(x=>x.kind==='select');
         assert.deepEqual(logical.map(x=>x.eye),[0,1]);
@@ -819,6 +829,7 @@ try {
             assert.ok(same(d.rect,logicalEye.rect)&&same(d.box,logicalEye.rect)&&d.depth&&d.depthWrite&&!d.blend);
             const [n,f]=bounds(d.projection);assert.ok(i===0?close(n,50,.1)&&close(f,40000,10):close(n,.05,.0001)&&close(f,50,.1),'Far then ordinary near projection required');
             assert.equal(!!d.failed,failed);
+            for(const [name,expected] of Object.entries(exactPaneUniforms)){const actual=d.apertures?.[name];assert.ok(actual?.length===expected.length&&actual.every((v,k)=>close(v,expected[k],.00001)),`Exact shared ${name} aperture uniforms required`);}
           }
           assert.equal(clears.length,2);assert.ok(clears.every(c=>same(c.box,logicalEye.rect)&&c.depth));
           assert.equal(clears[0].color,false);assert.equal(clears[1].color,failed);
@@ -827,6 +838,7 @@ try {
           const firstOpaque=room.find(x=>x.glass===0&&x.primitive==='triangles');
           assert.ok(firstOpaque?.depth&&firstOpaque.depthWrite&&!firstOpaque.blend&&firstOpaque.texture===1,'Existing opaque room/image draw preserved');
           assert.ok(eye.indexOf(firstOpaque)>eye.indexOf(failed?clears[1]:passes[1]));
+          assert.ok(room.every(d=>!d.legacySideAperture||Math.abs(d.legacySideAperture[3])<=.5),'No miniature substitute in admitted or unavailable normal view');
           assert.equal(pane.length,failed?0:1,'No Gate glass/legacy substitute on failed exterior');
           if(!failed){assert.ok(pane[0].depth&&!pane[0].depthWrite&&pane[0].blend);assert.ok(eye.indexOf(pane[0])>eye.indexOf(firstOpaque));}
           // No new axial miniature: actual stripped Gate batch count remains as reviewed.
@@ -840,11 +852,8 @@ try {
       assert.equal(right.glError, 0);
       assert.equal(right.frames, 2);
       qualifyFrame(right);
-      for(const mutate of [f=>f.frameTrace.events.splice(f.frameTrace.events.findIndex(e=>e.kind==='exterior'),1),f=>f.frameTrace.events.find(e=>e.kind==='exterior').box=[0,0,1,1],f=>f.frameTrace.events.push({...f.frameTrace.events.find(e=>e.kind==='select')}),f=>f.frameTrace.events.find(e=>e.kind==='exterior').depthWrite=false]){const bad=structuredClone(observed);mutate(bad);assert.throws(()=>qualifyFrame(bad),'Trace validator must reject missing/foreign/duplicate/invalid depth pass');}
-      for (const eye of [...observed.eyes, ...right.eyes]) assert.ok(eye.centralDistinctColors >= 8,
-        `Immersive eye ${eye.eye} must show image detail instead of flat fallback colours.`);
-      // The original two Holodeck image views above remain independently required.
-      // Separate actual Gate poses witness real locally generated exterior vs explicit unavailable rendering.
+      for(const mutate of [f=>f.frameTrace.events.splice(f.frameTrace.events.findIndex(e=>e.kind==='exterior'),1),f=>f.frameTrace.events.find(e=>e.kind==='exterior').box=[0,0,1,1],f=>f.frameTrace.events.push({...f.frameTrace.events.find(e=>e.kind==='select')}),f=>f.frameTrace.events.find(e=>e.kind==='exterior').depthWrite=false,f=>f.frameTrace.events.find(e=>e.kind==='exterior').apertures.front[0]=0,f=>f.frameTrace.events.find(e=>e.kind==='room').legacySideAperture=[0,0,0,-2]]){const bad=structuredClone(observed);mutate(bad);assert.throws(()=>qualifyFrame(bad),'Trace validator must reject missing/foreign/duplicate/invalid depth pass, wrong aperture, and legacy substitute');}
+      // The old legacy-image colour count is not a true-scale proof. Independently ray-test each actual window and compare real shader pixels against explicit unavailability.
       const [{createProceduralOneillGeometry},{planEye,aim,hitTriangle,rayPlan},{createHolodeckRoomGeometry},{appendGateRoomToHolodeckGeometry}]=await Promise.all([
         import('../apps/spatial-bridge/procedural-oneill.mjs'),import('../apps/spatial-bridge/oneill-pass-plan.mjs'),
         import('../apps/spatial-bridge/holodeck-room-v1.mjs'),import('../apps/spatial-bridge/gate-room-geometry-v1.mjs')]);
@@ -868,17 +877,19 @@ try {
           const localDepth=Math.min(...opaque.map(t=>hitTriangle(eye,d,t)))*forward;
           const r=rayPlan(plan,d,exterior,localDepth);
           if(patch.label.startsWith('visible')){
-            assert.equal(r.surface,'exterior');assert.equal(r.pass,patch.label==='visible-far'?'far-own':'near-shared');
+            assert.equal(r.surface,'exterior');
+            if(patch.label==='visible-far'||patch.label==='visible-near'){assert.equal(r.opening,'gate');assert.equal(r.pass,patch.label==='visible-far'?'far-own':'near-shared');}
+            else{assert.equal(r.opening,patch.label.slice('visible-'.length));assert.ok(['far-own','near-shared'].includes(r.pass));}
             const sky=Math.max(0,Math.min(1,(eye[1]+r.z/forward*d[1])/6400));
             return [.17+.20*sky,.28+.19*sky,.24+.34*sky].map(x=>Math.round(x*255)).concat(255);
           }
-          assert.equal(r.surface,patch.label==='wall'?'blocked':'local');assert.ok(Number.isFinite(localDepth)&&localDepth<50);
+          assert.equal(r.surface,patch.label.endsWith('wall')?'blocked':'local');assert.ok(Number.isFinite(localDepth)&&localDepth<50);
           return null;
         });
       }
-      const gateFrames=[];
+      const gateFrames=[],holodeckFrames=[];
 
-      for(const mode of ['gate-far','gate-near','gate-dhd']){
+      for(const mode of ['gate-far','gate-near','gate-dhd','left','right','front']){
         const ready=await immersivePage.evaluate(m=>window.__spatialImmersiveFixture.step(m),mode);
         const unavailable=await immersivePage.evaluate(m=>window.__spatialImmersiveFixture.step(m,true),mode);
         qualifyFrame(ready);qualifyFrame(unavailable,true);
@@ -900,9 +911,10 @@ try {
               patch.label+' must occlude the admitted exterior, with or without exterior success');
           }
         }
-        gateFrames.push({mode,ready,unavailable});
+        for(const eye of [0,1]){const visible=ready.finalPatches.filter(p=>p.logicalEye===eye&&p.label.startsWith('visible'));if(mode!=='gate-dhd')assert.equal(visible.length,1,'Exact per-eye visible aperture witness required');}
+        (mode.startsWith('gate-')?gateFrames:holodeckFrames).push({mode,ready,unavailable});
       }
-      assert.equal(gateFrames.length,3);
+      assert.equal(gateFrames.length,3);assert.equal(holodeckFrames.length,3);
       const bytes = Buffer.from(observed.png.split(',')[1], 'base64');
 
       const path = `${proofRoot}/spatial-immersive-cylinder-synthetic-session.png`;
@@ -922,7 +934,7 @@ try {
       const { png, ...detail } = observed;
       const { png:rightPng, ...rightDetail } = right;
       assert.deepEqual(syntheticTelemetry.intercepted.filter(item => item.method === 'POST').map(item => item.phase), ['start','end']);
-      result.immersiveCylinder = { ...detail, right:rightDetail, gateFrames, ends, errors, syntheticTelemetry, physicalHeadsetVerified:false,
+      result.immersiveCylinder = { ...detail, right:rightDetail, gateFrames,holodeckFrames:holodeckFrames.map(({mode,ready,unavailable})=>({mode,ready:{...ready,png:undefined},unavailable:{...unavailable,png:undefined}})), ends, errors, syntheticTelemetry, physicalHeadsetVerified:false,
         rightImage:{path:rightPath,sha256:digest(rightBytes)},
         image: { path,sha256:digest(bytes) } };
       const factoryPage=await context.newPage(), factoryErrors=[], factoryTelemetry={intercepted:[],nativeNetworkForwarding:false};

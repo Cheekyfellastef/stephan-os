@@ -10,6 +10,9 @@ import {
   createVrResearchProjectionStatusRecord,
 } from './vrResearchWorkspaceProjectionV1.mjs';
 
+// Exercise the canonical Q&A service regressions in the existing hosted VR suite.
+import '../../stephanos-server/services/vrResearchCanonicalQaService.test.js';
+
 const UPDATED_AT = '2026-08-03T14:45:00.000Z';
 
 function sourceRegistry() {

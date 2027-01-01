@@ -79,3 +79,24 @@ test('normal Guardian sweep writes the existing proof, handoff and status withou
   ]);
   assert.equal(result.projection.duplicateSchedulerCreated, false);
 });
+
+test('pending worker pickup remains visibly owned without publishing a replacement handoff', async () => {
+ const writes = [];
+ const pending = { ...mission, currentPhase: 'AGENT_IMPLEMENTATION', blockers: [],
+   continuity: { parkingStatus: 'ACTIVE', repairOwner: '', reason: '' },
+   dispatch: { status: 'pending', startedAt: '' }, nextAction: { type: 'DISPATCH_AGENT' } };
+ const result = await runCompletionGuardian({ ...backdrop, missions: [pending],
+   writeRecord: async (_root, segments, record) => { writes.push({ path: segments.join('/'), record }); return { ok: true }; } });
+ assert.equal(result.ok, true);
+ assert.equal(result.finalVerdict, 'COMPLETION_GUARDIAN_ACTION_REQUIRED');
+ assert.equal(result.projection.pickupPendingCount, 1);
+ assert.equal(result.writes.handoffWrite.skipped, true);
+ assert.deepEqual(writes.map(x=>x.path), ['proof/completion-guardian-current.json','status/completion-guardian-current.json']);
+ for (const {record} of writes) {
+   assert.equal(record.pickupPendingCount, 1);
+   assert.equal(record.pickupFollowUps[0].missionId, pending.missionId);
+   assert.equal(record.pickupFollowUps[0].pickupProven, false);
+   assert.equal(record.pickupFollowUps[0].responsibilityRetained, true);
+   assert.equal(record.pickupFollowUps[0].duplicateDispatchAllowed, false);
+ }
+});

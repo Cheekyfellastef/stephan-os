@@ -381,3 +381,98 @@ test('Lifeboat bank runner exact source is classified without starting or instal
   assert.equal(confirmations, 1);
   assert.deepEqual(result.plan.targetIds, [POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
 });
+
+test('exact shared telemetry summary requires only the established UI refresh and exact-head proof', async () => {
+  const path = 'shared/telemetry/telemetrySummary.mjs';
+  const changedPaths = [path, 'shared/telemetry/telemetrySummary.test.mjs',
+    'shared/runtime/runtimeGuardrails.test.mjs'];
+  const plan = classifyPostSyncRefresh(changedPaths);
+  assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(plan.targetIds, [POST_SYNC_REFRESH_TARGETS.UI_4173]);
+  assert.equal(plan.noRuntimePathCount, 2);
+  assert.equal(plan.unknownPathCount, 0);
+  assert.equal(plan.automaticExecutionAllowed, true);
+  assert.equal(plan.openClawApprovalRequired, false);
+  assert.equal(plan.sovereignRelayRefreshRequired, false);
+  assert.equal(plan.governorRefreshRequired, false);
+  assert.equal(plan.spatialAdoptionRequired, false);
+  for (const lookalike of [
+    'shared/telemetry/telemetrySummary-copy.mjs',
+    'shared/telemetry/unreviewed.mjs',
+    'shared/telemetry/telemetrySummaryV2.mjs',
+  ]) {
+    const held = classifyPostSyncRefresh([...changedPaths, lookalike]);
+    assert.equal(held.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(held.internal.unknownPaths, [lookalike]);
+    assert.equal(held.automaticExecutionAllowed, false);
+  }
+  assert.equal(classifyPostSyncRefresh(['../' + path]).classification,
+    POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  const beforeHead='a'.repeat(40),afterHead='b'.repeat(40);
+  const calls=[];
+  const noOther=()=>assert.fail('unrelated refresh called');
+  const adapters={
+    refreshUi:async ({targetId,afterHead})=>{
+      calls.push(targetId);
+      return {ok:true,exactHeadProofOk:true,sourceHead:afterHead};
+    },
+    restartBackend:noOther,restartMissionWorker:noOther,restartGitHubMailbox:noOther,
+    refreshSovereignCommander:noOther,confirmNaturalReload:noOther,proveVrAtlas:noOther,
+  };
+  const result=await executePostSyncRefreshPlan({beforeHead,afterHead,changedPaths,adapters});
+  assert.equal(result.ok,true);
+  assert.equal(result.exactHeadProofOk,true);
+  assert.deepEqual(calls,[POST_SYNC_REFRESH_TARGETS.UI_4173]);
+  const stale=await executePostSyncRefreshPlan({beforeHead,afterHead,changedPaths,
+    adapters:{...adapters,refreshUi:async()=>({ok:true,exactHeadProofOk:true,sourceHead:beforeHead})}});
+  assert.equal(stale.ok,false);
+  assert.equal(stale.exactHeadProofOk,false);
+});
+
+test('exact Event Monitor launcher module requires only existing UI refresh; sibling paths remain held', async () => {
+  const path='modules/event-monitor/event-monitor.js';
+  const changedPaths=[path,'system/module_diagnostic_batch.test.mjs'];
+  const plan=classifyPostSyncRefresh(changedPaths);
+  assert.equal(plan.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+  assert.deepEqual(plan.targetIds,[POST_SYNC_REFRESH_TARGETS.UI_4173]);
+  assert.equal(plan.noRuntimePathCount,1);
+  assert.equal(plan.unknownPathCount,0);
+  assert.equal(plan.automaticExecutionAllowed,true);
+  assert.equal(plan.openClawApprovalRequired,false);
+  assert.equal(plan.sovereignRelayRefreshRequired,false);
+  assert.equal(plan.governorRefreshRequired,false);
+  assert.equal(plan.spatialAdoptionRequired,false);
+  const combined=classifyPostSyncRefresh([...changedPaths,'shared/telemetry/telemetrySummary.mjs']);
+  assert.deepEqual(combined.targetIds,[POST_SYNC_REFRESH_TARGETS.UI_4173]);
+  assert.equal(combined.unknownPathCount,0);
+  for(const lookalike of [
+    'modules/event-monitor/event-monitor-copy.js',
+    'modules/event-monitor/event-monitor-v2.js',
+    'modules/event-monitor/unreviewed.js',
+  ]){
+    const held=classifyPostSyncRefresh([...changedPaths,lookalike]);
+    assert.equal(held.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(held.internal.unknownPaths,[lookalike]);
+    assert.equal(held.automaticExecutionAllowed,false);
+  }
+  assert.equal(classifyPostSyncRefresh(['../'+path]).classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  const beforeHead='a'.repeat(40),afterHead='b'.repeat(40);
+  const calls=[];
+  const noOther=()=>assert.fail('unrelated refresh called');
+  const adapters={
+    refreshUi:async({afterHead,targetId})=>{
+      calls.push(targetId);
+      return {ok:true,exactHeadProofOk:true,sourceHead:afterHead};
+    },
+    restartBackend:noOther,restartMissionWorker:noOther,restartGitHubMailbox:noOther,
+    refreshSovereignCommander:noOther,confirmNaturalReload:noOther,proveVrAtlas:noOther,
+  };
+  const result=await executePostSyncRefreshPlan({beforeHead,afterHead,changedPaths,adapters});
+  assert.equal(result.ok,true);
+  assert.equal(result.exactHeadProofOk,true);
+  assert.deepEqual(calls,[POST_SYNC_REFRESH_TARGETS.UI_4173]);
+  const stale=await executePostSyncRefreshPlan({beforeHead,afterHead,changedPaths,
+    adapters:{...adapters,refreshUi:async()=>({ok:true,exactHeadProofOk:true,sourceHead:beforeHead})}});
+  assert.equal(stale.ok,false);
+  assert.equal(stale.exactHeadProofOk,false);
+});
