@@ -6,6 +6,7 @@ import { types } from 'node:util';
 import { createSpatialIsolatedLaneCandidate, planSpatialIsolatedLaneAdmission, assertSpatialAgentWriteMayBegin } from './spatialWorldFoundryIsolatedLaneV1.mjs';
 import { validateSpatialBuildOrder } from './spatialWorldFoundryContractsV1.mjs';
 import { HOLODECK_TABLE_SURFACE } from '../../apps/spatial-bridge/holodeck-layout-v1.mjs';
+import {SPEC as HABITAT_SPEC} from '../../apps/spatial-bridge/procedural-oneill.mjs';
 
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const origin=[-.66,HOLODECK_TABLE_SURFACE.top,-2.2],target=[origin[0],origin[1]+.20,origin[2]];
@@ -444,7 +445,6 @@ export function planDreamPreviewLaneAdmission(active,next,input,lease=null,nowMs
  return result('LEASE_SHAPE_COMPATIBLE_DRAFT_ONLY',lineage);
 }
 
-import {SPEC as HABITAT_SPEC} from '../../apps/spatial-bridge/procedural-oneill.mjs';
 // Advisory tabletop design proof only. No site selection, load rating,
 // reservation, construction or runtime mutation authority.
 export function assessCylinderSupportedEnvelopeV1(proposal) {
