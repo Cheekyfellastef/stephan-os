@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {deflateRawSync} from 'node:zlib';
 import {readStrictSelectedIndependentReviewV1,readSelectedReviewRunV1,readSelectedReviewArtifactV1,validateSelectedCleanReviewV1} from './selected-independent-review-evidence-v1.mjs';
 import {buildIndependentReviewArtifact, independentReviewArtifactName} from '../shared/agents/operatorMergeReviewArtifactV1.mjs';
@@ -457,4 +458,55 @@ test('hostile inputs stay inert and no user iterator/getter/proxy trap is used',
   accept('workflows',[iterator],1);
   assert.equal(traps,0);
   hold('other',[page('workflows',1,1)],'COLLECTION_KEY');
+});
+
+
+test('incumbent authenticated owner exposes only dormant fixed GET and existing archive binding',()=>{
+  const source=readFileSync(new URL('./operator-protected-personal-repository-merge.mjs',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+  const declaration='export function readStrictReviewEvidenceThroughOwnerV1(identity) {';
+  const start=source.indexOf(declaration),end=source.indexOf('\nasync function apiCollection',start);
+  assert.ok(start>=0&&end>start);
+  assert.equal(source.match(/\breadStrictReviewEvidenceThroughOwnerV1\b/g)?.length,1);
+  assert.match(source,/^import \{ readStrictSelectedReviewThroughRawOwnerV1 \} from '\.\/selected-independent-review-evidence-v1\.mjs';$/m);
+  assert.equal(source.slice(start,end).trim(),
+    [declaration,
+      '  return readStrictSelectedReviewThroughRawOwnerV1(identity, Object.freeze({',
+      "    apiJson: (path) => apiJson(path, { method: 'GET', body: null, authorization: 'required' }),",
+      '    apiArtifactArchive: (path, repository, maxBytes) => apiArtifactArchive(path, repository, maxBytes),',
+      '  }));','}'].join('\n'));
+});
+
+
+test('strict raw owner rejects unclassifiable or ambiguous catalogue, job and artifact rows before ZIP access',async()=>{
+  const held=async mutatePages=>{
+    const f=await rawPageFixture({mutatePages});
+    await assert.rejects(()=>boundedFixtureRead(f.id,f.strictProducer),/STRICT_FIXTURE_RAW_PAGINATION_HELD/);
+    assert.equal(f.archiveCount(),0);
+  };
+  const unrelatedWorkflow={id:9000001,name:'Other workflow',path:'.github/workflows/other.yml',state:'disabled_manually'};
+  for(const field of ['name','path'])for(const malformed of [undefined,null,{},[], '', '   ']) {
+    await held(p=>{const row={...unrelatedWorkflow};if(malformed===undefined)delete row[field];else row[field]=malformed;
+      p.workflows[0].workflows.push(row);p.workflows[0].total_count++;});
+  }
+  for(const override of [
+    {name:' '+INDEPENDENT_REVIEW_WORKFLOW_NAME}, {path:' '+INDEPENDENT_REVIEW_WORKFLOW_PATH},
+    {name:INDEPENDENT_REVIEW_WORKFLOW_NAME,path:'.github/workflows/other.yml'},
+    {path:INDEPENDENT_REVIEW_WORKFLOW_PATH,name:'Other'},
+  ])await held(p=>{p.workflows[0].workflows.push({...unrelatedWorkflow,...override});p.workflows[0].total_count++;});
+  for(const malformed of [undefined,null,{},[], '', '   ', ' '+INDEPENDENT_REVIEW_JOB]) {
+    await held(p=>{const job={id:9000002};if(malformed!==undefined)job.name=malformed;
+      p.jobs[0].jobs.push(job);p.jobs[0].total_count++;});
+  }
+  for(const malformed of [undefined,null,{},[], '', '   ']) {
+    await held(p=>{if(malformed===undefined)delete p.artifacts[0].artifacts[0].name;else p.artifacts[0].artifacts[0].name=malformed;});
+  }
+  await held(p=>{p.artifacts[0].artifacts[0].name=' '+p.artifacts[0].artifacts[0].name;});
+  const clean=await rawPageFixture({mutatePages:p=>{
+    p.workflows[0].workflows.push({...unrelatedWorkflow,name:' Other  workflow ',path:'.github/workflows/other path.yml'});
+    p.workflows[0].total_count++;
+    p.jobs[0].jobs.push({id:9000002,name:' Other job '});p.jobs[0].total_count++;
+  }});
+  const result=await boundedFixtureRead(clean.id,clean.strictProducer);
+  assert.equal(result.evidenceOnly,true);assert.equal(clean.archiveCount(),1);
+  assert.equal(result.installationAuthority,false);assert.equal(result.signingAuthority,false);
 });
