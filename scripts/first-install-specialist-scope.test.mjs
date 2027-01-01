@@ -2569,10 +2569,10 @@ test('exact #3966 corrected Desktop Commander watchdog inventory source-only pol
   const target={
   "prNumber": 3966,
   "branch": "dot/2573-desktop-watchdog-inventory-20270101",
-  "sourceHead": "267a1bd34bb4f656b4e1a2e35bf61ab945858fff",
-  "sourceTree": "b566c05c6bd8347687b88fe0ff278b96aa6a0228",
-  "qualificationBase": "66ed1f864eff21bf638cd5cdf767acffa66277f0",
-  "qualificationTree": "85e0a5813e8b3b4de837a66489b9100b1c1e319c",
+  "sourceHead": "bb2990923d81d2e588172937591b7b0b3db1369c",
+  "sourceTree": "123a7ac872b6f50b49ba89e2fa467c7e11798084",
+  "qualificationBase": "7ca5c3b7f9471f646fc0f042281db50c16dc0b0b",
+  "qualificationTree": "f605b1121db3e7cdc66a72ede79bf32fbf4c906c",
   "files": [
     "scripts/desktop-commander-watchdog.test.mjs",
     "scripts/windows-launcher-defaults.test.mjs",
@@ -2582,8 +2582,8 @@ test('exact #3966 corrected Desktop Commander watchdog inventory source-only pol
   "added": []
 };
   const other=readerInstallScope;
-  const startMs=Date.parse('2027-01-01T21:59:17Z');
-  const endMs=Date.parse('2027-01-02T21:59:17Z');
+  const startMs=Date.parse('2027-01-01T22:12:58Z');
+  const endMs=Date.parse('2027-01-02T22:12:58Z');
   const at=ms=>new Date(ms).toISOString();
   const requested=at(startMs+1000),answered=at(startMs+2000);
   t.mock.method(Date,'now',()=>startMs+3000);
@@ -2661,7 +2661,7 @@ test('exact #3966 corrected Desktop Commander watchdog inventory source-only pol
   assert.equal(ready({comments:[owner,reply,{...owner,id:5,body:body.replace(sourceHead,target.sourceHead)}]}).valid,false);
   assert.deepEqual(ready({}).analysis.findings,[]);
   const original={...scope,sourceHead:target.sourceHead,baseSha:target.qualificationBase};
-  for(const oldHead of ['84474fd1d4d66b345a228972b9cdfa6a32c6415c','bf147513d2c4f5dd27bcaed67694ea51aad0222d','ae4e7134d10daacd3194e57352c9f5faf0716d51','34dc59c8dfae7d9543611784b485f0bd5f2ec96b','2adaca9c5623dc938443df3f877a06a6c06488e5','493ca85af81c0f555a067999922d95aa030612a0','e227e45e6c12a0efb2783cf8741edf7f3bcf4dad','9ec8a79ebcf90951dcdd6ace71b3b7fb212e3189']) assert.equal(firstInstallRequest({...original,sourceHead:oldHead}),null,'earlier source is not authorized');
+  for(const oldHead of ['84474fd1d4d66b345a228972b9cdfa6a32c6415c','bf147513d2c4f5dd27bcaed67694ea51aad0222d','ae4e7134d10daacd3194e57352c9f5faf0716d51','34dc59c8dfae7d9543611784b485f0bd5f2ec96b','2adaca9c5623dc938443df3f877a06a6c06488e5','493ca85af81c0f555a067999922d95aa030612a0','e227e45e6c12a0efb2783cf8741edf7f3bcf4dad','9ec8a79ebcf90951dcdd6ace71b3b7fb212e3189','267a1bd34bb4f656b4e1a2e35bf61ab945858fff']) assert.equal(firstInstallRequest({...original,sourceHead:oldHead}),null,'earlier source is not authorized');
   const originalBody=firstInstallRequest(original);
   assert.ok(originalBody?.includes('Head '+target.sourceHead));
   assert.equal(firstInstallRequest({...original,baseSha}),null);

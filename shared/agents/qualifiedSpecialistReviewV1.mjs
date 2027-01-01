@@ -1233,8 +1233,8 @@ const mobileInstallEnd=Date.parse('2027-01-01T15:39:56Z');
 const desktopWatchdogInventoryTarget=Object.freeze({
   "prNumber": 3966,
   "branch": "dot/2573-desktop-watchdog-inventory-20270101",
-  "sourceHead": "267a1bd34bb4f656b4e1a2e35bf61ab945858fff",
-  "qualificationBase": "66ed1f864eff21bf638cd5cdf767acffa66277f0",
+  "sourceHead": "bb2990923d81d2e588172937591b7b0b3db1369c",
+  "qualificationBase": "7ca5c3b7f9471f646fc0f042281db50c16dc0b0b",
   "files": [
     "scripts/desktop-commander-watchdog.test.mjs",
     "scripts/windows-launcher-defaults.test.mjs",
@@ -1247,8 +1247,8 @@ const desktopWatchdogInventoryTarget=Object.freeze({
 // Supersedes the historical one-time review that returned the hosted Windows
 // fixture-registration finding. The old request cannot qualify this material.
 const desktopWatchdogInventorySubject="#3966 one-time exact corrected Desktop Commander watchdog inventory hosted Windows proof qualified Windows-authority specialist source review.";
-const desktopWatchdogInventoryStart=Date.parse('2027-01-01T21:59:17Z');
-const desktopWatchdogInventoryEnd=Date.parse('2027-01-02T21:59:17Z');
+const desktopWatchdogInventoryStart=Date.parse('2027-01-01T22:12:58Z');
+const desktopWatchdogInventoryEnd=Date.parse('2027-01-02T22:12:58Z');
 
 const coreFutureAgeTarget=Object.freeze({
   "prNumber": 3950,
@@ -1929,10 +1929,10 @@ export async function verifyFirstInstallIntegration(input, readGit) {
     if (prNumber===3966) {
       // Exact corrected hosted Windows test-entry source and one direct protected
       // policy-only successor; historical first review cannot authorize it.
-      const pinnedMain='66ed1f864eff21bf638cd5cdf767acffa66277f0';
-      const pinnedTree='85e0a5813e8b3b4de837a66489b9100b1c1e319c';
+      const pinnedMain='7ca5c3b7f9471f646fc0f042281db50c16dc0b0b';
+      const pinnedTree='f605b1121db3e7cdc66a72ede79bf32fbf4c906c';
       if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
-          commits[1].tree?.sha!=='b566c05c6bd8347687b88fe0ff278b96aa6a0228' ||
+          commits[1].tree?.sha!=='123a7ac872b6f50b49ba89e2fa467c7e11798084' ||
           commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
           parents?.[0]?.sha!==target.sourceHead ||
           !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
