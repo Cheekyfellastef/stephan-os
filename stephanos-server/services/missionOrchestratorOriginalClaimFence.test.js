@@ -6,10 +6,11 @@ import {existsSync,writeFileSync} from 'node:fs';
 import {mkdtemp, mkdir, readFile, writeFile, readdir, rename, rm, realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
-import {appendMissionEvent, createMissionRecord, legacyMissionOwner, readMissionRecord, runWithMissionStatePrecondition} from './missionOrchestratorStore.js';
+import {fileURLToPath} from 'node:url';
+import {appendMissionEvent, createMissionRecord, legacyMissionOwner, readMissionRecord, runWithMissionStatePrecondition, runWithOriginalMissionWriteFence} from './missionOrchestratorStore.js';
 import {publishMissionWorkerAction} from './missionOrchestratorWorkerService.js';
 import {claimNextMissionWorkerItem, processNextSignedOpenClawItem} from './missionOrchestratorWorkerConsumer.js';
-import {verifyOpenClawGitHubAuthorization} from '../../shared/agents/openClawGitHubAuthorization.mjs';
+import {issueOpenClawGitHubAuthorization, verifyOpenClawGitHubAuthorization} from '../../shared/agents/openClawGitHubAuthorization.mjs';
 import {createExactWorkerActionGrant} from '../../shared/agents/durableFlywheelControllerVNext.mjs';
 import {BUILD_LANE_CAPACITY_RECEIPT_SCHEMA, forgeLifeboatAuthorityReceiptId, forgeLifeboatProofRef}
   from '../../shared/agents/missionControllerCapacityRouterV1.mjs';
@@ -92,7 +93,7 @@ for(const [missionId,other,shape]of familyCases)
     await unchanged();
   });
 
-test('post-rename canonical handoff append refuses a newly discovered family history and restores exact pending custody',async t=>{
+test('post-rename canonical handoff append refuses a newly discovered family history and preserves exact processing custody',async t=>{
   const f=await handoffFixture(t,original);let checks=0;const diagnostics=[];
   const before={state:await readFile(f.created.statePath),journal:await readFile(f.created.eventPath)};
   const processing=join(f.options.queueRoot,'foundry-forge','processing',f.options.actionGrant.actionId+'.json');
@@ -107,8 +108,9 @@ test('post-rename canonical handoff append refuses a newly discovered family his
     }});
   assert.equal(claim,null);assert.equal(checks,2);
   assert.equal(diagnostics.at(-1).reason,'LEGACY_MISSION_ALIAS_OCCUPIED');
-  assert.deepEqual(await readdir(join(f.options.queueRoot,'foundry-forge','processing')),[]);
-  assert.deepEqual(await readFile(f.publication.path),f.pendingBytes);
+  assert.equal(diagnostics.at(-1).recoveryDisposition,'ORIGINAL_PROCESSING_RETAINED');
+  assert.deepEqual(await readFile(processing),f.pendingBytes);
+  await assert.rejects(readFile(f.publication.path),{code:'ENOENT'});
   assert.deepEqual(await readFile(f.created.statePath),before.state);
   assert.deepEqual(await readFile(f.created.eventPath),before.journal);
 });
@@ -561,8 +563,67 @@ for(const missionId of [original,'critical-2002-elastic-goal-retry']) {
       }});
     assert.equal(claim,null);assert.equal(checks,3);
     assert.equal(diagnostics.at(-1).reason,'MISSION_WORKER_ORIGINAL_ACTION_GRANT_CHANGED');
-    assert.deepEqual(await readdir(join(f.options.queueRoot,'foundry-forge','processing')),[]);
-    assert.deepEqual(await readFile(f.publication.path),f.pendingBytes);
+    assert.equal(diagnostics.at(-1).recoveryDisposition,'ORIGINAL_PROCESSING_RETAINED');
+    const processing = join(f.options.queueRoot,'foundry-forge','processing',basename(f.publication.path));
+    assert.deepEqual(await readFile(processing),f.pendingBytes);
+    await assert.rejects(readFile(f.publication.path),{code:'ENOENT'});
     assert.equal((await readMissionRecord(missionId,f.options)).state.revision,f.state.revision);
   });
 }
+
+for (const [missionId, operation] of [[original, 'create-worktree'],
+  ['critical-1418-universal-chat-bootstrap', 'create-worktree']]) {
+  test('actual signed executor refuses a cancelled original assignment before reserving or writing: ' + missionId, async t => {
+    const f = await fixture(t, missionId);
+    assert.equal(f.item.payload.authorization.claims.operation, operation);
+    await appendMissionEvent(missionId, { eventId: 'fixture-operator-cancel', eventType: 'MISSION_CANCELLED' }, f.options);
+    const request = join(f.directory, 'write-request.json');
+    const publicKey = join(f.directory, 'proof-public.pem');
+    const receipts = join(f.directory, 'signed-write-receipts');
+    const auth = issueOpenClawGitHubAuthorization({ ...f.item.payload.authorization.claims,
+      repositoryRoot: join(f.directory, 'not-a-repository'),
+      worktreePath: join(f.directory, 'not-a-worktree') }, f.options.privateKeyPem);
+    assert.equal(auth.finalVerdict, 'STEPHANOS_AUTHORIZATION_ISSUED');
+    await writeFile(request, JSON.stringify({ ...f.item.payload, authorization: auth }));
+    await writeFile(publicKey, f.publicKeyPem);
+    const script = new URL('../../scripts/openclaw-github-operator.mjs', import.meta.url);
+    const child = spawn(process.execPath, [fileURLToPath(script), request], {
+      env: {...process.env, STEPHANOS_MISSION_ORCHESTRATOR_DIR: f.options.root,
+        STEPHANOS_GITHUB_AUTH_PUBLIC_KEY_PATH: publicKey, STEPHANOS_GITHUB_AUTH_RECEIPT_DIR: receipts},
+      windowsHide: true, shell: false, stdio: ['ignore','pipe','pipe'],
+    });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', part => { stdout += part; });
+    child.stderr.on('data', part => { stderr += part; });
+    const code = await new Promise((resolve,reject) => { child.once('error', reject); child.once('close', resolve); });
+    assert.equal(code, 1, stderr);
+    assert.deepEqual(JSON.parse(stdout), { finalVerdict: 'BLOCKED', message: 'ORIGINAL_MISSION_WRITE_NOT_ACTIVE' });
+    assert.equal(existsSync(receipts), false);
+    assert.equal(existsSync(join(f.options.root, missionId + '.lock')), false);
+  });
+}
+
+test('in-flight original write and cancellation share one lock, then later writes refuse', async t => {
+  const f = await fixture(t);
+  let entered, release;
+  const started = new Promise(resolve => { entered = resolve; });
+  const wait = new Promise(resolve => { release = resolve; });
+  const write = runWithOriginalMissionWriteFence(original, async () => {
+    entered();
+    await wait;
+    return 'completed before cancellation';
+  }, f.options);
+  await started;
+  let cancelled = false;
+  const cancel = appendMissionEvent(original, { eventId: 'fixture-sequential-cancel', eventType: 'MISSION_CANCELLED' }, f.options)
+    .then(result => { cancelled = true; return result; });
+  try {
+    await pause(80);
+    assert.equal(cancelled, false);
+  } finally { release(); }
+  assert.equal(await write, 'completed before cancellation');
+  assert.equal((await cancel).state.currentPhase, 'CANCELLED');
+  await assert.rejects(runWithOriginalMissionWriteFence(original, () => assert.fail('stale writer ran'), f.options),
+    { message: 'ORIGINAL_MISSION_WRITE_NOT_ACTIVE' });
+  assert.equal(await runWithOriginalMissionWriteFence('unrelated-mission-789', () => 'unaffected', f.options), 'unaffected');
+});

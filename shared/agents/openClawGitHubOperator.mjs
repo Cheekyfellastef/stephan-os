@@ -18,6 +18,10 @@ const MUTATING_OPERATIONS = new Set([
   'merge-pr',
 ]);
 
+export function isMutatingOpenClawGitHubOperation(operation) {
+  return MUTATING_OPERATIONS.has(String(operation || '').trim().toLowerCase());
+}
+
 const FORBIDDEN_PATH_PATTERN = /^(?:apps\/stephanos\/dist|stephanos-server\/data|runtime|runtime-data|root-data|root data|data|tmp)(?:\/|$)|(^|\/)(?:\.git|node_modules)(\/|$)|(^|\/)\.env(\.|$)|\.(pem|pfx|key)$/i;
 const LOWERCASE_SHA_PATTERN = /^[a-f0-9]{40}$/;
 const MISSION_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{2,127}$/;
@@ -96,7 +100,7 @@ export function buildOpenClawGitHubOperation(input = {}) {
   if (!MISSION_ID_PATTERN.test(missionId)) blockers.push('Mission id is missing or invalid.');
   if (baseBranch !== defaultBranch) blockers.push('Pull requests must target the configured default branch.');
 
-  if (MUTATING_OPERATIONS.has(operation)) {
+  if (isMutatingOpenClawGitHubOperation(operation)) {
     if (!BRANCH_PATTERN.test(branch)) blockers.push('Mutating operations require an openclaw/* branch.');
     if (branch === defaultBranch || branch === baseBranch) blockers.push('Direct default-branch mutation is forbidden.');
   }
