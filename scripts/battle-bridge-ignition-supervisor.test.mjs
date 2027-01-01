@@ -25,6 +25,7 @@ import {
   projectUiRepairObservation,
   runBattleBridgeIgnitionSupervisor as runActualSupervisor,
   evaluateServedRuntimeExactHeadProof,
+  collectServedRuntimeExactHeadProof,
 } from './battle-bridge-ignition-supervisor.mjs';
 import { buildOpenClawGatewayStartupTarget, npmGlobalBinCandidatesForOpenClaw, resolveOpenClawGatewayStartupExecution } from '../shared/agents/openClawGatewayStartup.mjs';
 import {
@@ -1792,4 +1793,79 @@ test('stale served runtime triggers guarded repair and final ready only after ex
   assert.deepEqual(repairHeads, [expectedHead]);
   assert.deepEqual(proofHeads, [[expectedHead, expectedHead], [expectedHead, expectedHead]]);
   assert.equal(result.status.services.stephanosUi4173.servedRuntimeProof.ready, true);
+});
+
+
+test('served runtime normal readiness requires independent health transport and positive current payload', async () => {
+  const currentHead = '51600ceb1234567890abcdef1234567890abcdef';
+  const identity = { gitCommit: currentHead, runtimeMarker: `antifriction-live-v3::${currentHead}::fixture` };
+  const healthy = { ...identity, ok: true, runtimeBuildCurrent: true, buildFreshness: 'CURRENT', blocker: '' };
+  const cases = [
+    ['current live', healthy, 200, true],
+    ['explicit legacy health', { ...identity, status: 'ok' }, 200, true],
+    ['HTTP unavailable despite positive identity', healthy, 503, false],
+    ['HTTP redirect despite positive identity', healthy, 302, false],
+    ['HTTP unavailable with actual stale producer envelope', { ...healthy, ok: false, runtimeBuildCurrent: false, buildFreshness: 'STALE', blocker: 'SERVED_BUILD_SOURCE_MISMATCH' }, 503, false],
+    ['negative ok cannot be masked by positive status', { ...identity, ok: false, status: 'ok' }, 200, false],
+    ['identity alone', identity, 200, false],
+    ['degraded status', { ...healthy, status: 'degraded' }, 200, false],
+    ['degraded state', { ...healthy, state: 'degraded' }, 200, false],
+    ['explicit noncurrent', { ...healthy, runtimeBuildCurrent: false }, 200, false],
+    ['stale freshness', { ...healthy, buildFreshness: 'STALE' }, 200, false],
+    ['unknown freshness', { ...healthy, buildFreshness: 'UNKNOWN' }, 200, false],
+    ['explicit blocker', { ...healthy, blocker: 'SERVED_BUILD_IDENTITY_UNPROVEN' }, 200, false],
+    ['negative declared health status', { ...healthy, statusCode: 503 }, 200, false],
+    ['visibility-only exact identity', { ...healthy, mode: 'visibility-only', controlsEnabled: false }, 200, false],
+    ['visibility only mode', { ...healthy, mode: 'visibility-only' }, 200, false],
+    ['disabled controls', { ...healthy, controlsEnabled: false }, 200, false],
+    ['frontend unavailable', { ...healthy, frontendAvailable: false }, 200, false],
+    ['missing payload', null, 200, false],
+  ];
+  for (const [label, payload, status, expected] of cases) {
+    const calls = [];
+    const proof = await collectServedRuntimeExactHeadProof({ currentHead, fetchFn: async (url, options) => {
+      assert.equal(options.redirect, 'manual', label);
+      calls.push(url);
+      if (url.endsWith('/__stephanos/health')) return new Response(JSON.stringify(payload), { status });
+      return new Response('<html>inert fixture</html>', { status: 200 });
+    } });
+    assert.deepEqual(calls, ['http://127.0.0.1:4173/__stephanos/health', 'http://127.0.0.1:4173/apps/stephanos/dist/index.html'], label);
+    assert.equal(proof.ready, expected, label);
+    assert.deepEqual(proof.healthTransport, { ok: status >= 200 && status < 300, statusCode: status, redirected: false }, label);
+    assert.equal(proof.distOk, true, label);
+  }
+  for (const healthTransport of [{ ok: false, statusCode: 200 }, { ok: true, statusCode: 503 }, { ok: true, statusCode: '200' }, { ok: true, statusCode: 200, redirected: true }]) {
+    assert.equal(evaluateServedRuntimeExactHeadProof({ currentHead, health: healthy, healthTransport, dist: { ok: true, statusCode: 200 } }).ready, false);
+  }
+});
+
+
+test('served runtime normal readiness refuses raw and followed redirects for either fixed local endpoint', async () => {
+  const currentHead = '51600ceb1234567890abcdef1234567890abcdef';
+  const health = { ok: true, runtimeBuildCurrent: true, buildFreshness: 'CURRENT', blocker: '', gitCommit: currentHead, runtimeMarker: `antifriction-live-v3::${currentHead}::fixture` };
+  const healthUrl = 'http://127.0.0.1:4173/__stephanos/health';
+  const distUrl = 'http://127.0.0.1:4173/apps/stephanos/dist/index.html';
+  for (const target of [healthUrl, distUrl]) {
+    for (const followed of [false, true]) {
+      const calls = [];
+      let redirectedBodyReads = 0;
+      const proof = await collectServedRuntimeExactHeadProof({ currentHead, fetchFn: async (url, options) => {
+        calls.push(url);
+        assert.equal(options.redirect, 'manual');
+        const body = url === healthUrl ? JSON.stringify(health) : '<html>inert fixture</html>';
+        if (url !== target) return new Response(body, { status: 200 });
+        if (!followed) return new Response(body, { status: 302, headers: { Location: 'https://example.invalid/redirect' } });
+        return { ok: true, status: 200, redirected: true, url: 'https://example.invalid/redirect',
+          text: async () => { redirectedBodyReads += 1; return body; } };
+      } });
+      assert.deepEqual(calls, [healthUrl, distUrl]);
+      assert.equal(redirectedBodyReads, 0);
+      assert.equal(proof.ready, false, `${target} followed=${followed}`);
+      assert.equal(target === healthUrl ? proof.healthOk : proof.distOk, false);
+      assert.equal(target === healthUrl ? proof.healthTransport.redirected : proof.dist.redirected, followed);
+    }
+  }
+  for (const dist of [{ ok: false, statusCode: 200 }, { ok: true, statusCode: 503 }, { ok: true, statusCode: '200' }, { ok: true, statusCode: 200, redirected: true }]) {
+    assert.equal(evaluateServedRuntimeExactHeadProof({ currentHead, health, dist }).ready, false);
+  }
 });
