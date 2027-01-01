@@ -332,3 +332,71 @@ test('malformed preferred standard pad does not hide a valid idle alternate pad'
  const result=nav.update({time:20,pose:head,input:returning});
  assert.equal(result.state,'release-sticks');close(result.z,0);
 });
+
+test('already armed malformed left Touch axes block travel until genuine neutral without stopping valid right turn', () => {
+  const nav = createHolodeckLocomotion({ obstacles: [] }), head = pose();
+  const moving = quest('left', [0, 0, 0, -1]);
+  const turning = quest('right', [0, 0, 1, 0]);
+  const frame = (time, left, right) => nav.update({ time, pose: head,
+    input: sampleHolodeckControls({ inputSources: [left, right] }) });
+  frame(0, quest('left'), quest('right'));
+  const first = frame(20, moving, turning);
+  close(Math.hypot(first.x, first.z), .024);
+  for (const [time, axes] of [[40, [0, 0, NaN, -1]], [60, [0, 0, 1, Infinity]], [80, [0, 0, undefined, 0]]]) {
+    const held = frame(time, quest('left', axes), turning);
+    close(held.x, first.x); close(held.z, first.z);
+    assert.notEqual(held.yaw, first.yaw);
+  }
+  const restoredHeld = frame(100, moving, turning);
+  close(restoredHeld.x, first.x); close(restoredHeld.z, first.z);
+  const released = frame(120, quest('left'), turning);
+  const resumed = frame(140, moving, turning);
+  close(Math.hypot(resumed.x-released.x, resumed.z-released.z), .024);
+});
+
+test('already armed malformed right Touch axis clears turn and recenter while valid left keeps walking', () => {
+  const nav = createHolodeckLocomotion({ obstacles: [] }), head = pose();
+  const walking = quest('left', [0, 0, 0, -1]);
+  const frame = (time, right) => nav.update({ time, pose: head,
+    input: sampleHolodeckControls({ inputSources: [walking, right] }) });
+  nav.update({ time: 0, pose: head, input: sampleHolodeckControls({inputSources:[quest('left'),quest('right')]}) });
+  const first = frame(20, quest('right', [0, 0, 1, 0]));
+  close(first.yaw, -Math.PI / 100);
+  const bad = frame(40, quest('right', [0, 0, NaN, 0], {buttons:buttons(3)}));
+  close(bad.yaw, first.yaw);
+  close(Math.hypot(bad.x-first.x,bad.z-first.z), .024);
+  const held = frame(60, quest('right', [0, 0, 1, 0], {buttons:buttons(3)}));
+  close(held.yaw, bad.yaw);
+  close(Math.hypot(held.x-bad.x,held.z-bad.z), .024);
+  const neutralHeldReset = frame(80, quest('right', [0,0,0,0], {buttons:buttons(3)}));
+  close(neutralHeldReset.yaw, held.yaw);
+  close(Math.hypot(neutralHeldReset.x-held.x,neutralHeldReset.z-held.z), .024);
+  frame(100, quest('right'));
+  const deliberate = frame(120, quest('right',[0,0,1,0]));
+  close(deliberate.yaw, first.yaw-Math.PI/100);
+  assert.equal(frame(140, quest('right',[0,0,0,0],{buttons:buttons(3)})).state,'release-sticks');
+});
+
+test('both malformed Quest hands cannot mask an available standard pad or authorize motion', () => {
+  const invalid = [quest('left',[0,0,NaN,-1]),quest('right',[0,0,Infinity,0],{buttons:buttons(3)})];
+  assert.equal(sampleHolodeckControls({inputSources:invalid}).source,'none');
+  const validPad = sampleHolodeckControls({inputSources:invalid,gamepads:[xbox([0,-1,0,NaN])]});
+  assert.equal(validPad.source,'gamepad:0'); assert.equal(validPad.moveY,-1);
+  const activeRight = sampleHolodeckControls({inputSources:[invalid[0],quest('right',[NaN,Infinity,1,NaN],{buttons:[]})]});
+  assert.equal(activeRight.source,'xr');assert.equal(activeRight.moveY,0);assert.equal(activeRight.turn,1);
+  const activeLeft = sampleHolodeckControls({inputSources:[quest('left',[NaN,Infinity,0,-1]),invalid[1]]});
+  assert.equal(activeLeft.source,'xr');assert.equal(activeLeft.moveY,-1);assert.equal(activeLeft.turn,0);assert.equal(activeLeft.reset,false);
+});
+
+test('all malformed Touch hands drop the source and require a fresh neutral before held input resumes', () => {
+  const nav = createHolodeckLocomotion({obstacles:[]}), head=pose();
+  const frame=(time,...inputSources)=>nav.update({time,pose:head,input:sampleHolodeckControls({inputSources})});
+  frame(0,quest('left'),quest('right'));
+  const first=frame(20,quest('left',[0,0,0,-1]));
+  close(first.z,-.024);
+  const bad=frame(40,quest('left',[0,0,NaN,-1]),quest('right',[0,0,NaN,0]));
+  assert.equal(bad.state,'paused');close(bad.z,first.z);
+  close(frame(60,quest('left',[0,0,0,-1])).z,first.z);
+  assert.equal(frame(80,quest('left')).state,'ready');
+  close(frame(100,quest('left',[0,0,0,-1])).z,-.048);
+});

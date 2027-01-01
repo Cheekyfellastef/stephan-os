@@ -37,8 +37,10 @@ export function sampleHolodeckControls({ inputSources = [], gamepads = [], prefe
     const pad = source?.gamepad;
     if (source?.targetRayMode !== 'tracked-pointer' || pad?.mapping !== 'xr-standard'
       || pad.connected === false || pad.axes?.length < 4 || !pad.axes) continue;
-    if (source.handedness === 'left') left ??= pad;
-    if (source.handedness === 'right') right ??= pad;
+    // A malformed used axis is absent evidence for this hand, not a
+    // neutral observation. Keep the other hand and standard pads eligible.
+    if (source.handedness === 'left' && Number.isFinite(pad.axes[2]) && Number.isFinite(pad.axes[3])) left ??= pad;
+    if (source.handedness === 'right' && Number.isFinite(pad.axes[2])) right ??= pad;
   }
   const xr = left || right ? {
     ...controls('xr', 'Quest / VR controllers',
