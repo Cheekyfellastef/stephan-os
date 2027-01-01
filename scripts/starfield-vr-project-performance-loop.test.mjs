@@ -232,19 +232,19 @@ test('numeric telemetry requirements reject placeholders instead of claiming mea
   });
   const valid = await project(measured);
   const expectedPresent = [
-    'application-frame-time', 'delivered-cadence', 'headset-refresh',
-    'dropped-frames-reprojection', 'air-link-latency-chain',
+    'application-frame-time-sampled-diagnostic', 'delivered-cadence', 'headset-refresh',
+    'dropped-frames-reprojection-reported-diagnostic', 'air-link-latency-chain',
     'air-link-network-quality', 'render-resolution',
   ];
   for (const id of expectedPresent) {
     assert.equal(valid.telemetryRequirements.find((entry) => entry.id === id).available, true, id);
   }
   const malformed = [
-    ['application-frame-time', 'avgApplicationFrameTimeMs', '15'],
-    ['application-frame-time', 'avgApplicationFrameTimeMs', 0],
+    ['application-frame-time-sampled-diagnostic', 'avgApplicationFrameTimeMs', '15'],
+    ['application-frame-time-sampled-diagnostic', 'avgApplicationFrameTimeMs', 0],
     ['delivered-cadence', 'avgDeliveredCadenceHz', Number.NaN],
     ['headset-refresh', 'headsetRefreshRateHz', Infinity],
-    ['dropped-frames-reprojection', 'droppedFrames', -1],
+    ['dropped-frames-reprojection-reported-diagnostic', 'droppedFrames', -1],
     ['air-link-latency-chain', 'avgNetworkLatencyMs', -1],
     ['air-link-network-quality', 'maxPacketLossPct', 101],
     ['render-resolution', 'renderScalePct', '100'],
@@ -316,14 +316,14 @@ test('reprojection readiness distinguishes measured activity from ambiguous NONE
     const loop = await project({
       droppedFrames: 0, reprojectionState, reprojectionObservedSampleCount,
     });
-    const requirement = loop.telemetryRequirements.find((entry) => entry.id === 'dropped-frames-reprojection');
+    const requirement = loop.telemetryRequirements.find((entry) => entry.id === 'dropped-frames-reprojection-reported-diagnostic');
     assert.equal(requirement.available, expected, String(reprojectionState));
     assert.equal(loop.authority.automaticRuntimeMutation, false);
     if (!expected) assert.ok(loop.missingTelemetry.some((entry) => entry.id === requirement.id));
   }
 });
 
-test('application frame-time readiness requires measured average and p95 from the canonical diagnosis', async () => {
+test('sampled application timing diagnostics require numeric average and p95 from the canonical diagnosis', async () => {
   const producer = await readFile(new URL('./windows/read-starfield-vr-performance-diagnosis.ps1', import.meta.url), 'utf8');
   assert.match(producer, /p95ApplicationFrameTimeMs\s*=/);
   const base = {
@@ -337,12 +337,12 @@ test('application frame-time readiness requires measured average and p95 from th
   });
   for (const invalid of [undefined, null, 0, '18', NaN, Infinity]) {
     const loop = await project({ ...base, p95ApplicationFrameTimeMs: invalid });
-    assert.equal(loop.telemetryRequirements.find((entry) => entry.id === 'application-frame-time').available, false);
+    assert.equal(loop.telemetryRequirements.find((entry) => entry.id === 'application-frame-time-sampled-diagnostic').available, false);
     assert.equal(loop.nextExperiment.id, 'close-frame-timing-telemetry-gap');
     assert.equal(loop.authority.automaticRuntimeMutation, false);
   }
   const measured = await project(base);
-  assert.equal(measured.telemetryRequirements.find((entry) => entry.id === 'application-frame-time').available, true);
+  assert.equal(measured.telemetryRequirements.find((entry) => entry.id === 'application-frame-time-sampled-diagnostic').available, true);
 });
 
 test('long-session drift stays unavailable until the canonical diagnosis producer owns its fields', async () => {
@@ -444,4 +444,66 @@ test('storage-priority advice refuses unknown measurements, foreign providers an
       signals: ['drive-space-pressure-high', 'system-cpu-load-high'] },
   });
   assert.equal(cpuFirst.nextExperiment.id, 'capture-canonical-starfield-cpu-attribution');
+});
+
+test('legacy medians and ambiguous counters never certify individual frame percentiles or session drops',async()=>{
+ const metrics={avgApplicationFrameTimeMs:10,p95ApplicationFrameTimeMs:10,p99ApplicationFrameTimeMs:15,
+  avgDeliveredCadenceHz:90,headsetRefreshRateHz:90,droppedFrames:0,
+  reprojectionState:'NONE_OBSERVED',reprojectionObservedSampleCount:1,
+  rawFrameTimeDistribution:'PROVED',droppedFrameCounterScope:'SESSION_TOTAL'};
+ const loop=await buildStarfieldVrProjectPerformanceLoop({repoRoot,runIdentity:identity,metrics});
+ const get=id=>loop.telemetryRequirements.find(x=>x.id===id);
+ assert.equal(get('application-frame-time').available,false);
+ assert.equal(get('application-frame-time-sampled-diagnostic').available,true);
+ assert.deepEqual(get('application-frame-time-sampled-diagnostic').observation,{scope:'LEGACY_INTERVAL_MEDIAN_SUMMARY',averageOfSampledIntervalMediansMs:10,p95OfSampledIntervalMediansMs:10,p99OfSampledIntervalMediansMs:15,perFrameDistributionProven:false});
+ assert.equal(get('dropped-frames-reprojection').available,false);
+ assert.equal(get('dropped-frames-reprojection-reported-diagnostic').available,true);
+ assert.deepEqual(get('dropped-frames-reprojection-reported-diagnostic').observation,{counterScope:'UNKNOWN_INTERVAL_OR_CUMULATIVE',reportedLostPresentedCounter:0,reprojectionState:'NONE_OBSERVED',sessionDroppedFrameTotal:null});
+ assert.ok(loop.missingTelemetry.some(x=>x.id==='application-frame-time'));
+ assert.ok(loop.missingTelemetry.some(x=>x.id==='dropped-frames-reprojection'));
+ assert.notEqual(loop.nextExperiment.id,'close-frame-timing-telemetry-gap');
+ assert.equal(loop.authority.automaticGraphicsMutation,false);
+ assert.equal(loop.authority.automaticRuntimeMutation,false);
+});
+
+test('missing or malformed observations stay null and do not manufacture counts',async()=>{
+ const loop=await buildStarfieldVrProjectPerformanceLoop({repoRoot,runIdentity:identity,metrics:{avgApplicationFrameTimeMs:'10',p95ApplicationFrameTimeMs:NaN,p99ApplicationFrameTimeMs:Infinity,droppedFrames:0.5,reprojectionState:'NONE_OBSERVED'}});
+ const get=id=>loop.telemetryRequirements.find(x=>x.id===id);
+ assert.equal(get('application-frame-time-sampled-diagnostic').available,false);
+ assert.deepEqual(get('application-frame-time-sampled-diagnostic').observation,{scope:'LEGACY_INTERVAL_MEDIAN_SUMMARY',averageOfSampledIntervalMediansMs:null,p95OfSampledIntervalMediansMs:null,p99OfSampledIntervalMediansMs:null,perFrameDistributionProven:false});
+ assert.deepEqual(get('dropped-frames-reprojection-reported-diagnostic').observation,{counterScope:'UNKNOWN_INTERVAL_OR_CUMULATIVE',reportedLostPresentedCounter:null,reprojectionState:null,sessionDroppedFrameTotal:null});
+ assert.equal(loop.nextExperiment.id,'close-frame-timing-telemetry-gap');
+});
+
+test('explicit Meta window successor uses only exact scoped window medians and never certifies raw frames',async()=>{
+ const legacy={avgApplicationFrameTimeMs:99,p95ApplicationFrameTimeMs:100,p99ApplicationFrameTimeMs:101,
+   frameTimeTelemetryAvailable:true,avgDeliveredCadenceHz:90,headsetRefreshRateHz:90};
+ const successor={...legacy,frameTimeTelemetryAvailable:false,
+   metaRenderWindowTimingBasis:'META_XRS_WINDOW_MEDIANS_NOT_POOLED_FRAMES',metaRenderWindowCount:12,
+   avgMetaRenderWindowMedianMs:8.5,p95MetaRenderWindowMedianMs:9};
+ const project=metrics=>buildStarfieldVrProjectPerformanceLoop({repoRoot,runIdentity:identity,metrics});
+ const get=(loop,id)=>loop.telemetryRequirements.find(x=>x.id===id);
+ const exact=await project(successor);
+ assert.equal(get(exact,'application-frame-time').available,false);
+ const diagnostic=get(exact,'application-frame-time-sampled-diagnostic');
+ assert.equal(diagnostic.available,true);
+ assert.deepEqual(diagnostic.observation,{scope:'META_XRS_WINDOW_MEDIANS_NOT_POOLED_FRAMES',averageOfSampledIntervalMediansMs:8.5,p95OfSampledIntervalMediansMs:9,p99OfSampledIntervalMediansMs:null,perFrameDistributionProven:false,observedWindowCount:12});
+ assert.notEqual(exact.nextExperiment.id,'close-frame-timing-telemetry-gap');
+ for(const patch of [{metaRenderWindowTimingBasis:null},{metaRenderWindowTimingBasis:'meta_xrs_window_medians_not_pooled_frames'},{metaRenderWindowCount:0},{metaRenderWindowCount:1.5},{metaRenderWindowCount:'12'},{metaRenderWindowCount:10000001},{avgMetaRenderWindowMedianMs:'8.5'},{p95MetaRenderWindowMedianMs:0},{p95MetaRenderWindowMedianMs:Infinity},{p95MetaRenderWindowMedianMs:60001}]){
+  const loop=await project({...successor,...patch,frameTimeTelemetryAvailable:true});
+  assert.equal(get(loop,'application-frame-time').available,false);
+  const d=get(loop,'application-frame-time-sampled-diagnostic');assert.equal(d.available,false);
+  assert.notEqual(d.observation.averageOfSampledIntervalMediansMs,99);
+  assert.notEqual(d.observation.p95OfSampledIntervalMediansMs,100);
+  assert.equal(d.observation.p99OfSampledIntervalMediansMs,null);
+  assert.equal(loop.nextExperiment.id,'close-frame-timing-telemetry-gap');
+ }
+ const partial=await project({...legacy,metaRenderWindowCount:null});
+ assert.equal(get(partial,'application-frame-time-sampled-diagnostic').observation.scope,'EXPLICIT_META_WINDOW_SCOPE_UNPROVEN');
+ assert.equal(get(partial,'application-frame-time-sampled-diagnostic').available,false);
+ assert.equal(get(await project({...legacy,frameTimeTelemetryAvailable:false}),'application-frame-time-sampled-diagnostic').available,false);
+ let reads=0;const accessor={...successor};
+ Object.defineProperty(accessor,'metaRenderWindowTimingBasis',{enumerable:true,get(){reads++;return 'META_XRS_WINDOW_MEDIANS_NOT_POOLED_FRAMES'}});
+ const invalid=await project(accessor);assert.equal(get(invalid,'application-frame-time-sampled-diagnostic').available,false);assert.equal(reads,0);
+ assert.equal(exact.authority.automaticRuntimeMutation,false);
 });
