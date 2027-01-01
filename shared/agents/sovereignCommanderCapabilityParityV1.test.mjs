@@ -511,3 +511,47 @@ test('fixed 31-name source comparison cannot be erased by empty queue or fabrica
     assert.equal(out.comparisonBaseline,undefined);assert.deepEqual(project(out),out);
   }
 });
+
+test('only own canonical catalogue mappings can establish source parity', () => {
+  const observed = classifyRemoteCommanderCapabilityObservation(remote('constructor'));
+  assert.equal(observed.state, 'BUILDABLE_GAP');
+  assert.equal(observed.sovereignEquivalent, 'sovereign-constructor');
+  for (const capabilityId of ['constructor', 'unregistered-example']) {
+    const ledger = buildSovereignCommanderCapabilityParityLedger([], { priorLedger: { capabilities: [{
+      capabilityId, state: 'PARITY_PRESENT', observationCount: 2, missionIds: ['original'],
+    }] } });
+    assert.equal(ledger.capabilities[0].state, 'BUILDABLE_GAP');
+    assert.equal(ledger.capabilities[0].observationCount, 2);
+    assert.deepEqual(ledger.capabilities[0].missionIds, ['original']);
+    assert.equal(ledger.parityPresentCount, 0);
+    assert.equal(ledger.runtimeParityProven, false);
+  }
+});
+
+test('a source observation cannot downgrade an existing authority boundary in either order or wake', () => {
+  const benign = remote('read-file', { actionId: 'benign' });
+  const held = remote('read-file', { actionId: 'held', mergeAuthority: true });
+  for (const entries of [[benign, held], [held, benign]]) {
+    const ledger = buildSovereignCommanderCapabilityParityLedger(entries);
+    assert.equal(ledger.capabilities[0].state, 'BOUNDARY_HOLD');
+    assert.equal(ledger.capabilities[0].observationCount, 2);
+    assert.deepEqual(ledger.capabilities[0].actionIds, ['benign', 'held']);
+    assert.equal(ledger.parityPresentCount, 0);
+    assert.equal(ledger.runtimeParityProven, false);
+  }
+  const first = buildSovereignCommanderCapabilityParityLedger([held]);
+  const next = buildSovereignCommanderCapabilityParityLedger([benign], { priorLedger: first });
+  assert.equal(next.capabilities[0].state, 'BOUNDARY_HOLD');
+  assert.deepEqual(next.capabilities[0].actionIds, ['benign', 'held']);
+  assert.equal(next.capabilities[0].mergeAuthority, false);
+  assert.equal(next.daemonMayReportGreen, false);
+  const retained = buildSovereignCommanderCapabilityParityLedger([], { priorLedger: { capabilities: [{
+    capabilityId: 'arbitrary-shell', state: 'PARITY_PRESENT',
+  }] } });
+  assert.equal(retained.capabilities[0].state, 'BOUNDARY_HOLD');
+  const duplicatePrior = buildSovereignCommanderCapabilityParityLedger([], { priorLedger: { capabilities: [
+    { capabilityId: 'read-file', state: 'BOUNDARY_HOLD' },
+    { capabilityId: 'read-file', state: 'PARITY_PRESENT' },
+  ] } });
+  assert.equal(duplicatePrior.capabilities[0].state, 'BOUNDARY_HOLD');
+});

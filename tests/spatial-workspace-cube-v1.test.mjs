@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHolodeckCubePhysics,cubeSupport,rotate3,quaternionFromAngular } from '../apps/spatial-bridge/holodeck-cube-physics-v1.mjs';
+import { createHolodeckCubePhysics,cubeSupport,rotate3,quaternionFromAngular,normalizeQuaternion } from '../apps/spatial-bridge/holodeck-cube-physics-v1.mjs';
 import { createHolodeckCubeInteraction,cubeTargeted } from '../apps/spatial-bridge/holodeck-cube-interaction-v1.mjs';
 import { createHolodeckCubeGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
 import { HOLODECK_ROOM,HOLODECK_TABLE,HOLODECK_CUBE,HOLODECK_OBSTACLES } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
@@ -116,4 +116,64 @@ test('offline assets include physics and interaction, and the page explains both
   for(const name of ['holodeck-cube-physics-v1.mjs','holodeck-cube-interaction-v1.mjs'])assert.ok(sw.includes(name));
   const entry=readFileSync(new URL('../apps/spatial-bridge/quest-entry.html',import.meta.url),'utf8');
   assert.match(entry,/hold grip/);assert.match(entry,/hold RT/);assert.match(entry,/press RB/);
+});
+
+test('invalid and overflowing quaternion magnitudes cannot collapse the held cube metric geometry',()=>{
+  const physics=createHolodeckCubePhysics();
+  physics.grab('quaternion-regression');
+  const huge=Number.MAX_VALUE;
+  const cases=[
+    {q:[huge,huge,0,0],expected:[Math.SQRT1_2,Math.SQRT1_2,0,0]},
+    {q:[0,0,0,0],expected:[0,0,0,1]},
+    {q:new Float32Array([0,0,0,1]),expected:[0,0,0,1]},
+  ];
+  for(const {q,expected} of cases){
+    const normalized=normalizeQuaternion(q);
+    assert.ok(normalized.every(Number.isFinite));
+    normalized.forEach((v,i)=>close(v,expected[i],1e-12));
+    close(Math.hypot(...normalized),1,1e-12);
+    const state=physics.moveHeld([2,1,0],q);
+    close(Math.hypot(...state.orientation),1,1e-12);
+    for(let axis=0;axis<3;axis++){
+      const n=[0,0,0];n[axis]=1;
+      close(cubeSupport(n,state.orientation,state.size),state.size/2,1e-12);
+      const geometry=createHolodeckCubeGeometry(state);
+      assert.ok(geometry.solidPositions.every(Number.isFinite));
+      const coordinates=geometry.solidPositions.filter((_,i)=>i%3===axis);
+      close(Math.max(...coordinates)-Math.min(...coordinates),state.size,1e-6);
+    }
+  }
+  const checkpoint={...physics.getState(),orientation:[huge,huge,0,0],sleeping:true};
+  assert.equal(physics.restore(checkpoint),true);
+  close(Math.hypot(...physics.getState().orientation),1,1e-12);
+});
+
+test('malformed or active pose samples refuse before held translation or restored state changes',()=>{
+  const physics=createHolodeckCubePhysics();physics.grab('quaternion-regression');
+  physics.moveHeld([2,1,0],quaternionFromAngular([0,1,0],.8));
+  const before=physics.getState();let getterCalls=0;
+  const getter=Object.defineProperty([0,0,0,1],1,{get(){getterCalls++;throw Error('getter')}});
+  const proxy=new Proxy([0,0,0,1],{getOwnPropertyDescriptor(){throw Error('proxy')}});
+  const typedLengthGetter=Object.defineProperty(new Float32Array([0,0,0,1]),'length',{get(){getterCalls++;return 4;}});
+  const typedLengthData=Object.defineProperty(new Float32Array([0,0,0,1]),'length',{value:4});
+  for(const q of [[0,,0,1],[0,0,NaN,1],getter,proxy,typedLengthGetter,typedLengthData,new DataView(new ArrayBuffer(16))]){
+    assert.deepEqual(normalizeQuaternion(q),[0,0,0,1]);
+    assert.deepEqual(physics.moveHeld([3,1,0],q),before);
+    assert.equal(physics.restore({...before,orientation:q}),false);
+    assert.deepEqual(physics.getState(),before);
+  }
+  for(const target of [[3,,0],Object.defineProperty([3,1,0],1,{get(){getterCalls++;throw Error('getter')}})]){
+    assert.deepEqual(physics.moveHeld(target),before);
+    assert.equal(physics.restore({...before,position:target}),false);
+    assert.deepEqual(physics.getState(),before);
+  }
+  assert.equal(physics.restore({...before,velocity:[0,,0]}),false);
+  assert.equal(physics.restore({...before,angularVelocity:[0,NaN,0]}),false);
+  const stateGetter=Object.defineProperty({...before},'orientation',{get(){getterCalls++;throw Error('getter')}});
+  assert.equal(physics.restore(stateGetter),false);
+  const sleepGetter=Object.defineProperty({...before},'sleeping',{get(){getterCalls++;throw Error('getter')}});
+  assert.equal(physics.restore(sleepGetter),false);
+  assert.equal(getterCalls,0);
+  assert.deepEqual(physics.getState(),before);
+  physics.moveHeld(new Float32Array([3,1,0]),new Float64Array([0,0,0,1]));assert.ok(physics.getState().position[0]>before.position[0]);
 });

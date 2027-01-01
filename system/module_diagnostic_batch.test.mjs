@@ -8,7 +8,8 @@ import { createEventBus } from "./core/event_bus.js";
 import { createAgentRuntime } from "./agents/agent_runtime.js";
 import { selfRepairAgent } from "./agents/self_repair_agent/self_repair_agent.js";
 import { beginModuleDiagnosticBatch } from "./module_diagnostic_batch.js";
-import { loadModules, reloadModules, reloadModule } from "./module_loader.js";
+import { loadModules, reloadModules, reloadModule, disposeModules } from "./module_loader.js";
+import { init as initEventMonitor, dispose as disposeEventMonitor } from "../modules/event-monitor/event-monitor.js";
 const settle = () => new Promise(resolve => setImmediate(resolve));
 test("only exact bulk provenance coalesces existing diagnostics; first and settled scans stay fresh", async () => {
   const oldFetch=globalThis.fetch,oldWindow=globalThis.window,oldWarn=console.warn,oldError=console.error;
@@ -91,5 +92,78 @@ test("only exact bulk provenance coalesces existing diagnostics; first and settl
   } finally {
     globalThis.fetch=oldFetch;globalThis.window=oldWindow;console.warn=oldWarn;console.error=oldError;
     for(const p of paths)unlinkSync(p);rmdirSync(fixtures);
+  }
+});
+
+test("actual Event Monitor preserves bulk provenance through the existing module loader", async () => {
+  const oldFetch=globalThis.fetch,oldWindow=globalThis.window,oldDocument=globalThis.document;
+  const fixtureDir=mkdtempSync(join(tmpdir(),"event-monitor-diagnostics-"));
+  const fixturePath=join(fixtureDir,"module.mjs");
+  writeFileSync(fixturePath,'export const moduleDefinition={id:"monitor-fixture",version:"1",description:"diagnostic fixture"}; export function init() {}',{flag:"wx"});
+  const fixture=pathToFileURL(fixturePath).href;
+  const monitor=new URL("../modules/event-monitor/event-monitor.js",import.meta.url).href;
+  const registry=[...Array(5).fill(fixture),monitor,...Array(9).fill(fixture)];
+  const nodes=new Map(),logged=[],requests=[],named=[],wildcard=[];
+  const panel={style:{},appendChild(node){nodes.set(node.id,node);}};
+  const ui={createPanel(id){nodes.set(id,panel);return panel;},removePanel(id){nodes.delete(id);}};
+  const eventBus=createEventBus(),originalEmit=eventBus.emit;
+  const projects=Array.from({length:25},(_,index)=>({folder:"app-"+index,name:"App "+index,entry:"apps/app-"+index+"/index.html"}));
+  const context={eventBus,projects,services:{getService(name){return name==="ui"?ui:{registerAgent(){}};}}};
+  globalThis.window={location:{href:new URL("../index.html",import.meta.url).href},isDeveloperModeEnabled:()=>false,addEventListener(){},removeEventListener(){}};
+  globalThis.document={getElementById:id=>nodes.get(id)||null,createElement:()=>({prepend(entry){logged.push(entry.textContent);}})};
+  globalThis.fetch=async input=>{
+    const url=String(input);
+    if(url.endsWith("/modules/module_registry.json"))return {json:async()=>({modules:registry})};
+    requests.push(url);
+    return {ok:true,json:async()=>({packaging:"classic-static",entry:"index.html"})};
+  };
+  eventBus.on("module:loaded",(payload,metadata)=>named.push({id:payload.id,metadata}));
+  eventBus.on("*",envelope=>{if(envelope.name==="module:loaded")wildcard.push(envelope);});
+  try {
+    createAgentRuntime(context).startAgent(selfRepairAgent);
+    await loadModules(context);await settle();
+    assert.equal(requests.length,100,"exact 25-app bulk: first and final scans only");
+    assert.equal(named.length,15);
+    assert.equal(named[5].id,"event-monitor");
+    assert.equal(named.every(x=>x.metadata && typeof x.metadata==="object"),true);
+    assert.equal(new Set(named.map(x=>x.metadata)).size,15);
+    assert.equal(wildcard.length,15);
+    assert.equal(wildcard.every(x=>Object.keys(x).sort().join(",")==="data,name,timestamp"),true);
+    assert.deepEqual(logged,Array(10).fill("module:loaded"));
+    // Distinct normal events and individual reload remain immediate.
+    eventBus.emit("workspace:opened",{});eventBus.emit("simulation:start",{});await settle();
+    assert.equal(requests.length,200);
+    await reloadModule("monitor-fixture",context);await settle();
+    assert.equal(requests.length,250);
+  } finally {
+    await disposeModules(context);
+    assert.equal(eventBus.emit,originalEmit);
+    globalThis.fetch=oldFetch;globalThis.window=oldWindow;globalThis.document=oldDocument;
+    unlinkSync(fixturePath);rmdirSync(fixtureDir);
+  }
+});
+
+test("Event Monitor transparently preserves receiver, all arguments, return and thrown errors", async () => {
+  const oldWindow=globalThis.window,oldDocument=globalThis.document;
+  const nodes=new Map(),logged=[],calls=[],result={},failure=Error("original emit failure"),metadata={};
+  const panel={style:{},appendChild(node){nodes.set(node.id,node);}};
+  const ui={createPanel(id){nodes.set(id,panel);return panel;},removePanel(id){nodes.delete(id);}};
+  const context={eventBus:{emit(...args){calls.push({receiver:this,args});if(args[0]==="refuse")throw failure;return result;}},services:{getService:()=>ui}};
+  const original=context.eventBus.emit,receiver={};
+  globalThis.window={isDeveloperModeEnabled:()=>false,addEventListener(){},removeEventListener(){}};
+  globalThis.document={getElementById:id=>nodes.get(id)||null,createElement:()=>({prepend(entry){logged.push(entry.textContent);}})};
+  try {
+    initEventMonitor(context);
+    assert.equal(context.eventBus.emit.call(receiver,"ok",undefined,metadata,"fourth"),result);
+    assert.equal(calls[0].receiver,receiver);
+    assert.deepEqual(calls[0].args,["ok",undefined,metadata,"fourth"]);
+    assert.equal(calls[0].args[2],metadata);
+    assert.throws(()=>context.eventBus.emit("refuse"),error=>error===failure);
+    assert.deepEqual(calls[1].args,["refuse"]);
+    assert.deepEqual(logged,["ok","refuse"]);
+  } finally {
+    disposeEventMonitor(context);
+    assert.equal(context.eventBus.emit,original);
+    globalThis.window=oldWindow;globalThis.document=oldDocument;
   }
 });

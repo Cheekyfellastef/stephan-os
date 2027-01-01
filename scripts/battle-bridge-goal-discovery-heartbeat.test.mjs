@@ -1203,3 +1203,36 @@ test('production heartbeat retains pending pickup without claiming or executing 
  assert.equal(result.materialActionsSucceeded,0);
  assert.equal(result.noRunnableSourceWorkProven,false);
 });
+
+test('Lane 7 processing file alone cannot clear pending pickup accountability', async () => {
+ const {readProcessingPickupMissionIds}=await import('./battle-bridge-goal-discovery-heartbeat.mjs');
+ const result=await readProcessingPickupMissionIds({queueRoot:'/fixture-only',
+   readdirFn:async path=>path.includes('chatgpt-github')?[{name:'unproved.json',isFile:()=>true}]:[],
+   readFileFn:async()=>JSON.stringify({schemaVersion:'stephanos.mission-worker-queue-item.v1',adapter:'chatgpt-github',missionId:'pending-mission',payload:{missionId:'pending-mission'}})});
+ assert.deepEqual(result,[]);
+});
+
+test('Lane 7 heartbeat clears only the current exact acknowledged pickup', async () => {
+ const root=await mkdtemp(join(tmpdir(),'lane7-current-accountability-'));
+ const missionId='critical-9843-elastic-goal',eventId='pickup-current-action';
+ const current={missionId,revision:7,dispatch:{status:'running',adapter:'chatgpt-github'},
+   storeMetadata:{lastEventId:eventId}};
+ try {
+   for(const [state,expected] of [
+     [current,[]],
+     [{...current,revision:8,storeMetadata:{lastEventId:'pickup-next-action'}},[missionId]],
+     [{...current,storeMetadata:{lastEventId:eventId,pendingWorkerPickupAuditV1:{}}},[missionId]],
+   ]) {
+     await writeFile(join(root,missionId+'.state.json'),JSON.stringify(state));
+     const result=await heartbeat({maxWorkConservingAttempts:1,
+       paths:{repoRoot:root,workspaceRoot:root,orchestratorRoot:root},
+       refreshGithubLifeboatClaimAck:async()=>({published:true,pickupProven:true,state:'CLAIM_ACCEPTED',
+         missionId,runningRevision:7,pickupEventId:eventId}),
+       conveyor:async()=>({ok:true,classification:'WAIT_EXTERNAL_ACTIVE_MISSION',
+         elasticAdmission:{activeMissions:[{missionId,dispatch:{status:'running'}}],runnableMissions:[]},
+         elasticIgnition:{availableSlots:14,dispatchCount:0,dispatched:[],held:[]}}),
+       buildClaimedGoal:async()=>({processed:false,success:false,reason:'queue-empty'})});
+     assert.deepEqual(result.pendingExternalPickupMissionIds,expected);
+   }
+ } finally {await rm(root,{recursive:true,force:true});}
+});

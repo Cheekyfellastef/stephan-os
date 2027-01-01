@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { types } from 'node:util';
 
 export const STARFIELD_VR_PROJECT_PERFORMANCE_LOOP_SCHEMA =
   'stephanos.starfield-vr-project-performance-loop.v1';
@@ -19,6 +20,7 @@ async function readJson(path) {
 const NUMERIC_TELEMETRY_CONTRACTS = Object.freeze({
   avgApplicationFrameTimeMs: 'positive',
   p95ApplicationFrameTimeMs: 'positive',
+  p99ApplicationFrameTimeMs: 'positive',
   avgDeliveredCadenceHz: 'positive',
   headsetRefreshRateHz: 'positive',
   droppedFrames: 'count',
@@ -62,6 +64,40 @@ function metricPresent(metrics, key) {
   return value !== null && value !== undefined && value !== '' && value !== false;
 }
 
+// Current main exposes legacy interval medians under application-frame names.
+// The existing Button Two successor separately labels Meta window medians.
+// The presence of any successor field prohibits falling back to those old
+// names: a partial successor packet or real future frame data is not legacy.
+function sampledApplicationTiming(metrics) {
+  const fields = ['metaRenderWindowTimingBasis', 'metaRenderWindowCount',
+    'avgMetaRenderWindowMedianMs', 'p95MetaRenderWindowMedianMs'];
+  const blank = scope => ({ scope, averageOfSampledIntervalMediansMs: null,
+    p95OfSampledIntervalMediansMs: null, p99OfSampledIntervalMediansMs: null,
+    perFrameDistributionProven: false });
+  if (!metrics || typeof metrics !== 'object' || types.isProxy(metrics)
+    || ![Object.prototype, null].includes(Object.getPrototypeOf(metrics)))
+    return blank('UNPROVEN_DIAGNOSTIC');
+  const own = key => Object.getOwnPropertyDescriptor(metrics, key);
+  const value = key => { const d = own(key); return d && Object.hasOwn(d, 'value') ? d.value : undefined; };
+  const bounded = (x, min = 0.01) => typeof x === 'number' && Number.isFinite(x)
+    && x >= min && x <= 60000 ? x : null;
+  if (fields.some(key => own(key))) {
+    const count = value('metaRenderWindowCount');
+    if (value('metaRenderWindowTimingBasis') !== 'META_XRS_WINDOW_MEDIANS_NOT_POOLED_FRAMES'
+      || !Number.isSafeInteger(count) || count <= 0 || count > 10000000)
+      return blank('EXPLICIT_META_WINDOW_SCOPE_UNPROVEN');
+    return { ...blank('META_XRS_WINDOW_MEDIANS_NOT_POOLED_FRAMES'), observedWindowCount: count,
+      averageOfSampledIntervalMediansMs: bounded(value('avgMetaRenderWindowMedianMs')),
+      p95OfSampledIntervalMediansMs: bounded(value('p95MetaRenderWindowMedianMs')) };
+  }
+  const legacy = blank('LEGACY_INTERVAL_MEDIAN_SUMMARY');
+  if (value('frameTimeTelemetryAvailable') === false) return legacy;
+  return { ...legacy,
+    averageOfSampledIntervalMediansMs: bounded(value('avgApplicationFrameTimeMs')),
+    p95OfSampledIntervalMediansMs: bounded(value('p95ApplicationFrameTimeMs')),
+    p99OfSampledIntervalMediansMs: bounded(value('p99ApplicationFrameTimeMs')) };
+}
+
 function measuredCpuPercent(metrics, key) {
   const value = metrics?.[key];
   return typeof value === 'number' && Number.isFinite(value)
@@ -93,6 +129,7 @@ function requirement({
   sourceRef,
   rationale,
   available = null,
+  observation = null,
 }) {
   return Object.freeze({
     id,
@@ -101,6 +138,7 @@ function requirement({
     sourceRef,
     rationale,
     available,
+    ...(observation ? { observation: Object.freeze(observation) } : {}),
   });
 }
 
@@ -199,15 +237,27 @@ export async function buildStarfieldVrProjectPerformanceLoop({
     },
   });
 
+  const sampledTiming = sampledApplicationTiming(metrics);
   const requirements = [
     requirement({
       id: 'application-frame-time',
-      title: 'Application frame time',
-      metricKeys: ['avgApplicationFrameTimeMs', 'p95ApplicationFrameTimeMs'],
+      title: 'Actual per-frame application timing distribution',
+      metricKeys: [],
       sourceRef: sources.airLink.path,
-      rationale: 'Project Air Link acceptance requires application frame time and delivered cadence.',
-      available: ['avgApplicationFrameTimeMs', 'p95ApplicationFrameTimeMs']
-        .every((key) => metricPresent(metrics, key)),
+      rationale: 'The current canonical recorder reports sampled provider interval medians, not individual frame timings. No session-wide per-frame mean or percentile is established by that summary.',
+      available: false,
+    }),
+    requirement({
+      id: 'application-frame-time-sampled-diagnostic',
+      title: 'Sampled interval-median application timing estimates',
+      metricKeys: sampledTiming.scope === 'LEGACY_INTERVAL_MEDIAN_SUMMARY'
+        ? ['avgApplicationFrameTimeMs', 'p95ApplicationFrameTimeMs', 'p99ApplicationFrameTimeMs']
+        : ['metaRenderWindowTimingBasis', 'metaRenderWindowCount', 'avgMetaRenderWindowMedianMs', 'p95MetaRenderWindowMedianMs'],
+      sourceRef: sources.airLink.path,
+      rationale: 'The incumbent Meta producer supplies render-duration p50 per observed interval. Legacy recorder summaries and the explicitly labelled successor window medians are not the mean or percentiles of individual application frames.',
+      available: sampledTiming.averageOfSampledIntervalMediansMs !== null
+        && sampledTiming.p95OfSampledIntervalMediansMs !== null,
+      observation: sampledTiming,
     }),
     requirement({
       id: 'delivered-cadence',
@@ -227,11 +277,25 @@ export async function buildStarfieldVrProjectPerformanceLoop({
     }),
     requirement({
       id: 'dropped-frames-reprojection',
-      title: 'Dropped frames and reprojection',
+      title: 'Scoped dropped-frame count and reprojection evidence',
+      metricKeys: [],
+      sourceRef: sources.airLink.path,
+      rationale: 'The current producer exposes a lost-presented counter without an established interval or cumulative scope. It does not prove a session total or absence of dropped headset frames.',
+      available: false,
+    }),
+    requirement({
+      id: 'dropped-frames-reprojection-reported-diagnostic',
+      title: 'Reported lost-presented counter and reprojection observation',
       metricKeys: ['droppedFrames', 'reprojectionState'],
       sourceRef: sources.airLink.path,
-      rationale: 'The project explicitly requires dropped-frame and smoothing/reprojection evidence.',
+      rationale: 'Keep observed provider fields available for diagnosis without summing ambiguous counters or inferring zero dropped headset frames.',
       available: metricPresent(metrics, 'droppedFrames') && metricPresent(metrics, 'reprojectionState'),
+      observation: {
+        counterScope: 'UNKNOWN_INTERVAL_OR_CUMULATIVE',
+        reportedLostPresentedCounter: metricPresent(metrics, 'droppedFrames') ? metrics.droppedFrames : null,
+        reprojectionState: metricPresent(metrics, 'reprojectionState') ? metrics.reprojectionState : null,
+        sessionDroppedFrameTotal: null,
+      },
     }),
     requirement({
       id: 'air-link-latency-chain',
@@ -356,7 +420,7 @@ export async function buildStarfieldVrProjectPerformanceLoop({
     sources: [sources.cyberpunk],
     rationale: 'The project records stage-by-stage stereo, view capture, frame submission and pose diagnostics as a reusable method.',
     experiment: 'Instrument the Starfield route so a bad run can identify view generation, submission, pose or presentation as the failing stage.',
-    priority: missingTelemetry.some((item) => ['application-frame-time', 'delivered-cadence'].includes(item.id)) ? 94 : 70,
+    priority: missingTelemetry.some((item) => ['application-frame-time-sampled-diagnostic', 'delivered-cadence'].includes(item.id)) ? 94 : 70,
   });
 
   add({
@@ -434,11 +498,11 @@ export async function buildStarfieldVrProjectPerformanceLoop({
           rationale: 'CPU pressure is evidenced, but the current session lacks the canonical sample count and/or measured Starfield/system CPU pair required for a truthful coarse attribution.',
           sourceRef: sources.installedCorpus.path,
         }
-    : missingTelemetry.some((item) => ['application-frame-time', 'delivered-cadence', 'headset-refresh'].includes(item.id))
+    : missingTelemetry.some((item) => ['application-frame-time-sampled-diagnostic', 'delivered-cadence', 'headset-refresh'].includes(item.id))
       ? {
           id: 'close-frame-timing-telemetry-gap',
-          title: 'Capture application frame time, delivered cadence and headset refresh rate',
-          rationale: 'The project requires these measurements before frame-pacing diagnosis can be considered complete.',
+          title: 'Capture sampled application timing, delivered cadence and headset refresh rate',
+          rationale: 'The project requires these diagnostic observations; actual per-frame distribution and scoped drop evidence remain separate.',
           sourceRef: sources.airLink.path,
         }
       : measuredStorageExperiment || ranked[0] || null;

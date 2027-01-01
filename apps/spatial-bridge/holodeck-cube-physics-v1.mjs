@@ -12,10 +12,40 @@ export const subtract3 = (a,b) => a.map((v,i) => v-b[i]);
 export const length3 = a => Math.hypot(...a);
 export const normalize3 = a => scale3(a,1/(length3(a)||1));
 const bounded = (a,max) => scale3(a,Math.min(1,max/(length3(a)||1)));
-export function normalizeQuaternion(q) {
-  if (!q || q.length!==4 || !q.every(Number.isFinite) || Math.hypot(...q)<1e-6) return [0,0,0,1];
-  const n=Math.hypot(...q); return q.map(v=>v/n);
+// Copy only dense finite own-data components. Accessors never run; a throwing
+// array/proxy descriptor is a rejected sample, not a partial physical update.
+const typedArrayLength=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),'length').get;
+function finiteComponents(value,count) {
+  try {
+    const array=Array.isArray(value);
+    if(!array&&!ArrayBuffer.isView(value)) return null;
+    const ownLength=Object.getOwnPropertyDescriptor(value,'length');
+    // Genuine typed arrays have an internal length; never read a shadowing
+    // getter. DataView has no typed-array length and is rejected by the intrinsic.
+    if(!array&&ownLength)return null;
+    const length=array?ownLength?.value:typedArrayLength.call(value);
+    if(length!==count) return null;
+    const values=[];
+    for(let i=0;i<count;i++) {
+      const descriptor=Object.getOwnPropertyDescriptor(value,String(i));
+      if(!descriptor||!Object.hasOwn(descriptor,'value')||!Number.isFinite(descriptor.value)) return null;
+      values.push(descriptor.value);
+    }
+    return values;
+  } catch { return null; }
 }
+function normalizeCapturedQuaternion(values) {
+  if(!values) return [0,0,0,1];
+  const n=Math.hypot(...values);
+  if(n<1e-6) return [0,0,0,1];
+  if(Number.isFinite(n)) return values.map(v=>v/n);
+  // A finite quaternion may overflow its Euclidean norm; rescale the unit
+  // calculation rather than collapsing the physical/rendered cube to a point.
+  const max=Math.max(...values.map(Math.abs));
+  const scaled=values.map(v=>v/max),scaledNorm=Math.hypot(...scaled);
+  return scaled.map(v=>v/scaledNorm);
+}
+export function normalizeQuaternion(q) { return normalizeCapturedQuaternion(finiteComponents(q,4)); }
 export function multiplyQuaternion(a,b) {
   const [x,y,z,w]=a,[X,Y,Z,W]=b;
   return [w*X+x*W+y*Z-z*Y,w*Y-x*Z+y*W+z*X,w*Z+x*Y-y*X+z*W,w*W-x*X-y*Y-z*Z];
@@ -280,10 +310,12 @@ export function createHolodeckCubePhysics({room=HOLODECK_ROOM,table=HOLODECK_TAB
   }
   function grab(id) {heldBy=id;velocity=[0,0,0];angularVelocity=[0,0,0];sleeping=false;restTime=0;}
   function moveHeld(target,q=orientation) {
-    if(!heldBy||!target?.every(Number.isFinite)) return getState();
+    if(!heldBy)return getState();
+    const capturedTarget=finiteComponents(target,3),capturedOrientation=finiteComponents(q,4);
+    if(!capturedTarget||!capturedOrientation)return getState();
     // First sweep translation at the current orientation; rotation is then
     // constrained by the same solid surfaces, even while the cube is held.
-    travel(subtract3(target,position));orientation=normalizeQuaternion(q);depenetrate();
+    travel(subtract3(capturedTarget,position));orientation=normalizeCapturedQuaternion(capturedOrientation);depenetrate();
     return getState();
   }
   function release(linear=[0,0,0],angular=[0,0,0]) {
@@ -326,13 +358,21 @@ export function createHolodeckCubePhysics({room=HOLODECK_ROOM,table=HOLODECK_TAB
     return getState();
   }
   function restore(state) {
-    if(!state || ![state.position,state.velocity,state.angularVelocity].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite))
-      || !Array.isArray(state.orientation)||state.orientation.length!==4||!state.orientation.every(Number.isFinite)) return false;
-    const q=normalizeQuaternion(state.orientation),accepted=correctedPlacement(state.position,q,contacts());
+    if(!state)return false;
+    let captured;
+    try {
+      const vectors=['position','orientation','velocity','angularVelocity'].map(key=>Object.getOwnPropertyDescriptor(state,key)?.value);
+      if(!vectors.every(Array.isArray))return false;
+      const [p,q,v,a]=vectors.map((value,i)=>finiteComponents(value,i===1?4:3));
+      const sleep=Object.getOwnPropertyDescriptor(state,'sleeping');
+      if(!p||!q||!v||!a||(sleep&&!Object.hasOwn(sleep,'value')))return false;
+      captured={p,q,v,a,sleep:sleep?.value===true};
+    } catch {return false;}
+    const q=normalizeCapturedQuaternion(captured.q),accepted=correctedPlacement(captured.p,q,contacts());
     if(!accepted)return false;
     position=accepted;orientation=q;
-    velocity=bounded(state.velocity,8);angularVelocity=bounded(state.angularVelocity,16);
-    heldBy=null;sleeping=state.sleeping===true;accumulator=0;restTime=0;
+    velocity=bounded(captured.v,8);angularVelocity=bounded(captured.a,16);
+    heldBy=null;sleeping=captured.sleep;accumulator=0;restTime=0;
     return true;
   }
   reset();

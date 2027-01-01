@@ -190,9 +190,9 @@ const REFERENCE_COMPARISON_SPECIAL = Object.freeze({
   'shutdown': Object.freeze({ gapReason: 'UNRESTRICTED_SHUTDOWN_AUTHORITY_NOT_ADMITTED' }),
 });
 function referenceComparisonRow(id) {
-  const direct = DIRECT_PARITY[id];
-  const partial = !direct ? SOVEREIGN_COMMANDER_PARTIAL_PARITY_GAPS[id] : null;
-  const special = REFERENCE_COMPARISON_SPECIAL[id];
+  const direct = ownCatalogEntry(DIRECT_PARITY, id);
+  const partial = !direct ? ownCatalogEntry(SOVEREIGN_COMMANDER_PARTIAL_PARITY_GAPS, id) : null;
+  const special = ownCatalogEntry(REFERENCE_COMPARISON_SPECIAL, id);
   const state = id === 'shutdown' ? SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.BOUNDARY_HOLD
     : direct ? SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.PARITY_PRESENT
     : SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.BUILDABLE_GAP;
@@ -315,8 +315,13 @@ function authorityWideningRequested(entry = {}) {
   ));
 }
 
+function ownCatalogEntry(catalog, operation) {
+  return Object.hasOwn(catalog, operation) ? catalog[operation] : undefined;
+}
+
 function suggestedEquivalent(operation) {
-  if (DIRECT_PARITY[operation]) return DIRECT_PARITY[operation];
+  const direct = ownCatalogEntry(DIRECT_PARITY, operation);
+  if (direct) return direct;
   if (operation === 'source-construction') return 'sovereign-source-construction-lane';
   return `sovereign-${operation}`;
 }
@@ -331,9 +336,10 @@ export function classifyRemoteCommanderCapabilityObservation(entry = {}) {
   if (!acceptedAdapters.has(observedAdapter)) return null;
   const operation = operationFromEntry(entry);
   const boundaryHold = BOUNDARY_PATTERN.test(operation) || authorityWideningRequested(entry);
-  const directEquivalent = DIRECT_PARITY[operation] || '';
+  const directEquivalent = ownCatalogEntry(DIRECT_PARITY, operation) || '';
   const partialGap = !directEquivalent
-    ? SOVEREIGN_COMMANDER_SEARCH_PARITY_GAPS[operation] || SOVEREIGN_COMMANDER_PARTIAL_PARITY_GAPS[operation] : null;
+    ? ownCatalogEntry(SOVEREIGN_COMMANDER_SEARCH_PARITY_GAPS, operation)
+      || ownCatalogEntry(SOVEREIGN_COMMANDER_PARTIAL_PARITY_GAPS, operation) : null;
 
   const state = boundaryHold
     ? SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.BOUNDARY_HOLD
@@ -350,7 +356,7 @@ export function classifyRemoteCommanderCapabilityObservation(entry = {}) {
     parityEvidenceScope: 'SOURCE_CATALOG_ONLY',
     runtimeParityProven: false,
     ...(partialGap || {}),
-    ...(SOVEREIGN_COMMANDER_PRIVATE_SESSION_PARITY[operation] || {}),
+    ...(ownCatalogEntry(SOVEREIGN_COMMANDER_PRIVATE_SESSION_PARITY, operation) || {}),
     canonicalOwnerGoal: SOVEREIGN_COMMANDER_CAPABILITY_PARITY_OWNER.goal,
     canonicalOwnerTitle: SOVEREIGN_COMMANDER_CAPABILITY_PARITY_OWNER.title,
     requiresExistingGoalSearch: false,
@@ -383,11 +389,11 @@ export function buildSovereignCommanderCapabilityParityLedger(entries = [], {
   nowUtc = new Date().toISOString(),
 } = {}) {
   const timestampUtc = validTimestamp(nowUtc, new Date().toISOString());
-  const prior = new Map(
-    priorCapabilities(priorLedger)
-      .filter((item) => text(item?.capabilityId))
-      .map((item) => [capabilityId(item.capabilityId), item]),
-  );
+  const priorRows = priorCapabilities(priorLedger).filter((item) => text(item?.capabilityId));
+  const priorBoundaryIds = new Set(priorRows
+    .filter(item => item.state === SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.BOUNDARY_HOLD)
+    .map(item => capabilityId(item.capabilityId)));
+  const prior = new Map(priorRows.map(item => [capabilityId(item.capabilityId), item]));
   const observed = new Map();
 
   for (const entry of Array.isArray(entries) ? entries : []) {
@@ -405,6 +411,9 @@ export function buildSovereignCommanderCapabilityParityLedger(entries = [], {
       continue;
     }
     existing.currentObservationCount += 1;
+    if (classified.state === SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.BOUNDARY_HOLD) {
+      existing.classified = classified;
+    }
     if (classified.missionId) existing.missionIds.add(classified.missionId);
     if (classified.actionId) existing.actionIds.add(classified.actionId);
     if (classified.sourceQueuePath) existing.queuePaths.add(classified.sourceQueuePath);
@@ -416,17 +425,18 @@ export function buildSovereignCommanderCapabilityParityLedger(entries = [], {
     const current = observed.get(id);
     const classified = current?.classified || null;
     const previousState = text(previous.state);
-    const directEquivalent = DIRECT_PARITY[id];
+    const directEquivalent = ownCatalogEntry(DIRECT_PARITY, id);
     const partialGap = !directEquivalent
-      ? SOVEREIGN_COMMANDER_SEARCH_PARITY_GAPS[id] || SOVEREIGN_COMMANDER_PARTIAL_PARITY_GAPS[id] : null;
+      ? ownCatalogEntry(SOVEREIGN_COMMANDER_SEARCH_PARITY_GAPS, id)
+        || ownCatalogEntry(SOVEREIGN_COMMANDER_PARTIAL_PARITY_GAPS, id) : null;
     // Repair retained false equivalence too: no new Remote Commander call is
     // required to correct a prior source-catalog classification. A boundary
     // hold still wins, and a correction cannot become a new parity proof.
-    const retainedState = previousState === SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.BOUNDARY_HOLD
-      ? previousState : directEquivalent
-        ? SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.PARITY_PRESENT
-        : partialGap ? SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.BUILDABLE_GAP : previousState;
-    const state = classified?.state || retainedState || SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE.BUILDABLE_GAP;
+    const states = SOVEREIGN_COMMANDER_CAPABILITY_PARITY_STATE;
+    const boundaryHeld = priorBoundaryIds.has(id)
+      || classified?.state === states.BOUNDARY_HOLD || BOUNDARY_PATTERN.test(id);
+    const state = boundaryHeld ? states.BOUNDARY_HOLD
+      : directEquivalent ? states.PARITY_PRESENT : states.BUILDABLE_GAP;
     const stateTransition = previousState && previousState !== state
       ? `${previousState}->${state}`
       : current
@@ -457,7 +467,7 @@ export function buildSovereignCommanderCapabilityParityLedger(entries = [], {
         || (partialGap ? suggestedEquivalent(id) : previous.sovereignEquivalent)
         || suggestedEquivalent(id)),
       ...(partialGap || {}),
-      ...(SOVEREIGN_COMMANDER_PRIVATE_SESSION_PARITY[id] || {}),
+      ...(ownCatalogEntry(SOVEREIGN_COMMANDER_PRIVATE_SESSION_PARITY, id) || {}),
       canonicalOwnerGoal: SOVEREIGN_COMMANDER_CAPABILITY_PARITY_OWNER.goal,
       canonicalOwnerTitle: SOVEREIGN_COMMANDER_CAPABILITY_PARITY_OWNER.title,
       currentObserved: Boolean(current),

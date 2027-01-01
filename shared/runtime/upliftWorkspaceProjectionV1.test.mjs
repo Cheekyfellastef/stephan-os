@@ -412,7 +412,7 @@ test('Flywheel keeps the whole-system capability closure seed visible and truthf
   assert.equal(unavailable.wholeSystemSeedGrowth.missionId, 'stephanos-whole-system-capability-closure');
   assert.equal(unavailable.wholeSystemSeedGrowth.issueRef, '#2670');
   assert.equal(unavailable.wholeSystemSeedGrowth.persistent, true);
-  assert.equal(unavailable.outcomeSeeds.length, 9);
+  assert.equal(unavailable.outcomeSeeds.length, 10);
   assert.match(unavailable.wholeSystemSeedGrowth.nextBestAction, /Publish the #2670 mission heartbeat/i);
 
   const payload = feed();
@@ -576,7 +576,7 @@ test('Flywheel exposes Stephanos Runs the Project as a persistent evidence-backe
   assert.equal(live.autonomousProjectSeedGrowth.replanCount >= 1, true);
   assert.equal(live.autonomousProjectSeedGrowth.autonomyVerdict, 'YES');
   assert.equal(live.autonomousProjectSeedGrowth.provedAutonomousCycleCount, 2);
-  assert.equal(live.outcomeSeeds.length, 9);
+  assert.equal(live.outcomeSeeds.length, 10);
   assert.match(live.autonomousProjectSeedGrowth.nextBestAction, /Repeat|ratchet/i);
 });
 
@@ -977,7 +977,7 @@ test('Flywheel exposes conversational intelligence as a persistent evidence-back
   assert.equal(live.conversationalIntelligenceSeedGrowth.groundingSignalCount >= 1, true);
   assert.equal(live.conversationalIntelligenceSeedGrowth.brainSignalCount >= 1, true);
   assert.equal(live.conversationalIntelligenceSeedGrowth.coherenceSignalCount >= 1, true);
-  assert.equal(live.outcomeSeeds.length, 9);
+  assert.equal(live.outcomeSeeds.length, 10);
   assert.match(live.conversationalIntelligenceSeedGrowth.nextBestAction, /next conversation|ratcheting|retained lessons/i);
 });
 
@@ -1551,7 +1551,7 @@ test('Flywheel exposes workspace integrity provenance as a persistent evidence-b
   assert.equal(live.workspaceIntegritySeedGrowth.orphanAuditProofCount >= 1, true);
   assert.equal(live.workspaceIntegritySeedGrowth.continuousAuditProofCount >= 1, true);
   assert.equal(live.workspaceIntegritySeedGrowth.pressureState, 'CURRENT');
-  assert.equal(live.outcomeSeeds.length, 9);
+  assert.equal(live.outcomeSeeds.length, 10);
 });
 
 test('Goal Conveyor & Fleet Care requires live heartbeat and typed proof, and recognises existing owner incidents', () => {
@@ -1643,4 +1643,211 @@ test('fleet care shows real canonical goal conveyor counts without treating stal
   const stale = deriveFlywheelWorkspaceView(payload, { nowMs: Date.parse(now) }).goalConveyorFleetCareSeedGrowth;
   assert.equal(stale.conveyorTelemetry.sourceTruth, 'UNKNOWN');
   assert.equal(stale.conveyorTelemetry.builderPickups, null);
+});
+
+
+test('Last Working Stephanos appears in both live and unavailable Flywheel views without claiming fallback proof', () => {
+  for (const payload of [feed(), { schemaVersion: 'stephanos.shared-workspace-dashboard-feed.v1', state: 'unavailable', records: {} }]) {
+    const outcome = deriveFlywheelWorkspaceView(payload).outcomeSeeds.filter((row) => row.missionId === 'last-working-stephanos');
+    assert.equal(outcome.length, 1);
+    const [seed] = outcome;
+    assert.equal(seed.issueRef, '#3620');
+    assert.equal(seed.planted, false);
+    assert.equal(seed.sourceTruth, 'UNKNOWN');
+    assert.equal(seed.healthState, 'AWAITING_LIVE_PROOF');
+    assert.equal(seed.proofCount, null);
+  }
+});
+
+function autonomousPhaseEvidenceFixture(records) {
+  const missionId = 'stephanos-runs-the-project';
+  const autonomyProvenance = {
+    schemaVersion: 'stephanos.autonomy-provenance.v1', missionId,
+    initiatorId: 'stephanos-foreman', triggerClass: 'autonomous-loop',
+    operatorInitiated: false, chatgptInitiated: false, manualPoke: false,
+  };
+  const eventRecords = records.map((record, index) => ({
+    eventId: 'phase-' + index, missionId, participantId: 'stephanos',
+    timestampUtc: new Date(Date.UTC(2027, 0, 1, 15, index)).toISOString(),
+    eventKind: 'controller-handoff-status', status: 'CURRENT',
+    summary: 'Autonomous cycle handoff dispatched; no worker pickup, completion not verified; next move waiting.',
+    proofRefs: ['proof/phase-' + index], autonomyProvenance, ...record,
+  }));
+  return deriveFlywheelWorkspaceView({
+    schemaVersion: 'stephanos.shared-workspace-dashboard-feed.v1', state: 'ready',
+    records: {eventRecords},
+  }, {nowMs: Date.UTC(2027, 0, 1, 15, 20)}).autonomousProjectSeedGrowth;
+}
+
+test('proof-bearing handoff or pressure reports never manufacture pickup, completion or autonomous cycles', () => {
+  const result = autonomousPhaseEvidenceFixture([{}, {}]);
+  assert.equal(result.projectActivityProofCount, 2);
+  assert.equal(result.delegationCount, 2);
+  assert.equal(result.pickupProofCount, 0);
+  assert.equal(result.completionProofCount, 0);
+  assert.equal(result.provedAutonomousCycleCount, 0);
+  assert.equal(result.autonomyVerdict, 'NOT_PROVED_YET');
+  assert.equal(result.currentRungIndex, 2);
+  assert.match(result.nextBestAction, /real worker pickup/i);
+});
+
+test('explicit phase evidence refuses contradictory, pending, malformed or untyped proof states', () => {
+  const result = autonomousPhaseEvidenceFixture([
+    {eventKind:'worker-pickup-proof', truth:'CURRENT', status:'BLOCKED'},
+    {eventKind:'worker-pickup-proven', status:'NOT_READY'},
+    {eventKind:'worker-pickup-proof', status:'CURRENT', state:'WAITING'},
+    {eventKind:'build-completed', status:'CURRENT', state:'FAILED'},
+    {eventKind:'foreman-autonomous-cycle', status:'CURRENT', proofRefs:[{}]},
+    {eventKind:'foreman-autonomous-cycle', status:'NOT_READY'},
+    {eventKind:'foreman-autonomous-cycle', status:'CURRENT', eventId:'', proofId:'', receiptId:''},
+  ]);
+  assert.equal(result.pickupProofCount, 0);
+  assert.equal(result.completionProofCount, 0);
+  assert.equal(result.provedAutonomousCycleCount, 0);
+  assert.notEqual(result.autonomyVerdict, 'YES');
+  assert.ok(result.currentRungIndex < 3);
+});
+
+test('duplicate publication or shared proof references cannot count as distinct autonomous cycles', () => {
+  const pickup = {eventKind:'worker-pickup-proof', summary:'Actual pickup evidence'};
+  const completed = {eventKind:'build-completed', summary:'Actual completion evidence'};
+  const first = {eventId:'cycle-1', eventKind:'foreman-autonomous-cycle', proofRefs:['proof/cycle-1'], summary:'Cycle evidence'};
+  const repeated = {eventId:'cycle-1', eventKind:'foreman-autonomous-cycle', proofRefs:['proof/another-ref'], summary:'Repeated publication'};
+  const shared = {eventId:'cycle-2', eventKind:'foreman-autonomous-cycle', proofRefs:['proof/cycle-1','proof/extra'], summary:'Same proof'};
+  const result = autonomousPhaseEvidenceFixture([pickup,completed,first,repeated,shared]);
+  assert.equal(result.pickupProofCount, 1);
+  assert.equal(result.completionProofCount, 1);
+  assert.equal(result.provedAutonomousCycleCount, 1);
+  assert.equal(result.autonomyVerdict, 'NOT_PROVED_YET');
+});
+
+test('distinct positive cycle records need separate pickup and completion evidence for YES', () => {
+  const first = {eventKind:'foreman-autonomous-cycle', summary:'Explicit cycle evidence'};
+  const second = {eventKind:'foreman-autonomous-cycle', summary:'Explicit cycle evidence'};
+  const cyclesOnly = autonomousPhaseEvidenceFixture([first,second]);
+  assert.equal(cyclesOnly.provedAutonomousCycleCount, 2);
+  assert.equal(cyclesOnly.pickupProofCount, 0);
+  assert.equal(cyclesOnly.completionProofCount, 0);
+  assert.equal(cyclesOnly.autonomyVerdict, 'NOT_PROVED_YET');
+  const complete = autonomousPhaseEvidenceFixture([
+    {eventKind:'worker-pickup-proven', summary:'Explicit pickup evidence'},
+    {eventKind:'goal-build-live-proof', summary:'Explicit build completion evidence'},
+    first, second,
+  ]);
+  assert.equal(complete.pickupProofCount, 1);
+  assert.equal(complete.completionProofCount, 1);
+  assert.equal(complete.provedAutonomousCycleCount, 2);
+  assert.equal(complete.autonomyVerdict, 'YES');
+  assert.match(complete.autonomyVerdictBasis, /Original proof authority remains separate/);
+});
+
+test('a pickup receipt cannot also stand in for completion or repeated full-cycle proof', () => {
+  const pickup = {eventId:'pickup-1', eventKind:'worker-pickup-proof', proofRefs:['proof/pickup-only']};
+  const repeatedCompletion = {eventId:'completion-1', eventKind:'build-completed', proofRefs:['proof/pickup-only']};
+  const cycle1 = {eventId:'cycle-1', eventKind:'foreman-autonomous-cycle', proofRefs:['proof/cycle-1']};
+  const cycle2 = {eventId:'cycle-2', eventKind:'foreman-autonomous-cycle', proofRefs:['proof/cycle-2']};
+  const falseCompletion = autonomousPhaseEvidenceFixture([pickup,repeatedCompletion,cycle1,cycle2]);
+  assert.equal(falseCompletion.pickupProofCount, 1);
+  assert.equal(falseCompletion.completionProofCount, 0);
+  assert.equal(falseCompletion.autonomyVerdict, 'NOT_PROVED_YET');
+  const realCompletion = {eventId:'completion-2', eventKind:'build-completed', proofRefs:['proof/pickup-only','proof/actual-completion']};
+  const falseCycle = autonomousPhaseEvidenceFixture([pickup,realCompletion,
+    {...cycle1,proofRefs:['proof/pickup-only']},
+    {...cycle2,proofRefs:['proof/actual-completion']},
+  ]);
+  assert.equal(falseCycle.completionProofCount, 1);
+  assert.equal(falseCycle.autonomousCycleCount, 2);
+  assert.equal(falseCycle.provedAutonomousCycleCount, 0);
+  assert.equal(falseCycle.autonomyVerdict, 'NOT_PROVED_YET');
+  const distinct = autonomousPhaseEvidenceFixture([pickup,realCompletion,cycle1,cycle2]);
+  assert.equal(distinct.completionProofCount, 1);
+  assert.equal(distinct.provedAutonomousCycleCount, 2);
+  assert.equal(distinct.autonomyVerdict, 'YES');
+});
+
+test('peer future typed pickup/completion/cycles cannot prove present autonomy',()=>{const future='2027-01-02T00:00:00.000Z';const result=autonomousPhaseEvidenceFixture([{eventKind:'worker-pickup-proof',timestampUtc:future},{eventKind:'build-completed',timestampUtc:future},{eventKind:'foreman-autonomous-cycle',timestampUtc:future},{eventKind:'foreman-autonomous-cycle',timestampUtc:future}]);assert.notEqual(result.autonomyVerdict,'YES');assert.equal(result.provedAutonomousCycleCount,0);});
+test('peer same explicit proofId under changed event IDs is not two cycles',()=>{const result=autonomousPhaseEvidenceFixture([{eventKind:'worker-pickup-proof'},{eventKind:'build-completed'},{eventKind:'foreman-autonomous-cycle',eventId:'cycle-alias-a',proofId:'same-proof-id'},{eventKind:'foreman-autonomous-cycle',eventId:'cycle-alias-b',proofId:'same-proof-id'}]);assert.equal(result.provedAutonomousCycleCount,1);assert.notEqual(result.autonomyVerdict,'YES');});
+test('peer conflicting same-cycle evidence at same timestamp cannot remain YES',()=>{const ts='2027-01-01T15:03:00.000Z';const result=autonomousPhaseEvidenceFixture([{eventKind:'worker-pickup-proof'},{eventKind:'build-completed'},{eventKind:'foreman-autonomous-cycle',eventId:'cycle-a'},{eventKind:'foreman-autonomous-cycle',eventId:'cycle-b',timestampUtc:ts,proofRefs:['proof/cycle-b']},{eventKind:'foreman-autonomous-cycle',eventId:'cycle-b',timestampUtc:ts,proofRefs:['proof/cycle-b'],truth:'CURRENT',state:'BLOCKED'}]);assert.notEqual(result.autonomyVerdict,'YES');});
+test('peer same explicit receiptId cannot prove distinct pickup and completion by alias',()=>{const result=autonomousPhaseEvidenceFixture([{eventKind:'worker-pickup-proof',eventId:'pickup-a',receiptId:'shared-receipt'},{eventKind:'build-completed',eventId:'completion-b',receiptId:'shared-receipt'},{eventKind:'foreman-autonomous-cycle'},{eventKind:'foreman-autonomous-cycle'}]);assert.equal(result.completionProofCount,0);assert.notEqual(result.autonomyVerdict,'YES');});
+test('a later contradictory pickup cannot be discarded or replaced by a duplicate positive record',()=>{
+ const pickup={eventKind:'worker-pickup-proof',eventId:'same-pickup',proofRefs:['proof/same-pickup']};
+ const result=autonomousPhaseEvidenceFixture([pickup,{...pickup,status:'BLOCKED'},{...pickup,eventId:'republished-pickup'},{eventKind:'build-completed'},{eventKind:'foreman-autonomous-cycle'},{eventKind:'foreman-autonomous-cycle'}]);
+ assert.equal(result.pickupProofCount,0);assert.notEqual(result.autonomyVerdict,'YES');
+});
+test('future evidence does not suppress current eligible distinct phase proofs',()=>{
+ const result=autonomousPhaseEvidenceFixture([{eventKind:'worker-pickup-proof'},{eventKind:'build-completed'},{eventKind:'foreman-autonomous-cycle'},{eventKind:'foreman-autonomous-cycle'},{eventKind:'worker-pickup-proof',status:'NOT_READY',timestampUtc:'2027-01-02T00:00:00.000Z',proofRefs:['proof/phase-0']}]);
+ assert.equal(result.pickupProofCount,1);assert.equal(result.autonomyVerdict,'YES');
+});
+
+test('noncanonical timestamps cannot certify autonomous phase evidence',()=>{
+ for(const timestampUtc of ['0','2026-02-30T00:00:00.000Z','2026-10-01','2026-10-01T00:00:00+01:00']){
+ const result=autonomousPhaseEvidenceFixture(['worker-pickup-proof','build-completed','foreman-autonomous-cycle','foreman-autonomous-cycle'].map(eventKind=>({eventKind,timestampUtc})));
+ assert.equal(result.pickupProofCount,0);assert.notEqual(result.autonomyVerdict,'YES');
+ }
+});
+test('future explicit blocked cycle and generic handoff cannot affect current verdict or operational rung',()=>{
+ const phases=['worker-pickup-proof','build-completed','foreman-autonomous-cycle','foreman-autonomous-cycle'].map(eventKind=>({eventKind}));
+ const future={timestampUtc:'2027-01-02T00:00:00.000Z'};
+ const result=autonomousPhaseEvidenceFixture([...phases,{eventKind:'foreman-autonomous-cycle',status:'BLOCKED',...future}]);
+ assert.equal(result.autonomyVerdict,'YES');
+ const handoff=autonomousPhaseEvidenceFixture([{...future}]);
+ assert.equal(handoff.currentRungIndex,0);
+});
+test('transitive phase aliases cannot hide contradiction or multiply proof',()=>{
+ const pickup={eventKind:'worker-pickup-proof'};
+ const completion={eventKind:'build-completed'};
+ const cycle={eventKind:'foreman-autonomous-cycle'};
+ const a={...cycle,eventId:'a',proofRefs:['proof/a']};
+ const b={...cycle,eventId:'b',proofRefs:['proof/b']};
+ const bridge={...cycle,eventId:'a',proofRefs:['proof/b']};
+ assert.equal(autonomousPhaseEvidenceFixture([pickup,completion,a,b,bridge]).provedAutonomousCycleCount,1);
+ assert.equal(autonomousPhaseEvidenceFixture([pickup,completion,a,b,bridge,{...b,status:'BLOCKED'}]).provedAutonomousCycleCount,0);
+});
+test('pickup phase failure does not manufacture another capability gap pressure identity',()=>{
+ const pickup={eventKind:'worker-pickup-proof',eventId:'same-pickup',proofRefs:['proof/pickup']};
+ const pending=autonomousPhaseEvidenceFixture([{}, {}, pickup,{...pickup,state:'BLOCKED'}]);
+ assert.equal(pending.pickupProofCount,0);assert.equal(pending.currentGaps.length,0);assert.equal(pending.currentRungIndex,2);
+ const explicit=autonomousPhaseEvidenceFixture([{}, {}, pickup,{...pickup,state:'BLOCKED',capabilityId:'actual-capability'}]);
+ assert.equal(explicit.currentGaps.length,1);assert.equal(explicit.currentGaps[0].capabilityId,'actual-capability');
+});
+
+test('future conflicting phase must not change current operational source truth or timestamp',()=>{
+ const pending=autonomousPhaseEvidenceFixture([{}, {}, {eventKind:'worker-pickup-proof',status:'BLOCKED',timestampUtc:'2027-01-02T00:00:00.000Z'}]);
+ assert.equal(pending.sourceTruth,'CURRENT');assert.equal(pending.latestEvidenceAt,'2027-01-01T15:01:00.000Z');
+ assert.equal(pending.currentRungIndex,2);assert.equal(pending.pickupProofCount,0);
+});
+
+test('an earlier contradiction cannot be relabeled as positive using the same phase evidence',()=>{
+ const pickup={eventKind:'worker-pickup-proof',eventId:'same-pickup',proofRefs:['proof/same-pickup']};
+ const completion={eventKind:'build-completed'};
+ const cycle={eventKind:'foreman-autonomous-cycle'};
+ const result=autonomousPhaseEvidenceFixture([{}, {}, {...pickup,status:'BLOCKED'},pickup,completion,cycle,cycle]);
+ assert.equal(result.pickupProofCount,0);assert.equal(result.currentRungIndex,2);assert.notEqual(result.autonomyVerdict,'YES');
+ const distinct=autonomousPhaseEvidenceFixture([{}, {}, {...pickup,status:'BLOCKED'}, {...pickup,eventId:'genuine-pickup',proofRefs:['proof/genuine-pickup']},completion,cycle,cycle]);
+ assert.equal(distinct.pickupProofCount,1);assert.equal(distinct.completionProofCount,1);
+});
+
+test('typed phase recovery closes explicit gap aliases without manufacturing a new one',()=>{
+ const gap={eventKind:'capability-gap',rootGapId:'actual-gap',capabilityId:'actual-gap',status:'BLOCKED',summary:'Gap was blocked'};
+ for(const alias of [{resolvedGapId:'actual-gap'},{supersedesGapId:'actual-gap'},{closureOf:'actual-gap'},{resolvedGapRefs:['actual-gap']},{rootGapRefs:['actual-gap']},{supersedes:['actual-gap']}]) {
+   const recovery={eventKind:'build-completed',status:'PASS',summary:'Resolved verified capability',...alias};
+   const result=autonomousPhaseEvidenceFixture([{}, {}, gap,recovery]);
+   assert.equal(result.currentGaps.length,0,JSON.stringify(alias));
+   assert.doesNotMatch(result.nextBestAction,/Close the next evidenced autonomy gap/);
+   const misleading={...recovery,reason:'previous capability blocked'};
+   const noNewGap=autonomousPhaseEvidenceFixture([{}, {}, gap,misleading]);
+   assert.equal(noNewGap.currentGaps.length,0,JSON.stringify(alias));
+ }
+});
+test('unbound typed phase failure and false or future recovery cannot close actual gap',()=>{
+ const gap={eventKind:'capability-gap',rootGapId:'actual-gap',capabilityId:'actual-gap',status:'BLOCKED'};
+ for(const recovery of [
+  {eventKind:'build-completed',status:'PASS',state:'BLOCKED',resolvedGapId:'actual-gap'},
+  {eventKind:'build-completed',status:'PASS',resolvedGapId:'wrong-gap'},
+  {eventKind:'build-completed',status:'PASS',resolvedGapId:'actual-gap',timestampUtc:'2027-01-02T00:00:00.000Z'},
+  {eventKind:'build-completed',status:'PASS',resolvedGapId:'actual-gap',proofRefs:[]}
+ ]) {
+   const result=autonomousPhaseEvidenceFixture([{}, {},gap,recovery,{eventKind:'worker-pickup-proof',status:'BLOCKED'}]);
+   assert.deepEqual(result.currentGaps.map(x=>x.capabilityId),['actual-gap']);
+ }
 });

@@ -47,7 +47,7 @@ function Assert-ReviewerFirstInstall {
  $pin = [Security.Cryptography.SHA256]::Create()
  try { $actual = [BitConverter]::ToString($pin.ComputeHash([Text.Encoding]::UTF8.GetBytes($records))).Replace('-','').ToLowerInvariant() }
  finally { $pin.Dispose() }
- if ($actual -cne '175ae7736cb76d4c71a3b54b8b89f3ba423f74621535d87f9872ec19346b2ade') { throw 'INSTALL_SOURCE_CHANGED' }
+ if ($actual -cne '02e199db82de0b09da74081cf79ddefedd11b193cc0a8e5c8cf0dbb0beb956fe') { throw 'INSTALL_SOURCE_CHANGED' }
  return $payload
 }
 

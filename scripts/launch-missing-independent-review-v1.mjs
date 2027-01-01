@@ -111,12 +111,44 @@ async function githubRequest(pathname, { method = 'GET', body = null, token } = 
 async function githubPages(pathname, { token, itemKey = null } = {}) {
   const separator = pathname.includes('?') ? '&' : '?';
   const rows = [];
+  // Only the raw review workflow catalogue needs complete identity evidence.
+  // The existing unrelated comments/reviews/run pagination is unchanged.
+  const catalogue = itemKey === 'workflows';
+  let expectedTotal = null;
+  const workflowIds = catalogue ? new Set() : null;
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const payload = await githubRequest(`${pathname}${separator}per_page=100&page=${page}`, { token });
     const values = itemKey ? payload?.[itemKey] : payload;
     if (!Array.isArray(values)) throw new Error(`GitHub pagination payload for ${pathname} is invalid`);
+    if (catalogue) {
+      const total = payload?.total_count;
+      if (!Number.isSafeInteger(total) || total < 0 || total > MAX_PAGES * 100 || values.length > 100
+          || (expectedTotal !== null && total !== expectedTotal)) {
+        throw new Error('canonical independent-review workflow catalogue completeness is unproven');
+      }
+      expectedTotal = total;
+      for (const workflow of values) {
+        const id = workflow?.id;
+        // Preserve raw strings; malformed names/paths cannot establish uniqueness.
+        // Existing collision checks still conservatively catch padded canonical aliases.
+        if (typeof workflow?.name !== 'string' || !workflow.name.trim() ||
+            typeof workflow?.path !== 'string' || !workflow.path.trim() ||
+            !Number.isSafeInteger(id) || id <= 0 || workflowIds.has(id)) {
+          throw new Error('canonical independent-review workflow catalogue identity is unproven');
+        }
+        workflowIds.add(id);
+      }
+      if (rows.length + values.length > expectedTotal) {
+        throw new Error('canonical independent-review workflow catalogue completeness is unproven');
+      }
+    }
     rows.push(...values);
-    if (values.length < 100) return rows;
+    if (values.length < 100) {
+      if (catalogue && rows.length !== expectedTotal) {
+        throw new Error('canonical independent-review workflow catalogue completeness is unproven');
+      }
+      return rows;
+    }
   }
   throw new Error(`GitHub pagination exceeded ${MAX_PAGES * 100} records for ${pathname}`);
 }
@@ -227,12 +259,10 @@ async function loadCanonicalWorkflow(owner, repo, token) {
     && text(workflow?.path) !== INDEPENDENT_REVIEW_WORKFLOW_PATH);
   if (pathMatches.length !== 1 || nameCollisions.length) throw new Error('canonical independent-review workflow identity is missing or ambiguous');
   const workflow = pathMatches[0];
-  return {
-    id: positiveInteger(workflow?.id),
-    name: text(workflow?.name),
-    path: text(workflow?.path),
-    state: text(workflow?.state),
-  };
+  if (!Number.isSafeInteger(workflow?.id) || workflow.id <= 0 ||
+      workflow.name !== INDEPENDENT_REVIEW_WORKFLOW_NAME || workflow.path !== INDEPENDENT_REVIEW_WORKFLOW_PATH ||
+      workflow.state !== 'active') throw new Error('canonical independent-review workflow raw identity is unproven');
+  return { id: workflow.id, name: workflow.name, path: workflow.path, state: workflow.state };
 }
 
 async function loadPullRequestTargetRuns(owner, repo, workflowId, pr, token) {

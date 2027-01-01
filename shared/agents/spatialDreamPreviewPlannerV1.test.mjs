@@ -1,6 +1,7 @@
 import test from 'node:test';
+import { projectConstructionReservationInventory } from './boundedParallelConstructionLanesV1.mjs';
 import assert from 'node:assert/strict';
-import {checkDreamPreviewEvidence,planDreamPreview,planDreamPreviewSelection} from './spatialDreamPreviewPlannerV1.mjs';
+import {checkDreamPreviewEvidence,planDreamPreview,planDreamPreviewSelection,planDreamPreviewLaneAdmission} from './spatialDreamPreviewPlannerV1.mjs';
 const sourceHead='1'.repeat(40),rendererHead='2'.repeat(40);
 const producerBlobs={
   "bootstrap": "7389cbd588f648b325f1aff75f4744ef11c919a1",
@@ -325,4 +326,168 @@ test('previous worker generation cannot be mixed with the protected v43 roster',
  const previous={...rendererBlobs,'apps/spatial-bridge/service-worker.js':'b8c3651d8933232b48713cd9313b896ed2009f2b'};
  assert.equal(checkDreamPreviewEvidence(a,evidence(a),{...renderer,blobs:previous}).reason,'RENDERER_SOURCE_UNBOUND');
  assert.equal(checkDreamPreviewEvidence(a,evidence(a),renderer).status,'EVIDENCE_COMPATIBLE_DRAFT_ONLY');
+});
+
+test('active evidence proxy cannot substitute an incompatible producer source',()=>{
+ let traps=0;const p=evidence(a);p.code.dream='f'.repeat(40);
+ const code=new Proxy(p.code,{get(t,k,r){traps++;return k==='dream'?producerBlobs.dream:Reflect.get(t,k,r)},ownKeys(t){traps++;return Reflect.ownKeys(t)}});
+ assert.equal(planDreamPreview(a,{...p,code},renderer).reason,'EVIDENCE_NOT_PLAIN_DATA');assert.equal(traps,0);
+ const raw={...a};const active=new Proxy(raw,{get(t,k,r){traps++;return Reflect.get(t,k,r)}});
+ assert.equal(planDreamPreview(active,evidence(a),renderer).reason,'RECORD_INVALID');assert.equal(traps,0);
+});
+const laneNow=Date.parse('2026-08-14T11:30:00.000Z');
+const laneInput={baseSha:'3'.repeat(40),headSha:rendererHead,branch:'agent/dream-table-preview',
+ inventorySnapshot:{constructionLanes:[],integrationLane:null,completedGoalIds:[],maxLanes:15}};
+function fixtureLease(hold,inventory=laneInput.inventorySnapshot){
+ const p=hold.lanePlan,c=hold.laneCandidate;
+ return {schema:'Stephanos Bounded Construction Lease V1',laneId:p.laneId,goalId:c.goalId,
+ branch:p.branch,baseSha:p.baseSha,headSha:p.headSha,state:c.state,
+ issuedAt:'2026-08-14T11:29:00.000Z',expiresAt:'2026-08-14T12:29:00.000Z',
+ ownedPaths:[],ownedContracts:[...p.resourceScopes],mergeAuthority:false,deploymentAuthority:false,
+ approvalAuthority:false,leaseSeizureAllowed:false,runtimeMutationAllowed:false,
+ reservationId:'synthetic-reservation',inventoryFingerprint:projectConstructionReservationInventory(c,inventory).inventoryFingerprint};
+}
+function noAuthority(x){
+ assert.equal(x.mayBeginAgentWrites,false);assert.equal(x.canonicalReservationProven,false);
+ assert.equal(x.ownerEvidenceAuthenticityChecked,false);assert.ok(Object.values(x.authority).every(v=>v===false));
+}
+test('actual M3 accepts exact frozen Dream order and retains every object identity but no lease',()=>{
+ const A=compile(a),x=planDreamPreviewLaneAdmission(null,A,laneInput);
+ assert.equal(x.status,'WAITING_CANONICAL_LEASE');assert.equal(x.lanePlan.status,'ADMITTED_TO_CANONICAL_LEASE_AUTHORITY');
+ assert.deepEqual(x.objectIds,A.objects.map(o=>o.id));assert.equal(x.objectIds.length,48);
+ assert.equal(x.spatialBuildOrderId,A.buildOrder.spatialBuildOrderId);
+ assert.equal(x.rendererHead,A.rendererHead);assert.equal(x.sourceRecordHash,A.sourceRecordHash);
+ assert.deepEqual(x.laneCandidate.ownership.contracts,['spatial-resource:region:oneill-cylinder/holodeck-table-preview']);
+ assert.deepEqual(x.laneCandidate.ownership.paths,[]);assert.ok(Object.isFrozen(x.objectIds));noAuthority(x);
+});
+test('foreign clone, active replacement, wrong renderer source or missing inventory never admit',()=>{
+ const A=compile(a),B=compile(b);
+ for(const [active,next,input,status] of [
+  [null,structuredClone(A),laneInput,'HELD_UNCHANGED'],
+  [A,B,laneInput,'WAITING_RETIRE_AND_CANONICAL_LEASE'],
+  [A,compile(a),laneInput,'DUPLICATE_NOOP'],
+  [null,A,{...laneInput,headSha:'4'.repeat(40)},'HELD_INVALID_LANE_SOURCE'],
+  [null,A,{...laneInput,inventorySnapshot:null},'BLOCKED_CONSTRUCTION_INVENTORY']
+ ]){const x=planDreamPreviewLaneAdmission(active,next,input);assert.equal(x.status,status);noAuthority(x);}
+});
+test('actual occupied region causes canonical serial hold, not another lease',()=>{
+ const A=compile(a),B=compile(b),x=planDreamPreviewLaneAdmission(null,A,laneInput);
+ const active={...x.laneCandidate,state:'BUILDING'};
+ const y=planDreamPreviewLaneAdmission(null,B,{...laneInput,inventorySnapshot:{...laneInput.inventorySnapshot,constructionLanes:[active]}});
+ assert.equal(y.status,'WAITING_FOR_RESOURCE_LEASE');assert.equal(y.lanePlan.canonicalAdmission.status,'SERIAL_QUEUE');
+ noAuthority(y);
+});
+test('exact synthetic current receipt shape remains non-authoritative; stale/wrong region/order refused',()=>{
+ const A=compile(a),B=compile(b),x=planDreamPreviewLaneAdmission(null,A,laneInput),lease=fixtureLease(x);
+ for(const [changed,status] of [
+  [lease,'LEASE_SHAPE_COMPATIBLE_DRAFT_ONLY'],
+  [{...lease,expiresAt:'2026-08-14T11:29:59.000Z'},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,issuedAt:'2026-08-14T11:32:00.000Z'},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,expiresAt:'2026-08-16T12:29:00.000Z'},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,reservationId:'../foreign'},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,ownedContracts:['spatial-resource:region:oneill-cylinder/living-room']},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,goalId:planDreamPreviewLaneAdmission(null,B,laneInput).laneCandidate.goalId},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,ownedPaths:['apps/spatial-bridge/quest-entry.html']},'HELD_LEASE_RECEIPT_MISMATCH'],
+  [{...lease,runtimeMutationAllowed:true},'HELD_LEASE_RECEIPT_MISMATCH']
+ ]){const y=planDreamPreviewLaneAdmission(null,A,laneInput,changed,laneNow);assert.equal(y.status,status);noAuthority(y);}
+});
+
+test('malformed passive dates and active lane or lease input never execute caller data',()=>{
+ const A=compile(a);let traps=0;
+ const p=evidence(a);p.observedUtc={toString:'invalid'};
+ assert.equal(planDreamPreview(a,p,renderer).reason,'PRODUCER_EVIDENCE_UNBOUND');
+ const active=new Proxy(laneInput,{get(t,k,r){traps++;return Reflect.get(t,k,r)}});
+ assert.equal(planDreamPreviewLaneAdmission(null,A,active).status,'HELD_INVALID_LANE_SOURCE');
+ const x=planDreamPreviewLaneAdmission(null,A,laneInput),lease=fixtureLease(x);
+ const activeLease=new Proxy(lease,{ownKeys(t){traps++;return Reflect.ownKeys(t)}});
+ assert.equal(planDreamPreviewLaneAdmission(null,A,laneInput,activeLease,laneNow).status,'HELD_LEASE_RECEIPT_MISMATCH');assert.equal(traps,0);
+});
+
+test('passive malformed dream identifiers are refused before regex coercion or slicing',()=>{
+ for(const id of [{},[a.id],11,null,'','DB-3790-no','../DB-3790-11']){
+  const record={...a,id};
+  assert.equal(planDreamPreview(record,evidence(record),renderer).reason,'RECORD_INVALID');
+ }
+ const valid=compile(a);
+ assert.equal(valid.status,'PREVIEW_PLANNED');assert.equal(valid.objects.length,48);
+ assert.equal(valid.dreamId,a.id);assert.equal(valid.liveMutationAllowed,false);
+});
+
+test('lease shape comparison requires exact existing canonical inventory fingerprint and capacity',()=>{
+ const A=compile(a),x=planDreamPreviewLaneAdmission(null,A,laneInput),receipt=fixtureLease(x);
+ assert.equal(typeof receipt.inventoryFingerprint,'string');assert.notEqual(receipt.inventoryFingerprint,'synthetic-inventory');
+ for(const wrong of ['synthetic-inventory','',null,undefined]){
+  const y=planDreamPreviewLaneAdmission(null,A,laneInput,{...receipt,inventoryFingerprint:wrong},laneNow);
+  assert.equal(y.status,'HELD_LEASE_RECEIPT_MISMATCH');noAuthority(y);
+ }
+ const staleContext={...laneInput,inventorySnapshot:{...laneInput.inventorySnapshot,completedGoalIds:['new-completed'],maxLanes:16}};
+ const y=planDreamPreviewLaneAdmission(null,A,staleContext,receipt,laneNow);
+ assert.equal(y.status,'HELD_LEASE_RECEIPT_MISMATCH');noAuthority(y);
+ const staleHold=planDreamPreviewLaneAdmission(null,A,staleContext);
+ const current=planDreamPreviewLaneAdmission(null,A,staleContext,fixtureLease(staleHold,staleContext.inventorySnapshot),laneNow);
+ assert.equal(current.status,'LEASE_SHAPE_COMPATIBLE_DRAFT_ONLY');noAuthority(current);
+ const incomplete={...laneInput,inventorySnapshot:{constructionLanes:[],integrationLane:null,completedGoalIds:[]}};
+ const blocked=planDreamPreviewLaneAdmission(null,A,incomplete,receipt,laneNow);
+ assert.equal(blocked.status,'HELD_CANONICAL_INVENTORY_CONTEXT');noAuthority(blocked);
+});
+
+test('advisory analytic cylinder envelope, passive inputs and numeric resolution',async()=>{
+ const {SPEC:spec}=await import('../../apps/spatial-bridge/procedural-oneill.mjs');
+ const {assessCylinderSupportedEnvelopeV1:evaluate}=await import('./spatialDreamPreviewPlannerV1.mjs');
+ const tol=1e-8,R=spec.radiusM,L=spec.halfLengthM;
+const sag=w=>(w/2)**2/(R+Math.sqrt(R*R-(w/2)**2));
+const corners=['--','-+','+-','++'];
+const make=(widthM=60,angleRad=0,axialCenterM=0,floorInwardM=sag(widthM)+.4,heightM=8)=>({angleRad,axialCenterM,widthM,depthM:30,heightM,floorInwardM,cornerSupports:corners.map(corner=>({corner,footInwardM:sag(widthM),headInwardM:floorInwardM}))});
+const pass=x=>x.status==='ANALYTIC_ENVELOPE_COMPATIBLE'&&x.siteBinding==='UNPROVEN'&&x.structuralCapacity==='UNPROVEN'&&x.buildability==='UNKNOWN'&&x.previewOnly===true;
+const hold=(x,reason)=>x.status==='GEOMETRY_INCONSISTENT'&&x.reason===reason&&x.buildability==='UNKNOWN'&&x.siteBinding==='UNPROVEN'&&x.previewOnly===true;
+const p=make(),before=JSON.stringify(p),checks=[];
+const test=(name,result)=>{if(!result)throw Error(name);checks.push(name)};
+test('exact current cylinder dimensions',R===3200&&L===13000);
+test('60 by 30 m envelope with curved support passes geometry only',pass(evaluate(p)));
+test('input unchanged',JSON.stringify(p)===before);
+test('surface is curved; flat tangent floor at zero crosses hull',hold(evaluate(make(60,0,0,0)),'HULL_INTERSECTION'));
+test('barely crossing hull refuses even with plausible supports',hold(evaluate(make(60,0,0,sag(60)-1e-7)),'HULL_INTERSECTION'));
+test('exact tangent correction and zero support height at corners',pass(evaluate(make(60,0,0,sag(60)))));
+test('physical inner envelope at 20m width',Math.abs(evaluate(make(20)).requiredFloorInwardM-.0156250381)<1e-8);
+test('float without supports refused',hold(evaluate({...p,cornerSupports:[]}), 'FOUR_CORNER_SUPPORTS_REQUIRED'));
+test('duplicate support refused',hold(evaluate({...p,cornerSupports:[p.cornerSupports[0],p.cornerSupports[0],...p.cornerSupports.slice(2)]}),'DUPLICATE_OR_UNKNOWN_CORNER'));
+test('footing penetrates shell refused',hold(evaluate({...p,cornerSupports:p.cornerSupports.map((x,i)=>i?x:{...x,footInwardM:x.footInwardM-.001})}),'SUPPORT_CONTACT_UNPROVEN'));
+test('floating footing refused',hold(evaluate({...p,cornerSupports:p.cornerSupports.map((x,i)=>i?x:{...x,footInwardM:x.footInwardM+.001})}),'SUPPORT_CONTACT_UNPROVEN'));
+test('disconnected floor refused',hold(evaluate({...p,cornerSupports:p.cornerSupports.map((x,i)=>i?x:{...x,headInwardM:x.headInwardM-.01})}),'SUPPORT_CONTACT_UNPROVEN'));
+test('axial cap crossing refused',hold(evaluate(make(60,0,L-10)),'AXIAL_ENDCAP_CLEARANCE'));
+test('cap boundary refused as not lateral shell',hold(evaluate(make(60,0,L-15)),'AXIAL_ENDCAP_CLEARANCE'));
+test('opposite axial end crossing refused',hold(evaluate(make(60,0,-L+10)),'AXIAL_ENDCAP_CLEARANCE'));
+test('opposite shell crossing refused',hold(evaluate(make(60,0,0,sag(60)+.4,6401)),'HULL_INTERSECTION'));
+test('nonfinite dimensions refused',hold(evaluate({...p,heightM:Infinity}),'PASSIVE_PROPOSAL_REQUIRED'));
+test('wrong numeric type refused',hold(evaluate({...p,widthM:'60'}),'FINITE_GEOMETRY_REQUIRED'));
+test('negative and zero sizes refused',hold(evaluate({...p,depthM:0}),'ENVELOPE_RANGE')&&hold(evaluate({...p,widthM:-1}),'ENVELOPE_RANGE'));
+test('angle outside canonical normalised frame refused',hold(evaluate(make(60,Math.PI+.001)),'ENVELOPE_RANGE'));
+test('all axial-rotation placements keep actual foothold on analytic radius',[-Math.PI,-1.1,0,1.3,Math.PI/2,Math.PI].every(a=>{const v=make(60,a);if(!pass(evaluate(v)))return false;return [-30,30].every(x=>{const fy=sag(60),rx=x*Math.cos(a)+(R-fy)*Math.sin(a),ry=(R-fy)*Math.cos(a)-x*Math.sin(a);return Math.abs(Math.hypot(rx,ry)-R)<tol;})}));
+let getterCalls=0;
+for(const key of ['heightM','depthM','widthM','floorInwardM']) {
+ const getter={...p};let calls=0;
+ Object.defineProperty(getter,key,{enumerable:true,get(){getterCalls++;return ++calls<=2?p[key]:NaN}});
+ test('getter rejected without invoking '+key,hold(evaluate(getter),'PASSIVE_PROPOSAL_REQUIRED')&&calls===0);
+}
+test('all swapping getters stayed untouched',getterCalls===0);
+const proxy=new Proxy(p,{ownKeys(){getterCalls++;throw Error('trap')},get(){getterCalls++;throw Error('trap')},getPrototypeOf(){getterCalls++;throw Error('trap')}});
+test('proxy refused without trap',hold(evaluate(proxy),'PASSIVE_PROPOSAL_REQUIRED')&&getterCalls===0);
+const arrayProxy=new Proxy(p.cornerSupports,{get(){getterCalls++;throw Error('trap')}});
+test('nested proxy refused without trap',hold(evaluate({...p,cornerSupports:arrayProxy}),'PASSIVE_PROPOSAL_REQUIRED')&&getterCalls===0);
+const getterArray=[...p.cornerSupports];
+Object.defineProperty(getterArray,'0',{enumerable:true,get(){getterCalls++;return p.cornerSupports[0]}});
+test('nested getter refused without read',hold(evaluate({...p,cornerSupports:getterArray}),'PASSIVE_PROPOSAL_REQUIRED')&&getterCalls===0);
+const skipped=[...p.cornerSupports];
+Object.defineProperty(skipped,Symbol.iterator,{value:function*(){getterCalls++;},enumerable:false});
+test('array iterator bypass refused without invocation',hold(evaluate({...p,cornerSupports:skipped}),'PASSIVE_PROPOSAL_REQUIRED')&&getterCalls===0);
+test('sparse four-entry array refused',hold(evaluate({...p,cornerSupports:Array(4)}),'PASSIVE_PROPOSAL_REQUIRED'));
+test('array extra descriptor refused',hold(evaluate({...p,cornerSupports:Object.assign([...p.cornerSupports],{extra:1})}),'PASSIVE_PROPOSAL_REQUIRED'));
+for(const k of ['widthM','depthM','heightM'])test('underflow dimension '+k,hold(evaluate({...p,[k]:Number.MIN_VALUE}),'NUMERICALLY_UNRESOLVED_GEOMETRY'));
+test('height invisible at habitat scale refused',hold(evaluate({...p,heightM:1e-14}),'NUMERICALLY_UNRESOLVED_GEOMETRY'));
+test('tiny tangent chord below radial resolution refused',hold(evaluate({...p,widthM:1e-8}),'NUMERICALLY_UNRESOLVED_GEOMETRY'));
+test('passive root extra field refused',hold(evaluate({...p,extra:1}),'PASSIVE_PROPOSAL_REQUIRED'));
+test('passive support extra field refused',hold(evaluate({...p,cornerSupports:p.cornerSupports.map((x,i)=>i?x:{...x,extra:1})}),'PASSIVE_SUPPORT_REQUIRED'));
+test('cyclic values refused',(()=>{const q={...p};q.cornerSupports=q;return hold(evaluate(q),'PASSIVE_PROPOSAL_REQUIRED')})());
+const result={passed:checks.length,checks,dimensions:{R,L,greenhouseWidth:60,depth:30,height:8,sagittaM:sag(60),twentyMeterSagittaM:sag(20),floorWith400mmStilts:p.floorInwardM,cornerSupportHeightM:evaluate(p).footHeightM},negativeCases:checks.filter(x=>/refused|crosses/.test(x)).length};
+ assert.equal(result.passed,40);
 });

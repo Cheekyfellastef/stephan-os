@@ -555,6 +555,13 @@ export async function runBattleBridgeGitHubSync({
       } catch (error) { records[key] = error?.code === 'ENOENT' ? null : {}; }
     }
     const evidence = collectPostSyncRefreshDebt(records);
+    if (evidence.ok === false && evidence.blocker === 'PENDING_POST_SYNC_READER_OBLIGATION_UNQUALIFIED') {
+      // The legacy status writer must not replace the original private reader obligation with generic HELD.
+      // No private fields are copied or published; existing owner lock is released by finally.
+      const evaluation = blockedEvaluation(SYNC_CLASSIFICATIONS.BLOCKED_POST_SYNC_REFRESH_REQUIRED,
+        'Reader release obligation is unqualified; preserve the existing private owner record.');
+      return Object.freeze({ ok: false, evaluation, publication: null, readerObligationHeld: true });
+    }
     // Establish retention before any later source/transport exception can write status.
     pendingRefresh = evidence.ok ? pendingPostSyncRefreshDebt(evidence.spans, evidence.requiredTargetIds, '', {
       sovereignRelayRefreshRequired: evidence.sovereignRelayRefreshRequired,

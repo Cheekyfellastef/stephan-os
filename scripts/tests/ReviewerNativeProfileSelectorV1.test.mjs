@@ -147,3 +147,54 @@ public static class DisabledMachinePolicyProbe {
       ['-NoProfile','-NonInteractive','-Command',code],{env:{...process.env,CS_SOURCE:path},encoding:'utf8',timeout:60000});
     assert.equal(r.status,0,r.stderr);
   });
+
+test('fully specified synthetic machine profile stays disabled through actual entry guard',async()=>{
+  const source=readFileSync(new URL('../sovereign-reviewer-first-commissioning.mjs',import.meta.url),'utf8');
+  const start=source.indexOf("const releaseProfileKind = 'HUMAN_V1';"),end=source.indexOf("const policyModulus = '';");
+  assert.ok(start>=0&&end>start);
+  let actual=source.slice(start,end);
+  const pins={releaseProfileKind:'MACHINE_V1',machineProfileDigest:pin,machineProfileMachine:values[0],
+    machineProfileServiceSid:values[1],machineProfileProducerSid:values[2],machineProfileVerifierRevision:values[3],
+    machineProfileVerifierDigest:values[4],machineProfilePolicySpki:values[5],machineProfileEvidenceSpki:values[6],
+    humanProfileSpki:values[7],operatorProfileSpki:values[8]};
+  for(const [name,value] of Object.entries(pins)){
+    const pattern=new RegExp("const "+name+" = '[^']*';","g");
+    assert.equal([...actual.matchAll(pattern)].length,1,name);
+    actual=actual.replace(pattern,"const "+name+" = '"+value+"';");
+  }
+  const directory='C:\\Program Files\\Stephanos\\FirstReleaseSignerV1\\profile',file=directory+'\\release-profile.txt';
+  for(const [scenario,expected,reads] of [
+    ['valid','MACHINE_PROFILE_NOT_COMMISSIONED',1],['bytes','MACHINE_PROFILE_INVALID',1],
+    ['truncated','MACHINE_PROFILE_INVALID',1],['hardlink','MACHINE_PROFILE_FILE_REQUIRED',0],
+    ['symlink','MACHINE_PROFILE_FILE_REQUIRED',0],['oversize','MACHINE_PROFILE_FILE_REQUIRED',0],
+  ]){
+    // Reuse the coordinator's actual built-in imports, as in the original isolated fixture.
+    const builtinImports=source.split(/\r?\n/).filter(line=>
+      /^import \{ [\w, ]+ \} from 'node:(crypto|util)';$/.test(line));
+    assert.equal(builtinImports.length,2);
+    const stub=builtinImports.join('\n')+'\n'+`
+      const scenario=${JSON.stringify(scenario)},directory=${JSON.stringify(directory)},file=${JSON.stringify(file)};
+      const profile=Buffer.from(${JSON.stringify(profile.toString('base64'))},'base64');
+      const digest=b=>createHash('sha256').update(b).digest('hex');
+      const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+      const check=(ok,c)=>{if(!ok)throw Error(c)};
+      export const calls=[];
+      const lstatSync=p=>{
+        calls.push(['lstat',p]);
+        if(p===directory)return {isDirectory:()=>true,isSymbolicLink:()=>scenario==='symlink'};
+        if(p!==file)throw Error('UNEXPECTED_PROFILE_PATH');
+        return {isFile:()=>true,nlink:scenario==='hardlink'?2:1,size:scenario==='oversize'?2049:profile.length};
+      };
+      const readFileSync=p=>{
+        calls.push(['read',p]);
+        if(p!==file)throw Error('UNEXPECTED_PROFILE_READ');
+        const b=Buffer.from(profile);
+        if(scenario==='bytes')b[0]^=1;
+        return scenario==='truncated'?b.subarray(1):b;
+      };
+    `;
+    const mod=await import('data:text/javascript;base64,'+Buffer.from(stub+actual).toString('base64'));
+    assert.throws(()=>mod.requireHumanReleaseProfileV1(),error=>error.message===expected,scenario);
+    assert.deepEqual(mod.calls,[['lstat',directory],['lstat',file],...(reads?[['read',file]]:[])],scenario);
+  }
+});

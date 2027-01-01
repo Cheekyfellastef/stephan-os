@@ -3,6 +3,7 @@ import { getPostSyncOpenClawAdoptionScope, postSyncOpenClawPathSetSha256,
   projectPostSyncOpenClawAdoptionProof } from './postSyncPluginSourceAdoptionV1.mjs';
 import {
   inspectPostSyncRefreshCompletion, collectPostSyncRefreshDebt, resolvePostSyncRefreshDebt,
+  hasUnqualifiedReaderRefreshEvidenceV1,
   POST_SYNC_GOVERNOR_PROOF_SCHEMA,
   projectPostSyncGovernorProof,
   POST_SYNC_SOVEREIGN_RELAY_OBSERVATION_SCHEMA,
@@ -190,10 +191,14 @@ export const STARFIELD_NATIVE_BUILD_ACTIVATION = Object.freeze({
 // teaching closure). Use their existing guarded refresh targets only. This
 // neither launches Spatial Workspace nor proves a resident Core Daemon reload.
 const SPATIAL_TELEMETRY_PROJECTION_PATH = 'shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs';
+// Seed Garden contracts are consumed by UI, backend, supervised Worker and Core
+// through the existing Flywheel graph. Preserve their guarded refresh owners.
+const SEED_GARDEN_RUNTIME_PROJECTION_PATH = 'shared/project/seedGardenProjectionV1.mjs';
 const GOVERNOR_RUNTIME_PATH = 'scripts/windows/run-vr-resource-governor.ps1';
 const SOVEREIGN_COMMANDER_RUNTIME_EXACT = new Set([
   GOVERNOR_RUNTIME_PATH,
   SPATIAL_TELEMETRY_PROJECTION_PATH,
+  SEED_GARDEN_RUNTIME_PROJECTION_PATH,
   ...SOVEREIGN_RELAY_RUNTIME_EXACT,
   // Recovery Guardian and GitHub observation tools are scheduled task observers.
   'scripts/recovery-mesh-guardian-github-observation.mjs',
@@ -233,6 +238,9 @@ const SOVEREIGN_COMMANDER_RUNTIME_EXACT = new Set([
 ]);
 
 const NATURAL_EXACT = new Set([
+  // This closed derived input is captured from protected source for a future
+  // fixed inventory invocation. Checkout confirmation grants no native custody.
+  'shared/project/seedCanopyCanonicalInventoryV1.json',
   // The original post-sync child owns this bounded native transaction and its
   // read-only observer. Source adoption invokes neither independently.
   'scripts/battle-bridge-github-sync-openclaw-adoption.mjs',
@@ -427,6 +435,22 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // #2961 V7 is a staged, managed-only source qualification cohort. Source
+  // adoption never starts the observer, installs its host or authorizes custody.
+  'scripts/windows/SovereignOwnerObservationNativeV1.cs',
+  'scripts/windows/SovereignOwnerObservationIdentityV1.cs',
+  'scripts/windows/SovereignOwnerObservationPipeV1.cs',
+  'scripts/windows/fixtures/OwnerObservationNativeFixturesV1.cs',
+  'scripts/windows/test-sovereign-owner-observation-v1.ps1',
+  // Standalone evidence collector; source adoption never invokes it or authenticates protected review.
+  'scripts/selected-independent-review-evidence-v1.mjs',
+  // The native test project copies golden vectors and compiles its own fixtures;
+  // neither file is a production loader or a resident runtime input.
+  'shared/project/fixtures/seedCanopyCanonicalInventoryV1.vectors.json',
+  'src/windows/Stephanos.SeedParallelCustody.Tests/CanonicalInventoryDerivationTests.cs',
+  // Frozen reviewed status text is consumed only by the offline Core reviewer test.
+  // The actual status script keeps its existing Sovereign Commander refresh target.
+  'shared/agents/fixtures/stephanosCoreReviewedStatusV1.json',
   // Imported or forked only by the automatic-reply test/fixture chain.
   'shared/agents/fixtures/openclawAutoReplyCrashWorkerV1.mjs',
   'shared/agents/fixtures/openclawAutoReplyTestFixturesV1.mjs',
@@ -647,6 +671,10 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/fixtures/sovereign-directory-package-fixture-v1.mjs',
   'scripts/windows/stephanos-core-absent-bootstrap.test.ps1',
   'scripts/windows/test-starfield-vr-telemetry-invocation.ps1',
+  // #3692 hosted inert fixtures; source adoption does not execute these scripts.
+  'scripts/windows/test-starfield-vr-button-two-splash-chain.ps1',
+  'scripts/windows/test-starfield-vr-meta-window-evidence.ps1',
+  'scripts/windows/test-starfield-vr-visual-identity-evidence.ps1',
   // Hosted protected-review and bounded reviewer entrypoints load afresh;
   // adoption neither runs inference nor grants review or merge authority.
   'scripts/protected-ready-review-lifecycle-v1.mjs',
@@ -701,6 +729,7 @@ const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
   // #1722 launcher diagnostic graph and initial Knowledge Graph rendering.
   // Use the same UI refresh and proof as the loader, never a directory wildcard.
   'modules/knowledge-graph/knowledge-graph.js',
+  'modules/event-monitor/event-monitor.js',
   'system/agents/agent_runtime.js',
   'system/agents/self_repair_agent/self_repair_agent.js',
   'system/core/event_bus.js',
@@ -796,6 +825,7 @@ function isOpenClawPath(path) {
 
 function isUiPath(path) {
   return path === SPATIAL_TELEMETRY_PROJECTION_PATH
+    || path === SEED_GARDEN_RUNTIME_PROJECTION_PATH
     || LAUNCHER_CRITICAL_SOURCE_PATHS.has(path)
     || UI_BUILD_AND_PROOF_TOOLCHAIN_PATHS.has(path)
     // This exact stylesheet is imported by stephanos-ui/src/main.jsx.
@@ -803,6 +833,8 @@ function isUiPath(path) {
     || path === 'shared/styles/stephanos-card-layout.css'
     // CapabilityRadarTile.jsx statically imports this exact shared module.
     || path === 'shared/capability-radar/capabilitySources.mjs'
+    // TelemetryFeed and MissionDashboardPanel statically bundle this exact summary.
+    || path === 'shared/telemetry/telemetrySummary.mjs'
   // Skill Forge modules are directly imported by stephanos-ui components:
   // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs
   // - They must trigger UI refresh to update browser-bundled projections.
@@ -838,6 +870,7 @@ function isBackendPath(path) {
   // Skill Forge modules are browser-consumed via stephanos-ui imports.
   // Removing from backend-only to require UI refresh target for served-UI proof.
   return path === SPATIAL_TELEMETRY_PROJECTION_PATH
+    || path === SEED_GARDEN_RUNTIME_PROJECTION_PATH
     || path.startsWith('stephanos-server/')
     || path.startsWith('shared/ai/')
     || path.startsWith('shared/runtime/')
@@ -852,7 +885,7 @@ function isBackendPath(path) {
 }
 
 function isMissionWorkerPath(path) {
-  if (path === SPATIAL_TELEMETRY_PROJECTION_PATH) return true;
+  if (path === SPATIAL_TELEMETRY_PROJECTION_PATH || path === SEED_GARDEN_RUNTIME_PROJECTION_PATH) return true;
   if (path === MISSION_WORKER_POST_SYNC_COORDINATOR_PATH || path === GOAL_DISCOVERY_HEARTBEAT_RUNTIME_PATH) return true;
   // The supervised worker statically imports this guardian and calls it on
   // recurring ticks; its CLI entrypoint does not make it invocation-only.
@@ -1133,6 +1166,66 @@ function projectGovernorRefusalForTarget(result, targetId, expectedHead, nowMs) 
     && !ownDiagnosticField(result, 'governorProof') ? observation : null;
 }
 
+
+// Existing early mutex refusal; stage is a passive observation, never ownership.
+const TRANSITION_REFUSAL_SCHEMA = 'stephanos.post-sync-transition-refusal-observation.v1';
+const TRANSITION_REFUSAL_BLOCKER = 'SOVEREIGN_COMMANDER_TRANSITION_BUSY';
+const TRANSITION_REFUSAL_STAGES = new Set(['CONTENDED','ABANDONED','ACQUISITION_ERROR']);
+export function projectPostSyncTransitionRefusalObservation(value, expectedHead, { nowMs = Date.now(), historical = false } = {}) {
+  if (!value || typeof value !== 'object' || nodeTypes.isProxy(value) || Array.isArray(value)) return null;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return null;
+    const keys = Reflect.ownKeys(value);
+    if (keys.length !== GOV_REFUSAL_KEYS.length || keys.some(key => !GOV_REFUSAL_KEYS.includes(key))) return null;
+    const fields = Object.getOwnPropertyDescriptors(value);
+    if (GOV_REFUSAL_KEYS.some(key => !fields[key] || !Object.hasOwn(fields[key], 'value'))) return null;
+    const v = key => fields[key].value;
+    if (v('schemaVersion') !== TRANSITION_REFUSAL_SCHEMA || !strictHead(expectedHead) || v('sourceHead') !== expectedHead
+      || v('sourceAttribution') !== GOV_SOURCE_ATTRIBUTION || !strictHead(v('watchdogSourceBlob'))
+      || !strictTimestamp(v('invocationStartedAtUtc')) || !strictTimestamp(v('observedAtUtc')) || !Number.isFinite(nowMs)
+      || !TRANSITION_REFUSAL_STAGES.has(v('stage')) || v('blocker') !== TRANSITION_REFUSAL_BLOCKER
+      || v('watchdogExitStatus') !== 2 || v('diagnosticOnly') !== true || v('executionAuthority') !== false) return null;
+    const started = Date.parse(v('invocationStartedAtUtc')), observed = Date.parse(v('observedAtUtc'));
+    if (started > observed || observed - started > GOV_INVOCATION_MAX_MS || observed > nowMs
+      || (!historical && nowMs - observed > GOV_OBSERVATION_MAX_AGE_MS)) return null;
+    return Object.freeze(Object.fromEntries(GOV_REFUSAL_KEYS.map(key => [key, v(key)])));
+  } catch { return null; }
+}
+export function projectPostSyncTransitionWatchdogRefusal(payload, result, sourceHead, afterHead, sourceObservation) {
+  const ownRecord = object => Boolean(object && typeof object === 'object' && !nodeTypes.isProxy(object)
+    && !Array.isArray(object) && [Object.prototype, null].includes(Object.getPrototypeOf(object)));
+  if (!ownRecord(payload) || !ownRecord(result) || !ownRecord(sourceObservation)) return null;
+  const v = key => ownDiagnosticField(payload, key);
+  if (sourceHead !== afterHead || ownDiagnosticField(result, 'exitedNormally') !== true
+    || ownDiagnosticField(result, 'status') !== 2
+    || v('schemaVersion') !== 'stephanos.sovereign-commander-watchdog.v1' || v('taskName') !== 'Stephanos Sovereign Commander'
+    || v('healthy') !== false || v('daemonHealthy') !== false || v('handoffCompleted') !== false
+    || v('handoffDisposition') !== 'NO_HANDOFF_PROOF' || v('blocker') !== TRANSITION_REFUSAL_BLOCKER
+    || v('runtimeActivationGranted') !== false || v('sourceMutationAllowed') !== false
+    || v('arbitraryShellAllowed') !== false || v('pcRestartAllowed') !== false
+    || v('finalVerdict') !== 'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED') return null;
+  return projectPostSyncTransitionRefusalObservation({
+    schemaVersion: TRANSITION_REFUSAL_SCHEMA, sourceHead, sourceAttribution: GOV_SOURCE_ATTRIBUTION,
+    watchdogSourceBlob: ownDiagnosticField(sourceObservation, 'watchdogSourceBlob'),
+    invocationStartedAtUtc: ownDiagnosticField(sourceObservation, 'invocationStartedAtUtc'),
+    observedAtUtc: ownDiagnosticField(sourceObservation, 'observedAtUtc'), stage: v('transitionObservation'),
+    blocker: TRANSITION_REFUSAL_BLOCKER, watchdogExitStatus: 2, diagnosticOnly: true, executionAuthority: false,
+  }, afterHead);
+}
+function projectTransitionRefusalForTarget(result, targetId, expectedHead, nowMs) {
+  if (targetId !== POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER
+    || ownDiagnosticField(result, 'resumed') === true || ownDiagnosticField(result, 'sourceHead') !== expectedHead
+    || (ownDiagnosticField(result, 'targetId') !== undefined && ownDiagnosticField(result, 'targetId') !== targetId)
+    || ownDiagnosticField(result, 'blocker') !== TRANSITION_REFUSAL_BLOCKER || ownDiagnosticField(result, 'ok') !== false
+    || ownDiagnosticField(result, 'exactHeadProofOk') !== false || ownDiagnosticField(result, 'watchdogExitStatus') !== 2
+    || ownDiagnosticField(result, 'handoffCompleted') !== false || ownDiagnosticField(result, 'freshProcessLoaded') !== false
+    || ownDiagnosticField(result, 'handoffDisposition') !== 'NO_HANDOFF_PROOF'
+    || ownDiagnosticField(result, 'governorProof') || ownDiagnosticField(result, 'sovereignRelayProof')
+    || ownDiagnosticField(result, 'governorRefusalObservation')) return null;
+  return projectPostSyncTransitionRefusalObservation(ownDiagnosticField(result, 'transitionRefusalObservation'), expectedHead, { nowMs });
+}
+
 const UI_REFRESH_FAILURE_PHASES = new Set(['HEAD_CHECK', 'BUILD', 'VERIFY', 'HEALTH_PROBE',
   'RESTART_REQUEST', 'STOP_WAIT', 'DETACHED_START', 'EXACT_HEAD_PROOF']);
 const UI_REFRESH_ERROR_CLASSES = new Set(['ERROR', 'TYPE_ERROR', 'RANGE_ERROR', 'SYNTAX_ERROR',
@@ -1184,10 +1277,17 @@ export function projectPostSyncTargetFailureHistory(value, { expectedSourceHead 
       && row.failureKind === 'RESULT_UNPROVEN' && row.reportedSourceHead === value.expectedSourceHead
       ? projectPostSyncGovernorRefusalObservation(ownDiagnosticField(row, 'governorRefusalObservation'), value.expectedSourceHead,
         { nowMs, historical: true }) : null;
+    const transitionRefusal = row.targetId === POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER
+      && row.failureKind === 'RESULT_UNPROVEN' && row.reportedSourceHead === value.expectedSourceHead
+      && row.blocker === TRANSITION_REFUSAL_BLOCKER && !ownDiagnosticField(row, 'governorRefusalObservation')
+      ? projectPostSyncTransitionRefusalObservation(ownDiagnosticField(row, 'transitionRefusalObservation'), value.expectedSourceHead,
+        { nowMs, historical: true }) : null;
     failures.push(Object.freeze({ targetId: row.targetId, failureKind: row.failureKind,
       observedAtUtc: row.observedAtUtc, reportedSourceHead: row.reportedSourceHead, blocker: row.blocker, ...uiFailure,
       ...(governorRefusal && Date.parse(governorRefusal.observedAtUtc) <= Date.parse(row.observedAtUtc)
-        ? { governorRefusalObservation: governorRefusal } : {}) }));
+        ? { governorRefusalObservation: governorRefusal } : {}),
+      ...(transitionRefusal && Date.parse(transitionRefusal.observedAtUtc) <= Date.parse(row.observedAtUtc)
+        ? { transitionRefusalObservation: transitionRefusal } : {}) }));
   }
   return Object.freeze({ schemaVersion: POST_SYNC_TARGET_FAILURE_HISTORY_SCHEMA,
     expectedSourceHead: value.expectedSourceHead,
@@ -1223,12 +1323,16 @@ export function reducePostSyncTargetFailureHistory(previous, {
       : TARGET_FAILURE_CODES.has(result?.blocker) ? result.blocker : 'REFRESH_TARGET_PROOF_FAILED';
   const governorRefusal = failureKind === 'RESULT_UNPROVEN'
     ? projectGovernorRefusalForTarget(result, targetId, expectedSourceHead, nowMs) : null;
+  const transitionRefusal = failureKind === 'RESULT_UNPROVEN'
+    ? projectTransitionRefusalForTarget(result, targetId, expectedSourceHead, nowMs) : null;
   failures.push({ targetId, failureKind, observedAtUtc,
     reportedSourceHead: failureKind === 'RESULT_UNPROVEN' && strictHead(result?.sourceHead) ? result.sourceHead : '',
     blocker, ...(targetId === POST_SYNC_REFRESH_TARGETS.UI_4173 && failureKind === 'INVOCATION_FAILED'
       ? { uiRefreshFailure: projectUiRefreshFailure(uiRefreshFailure) } : {}),
     ...(governorRefusal && Date.parse(governorRefusal.observedAtUtc) <= Date.parse(observedAtUtc)
-      ? { governorRefusalObservation: governorRefusal } : {}) });
+      ? { governorRefusalObservation: governorRefusal } : {}),
+    ...(transitionRefusal && Date.parse(transitionRefusal.observedAtUtc) <= Date.parse(observedAtUtc)
+      ? { transitionRefusalObservation: transitionRefusal } : {}) });
   return projectPostSyncTargetFailureHistory({ schemaVersion: POST_SYNC_TARGET_FAILURE_HISTORY_SCHEMA,
     expectedSourceHead, failures }, { expectedSourceHead, nowMs });
 }
@@ -1361,7 +1465,7 @@ export async function executePostSyncRefreshPlan({
     // would manufacture a success that a later execution could resume.
     if (result?.targetId !== undefined && result.targetId !== targetId) {
       result = { ...result, ok: false, exactHeadProofOk: false, freshProcessLoaded: false,
-        blocker: result?.blocker || 'REFRESH_TARGET_IDENTITY_UNPROVEN' };
+        transitionRefusalObservation: null, blocker: result?.blocker || 'REFRESH_TARGET_IDENTITY_UNPROVEN' };
     }
     // Normalize a generic HTTP-only success before publishing its checkpoint or
     // reducing failure history. Such a result cannot clear relay refresh debt.
@@ -1520,6 +1624,8 @@ export function buildPostSyncRefreshProjection(result = {}, { beforeHead = '', a
       const governorProof = projectPostSyncGovernorProof(entry.governorProof, afterHead);
       const governorRefusal = Array.isArray(plan.targetIds) && plan.targetIds.includes(entry.targetId)
         ? projectGovernorRefusalForTarget(entry, entry.targetId, afterHead, Date.now()) : null;
+      const transitionRefusal = Array.isArray(plan.targetIds) && plan.targetIds.includes(entry.targetId)
+        ? projectTransitionRefusalForTarget(entry, entry.targetId, afterHead, Date.now()) : null;
       const governorRequired = entry.targetId === POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER && plan.governorRefreshRequired === true;
       const relayProof = projectPostSyncSovereignRelayProof(entry.sovereignRelayProof, afterHead);
       const relayObservation = projectPostSyncSovereignRelayObservation(entry.sovereignRelayObservation, afterHead);
@@ -1537,6 +1643,7 @@ export function buildPostSyncRefreshProjection(result = {}, { beforeHead = '', a
             ? 'SOVEREIGN_GOVERNOR_REFRESH_PROOF_UNPROVEN' : 'REFRESH_TARGET_PROOF_FAILED')),
         ...(governorProof ? { governorProof } : {}),
         ...(governorRefusal ? { governorRefusalObservation: governorRefusal } : {}),
+        ...(transitionRefusal ? { transitionRefusalObservation: transitionRefusal } : {}),
         ...(relayProof ? { sovereignRelayProof: relayProof } : {}),
         ...(relayObservation ? { sovereignRelayObservation: relayObservation } : {}),
       };
@@ -1746,6 +1853,7 @@ export function projectPostSyncRemainingIgnitionObligationsV1(value, expectedHea
 }
 
 function projectPostSyncRemainingIgnitionObligationsFromInertV1(record, expectedHead) {
+  if (hasUnqualifiedReaderRefreshEvidenceV1(record)) return null;
   if (!record || typeof expectedHead !== 'string' || !/^[a-f0-9]{40}$/.test(expectedHead)
     || ![POST_SYNC_REFRESH_SCHEMA, 'shared-agent-workspace-record.v1'].includes(record.schemaVersion)
     || (record.schemaVersion === 'shared-agent-workspace-record.v1'
