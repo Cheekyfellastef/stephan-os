@@ -2245,3 +2245,168 @@ test('exact #3621 Seed Canopy canonical inventory source-only policy successor'+
   assert.ok(await prove({}));
   t.mock.method(Date,'now',()=>endMs);assert.equal(ready({}).valid,false,'exact scope expiry');
 });
+
+test('exact #3919 reviewer profile source-only policy successor'+' rejects all scope and custody widening',async t=>{
+  const target={
+  "prNumber": 3919,
+  "branch": "dot/1506-reader-refresh-evidence-preservation-20261231",
+  "sourceHead": "892df6e5dd1d3e6a1e627b7dab0748ff99bb0fca",
+  "qualificationBase": "5017de0d3cf53a406ebe2516a712799888749c53",
+  "files": [
+    "scripts/battle-bridge-github-sync-and-refresh.test.mjs",
+    "scripts/battle-bridge-github-sync-executor.mjs",
+    "scripts/battle-bridge-github-sync-executor.test.mjs",
+    "scripts/battle-bridge-github-sync-policy.mjs",
+    "scripts/battle-bridge-github-sync-policy.test.mjs",
+    "scripts/battle-bridge-post-sync-refresh.test.mjs",
+    "scripts/sovereign-commander-reviewer-install.mjs",
+    "scripts/tests/reviewer-first-install.test.mjs",
+    "scripts/windows/confirm-sovereign-reviewer-first-install.ps1",
+    "shared/agents/postSyncRuntimeRefreshCoordinator.mjs",
+    "shared/agents/postSyncRuntimeRefreshCoordinator.test.mjs"
+  ],
+  "paths": [
+    "scripts/windows/confirm-sovereign-reviewer-first-install.ps1"
+  ],
+  "sourceTree": "4ac8f214c6f381e17a28f18374f039bec3ac61f2",
+  "qualificationTree": "18db80b4c0d91ef375bb483550090c3972108968",
+  "added": []
+};
+  const other=readerInstallScope;
+  const startMs=Date.parse('2027-01-01T00:08:22Z');
+  const endMs=Date.parse('2027-01-02T00:08:22Z');
+  const at=ms=>new Date(ms).toISOString();
+  const requested=at(startMs+1000),answered=at(startMs+2000);
+  t.mock.method(Date,'now',()=>startMs+3000);
+  const baseSha='a'.repeat(40),sourceHead='b'.repeat(40);
+  const analysis={schemaVersion:'stephanos.independent-security-analysis.v1',verdict:'findings',
+    finalVerdict:'INDEPENDENT_SECURITY_REVIEW_FINDINGS',counts:{P0:target.paths.length,P1:0,P2:0},proofRefs:[],
+    findings:target.paths.map(path=>({severity:'P0',code:'unsupported-high-risk-surface',path}))};
+  const scope={repository:'Cheekyfellastef/stephan-os',prNumber:target.prNumber,branch:target.branch,sourceHead,baseSha,analysis,
+    files:target.files.map(filename=>({filename}))};
+  let next=0;const id=()=>(++next).toString(16).padStart(40,'0');
+  const objects=new Map(), byEntries=new Map();
+  function tree(files,prefix=''){
+    const names=new Set(Object.keys(files).filter(p=>p.startsWith(prefix)).map(p=>p.slice(prefix.length).split('/')[0]));
+    const entries=[];
+    for(const name of names){
+      const path=prefix+name;
+      if(Object.hasOwn(files,path))entries.push({path:name,type:'blob',mode:'100644',sha:files[path]});
+      else entries.push({path:name,type:'tree',mode:'040000',sha:tree(files,path+'/')});
+    }
+    entries.sort((a,b)=>a.path.localeCompare(b.path));
+    const key=JSON.stringify(entries);if(byEntries.has(key))return byEntries.get(key);
+    const sha=id();objects.set('trees/'+sha,{sha,truncated:false,tree:entries});byEntries.set(key,sha);return sha;
+  }
+  const priorBlobs=Object.fromEntries(target.files.filter(p=>!target.added.includes(p)).map(p=>[p,id()]));
+  const sourceBlobs=Object.fromEntries(target.files.map(p=>[p,id()]));
+  const priorPolicy=Object.fromEntries(dualPolicyFiles.map(p=>[p,id()]));
+  const newPolicy=Object.fromEntries(dualPolicyFiles.map(p=>[p,id()]));
+  const retained={'docs/retained.md':id(),'scripts/windows/existing.ps1':id(),'scripts/tests/existing.mjs':id(),'scripts/fixtures/existing.mjs':id(),'shared/agents/fixtures/existing.json':id(),'tests/fixtures/existing.json':id()};
+  const pinnedRetained={'main.js':id(),'shared/runtime/startupLaunchDiagnostics.mjs':id(),'tests/launcher-discovery-startup-parallel.test.mjs':id()};
+  const prior={...priorBlobs,...priorPolicy,...retained,...pinnedRetained};
+  const sourceEstate={...sourceBlobs,...priorPolicy,...retained,...pinnedRetained};
+  const current={...priorBlobs,...newPolicy,...retained,...pinnedRetained};
+  const headEstate={...sourceBlobs,...newPolicy,...retained,...pinnedRetained};
+  function commit(sha,files,parents=[]){
+    const obj={sha,tree:{sha:tree(files)},parents:parents.map(sha=>({sha}))};
+    objects.set('commits/'+sha,obj);return obj;
+  }
+  const pinned=commit(target.qualificationBase,prior);
+  const reviewed=commit(target.sourceHead,sourceEstate);
+  const reviewedTree=target.sourceTree;
+  objects.set('trees/'+reviewedTree,{...objects.get('trees/'+reviewed.tree.sha),sha:reviewedTree});
+  reviewed.tree={sha:reviewedTree};
+  const priorTree=target.qualificationTree;
+  const pinnedTree=objects.get('trees/'+pinned.tree.sha);
+  objects.set('trees/'+priorTree,{...pinnedTree,sha:priorTree});
+  pinned.tree={sha:priorTree};
+  const base=commit(baseSha,current,[target.qualificationBase]);
+  const head=commit(sourceHead,headEstate,[target.sourceHead,baseSha]);
+  const read=key=>objects.get(key);
+  const prove=overrides=>verifyFirstInstallIntegration({...scope,...overrides},read);
+  const integration=await prove({});assert.ok(integration,'exact policy-only integration');
+  const bound={...scope,integration};
+  const body=firstInstallRequest(bound);
+  assert.ok(body?.includes('#'+target.prNumber+' one-time')&&body.includes('Head '+sourceHead)&&body.includes('Base '+baseSha));
+  assert.ok(!body.includes('#'+other.prNumber+'.'));
+  const owner={id:3,user:{login:'Cheekyfellastef',id:267490109,type:'User'},author_association:'OWNER',
+    created_at:requested,updated_at:requested,body};
+  const reply={id:4,user:{login:'chatgpt-codex-connector[bot]',type:'Bot',id:199175422},
+    performed_via_github_app:{id:1144995,slug:'chatgpt-codex-connector'},created_at:answered,updated_at:answered,
+    resolved_commit_id:sourceHead,body:"Codex Review: Didn't find any major issues. Reviewed commit: "+sourceHead};
+  const ready=overrides=>adjudicateFirstInstall({...bound,comments:[owner,reply],...overrides});
+  assert.equal(ready({}).valid,true);
+  assert.equal(ready({}).artifact?.sourceHead,sourceHead);
+  assert.equal(ready({}).artifact?.baseSha,baseSha);
+  assert.ok(body.includes('26-file source identities'));
+  assert.ok(body.includes("Source review only. No runtime invocation, administrator consent, credential or key access, signer enrollment, release approval, reader package or lock publication, installation, restart, replay, merge or deployment authority."));
+  const originalTree=reviewed.tree;
+  reviewed.tree={sha:id()};
+  assert.equal(await prove({}),null,'different reviewed tree');
+  reviewed.tree=originalTree;
+  assert.equal(ready({comments:[owner,reply,{...owner,id:5,body:body.replace(sourceHead,target.sourceHead)}]}).valid,false);
+  assert.deepEqual(ready({}).analysis.findings,[]);
+  const original={...scope,sourceHead:target.sourceHead,baseSha:target.qualificationBase};
+  for(const oldHead of ['74e939a45cc1e67511f037783a763f9f2b494233','b20b4f14f3e0589a691755cadf3984899fd89eec']) assert.equal(firstInstallRequest({...original,sourceHead:oldHead}),null,'earlier source is not authorized');
+  const originalBody=firstInstallRequest(original);
+  assert.ok(originalBody?.includes('Head '+target.sourceHead));
+  assert.equal(firstInstallRequest({...original,baseSha}),null);
+  assert.equal(adjudicateFirstInstall({...original,comments:[{...owner,body:originalBody},
+    {...reply,resolved_commit_id:target.sourceHead,body:"Codex Review: Didn't find any major issues. Reviewed commit: "+target.sourceHead}]}).valid,false,'no pre-policy direct review');
+  for(const [label,override] of [
+    ['forged integration',{integration:{...integration}}],
+    ['wrong branch',{branch:target.branch+'x'}],
+    ['wrong target',{prNumber:other.prNumber,branch:other.branch,files:other.files.map(filename=>({filename}))}],
+    ['different unsupported finding cannot be waived',{analysis:{...analysis,findings:[{...analysis.findings[0],code:'windows-authority-source-evidence-invalid'}]}}],
+    ['wrong path',{analysis:{...analysis,findings:analysis.findings.map((f,i)=>i?f:{...f,path:other.paths[0]})}}],
+    ['missing P0',{analysis:{...analysis,findings:analysis.findings.slice(1),counts:{P0:0,P1:0,P2:0}}}],
+    ['extra P1',{analysis:{...analysis,counts:{P0:1,P1:1,P2:0}}}],
+    ['separate P2 not admitted',{analysis:{...analysis,findings:[...analysis.findings,{severity:'P2',code:'DYNAMIC_EXECUTION',path:null}],counts:{P0:1,P1:0,P2:1}}}],
+    ['duplicate App',{comments:[owner,reply,{...reply,id:6}]}],
+    ['duplicate P0',{analysis:{...analysis,findings:[analysis.findings[0],analysis.findings[0]]}}],
+    ['malformed P0 count',{analysis:{...analysis,counts:{P0:'1',P1:0,P2:0}}}],
+    ['wrong count',{analysis:{...analysis,counts:{P0:8,P1:0,P2:0}}}],
+    ['extra P0',{analysis:{...analysis,findings:[...analysis.findings,{severity:'P0',code:'other',path:target.files[0]}],counts:{P0:2,P1:0,P2:0}}}],
+    ['missing file',{files:scope.files.slice(1)}],
+    ['extra file',{files:[...scope.files,{filename:'extra'}]}],
+    ['rename',{files:[{...scope.files[0],previous_filename:'old'},...scope.files.slice(1)]}],
+    ['edited owner',{comments:[{...owner,updated_at:answered},reply]}],
+    ['not OWNER',{comments:[{...owner,author_association:'MEMBER'},reply]}],
+    ['wrong owner id',{comments:[{...owner,user:{...owner.user,id:3}},reply]}],
+    ['wrong scope subject',{comments:[{...owner,body:body.replace('#'+target.prNumber+' one-time','#'+other.prNumber+' one-time')},reply]}],
+    ['duplicate owner',{comments:[owner,{...owner,id:3},reply]}],
+    ['before window',{comments:[{...owner,created_at:at(startMs-1000),updated_at:at(startMs-1000)},reply]}],
+    ['wrong App',{comments:[owner,{...reply,performed_via_github_app:null}]}],
+    ['old reviewed head',{comments:[owner,{...reply,resolved_commit_id:target.sourceHead}]}],
+    ['unresolved reviewer finding',{comments:[owner,{...reply,body:reply.body.replace("Didn't find any major issues.","Found a P1 issue.")}]}],
+  ])assert.equal(ready(override).valid,false,label);
+  const savedParents=head.parents;head.parents=[{sha:baseSha},{sha:target.sourceHead}];assert.equal(await prove({}),null,'wrong parents');head.parents=savedParents;
+  const savedBaseParents=base.parents;base.parents=[{sha:other.sourceHead}];assert.equal(await prove({}),null,'wrong policy base parent');base.parents=savedBaseParents;
+  const savedPinnedTree=pinned.tree;pinned.tree={sha:id()};assert.equal(await prove({}),null,'wrong pinned actual protected tree');pinned.tree=savedPinnedTree;
+  base.parents=[{sha:dualPrePolicyMain}];assert.equal(await prove({}),null,'old policy parent cannot admit new scopes');base.parents=savedBaseParents;
+  const savedBase=base.tree,savedHead=head.tree;
+  head.tree={sha:tree({...headEstate,'main.js':id()})};assert.equal(await prove({}),null,'reverted protected launcher timing path');head.tree=savedHead;
+  base.tree={sha:tree({...current,'docs/extra.md':id()})};assert.equal(await prove({}),null,'unrelated policy base change');base.tree=savedBase;
+  base.tree={sha:tree({...current,[dualPolicyFiles[0]]:priorPolicy[dualPolicyFiles[0]]})};assert.equal(await prove({}),null,'missing policy change');base.tree=savedBase;
+  const modified=target.files.find(p=>!target.added.includes(p));
+  base.tree={sha:tree({...current,[modified]:id()})};assert.equal(await prove({}),null,'changed preimage');base.tree=savedBase;
+  head.tree={sha:tree({...headEstate,[modified]:id()})};assert.equal(await prove({}),null,'changed postimage');head.tree=savedHead;
+  if(target.added.length){
+    base.tree={sha:tree({...current,[target.added[0]]:id()})};assert.equal(await prove({}),null,'new file preexisting on base');base.tree=savedBase;
+    const missing={...headEstate};delete missing[target.added[0]];head.tree={sha:tree(missing)};assert.equal(await prove({}),null,'missing new file');head.tree=savedHead;
+  }
+  head.tree={sha:tree({...headEstate,'docs/retained.md':id()})};assert.equal(await prove({}),null,'unrelated path reverted');head.tree=savedHead;
+  head.tree={sha:tree({...headEstate,'docs/extra.md':id()})};assert.equal(await prove({}),null,'extra target change');head.tree=savedHead;
+  const headDirectory=objects.get('trees/'+head.tree.sha);
+  headDirectory.truncated=true;assert.equal(await prove({}),null,'truncated source tree');headDirectory.truncated=false;
+  const native=target.paths[0].split('/').reduce((node,name,index,parts)=>{const entry=node.tree.find(e=>e.path===name);return index===parts.length-1?entry:objects.get('trees/'+entry.sha)},headDirectory);
+  native.mode='100755';assert.equal(await prove({}),null,'wrong native file mode');native.mode='100644';
+  base.parents=[...savedBaseParents,{sha:id()}];assert.equal(await prove({}),null,'two-parent policy base');base.parents=savedBaseParents;
+  assert.equal(firstInstallRequest({...original,baseSha:'c'.repeat(40)}),null,'wrong original qualification base');
+  assert.equal(ready({comments:[{...owner,body:body.replace("#3919 one-time exact reviewer profile successor qualified Windows-authority specialist review.",'#3919 old source review.')},reply]}).valid,false,'old subject');
+  assert.equal(ready({comments:[owner,{...reply,created_at:at(startMs-1000),updated_at:at(startMs-1000)}]}).valid,false,'reply earlier than owner');
+  assert.equal(ready({comments:[owner,{...reply,updated_at:at(startMs+2500)}]}).valid,false,'edited App reply');
+  assert.ok(await prove({}));
+  t.mock.method(Date,'now',()=>endMs);assert.equal(ready({}).valid,false,'exact scope expiry');
+});
