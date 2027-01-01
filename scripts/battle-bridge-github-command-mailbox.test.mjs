@@ -969,12 +969,18 @@ test('mailbox receipt preserves only bounded parity summary', () => {
     parityEvidenceScope: 'SOURCE_CATALOG_ONLY',
     runtimeParityProven: false,
     installedParityState: 'UNKNOWN',
+    comparisonEvidenceScope: 'SOURCE_CATALOG_ONLY',
+    comparisonRuntimeParityProven: false,
+    comparisonCapabilityCount: 31,
+    comparisonSourceMappedCount: 19,
+    comparisonBuildableGapCount: 11,
+    comparisonBoundaryHoldCount: 1,
     zeroGapInvariantSatisfied: false,
     sourceGapClosureRequired: true,
     closureRequired: true,
     daemonMayReportGreen: false,
     mustContinueUntilZero: true,
-    finalVerdict: 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_BOUNDARY_HOLD',
+    finalVerdict: 'SOVEREIGN_COMMANDER_CAPABILITY_PARITY_GAPS_TRACKED',
   });
   const encoded = JSON.stringify(projected);
   assert.doesNotMatch(encoded, /secret\\parity|privatePath/);
