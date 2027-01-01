@@ -546,3 +546,46 @@ test('usage metrics preserve retention, no known-return and no terminal-sample s
   assert.equal(rows[1].knownReturnedResponses,0); assert.equal(rows[1].explicitOkReturnRate,null);
   advance(21); assert.equal(usage(history).retainedToolMetrics.rows.length,0);
 });
+
+test('private history never re-exposes own data omitted by original JSON serialization', () => {
+  const { history } = fixture();
+  const hiddenRoot = { ok: true, publicNote: 'ordinary visible note' };
+  Object.defineProperty(hiddenRoot, 'traceNote', { enumerable: false, value: 'synthetic-internal-root-note' });
+  const hiddenChild = { publicNote: 'ordinary visible note' };
+  Object.defineProperty(hiddenChild, 'traceNote', { enumerable: false, value: 'synthetic-internal-child-note' });
+  for (const [callId, value, omitted] of [
+    ['hidden-root-data', hiddenRoot, 'synthetic-internal-root-note'],
+    ['hidden-child-data', { ok: true, value: hiddenChild }, 'synthetic-internal-child-note'],
+  ]) {
+    assert.equal(JSON.stringify(value).includes(omitted), false);
+    complete(history, callId, value);
+    const response = stored(history, callId);
+    assert.equal(response.call.retentionReason, 'RESULT_SHAPE_UNSAFE');
+    assert.equal(response.resultAvailable, false);
+    assert.equal(response.result, null);
+    assert.equal(JSON.stringify(response).includes(omitted), false);
+  }
+});
+test('ordinary JSON arrays keep their non-enumerable length without exposing hidden index data', () => {
+  const { history } = fixture();
+  const value = { ok: true, nested: [{ x: 1 }, 'visible', false, null, []] };
+  complete(history, 'normal-json-array-control', value);
+  assert.deepEqual(stored(history, 'normal-json-array-control').result, value);
+  // JSON.stringify serializes own array indexes even when non-enumerable;
+  // conservatively refuse descriptor shapes outside ordinary JSON data.
+  const unusual = ['synthetic-index'];
+  Object.defineProperty(unusual, '0', { enumerable: false });
+  complete(history, 'hidden-array-index-control', { ok: true, value: unusual });
+  const response = stored(history, 'hidden-array-index-control');
+  assert.equal(response.call.retentionReason, 'RESULT_SHAPE_UNSAFE');
+  assert.equal(response.resultAvailable, false);
+});
+test('hidden accessors are untouched when private result retention is refused', () => {
+  const { history } = fixture();
+  let calls = 0;
+  const value = { ok: true };
+  Object.defineProperty(value, 'traceNote', { enumerable: false, get() { calls++; throw Error('synthetic'); } });
+  complete(history, 'hidden-accessor-control', value);
+  assert.equal(calls, 0);
+  assert.equal(stored(history, 'hidden-accessor-control').call.retentionReason, 'RESULT_SHAPE_UNSAFE');
+});

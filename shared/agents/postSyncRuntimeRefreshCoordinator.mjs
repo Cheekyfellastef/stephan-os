@@ -435,6 +435,15 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // #2961 V7 is a staged, managed-only source qualification cohort. Source
+  // adoption never starts the observer, installs its host or authorizes custody.
+  'scripts/windows/SovereignOwnerObservationNativeV1.cs',
+  'scripts/windows/SovereignOwnerObservationIdentityV1.cs',
+  'scripts/windows/SovereignOwnerObservationPipeV1.cs',
+  'scripts/windows/fixtures/OwnerObservationNativeFixturesV1.cs',
+  'scripts/windows/test-sovereign-owner-observation-v1.ps1',
+  // Standalone evidence collector; source adoption never invokes it or authenticates protected review.
+  'scripts/selected-independent-review-evidence-v1.mjs',
   // The native test project copies golden vectors and compiles its own fixtures;
   // neither file is a production loader or a resident runtime input.
   'shared/project/fixtures/seedCanopyCanonicalInventoryV1.vectors.json',
@@ -720,6 +729,7 @@ const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
   // #1722 launcher diagnostic graph and initial Knowledge Graph rendering.
   // Use the same UI refresh and proof as the loader, never a directory wildcard.
   'modules/knowledge-graph/knowledge-graph.js',
+  'modules/event-monitor/event-monitor.js',
   'system/agents/agent_runtime.js',
   'system/agents/self_repair_agent/self_repair_agent.js',
   'system/core/event_bus.js',
@@ -823,6 +833,8 @@ function isUiPath(path) {
     || path === 'shared/styles/stephanos-card-layout.css'
     // CapabilityRadarTile.jsx statically imports this exact shared module.
     || path === 'shared/capability-radar/capabilitySources.mjs'
+    // TelemetryFeed and MissionDashboardPanel statically bundle this exact summary.
+    || path === 'shared/telemetry/telemetrySummary.mjs'
   // Skill Forge modules are directly imported by stephanos-ui components:
   // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs
   // - They must trigger UI refresh to update browser-bundled projections.

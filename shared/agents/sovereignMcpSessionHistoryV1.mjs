@@ -145,7 +145,7 @@ function privateSnapshot(value, maximum) {
         refuse('RESULT_SHAPE_UNSAFE');
       if (sensitiveResultKey(key)) refuse('RESULT_SENSITIVE_KEY');
       const descriptor = Object.getOwnPropertyDescriptor(item, key);
-      if (!descriptor || !Object.hasOwn(descriptor, 'value')) refuse('RESULT_SHAPE_UNSAFE');
+      if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) refuse('RESULT_SHAPE_UNSAFE');
       reserve(Buffer.byteLength(JSON.stringify(key)) + 2);
       output[key] = copy(descriptor.value, depth + 1);
     }

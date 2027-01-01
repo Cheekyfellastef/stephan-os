@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import {createGateExteriorOwner} from '../apps/spatial-bridge/gate-exterior-owner.mjs';
-import {createGateExteriorBatch,validateProceduralOneillPositions} from '../apps/spatial-bridge/gate-exterior-batch.mjs';
+import {createGateExteriorBatch,validateProceduralOneillPositions,habitatPlanarPanes,habitatPlanarOpening} from '../apps/spatial-bridge/gate-exterior-batch.mjs';
+import {apertureRectangles,aim,hitTriangle,rayPlan} from '../apps/spatial-bridge/oneill-pass-plan.mjs';
 import {SPEC,REGIONS,createProceduralOneillGeometry,createProceduralOneillOwner} from '../apps/spatial-bridge/procedural-oneill.mjs';
 const source=name=>fs.readFileSync(new URL('../apps/spatial-bridge/'+name,import.meta.url));
 
@@ -18,12 +19,12 @@ const mock=()=>{
  let fail=false;
  Object.assign(gl,{
   getExtension:n=>n==='OES_vertex_array_object'?ext:null,getShaderPrecisionFormat:()=>({precision:23}),getParameter:k=>state.get(k),isEnabled:k=>enabled.has(k),enable:k=>enabled.add(k),disable:k=>enabled.delete(k),
-  createProgram:()=> 'newProgram',deleteProgram:()=>log.push(['deleteProgram']),createShader:t=>'shader'+t,deleteShader:()=>{},shaderSource:()=>{},compileShader:()=>{},getShaderParameter:()=>true,attachShader:()=>{},linkProgram:()=>{},getProgramParameter:()=>true,getUniformLocation:(p,n)=>n,getAttribLocation:()=>0,
+  createProgram:()=> 'newProgram',deleteProgram:()=>log.push(['deleteProgram']),createShader:t=>'shader'+t,deleteShader:()=>{},shaderSource:(shader,source)=>log.push(['shader',shader,source]),compileShader:()=>{},getShaderParameter:()=>true,attachShader:()=>{},linkProgram:()=>{},getProgramParameter:()=>true,getUniformLocation:(p,n)=>n,getAttribLocation:()=>0,
   createBuffer:()=> 'newBuffer',deleteBuffer:()=>log.push(['deleteBuffer']),bindBuffer:(k,v)=>state.set(gl.ARRAY_BUFFER_BINDING,v),enableVertexAttribArray:()=>{},vertexAttribPointer:()=>{},
   getError:()=>0,useProgram:v=>state.set(gl.CURRENT_PROGRAM,v),viewport:(...v)=>state.set(gl.VIEWPORT,v),scissor:(...v)=>state.set(gl.SCISSOR_BOX,v),
   depthMask:v=>state.set(gl.DEPTH_WRITEMASK,v),depthFunc:v=>state.set(gl.DEPTH_FUNC,v),clearDepth:v=>state.set(gl.DEPTH_CLEAR_VALUE,v),
   clear:bit=>{assert.ok(enabled.has(gl.SCISSOR_TEST));log.push(['clear',bit,state.get(gl.SCISSOR_BOX).slice()])},
-  bufferData:(k,v)=>{log.push(['upload',v.length,v[0]])},uniformMatrix4fv:(n,f,m)=>{if(n==='uProjection')log.push(['projection',m[8],m[10],m[14]])},uniform3f:(n,...v)=>log.push(['eye',...v]),uniform4f:(n,...v)=>log.push(['pane',...v]),
+  bufferData:(k,v)=>{log.push(['upload',v.length,v[0]])},uniformMatrix4fv:(n,f,m)=>{if(n==='uProjection')log.push(['projection',m[8],m[10],m[14]])},uniform3f:(n,...v)=>log.push(['uniform3f',n,...v]),uniform4f:(n,...v)=>log.push(['uniform4f',n,...v]),
   drawArrays:(kind,start,count)=>{log.push(['draw',count]);if(fail)throw Error('injected draw fault');}
  });
  return {gl,log,state,enabled,setFail:()=>fail=true};
@@ -40,6 +41,15 @@ test('actual generated geometry, two eye uploads, two scoped depth clears per ey
  }
  const clears=log.filter(x=>x[0]==='clear');assert.deepEqual(clears.map(x=>x[2]),[[0,0,500,500],[0,0,500,500],[500,0,500,500],[500,0,500,500]]);assert.ok(clears.every(x=>x[1]===gl.DEPTH_BUFFER_BIT));
  assert.deepEqual(log.filter(x=>x[0]==='draw').map(x=>x[1]),Array(4).fill(12976*3));assert.equal(log.filter(x=>x[0]==='upload').length,2);
+ // The shared owner submits one exact mesh per eye/pass, and all four
+ // canonical aperture uniforms are bound without per-pane draw/clear.
+ const paneNames=['uLeft','uRight','uFront'];for(let i=0;i<paneNames.length;i++){
+  const a=habitatPlanarPanes[i],calls=log.filter(x=>x[0]==='uniform4f'&&x[1]===paneNames[i]);
+  assert.equal(calls.length,4);assert(calls.every(x=>JSON.stringify(x.slice(2))===JSON.stringify([a.plane,a.centre,a.half,a.low])));
+ }
+ const gate=habitatPlanarPanes[3],gateCalls=log.filter(x=>x[0]==='uniform4f'&&x[1]==='uPane');assert.equal(gateCalls.length,4);assert(gateCalls.every(x=>JSON.stringify(x.slice(2))===JSON.stringify([gate.plane,gate.half,gate.low,gate.high])));
+ const upper=log.filter(x=>x[0]==='uniform3f'&&x[1]==='uUpper');assert.equal(upper.length,4);assert(upper.every(x=>JSON.stringify(x.slice(2))===JSON.stringify(habitatPlanarPanes.slice(0,3).map(p=>p.high))));
+ const fragment=log.find(x=>x[0]==='shader'&&x[2].includes('bool throughPane'));assert(fragment);assert.equal((fragment[2].match(/throughPane\(/g)||[]).length,5);
  const proj=log.filter(x=>x[0]==='projection');assert.equal(proj[0][1],-.032);assert.equal(proj[1][1],-.032);assert.notEqual(proj[0][2],proj[1][2]);assert.equal(proj[2][1],.032);
  assert.deepEqual(log.filter(x=>['draw','opaque','glass'].includes(x[0])).map(x=>x[0]),['draw','draw','opaque','glass','draw','draw','opaque','glass']);
  r.dispose();r.dispose();assert.equal(log.filter(x=>x[0]==='deleteProgram').length,1);assert.equal(log.filter(x=>x[0]==='deleteBuffer').length,1);assert.equal(log.filter(x=>x[0]==='deleteVao').length,1);
@@ -151,16 +161,55 @@ test('old owner, old renderer, pagehide, XR, busy, context loss, hidden and exis
 test('unexpected synchronous drawing failure reports unavailable without retry',async()=>{const f=fixture();f.ctx.drawPreview=()=>{f.ctx.draws.push('attempt');throw Error('draw')};await f.finish();assert.deepEqual(f.ctx.draws,['attempt']);assert.deepEqual(f.ctx.status,['unavailable']);assert.equal(f.scheduled(),0);});
 }
 
-test('v41 refuses activation after missing any exact Gate core asset, preserving v39 and v40 caches',async()=>{
- const src=source('service-worker.js').toString('utf8'),names=['./gate-exterior-owner.mjs','./gate-exterior-batch.mjs','./oneill-pass-plan.mjs','./procedural-oneill.mjs'];
+test('v46 refuses activation after missing any exact habitat core asset, preserving v39, v40, v44 and v45 caches',async()=>{
+ const src=source('service-worker.js').toString('utf8'),names=['./gate-exterior-owner.mjs','./gate-exterior-batch.mjs','./oneill-pass-plan.mjs','./procedural-oneill.mjs','./holodeck-room-v1.mjs','./quest-entry.html','./holodeck-baseline-v0.mjs','./companion-static-geometry-v1.mjs'];
  for(const missing of names){
-  const listeners={},events=[],prior=new Map([['old-shell','retained-v39']]),prior40=new Map([['old-shell','retained-v40']]),stores=new Map([['stephanos-spatial-workspace-v1-preview-camera-v39',prior],['stephanos-spatial-workspace-v1-preview-camera-v40',prior40]]);
+  const listeners={},events=[],prior=new Map([['old-shell','retained-v39']]),prior40=new Map([['old-shell','retained-v40']]),prior44=new Map([['old-shell','retained-v44']]),prior45=new Map([['old-shell','retained-v45']]),stores=new Map([['stephanos-spatial-workspace-v1-preview-camera-v39',prior],['stephanos-spatial-workspace-v1-preview-camera-v40',prior40],['stephanos-spatial-workspace-v1-preview-camera-v44',prior44],['stephanos-spatial-workspace-v1-preview-camera-v45',prior45]]);
   vm.runInNewContext(src,{URL,self:{location:new URL('https://fixture.invalid/apps/spatial-bridge/service-worker.js'),addEventListener:(n,f)=>listeners[n]=f,skipWaiting(){events.push('skip')},clients:{claim(){events.push('claim')}}},
    caches:{keys:async()=>[...stores.keys()],delete:async n=>{events.push(n);return stores.delete(n)},open:async n=>{const candidate=new Map;stores.set(n,candidate);return {addAll:async a=>{for(const x of names)assert.ok(a.includes(x));if(a.includes(missing))throw Error('missing asset');for(const x of a)candidate.set(x,true)},add:async()=>{}}}}});
   let promise;listeners.install({waitUntil:p=>promise=p});await assert.rejects(promise,/missing asset/);
   assert.deepEqual(events,[]);assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v39'),prior);assert.equal(prior.get('old-shell'),'retained-v39');
   assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v40'),prior40);assert.equal(prior40.get('old-shell'),'retained-v40');
-  assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v41').size,0);
+  assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v44'),prior44);assert.equal(prior44.get('old-shell'),'retained-v44');
+  assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v45'),prior45);assert.equal(prior45.get('old-shell'),'retained-v45');
+   assert.equal(stores.get('stephanos-spatial-workspace-v1-preview-camera-v46').size,0);
  }
  assert.doesNotMatch(src,/\.f32le/);
+});
+
+test('canonical four-pane aperture geometry, one world coordinate and no dome substitution',()=>{
+ assert.deepEqual(habitatPlanarPanes.map(x=>({...x})),apertureRectangles.map(a=>({name:a.name,axis:a.axis,sign:a.sign,plane:a.plane,centre:a.centre,half:a.half,low:a.low,high:a.high})));
+ const e=[0,1.6,-6];assert.equal(habitatPlanarOpening(e,[-100,1.6,-6]),'left');assert.equal(habitatPlanarOpening(e,[100,1.6,-6]),'right');assert.equal(habitatPlanarOpening(e,[0,1.6,-100]),'front');assert.equal(habitatPlanarOpening([0,1.6,16],[0,1.6,100]),'gate');
+ assert.equal(habitatPlanarOpening(e,[-9.93,1.6,-6]),null);assert.equal(habitatPlanarOpening([-15,1.6,-6],[-1,1.6,-6]),null);assert.equal(habitatPlanarOpening(e,[-100,1.6,-6+100*6/9.92]),null);assert.equal(habitatPlanarOpening(e,[-100,20,-6]),null);
+ assert.equal(habitatPlanarOpening([0,5.5,-6],[0,6383,-6]),null);
+ for(const p of [null,[],[0,1,NaN],[0,1,Infinity]])assert.equal(habitatPlanarOpening(e,p),null);
+});
+test('actual generated true-scale rays from both sides/front/gate and local occlusion',()=>{
+ const a=createProceduralOneillGeometry();const mesh=Array.from({length:a.length/9},(_,i)=>Array.from({length:3},(_,j)=>[a[i*9+j*3],a[i*9+j*3+1]-11.2,a[i*9+j*3+2]]));
+ const cases=[[[0,1.6,-6],[-1,0,0],'left',250,300],[[0,1.6,-6],[1,0,0],'right',250,310],[[0,1.6,-6],[0,0,-1],'front',12990,13000],[[0,1.6,16],[0,0,1],'gate',12980,13000]];
+ for(const [eye,d,name,min,max] of cases){const point=eye.map((v,i)=>v+d[i]*20000);assert.equal(habitatPlanarOpening(eye,point),name);
+ let nearest=Infinity;for(const tri of mesh){const t=hitTriangle(eye,d,tri);if(t<nearest)nearest=t;}assert(nearest>=min&&nearest<=max,name+' '+nearest);
+ // Synthetic camera plan uses the same forward axis as the ray. Local near-depth furniture/wall wins.
+ const plan={eye,near:.05,split:50,far:40000,relativeView:[0,0,-d[0],0,0,0,-d[1],0,0,0,-d[2],0,0,0,0,1]};
+ const exterior=rayPlan(plan,d,mesh);assert.equal(exterior.surface,'exterior');assert.equal(exterior.opening,name);assert.equal(rayPlan(plan,d,mesh,2).surface,'local');
+ }
+});
+test('fragment aperture union exactly agrees with independent slab ray model across deterministic eyes/points',()=>{
+ let seed=42;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
+ for(let i=0;i<15000;i++){const eye=[-8+16*rnd(),.3+2.6*rnd(),-13+34*rnd()],point=[-500+1000*rnd(),-20+400*rnd(),-14000+28000*rnd()];
+  const dir=aim(eye,point),dist=Math.hypot(...point.map((x,i)=>x-eye[i]));
+  const expected=apertureRectangles.some(a=>{if(a.sign*dir[a.axis]<=0)return false;return [a.plane-.04,a.plane+.04].every(x=>{const t=(x-eye[a.axis])/dir[a.axis],lat=eye[a.axis===0?2:0]+t*dir[a.axis===0?2:0],y=eye[1]+t*dir[1];return t>0&&t<dist&&Math.abs(lat-a.centre)<=a.half&&y>=a.low&&y<=a.high})});
+  assert.equal(!!habitatPlanarOpening(eye,point),expected);
+ }
+});
+
+test('normal desktop and immersive shared owner never substitutes a miniature',()=>{
+ const room=source('holodeck-room-v1.mjs').toString('utf8'),entry=source('quest-entry.html').toString('utf8'),baseline=source('holodeck-baseline-v0.mjs').toString('utf8');
+ assert(room.includes("const sideCylinder=gateRoomPreview===true?[]:"));
+ assert(room.includes("previewOnly||worldMode||unifiedMode,false);"));
+ assert(room.includes("gateRoomPreview===true?'unavailable':'legacy-miniature-no-true-scale'"));
+ assert.equal((room.match(/renderViewportScene\(/g)||[]).length,1);
+ assert(entry.includes("gateRoomPreview:true,manufacturingUnifiedSourcePreview:!!livingWorld,gateExterior:owner"));
+ assert(entry.includes("gateRoomPreview: true,spatialDecks:true,gateExteriorEnabled:true"));
+ assert(baseline.includes("gateExterior:gateExteriorOwner"));
 });

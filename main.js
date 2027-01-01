@@ -1,6 +1,6 @@
 // LAUNCHER SHELL ONLY: do not implement Mission Console/theme/provider UI changes here.
 // Live Stephanos UI source of truth: stephanos-ui/src/** → generated runtime: apps/stephanos/dist/**.
-import { discoverApps } from "./system/apps/app_discovery.js";
+import { discoverApps, loadLauncherDefinitionImports } from "./system/apps/app_discovery.js";
 import { assistantAgent } from "./system/agents/assistant_agent/assistant_agent.js";
 import { appInstallerAgent } from "./system/agents/app_installer_agent/app_installer_agent.js";
 import { selfRepairAgent } from "./system/agents/self_repair_agent/self_repair_agent.js";
@@ -39,7 +39,8 @@ import {
   markRootLandingLoaded,
   markStartupSettled,
   createStartupTimingObserver,
-  renderStartupTimingSummary
+  renderStartupTimingSummary,
+  renderStartupTimingDataAttribute
 } from "./shared/runtime/startupLaunchDiagnostics.mjs";
 import {
   emitPresenceEvent as emitGlobalPresenceEvent,
@@ -1339,14 +1340,19 @@ async function startStephanos() {
       disableModule,
       enableModule
     } = await import("./system/module_loader.js");
-    const { createSystemState } = await import("./system/core/system_state.js");
-    const { createServiceRegistry } = await import("./system/core/service_registry.js");
-    const { createUIRenderer } = await import("./system/ui_renderer.js");
-    const { createTaskQueue } = await import("./system/tasks/task_queue.js");
-    const { createTaskScheduler } = await import("./system/tasks/task_scheduler.js");
-    const { createAgentRegistry } = await import("./system/agents/agent_registry.js");
-    const { createAgentRuntime } = await import("./system/agents/agent_runtime.js");
-    const { sampleAgent } = await import("./system/agents/sample_agent.js");
+    const [{ createSystemState }, { createServiceRegistry }, { createUIRenderer },
+      { createTaskQueue }, { createTaskScheduler }, { createAgentRegistry },
+      { createAgentRuntime }, { sampleAgent }] =
+      await loadLauncherDefinitionImports({
+        systemState: () => import("./system/core/system_state.js"),
+        serviceRegistry: () => import("./system/core/service_registry.js"),
+        uiRenderer: () => import("./system/ui_renderer.js"),
+        taskQueue: () => import("./system/tasks/task_queue.js"),
+        taskScheduler: () => import("./system/tasks/task_scheduler.js"),
+        agentRegistry: () => import("./system/agents/agent_registry.js"),
+        agentRuntime: () => import("./system/agents/agent_runtime.js"),
+        sampleAgent: () => import("./system/agents/sample_agent.js"),
+      });
 
     const systemState = createSystemState();
     systemState.set("projects", projects);
@@ -1637,7 +1643,9 @@ async function startStephanos() {
     boot.style.display = "none";
   }
   startupTimingObservation.finish({ mode: startupObservationMode, bootHidden: boot?.style.display === "none", visible: document.visibilityState === "visible" });
-  renderStartupTimingSummary(document.getElementById("launcher-startup-timing-summary"), startupTimingObservation.snapshot());
+  const finalStartupTiming = startupTimingObservation.snapshot();
+  renderStartupTimingSummary(document.getElementById("launcher-startup-timing-summary"), finalStartupTiming);
+  renderStartupTimingDataAttribute(document.getElementById("launcher-diagnostics-mount"), finalStartupTiming);
 }
 
 window.reloadStephanos = reloadStephanos;

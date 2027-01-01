@@ -273,14 +273,15 @@ async function collectMeasured({ file, head, check, signal, now = Date.now }) {
     const finalStarted=performance.now();
     const final = await check();
     const finalEnded=performance.now();
-    if (!permitted(final, now()) || signal.aborted || Math.floor(now()/period) !== slot) {
+    const finalAt = now();
+    if (!permitted(final, finalAt) || signal.aborted || Math.floor(finalAt/period) !== slot) {
       // This invocation inserted the reservation. Release only an empty slot
       // so a later eligible tick can resume without deleting saved concepts.
       releaseLegacySlot();
       return 'held';
     }
     const identity = identityFor(idea);
-    const record = { id:'DB-3790-' + slot, createdAt:new Date(now()).toISOString(), head,
+    const record = { id:'DB-3790-' + slot, createdAt:new Date(finalAt).toISOString(), head,
       source, category, status:'concept', ...idea };
     try{
       const commitStarted=performance.now();
@@ -291,7 +292,7 @@ async function collectMeasured({ file, head, check, signal, now = Date.now }) {
       });
       const committed=performance.now();
       if(!verdict.startsWith('saved '))return verdict;
-      return {verdict,saveTiming:{dreamId:record.id,createdAtUtc:record.createdAt,sourceHead:head,
+      return {verdict,saveTiming:{dreamId:record.id,createdAtUtc:record.createdAt,sourceHead:head,source:record.source,
         reservationAndGenerationMs:finalStarted-started,finalResourceCheckMs:finalEnded-finalStarted,
         atomicJournalWriteMs:committed-commitStarted,totalAfterInitialPermissionMs:committed-started}};
     }catch(e){
@@ -314,16 +315,19 @@ export async function collect(options) {
 // Timing is a local observation of the matching current saved record, never
 // a renderer or headset latency. A historical tally cannot retain fresh timing.
 export function dreamSaveTimingForCurrentReport(value,counts,state,head) {
-  if(state!=='SAVED'||!counts||!value||value.sourceHead!==head||
+  if(state!=='SAVED'||!counts||!value||typeof head!=='string'||head.length!==40||!/^[a-f0-9]+$/.test(head)||
+     value.sourceHead!==head||![MODEL,'procedural'].includes(value.source)||counts.latestSource!==value.source||
      typeof value.createdAtUtc!=='string'||typeof value.dreamId!=='string'||
-     !Number.isSafeInteger(counts.matching)||counts.matching<=0)return null;
+     !Number.isSafeInteger(counts.matching)||counts.matching<=0||
+     !Number.isSafeInteger(counts.localMatching)||counts.localMatching<0||counts.localMatching>counts.matching||
+     (value.source===MODEL?counts.localMatching===0:counts.localMatching===counts.matching))return null;
   const createdAt=Date.parse(value.createdAtUtc);
-  if(!Number.isFinite(createdAt)||counts.latest!==createdAt||
-     value.dreamId!=='DB-3790-'+Math.floor(createdAt/period))return null;
+  if(!Number.isFinite(createdAt)||createdAt<0||new Date(createdAt).toISOString()!==value.createdAtUtc||
+     counts.latest!==createdAt||value.dreamId!=='DB-3790-'+Math.floor(createdAt/period))return null;
   const names=['reservationAndGenerationMs','finalResourceCheckMs','atomicJournalWriteMs','totalAfterInitialPermissionMs'];
   if(names.some(name=>!Number.isFinite(value[name])||value[name]<0||value[name]>86_400_000)||
      value.totalAfterInitialPermissionMs+0.001<value.reservationAndGenerationMs+value.finalResourceCheckMs+value.atomicJournalWriteMs)return null;
-  return Object.freeze({dreamId:value.dreamId,createdAtUtc:value.createdAtUtc,sourceHead:head,
+  return Object.freeze({dreamId:value.dreamId,createdAtUtc:value.createdAtUtc,sourceHead:head,source:value.source,
     ...Object.fromEntries(names.map(name=>[name,Math.round(value[name]*1000)/1000]))});
 }
 
@@ -337,7 +341,7 @@ export function readDreamCounts(file, head) {
     const profileId=COMPASS_PROFILE.schemaVersion+':'+COMPASS_PROFILE.familyId;
     const rows = db.prepare(tagged ? 'SELECT ideas.slot,identity,record,p.profile AS pilotProfile,p.state AS pilotState FROM ideas LEFT JOIN dream_pilot_slots_v2 p ON p.slot=ideas.slot WHERE record IS NOT NULL ORDER BY ideas.slot DESC' : 'SELECT slot,identity,record FROM ideas WHERE record IS NOT NULL ORDER BY slot DESC').iterate();
     let total=0,totalLocal=0,lastLocal=null,totalTyped=0,lastTyped=null,typed=0,typedMatching=0,typedLatest=null;
-    let saved = 0, matching = 0, latest = null, local = 0, localMatching = 0;
+    let saved = 0, matching = 0, latest = null, latestSource = null, local = 0, localMatching = 0;
     for (const {slot,identity,record,pilotProfile,pilotState} of rows) {
       let entry;
       try { entry = JSON.parse(record); } catch { continue; }
@@ -362,10 +366,20 @@ export function readDreamCounts(file, head) {
         local++;
         if (entry.head === head) localMatching++;
       }
-      if (entry.head === head) { matching++; latest ??= at; }
+      if (entry.head === head) {
+        matching++;
+        // Same selected legacy row, not the separately aggregated local history.
+        if (latest === null) {
+          latest = at;
+          // Keep historical counts and chronology, but only the producer's exact
+          // primitive UTC field can bind fresh timing. Do not borrow an older row.
+          latestSource = typeof entry.createdAt === 'string'
+            && new Date(at).toISOString() === entry.createdAt ? entry.source : null;
+        }
+      }
     }
     db.exec('COMMIT');
-    return {saved,matching,latest,local,localMatching,total,totalLocal,lastLocal,...(totalTyped?{typed,typedMatching,typedLatest,totalTyped,lastTyped,totalAllConcepts:total+totalTyped}:{})};
+    return {saved,matching,latest,latestSource,local,localMatching,total,totalLocal,lastLocal,...(totalTyped?{typed,typedMatching,typedLatest,totalTyped,lastTyped,totalAllConcepts:total+totalTyped}:{})};
   } finally { db.close(); }
 }
 
@@ -412,11 +426,61 @@ function historicalTypedCounts(prior,now=Date.now()) {
     &&Number.isSafeInteger(lastTyped)&&lastTyped>0&&lastTyped<=countAt
     ? {totalTyped,lastTyped,totalAllConcepts}: {};
 }
+// Diagnostic only: these counters are bounded by the existing final-check
+// retry loop; no new observation, shorter window, or permission reuse.
+const FINAL_CHECK_FIELDS_V1 = ['sampleWaitMs','workerIdleMs','governorFileMs','directObservationMs','otherCheckMs'];
+async function timedFinalStepV1(timing,key,run,clock=()=>performance.now()) {
+  const started=clock();
+  try { return await run(); }
+  finally { timing[key]+=clock()-started; }
+}
+export async function measureFinalResourceCheckV1({wait,check,state,signal,clock=()=>performance.now()}) {
+  const timing={attempts:0,workerCalls:0,governorReads:0,directObservations:0,
+    sampleWaitMs:0,workerIdleMs:0,governorFileMs:0,directObservationMs:0,otherCheckMs:0};
+  for(let i=0;i<5;i++) {
+    timing.attempts++;
+    await timedFinalStepV1(timing,'sampleWaitMs',wait,clock);
+    const before=clock();
+    const prior=timing.workerIdleMs+timing.governorFileMs+timing.directObservationMs;
+    const final=await check(timing);
+    const substeps=timing.workerIdleMs+timing.governorFileMs+timing.directObservationMs-prior;
+    timing.otherCheckMs+=Math.max(0,clock()-before-substeps);
+    if(final || state()!=='CPU' || signal.aborted) return {final,timing};
+  }
+  return {final:null,timing};
+}
+export function finalCheckBreakdownForCurrentReportV1(value,saveTiming) {
+  // A successful check can reach the worker/governor reads only once:
+  // prior loop iterations retry solely on the early CPU hold. The direct
+  // observation path needs both worker checks and a single fresh observation.
+  if(!value||!saveTiming||!Number.isInteger(value.attempts)||value.attempts<1||value.attempts>5||
+    value.governorReads!==1||![0,1].includes(value.directObservations)||
+    value.workerCalls!==1+value.directObservations) return null;
+  if(FINAL_CHECK_FIELDS_V1.some(k=>!Number.isFinite(value[k])||value[k]<0||value[k]>86_400_000))return null;
+  if(value.directObservations===0&&value.directObservationMs!==0)return null;
+  // A real timer can wake fractionally early. This diagnostic check omits
+  // impossible timing records, never admits a resource grant or alters sleep.
+  if(value.sampleWaitMs<1490*value.attempts)return null;
+  const sum=FINAL_CHECK_FIELDS_V1.reduce((total,k)=>total+value[k],0);
+  const outer=saveTiming.finalResourceCheckMs;
+  if(!Number.isFinite(outer)||outer<0||outer>86_400_000||sum>outer+0.01)return null;
+  // The outer collector clock covers wrappers and timer bookkeeping; tiny
+  // negative rounding differences are tolerated but never exposed as elapsed time.
+  const residualMs=Math.max(0,outer-sum);
+  return Object.freeze({attempts:value.attempts,workerCalls:value.workerCalls,governorReads:value.governorReads,
+    directObservations:value.directObservations,...Object.fromEntries(FINAL_CHECK_FIELDS_V1.map(k=>[k,Math.round(value[k]*1000)/1000])),
+    residualMs:Math.round(residualMs*1000)/1000});
+}
+
 async function report(root,head,state,counts,stats) {
   const path = join(root,'status','spatial-dream-bubble-v1.json');
   const saveTiming=dreamSaveTimingForCurrentReport(stats.saveTiming,counts,state,head);
-  const reportStats={...stats};delete reportStats.saveTiming;
-  if(saveTiming)reportStats.saveTiming=saveTiming;
+  const reportStats={...stats};delete reportStats.saveTiming;delete reportStats.finalCheckBreakdown;
+  if(saveTiming) {
+    reportStats.saveTiming=saveTiming;
+    const breakdown=finalCheckBreakdownForCurrentReportV1(stats.finalCheckBreakdown,saveTiming);
+    if(breakdown)reportStats.finalCheckBreakdown=breakdown;
+  }
   // Preserve the previous tally as explicitly historical on a read error.
   if (!counts) {
     try {
@@ -451,17 +515,20 @@ export async function offerDream({ root, head, signal, workerIdle }) {
     if (delay) await sleep(delay, null, {signal});
     if (signal.aborted) return;
     let last = cpu(), probes=0;
-    const check = async () => {
+    const check = async timing => {
       const current = cpu(), previous = last;
       last = current;
       if (signal.aborted) return null;
       if (os.freemem() < 4 * 1024 ** 3) { state='RAM'; return null; }
       const room=samplerCapacity(previous,current,stats);
       if (!room) { state='CPU'; return null; }
-      if (!await workerIdle()) { state='WORKER'; return null; }
+      if(timing)timing.workerCalls++;
+      if (!(timing?await timedFinalStepV1(timing,'workerIdleMs',workerIdle):await workerIdle())) { state='WORKER'; return null; }
       let g;
       try {
-        g=JSON.parse((await readFile(join(root,'vr','vr-resource-governor-current.json'),'utf8')).replace(/^\uFEFF/,''));
+        const readGovernor=async()=>JSON.parse((await readFile(join(root,'vr','vr-resource-governor-current.json'),'utf8')).replace(/^\uFEFF/,''));
+        if(timing)timing.governorReads++;
+        g=timing?await timedFinalStepV1(timing,'governorFileMs',readGovernor):await readGovernor();
       } catch { /* Direct CPU admission still requires a fresh, independent observation. */ }
       if (eligible(g)) {
         if (room==='quiet' && probes===0) return g;
@@ -483,13 +550,17 @@ export async function offerDream({ root, head, signal, workerIdle }) {
       probes++;
       stats.observations++;
       let observation;
-      try { observation=await observeCpu(signal); }
+      try {
+        if(timing)timing.directObservations++;
+        observation=timing?await timedFinalStepV1(timing,'directObservationMs',()=>observeCpu(signal)):await observeCpu(signal);
+      }
       catch { state='GOVERNOR_READ'; return null; }
       if (observation?.signalActive===true || observation?.preparePending===true) {
         state='GAME'; return null;
       }
       if (!idleObservation(observation) || signal.aborted) return null;
-      if (!await workerIdle()) { state='WORKER'; return null; }
+      if(timing)timing.workerCalls++;
+      if (!(timing?await timedFinalStepV1(timing,'workerIdleMs',workerIdle):await workerIdle())) { state='WORKER'; return null; }
       if (os.freemem()<4*1024**3) { state='RAM'; return null; }
       last=cpu();
       return observation;
@@ -512,22 +583,23 @@ export async function offerDream({ root, head, signal, workerIdle }) {
       const file = join(dir,'spatial-dream-bubble-v1.sqlite');
       const stat = await lstat(file).catch(e => { if (e.code !== 'ENOENT') throw e; });
       if ((await lstat(dir)).isSymbolicLink() || (stat && (!stat.isFile() || stat.nlink !== 1))) return;
-      let first = true;
+      let first = true, finalCheckBreakdown;
       const {verdict,saveTiming} = await collectWithTiming({ file, head, signal, check:async () => {
         if (first) { first = false; return initial; }
         // A burst immediately after the first observation must not cause
         // more process launches. Re-sample before the second observation.
-        for (let i=0;i<5;i++) {
-          await sleep(1500,null,{signal});
-          const final=await check();
-          if (final || state!=='CPU' || signal.aborted) return final;
-        }
-        return null;
+        const result=await measureFinalResourceCheckV1({
+          wait:()=>sleep(1500,null,{signal}),check,state:()=>state,signal});
+        finalCheckBreakdown=result.timing;
+        return result.final;
       } });
       if (verdict==='held' && state==='CPU' && probes===0 && !signal.aborted) continue;
       cache=undefined;
       if (verdict !== 'held') {
-        if(saveTiming)stats.saveTiming=saveTiming;
+        if(saveTiming) {
+          stats.saveTiming=saveTiming;
+          stats.finalCheckBreakdown=finalCheckBreakdown;
+        }
         state = verdict.startsWith('saved ') ? 'SAVED'
           : verdict === 'duplicate' ? 'DUPLICATE' : 'SLOT_USED';
         next = (Math.floor(Date.now()/period)+1)*period;

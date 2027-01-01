@@ -772,7 +772,8 @@ export function verifyChatGptBridgeRequest(request = {}, options = {}) {
   const correlationId = safeId(request.correlationId);
   const expiryMs = Date.parse(request.expiryUtc);
 
-  if (options.transportConfigured === false) responseStatus = CHATGPT_BRIDGE_TRANSPORT_STATUS;
+  // A pure request/authentication check cannot establish a configured transport.
+  if (options.transportConfigured !== true) responseStatus = CHATGPT_BRIDGE_TRANSPORT_STATUS;
   else if (request.schemaVersion !== CHATGPT_PARTICIPANT_BRIDGE_SCHEMA_VERSION) responseStatus = 'BLOCKED_AUTHORIZATION_FAILED';
   else if (text(request.participantId) !== CHATGPT_BRIDGE_PARTICIPANT_ID || options.authenticated !== true) responseStatus = 'BLOCKED_AUTHENTICATION_FAILED';
   else if (!isAllowedOperation || CHATGPT_BRIDGE_FORBIDDEN_OPERATIONS.includes(operation)) responseStatus = 'BLOCKED_OPERATION_NOT_ALLOWLISTED';
