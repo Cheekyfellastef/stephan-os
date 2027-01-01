@@ -877,7 +877,83 @@ try {
     # read-only child commands. The live adapter fixture sends close only.
     $script:monitorBridgeSha256 = $actualBridgeSha256
     $script:monitorRunnerSha256 = $actualRunnerSha256
-    $python = Find-MonitorPython
+    # Hosted fixture bootstrap selects the already installed interpreter directly.
+    # Use an exact AST-derived copy of discovery, not a command-provider shadow.
+    # The copy changes only its local helper name, candidate list and qualified
+    # lookup; native process-image validation and original 3s bound remain intact.
+    # The original compiled py fixture below still exercises interposition.
+    if ($env:OS -ceq 'Windows_NT' -and $env:GITHUB_ACTIONS -ceq 'true' -and
+        $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
+        $fixtureCommandBefore = Microsoft.PowerShell.Core\Get-Command -Name Get-Command -ErrorAction Stop
+        Assert-True ($fixtureCommandBefore.CommandType -eq 'Cmdlet' -and
+            $fixtureCommandBefore.ModuleName -ceq 'Microsoft.PowerShell.Core') 'Unexpected command-discovery override before fixture bootstrap'
+        $fixtureCommandType = $fixtureCommandBefore.ImplementingType.FullName
+        function Assert-FixtureDiscoveryRestored {
+            $commands = @(Microsoft.PowerShell.Core\Get-Command -Name Get-Command -All -ErrorAction Stop)
+            Assert-True ($commands.Count -gt 0 -and
+                $commands[0].CommandType -eq 'Cmdlet' -and $commands[0].ModuleName -ceq 'Microsoft.PowerShell.Core' -and
+                $commands[0].ImplementingType.FullName -ceq $fixtureCommandType -and
+                @($commands | Where-Object { $_.CommandType -ne 'Cmdlet' }).Count -eq 0) 'Fixture command discovery is shadowed'
+            Assert-True (-not (Microsoft.PowerShell.Core\Get-Command -Name Invoke-FixtureDirectMonitorPython -ErrorAction SilentlyContinue)) 'Fixture discovery helper survived its child scope'
+        }
+        Assert-FixtureDiscoveryRestored
+        $fixtureBootstrapPython = Microsoft.PowerShell.Core\Get-Command -Name python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+        Assert-True ($null -ne $fixtureBootstrapPython) 'Hosted fixture requires installed python.exe'
+        $fixturePythonFile = Get-Item -LiteralPath $fixtureBootstrapPython.Source -Force -ErrorAction Stop
+        Assert-True (-not $fixturePythonFile.PSIsContainer -and
+            [IO.Path]::GetExtension($fixturePythonFile.FullName) -ieq '.exe' -and
+            ($fixturePythonFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) 'Hosted fixture interpreter is not a direct executable'
+        $originalDiscovery = $definitions['Find-MonitorPython']
+        $directDiscovery = $originalDiscovery
+        $edits = @(
+            @{ before = 'function Find-MonitorPython {'; after = 'function Invoke-FixtureDirectMonitorPython {' },
+            @{ before = "foreach (`$candidate in @('py.exe', 'python.exe')) {"; after = "foreach (`$candidate in @('python.exe')) {" },
+            @{ before = '$command = Get-Command -Name $candidate'; after = '$command = Microsoft.PowerShell.Core\Get-Command -Name $candidate' }
+        )
+        foreach ($edit in $edits) {
+            Assert-True ([regex]::Matches($directDiscovery, [regex]::Escape($edit.before)).Count -eq 1) 'Hosted fixture source edit anchor is not unique'
+            $directDiscovery = $directDiscovery.Replace($edit.before, $edit.after)
+        }
+        $reverseDiscovery = $directDiscovery
+        for ($index = $edits.Count - 1; $index -ge 0; $index -= 1) {
+            $edit = $edits[$index]
+            Assert-True ([regex]::Matches($reverseDiscovery, [regex]::Escape($edit.after)).Count -eq 1) 'Hosted fixture source reverse anchor is not unique'
+            $reverseDiscovery = $reverseDiscovery.Replace($edit.after, $edit.before)
+        }
+        Assert-True ($reverseDiscovery -ceq $originalDiscovery) 'Hosted fixture changed other discovery source'
+        try {
+            $python = & {
+                . ([scriptblock]::Create($directDiscovery))
+                $helper = Microsoft.PowerShell.Core\Get-Command -Name Invoke-FixtureDirectMonitorPython -ErrorAction Stop
+                Assert-True ($helper.CommandType -eq 'Function') 'Hosted fixture direct discovery helper is absent'
+                Invoke-FixtureDirectMonitorPython
+            }
+        } finally {
+            Assert-FixtureDiscoveryRestored
+        }
+        Invoke-Fixture 'hosted bootstrap proves the installed direct interpreter and restores discovery' {
+            Assert-True ($python.Executable -ieq $fixturePythonFile.FullName -and @($python.Prefix).Count -eq 0) 'Hosted fixture discovery did not prove the selected direct process image'
+            Assert-FixtureDiscoveryRestored
+            $scopeThrowObserved = $false
+            try {
+                & {
+                    . ([scriptblock]::Create($directDiscovery))
+                    $helper = Microsoft.PowerShell.Core\Get-Command -Name Invoke-FixtureDirectMonitorPython -ErrorAction Stop
+                    Assert-True ($helper.CommandType -eq 'Function') 'Exception control did not install its local discovery helper'
+                    throw 'fixture-direct-discovery-scope-throw'
+                }
+            } catch {
+                Assert-True ($_.Exception.Message -ceq 'fixture-direct-discovery-scope-throw') 'Unexpected fixture scope exception'
+                $scopeThrowObserved = $true
+            } finally {
+                Assert-FixtureDiscoveryRestored
+            }
+            Assert-True $scopeThrowObserved 'Fixture child-scope exception was not observed'
+        }
+        Assert-FixtureDiscoveryRestored
+    } else {
+        $python = Find-MonitorPython
+    }
     Assert-True ($python.Executable -and @($python.Prefix).Count -eq 0) 'Discovery retained an interposed launcher'
 
     Invoke-Fixture 'discovery resolves an interposed py launcher to the actual process image' {
