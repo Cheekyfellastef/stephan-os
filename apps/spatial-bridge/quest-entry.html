@@ -190,7 +190,7 @@
       <div class="status-card"><span class="label">Device</span><span class="value" id="device-status">browser</span></div>
       <div class="status-card"><span class="label">VR Lab</span><span class="value" id="vr-lab-status">network route · checking</span></div>
       <div class="status-card"><span class="label">Telemetry</span><span class="value" id="telemetry-status">Shared Workspace · waiting</span></div>
-      <div class="status-card"><span class="label">O’Neill · Gate window</span><span class="value" id="gate-exterior-status">Waiting for room</span></div>
+      <div class="status-card"><span class="label">O’Neill · Gate &amp; Holodeck exterior</span><span class="value" id="gate-exterior-status">Waiting for room</span></div>
       <div class="status-card"><span class="label">Frame Rate Cube · app callbacks</span><span class="value" id="frame-rate-cube-status">Unavailable · browser preview</span></div>
       <div class="status-card"><span class="label">Command Deck</span><span class="value" id="command-deck-status">network route · checking</span></div>
     </section>
@@ -237,7 +237,7 @@ const viewportTextureImage=new Image();viewportTextureImage.src='data:image/jpeg
     const canvas = document.getElementById('holodeck-canvas');
     let lastCapability = null;
     let previewRenderer = null,previewGateExterior=null;
-    function showGateExterior(state){const node=document.getElementById('gate-exterior-status'),text=({'loading':'Preparing exact cylinder geometry','rendered-unverified':'Geometry render returned · physical display unverified','unavailable':'Real cylinder view unavailable','stopped':'View stopped','not-yet-drawn':'Awaiting render view'})[state]??'Not admitted';if(node.textContent!==text)node.textContent=text;}
+    function showGateExterior(state){const node=document.getElementById('gate-exterior-status'),labels={'loading':'Preparing true-scale cylinder geometry','rendered-unverified':'Geometry render returned · physical display unverified','unavailable':'Real cylinder view unavailable · no true-scale view','legacy-miniature-no-true-scale':'Legacy miniature preview · not a true-scale cylinder view','stopped':'View stopped','not-yet-drawn':'Awaiting cylinder render'},text=Object.hasOwn(labels,state)?labels[state]:'Cylinder render not admitted';if(node.textContent!==text)node.textContent=text;}
     let companionGeneration=0,companionVisible=null,companionPending=false;
     const companionInput=document.getElementById('companion-originals'),companionShow=document.getElementById('companion-show'),companionHide=document.getElementById('companion-hide'),companionStatus=document.getElementById('companion-status');
     let previewReady = false;

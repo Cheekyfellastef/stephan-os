@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { createHolodeckRoomRenderer,createHolodeckRoomGeometry } from '../apps/spatial-bridge/holodeck-room-v1.mjs';
 import { ONEILL_CYLINDER_VIEWPORTS } from '../apps/spatial-bridge/holodeck-layout-v1.mjs';
 import { appendGateRoomToHolodeckGeometry } from '../apps/spatial-bridge/gate-room-geometry-v1.mjs';
+import { habitatPlanarPanes,habitatPlanarOpening } from '../apps/spatial-bridge/gate-exterior-batch.mjs';
 import { getAllNavigationObstacles,resolveHolodeckMultiRegionMovement,TRANSFORMED_GATE_ROOM } from '../apps/spatial-bridge/holodeck-multi-region-collision-v1.mjs';
 import { appendVirtualPrinterScenery,virtualPrinterNavigationObstacles } from '../apps/spatial-bridge/spatial-virtual-printer-placed-v1.mjs';
 import { PRINTERS as MANUFACTURING_PRINTERS,LOWER,CATWALK,createManufacturingDeckGeometry,createManufacturingUnifiedGeometry,createManufacturingUnifiedWorld,UPPER,SHAFT,createClosedManufacturingFreightDemo,closedManufacturingPlatformBounds } from '../apps/spatial-bridge/manufacturing-deck-world-v1.mjs';
@@ -78,6 +79,7 @@ function createTrackedGl() {
       assert.equal(enabled.has('aTexCoord'),false,'line vertices must not consume the solid UV buffer');
       assert.equal(useTexture,0,'line colors must not be sampled from the viewport image');
     }
+    record('positionDraw',[attributes.get('aPosition')?.buffer,primitive,first,count]);
     record('drawArrays',[primitive,first,count]);
   };
   return {gl,calls,resources};
@@ -126,36 +128,56 @@ test('old Gate printer obstacles are removed; exact lower factory housings remai
  }
  for(const z of [5,8.8,10.8])assert.ok(Math.abs(resolveHolodeckMultiRegionMovement({x:0,z},{x:0,z:.1}).z-.1)<1e-6,'central approach clear');
 });
-test('actual normal-room renderer creates the Gate buffer once then draws the clear Gate in both eye passes with aligned attributes',()=>{
-  const {gl,calls,resources}=createTrackedGl();
-  const renderer=createHolodeckRoomRenderer({gl,gateRoomPreview:true});
-  const expected=appendGateRoomToHolodeckGeometry(blank(),'idle');
+test('normal-room clear Gate mesh is retained once and drawn in both eyes without a legacy miniature',()=>{
+  // In normal entry the real exterior owner, not the room's obsolete miniature,
+  // owns planar exterior geometry. The local Gate mesh remains identical.
+  const expected=appendGateRoomToHolodeckGeometry(blank(),'idle',false,false);
+  const legacy=appendGateRoomToHolodeckGeometry(blank(),'idle');
   const count=expected.solidPositions.length/3;
   const expected32=Array.from(Float32Array.from(expected.solidPositions));
-  const matches=calls.filter(c=>c[0]==='bufferData'&&c[2].length===expected32.length&&c[2].every((v,i)=>v===expected32[i]));
-  assert.equal(matches.length,1,'single complete Gate mesh upload, used by both eyes');
-  const matrix=(x=0)=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,-1.7,-12,1]);
-  const views=[-.032,.032].map((x,eye)=>({eye,projectionMatrix:matrix(),transform:{inverse:{matrix:matrix(x)}}}));
-  const frame={session:{renderState:{baseLayer:{framebuffer:{},getViewport:v=>({x:v.eye*400,y:0,width:400,height:400})}}}};
-  calls.length=0;
-  assert.deepEqual(renderer.drawFrame(frame,{}, {pose:{views}}),{poseAvailable:true,viewCount:2});
-  assert.deepEqual(calls.filter(c=>c[0]==='viewport').map(c=>c.slice(1)),[[0,0,400,400],[400,0,400,400]]);
-  const expectedApertures=['left','right','center'].map(key=>{
-    const v=ONEILL_CYLINDER_VIEWPORTS[key];
-    return [...v.position,v.id==='oneill-center'?-2:Math.sign(v.position[0])];
-  });
-  const eyeApertures=[];
-  for(const c of calls){
-    if(c[0]==='viewport')eyeApertures.push([]);
-    if(c[0]==='apertureDraw'){
-      assert.ok(eyeApertures.length,'aperture draw must belong to an eye');
-      eyeApertures.at(-1).push(c.slice(1));
-    }
+  const legacy32=Array.from(Float32Array.from(legacy.solidPositions));
+  assert.notDeepEqual(expected32,legacy32,'Normal local Gate must exclude the legacy axial miniature');
+  const paneNames=habitatPlanarPanes.map(p=>p.name);
+  assert.deepEqual(paneNames,['left','right','front','gate']);
+  const rects=habitatPlanarPanes.map(p=>[p.axis,p.sign,p.plane,p.centre,p.half,p.low,p.high]);
+  assert.deepEqual(rects,[[0,-1,-9.92,-6,6,.20000000000000018,3],[0,1,9.92,-6,6,.20000000000000018,3],[2,-1,-14.92,0,8,.20000000000000018,3],[2,1,24.34,0,6.4,.54,3.04]]);
+  for(const eyeX of [-.032,.032]){
+    const eye=[eyeX,1.6,-6];
+    assert.equal(habitatPlanarOpening(eye,[-20,1.6,-6]),'left');
+    assert.equal(habitatPlanarOpening(eye,[20,1.6,-6]),'right');
+    assert.equal(habitatPlanarOpening(eye,[0,1.6,-30]),'front');
+    assert.equal(habitatPlanarOpening([eyeX,1.6,12],[0,1.6,40]),'gate');
+    assert.equal(habitatPlanarOpening(eye,[0,10,-30]),null);
   }
-  assert.deepEqual(eyeApertures,[expectedApertures,expectedApertures],'both eye passes must draw ordered left, right and center apertures');
-  assert.equal(calls.filter(c=>c[0]==='drawArrays'&&c[1]===gl.TRIANGLES&&c[3]===count).length,2);
-  renderer.dispose();
-  assert.deepEqual(new Set(calls.filter(c=>c[0]==='deleteBuffer').map(c=>c[1])),new Set(resources.buffers));
+  for(const admitted of [false,true]){
+    const {gl,calls,resources}=createTrackedGl();
+    const eyeCalls=[];
+    // This is only the room-to-owner callback contract. The real exterior
+    // shader, depth and four-aperture pixels are separately browser-tested.
+    const gateExterior=admitted?{getState:()=> 'ready',drawEye(view,projection,viewport,local,glass){
+      eyeCalls.push({view:Array.from(view),projection:Array.from(projection),viewport:[...viewport]});
+      calls.push(['ownerEye',...viewport]);local();calls.push(['localDone']);glass();calls.push(['glassDone']);
+    }}:null;
+    const renderer=createHolodeckRoomRenderer({gl,gateRoomPreview:true,gateExterior});
+    const matches=calls.map((c,i)=>[c,i]).filter(([c])=>c[0]==='bufferData'&&c[2].length===expected32.length&&c[2].every((v,i)=>v===expected32[i]));
+    assert.equal(matches.length,1,'Single exact local Gate mesh upload, used by both eyes');
+    assert.equal(calls.filter(c=>c[0]==='bufferData'&&c[2].length===legacy32.length&&c[2].every((v,i)=>v===legacy32[i])).length,0,'Obsolete full Gate miniature must not be uploaded');
+    const gateBuffer=calls.slice(0,matches[0][1]).findLast(c=>c[0]==='bindBuffer')[2];
+    const matrix=(x=0)=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,-1.7,-12,1]);
+    const views=[-.032,.032].map((x,eye)=>({eye,projectionMatrix:matrix(),transform:{inverse:{matrix:matrix(x)}}}));
+    const frame={session:{renderState:{baseLayer:{framebuffer:{},getViewport:v=>({x:v.eye*400,y:0,width:400,height:400})}}}};
+    calls.length=0;
+    assert.deepEqual(renderer.drawFrame(frame,{}, {pose:{views}}),{poseAvailable:true,viewCount:2});
+    assert.deepEqual(calls.filter(c=>c[0]==='viewport').map(c=>c.slice(1)),[[0,0,400,400],[400,0,400,400]]);
+    assert.equal(calls.filter(c=>c[0]==='apertureDraw').length,0,'Normal room never substitutes legacy side/axial miniature');
+    const eyeDraws=[];for(const c of calls){if(c[0]==='viewport')eyeDraws.push([]);if(c[0]==='positionDraw'&&c[1]===gateBuffer)eyeDraws.at(-1).push(c.slice(2));}
+    assert.deepEqual(eyeDraws,[[[gl.TRIANGLES,0,count]],[[gl.TRIANGLES,0,count]]],'Exact local Gate positions drawn once per eye');
+    assert.equal(renderer.getGateExteriorStatus(),admitted?'rendered-unverified':'unavailable');
+    assert.deepEqual(eyeCalls,admitted?views.map(v=>({view:Array.from(v.transform.inverse.matrix),projection:Array.from(v.projectionMatrix),viewport:[v.eye*400,0,400,400]})):[]);
+    assert.deepEqual(calls.filter(c=>['ownerEye','localDone','glassDone'].includes(c[0])).map(c=>c[0]),admitted?['ownerEye','localDone','glassDone','ownerEye','localDone','glassDone']:[]);
+    renderer.dispose();
+    assert.deepEqual(new Set(calls.filter(c=>c[0]==='deleteBuffer').map(c=>c[1])),new Set(resources.buffers));
+  }
 });
 test('cache closure includes both printer modules and retains mandatory Gate local audio',()=>{
   const s=readFileSync(new URL('../apps/spatial-bridge/service-worker.js',import.meta.url),'utf8');
