@@ -180,6 +180,8 @@ export async function enterHolodeckBaseline({
   spatialDecks = false,
   gateExteriorEnabled = false,
   onGateExteriorStatus = () => {},
+  getCompanionGeometry = null,
+  onCompanionStatus = () => {},
   onFrame = () => {},
   onFrameRateSample = () => {},
   onEntryProgress = () => {},
@@ -215,6 +217,16 @@ export async function enterHolodeckBaseline({
   let resolveClosed;
   const sessionClosed = new Promise(resolve => { resolveClosed = resolve; });
   let renderer, cubeInteraction, screenInput, furnitureInput, gateExteriorOwner, deckResetSpace;
+  let companionGeometry=null,companionUploadFailed=false,lastCompanionStatus='';
+  function reportCompanions(state){if(!getCompanionGeometry||state===lastCompanionStatus)return;lastCompanionStatus=state;try{onCompanionStatus(state);}catch{}}
+  function syncCompanions(){
+    if(!getCompanionGeometry)return;
+    let next=null;
+    if(!companionUploadFailed){try{next=getCompanionGeometry()??null;}catch{}}
+    if(next===companionGeometry)return;
+    try{renderer.setStaticCompanions(next);companionGeometry=next;}
+    catch(error){companionUploadFailed=true;renderer.setStaticCompanions(null);companionGeometry=null;}
+  }
   let lastGateExteriorStatus='';
   function reportGate(state){if(!gateExteriorEnabled||state===lastGateExteriorStatus)return;lastGateExteriorStatus=state;try{onGateExteriorStatus(state)}catch{}}
   function gateContextLost(event){event.preventDefault();reportGate('unavailable');void endSession();}
@@ -237,7 +249,7 @@ export async function enterHolodeckBaseline({
     for (const value of [renderer, cubeInteraction, screenInput, furnitureInput]) {
       try { if (value === renderer) value?.dispose(); else value?.stop(); } catch {}
     }
-    renderer = cubeInteraction = screenInput = furnitureInput = null;
+    renderer = cubeInteraction = screenInput = furnitureInput = null;companionGeometry=null;
     if (sharedStateStopped) return;
     sharedStateStopped = true;
     for (const value of [furniture, comfort]) try { value?.flush(); } catch {}
@@ -412,9 +424,11 @@ export async function enterHolodeckBaseline({
       if (!active) return;
       cube.frameRateSample=pose&&session.visibilityState==='visible'?frameRateMeter.read(time):null;
       const hands=sampleControllerVisualHands({frame,referenceSpace,navigation,pose,visible:session.visibilityState==='visible'});
+      syncCompanions();
       const frameTruth = renderer.drawFrame(frame, referenceSpace, { pose, navigation, cube, hands })
         || { poseAvailable: false, viewCount: 0 };
       if(gateExteriorOwner)reportGate(renderer.getGateExteriorStatus?.()??'unavailable');
+      if(getCompanionGeometry)reportCompanions(companionGeometry&&pose&&session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0?'submitted-unverified':!companionGeometry?'unavailable':'retained');
       frameRateMeter.observe(time,session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0);
       if (!active) return;
       reportFrameRate(pose&&session.visibilityState==='visible'&&frameTruth.poseAvailable===true&&Number(frameTruth.viewCount)>0?cube.frameRateSample:null,time);
@@ -508,6 +522,7 @@ export function createHolodeckEntryLifecycle({
         onSessionEnd: session => { if (session === run.session) onEnded(run); },
         onEntryProgress: progress => { if(owns(run)||(current===run&&!run.sessionEnded&&progress.stage==='frame-render')) notify(roomOptions.onEntryProgress,progress); },
         onGateExteriorStatus: state => {if(owns(run))notify(roomOptions.onGateExteriorStatus,state);},
+        onCompanionStatus: state => {if(owns(run))notify(roomOptions.onCompanionStatus,state);},
         onFrameRateSample: (value,time,state) => {
           if(owns(run)||(value===null&&current===run&&!run.sessionEnded))try{roomOptions.onFrameRateSample?.(value,time,state);}catch{}
         },
