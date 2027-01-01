@@ -23,7 +23,7 @@ function fixture() {
     'apps/broken/app.json': [0, missing],
   };
   const fetch = (path, options = {}) => {
-    calls.push([path, options]);
+    calls.push([path, options, now]);
     assert.ok(Object.hasOwn(responses, path), 'unexpected fixture request: ' + path);
     const [duration, response] = responses[path];
     active++; maxActive = Math.max(maxActive, active);
@@ -90,5 +90,43 @@ test('fixed virtual delayed asset fixture completes without the sequential wait'
   const { now, calls, maxActive } = await fixture().run();
   assert.equal(calls.length, 19);
   assert.equal(maxActive, 4);
-  assert.equal(now, 66);
+  assert.equal(now, 50);
+  const started = Object.fromEntries(calls.map(([path, , at]) => [path, at]));
+  assert.equal(started['apps/classic/slow'], 0);
+  assert.equal(started['apps/classic/last'], 2); // refill while 19ms slow read remains active
+  assert.equal(started['apps/classic/a.js'], 19);
+  assert.equal(started['apps/classic/e.png'], 21); // refill while 17ms slow read remains active
+  assert.equal(started['apps/vite/app.json'], 36); // preserve phase and app ordering
+});
+
+
+test('empty asset groups leave the existing app validation state and event order intact', async () => {
+  const app = { folder: 'empty', name: 'empty' };
+  const calls = [], events = [], reports = [];
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async (path, options = {}) => {
+    calls.push([path, options.method || 'GET']);
+    if (path === 'apps/empty/app.json') return ok(manifest('empty', 'classic-static', { requiredPaths: [] }));
+    if (path === 'apps/empty/index.html') return ok('<html><body>Empty asset groups</body></html>');
+    throw new Error('Unexpected fixture request: ' + path);
+  };
+  try {
+    assert.deepEqual(await validateApps([app], {
+      eventBus: { emit: (kind, payload) => events.push([kind, structuredClone(payload)]) },
+      systemState: { set: (key, value) => reports.push([key, structuredClone(value)]) },
+    }), []);
+    assert.deepEqual(calls, [
+      ['apps/empty/app.json', 'GET'],
+      ['apps/empty/index.html', 'HEAD'],
+      ['apps/empty/index.html', 'GET'],
+    ]);
+    assert.equal(app.validationState, 'healthy');
+    assert.deepEqual(app.validationIssues, []);
+    assert.deepEqual(events.map(([kind]) => kind), [
+      'app:status_changed', 'app:validation_passed', 'app:diagnostic', 'app:validation_report_updated',
+    ]);
+    assert.deepEqual(reports, [['appValidationReport', { total: 1, loaded: 1, invalid: 0, launching: 0, issues: [] }]]);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
 });
