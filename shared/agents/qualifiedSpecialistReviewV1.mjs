@@ -1336,8 +1336,8 @@ const starfieldFixtureEnd=Date.parse('2027-01-01T21:04:03Z');
 const readerProfileSuccessorTarget=Object.freeze({
   "prNumber": 3919,
   "branch": "dot/1506-reader-refresh-evidence-preservation-20261231",
-  "sourceHead": "892df6e5dd1d3e6a1e627b7dab0748ff99bb0fca",
-  "qualificationBase": "5017de0d3cf53a406ebe2516a712799888749c53",
+  "sourceHead": "4045f67e4fe4f3de33dad565e074d8fc0286d89b",
+  "qualificationBase": "afd8e83da4fd1870219c8b163ed020242394152f",
   "files": [
     "scripts/battle-bridge-github-sync-and-refresh.test.mjs",
     "scripts/battle-bridge-github-sync-executor.mjs",
@@ -1345,7 +1345,10 @@ const readerProfileSuccessorTarget=Object.freeze({
     "scripts/battle-bridge-github-sync-policy.mjs",
     "scripts/battle-bridge-github-sync-policy.test.mjs",
     "scripts/battle-bridge-post-sync-refresh.test.mjs",
+    "scripts/prepare-reviewer-policy-pin.mjs",
     "scripts/sovereign-commander-reviewer-install.mjs",
+    "scripts/sovereign-reviewer-first-commissioning.mjs",
+    "scripts/sovereign-reviewer-first-commissioning.test.mjs",
     "scripts/tests/reviewer-first-install.test.mjs",
     "scripts/windows/confirm-sovereign-reviewer-first-install.ps1",
     "shared/agents/postSyncRuntimeRefreshCoordinator.mjs",
@@ -1355,9 +1358,9 @@ const readerProfileSuccessorTarget=Object.freeze({
     "scripts/windows/confirm-sovereign-reviewer-first-install.ps1"
   ]
 });
-const readerProfileSuccessorSubject="#3919 one-time exact reviewer profile successor qualified Windows-authority specialist review.";
-const readerProfileSuccessorStart=Date.parse('2027-01-01T00:08:22Z');
-const readerProfileSuccessorEnd=Date.parse('2027-01-02T00:08:22Z');
+const readerProfileSuccessorSubject="#3919 one-time exact fourteen-path reviewer profile and commissioning pin successor qualified Windows-authority specialist review.";
+const readerProfileSuccessorStart=Date.parse('2027-01-01T09:37:59Z');
+const readerProfileSuccessorEnd=Date.parse('2027-01-02T09:37:59Z');
 const targetFor = number => number === 3919 ? readerProfileSuccessorTarget : number === 3621 ? seedCanopyInventoryTarget : number === 3891 ? missionWorkerWmiTarget : number === 3877 ? starfieldFixtureTarget : number === 3905 ? lifeboatWhatIfTarget : number === 3894 ? coreDiagnosticTarget : number === 3505 ? mobileInstallTarget : number === 3886 ? readerInstallTarget : number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
@@ -1377,7 +1380,7 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
     if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
         JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
     return ['@codex review','',readerProfileSuccessorSubject,
-      "Perform a qualified Windows-authority specialist review. Review the complete exact-head diff across all eleven paths, including fixed executable provenance. Independently verify the old and new ordered 26-file source identities, unchanged 25 members and fixed member list; the exact single protected native gate profile-digest substitution and launcher profile/gate-digest substitutions; no alternative historical pin or changed custody, attended consent, distinct principal, source/head/tree/package, expiry and single-use safeguards. Assess exact reader marker refusal, unchanged ordinary behavior, no raw private evidence, preserved original sync/refresh records on blocked return, canonical waiter and ignition denial, no retry/replay or reader producer. Assess actual hosted Windows inert custody tests and all five reader regressions; distinguish source qualification from native installation or live readback.",
+      "Perform a qualified Windows-authority specialist review. Review the complete exact-head diff across all fourteen paths, including fixed executable provenance. Independently verify the old and new ordered 26-file source identities, unchanged 25 members and fixed member list; the exact single protected native gate profile-digest substitution and launcher profile/gate-digest substitutions; independently verify the commissioning coordinator raw new gate SHA-256 pin and offline policy preparation exact coordinator Git blob pin, source-only regression accepting repository LF and CRLF checkout specimens while rejecting actual raw CRLF, old and tampered gate bytes before preparation; no alternative historical pin or changed custody, attended consent, distinct principal, source/head/tree/package, expiry and single-use safeguards. Assess exact reader marker refusal, unchanged ordinary behavior, no raw private evidence, preserved original sync/refresh records on blocked return, canonical waiter and ignition denial, no retry/replay or reader producer. Assess actual hosted Windows inert custody tests and all five reader regressions; distinguish source qualification from native installation or live readback.",
       'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
       "Source review only. No runtime invocation, administrator consent, credential or key access, signer enrollment, release approval, reader package or lock publication, installation, restart, replay, merge or deployment authority."].join('\n');
   }
@@ -1811,10 +1814,10 @@ export async function verifyFirstInstallIntegration(input, readGit) {
     const parents = commits[3].parents;
     if (prNumber===3919) {
       // Exact reviewer-profile source only; a direct policy-only child of the approved base.
-      const pinnedMain='5017de0d3cf53a406ebe2516a712799888749c53';
-      const pinnedTree='18db80b4c0d91ef375bb483550090c3972108968';
+      const pinnedMain='afd8e83da4fd1870219c8b163ed020242394152f';
+      const pinnedTree='2f8e6d7bfe03652da619b4c7868e0de5abdfd8b6';
       if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
-          commits[1].tree?.sha!=='4ac8f214c6f381e17a28f18374f039bec3ac61f2' ||
+          commits[1].tree?.sha!=='88dfdf1e9a96606a02c15755fa0380c8d79a3520' ||
           commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
           parents?.[0]?.sha!==target.sourceHead ||
           !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
