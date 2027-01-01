@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { samplerCapacity, idleObservation, journalCounts, governorHold, sampleDelay, collect, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
+import { samplerCapacity, idleObservation, journalCounts, governorHold, sampleDelay, collect, collectWithTiming, dreamSaveTimingForCurrentReport, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
 
 const time = Date.parse('2026-12-28T12:01:00Z');
 function snapshot(now=time) {
@@ -318,4 +318,99 @@ test('a typed owner tagging a legacy reservation during final check prevents bot
    assert.equal(db.prepare('SELECT state FROM dream_pilot_slots_v2 WHERE slot=?').get(slot).state,'RESERVED');
   }finally{db.close()}
  }
+});
+
+test('measured collection separates final resource wait and preserves exact deterministic saved record bytes',async t=>{
+ const plain=await setup(t),timed=await setup(t);
+ assert.match(await collect(plain),/saved .* local-trigram-v1/);
+ let checks=0;
+ const result=await collectWithTiming({...timed,check:async()=>{
+   if(++checks===2)await new Promise(resolve=>setTimeout(resolve,25));
+   return snapshot();
+ }});
+ assert.match(result.verdict,/saved .* local-trigram-v1/);assert.equal(checks,2);
+ const observed=result.saveTiming;
+ assert.equal(observed.sourceHead,timed.head);assert.equal(observed.createdAtUtc,new Date(time).toISOString());
+ assert.equal(observed.dreamId,'DB-3790-'+Math.floor(time/COMPAT_PERIOD));
+ assert.ok(observed.finalResourceCheckMs>=15);
+ for(const name of ['reservationAndGenerationMs','finalResourceCheckMs','atomicJournalWriteMs','totalAfterInitialPermissionMs'])assert.ok(Number.isFinite(observed[name])&&observed[name]>=0);
+ assert.ok(observed.totalAfterInitialPermissionMs>=observed.finalResourceCheckMs);
+ assert.deepEqual(compatRows(timed.file),compatRows(plain.file));
+ assert.deepEqual(readDreamCounts(timed.file,timed.head),readDreamCounts(plain.file,plain.head));
+ const projected=dreamSaveTimingForCurrentReport(observed,readDreamCounts(timed.file,timed.head),'SAVED',timed.head);
+ assert.equal(projected.dreamId,observed.dreamId);assert.ok(Object.isFrozen(projected));assert.ok(projected.finalResourceCheckMs>=15);
+ assert.deepEqual(await collectWithTiming(timed),{verdict:'already attempted',saveTiming:null});
+});
+
+test('no fresh timing on resource hold, duplicate attempt or historical/mismatched report',async t=>{
+ const opts=await setup(t);let checks=0;
+ const held=await collectWithTiming({...opts,check:async()=>++checks===1?snapshot():null});
+ assert.deepEqual(held,{verdict:'held',saveTiming:null});
+ assert.equal(readDreamCounts(opts.file,opts.head).saved,0);
+ const result=await collectWithTiming(opts);
+ const counts=readDreamCounts(opts.file,opts.head);
+ for(const [v,c,state,h] of [
+   [result.saveTiming,null,'SAVED',opts.head],
+   [result.saveTiming,counts,'HELD',opts.head],
+   [result.saveTiming,{...counts,latest:time+COMPAT_PERIOD},'SAVED',opts.head],
+   [result.saveTiming,{...counts,matching:0},'SAVED',opts.head],
+   [result.saveTiming,counts,'SAVED','f'.repeat(40)],
+   [{...result.saveTiming,dreamId:'DB-3790-999'},counts,'SAVED',opts.head],
+   [{...result.saveTiming,atomicJournalWriteMs:Infinity},counts,'SAVED',opts.head]
+ ])assert.equal(dreamSaveTimingForCurrentReport(v,c,state,h),null);
+});
+
+
+test('private final-check breakdown preserves fresh wait, retry, hold and abort semantics',async()=>{
+ const {measureFinalResourceCheckV1,finalCheckBreakdownForCurrentReportV1}=await import('./dreamBubble.mjs');
+ let now=0,waitCalls=0,checks=0,state='CPU';const signal={aborted:false};const clock=()=>now;
+ const run=async()=>{waitCalls++;now+=1500};
+ const good=await measureFinalResourceCheckV1({wait:run,state:()=>state,signal,clock,check:async t=>{
+   checks++;
+   if(checks===1){now+=10;return null}
+   t.workerCalls++;t.workerIdleMs+=20;now+=20;
+   t.governorReads++;t.governorFileMs+=7;now+=7;
+   t.directObservations++;t.directObservationMs+=750;now+=750;
+   t.workerCalls++;t.workerIdleMs+=15;now+=15;
+   now+=23;return {ok:true};
+ }});
+ assert.deepEqual(good.final,{ok:true});assert.equal(waitCalls,2);assert.equal(checks,2);
+ assert.deepEqual(good.timing,{attempts:2,workerCalls:2,governorReads:1,directObservations:1,sampleWaitMs:3000,workerIdleMs:35,governorFileMs:7,directObservationMs:750,otherCheckMs:33});
+ assert.deepEqual(finalCheckBreakdownForCurrentReportV1(good.timing,{finalResourceCheckMs:3825}),{...good.timing,residualMs:0});
+ assert.equal(finalCheckBreakdownForCurrentReportV1(good.timing,{finalResourceCheckMs:3825.675}).residualMs,.675);
+ assert.equal(finalCheckBreakdownForCurrentReportV1(good.timing,{finalResourceCheckMs:3824.9995}).residualMs,0);
+ for(const invalid of [{...good.timing,attempts:6},{...good.timing,workerCalls:5},{...good.timing,directObservations:3},{...good.timing,sampleWaitMs:Infinity},{...good.timing,directObservationMs:-1}])assert.equal(finalCheckBreakdownForCurrentReportV1(invalid,{finalResourceCheckMs:3825}),null);
+ assert.equal(finalCheckBreakdownForCurrentReportV1(good.timing,null),null);
+ assert.equal(finalCheckBreakdownForCurrentReportV1(good.timing,{finalResourceCheckMs:3824}),null);
+ waitCalls=checks=0;
+ const cpuHold=await measureFinalResourceCheckV1({wait:run,state:()=>state,signal,clock,check:async()=>{checks++;return null}});
+ assert.equal(cpuHold.final,null);assert.equal(waitCalls,5);assert.equal(checks,5);
+ waitCalls=checks=0;state='WORKER';
+ const workerHold=await measureFinalResourceCheckV1({wait:run,state:()=>state,signal,clock,check:async()=>{checks++;return null}});
+ assert.equal(workerHold.final,null);assert.equal(waitCalls,1);assert.equal(checks,1);
+ waitCalls=checks=0;state='CPU';
+ const aborted=await measureFinalResourceCheckV1({wait:async()=>{await run();signal.aborted=true},state:()=>state,signal,clock,check:async()=>{checks++;return null}});
+ assert.equal(aborted.final,null);assert.equal(waitCalls,1);assert.equal(checks,1);
+});
+test('measure final check ordinary snapshot path requires no direct probe',async()=>{
+ const {measureFinalResourceCheckV1,finalCheckBreakdownForCurrentReportV1}=await import('./dreamBubble.mjs');
+ let now=0;
+ const result=await measureFinalResourceCheckV1({wait:async()=>{now+=1500},state:()=> 'JOURNAL',signal:{aborted:false},clock:()=>now,check:async t=>{
+   t.workerCalls++;t.workerIdleMs+=3;now+=3;t.governorReads++;t.governorFileMs+=2;now+=2;return snapshot();
+ }});
+ assert.equal(result.timing.attempts,1);assert.equal(result.timing.directObservations,0);
+ assert.equal(result.timing.sampleWaitMs,1500);assert.equal(result.timing.otherCheckMs,0);
+ const normal=finalCheckBreakdownForCurrentReportV1(result.timing,{finalResourceCheckMs:1505});
+ assert.equal(normal.directObservations,0);assert.equal(normal.residualMs,0);
+ const zero={...result.timing,sampleWaitMs:0,workerIdleMs:0,governorFileMs:0,directObservationMs:0,otherCheckMs:0};
+ for(const [bad,outer] of [
+   [zero,1505],[zero,-.005],
+   [{...result.timing,sampleWaitMs:1489.999},1505],
+   [{...result.timing,directObservationMs:1},1506],
+   [{...result.timing,directObservations:1,directObservationMs:1},1506],
+   [{...result.timing,workerCalls:2},1505],
+   [{...result.timing,governorReads:2,attempts:2,sampleWaitMs:3000},3005],
+   [{...result.timing,directObservations:2,workerCalls:3},1505],
+   [result.timing,-.005],[result.timing,Infinity],[result.timing,86400001]
+ ])assert.equal(finalCheckBreakdownForCurrentReportV1(bad,{finalResourceCheckMs:outer}),null);
 });
