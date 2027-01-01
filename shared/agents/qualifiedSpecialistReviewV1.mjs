@@ -1336,8 +1336,8 @@ const starfieldFixtureEnd=Date.parse('2027-01-01T21:04:03Z');
 const readerProfileSuccessorTarget=Object.freeze({
   "prNumber": 3919,
   "branch": "dot/1506-reader-refresh-evidence-preservation-20261231",
-  "sourceHead": "4045f67e4fe4f3de33dad565e074d8fc0286d89b",
-  "qualificationBase": "afd8e83da4fd1870219c8b163ed020242394152f",
+  "sourceHead": "c5924d5fa524ffd42fb86d7645714ff9b1daa156",
+  "qualificationBase": "dfdfad773eb12645a37e3d47ea12fad9d4550dcb",
   "files": [
     "scripts/battle-bridge-github-sync-and-refresh.test.mjs",
     "scripts/battle-bridge-github-sync-executor.mjs",
@@ -1814,10 +1814,10 @@ export async function verifyFirstInstallIntegration(input, readGit) {
     const parents = commits[3].parents;
     if (prNumber===3919) {
       // Exact reviewer-profile source only; a direct policy-only child of the approved base.
-      const pinnedMain='afd8e83da4fd1870219c8b163ed020242394152f';
-      const pinnedTree='2f8e6d7bfe03652da619b4c7868e0de5abdfd8b6';
+      const pinnedMain='dfdfad773eb12645a37e3d47ea12fad9d4550dcb';
+      const pinnedTree='42b92122b19aee47e99b83a1638d81e99cad4bda';
       if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
-          commits[1].tree?.sha!=='88dfdf1e9a96606a02c15755fa0380c8d79a3520' ||
+          commits[1].tree?.sha!=='150c8cdc6293590b1da7b1b3bd5bda5b3cb23e6e' ||
           commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
           parents?.[0]?.sha!==target.sourceHead ||
           !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;

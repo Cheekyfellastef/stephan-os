@@ -2250,8 +2250,8 @@ test('exact #3919 fourteen-path reviewer commissioning pin source-only policy su
   const target={
   "prNumber": 3919,
   "branch": "dot/1506-reader-refresh-evidence-preservation-20261231",
-  "sourceHead": "4045f67e4fe4f3de33dad565e074d8fc0286d89b",
-  "qualificationBase": "afd8e83da4fd1870219c8b163ed020242394152f",
+  "sourceHead": "c5924d5fa524ffd42fb86d7645714ff9b1daa156",
+  "qualificationBase": "dfdfad773eb12645a37e3d47ea12fad9d4550dcb",
   "files": [
     "scripts/battle-bridge-github-sync-and-refresh.test.mjs",
     "scripts/battle-bridge-github-sync-executor.mjs",
@@ -2271,8 +2271,8 @@ test('exact #3919 fourteen-path reviewer commissioning pin source-only policy su
   "paths": [
     "scripts/windows/confirm-sovereign-reviewer-first-install.ps1"
   ],
-  "sourceTree": "88dfdf1e9a96606a02c15755fa0380c8d79a3520",
-  "qualificationTree": "2f8e6d7bfe03652da619b4c7868e0de5abdfd8b6",
+  "sourceTree": "150c8cdc6293590b1da7b1b3bd5bda5b3cb23e6e",
+  "qualificationTree": "42b92122b19aee47e99b83a1638d81e99cad4bda",
   "added": []
 };
   const other=readerInstallScope;
@@ -2351,7 +2351,7 @@ test('exact #3919 fourteen-path reviewer commissioning pin source-only policy su
   assert.equal(ready({comments:[owner,reply,{...owner,id:5,body:body.replace(sourceHead,target.sourceHead)}]}).valid,false);
   assert.deepEqual(ready({}).analysis.findings,[]);
   const original={...scope,sourceHead:target.sourceHead,baseSha:target.qualificationBase};
-  for(const oldHead of ['74e939a45cc1e67511f037783a763f9f2b494233','b20b4f14f3e0589a691755cadf3984899fd89eec','892df6e5dd1d3e6a1e627b7dab0748ff99bb0fca','794f44d8c8c65942e0635d7d25f7c7b0f111ade0','425c76c249d934a17f1e94cee9339742361a8b1d']) assert.equal(firstInstallRequest({...original,sourceHead:oldHead}),null,'earlier source is not authorized');
+  for(const oldHead of ['74e939a45cc1e67511f037783a763f9f2b494233','b20b4f14f3e0589a691755cadf3984899fd89eec','892df6e5dd1d3e6a1e627b7dab0748ff99bb0fca','794f44d8c8c65942e0635d7d25f7c7b0f111ade0','425c76c249d934a17f1e94cee9339742361a8b1d','4045f67e4fe4f3de33dad565e074d8fc0286d89b']) assert.equal(firstInstallRequest({...original,sourceHead:oldHead}),null,'earlier source is not authorized');
   assert.equal(firstInstallRequest({...original,files:original.files.filter(f=>!['scripts/prepare-reviewer-policy-pin.mjs','scripts/sovereign-reviewer-first-commissioning.mjs','scripts/sovereign-reviewer-first-commissioning.test.mjs'].includes(f.filename))}),null,'old eleven-path scope refuses');
   const originalBody=firstInstallRequest(original);
   assert.ok(originalBody?.includes('Head '+target.sourceHead));
