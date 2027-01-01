@@ -1,4 +1,5 @@
 import { buildHealthDiagnostics } from '../config/runtimeConfig.js';
+import { types as nodeTypes } from 'node:util';
 import { buildConciergeQueue, buildConciergeRoadmap, buildConciergePostMergeSync, buildConciergeAntiStallMergeLane } from '../../shared/agents/battleBridgeBuildConciergeV2.mjs';
 import { readWorkspaceUpdateStatus } from './workspaceUpdateStatusService.js';
 import { readBuildConciergeGoalReceipts } from './buildConciergeGoalService.js';
@@ -11,6 +12,33 @@ function list(value) { return Array.isArray(value) ? value : []; }
 function text(value, fallback = 'unknown') { const normalized = String(value ?? '').trim(); return normalized || fallback; }
 function unique(values = []) { return [...new Set(values.filter(Boolean).map(String))]; }
 
+// A diagnostic-only bound: oversized or incomplete buckets cannot certify a
+// total. Keep exact observed rows, never use arbitrary array iteration.
+const MAX_GOAL_IDENTITY_BUCKET_SIZE = 4096;
+function observeCandidateBucket(queue, key) {
+  const value = queue && typeof queue === 'object' && !nodeTypes.isProxy(queue)
+    ? Object.getOwnPropertyDescriptor(queue, key)?.value : undefined;
+  if (!value || nodeTypes.isProxy(value) || !Array.isArray(value)
+    || value.length > MAX_GOAL_IDENTITY_BUCKET_SIZE) {
+    return { rows: [], ids: [], count: null, unprovenCount: null };
+  }
+  const rows = [], ids = [];
+  let unprovenCount = 0;
+  for (let i = 0; i < value.length; i++) {
+    const candidate = Object.getOwnPropertyDescriptor(value, String(i))?.value;
+    const ownRecord = candidate && typeof candidate === 'object'
+      && !nodeTypes.isProxy(candidate) && !Array.isArray(candidate);
+    const id = ownRecord ? Object.getOwnPropertyDescriptor(candidate, 'candidateId')?.value : undefined;
+    if (typeof id !== 'string' || !id || id.trim() !== id) {
+      unprovenCount++;
+      continue;
+    }
+    rows.push(candidate);
+    ids.push(id);
+  }
+  return { rows, ids, count: value.length, unprovenCount };
+}
+
 export function buildLiveGoalProjection(input = {}) {
   const now = input.now instanceof Date ? input.now : new Date();
   const feed = input.missionOperationsFeed || {};
@@ -20,11 +48,36 @@ export function buildLiveGoalProjection(input = {}) {
   const githubTelemetry = input.githubTelemetry || feed.githubTelemetry || { status: 'adapter_unavailable', adapterAvailable: false, notificationCounts: {}, pullRequests: [], workflows: [], blockers: ['github_adapter_unavailable'] };
   const allCreatedCandidates = [...list(input.createdGoalCandidates), ...list(importedGoals.candidates)];
   const queue = buildConcierge.queue || buildConciergeQueue({ goals: allCreatedCandidates });
-  const queuedCandidates = list(queue.queuedCandidates);
+  const queuedBucket = observeCandidateBucket(queue, 'queuedCandidates');
+  const sourceCompletionBucket = observeCandidateBucket(queue, 'completedCandidates');
+  const rejectedBucket = observeCandidateBucket(queue, 'rejectedCandidates');
+  const queuedCandidates = queuedBucket.rows;
+  const totalGoals = [queuedBucket, sourceCompletionBucket, rejectedBucket]
+    .every(bucket => bucket.unprovenCount === 0)
+    ? new Set([...queuedBucket.ids, ...sourceCompletionBucket.ids, ...rejectedBucket.ids]).size
+    : null;
   const activeProofLane = list(queue.activeProofLane);
   const blockedCandidates = list(queue.blockedCandidates);
-  const completedCandidates = list(queue.completedCandidates);
-  const rejectedCandidates = list(queue.rejectedCandidates);
+  // The legacy queue calls source-stage merge candidates "completed", but
+  // its canonical producer explicitly requires post-merge sync/reproof.
+  // No current end-to-end acceptance receipt is bound to this projection.
+  const sourceCompletionById = new Map();
+  const sourceCompletionIdentityUnprovenCount = sourceCompletionBucket.unprovenCount;
+  for (const [index, candidate] of sourceCompletionBucket.rows.entries()) {
+    const id = sourceCompletionBucket.ids[index];
+    const pending = Object.getOwnPropertyDescriptor(candidate, 'postMergeSyncRequired')?.value === true ? true : null;
+    const previous = sourceCompletionById.get(id);
+    sourceCompletionById.set(id, Object.freeze({
+      candidateId: id,
+      postMergeSyncRequired: previous && previous.postMergeSyncRequired !== pending ? null : pending,
+    }));
+  }
+  const sourceCompletionCandidates = Object.freeze([...sourceCompletionById.values()]);
+  const postMergePendingCandidates = Object.freeze(sourceCompletionCandidates.filter(
+    candidate => candidate.postMergeSyncRequired === true,
+  ));
+  const completedCandidates = Object.freeze([]);
+  const rejectedCandidates = rejectedBucket.rows;
   const receipts = [
     ...list(buildConcierge.createdGoalReceipts),
     ...list(importedGoals.receipts),
@@ -76,11 +129,19 @@ export function buildLiveGoalProjection(input = {}) {
     missionOperationsStatus: { status: text(feed.status, 'unknown'), source: text(feed.source, 'unknown'), route: '/api/mission-operations' },
     buildConciergeStatus: { status: text(queue.status, 'unknown'), roadmap: buildConcierge.roadmap || buildConciergeRoadmap(), postMergeSync: buildConcierge.postMergeSync || buildConciergePostMergeSync({}), antiStallMergeLane: buildConcierge.antiStallMergeLane || buildConciergeAntiStallMergeLane({}), executionEngine },
     executionEngine,
-    totalGoals: queuedCandidates.length + completedCandidates.length + rejectedCandidates.length,
+    totalGoals,
+    totalGoalIdentityTruth: totalGoals === null ? 'unknown' : 'unique-candidate-ids',
     activeGoalCount: activeProofLane.length,
-    queuedGoalCount: queuedCandidates.length,
+    queuedGoalCount: queuedBucket.count,
     blockedGoalCount: blockedCandidates.length,
-    completedGoalCount: completedCandidates.length,
+    completedGoalCount: null,
+    completionTruth: 'unknown',
+    completionBoundary: 'Legacy source merge candidates are observations, not verified live goal completion.',
+    sourceCompletionCandidateCount: sourceCompletionCandidates.length,
+    sourceCompletionIdentityUnprovenCount,
+    postMergePendingCandidateCount: postMergePendingCandidates.length,
+    sourceCompletionCandidates,
+    postMergePendingCandidates,
     activeProofLane,
     queuedCandidates,
     blockedCandidates,

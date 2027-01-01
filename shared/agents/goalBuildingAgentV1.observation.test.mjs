@@ -32,6 +32,9 @@ function certificate(overrides = {}) {
     expectedHead: head,
     protectedMainHead: head,
     installedMainHead: head,
+    state: 'GOAL_BUILDING_100_PERCENT_PROVEN',
+    programmeMode: activeMissions.length === 0 && overrides.eligibleQueuedGoalCount === 0
+      ? 'IDLE_NO_ELIGIBLE_WORK' : 'ACTIVE_PROGRESS_PROVEN',
     isActuallyBuilding: true,
     activeMissionCount: activeMissions.length,
     productiveMissionCount: activeMissions.length,
@@ -40,6 +43,7 @@ function certificate(overrides = {}) {
     evidenceProblems: [],
     blockingReasons: [],
     degradedReasons: [],
+    blockers: [],
     operatorActionRequired: false,
     operatorActionTarget: '',
     nextAction: 'Continue the current scheduler-authorized goal and publish the next durable progress receipt.',
@@ -611,5 +615,92 @@ test('a READY worker cannot certify active building in source-only or physical r
         : surface),
     });
     assert.equal(executing.isActuallyBuilding, true, 'unchanged current RUNNING proof stays eligible');
+  }
+});
+
+test('an idle worker cannot turn malformed or absent programme inventory into a proven empty queue', () => {
+  const idle=runningBeacon({workerState:'MISSION_WORKER_TICK_PASS',activeTaskId:'',activeReceiptId:'',executionPhase:''});
+  const empty={isActuallyBuilding:false,activeMissions:[],activeMissionCount:0,productiveMissionCount:0,eligibleQueuedGoalCount:0};
+  const valid=certificate(empty);
+  for(const [label,cert] of [
+    ['missing certificate',{expectedHead:head}],
+    ['missing queue',{...valid,eligibleQueuedGoalCount:undefined}],
+    ['string queue',{...valid,eligibleQueuedGoalCount:'0'}],
+    ['negative queue',{...valid,eligibleQueuedGoalCount:-1}],
+    ['missing active list',{...valid,activeMissions:undefined}],
+    ['invalid active count',{...valid,activeMissionCount:'0'}],
+    ['invalid productive count',{...valid,productiveMissionCount:null}],
+    ['contradictory building',{...valid,isActuallyBuilding:true}],
+    ['absent blockers list',{...valid,blockers:undefined}],
+    ['missing operator state',{...valid,operatorActionRequired:undefined}],
+    ['safe hold',{...valid,programmeMode:'SAFE_HOLD'}],
+    ['invalid programme proof',{...valid,evidenceProblems:['eligible-queued-goal-count-invalid']}],
+  ]){
+    const result=projectGoalBuildingRuntimeTruth({certificate:cert,workerBeacon:idle,nowMs});
+    assert.equal(result.state,GOAL_BUILDING_RUNTIME_STATES.UNKNOWN,label);
+    assert.equal(result.buildingProven,false,label);assert.ok(result.blocker,label);
+  }
+  const current=projectGoalBuildingRuntimeTruth({certificate:valid,workerBeacon:idle,nowMs});
+  assert.equal(current.state,GOAL_BUILDING_RUNTIME_STATES.IDLE);assert.equal(current.blocker,'');
+});
+
+test('idle worker preserves actual programme holds rather than clearing them',()=>{
+  const idle=runningBeacon({workerState:'MISSION_WORKER_TICK_PASS',activeTaskId:'',activeReceiptId:'',executionPhase:''});
+  const empty={isActuallyBuilding:false,activeMissions:[],activeMissionCount:0,productiveMissionCount:0,eligibleQueuedGoalCount:0};
+  for(const extra of [
+    {blockingReasons:['programme-owner-hold']},
+    {operatorActionRequired:true,operatorActionTarget:'Current owner approval required'},
+    {blockers:[{blockerId:'existing-review-hold',route:'REQUEST_QUALIFIED_REVIEW_OR_PROOF',missionId:'mission-held',goalId:'goal-held'}]},
+  ]){
+    const observed=projectGoalBuildingRuntimeTruth({certificate:certificate({...empty,...extra}),workerBeacon:idle,nowMs});
+    assert.equal(observed.state,GOAL_BUILDING_RUNTIME_STATES.BLOCKED);
+    assert.ok(observed.blocker);assert.equal(observed.buildingProven,false);
+  }
+});
+
+test('canonical evaluator missing eligible queue remains UNKNOWN under a fresh idle worker',()=>{
+  const surfaces=[
+    {id:'sourceSync',state:'SYNC_NO_CHANGE'},{id:'scheduler',state:'ACTIVE'},{id:'continuityController',state:'ACTIVE'},
+    {id:'missionWorker',state:'READY'},{id:'providerRouter',state:'ROUTING'},{id:'proofRoute',state:'READY'},
+    {id:'reviewRoute',state:'READY'},{id:'statusFabric',state:'READY'},
+  ].map(s=>({...s,head,observedAtUtc:'2026-08-28T09:29:55.000Z',blocker:''}));
+  const input={expectedHead:head,protectedMainHead:head,installedMainHead:head,physicalExecutionRequired:false,surfaces,
+    programme:{activeMissions:[],qualifiedCapacity:1,idleQualifiedCapacity:1},blockers:[],operatorAction:{required:false,target:''},validationOptions:{nowMs}};
+  const cert=evaluateGoalBuildingProgramme(input);
+  assert.equal(cert.eligibleQueuedGoalCount,0);
+  assert.ok(cert.evidenceProblems.includes('eligible-queued-goal-count-invalid'));
+  assert.equal(cert.programmeMode,'SAFE_HOLD');
+  const idle=runningBeacon({workerState:'MISSION_WORKER_TICK_PASS',activeTaskId:'',activeReceiptId:'',executionPhase:''});
+  const invalid=projectGoalBuildingRuntimeTruth({certificate:cert,workerBeacon:idle,nowMs});
+  assert.equal(invalid.state,GOAL_BUILDING_RUNTIME_STATES.UNKNOWN);
+  assert.match(invalid.blocker,/eligible-queued-goal-count-invalid/);
+  const valid=evaluateGoalBuildingProgramme({...input,programme:{...input.programme,eligibleQueuedGoalCount:0}});
+  const observed=projectGoalBuildingRuntimeTruth({certificate:valid,workerBeacon:idle,nowMs});
+  assert.equal(observed.state,GOAL_BUILDING_RUNTIME_STATES.IDLE);
+  assert.equal(observed.buildingProven,false);
+});
+
+test('idle worker does not erase explicit programme state/mode contradictions',()=>{
+  const idle=runningBeacon({workerState:'MISSION_WORKER_TICK_PASS',activeTaskId:'',activeReceiptId:'',executionPhase:''});
+  const empty=certificate({isActuallyBuilding:false,activeMissions:[],activeMissionCount:0,productiveMissionCount:0,eligibleQueuedGoalCount:0});
+  for(const extra of [
+    {state:'BLOCKED'},{state:'GOAL_BUILDING_BLOCKED'},{programmeMode:'BLOCKED'},
+  ]){
+    const observed=projectGoalBuildingRuntimeTruth({certificate:{...empty,...extra},workerBeacon:idle,nowMs});
+    assert.equal(observed.state,GOAL_BUILDING_RUNTIME_STATES.BLOCKED);assert.ok(observed.blocker);
+  }
+  for(const extra of [
+    {programmeMode:'GOVERNED_WAIT'},{programmeMode:'ACTIVE_PROGRESS_PROVEN'},{programmeMode:'ACTIVE_PROGRESS_NOT_PROVEN'},
+    {programmeMode:'SAFE_HOLD'},{state:'SAFE_HOLD'},{state:undefined},{programmeMode:undefined},
+    {state:'IDLE'},{state:[]},{state:' GOAL_BUILDING_100_PERCENT_PROVEN'},{programmeMode:''},
+    {programmeMode:['IDLE_NO_ELIGIBLE_WORK']},
+  ]){
+    const observed=projectGoalBuildingRuntimeTruth({certificate:{...empty,...extra},workerBeacon:idle,nowMs});
+    assert.equal(observed.state,GOAL_BUILDING_RUNTIME_STATES.UNKNOWN,JSON.stringify(extra));assert.ok(observed.blocker);
+    assert.equal(observed.buildingProven,false);
+  }
+  for(const state of ['GOAL_BUILDING_100_PERCENT_PROVEN','GOAL_BUILDING_DEGRADED']){
+    const observed=projectGoalBuildingRuntimeTruth({certificate:{...empty,state},workerBeacon:idle,nowMs});
+    assert.equal(observed.state,GOAL_BUILDING_RUNTIME_STATES.IDLE);
   }
 });

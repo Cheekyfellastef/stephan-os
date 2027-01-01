@@ -908,3 +908,65 @@ test('reject foreign session keys and contradictory same-run terminals before di
     host.close();
   }
 });
+
+test('native engineering terminal and execution proof require distinct observed message identities',async()=>{
+  const {nativeExecutionObservation}=await import('./sharedWorkspaceEngineeringContinuationV1.mjs');
+  const runId='regular-chat-'+fingerprint([source.key,source.id,a.requestId]);
+  const body='Synthetic instruction';
+  const facts={target:source,requestId:a.requestId,instructionHash:fingerprint(body)};
+  const user={role:'user',content:'ChatGPT bridge conversational message (request '+encodeURIComponent(a.requestId)+'; no new operator approval).\n'+body,
+    __openclaw:{id:'input',idempotencyKey:runId+':user'}};
+  const final={role:'assistant',provider:'ollama',stopReason:'stop',__openclaw:{runId,id:'answer'}};
+  const pickup={role:'assistant',provider:'ollama',stopReason:'toolUse',__openclaw:{runId,id:'pickup'},
+    content:[{type:'toolCall',id:'call',name:'test-tool'}]};
+  const executed={role:'toolResult',isError:false,toolCallId:'call',toolName:'test-tool',__openclaw:{runId,id:'executed'}};
+  const copyId=(record,id)=>({...record,__openclaw:{...record.__openclaw,id}});
+  const other=id=>({role:'assistant',provider:'ollama',stopReason:'stop',__openclaw:{runId:'unrelated-run',id}});
+  const history=messages=>({sessionId:source.id,sessionKey:source.key,messages});
+  const terminal=messages=>nativeEngineeringObservation({...a,runId},history(messages));
+  const execution=messages=>nativeExecutionObservation(facts,history(messages));
+  assert.equal(terminal([user,pickup,executed,final]).messageId,'answer');
+  assert.equal(terminal([{role:'assistant'},user,final]).messageId,'answer');
+  for(const rows of [[user,copyId(final,'input')],[other('answer'),user,final],
+    [other('input'),user,final],[user,copyId(executed,'answer'),final]])
+    assert.equal(terminal(rows),null);
+  const positive=execution([user,pickup,executed,final]);
+  assert.equal(positive.inputId,'input');assert.equal(positive.pickupId,'pickup');
+  assert.equal(positive.executionId,'executed');
+  assert.equal(execution([user]).inputId,'input');
+  assert.equal(execution([user,pickup]).pickupId,'pickup');
+  assert.equal(execution([user,pickup,{...executed,isError:true}]).executionId,undefined);
+  for(const rows of [[user,copyId(pickup,'input'),executed],[user,pickup,copyId(executed,'pickup')],
+    [user,pickup,copyId(executed,'input')],[other('executed'),user,pickup,executed],
+    [other('input'),user,pickup,executed],[user,pickup,executed,other('pickup')]])
+    assert.equal(execution(rows),null);
+});
+
+test('native reconciliation checks the full observed page before terminal or pending classification',async()=>{
+  const {bindNativeEngineeringContinuationV1}=await import('./sharedWorkspaceEngineeringContinuationV1.mjs');
+  const runId='regular-chat-'+fingerprint([source.key,source.id,a.requestId]);
+  const attempt={...a,runId};
+  const user={role:'user',__openclaw:{id:'input',idempotencyKey:runId+':user'}};
+  const final={role:'assistant',provider:'ollama',stopReason:'stop',__openclaw:{runId,id:'answer'}};
+  const pickup={role:'assistant',provider:'ollama',stopReason:'toolUse',__openclaw:{runId,id:'pickup'}};
+  const other=id=>({role:'assistant',provider:'ollama',stopReason:'stop',__openclaw:{runId:'other',id}});
+  const copyId=(record,id)=>({...record,__openclaw:{...record.__openclaw,id}});
+  async function witness(messages,pending=false){
+    let stops=0;
+    const history={sessionId:source.id,sessionKey:source.key,messages};
+    const client={request:(method,p)=>method==='chat.history'?history:{subscribed:true,key:p.key}};
+    const router={read:()=>({state:pending?'PENDING':'COMPLETED',accepted:true,runId,
+      requestId:a.requestId,replyMessageIds:['answer']}),send:assert.fail};
+    const owner={attempts:()=>[attempt],qualify:assert.fail,evaluate:assert.fail,admitChild:assert.fail,reconcile:assert.fail,
+      stopEvidence:()=>{stops++;return pending?null:{terminal:'FAILED'};}};
+    const host=bindNativeEngineeringContinuationV1({root:'/synthetic-unused',client,owner,router});
+    try{assert.equal((await host.onHelloOk())[0].value.status,'RECONCILE');return stops;}
+    finally{host.close();}
+  }
+  assert.equal(await witness([user,final,other('unrelated')]),1);
+  for(const id of ['input','answer'])assert.equal(await witness([user,final,other(id)]),0);
+  assert.equal(await witness([user],true),1);
+  assert.equal(await witness([user,pickup],true),1);
+  for(const rows of [[other('input'),user],[user,copyId(pickup,'input')],[other('pickup'),user,pickup]])
+    assert.equal(await witness(rows,true),0);
+});
