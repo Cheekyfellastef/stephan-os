@@ -924,11 +924,20 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   const cubeSolid={Position:buffer(new Float32Array()),Color:buffer(new Float32Array()),
     Normal:buffer(new Float32Array()),Emission:buffer(new Float32Array())};
   const cubeLines={Position:buffer(new Float32Array()),Color:buffer(new Float32Array())};
+  // The six parts already contain Float32Array values. Copy directly into the
+  // final batch rather than expanding and flattening transient JavaScript arrays.
+  // Preserve the old conversion for malformed NaN data, including payload bits.
+  function combineCubeFloatParts(parts,key) {
+    for(const part of parts){const values=part[key];for(let i=0;i<values.length;i++)if(Number.isNaN(values[i]))return new Float32Array(parts.flatMap(p=>Array.from(p[key])));}
+    const merged=new Float32Array(parts.reduce((sum,part)=>sum+part[key].length,0));
+    let offset=0;for(const part of parts){const values=part[key];merged.set(values,offset);offset+=values.length;}
+    return merged;
+  }
   function updateCube(state) {
     const states=state?.cubes??(state?[state]:HOLODECK_CUBES.map(c=>({...c,position:c.center})));
     const parts=states.map((cube,i)=>createHolodeckCubeGeometry({...cube,frameRateSample:state?.frameRateSample,pointers:i===0?state?.pointers:[]}));
     const g=Object.fromEntries(['positions','colors','solidPositions','solidColors','normals','emissions']
-      .map(key=>[key,new Float32Array(parts.flatMap(part=>Array.from(part[key])))]));
+      .map(key=>[key,combineCubeFloatParts(parts,key)]));
     g.vertexCount=g.positions.length/3;
     g.groups=states.map((cube,i)=>({position:cube.position,first:i*36,count:36}));
     for(const [batch,fields] of [[cubeSolid,{Position:g.solidPositions,Color:g.solidColors,Normal:g.normals,Emission:g.emissions}],
@@ -993,7 +1002,19 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0.06,0.10,0.14,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT); gl.useProgram(program);
   }
-  function draw(projection,view,cube,hands=null,viewport=null) {
+  // Canopy vertices are immutable. Translation shifts all depths equally;
+  // only an identical finite depth axis may reuse this frame's exact order.
+  // Keep each eye's own upload/draw and never reuse across frames or canted axes.
+  function sortedCanopyIndices(centres,view,cache=null) {
+    const axis=[view[2],view[6],view[10]],valid=axis.every(Number.isFinite);
+    if(valid&&cache?.axis&&axis.every((value,i)=>Object.is(value,cache.axis[i])))return cache.indices;
+    const depth=([x,y,z])=>axis[0]*x+axis[1]*y+axis[2]*z;
+    const order=centres.map((centre,i)=>({i,z:depth(centre)})).sort((a,b)=>a.z-b.z||a.i-b.i);
+    const indices=Uint16Array.from(order.flatMap(({i})=>[3*i,3*i+1,3*i+2]));
+    if(cache){cache.axis=valid?axis:null;cache.indices=valid?indices:null;}
+    return indices;
+  }
+  function draw(projection,view,cube,hands=null,viewport=null,canopyOrderCache=null) {
     const eye=[-view[0]*view[12]-view[1]*view[13]-view[2]*view[14],
       -view[4]*view[12]-view[5]*view[13]-view[6]*view[14],-view[8]*view[12]-view[9]*view[13]-view[10]*view[14]];
     function opaque(){
@@ -1050,9 +1071,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     gl.disable(gl.CULL_FACE);gl.disable(gl.BLEND);gl.depthMask(true);gl.uniform1f(glassLocation,0);
     bind(cubeLines);gl.drawArrays(gl.LINES,0,cube.vertexCount);
     if(canopy){
-      const depth=([x,y,z])=>view[2]*x+view[6]*y+view[10]*z;
-      const order=canopy.centres.map((centre,i)=>({i,z:depth(centre)})).sort((a,b)=>a.z-b.z||a.i-b.i);
-      const indices=Uint16Array.from(order.flatMap(({i})=>[3*i,3*i+1,3*i+2]));
+      const indices=sortedCanopyIndices(canopy.centres,view,canopyOrderCache);
       bind(canopy);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,canopy.index);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.DYNAMIC_DRAW);
       gl.uniform1f(glassLocation,2);gl.enable(gl.BLEND);
@@ -1093,9 +1112,10 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     if(admittedGateExterior)gateExteriorStatus='not-yet-drawn';
     if (!pose) return {poseAvailable:false,viewCount:0};
     const cube=updateCube(state), handBatch=updateVisualHands(hands);
+    const canopyOrderCache=canopy?{}:null;
     for (const view of pose.views) {
       const viewport=layer.getViewport(view); gl.viewport(viewport.x,viewport.y,viewport.width,viewport.height);
-      draw(view.projectionMatrix,navigation?applyHolodeckLocomotionToView(view.transform.inverse.matrix,navigation,locomotionView):view.transform.inverse.matrix,cube,handBatch,[viewport.x,viewport.y,viewport.width,viewport.height]);
+      draw(view.projectionMatrix,navigation?applyHolodeckLocomotionToView(view.transform.inverse.matrix,navigation,locomotionView):view.transform.inverse.matrix,cube,handBatch,[viewport.x,viewport.y,viewport.width,viewport.height],canopyOrderCache);
     }
     return {poseAvailable:true,viewCount:pose.views.length};
   }

@@ -3,6 +3,7 @@ import { getPostSyncOpenClawAdoptionScope, postSyncOpenClawPathSetSha256,
   projectPostSyncOpenClawAdoptionProof } from './postSyncPluginSourceAdoptionV1.mjs';
 import {
   inspectPostSyncRefreshCompletion, collectPostSyncRefreshDebt, resolvePostSyncRefreshDebt,
+  hasUnqualifiedReaderRefreshEvidenceV1,
   POST_SYNC_GOVERNOR_PROOF_SCHEMA,
   projectPostSyncGovernorProof,
   POST_SYNC_SOVEREIGN_RELAY_OBSERVATION_SCHEMA,
@@ -1840,6 +1841,7 @@ export function projectPostSyncRemainingIgnitionObligationsV1(value, expectedHea
 }
 
 function projectPostSyncRemainingIgnitionObligationsFromInertV1(record, expectedHead) {
+  if (hasUnqualifiedReaderRefreshEvidenceV1(record)) return null;
   if (!record || typeof expectedHead !== 'string' || !/^[a-f0-9]{40}$/.test(expectedHead)
     || ![POST_SYNC_REFRESH_SCHEMA, 'shared-agent-workspace-record.v1'].includes(record.schemaVersion)
     || (record.schemaVersion === 'shared-agent-workspace-record.v1'
