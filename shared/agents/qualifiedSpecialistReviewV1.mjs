@@ -1233,8 +1233,8 @@ const mobileInstallEnd=Date.parse('2027-01-01T15:39:56Z');
 const desktopWatchdogInventoryTarget=Object.freeze({
   "prNumber": 3966,
   "branch": "dot/2573-desktop-watchdog-inventory-20270101",
-  "sourceHead": "34dc59c8dfae7d9543611784b485f0bd5f2ec96b",
-  "qualificationBase": "55cb569210e4aee92452320b268121c319deef25",
+  "sourceHead": "bb2990923d81d2e588172937591b7b0b3db1369c",
+  "qualificationBase": "7ca5c3b7f9471f646fc0f042281db50c16dc0b0b",
   "files": [
     "scripts/desktop-commander-watchdog.test.mjs",
     "scripts/windows-launcher-defaults.test.mjs",
@@ -1244,9 +1244,11 @@ const desktopWatchdogInventoryTarget=Object.freeze({
     "scripts/windows/run-desktop-commander-watchdog-hidden.ps1"
   ]
 });
-const desktopWatchdogInventorySubject="#3966 one-time exact Desktop Commander watchdog inventory qualified Windows-authority specialist source review.";
-const desktopWatchdogInventoryStart=Date.parse('2027-01-01T18:46:02Z');
-const desktopWatchdogInventoryEnd=Date.parse('2027-01-02T18:46:02Z');
+// Supersedes the historical one-time review that returned the hosted Windows
+// fixture-registration finding. The old request cannot qualify this material.
+const desktopWatchdogInventorySubject="#3966 one-time exact corrected Desktop Commander watchdog inventory hosted Windows proof qualified Windows-authority specialist source review.";
+const desktopWatchdogInventoryStart=Date.parse('2027-01-01T22:12:58Z');
+const desktopWatchdogInventoryEnd=Date.parse('2027-01-02T22:12:58Z');
 
 const coreFutureAgeTarget=Object.freeze({
   "prNumber": 3950,
@@ -1455,7 +1457,7 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
     if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
         JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
     return ['@codex review','',desktopWatchdogInventorySubject,
-      "Perform a qualified Windows-authority specialist review: Review the complete exact-head diff across all three paths, including unchanged fixed executable and task authority, existing S4U principal, exact Name/CommandLine-only CIM projection and original local match predicates, fail-closed query failure and opaque rows, typed incomplete/null count, complete numeric-zero prerequisite for the unchanged bounded local start, independent before/after observations and complete singleton local-match-only result. Explicitly assess the retained non-atomic observation/start race and limited matcher identity; no authenticated remote connection, process identity, duplicate prevention, actual native adoption or downstream capacity/restore proof is inferred. Verify preserved package version and cross-heal ownership, no added operation/authority, actual hosted PowerShell 5.1 pure fixture and existing Windows WMI matcher/test-host projection proof without raw command-line disclosure. Preserve all original owner, credential and runtime boundaries; historical #2520 wake-ignition scope remains unchanged.",
+      "Perform a qualified Windows-authority specialist review: Review the complete exact-head diff across all three paths, including unchanged fixed executable and task authority, existing S4U principal, exact Name/CommandLine-only CIM projection and original local match predicates, fail-closed query failure and opaque rows, typed incomplete/null count, complete numeric-zero prerequisite for the unchanged bounded local start, independent before/after observations and complete singleton local-match-only result. Explicitly assess the retained non-atomic observation/start race and limited matcher identity; no authenticated remote connection, process identity, duplicate prevention, actual native adoption or downstream capacity/restore proof is inferred. Verify preserved package version and cross-heal ownership, no added operation/authority, actual hosted PowerShell 5.1 pure fixture and existing Windows WMI matcher/test-host projection proof without raw command-line disclosure. Specifically verify the single guarded literal import in the existing Windows launcher test entry registers the unchanged canonical inventory fixture, including all 13 cases and complete-zero/coercion launch predicates, in the maintained powershell51-launcher job. Ubuntu already invokes that fixture directly. No production runner or canonical inventory test change, no workflow edit, no duplicate Ubuntu registration. Assess the corrected current exact head independently; the prior specialist request and its unresolved finding are historical, not usable proof. Preserve all original owner, credential and runtime boundaries; historical #2520 wake-ignition scope remains unchanged.",
       'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
       "Source review only. No live dispatch, process or task start/stop/restart, lock retirement, administrator consent, credential or key access, package installation, approval issuance, native activation, merge or deployment authority."].join('\n');
   }
@@ -1925,12 +1927,12 @@ export async function verifyFirstInstallIntegration(input, readGit) {
           !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
     }
     if (prNumber===3966) {
-      // Exact approved watchdog evidence correction and one direct protected
-      // policy-only successor; not a generic Windows-review permission.
-      const pinnedMain='55cb569210e4aee92452320b268121c319deef25';
-      const pinnedTree='3d906e1ca39a6df6ef593063f74cefee7aef1d17';
+      // Exact corrected hosted Windows test-entry source and one direct protected
+      // policy-only successor; historical first review cannot authorize it.
+      const pinnedMain='7ca5c3b7f9471f646fc0f042281db50c16dc0b0b';
+      const pinnedTree='f605b1121db3e7cdc66a72ede79bf32fbf4c906c';
       if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
-          commits[1].tree?.sha!=='ad4410cba0746b4722f088c0caee6c0c32107e9f' ||
+          commits[1].tree?.sha!=='123a7ac872b6f50b49ba89e2fa467c7e11798084' ||
           commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
           parents?.[0]?.sha!==target.sourceHead ||
           !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
