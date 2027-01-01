@@ -273,14 +273,15 @@ async function collectMeasured({ file, head, check, signal, now = Date.now }) {
     const finalStarted=performance.now();
     const final = await check();
     const finalEnded=performance.now();
-    if (!permitted(final, now()) || signal.aborted || Math.floor(now()/period) !== slot) {
+    const finalAt = now();
+    if (!permitted(final, finalAt) || signal.aborted || Math.floor(finalAt/period) !== slot) {
       // This invocation inserted the reservation. Release only an empty slot
       // so a later eligible tick can resume without deleting saved concepts.
       releaseLegacySlot();
       return 'held';
     }
     const identity = identityFor(idea);
-    const record = { id:'DB-3790-' + slot, createdAt:new Date(now()).toISOString(), head,
+    const record = { id:'DB-3790-' + slot, createdAt:new Date(finalAt).toISOString(), head,
       source, category, status:'concept', ...idea };
     try{
       const commitStarted=performance.now();
