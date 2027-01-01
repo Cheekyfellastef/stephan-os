@@ -8,6 +8,48 @@ import { buildSovereignMeterIndependenceSeedV1 } from '../runtime/sovereignMeter
 import { buildFullSovereigntySeedV1 } from '../runtime/fullSovereigntySeedV1.mjs';
 import { buildGoalConveyorFleetCareSeedV1 } from '../runtime/goalConveyorFleetCareSeedV1.mjs';
 
+// Portfolio intent and proof requirements only. This seed cannot promote a build.
+export const LAST_WORKING_STEPHANOS_SEED_V1 = Object.freeze({
+  schemaVersion: 'stephanos.last-working-stephanos-seed.v1',
+  missionId: 'last-working-stephanos',
+  issueRef: '#3620',
+  title: 'Last Working Stephanos',
+  seedKind: 'persistent-last-working-build-continuity',
+  persistent: true,
+  northStar: 'A bad update must not interrupt normal access to the last verified working Stephanos. Keep work and settings intact, without asking the operator to switch branches or run recovery commands.',
+  operatingLoop: Object.freeze([
+    'RECORD_LAST_GOOD', 'STAGE_CANDIDATE', 'PROVE_OR_ISOLATE',
+    'KEEP_ENTRY_AVAILABLE', 'VERIFY_STATE_CONTINUITY', 'REPEAT',
+  ]),
+  growthRungs: Object.freeze([
+    'INVENTORY_LAST_WORKING_BUILDS',
+    'EXACT_LAST_GOOD_AND_STATE_COMPATIBILITY_PROVEN',
+    'BAD_UPDATE_FALLBACK_WITHOUT_OPERATOR_ACTION_PROVEN',
+    'WORK_SETTINGS_AND_PENDING_ACTIONS_PRESERVED',
+    'HEALTHY_PROMOTION_AND_RESTART_CONTINUITY_PROVEN',
+  ]),
+  existingOwnerIssueRefs: Object.freeze(['#1281', '#1814', '#2867', '#2898', '#2964']),
+  growthContract: Object.freeze({
+    normalEntryMustKeepLastVerifiedWorkingBuildAvailable: true,
+    independentExactBuildProofRequired: true,
+    failedCandidateMustNotReplaceLastGood: true,
+    preserveWorkSettingsAndPendingActions: true,
+    incompatibleStateNeverDowngradedOrWritten: true,
+    limitedReadOnlyModeMustBeExplicit: true,
+    failedUpdateAndRestartProofRequired: true,
+  }),
+  authority: Object.freeze({
+    protectedApprovalsPreserved: true,
+    sourceMutationAllowedBySeed: false,
+    runtimeMutationAllowedBySeed: false,
+    mergeAllowedBySeed: false,
+    deploymentAllowedBySeed: false,
+    dataRollbackAllowedBySeed: false,
+    duplicateRegistryAllowed: false,
+  }),
+  bootstrapStage: 'SEEDED',
+});
+
 export const SEED_GARDEN_PROJECTION_SCHEMA_V1 = 'stephanos.seed-garden-projection.v1';
 
 function text(value, fallback = '') {
@@ -125,6 +167,17 @@ function buildHighLevelFlywheelSeedsV1() {
       growthRungs: fleetCare.growthRungs,
       canonicalOwnerGoals: fleetCare.canonicalOwnerGoals,
       source: 'shared/runtime/goalConveyorFleetCareSeedV1.mjs',
+    }),
+    Object.freeze({
+      seedId: LAST_WORKING_STEPHANOS_SEED_V1.missionId,
+      title: LAST_WORKING_STEPHANOS_SEED_V1.title,
+      seedKind: LAST_WORKING_STEPHANOS_SEED_V1.seedKind,
+      issue: LAST_WORKING_STEPHANOS_SEED_V1.issueRef,
+      northStar: LAST_WORKING_STEPHANOS_SEED_V1.northStar,
+      operatingLoop: LAST_WORKING_STEPHANOS_SEED_V1.operatingLoop,
+      growthRungs: LAST_WORKING_STEPHANOS_SEED_V1.growthRungs,
+      existingOwnerIssueRefs: LAST_WORKING_STEPHANOS_SEED_V1.existingOwnerIssueRefs,
+      source: 'shared/project/seedGardenProjectionV1.mjs',
     }),
   ]);
 }
