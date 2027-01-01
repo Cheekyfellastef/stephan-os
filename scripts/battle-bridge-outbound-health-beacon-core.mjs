@@ -505,6 +505,68 @@ export function projectBeaconStatus(record, spec, nowMs = Date.now(), expectedHe
   });
 }
 
+// The fixed Core status is the writer's self-report, not a native process or
+// lock-ownership witness. Never use the generic service/publication aliases
+// (including desired head) as proof of this writer's observed identity/time.
+function coreAutonomyOwn(record, field) {
+  const descriptor = Object.getOwnPropertyDescriptor(record, field);
+  return descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
+}
+
+function coreAutonomyStatusCode(value) {
+  return typeof value === 'string' ? safeStatusCode(value) : '';
+}
+
+function coreAutonomyCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function coreAutonomyText(value, limit) {
+  return typeof value === 'string' ? text(value, limit) : '';
+}
+
+function coreAutonomySha(value) {
+  return typeof value === 'string' && value.length === 40 && SHA.test(value) ? value : '';
+}
+
+function coreAutonomyHeartbeatMs(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return Number.NaN;
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return Number.NaN;
+  return new Date(ms).toISOString() === (value.length === 20 ? value.slice(0, -1) + '.000Z' : value) ? ms : Number.NaN;
+}
+
+function coreAutonomyObservedIdentity(record) {
+  const identity = {
+    schemaVersion: 'shared-agent-workspace-record.v1',
+    kind: 'stephanos.shared_workspace.status',
+    statusId: 'stephanos-core-daemon-current',
+    participantId: 'stephanos-core',
+  };
+  // Historical schema-less fixtures retain actual owned source/heartbeat.
+  // A supplied canonical record identity must be internally consistent.
+  if (Object.keys(identity).some(field => Object.hasOwn(record, field))
+      && Object.entries(identity).some(([field, value]) => coreAutonomyOwn(record, field) !== value)) return '';
+  const head = coreAutonomySha(coreAutonomyOwn(record, 'sourceHead'));
+  if (!head) return '';
+  for (const field of ['localHeadAfter', 'localHead', 'headSha', 'afterHead', 'currentHead']) {
+    if (!Object.hasOwn(record, field)) continue;
+    const alias = coreAutonomyOwn(record, field);
+    if (alias !== '' && alias !== head) return '';
+  }
+  return head;
+}
+
+function coreAutonomyObservedHeartbeat(record) {
+  const ms = coreAutonomyHeartbeatMs(coreAutonomyOwn(record, 'heartbeatAtUtc'));
+  if (!Number.isFinite(ms)) return Number.NaN;
+  if (Object.hasOwn(record, 'timestampUtc')
+      && coreAutonomyHeartbeatMs(coreAutonomyOwn(record, 'timestampUtc')) !== ms) return Number.NaN;
+  // A canonical status producer owns both timestamps for the same heartbeat.
+  if (Object.hasOwn(record, 'schemaVersion') && !Object.hasOwn(record, 'timestampUtc')) return Number.NaN;
+  return ms;
+}
+
 export function projectAutonomyFacts(record = {}, { nowMs = Date.now(), expectedHead = '' } = {}) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) {
     return Object.freeze({
@@ -515,6 +577,9 @@ export function projectAutonomyFacts(record = {}, { nowMs = Date.now(), expected
       head: '',
       exactHeadMatch: false,
       daemonHealthy: false,
+      reportedDaemonHealthy: false,
+      nativeWriterProven: false,
+      daemonHealthEvidenceClass: 'MISSING_SELF_REPORT',
       flywheelCycleRunning: false,
       flywheelLastStatus: '',
       flywheelLastAction: '',
@@ -537,17 +602,29 @@ export function projectAutonomyFacts(record = {}, { nowMs = Date.now(), expected
       blocker: 'CORE_STATUS_MISSING',
     });
   }
-  const observedAtUtc = recordObservedAt(record);
-  const observedMs = Date.parse(observedAtUtc);
-  const futureDated = Number.isFinite(observedMs) && observedMs - nowMs > 60_000;
-  const ageMs = Number.isFinite(observedMs) && !futureDated ? Math.max(0, nowMs - observedMs) : null;
-  const head = recordHead(record);
-  const expected = safeSha(expectedHead);
-  const daemonHealthy = record.daemonHealthy === true;
+  const observedMs = coreAutonomyObservedHeartbeat(record);
+  const observedAtUtc = Number.isFinite(observedMs) ? new Date(observedMs).toISOString() : '';
+  const clockValid = Number.isFinite(nowMs);
+  const futureDated = clockValid && Number.isFinite(observedMs) && observedMs - nowMs > 60_000;
+  const ageMs = clockValid && Number.isFinite(observedMs) && !futureDated ? Math.max(0, nowMs - observedMs) : null;
+  const head = coreAutonomyObservedIdentity(record);
+  const expected = coreAutonomySha(expectedHead);
+  const reportedDaemonHealthy = coreAutonomyOwn(record, 'daemonHealthy') === true;
   const fresh = !futureDated && ageMs !== null && ageMs <= 60_000;
   const exactHeadMatch = Boolean(expected && head && expected === head);
-  const state = daemonHealthy && fresh && exactHeadMatch ? 'CURRENT' : (!fresh ? 'STALE' : (!exactHeadMatch ? 'HEAD_MISMATCH' : 'UNHEALTHY'));
-  const safeCount = (value) => numericCount(value);
+  const readiness = coreAutonomyOwn(record, 'readiness');
+  const canonical = Object.hasOwn(record, 'schemaVersion');
+  const hasStatus = Object.hasOwn(record, 'status');
+  const readinessCurrent = Object.hasOwn(record, 'readiness')
+    ? ['READY', 'DEGRADED'].includes(readiness)
+      && (hasStatus ? coreAutonomyOwn(record, 'status') === readiness : !canonical)
+    : !canonical && !hasStatus;
+  const daemonHealthy = reportedDaemonHealthy && fresh && exactHeadMatch && readinessCurrent;
+  const state = daemonHealthy ? 'CURRENT' : (!fresh ? 'STALE' : (!exactHeadMatch ? 'HEAD_MISMATCH' : 'UNHEALTHY'));
+  const field = (key) => coreAutonomyOwn(record, key);
+  const safeCount = coreAutonomyCount;
+  const reportedBlocker = ['octopusSelfHealLastBlocker', 'refillBlocker', 'flywheelLastError']
+    .map(key => coreAutonomyText(field(key), 160)).find(Boolean) || '';
   return Object.freeze({
     observed: true,
     state,
@@ -556,41 +633,108 @@ export function projectAutonomyFacts(record = {}, { nowMs = Date.now(), expected
     head,
     exactHeadMatch,
     daemonHealthy,
-    flywheelCycleRunning: record.flywheelCycleRunning === true,
-    flywheelLastStatus: safeStatusCode(record.flywheelLastStatus),
-    flywheelLastAction: safeStatusCode(record.flywheelLastAction),
-    flywheelLastBlockerCount: safeCount(record.flywheelLastBlockerCount),
-    octopusBuildVerdict: safeStatusCode(record.octopusBuildVerdict),
-    octopusNeedsRepair: record.octopusNeedsRepair === true,
-    octopusMaterialActionsLastCycle: safeCount(record.octopusMaterialActionsLastCycle),
-    octopusEligibleWorkRemaining: safeCount(record.octopusEligibleWorkRemaining),
-    octopusProvenSafeFreeLanes: safeCount(record.octopusProvenSafeFreeLanes),
-    octopusSelfHealAttemptCount: safeCount(record.octopusSelfHealAttemptCount),
-    octopusSelfHealLastVerdict: safeStatusCode(record.octopusSelfHealLastVerdict),
-    octopusSelfHealLastBlocker: safeStatusCode(record.octopusSelfHealLastBlocker),
-    octopusSelfHealControlPlaneEscalationCount: safeCount(record.octopusSelfHealControlPlaneEscalationCount),
-    refillFinalVerdict: safeStatusCode(record.refillFinalVerdict),
-    refillSafeEligibleWorkRemaining: safeCount(record.refillSafeEligibleWorkRemaining),
-    refillMaterialActionsSucceeded: safeCount(record.refillMaterialActionsSucceeded),
-    logicalLaneTruth: safeStatusCode(record.logicalLaneTruth),
-    logicalActiveLaneCount: safeCount(record.logicalActiveLaneCount),
-    logicalSelectedForAdmissionCount: safeCount(record.logicalSelectedForAdmissionCount),
-    blocker: futureDated
-      ? 'CORE_STATUS_FUTURE_DATED'
-      : text(record.octopusSelfHealLastBlocker || record.refillBlocker || record.flywheelLastError || '', 160),
+    reportedDaemonHealthy,
+    nativeWriterProven: false,
+    daemonHealthEvidenceClass: !head || !clockValid || !Number.isFinite(observedMs) || futureDated
+      ? 'UNPROVEN_SELF_REPORT'
+      : fresh && exactHeadMatch ? 'CURRENT_SELF_REPORT_ONLY' : 'HISTORICAL_SELF_REPORT_ONLY',
+    flywheelCycleRunning: field('flywheelCycleRunning') === true,
+    flywheelLastStatus: coreAutonomyStatusCode(field('flywheelLastStatus')),
+    flywheelLastAction: coreAutonomyStatusCode(field('flywheelLastAction')),
+    flywheelLastBlockerCount: safeCount(field('flywheelLastBlockerCount')),
+    octopusBuildVerdict: coreAutonomyStatusCode(field('octopusBuildVerdict')),
+    octopusNeedsRepair: field('octopusNeedsRepair') === true,
+    octopusMaterialActionsLastCycle: safeCount(field('octopusMaterialActionsLastCycle')),
+    octopusEligibleWorkRemaining: safeCount(field('octopusEligibleWorkRemaining')),
+    octopusProvenSafeFreeLanes: safeCount(field('octopusProvenSafeFreeLanes')),
+    octopusSelfHealAttemptCount: safeCount(field('octopusSelfHealAttemptCount')),
+    octopusSelfHealLastVerdict: coreAutonomyStatusCode(field('octopusSelfHealLastVerdict')),
+    octopusSelfHealLastBlocker: coreAutonomyStatusCode(field('octopusSelfHealLastBlocker')),
+    octopusSelfHealControlPlaneEscalationCount: safeCount(field('octopusSelfHealControlPlaneEscalationCount')),
+    refillFinalVerdict: coreAutonomyStatusCode(field('refillFinalVerdict')),
+    refillSafeEligibleWorkRemaining: safeCount(field('refillSafeEligibleWorkRemaining')),
+    refillMaterialActionsSucceeded: safeCount(field('refillMaterialActionsSucceeded')),
+    logicalLaneTruth: coreAutonomyStatusCode(field('logicalLaneTruth')),
+    logicalActiveLaneCount: safeCount(field('logicalActiveLaneCount')),
+    logicalSelectedForAdmissionCount: safeCount(field('logicalSelectedForAdmissionCount')),
+    blocker: futureDated ? 'CORE_STATUS_FUTURE_DATED'
+      : (!clockValid || !Number.isFinite(observedMs)) ? 'CORE_STATUS_HEARTBEAT_UNPROVEN'
+      : !fresh ? 'CORE_STATUS_STALE'
+      : (!head || !expected) ? 'CORE_STATUS_SOURCE_IDENTITY_UNPROVEN'
+      : !exactHeadMatch ? 'CORE_STATUS_HEAD_MISMATCH'
+      : !readinessCurrent ? 'CORE_STATUS_READINESS_UNPROVEN'
+      : reportedBlocker,
   });
 }
 
-function commandExpiryUtc(comment = {}) {
-  const body = String(comment?.body || '');
-  const match = body.match(/```stephanos-battle-bridge-command\s*([\s\S]*?)```/i);
-  if (!match) return '';
-  try {
-    const command = JSON.parse(match[1]);
-    return timestamp(command?.expiresAt);
-  } catch {
-    return '';
+// Bounded historical ingress observation only: this is neither current executor
+// readiness nor permission to admit, extend, or replay a command.
+export const MAILBOX_TERMINAL_INGRESS_CURRENT_MAX_AGE_MS = 5 * 60 * 1000;
+export const MAILBOX_TERMINAL_INGRESS_OBSERVATION_MAX_AGE_MS = 30 * 60 * 1000;
+
+function ingressTimestampMs(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return Number.NaN;
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return Number.NaN;
+  return new Date(ms).toISOString() === (value.length === 20 ? value.slice(0, -1) + '.000Z' : value) ? ms : Number.NaN;
+}
+
+function ingressCommentTime(comment) {
+  return ingressTimestampMs(comment?.created_at ?? comment?.createdAt);
+}
+
+function ingressCommentContainsTime(comment, eventMs) {
+  const created = comment?.created_at ?? comment?.createdAt;
+  const createdMs = ingressTimestampMs(created);
+  // GitHub REST created_at has whole-second precision; do not mistake the
+  // fractional completion timestamp in that same second for a future event.
+  return Number.isFinite(createdMs) && eventMs <= createdMs + (created.length === 20 ? 999 : 0);
+}
+
+function trustedIngressCommand(comment, command, nowMs) {
+  if (!command || typeof comment?.body !== 'string') return null;
+  const match = comment.body.match(/```stephanos-battle-bridge-command\s*([\s\S]*?)```/i);
+  if (!match) return null;
+  let raw;
+  try { raw = JSON.parse(match[1]); } catch { return null; }
+  if (typeof raw?.requestId !== 'string' || raw.requestId !== command.requestId
+      || raw.issueNumber !== MAILBOX_RECEIPT_GITHUB_ISSUE
+      || typeof raw.expectedHead !== 'string' || !SHA.test(raw.expectedHead)
+      || raw.expectedHead !== command.expectedHead
+      || typeof raw.operation !== 'string' || !/^[A-Z][A-Z0-9_]{2,80}$/.test(raw.operation)) return null;
+  const createdAtMs = ingressCommentTime(comment);
+  const expiresAtMs = ingressTimestampMs(raw.expiresAt);
+  if (!Number.isFinite(createdAtMs) || createdAtMs > nowMs
+      || !Number.isFinite(expiresAtMs) || expiresAtMs <= createdAtMs) return null;
+  return { ...command, operation: raw.operation, createdAtMs, expiresAtMs, commentId: Number(comment?.id || 0) };
+}
+
+function trustedIngressReceipt(comment, receipt, command, nowMs) {
+  if (!receipt || !command || receipt.requestId !== command.requestId
+      || receipt.issueNumber !== MAILBOX_RECEIPT_GITHUB_ISSUE
+      || receipt.expectedHead !== command.expectedHead || receipt.operation !== command.operation
+      || !['ACCEPTED', 'DONE', 'BLOCKED'].includes(receipt.state)) return null;
+  const commentCreatedMs = ingressCommentTime(comment);
+  const acceptedAtMs = ingressTimestampMs(receipt.acceptedAt);
+  if (!Number.isFinite(commentCreatedMs) || commentCreatedMs > nowMs
+      || commentCreatedMs < command.createdAtMs) return null;
+  // The incumbent rejection producer emits BLOCKED with an explicitly empty
+  // acceptedAt. It proves observation/refusal, not successful admission.
+  const rejectedBeforeAcceptance = receipt.state === 'BLOCKED' && receipt.acceptedAt === ''
+    && typeof receipt.blocker === 'string' && /^[A-Z0-9][A-Z0-9._:-]{0,159}$/.test(receipt.blocker);
+  if (!rejectedBeforeAcceptance && (!Number.isFinite(acceptedAtMs)
+      || acceptedAtMs < command.createdAtMs || acceptedAtMs >= command.expiresAtMs
+      || acceptedAtMs > nowMs || !ingressCommentContainsTime(comment, acceptedAtMs))) return null;
+  if (receipt.state === 'ACCEPTED') {
+    // The canonical producer emits an explicitly empty completion field.
+    // A terminal timestamp on an acceptance is contradictory, not ingress proof.
+    if (receipt.completedAt !== '') return null;
+    return { state: receipt.state, acceptedAtMs };
   }
+  const completedAtMs = ingressTimestampMs(receipt.completedAt);
+  if (!Number.isFinite(completedAtMs) || completedAtMs < (rejectedBeforeAcceptance ? command.createdAtMs : acceptedAtMs)
+      || completedAtMs > nowMs || !ingressCommentContainsTime(comment, completedAtMs)) return null;
+  return { state: receipt.state, acceptedAtMs: rejectedBeforeAcceptance ? null : acceptedAtMs, completedAtMs };
 }
 
 export function projectMailboxIngressLiveness(comments = [], {
@@ -599,37 +743,61 @@ export function projectMailboxIngressLiveness(comments = [], {
   now = new Date(),
   graceMs = MAILBOX_INGRESS_GRACE_MS,
 } = {}) {
-  const head = safeSha(sourceHead);
-  if (!head || !Array.isArray(comments)) {
+  const head = typeof sourceHead === 'string' && SHA.test(sourceHead) ? sourceHead : '';
+  const nowMs = now.getTime();
+  if (!head || !Array.isArray(comments) || !Number.isFinite(nowMs)) {
     return Object.freeze({ state: 'UNPROVEN', blocker: 'MAILBOX_INGRESS_OBSERVATION_INVALID', pendingRequestCount: 0 });
   }
-  const nowMs = now.getTime();
-  const receiptKeys = new Set();
+  const commands = [];
+  const commandCounts = new Map();
   for (const comment of comments) {
-    const receipt = extractTrustedMailboxReceiptComment(comment, ownerLogin);
-    const receiptHead = safeSha(receipt?.expectedHead);
-    if (receiptHead === head && ['ACCEPTED', 'DONE', 'BLOCKED'].includes(String(receipt?.state || '').toUpperCase())) {
-      receiptKeys.add(`${String(receipt.requestId)}:${receiptHead}`);
-    }
+    const parsed = extractTrustedMailboxCommandComment(comment, ownerLogin);
+    if (!parsed) continue;
+    commandCounts.set(parsed.requestId, (commandCounts.get(parsed.requestId) || 0) + 1);
+    const command = trustedIngressCommand(comment, parsed, nowMs);
+    if (command && command.expectedHead === head) commands.push(command);
+  }
+  const uniqueCommands = new Map(commands.filter(command => commandCounts.get(command.requestId) === 1)
+    .map(command => [command.requestId, command]));
+  const observedRequests = new Set();
+  const acceptanceByRequest = new Map();
+  const conflictingRequests = new Set();
+  const terminalByRequest = new Map();
+  for (const comment of comments) {
+    let parsed;
+    try { parsed = extractTrustedMailboxReceiptComment(comment, ownerLogin); } catch { continue; }
+    if (!parsed) continue;
+    const receipt = trustedIngressReceipt(comment, parsed, uniqueCommands.get(parsed.requestId), nowMs);
+    if (!receipt) continue;
+    observedRequests.add(parsed.requestId);
+    // Repeated mirrors may agree; a different admission time or a refusal
+    // before acceptance paired with an acceptance cannot prove one request.
+    if (acceptanceByRequest.has(parsed.requestId)
+        && acceptanceByRequest.get(parsed.requestId) !== receipt.acceptedAtMs) conflictingRequests.add(parsed.requestId);
+    else if (!acceptanceByRequest.has(parsed.requestId)) acceptanceByRequest.set(parsed.requestId, receipt.acceptedAtMs);
+    if (receipt.state === 'ACCEPTED') continue;
+    const existing = terminalByRequest.get(parsed.requestId);
+    if (!existing) terminalByRequest.set(parsed.requestId, receipt);
+    else if (existing.state !== receipt.state || existing.acceptedAtMs !== receipt.acceptedAtMs
+        || existing.completedAtMs !== receipt.completedAtMs) terminalByRequest.set(parsed.requestId, { state: 'CONFLICT' });
   }
   const matureCommands = [];
   let validExactHeadCommandCount = 0;
-  for (const comment of comments) {
-    const command = extractTrustedMailboxCommandComment(comment, ownerLogin);
-    if (!command || command.expectedHead !== head) continue;
-    const createdAtUtc = timestamp(comment?.created_at || comment?.createdAt);
-    const expiresAtUtc = commandExpiryUtc(comment);
-    const createdAtMs = Date.parse(createdAtUtc);
-    const expiresAtMs = Date.parse(expiresAtUtc);
-    if (!Number.isFinite(createdAtMs) || !Number.isFinite(expiresAtMs) || expiresAtMs <= createdAtMs || expiresAtMs <= nowMs) continue;
+  let latestLinkedTerminalAtMs = Number.NEGATIVE_INFINITY;
+  for (const command of commands) {
+    const terminal = terminalByRequest.get(command.requestId);
+    if (command.expiresAtMs <= nowMs) {
+      if (!conflictingRequests.has(command.requestId) && terminal && ['DONE', 'BLOCKED'].includes(terminal.state)
+          && nowMs - terminal.completedAtMs <= MAILBOX_TERMINAL_INGRESS_OBSERVATION_MAX_AGE_MS) {
+        latestLinkedTerminalAtMs = Math.max(latestLinkedTerminalAtMs, terminal.completedAtMs);
+      }
+      continue;
+    }
     validExactHeadCommandCount += 1;
-    const ageMs = Math.max(0, nowMs - createdAtMs);
-    if (ageMs > graceMs) {
+    if (nowMs - command.createdAtMs > graceMs) {
       matureCommands.push({
-        requestId: command.requestId,
-        createdAtMs,
-        commentId: Number(comment?.id || 0),
-        hasReceipt: receiptKeys.has(`${command.requestId}:${head}`),
+        ...command,
+        hasReceipt: observedRequests.has(command.requestId) && !conflictingRequests.has(command.requestId) && terminal?.state !== 'CONFLICT',
       });
     }
   }
@@ -647,6 +815,14 @@ export function projectMailboxIngressLiveness(comments = [], {
     });
   }
   if (validExactHeadCommandCount === 0) {
+    if (nowMs - latestLinkedTerminalAtMs <= MAILBOX_TERMINAL_INGRESS_CURRENT_MAX_AGE_MS) return Object.freeze({
+      state: 'OBSERVED', blocker: '', pendingRequestCount: 0,
+      proofKind: 'RECENT_LINKED_TERMINAL_RECEIPT',
+    });
+    if (Number.isFinite(latestLinkedTerminalAtMs)) return Object.freeze({
+      state: 'HISTORICAL_TERMINAL_OBSERVED', blocker: 'MAILBOX_INGRESS_CURRENT_READINESS_UNPROVEN', pendingRequestCount: 0,
+      proofKind: 'HISTORICAL_LINKED_TERMINAL_RECEIPT',
+    });
     return Object.freeze({
       state: 'UNPROVEN',
       blocker: 'MAILBOX_INGRESS_NO_RECENT_EXACT_HEAD_PROOF',
@@ -693,24 +869,30 @@ export function projectMailboxPulseFacts(record = {}) {
 }
 
 function combineMailboxStatus(localStatus, ingressObservation, mailboxPulseFacts = null) {
+  const ingressProof = ((ingressObservation?.state === 'OBSERVED' && ingressObservation.proofKind === 'RECENT_LINKED_TERMINAL_RECEIPT')
+    || (ingressObservation?.state === 'HISTORICAL_TERMINAL_OBSERVED' && ingressObservation.proofKind === 'HISTORICAL_LINKED_TERMINAL_RECEIPT'))
+    ? { ingressProofKind: ingressObservation.proofKind } : {};
   if (!ingressObservation || ingressObservation.state === 'OBSERVED') return Object.freeze({
     ...localStatus,
     ingressState: ingressObservation?.state || 'UNKNOWN',
     ingressBlocker: ingressObservation?.blocker || '',
+    ...ingressProof,
     mailboxPulseFacts: mailboxPulseFacts || projectMailboxPulseFacts(),
   });
   if (localStatus.state === 'STALE' || localStatus.state === 'UNPROVEN' || localStatus.state.includes('BLOCK')) return Object.freeze({
     ...localStatus,
     ingressState: ingressObservation.state,
     ingressBlocker: ingressObservation.blocker,
+    ...ingressProof,
     mailboxPulseFacts: mailboxPulseFacts || projectMailboxPulseFacts(),
   });
   return Object.freeze({
     ...localStatus,
-    state: ingressObservation.state,
+    state: ingressObservation.state === 'HISTORICAL_TERMINAL_OBSERVED' ? 'UNPROVEN' : ingressObservation.state,
     blocker: ingressObservation.blocker,
     ingressState: ingressObservation.state,
     ingressBlocker: ingressObservation.blocker,
+    ...ingressProof,
     mailboxPulseFacts: mailboxPulseFacts || projectMailboxPulseFacts(),
   });
 }
