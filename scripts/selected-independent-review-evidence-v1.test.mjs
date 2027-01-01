@@ -7,6 +7,9 @@ import {buildIndependentReviewArtifact, independentReviewArtifactName} from '../
 import {INDEPENDENT_REVIEW_JOB,INDEPENDENT_REVIEW_WORKFLOW_NAME,INDEPENDENT_REVIEW_WORKFLOW_PATH} from '../shared/agents/operatorMergeApprovalGate.mjs';
 import {independentReviewWorkflowDispatchRunNameV1} from '../shared/agents/independentReviewWorkflowDispatchLaunchReceiptV1.mjs';
 import {PROVENANCE_BOOTSTRAP_PR,PROVENANCE_BOOTSTRAP_BRANCH} from '../shared/agents/operatorPersonalRepositoryProvenanceBootstrapV1.mjs';
+import { readStrictSelectedReviewThroughBoundedFixtureProducerV1 as boundedFixtureRead }
+  from '../tests/fixtures/reviewer/selected-review-pagination-completeness-v1.mjs';
+import { projectSelectedReviewPaginationCompletenessV1 as project } from '../tests/fixtures/reviewer/selected-review-pagination-completeness-v1.mjs';
 
 const ARTIFACT_FILE = 'independent-review-result.json';
 const TEST_CRC32_TABLE = Array.from({ length: 256 }, (_, value) => {
@@ -320,4 +323,138 @@ test('strict exported archive cannot bypass refusal through a caller failure cal
  let legacyFailures=0;
  await assert.rejects(()=>readSelectedReviewArtifactV1(legacy.context,{...legacy.reader,fail:message=>{legacyFailures++;throw Error('legacy callback: '+message)}}),/legacy callback: Independent review artifact archive digest changed/);
  assert.equal(legacyFailures,1);assert.ok(legacy.calls.some(path=>path.endsWith('/zip')));
+});
+
+const OLD_COLLECTION_SOURCE = "async function apiCollection(path, itemKey = null, options = {}) {\n  const separator = path.includes('?') ? '&' : '?';\n  const items = [];\n  let expectedTotal = null;\n  for (let page = 1; page <= MAX_API_PAGES; page += 1) {\n    const payload = await apiJson(`${path}${separator}per_page=100&page=${page}`, options);\n    const pageItems = itemKey ? payload?.[itemKey] : payload;\n    if (!Array.isArray(pageItems)) {\n      fail('GitHub paginated response had an invalid collection.', { path, itemKey, page });\n    }\n    if (itemKey && Number.isSafeInteger(payload?.total_count)) {\n      if (expectedTotal === null) expectedTotal = payload.total_count;\n      if (expectedTotal !== payload.total_count) {\n        fail('GitHub paginated total changed during the bounded read.', { path, page });\n      }\n    }\n    items.push(...pageItems);\n    if (pageItems.length < 100) {\n      if (expectedTotal !== null && expectedTotal !== items.length) {\n        fail('GitHub pagination did not return the declared complete collection.', {\n          path,\n          expectedTotal,\n          observedTotal: items.length,\n        });\n      }\n      return { items, totalCount: expectedTotal ?? items.length };\n    }\n  }\n  fail('GitHub pagination exceeded the bounded maximum.', { path, pages: MAX_API_PAGES });\n}\n\n";
+async function rawPageFixture({ mutatePages, ...opts } = {}) {
+  const f=fixture(opts), runId=f.id.independentReviewWorkflowRunId, attempt=f.id.independentReviewWorkflowRunAttempt;
+  const runPath=prefix+'/actions/runs/'+runId;
+  const defsPath=prefix+'/actions/workflows', jobsPath=runPath+'/attempts/'+attempt+'/jobs?filter=all', artPath=runPath+'/artifacts';
+  const defs=await f.reader.apiCollection(defsPath,'workflows'), jobs=await f.reader.apiCollection(jobsPath,'jobs'),
+    arts=await f.reader.apiCollection(artPath,'artifacts'), rawRun=await f.reader.apiJson(runPath);
+  const specs=[[defsPath,'workflows',defs.items],[jobsPath,'jobs',jobs.items],[artPath,'artifacts',arts.items]];
+  const pages=Object.fromEntries(specs.map(([path,key,items])=>[key,[{total_count:items.length,[key]:items}]]));
+  mutatePages?.(pages);
+  let archiveCalls=0;const calls=[];f.calls.length=0;
+  async function rawJson(path){
+    calls.push(path);
+    if(path===runPath)return structuredClone(rawRun);
+    for(const [base,key] of specs){
+      const sep=base.includes('?')?'&':'?', pre=base+sep+'per_page=100&page=';
+      if(path.startsWith(pre)&&/^[1-9][0-9]*$/.test(path.slice(pre.length))){
+        const page=pages[key][Number(path.slice(pre.length))-1];
+        if(!page)throw Error('synthetic unexpected page');
+        return structuredClone(page);
+      }
+    }
+    throw Error('synthetic unexpected path');
+  }
+  async function rawArchive(path,repo,max){archiveCalls++;return f.reader.apiArtifactArchive(path,repo,max);}
+  const incumbentCollection=Function('apiJson','fail','MAX_API_PAGES',OLD_COLLECTION_SOURCE+';return apiCollection')(rawJson,message=>{throw Error(message)},20);
+  const legacyTransport={apiCollection:incumbentCollection,apiJson:rawJson,apiArtifactArchive:rawArchive};
+  const strictProducer={apiJson:rawJson,apiArtifactArchive:rawArchive};
+  return {id:f.id,legacyTransport,strictProducer,calls,archiveCount:()=>archiveCalls};
+}
+test('bounded synthetic producer uses the same five existing strict read stages and no authority',async()=>{
+ const old=await rawPageFixture(),fresh=await rawPageFixture();
+ const a=await readStrictSelectedIndependentReviewV1(old.id,old.legacyTransport);
+ const b=await boundedFixtureRead(fresh.id,fresh.strictProducer);
+ assert.deepEqual(a.summary,b.summary);assert.equal(old.archiveCount(),1);assert.equal(fresh.archiveCount(),1);
+ assert.deepEqual(fresh.calls,old.calls);
+ for(const key of ['transportAuthenticationVerified','repositoryNumericIdentityVerified','liveSourceTreeVerified','nativeReceiptAuthenticated','approvalGranted','installationAuthority','signingAuthority','mergeAuthority'])
+   assert.equal(b[key],false);
+ assert.equal(b.evidenceOnly,true);
+});
+test('actual strict reader refuses raw pagination omissions that incumbent normalization hides',async()=>{
+ for(const key of ['workflows','jobs','artifacts'])for(const missing of [undefined,null,'1']){
+  const mutatePages=p=>{if(missing===undefined)delete p[key][0].total_count;else p[key][0].total_count=missing;};
+  const old=await rawPageFixture({mutatePages}),fresh=await rawPageFixture({mutatePages});
+  const a=await readStrictSelectedIndependentReviewV1(old.id,old.legacyTransport);assert.equal(a.evidenceOnly,true);
+  assert.equal(old.archiveCount(),1);
+  await assert.rejects(()=>boundedFixtureRead(fresh.id,fresh.strictProducer),/STRICT_FIXTURE_RAW_PAGINATION_HELD/);
+  assert.equal(fresh.archiveCount(),0);
+ }
+});
+test('actual strict read remains held on invalid raw job and dispatch; malformed count aborts without extra page',async()=>{
+ for(const opts of [{mutateJobs:j=>delete j[0].run_attempt},{mutateRun:r=>r.event='workflow_dispatch'}]){
+  const f=await rawPageFixture(opts);await assert.rejects(()=>boundedFixtureRead(f.id,f.strictProducer));
+  assert.equal(f.archiveCount(),0);
+ }
+ const malformed=await rawPageFixture({mutatePages:p=>{p.workflows[0].total_count='1';}});
+ await assert.rejects(()=>boundedFixtureRead(malformed.id,malformed.strictProducer));
+ assert.equal(malformed.calls.length,1);assert.equal(malformed.archiveCount(),0);
+ const invalid=await rawPageFixture();await assert.rejects(()=>boundedFixtureRead({...invalid.id,repository:'other/repo'},invalid.strictProducer));
+ assert.equal(invalid.calls.length,0);assert.equal(invalid.archiveCount(),0);
+});
+
+
+const flags=['transportAuthenticationVerified','producerAuthenticated','archiveRead','archiveVerified',
+  'approvalGranted','signingAuthority','installationAuthority','mergeAuthority','executionAuthority'];
+const keys=['workflows','jobs','artifacts'];
+const rows=(n,start=1)=>Array.from({length:n},(_,i)=>({id:start+i,private:'SYNTHETIC_DO_NOT_COPY'}));
+const page=(key,n,total,start=1)=>({[key]:rows(n,start),total_count:total});
+function inspect(value) {
+  assert.ok(Object.isFrozen(value)); assert.equal(value.evidenceOnly,true);
+  for(const flag of flags)assert.equal(value[flag],false,flag);
+  assert.doesNotMatch(JSON.stringify(value),/SYNTHETIC_DO_NOT_COPY|total_count/);
+  return value;
+}
+const hold=(key,pages,reason)=>{const r=inspect(project(key,pages));assert.equal(r.state,'PAGINATION_COMPLETENESS_HELD');assert.equal(r.reason,reason);};
+const accept=(key,pages,count)=>{const r=inspect(project(key,pages));assert.equal(r.state,'PAGINATION_STRUCTURALLY_COMPLETE_WITHOUT_AUTHORITY');assert.equal(r.declaredTotalCount,count);assert.equal(r.observedItemCount,count);assert.equal(r.distinctItemCount,count);assert.equal(r.pageCount,pages.length);};
+
+for(const key of keys){
+  test(key+' exact complete pages and existing terminal boundary',()=>{
+    accept(key,[page(key,0,0)],0);
+    accept(key,[page(key,1,1)],1);
+    accept(key,[page(key,99,99)],99);
+    accept(key,[page(key,100,100),page(key,0,100,101)],100);
+    accept(key,[page(key,100,101),page(key,1,101,101)],101);
+    const last19=Array.from({length:19},(_,i)=>page(key,100,1999,1+i*100));
+    accept(key,[...last19,page(key,99,1999,1901)],1999);
+    hold(key,[page(key,100,100)],'TERMINAL_SHORT_PAGE_UNPROVEN');
+    hold(key,Array.from({length:20},(_,i)=>page(key,100,2000,1+i*100)),'TERMINAL_SHORT_PAGE_UNPROVEN');
+  });
+  test(key+' missing or changed exact raw count never proves completeness',()=>{
+    for(const v of [undefined,null,'1',1.5,-1,Number.MAX_SAFE_INTEGER,NaN,Infinity]){
+      const p=page(key,1,1);if(v===undefined)delete p.total_count;else p.total_count=v;
+      hold(key,[p],'DECLARED_TOTAL_UNPROVEN');
+    }
+    const later=page(key,1,101,101);delete later.total_count;
+    hold(key,[page(key,100,101),later],'DECLARED_TOTAL_UNPROVEN');
+    hold(key,[page(key,100,101),page(key,1,102,101)],'DECLARED_TOTAL_CHANGED');
+    hold(key,[page(key,1,0)],'DECLARED_TOTAL_MISMATCH');
+    hold(key,[page(key,1,2)],'DECLARED_TOTAL_MISMATCH');
+    hold(key,[page(key,1,1),page(key,0,1,2)],'TRAILING_PAGE_AFTER_TERMINAL');
+  });
+  test(key+' item identity and bounds cannot be supplied by malformed or duplicate page',()=>{
+    hold(key,[page(key,101,101)],'ITEM_SHAPE_OR_BOUND');
+    hold(key,[],'PAGE_SHAPE_OR_BOUND');
+    hold(key,Array.from({length:21},()=>page(key,0,0)),'PAGE_SHAPE_OR_BOUND');
+    hold(key,new Array(1),'PAGE_SHAPE_OR_BOUND');
+    const sparse=page(key,1,1);delete sparse[key][0];
+    hold(key,[sparse],'ITEM_SHAPE_OR_BOUND');
+    for(const id of [undefined,null,'1',-1,0,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1]){
+      const p=page(key,1,1);p[key][0].id=id;hold(key,[p],'ITEM_IDENTITY_UNPROVEN');
+    }
+    hold(key,[page(key,100,101),page(key,1,101,100)],'ITEM_IDENTITY_DUPLICATE');
+    const within=page(key,2,2);within[key][1].id=1;
+    hold(key,[within],'ITEM_IDENTITY_DUPLICATE');
+  });
+}
+test('hostile inputs stay inert and no user iterator/getter/proxy trap is used',()=>{
+  let traps=0;const prox=new Proxy({}, {get(){traps++;throw Error('trap');},ownKeys(){traps++;throw Error('trap');},getPrototypeOf(){traps++;throw Error('trap');}});
+  hold('workflows',[prox],'PAGE_SHAPE_OR_BOUND');
+  hold('workflows',prox,'PAGE_SHAPE_OR_BOUND');
+  const p=page('workflows',1,1);p.workflows[0]=prox;
+  hold('workflows',[p],'ITEM_IDENTITY_UNPROVEN');
+  const {proxy,revoke}=Proxy.revocable([],{});revoke();
+  hold('workflows',proxy,'PAGE_SHAPE_OR_BOUND');
+  const getter=page('workflows',1,1);Object.defineProperty(getter,'total_count',{enumerable:true,get(){traps++;return 1;}});
+  hold('workflows',[getter],'DECLARED_TOTAL_UNPROVEN');
+  const itemGetter=page('workflows',1,1);Object.defineProperty(itemGetter.workflows[0],'id',{enumerable:true,get(){traps++;return 1;}});
+  hold('workflows',[itemGetter],'ITEM_IDENTITY_UNPROVEN');
+  const iterator=page('workflows',1,1);Object.defineProperty(iterator.workflows,Symbol.iterator,{get(){traps++;throw Error('trap');}});
+  accept('workflows',[iterator],1);
+  assert.equal(traps,0);
+  hold('other',[page('workflows',1,1)],'COLLECTION_KEY');
 });
