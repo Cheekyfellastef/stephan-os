@@ -68,6 +68,8 @@ function compactProjection(projection) {
     actionableCount: projection.actionableCount,
     counts: projection.counts,
     repairQueue: projection.repairQueue,
+    pickupPendingCount: projection.pickupPendingCount,
+    pickupFollowUps: projection.pickupFollowUps,
     readyUnownedGoalIssueNumbers: projection.readyUnownedGoalIssueNumbers,
   });
 }
