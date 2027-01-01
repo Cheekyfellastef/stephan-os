@@ -40,6 +40,26 @@
       "why": "Research demonstration of an alternative 3D representation with additional camera and lighting support. Worth evaluating against stereo, consistency and real frame-time requirements; not evidence of headset performance.",
       "selectedBy": "Dot",
       "selectedOn": "2026-12-30"
+    },
+    {
+      "videoId": "sCRzxEEcO2Y",
+      "title": "Continuous World Generation in No Man's Sky",
+      "channel": "GDC Festival of Gaming",
+      "published": "2017-08-09",
+      "topic": "world-generation",
+      "why": "Technical case study of continuous procedural terrain generation, covering voxel data, polygonization, texturing and simulation. Useful as a reference for studying deterministic world streaming and levels of detail.",
+      "selectedBy": "Dot",
+      "selectedOn": "2026-12-30"
+    },
+    {
+      "videoId": "0IrzX4LDIx8",
+      "title": "The Future of Path Tracing | Best Practices, Optimizations & Future Standards",
+      "channel": "NVIDIA Game Developer",
+      "published": "2026-04-01",
+      "topic": "rendering",
+      "why": "GDC 2026 technical session on path tracing, RTX Mega Geometry, shader execution reordering and neural rendering. Useful for comparing geometry and rendering performance strategies; headset performance requires separate measurement.",
+      "selectedBy": "Dot",
+      "selectedOn": "2026-12-30"
     }
   ]
 }

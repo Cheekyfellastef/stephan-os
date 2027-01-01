@@ -174,7 +174,13 @@ export async function readSharedWorkspaceRecordDirectory(root, directory, option
     }
   }
   errors.sort();
-  records.sort((a, b) => timestampMs(b) - timestampMs(a));
+  if (records.length > 1) {
+    // These validated caller-owned clones do not change during sorting.
+    // Resolve each timestamp once while preserving the stable descending order.
+    const timestamps = new Map();
+    for (const record of records) timestamps.set(record, timestampMs(record));
+    records.sort((a, b) => timestamps.get(b) - timestamps.get(a));
+  }
   return { records, errors };
 }
 

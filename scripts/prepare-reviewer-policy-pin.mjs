@@ -11,8 +11,8 @@ import { pathToFileURL } from 'node:url';
 
 const operator = 'b5301b18840790c10acf7feb4fe860e18291af153466c075f5924cef28b56673';
 const targets = [
-  ['scripts/sovereign-reviewer-first-commissioning.mjs', 'd82ee824941650f46a61be4f594c1f0f0df07ecc', "const policyModulus = '';"],
-  ['scripts/windows/ReviewerReleaseServiceV1.cs', '1c531749ec126cb3a49570fb274138c17bddde3e', '    static readonly string PolicyModulus = "";'],
+  ['scripts/sovereign-reviewer-first-commissioning.mjs', 'ed57a7a05ccc3e5cc8921eea1d73ef518b31b5be', "const policyModulus = '';"],
+  ['scripts/windows/ReviewerReleaseServiceV1.cs', '94762f83c6b48c6adaa1c0594b8ca8d19c957bdf', '    static readonly string PolicyModulus = "";'],
 ];
 function requireThat(ok, reason) {
   if (!ok) throw new Error(reason);

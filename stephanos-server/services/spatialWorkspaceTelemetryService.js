@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { throwIfWorkspaceReadAborted, waitForWorkspaceRead } from '../../shared/runtime/workspaceReadCancellation.mjs';
 import {
   createSharedWorkspaceEventRecord,
   writeAtomicJson,
@@ -288,14 +289,37 @@ function timestampMs(value) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+// Trust here is the write-time decision retained in the existing event, not a
+// fresh attestation or permission for any consumer to dispatch work.
+function recordedSpatialTrust(record) {
+  const trust = record?.spatialTrust;
+  const evidence = record?.spatialEvidence;
+  const sourceHead = normalizeHead(evidence?.sourceHead);
+  const rendererHead = normalizeHead(evidence?.rendererSourceHead);
+  const recordedAttested = trust?.proofEligible === true
+    && trust.authenticated === true && trust.exactHeadBound === true
+    && trust.reason === 'SPATIAL_TELEMETRY_ATTESTED_EXACT_HEAD'
+    && Boolean(sourceHead) && sourceHead === rendererHead
+    && normalizeHead(trust.backendSourceHead) === sourceHead
+    && normalizeHead(trust.rendererSourceHead) === rendererHead;
+  return Object.freeze({
+    recordedAttestation: recordedAttested ? 'attested-exact-head' : 'observation-only',
+    independentlyReverified: false,
+  });
+}
+
 export async function readSpatialWorkspaceTelemetryFeed({
   env = process.env,
+  root,
   repoRoot = process.cwd(),
   nowMs = Date.now(),
   staleAfterMs = DEFAULT_SPATIAL_TELEMETRY_STALE_AFTER_MS,
   limit = 40,
+  signal,
 } = {}) {
-  const runtime = await validateExistingSharedWorkspaceRuntimeConfig({ env, repoRoot });
+  throwIfWorkspaceReadAborted(signal);
+  const runtime = await waitForWorkspaceRead(validateExistingSharedWorkspaceRuntimeConfig({ env, repoRoot, root }), signal);
+  throwIfWorkspaceReadAborted(signal);
   if (!runtime.ok) {
     return Object.freeze({
       schemaVersion: SPATIAL_WORKSPACE_TELEMETRY_FEED_SCHEMA_V1,
@@ -308,7 +332,8 @@ export async function readSpatialWorkspaceTelemetryFeed({
     });
   }
 
-  const result = await readSharedWorkspaceRecordDirectory(runtime.root, 'events', { repoRoot, nowMs, staleAfterMs: 24 * 60 * 60 * 1000 });
+  const result = await readSharedWorkspaceRecordDirectory(runtime.root, 'events', { repoRoot, nowMs, staleAfterMs: 24 * 60 * 60 * 1000, signal });
+  throwIfWorkspaceReadAborted(signal);
   const history = result.records
     .filter((record) => record?.eventKind === SPATIAL_WORKSPACE_EVENT_KIND_V1 && record?.spatialEvidence?.schemaVersion === SPATIAL_WORKSPACE_TELEMETRY_SCHEMA_V1)
     .sort((left, right) => timestampMs(right.timestampUtc) - timestampMs(left.timestampUtc))
@@ -318,6 +343,7 @@ export async function readSpatialWorkspaceTelemetryFeed({
       timestampUtc: record.timestampUtc,
       summary: record.summary,
       evidence: Object.freeze({ ...record.spatialEvidence }),
+      spatialTrust: recordedSpatialTrust(record),
       learningCandidate: Boolean(record.learningCandidate),
     }));
   const latest = history[0] || null;

@@ -14,7 +14,7 @@ test('general discovery is distinct from the original VR and music tiles',()=>{
 });
 test('public catalogue cards have unique validated video IDs; no arbitrary links',()=>{
   const cards=validateCatalog(source);
-  assert.equal(cards.length,4);
+  assert.equal(cards.length,6);
   assert.ok(Object.isFrozen(cards));
   for(const card of cards) {
     assert.ok(Object.isFrozen(card));
@@ -38,11 +38,11 @@ test('reject malformed, duplicate, unknown-author and extra-field records',()=>{
 });
 test('topic and search filters work together and preserve source',()=>{
   const cards=validateCatalog(source);
-  assert.equal(filterCards(cards,'all','').length,4);
+  assert.equal(filterCards(cards,'all','').length,6);
   assert.equal(filterCards(cards,'agent-systems','').length,2);
-  assert.equal(filterCards(cards,'rendering','NVIDIA').length,1);
+  assert.equal(filterCards(cards,'rendering','NVIDIA').length,2);
   assert.equal(filterCards(cards,'world-generation','NVIDIA').length,0);
-  assert.equal(cards.length,4);
+  assert.equal(cards.length,6);
 });
 test('no external requests or playback occur on initial load',()=>{
   const html=read('../apps/youtube-discovery/index.html');

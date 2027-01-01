@@ -5635,6 +5635,28 @@ test('observer consent uses only fixed reviewed source and no caller command, cr
   assert.doesNotMatch(code,/ExecutionPolicy|Invoke-Expression|EncodedCommand|Add-MpPreference|Register-ScheduledTask|Stop-Process|FromBase64String|DownloadString|WindowStyle|Set-Acl|Set-ExecutionPolicy/i);
   for(const bad of [0,-1,NaN,Infinity,1.5,'12;test',{},null])assert.throws(()=>governorConsentProgram(bad));
 });
+test('attended observer pins the exact reviewed watchdog, governor and witness source bytes',async()=>{
+  const owner=await readFile(new URL('./sovereignCommanderRemoteMailboxV1.mjs',import.meta.url),'utf8');
+  const start=owner.indexOf('    function exact() {');
+  const end=owner.indexOf('    if(!exact() || !observerCommandValid(c))',start);
+  assert.ok(start>=0 && end>start,'fixed pre-consent source gate is present');
+  const gate=owner.slice(start,end);
+  const entries=[
+    ['scripts/windows/GovernorSessionZeroWitnessV1.cs','HEAD:'+ 'scripts/windows/GovernorSessionZeroWitnessV1.cs'],
+    ['scripts/windows/run-sovereign-commander-hidden.ps1','HEAD:scripts/windows/run-sovereign-commander-hidden.ps1'],
+    ['scripts/windows/run-vr-resource-governor.ps1','HEAD:scripts/windows/run-vr-resource-governor.ps1'],
+  ];
+  for(const [path,ref] of entries){
+    const contents=await readFile(new URL('../../'+path,import.meta.url),'utf8');
+    // Git normalizes Windows checkout LF/CRLF; all other source bytes are exact.
+    const bytes=Buffer.from(contents.replaceAll('\r\n','\n'),'utf8');
+    const sha=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+    const expected=path.endsWith('.cs')
+      ? "readGit(['rev-parse','HEAD:'+witness])==='"+sha+"'"
+      : "readGit(['rev-parse','"+ref+"'])==='"+sha+"'";
+    assert.ok(gate.includes(expected),'observer refuses stale source pin: '+path);
+  }
+});
 test('observer refuses a foreign head before prompting and never uses the generic HTTP command lane',async()=>{
   const c=observerFixture();
   const blocked=await executeSovereignCommanderRemoteOnBattleBridge(c,{

@@ -15,6 +15,7 @@ const coreDaemon = await readFile(new URL('../../scripts/stephanos-core-daemon.m
 test('boot recovery installers parse with the Windows PowerShell used by the bootstrap', { skip: process.platform !== 'win32' }, () => {
   const paths = [
     'install-sovereign-commander.ps1',
+    'install-openclaw-history-reader.ps1',
     'install-sovereign-boot-daemon-tasks-elevated.ps1',
     'install-battle-bridge-recovery-mesh.ps1',
     'stephanos-core-process-observation.ps1',
@@ -202,13 +203,14 @@ function Request-CommanderIdleHandoff {
   return $false
 }
 function Get-SovereignCommanderProcesses { [pscustomobject]@{ProcessId=999} }
-function Wait-SovereignCommanderHealth { [pscustomobject]@{healthy=$true} }
+function Get-SovereignCommanderHealth { $script:singleHealth += 1; [pscustomobject]@{healthy=$true} }
+function Wait-SovereignCommanderHealth { $script:waitHealth += 1; [pscustomobject]@{healthy=$true} }
 function Test-CommanderSuccessor { return ($case -eq 'clean-exit') }
 function Stop-Process { $script:stops += 1 }
 function Start-Process { $script:starts += 1; return [pscustomobject]@{Id=999} }
 $rows = @()
 foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-idle-mismatch','timeout-held','maintenance-busy','clean-exit','refused','cold-start','drift','lost-successor','healthy-owner')) {
-  $script:requests=0; $startedPid=0
+  $script:requests=0; $startedPid=0; $startRequested=$false; $script:singleHealth=0; $script:waitHealth=0
   $script:stops=0; $script:starts=0; $blocker=''; $stoppedPidCount=0
   $serverScript='fixed-server'; $tokenPath='fixed-token'; $canonicalNode='fixed-node'; $repoRoot='fixed-repository'
   $before = @()
@@ -223,7 +225,7 @@ foreach ($case in @('legacy-running','legacy-idle','unreachable-owner','current-
   if ($case -eq 'healthy-owner') { $offer = [pscustomobject]@{Value=[pscustomobject]@{installed='fixture-head'}} }
   $healthBefore=[pscustomobject]@{handoff=$offer;basicHealthy=($case -ne 'unreachable-owner' -and $case -ne 'cold-start');timeoutCustodyHeld=($case -eq 'timeout-held');maintenanceInFlight=($case -eq 'maintenance-busy');continuousRepairRunning=($case -eq 'legacy-running')}
   ${selection}
-  $rows += [pscustomobject]@{name=$case;stops=$script:stops;starts=$script:starts;blocker=$blocker;requests=$script:requests;completed=$handoffCompleted;disposition=$handoffDisposition;ok=$ok}
+  $rows += [pscustomobject]@{name=$case;stops=$script:stops;starts=$script:starts;blocker=$blocker;requests=$script:requests;completed=$handoffCompleted;disposition=$handoffDisposition;ok=$ok;singleHealth=$script:singleHealth;waitHealth=$script:waitHealth}
 }
 $rows | ConvertTo-Json -Compress
 `;
@@ -234,6 +236,9 @@ $rows | ConvertTo-Json -Compress
   const rows = JSON.parse(result.stdout.trim());
   for (const row of rows) {
     assert.equal(row.stops, 0, row.name);
+    const terminalLegacyHold = ['legacy-running', 'legacy-idle', 'current-idle-mismatch'].includes(row.name);
+    assert.equal(row.singleHealth, terminalLegacyHold ? 1 : 0, row.name);
+    assert.equal(row.waitHealth, terminalLegacyHold ? 0 : 1, row.name);
     assert.equal(row.starts, ['cold-start','clean-exit','lost-successor'].includes(row.name) ? 1 : 0, row.name);
     assert.equal(row.requests, ['clean-exit','refused','drift','lost-successor'].includes(row.name) ? 1 : 0, row.name);
     assert.equal(row.completed, row.name === 'clean-exit', row.name);
@@ -525,7 +530,8 @@ foreach ($mode in @('busy','abandoned','failed')) {
   assert.equal(result.status, 0, result.stderr);
   const receipts = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
   assert.equal(receipts.length, 3);
-  for (const receipt of receipts) {
+  for (const [index, receipt] of receipts.entries()) {
+    assert.equal(receipt.transitionObservation, ['CONTENDED', 'ABANDONED', 'ACQUISITION_ERROR'][index]);
     assert.equal(receipt.schemaVersion, 'stephanos.sovereign-commander-watchdog.v1');
     assert.equal(receipt.taskName, 'Stephanos Sovereign Commander');
     assert.equal(receipt.blocker, 'SOVEREIGN_COMMANDER_TRANSITION_BUSY');
@@ -533,4 +539,61 @@ foreach ($mode in @('busy','abandoned','failed')) {
     for (const key of ['healthy', 'daemonHealthy', 'handoffCompleted', 'runtimeActivationGranted',
       'sourceMutationAllowed', 'arbitraryShellAllowed', 'pcRestartAllowed']) assert.equal(receipt[key], false);
   }
+});
+
+test('reader bootstrap physically holds reviewed bytes and ancestors and refuses a changed wrapper', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const {readerInstallLaunchArgsV1}=await import('./sovereignCommanderV1.mjs');
+  const {mkdtemp,mkdir,copyFile,rm,appendFile,rename}=await import('node:fs/promises');
+  const {join}=await import('node:path');
+  const {tmpdir}=await import('node:os');
+  const root=await mkdtemp(join(tmpdir(),'reader-lock-'));
+  const dir=join(root,'scripts','windows');
+  const target=join(dir,'install-openclaw-history-reader.ps1');
+  const head='a'.repeat(40);
+  const args=readerInstallLaunchArgsV1(head);
+  const script=Buffer.from(args.at(-1),'base64').toString('utf16le');
+  const launch="& $file -ExpectedMain '"+head+"'";
+  // Replace only the dispatch line with inert substitution attempts. Never
+  // invoke the real wrapper, Git, the personal stage or any owner transaction.
+  assert.equal(script.split(launch).length,2);
+  const fixture=script.replace(launch, String.raw`
+    foreach($subject in @($file,$dir,[IO.Path]::GetDirectoryName($dir))){
+      $denied=$false
+      try {
+        if ([IO.Directory]::Exists($subject)) { [IO.Directory]::Move($subject,($subject+'.moved')) }
+        else { [IO.File]::Move($subject,($subject+'.moved')) }
+      } catch [IO.IOException] { $denied=$true } catch [UnauthorizedAccessException] { $denied=$true }
+      if (!$denied) { throw 'SUBSTITUTABLE' }
+    }
+    try { [IO.File]::AppendAllText($file,'modified'); throw 'WRITABLE' }
+    catch [IO.IOException] {}
+    [Console]::Out.WriteLine('HELD')
+    exit 0`);
+  const run=(program=fixture)=>spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    [...args.slice(0,-1), Buffer.from(program,'utf16le').toString('base64')],
+    {cwd:root,encoding:'utf8',shell:false,windowsHide:true,timeout:30000});
+  try {
+    await mkdir(dir,{recursive:true});
+    await copyFile(new URL('../../scripts/windows/install-openclaw-history-reader.ps1',import.meta.url),target);
+    const held=run();
+    assert.equal(held.status,0,held.stderr+held.stdout);
+    assert.equal(held.stdout.trim(),'HELD');
+    const terminal=run(script.replace(launch,"$global:LASTEXITCODE=22"));
+    assert.equal(terminal.status,22,terminal.stderr);
+    assert.match(terminal.stdout.trim(),/^READER_TERMINAL_V1=[a-f0-9]{64}:[0-9]+:22$/);
+    const pending=run(script.replace(launch,String.raw`
+      $child=Start-Process -PassThru -WorkingDirectory $PSHOME -WindowStyle Hidden -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 2'
+      $global:LASTEXITCODE=0`).replace('foreach ($handle in $held)',
+      'if ($child -and !$child.WaitForExit(10000)) { throw \'FIXTURE_TIMEOUT\' }; foreach ($handle in $held)'));
+    assert.equal(pending.status,23,pending.stderr);
+    assert.equal(pending.stdout.trim(),'READER_INSTALL_V1=UNKNOWN_NO_REPLAY');
+    await rename(target,target+'.old');
+    await copyFile(target+'.old',target);
+    await appendFile(target,'# changed after validation');
+    const stale=run();
+    assert.equal(stale.status,22);
+    assert.equal(stale.stdout.trim(),'READER_INSTALL_V1=PREFLIGHT_FAILED');
+  } finally { await rm(root,{recursive:true,force:true}); }
 });

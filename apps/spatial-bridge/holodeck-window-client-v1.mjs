@@ -79,7 +79,13 @@ export function createHolodeckWindowClient({fetchRef=globalThis.fetch,documentRe
   async function revokeNativeToken(old){
     if(old)try{
       const response=await fetchRef(endpoint+'/stop',{method:'POST',headers:{'Content-Type':'application/json','X-Spatial-Session':old},body:'{}',keepalive:true,signal:AbortSignal.timeout(10000)});
-      if(response.ok||response.status===403)try{if(sessionStore?.getItem(storageKey)===old)sessionStore.removeItem(storageKey);}catch{}
+      if(response.ok||response.status===403){
+        // The native host acknowledges revocation with a bounded JSON body.
+        // Drain it before retiring storage: response headers alone can leave
+        // a keepalive request in flight and abort at page/context closure.
+        await response.json();
+        try{if(sessionStore?.getItem(storageKey)===old)sessionStore.removeItem(storageKey);}catch{}
+      }
     }catch{}
   }
   function beginDisconnect(keepCapture=null){

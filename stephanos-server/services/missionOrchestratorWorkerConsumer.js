@@ -238,6 +238,10 @@ function requirePersistedBindingMatchesReceipt(persisted, receipt, options = {})
 }
 
 export async function beginMissionWorkerExecutionReceiptChain(claim, options = {}) {
+  return beginWorkerReceiptChain(claim, options, false);
+}
+
+async function beginWorkerReceiptChain(claim, options, lane7AcceptOnly) {
   const root = executionReceiptRoot(options);
   if (!root) {
     if (claim?.item?.actionGrant || claim?.item?.executionBinding)
@@ -259,6 +263,7 @@ export async function beginMissionWorkerExecutionReceiptChain(claim, options = {
   }
   let current = history.latestReceipt;
   if (!current && persisted) {
+    if (lane7AcceptOnly) await recheckWorkerPickupBeforeReceiptV1(claim, options, true);
     const { grant, binding } = persisted;
     const sourceHead = normalizedText(binding.headSha || binding.sourceRevision).toLowerCase();
     const adapter = normalizedText(grant.adapter).toLowerCase();
@@ -279,6 +284,7 @@ export async function beginMissionWorkerExecutionReceiptChain(claim, options = {
       proofRefs: grant.capacityProofRefs,
       expectedNextAction: `${adapter || 'mission'} worker may atomically claim this exact granted execution.`,
     });
+    if (lane7AcceptOnly) options.assertClaimCustody?.();
     const appended = await appendExecutionReceipt(root, queued, executionReceiptOptions(options));
     if (appended?.ok !== true) {
       const error = new Error(`EXECUTION_RECEIPT_APPEND_FAILED:${appended?.reason || 'unknown'}`);
@@ -300,6 +306,16 @@ export async function beginMissionWorkerExecutionReceiptChain(claim, options = {
     throw error;
   }
   requirePersistedBindingMatchesReceipt(persisted, current, options);
+  if (lane7AcceptOnly) {
+    if (!persisted || current.workerId !== persisted.grant.workerId || current.workerType !== 'github-first')
+      throw new Error('LANE7_CLAIM_RECEIPT_BINDING_UNPROVEN');
+    await recheckWorkerPickupBeforeReceiptV1(claim, options);
+    options.assertClaimCustody?.();
+    return appendMissionWorkerExecutionReceiptTransition(current, 'accepted', options, {
+      phase: 'external-github-lifeboat-claim-accepted',
+      expectedNextAction: 'External GitHub worker may begin the exact bounded source handoff and return escrow-bound tested evidence.',
+    });
+  }
   if (!persisted && options.actionGrant) {
     const actionGrant = options.actionGrant;
     const mismatched = (
@@ -1010,9 +1026,9 @@ async function failClaim(claim, action, error) {
   return { processed: true, claim, error, result, resultPath };
 }
 
-async function recheckWorkerPickupBeforeReceiptV1(claim, options) {
+async function recheckWorkerPickupBeforeReceiptV1(claim, options, retainObservation = false) {
   const pickup=actualWorkerPickupClaimsV1.get(claim);
-  actualWorkerPickupClaimsV1.delete(claim);
+  if (!retainObservation) actualWorkerPickupClaimsV1.delete(claim);
   if (!pickup?.observation?.proven) throw new Error('MISSION_WORKER_PICKUP_OBSERVATION_UNPROVEN');
   const {runningRevision,runningPhase,pickupEventId}=pickup.observation;
   const outcome=await runWithMissionStatePrecondition(claim.item.missionId,{
@@ -1032,6 +1048,83 @@ async function recheckWorkerPickupBeforeReceiptV1(claim, options) {
     } finally {await pin.close();}
   },options);
   if (outcome.result!==true) throw new Error('MISSION_WORKER_PICKUP_STATE_CHANGED_BEFORE_RECEIPT');
+}
+
+// The selected external completion cannot consume a receipt for a different
+// persisted action, lease, worker, or repository.
+export function requireLane7CurrentReceiptBindingV1(claim, receipt) {
+  const grant=claim?.item?.actionGrant;
+  const persisted=persistedNativeBinding(claim);
+  if (claim?.adapter !== 'chatgpt-github' || !persisted
+      || !missionWorkerActionGrantsMatchV1(grant, grant)
+      || persisted.binding.leaseKey !== `${grant.missionId}-r${grant.missionRevision}-lease`.slice(0,80)
+      || receipt?.workerId !== grant.workerId || receipt.workerType !== 'github-first')
+    throw new Error('LANE7_COMPLETION_RECEIPT_BINDING_UNPROVEN');
+  requirePersistedBindingMatchesReceipt(persisted, receipt);
+}
+
+// The selected external worker uses the incumbent receipt chain, but records
+// administrative acceptance only. The real file observation is single-use.
+export async function beginLane7AcceptedPickupReceiptV1(claim, options) {
+  const grant=claim?.item?.actionGrant;
+  if (claim?.adapter !== 'chatgpt-github' || claim.pickupProof?.state !== 'PROCESSING_CLAIM_PROVEN'
+      || !missionWorkerActionGrantsMatchV1(grant, options.actionGrant))
+    throw new Error('LANE7_CURRENT_PICKUP_UNPROVEN');
+  const persisted=persistedNativeBinding(claim);
+  if (!persisted || persisted.binding.leaseKey !== `${grant.missionId}-r${grant.missionRevision}-lease`.slice(0,80))
+    throw new Error('LANE7_CLAIM_RECEIPT_BINDING_UNPROVEN');
+  try { return await beginWorkerReceiptChain(claim, options, true); }
+  finally { actualWorkerPickupClaimsV1.delete(claim); }
+}
+
+// Read-only accountability projection for the selected external Lane 7 worker.
+// Processing occupancy alone is deliberately not a pickup or material-work receipt.
+export async function readLane7CurrentAcceptedPickupV1(item, options = {}) {
+  try {
+    const grant = item?.actionGrant;
+    const missionId = item?.missionId;
+    const actionId = item?.actionId;
+    if (item?.adapter !== 'chatgpt-github' || item?.payload?.adapter !== item.adapter
+        || item?.payload?.actionKind !== 'agent-handoff' || item?.payload?.missionId !== missionId
+        || item?.payload?.actionId !== actionId || grant?.missionId !== missionId
+        || grant?.actionId !== actionId || grant?.adapter !== item.adapter
+        || grant?.repository !== item.payload.repository || grant?.branch !== item.payload.branch
+        || grant?.actionKind !== item.payload.actionKind
+        || !missionWorkerActionGrantsMatchV1(grant, grant)
+        || typeof actionId !== 'string' || actionId.length > 121) return null;
+    const persisted = persistedNativeBinding({ item });
+    if (!persisted || persisted.binding.leaseKey !== `${missionId}-r${grant.missionRevision}-lease`.slice(0,80)
+        || (grant.headSha || grant.sourceRevision) !== options.sourceHead || grant.sourceRevision !== options.sourceHead) return null;
+    const expectedEvent = `pickup-${actionId}`;
+    const current = state => state?.missionId === missionId
+      && state.revision === grant.missionRevision + 1
+      && state.currentPhase === grant.currentPhase
+      && state.repository === grant.repository && state.git?.branch === grant.branch
+      && state.dispatch?.status === 'running' && state.dispatch?.adapter === item.adapter
+      && state.cancelled !== true
+      && !state.storeMetadata?.pendingWorkerPickupAuditV1
+      && !state.storeMetadata?.pendingMissionCreationV1
+      && !state.storeMetadata?.originalSourceAttemptFence
+      && !state.storeMetadata?.supervisedRecoveryMaintenance
+      && state.storeMetadata?.lastEventId === expectedEvent
+      && state.storeMetadata?.processedEventIds?.includes(expectedEvent);
+    const before = (await readMissionRecord(missionId, options)).state;
+    if (!current(before)) return null;
+    const root = executionReceiptRoot(options);
+    if (!root) return null;
+    const history = await readExecutionReceiptHistory(root, {
+      executionId: actionId, leaseKey: persisted.binding.leaseKey, expectedHead: grant.headSha || grant.sourceRevision,
+    }, executionReceiptOptions(options));
+    const receipt = history?.latestReceipt;
+    if (!history?.ok || !['accepted', 'started', 'progress', 'stalled'].includes(receipt?.state)
+        || receipt.workerId !== grant.workerId || receipt.workerType !== 'github-first'
+        || !history.receipts.some(row => row.state === 'accepted')) return null;
+    requirePersistedBindingMatchesReceipt(persisted, receipt);
+    const after = (await readMissionRecord(missionId, options)).state;
+    if (!current(after) || JSON.stringify(before) !== JSON.stringify(after)) return null;
+    return Object.freeze({ missionId, actionId, pickupEventId: expectedEvent,
+      receiptId: receipt.receiptId, runningRevision: after.revision, pickupProven: true, materialProgressProven: false });
+  } catch { return null; }
 }
 
 async function processAgentClaim(adapter, options, execute) {
