@@ -220,3 +220,20 @@ test('every authority widening and mismatched accessibility/layout contract fail
   assert.equal(renderConversationCanvasCard(canvasView({ sections: [{ kind: 'RECOMMENDED_ACTION', items: [{ executable: true }] }] })), '');
   assert.equal(renderConversationCanvasCard({ schemaVersion: 'unknown', valid: true }), '');
 });
+
+test('shared OpenClaw turn remains visible without a direct-answer label, while ordinary answers retain it', async () => {
+  const { renderConversationCanvasCard } = await renderer('conversation-canvas-shared-ack');
+  const base = canvasView();
+  const ack = 'OpenClaw Gateway received the shared conversation turn. Native assistant reasoning is not yet qualified by this handshake.';
+  const shared = renderConversationCanvasCard(canvasView({
+    state: 'PARTIAL',
+    stateBanner: { ...base.stateBanner, state: 'PARTIAL', label: 'Shared OpenClaw turn retained; assistant reply unverified.' },
+    summary: { ...base.summary, kind: 'CONVERSATION_TURN', text: ack },
+  }));
+  assert.match(shared, /data-canvas-state="PARTIAL"/);
+  assert.match(shared, /<strong>Latest shared turn<\/strong>/);
+  assert.doesNotMatch(shared, /<strong>Answer<\/strong>/);
+  assert.match(shared, /assistant reply unverified/);
+  assert.match(shared, /Native assistant reasoning is not yet qualified/);
+  assert.match(renderConversationCanvasCard(base), /<strong>Answer<\/strong>/);
+});
