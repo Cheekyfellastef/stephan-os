@@ -1125,11 +1125,30 @@ function runtimeMarkerMatchesHead(marker, head) {
   return tokens.some((token) => commitMatchesHead(token, head));
 }
 
-export function evaluateServedRuntimeExactHeadProof({ health = null, dist = null, currentHead = '' } = {}) {
+export function evaluateServedRuntimeExactHeadProof({ health = null, healthTransport = null, dist = null, currentHead = '' } = {}) {
   const gitCommit = health?.gitCommit || health?.commit || '';
   const runtimeMarker = health?.runtimeMarker || health?.marker || '';
-  const healthOk = health?.ok === true || health?.status === 'ok' || Boolean(gitCommit || runtimeMarker);
-  const distOk = dist?.ok === true || (dist?.statusCode >= 200 && dist?.statusCode < 300);
+  const isHttpSuccess = (statusCode) => Number.isInteger(statusCode) && statusCode >= 200 && statusCode < 300;
+  // Identity alone is not health. Preserve the explicit transport outcome
+  // independently of any JSON payload, and never let a visibility-only or
+  // explicitly degraded payload certify normal live entry.
+  const healthTransportOk = healthTransport === null ||
+    (healthTransport?.ok === true && isHttpSuccess(healthTransport?.statusCode) &&
+      (healthTransport.redirected === undefined || healthTransport.redirected === false));
+  const healthOk = Boolean(healthTransportOk && health && typeof health === 'object' && !Array.isArray(health) &&
+    (health.ok === true || health.status === 'ok') &&
+    (health.ok === undefined || health.ok === true) &&
+    (health.status === undefined || health.status === 'ok') &&
+    (health.statusCode === undefined || isHttpSuccess(health.statusCode)) &&
+    (health.runtimeBuildCurrent === undefined || health.runtimeBuildCurrent === true) &&
+    (health.buildFreshness === undefined || health.buildFreshness === 'CURRENT') &&
+    (health.blocker === undefined || health.blocker === '') &&
+    health.mode !== 'visibility-only' && health.state !== 'degraded' &&
+    health.controlsEnabled !== false && health.frontendAvailable !== false);
+  const distOk = Boolean(dist && (dist.ok === undefined || dist.ok === true) &&
+    (dist.statusCode === undefined || isHttpSuccess(dist.statusCode)) &&
+    (dist.redirected === undefined || dist.redirected === false) &&
+    (dist.ok === true || isHttpSuccess(dist.statusCode)));
   const gitCommitMatches = commitMatchesHead(gitCommit, currentHead);
   const runtimeMarkerMatches = runtimeMarkerMatchesHead(runtimeMarker, currentHead);
   return {
@@ -1143,11 +1162,12 @@ export function evaluateServedRuntimeExactHeadProof({ health = null, dist = null
     runtimeMarkerMatches,
     buildTimestamp: health?.buildTimestamp || null,
     health,
+    healthTransport,
     dist,
   };
 }
 
-async function fetchJson(url, { fetchFn = globalThis.fetch, timeoutMs = 4000 } = {}) {
+async function fetchJson(url, { fetchFn = globalThis.fetch, timeoutMs = 4000, rejectRedirect = false } = {}) {
   const boundedTimeoutMs = Math.max(1, Number(timeoutMs) || 4000);
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   let timer = null;
@@ -1161,9 +1181,17 @@ async function fetchJson(url, { fetchFn = globalThis.fetch, timeoutMs = 4000 } =
   });
   try {
     const response = await Promise.race([
-      fetchFn(url, controller ? { signal: controller.signal } : undefined),
+      fetchFn(url, rejectRedirect
+        ? { ...(controller ? { signal: controller.signal } : {}), redirect: 'manual' }
+        : (controller ? { signal: controller.signal } : undefined)),
       timeoutPromise,
     ]);
+    // The normal-entry proof must observe each fixed local endpoint directly.
+    // A redirected final response is not proof even if a supplied fetch ignores
+    // the no-follow option. Do not consume that response body.
+    if (rejectRedirect && response.redirected === true) {
+      return { ok: false, statusCode: response.status, json: null, text: '', redirected: true };
+    }
     const text = await response.text();
     let json = null;
     try { json = JSON.parse(text); } catch {}
@@ -1174,12 +1202,13 @@ async function fetchJson(url, { fetchFn = globalThis.fetch, timeoutMs = 4000 } =
 }
 
 export async function collectServedRuntimeExactHeadProof({ currentHead = getCurrentGitHead(), fetchFn = globalThis.fetch } = {}) {
-  const healthResponse = await fetchJson('http://127.0.0.1:4173/__stephanos/health', { fetchFn });
-  const distResponse = await fetchJson('http://127.0.0.1:4173/apps/stephanos/dist/index.html', { fetchFn });
+  const healthResponse = await fetchJson('http://127.0.0.1:4173/__stephanos/health', { fetchFn, rejectRedirect: true });
+  const distResponse = await fetchJson('http://127.0.0.1:4173/apps/stephanos/dist/index.html', { fetchFn, rejectRedirect: true });
   return evaluateServedRuntimeExactHeadProof({
     currentHead,
     health: healthResponse.json || { ok: healthResponse.ok, statusCode: healthResponse.statusCode },
-    dist: { ok: distResponse.ok, statusCode: distResponse.statusCode },
+    healthTransport: { ok: healthResponse.ok, statusCode: healthResponse.statusCode, redirected: healthResponse.redirected === true },
+    dist: { ok: distResponse.ok, statusCode: distResponse.statusCode, redirected: distResponse.redirected === true },
   });
 }
 
