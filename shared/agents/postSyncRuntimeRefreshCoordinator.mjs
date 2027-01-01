@@ -722,6 +722,7 @@ const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
   // #1722 launcher diagnostic graph and initial Knowledge Graph rendering.
   // Use the same UI refresh and proof as the loader, never a directory wildcard.
   'modules/knowledge-graph/knowledge-graph.js',
+  'modules/event-monitor/event-monitor.js',
   'system/agents/agent_runtime.js',
   'system/agents/self_repair_agent/self_repair_agent.js',
   'system/core/event_bus.js',
@@ -825,6 +826,8 @@ function isUiPath(path) {
     || path === 'shared/styles/stephanos-card-layout.css'
     // CapabilityRadarTile.jsx statically imports this exact shared module.
     || path === 'shared/capability-radar/capabilitySources.mjs'
+    // TelemetryFeed and MissionDashboardPanel statically bundle this exact summary.
+    || path === 'shared/telemetry/telemetrySummary.mjs'
   // Skill Forge modules are directly imported by stephanos-ui components:
   // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs
   // - They must trigger UI refresh to update browser-bundled projections.
