@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -17,6 +17,7 @@ import {
   readSpatialWorkspaceTelemetryFeed,
 } from '../stephanos-server/services/spatialWorkspaceTelemetryService.js';
 import { readVrCapabilityFeed } from '../stephanos-server/services/vrCapabilityFeedService.js';
+import { readVrPlaytestFeed } from '../stephanos-server/services/vrPlaytestFeedService.js';
 
 const REPO_ROOT = process.cwd();
 const NOW = Date.parse('2026-09-28T18:30:00+01:00');
@@ -269,4 +270,84 @@ test('Spatial telemetry wiring stays connected across Quest, backend, VR Lab, an
   assert.ok(manifest.capabilities.includes('shared-workspace-vr-telemetry-v1'));
   assert.ok(manifest.capabilities.includes('vr-lab-live-telemetry-feed'));
   assert.ok(manifest.capabilities.includes('vr-atlas-capability-proof-publisher'));
+});
+
+
+test('normal VR playtest planner consumes existing Spatial feed as read-only observation only', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'stephanos-spatial-vr-consumer-'));
+  try {
+    assert.equal((await ensureSharedWorkspaceLayout({ root, repoRoot: REPO_ROOT })).ok, true);
+    const env = { STEPHANOS_SHARED_AGENT_WORKSPACE: root, STEPHANOS_SPATIAL_TELEMETRY_HMAC_KEY: ATTESTATION_KEY };
+    const agentAt = async (nowMs) => (await readVrPlaytestFeed({ env, repoRoot: REPO_ROOT, nowMs })).intelligence.vrResearchAgent;
+    const empty = await agentAt(NOW);
+    assert.equal(Object.hasOwn(empty, 'spatialTelemetry'), false);
+    const withoutTelemetry = ({ spatialTelemetry, ...rest }) => rest;
+
+    // No attestation on an ordinary browser POST. The existing recorder event
+    // is visible diagnostically without claiming proof or changing the proposal.
+    const observed = await publishSpatialWorkspaceTelemetry({ env, repoRoot: REPO_ROOT,
+      nowMs: NOW, backendSourceHead: HEAD, payload: telemetryPacket({ runId: 'ordinary-browser' }) });
+    assert.equal(observed.proofEligibility.ok, false);
+    assert.deepEqual(observed.proofRefs, []);
+    const normal = await agentAt(NOW + 1000);
+    assert.deepEqual(withoutTelemetry(normal), empty);
+    assert.equal(normal.spatialTelemetry.runId, 'ordinary-browser');
+    assert.equal(normal.spatialTelemetry.sourceHead, HEAD);
+    assert.equal(normal.spatialTelemetry.rendererSourceHead, HEAD);
+    assert.equal(normal.spatialTelemetry.frame.count, 7200);
+    assert.equal(normal.spatialTelemetry.frame.maxViewCount, 2);
+    assert.equal(normal.spatialTelemetry.frame.estimatedFps, 71.9);
+    assert.equal(normal.spatialTelemetry.frame.timingBasis, 'cumulative-app-callback-intervals');
+    assert.equal(normal.spatialTelemetry.state, 'ready');
+    assert.equal(normal.spatialTelemetry.operatorAcceptance, false);
+    assert.deepEqual(normal.spatialTelemetry.spatialTrust, {
+      recordedAttestation: 'observation-only', independentlyReverified: false,
+      observationOnlyForConsumer: true, physicalHeadsetTimingMeasured: false, dispatchAuthority: false,
+    });
+    const stale = await agentAt(NOW + 2 * 60 * 60 * 1000);
+    assert.equal(stale.spatialTelemetry.state, 'stale');
+    assert.equal(stale.spatialTelemetry.runId, 'ordinary-browser');
+    assert.equal(stale.spatialTelemetry.spatialTrust.dispatchAuthority, false);
+
+    const attested = await publishSpatialWorkspaceTelemetry({ env, repoRoot: REPO_ROOT,
+      nowMs: NOW + 2000, backendSourceHead: HEAD, payload: attestedTelemetryPacket({
+        runId: 'fixture-attested', observedAtUtc: new Date(NOW + 2000).toISOString(),
+      }) });
+    assert.equal(attested.proofEligibility.ok, true);
+    const recorded = await agentAt(NOW + 3000);
+    assert.equal(recorded.spatialTelemetry.runId, 'fixture-attested');
+    assert.equal(recorded.spatialTelemetry.spatialTrust.recordedAttestation, 'attested-exact-head');
+    assert.equal(recorded.spatialTelemetry.spatialTrust.independentlyReverified, false);
+    assert.equal(recorded.spatialTelemetry.spatialTrust.dispatchAuthority, false);
+    assert.equal(recorded.spatialTelemetry.operatorAcceptance, false);
+    assert.deepEqual(withoutTelemetry(recorded), empty);
+
+    // The actual read service receives a corrupted existing event. No valid
+    // provenance means the normal agent output cannot advertise a current run.
+    const path = join(root, 'events', `${attested.eventId}.json`);
+    const event = JSON.parse(await readFile(path, 'utf8'));
+    event.spatialEvidence.rendererSourceHead = 'not-a-head';
+    await writeFile(path, JSON.stringify(event), 'utf8');
+    const malformed = await agentAt(NOW + 4000);
+    assert.equal(Object.hasOwn(malformed, 'spatialTelemetry'), false);
+    assert.deepEqual(malformed, empty);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test('canonical Spatial subscriber cancellation is fail-closed and leaves existing VR planner available', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'stephanos-spatial-abort-consumer-'));
+  try {
+    assert.equal((await ensureSharedWorkspaceLayout({ root, repoRoot: REPO_ROOT })).ok, true);
+    const env = { STEPHANOS_SHARED_AGENT_WORKSPACE: root };
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(readSpatialWorkspaceTelemetryFeed({ env, root, repoRoot: REPO_ROOT, nowMs: NOW,
+      signal: controller.signal }), { name: 'AbortError' });
+    const before = await readVrPlaytestFeed({ env, root, repoRoot: REPO_ROOT, nowMs: NOW });
+    assert.equal(Object.hasOwn(before.intelligence.vrResearchAgent, 'spatialTelemetry'), false);
+    // Cancellation must not poison the canonical reader for another subscriber.
+    const after = await readSpatialWorkspaceTelemetryFeed({ env, root, repoRoot: REPO_ROOT, nowMs: NOW });
+    assert.equal(after.state, 'ready'); assert.equal(after.latest, null);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

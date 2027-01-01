@@ -135,3 +135,32 @@ test('manual and protected releases share the Administrators SID before branchin
   assert.ok(sid>=0 && sid<branch && branch<lookup);
   assert.equal(code.split('$admins=').length,2);
 });
+
+// Source-only successor closure witness: incumbent 26-row profile remains
+// exact; this change is not a signing, enrollment or installation approval.
+test('reviewer profile successor pins only the exact retained source closure and new gate',()=>{
+  const priorAggregate='175ae7736cb76d4c71a3b54b8b89f3ba423f74621535d87f9872ec19346b2ade';
+  const nextAggregate='02e199db82de0b09da74081cf79ddefedd11b193cc0a8e5c8cf0dbb0beb956fe';
+  const priorGate='fd5d250c2cabf3166aae84aa5851002e858138409a0ae3f53624cdf9edfe1452';
+  const js=readFileSync(new URL('scripts/sovereign-commander-reviewer-install.mjs',root),'utf8');
+  assert.equal(records.length,26);
+  assert.deepEqual(records[4],{...records[4],Path:'scripts/battle-bridge-github-sync-policy.mjs',
+    GitBlobSha1:'9f26a429d644a6ec8a1169aab09c0f8cf69cc29b',
+    Sha256:'12e38c90cceff5641ed1020c6730be3b288abd764a26d61c2489ffe86f828074'});
+  assert.equal(hash(JSON.stringify(records)),nextAggregate);
+  assert.notEqual(hash(JSON.stringify(records)),priorAggregate);
+  assert.notEqual(hash(JSON.stringify([...records].reverse())),nextAggregate);
+  const wrongMember=records.map((row,i)=>i===4?{...row,
+    GitBlobSha1:'c5f48299822cab72adcfb69878ebeefe95e9518b',
+    Sha256:'3fc0951a46e4c63f488647c14092f77864db37d66a737d3ab89971c73108f7f3'}:row);
+  assert.notEqual(hash(JSON.stringify(wrongMember)),nextAggregate);
+  assert.deepEqual([...code.matchAll(/\$actual -cne '([a-f0-9]{64})'/g)].map(m=>m[1]),[nextAggregate]);
+  assert.ok(js.includes(nextAggregate));
+  const nextGate=hash(code.replaceAll('\r\n','\n'));
+  assert.notEqual(nextGate,priorGate);
+  assert.ok(js.includes(nextGate));
+  // The launcher accepts a single exact gate. The historical digest is not
+  // permitted as an alternate route; source-only comments do not authorize.
+  assert.deepEqual([...js.matchAll(/digest\(snapshot\(gate,65536\)\)\s*!==\s*'([a-f0-9]{64})'/g)].map(m=>m[1]),[nextGate]);
+  assert.deepEqual([...js.matchAll(/digest\(JSON\.stringify\(rows\)\)\s*!==\s*'([a-f0-9]{64})'/g)].map(m=>m[1]),[nextAggregate]);
+});

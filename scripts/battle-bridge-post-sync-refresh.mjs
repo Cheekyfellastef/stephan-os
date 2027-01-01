@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
+import { openSync, readSync, closeSync, fstatSync, lstatSync, realpathSync, constants as fsConstants } from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -23,6 +25,8 @@ import {
   projectPostSyncSovereignRelayObservation,
   projectPostSyncSovereignRelayProof,
   projectPostSyncGovernorProof,
+  projectPostSyncGovernorWatchdogRefusal,
+  projectPostSyncTransitionWatchdogRefusal,
   projectPostSyncTargetFailureHistory,
   reducePostSyncTargetFailureHistory,
 } from '../shared/agents/postSyncRuntimeRefreshCoordinator.mjs';
@@ -127,7 +131,100 @@ function parseJsonOutput(stdout) {
   return null;
 }
 
-export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, refreshUiFn = refreshStephanosUi4173 } = {}) {
+// Read only this fixed watchdog's bounded source, separate from lifecycle admission.
+// Two observations do not prove that the child loaded these bytes or stayed immutable.
+const WATCHDOG_SOURCE_RELATIVE = 'scripts/windows/run-sovereign-commander-hidden.ps1';
+const WATCHDOG_SOURCE_IO = Object.freeze({ lstatSync, realpathSync: realpathSync.native, openSync, readSync, closeSync, fstatSync });
+const WATCHDOG_SOURCE_OPEN_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+const sameWatchdogPath = (left, right) => process.platform === 'win32'
+  ? left.toLowerCase() === right.toLowerCase() : left === right;
+function sampleWatchdogPathChain(repoRoot, fixedFile, io) {
+  const chain = [repoRoot, path.join(repoRoot, 'scripts'), path.join(repoRoot, 'scripts', 'windows'), fixedFile];
+  return chain.map((item, index) => {
+    const ls = io.lstatSync(item, { bigint: true });
+    if (ls.isSymbolicLink() || (index === 3 ? !ls.isFile() : !ls.isDirectory())
+      || typeof ls.dev !== 'bigint' || typeof ls.ino !== 'bigint' || ls.ino <= 0n
+      || !sameWatchdogPath(io.realpathSync(item), item)) throw new Error('WATCHDOG_SOURCE_PATH_UNPROVEN');
+    if (index === 3 && (ls.nlink !== 1n || ls.size < 1n || ls.size > 262144n
+      || typeof ls.mtimeNs !== 'bigint' || typeof ls.ctimeNs !== 'bigint')) throw new Error('WATCHDOG_SOURCE_FILE_UNPROVEN');
+    return ls;
+  });
+}
+function sameWatchdogFile(left, right) {
+  return right.isFile() && left.dev === right.dev && left.ino === right.ino && left.size === right.size
+    && left.nlink === right.nlink && left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs;
+}
+function sameWatchdogChain(before, after) {
+  return before.every((row, index) => index === 3 ? sameWatchdogFile(row, after[index])
+    : row.dev === after[index].dev && row.ino === after[index].ino);
+}
+// The fixed source is never read unless its canonical non-link path and opened
+// regular-file identity are observed together; failures affect diagnostics only.
+export function readBoundedWatchdogSource(file, repoRoot, io = WATCHDOG_SOURCE_IO) {
+  if (typeof file !== 'string' || typeof repoRoot !== 'string' || !path.isAbsolute(repoRoot)) return null;
+  const canonicalRoot = path.resolve(repoRoot);
+  const fixedFile = path.join(canonicalRoot, ...WATCHDOG_SOURCE_RELATIVE.split('/'));
+  if (!sameWatchdogPath(path.resolve(file), fixedFile)) return null;
+  let fd, output = null;
+  try {
+    const before = sampleWatchdogPathChain(canonicalRoot, fixedFile, io);
+    fd = io.openSync(fixedFile, WATCHDOG_SOURCE_OPEN_FLAGS);
+    const opened = io.fstatSync(fd, { bigint: true });
+    if (!sameWatchdogFile(before[3], opened)
+      || !sameWatchdogChain(before, sampleWatchdogPathChain(canonicalRoot, fixedFile, io))) return null;
+    // Never read bytes from an unexpected identity even when a rename/reparse
+    // race occurs between preflight and open. No continuous source-load claim.
+    const bytes = Buffer.alloc(Number(opened.size));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = io.readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (!Number.isSafeInteger(count) || count <= 0 || count > bytes.length - offset) return null;
+      offset += count;
+    }
+    if (io.readSync(fd, Buffer.alloc(1), 0, 1, offset) !== 0
+      || !sameWatchdogFile(before[3], io.fstatSync(fd, { bigint: true }))
+      || !sameWatchdogChain(before, sampleWatchdogPathChain(canonicalRoot, fixedFile, io))) return null;
+    output = bytes;
+  } catch { return null; }
+  finally { if (fd !== undefined) { try { io.closeSync(fd); } catch { output = null; } } }
+  return output;
+}
+function watchdogSourceIdentity(bytes, expectedBlob) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 256 * 1024
+    || !/^[a-f0-9]{40}$/.test(expectedBlob)) return null;
+  const gitBlob = value => createHash('sha1').update('blob ' + value.length + '\0').update(value).digest('hex');
+  let canonicalBlob = gitBlob(bytes);
+  if (canonicalBlob !== expectedBlob) {
+    // Accept exactly Git's CRLF-only working-tree materialization, not arbitrary changes.
+    const canonical = Buffer.from(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+      .replace(/\r\n/g, '\n'), 'utf8');
+    canonicalBlob = gitBlob(canonical);
+  }
+  return canonicalBlob === expectedBlob ? createHash('sha256').update(bytes).digest('hex') : null;
+}
+function observeWatchdogSourceBefore({ afterHead, paths, runnerPath, gitCommand, spawnSyncFn, readWatchdogSourceFn }) {
+  try {
+    if (!/^[a-f0-9]{40}$/.test(afterHead)) return null;
+    const bytes = readWatchdogSourceFn(runnerPath, paths.repoRoot);
+    if (!Buffer.isBuffer(bytes)) return null;
+    const opts = { cwd: paths.repoRoot, spawnSyncFn, timeout: 1000, maxBuffer: 4096 };
+    const head = fixedRun(gitCommand, ['rev-parse', 'HEAD'], opts);
+    if (!head.ok || !head.exitedNormally || text(head.stdout) !== afterHead) return null;
+    const tree = fixedRun(gitCommand, ['ls-tree', afterHead, '--', WATCHDOG_SOURCE_RELATIVE], opts);
+    const row = /^100644 blob ([a-f0-9]{40})\tscripts\/windows\/run-sovereign-commander-hidden\.ps1$/.exec(text(tree.stdout));
+    if (!tree.ok || !tree.exitedNormally || !row) return null;
+    const rawSha = watchdogSourceIdentity(bytes, row[1]);
+    return rawSha ? { sourceHead: afterHead, watchdogSourceBlob: row[1], rawSha } : null;
+  } catch { return null; }
+}
+function observeWatchdogSourceAfter(before, runnerPath, repoRoot, readWatchdogSourceFn) {
+  if (!before) return false;
+  try { return watchdogSourceIdentity(readWatchdogSourceFn(runnerPath, repoRoot), before.watchdogSourceBlob) === before.rawSha; }
+  catch { return false; }
+}
+
+export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, refreshUiFn = refreshStephanosUi4173,
+  readWatchdogSourceFn = readBoundedWatchdogSource } = {}) {
   const gitCommand = process.platform === 'win32' ? 'git.exe' : 'git';
   let ancestryBudgetMs = 5_000;
   return Object.freeze({
@@ -245,6 +342,9 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
     refreshSovereignCommander({ afterHead, paths, requireSovereignRelayProof = false, requireGovernorProof = false }) {
       const runnerPath = path.resolve(paths.repoRoot, 'scripts', 'windows', 'run-sovereign-commander-hidden.ps1');
       const requiredCapabilityVersion = '2026-10-18-island-action-contract-v6';
+      const requestedHead = text(afterHead).toLowerCase();
+      const beforeSource = observeWatchdogSourceBefore({ afterHead: requestedHead, paths, runnerPath, gitCommand, spawnSyncFn, readWatchdogSourceFn });
+      const invocationStartedAtUtc = new Date().toISOString();
       const result = fixedRun('powershell.exe', [
         '-NoProfile',
         '-NonInteractive',
@@ -320,6 +420,15 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
         ...payload?.vrResourceGovernorAdoption,
         watchdogSucceeded: receiptValid && payload?.vrResourceGovernorHealthy === true && [0, 3, 5].includes(result.status),
       }, text(afterHead).toLowerCase());
+      const sourceObservedBeforeAndAfter = checkoutMatches && beforeSource?.sourceHead === sourceHead
+        && observeWatchdogSourceAfter(beforeSource, runnerPath, paths.repoRoot, readWatchdogSourceFn);
+      const sourceObservation = sourceObservedBeforeAndAfter ? {
+        watchdogSourceBlob: beforeSource.watchdogSourceBlob, invocationStartedAtUtc, observedAtUtc: new Date().toISOString(),
+      } : null;
+      const governorRefusalObservation = sourceObservation
+        ? projectPostSyncGovernorWatchdogRefusal(payload, result, sourceHead, requestedHead, sourceObservation) : null;
+      const transitionRefusalObservation = sourceObservation
+        ? projectPostSyncTransitionWatchdogRefusal(payload, result, sourceHead, requestedHead, sourceObservation) : null;
       const governorProofOk = !requireGovernorProof || governorProof !== null;
       const relayProofOk = !requireSovereignRelayProof || sovereignRelayProof !== null;
       return {
@@ -338,6 +447,8 @@ export function createFixedPostSyncRuntimeAdapter({ spawnSyncFn = spawnSync, ref
         handoffCompleted: exactHeadProofOk && verifiedHandoff,
         freshProcessLoaded: exactHeadProofOk && relayProofOk && governorProofOk,
         governorProof,
+        ...(governorRefusalObservation ? { governorRefusalObservation } : {}),
+        ...(transitionRefusalObservation ? { transitionRefusalObservation } : {}),
         sovereignRelayProof,
         sovereignRelayObservation,
         capabilityVersion: capabilityVersionAfter,

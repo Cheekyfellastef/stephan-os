@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { discoverApps } from '../system/apps/app_discovery.js';
+import { createStartupTimingObserver, renderStartupTimingSummary } from '../shared/runtime/startupLaunchDiagnostics.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const appManifest = folder => ({ name: folder, entry: 'index.html', icon: '🧩' });
@@ -110,7 +111,7 @@ test('an earlier indexed rejection is not held hostage by a later never-settling
 });
 test('decorative delay removed only after existing startup completion; tile fallback and module/validation gates retained', () => {
   const main = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
-  assert.match(main, /markStartupSettled\(\);\s*if \(typeof disposeStartupInteractionListeners[\s\S]*?const boot = document\.getElementById\("boot-screen"\);\s*if \(boot\) \{\s*boot\.style\.display = "none";/);
+  assert.match(main, /markStartupSettled\(\);\s*startupTimingObservation\.observe\("settledAtMs"\);\s*if \(typeof disposeStartupInteractionListeners === "function"\) \{\s*disposeStartupInteractionListeners\(\);\s*\}\s*const boot = document\.getElementById\("boot-screen"\);\s*if \(boot\) \{\s*boot\.style\.display = "none";\s*\}\s*startupTimingObservation\.finish\(\{ mode: startupObservationMode, bootHidden: boot\?\.style\.display === "none", visible: document\.visibilityState === "visible" \}\);/);
   assert.match(main, /await discoverApps\(\{ eventBus \}\)[\s\S]*renderTileFirstLauncher\(projects, fallbackTileContext\)/);
   assert.match(main, /await validateApps\(projects, validationContext\)[\s\S]*await loadModules\(context\)[\s\S]*markStartupSettled\(\)/);
   assert.doesNotMatch(main, /boot\.style\.display = "none";\s*\}, 1200\)/);
@@ -233,4 +234,66 @@ test('ordered diagnostic sink failure stops subsequent registration admission an
   assert.match(result.error?.message || '', /fixture diagnostic sink failure/);
   assert.ok(!h.calls.some(call => call.path.includes('/never-')));
   assert.ok(!h.events.some(([kind]) => kind === 'app:discovery_complete'));
+});
+
+/** Synthetic monotonic marks only; no device-latency or visible-tile claim. */
+function observedTimingRow({ moduleAt, firstTileAt, bootHidden = true, visible = true, mode = 'ADVANCED', validClock = true }) {
+  let now = 20;
+  const observer = createStartupTimingObserver({
+    timeOrigin: validClock ? 1 : 0,
+    getEntriesByType: () => [{ startTime: 0, responseEnd: 10 }],
+    now: () => now,
+  });
+  const at = (phase, timestamp) => {
+    if (timestamp === undefined) return;
+    now = timestamp;
+    observer.observe(phase);
+  };
+  at('moduleEvaluatedAtMs', moduleAt);
+  at('discoveryStartedAtMs', 120);
+  at('discoveryFinishedAtMs', 160);
+  at('firstTileRenderAtMs', firstTileAt);
+  at('settledAtMs', 600);
+  now = 610;
+  observer.finish({ mode, bootHidden, visible });
+  const summary = observer.snapshot();
+  const node = { textContent: '' };
+  renderStartupTimingSummary(node, summary);
+  return { summary, text: node.textContent };
+}
+
+test('optional timing row distinguishes existing module-entry and first-tile-renderer marks', () => {
+  const a = observedTimingRow({ moduleAt: 35, firstTileAt: 190 });
+  const b = observedTimingRow({ moduleAt: 95, firstTileAt: 510 });
+  for (const { summary, text } of [a, b]) {
+    assert.equal(summary.htmlResponseMs, 10);
+    assert.equal(summary.discoveryMs, 40);
+    assert.equal(summary.settledMs, 600);
+    assert.equal(summary.visibleBootGateMs, 610);
+    assert.equal(summary.actualInteractionProven, false);
+    assert.equal(summary.repairAuthority, false);
+    assert.equal(summary.route, 'UNKNOWN');
+    assert.equal(summary.surface, 'UNKNOWN');
+    assert.match(text, /HTML response 10 ms ·.*discovery 40 ms ·.*settled 600 ms · visible settle gate 610 ms · ADVANCED\. Not interaction proof\./);
+  }
+  assert.notEqual(a.text, b.text);
+  assert.match(a.text, /module entry observed 35 ms.*first tile renderer completed 190 ms/);
+  assert.match(b.text, /module entry observed 95 ms.*first tile renderer completed 510 ms/);
+});
+
+test('optional timing row preserves missing and invalid marks, fallback and unobserved gate semantics', () => {
+  const missing = observedTimingRow({ bootHidden: true, visible: false, mode: 'FALLBACK' });
+  assert.equal(missing.summary.gateObserved, false);
+  assert.equal(missing.summary.moduleEvaluatedMs, null);
+  assert.equal(missing.summary.firstTileRenderMs, null);
+  assert.match(missing.text, /module entry observed unknown.*first tile renderer completed unknown.*visible settle gate unknown · FALLBACK\. Not interaction proof\./);
+  for (const invalid of [
+    observedTimingRow({ moduleAt: 35, firstTileAt: 190, validClock: false }),
+    observedTimingRow({ moduleAt: 140, firstTileAt: 190 }),
+  ]) {
+    assert.equal(invalid.summary.gateObserved, false);
+    assert.equal(invalid.summary.actualInteractionProven, false);
+    assert.equal(invalid.summary.repairAuthority, false);
+    assert.match(invalid.text, /HTML response unknown · module entry observed unknown · discovery unknown · first tile renderer completed unknown · settled unknown · visible settle gate unknown · UNKNOWN\. Not interaction proof\./);
+  }
 });
