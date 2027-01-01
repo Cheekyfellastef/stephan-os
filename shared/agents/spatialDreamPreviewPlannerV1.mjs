@@ -443,3 +443,54 @@ export function planDreamPreviewLaneAdmission(active,next,input,lease=null,nowMs
  catch{return result('HELD_LEASE_RECEIPT_MISMATCH',lineage)}
  return result('LEASE_SHAPE_COMPATIBLE_DRAFT_ONLY',lineage);
 }
+
+import {SPEC as HABITAT_SPEC} from '../../apps/spatial-bridge/procedural-oneill.mjs';
+// Advisory tabletop design proof only. No site selection, load rating,
+// reservation, construction or runtime mutation authority.
+export function assessCylinderSupportedEnvelopeV1(proposal) {
+  const hold=reason=>Object.freeze({status:'GEOMETRY_INCONSISTENT',reason,siteBinding:'UNPROVEN',structuralCapacity:'UNPROVEN',buildability:'UNKNOWN',previewOnly:true});
+  // Bind the tested analytic envelope to the existing procedural habitat specification.
+  const {radiusM:R,halfLengthM:L}=HABITAT_SPEC;
+  if(!Number.isFinite(R)||R<=0||!Number.isFinite(L)||L<=0)return hold('HABITAT_SPEC_UNPROVEN');
+  // Reuse the existing planner's passive own-data snapshot. No accessors,
+  // proxies, exotic prototypes or mutable caller fields enter the arithmetic.
+  const value=captureEvidence(proposal);
+  const keys=['angleRad','axialCenterM','widthM','depthM','heightM','floorInwardM','cornerSupports'];
+  if(value===INVALID_EVIDENCE||!value||typeof value!=='object'||Array.isArray(value)||
+     Object.keys(value).length!==keys.length||keys.some(k=>!Object.hasOwn(value,k)))return hold('PASSIVE_PROPOSAL_REQUIRED');
+  if(keys.slice(0,-1).some(k=>typeof value[k]!=='number'||!Number.isFinite(value[k])))return hold('FINITE_GEOMETRY_REQUIRED');
+  const {angleRad,axialCenterM,widthM,depthM,heightM,floorInwardM}=value;
+  if(Math.abs(angleRad)>Math.PI||widthM<=0||widthM>=2*R||depthM<=0||heightM<=0||floorInwardM<0)return hold('ENVELOPE_RANGE');
+  const halfWidth=widthM/2,halfDepth=depthM/2;
+  const start=axialCenterM-halfDepth,end=axialCenterM+halfDepth,top=floorInwardM+heightM;
+  if(!(halfWidth>0&&halfDepth>0&&start<axialCenterM&&axialCenterM<end&&top>floorInwardM)||
+      R+halfWidth===R||L+halfDepth===L||R-floorInwardM===R-top||
+      !Number.isFinite(top))return hold('NUMERICALLY_UNRESOLVED_GEOMETRY');
+  if(start<=-L||end>=L)return hold('AXIAL_ENDCAP_CLEARANCE');
+  const radialEdge=Math.sqrt(R*R-halfWidth*halfWidth);
+  // Stable sagitta avoids subtracting nearly equal values for small footprints.
+  const requiredFloorInwardM=halfWidth*halfWidth/(R+radialEdge);
+  if(!Number.isFinite(radialEdge)||radialEdge>=R||!(requiredFloorInwardM>0))return hold('NUMERICALLY_UNRESOLVED_GEOMETRY');
+  // Entire tangent rectangular section lies in the convex cylinder only when
+  // all four x-y corners do, including the far upper edge.
+  if(floorInwardM<requiredFloorInwardM||top>R+radialEdge)return hold('HULL_INTERSECTION');
+  const supports=value.cornerSupports;
+  if(!Array.isArray(supports)||supports.length!==4)return hold('FOUR_CORNER_SUPPORTS_REQUIRED');
+  const expected=new Set(['--','-+','+-','++']),EPS=1e-6;
+  for(let i=0;i<4;i++) {
+    const support=supports[i];
+    if(!support||typeof support!=='object'||Array.isArray(support)||Object.keys(support).length!==3||
+      !['corner','footInwardM','headInwardM'].every(k=>Object.hasOwn(support,k)))return hold('PASSIVE_SUPPORT_REQUIRED');
+    if(!expected.delete(support.corner))return hold('DUPLICATE_OR_UNKNOWN_CORNER');
+    const {footInwardM,headInwardM}=support;
+    if(typeof footInwardM!=='number'||typeof headInwardM!=='number'||!Number.isFinite(footInwardM)||!Number.isFinite(headInwardM))return hold('FINITE_SUPPORT_REQUIRED');
+    // Check contact with the analytic inner shell and with the floor. The
+    // supporting segment runs inward, never extends through the hull.
+    if(footInwardM<requiredFloorInwardM||footInwardM>requiredFloorInwardM+EPS||
+       headInwardM<footInwardM||Math.abs(headInwardM-floorInwardM)>EPS)return hold('SUPPORT_CONTACT_UNPROVEN');
+  }
+  if(expected.size!==0)return hold('FOUR_CORNER_SUPPORTS_REQUIRED');
+  return Object.freeze({status:'ANALYTIC_ENVELOPE_COMPATIBLE',requiredFloorInwardM,
+    footHeightM:floorInwardM-requiredFloorInwardM,siteBinding:'UNPROVEN',
+    structuralCapacity:'UNPROVEN',buildability:'UNKNOWN',previewOnly:true});
+}
