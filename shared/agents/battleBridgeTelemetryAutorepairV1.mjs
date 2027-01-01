@@ -12,11 +12,28 @@ function validHead(value) {
   return SHA40.test(normalized) ? normalized : '';
 }
 
+// Recurring service and runtime observations are current evidence, unlike a
+// separately retained source-bound refresh event. Keep stale diagnostic
+// surfaces for coverage, but never let their old facts answer live questions.
+function liveFactSurface(surface, sourceHead) {
+  if (!surface || typeof surface !== 'object' || Array.isArray(surface)) return false;
+  // Post-sync refresh is a retained source event, never a recurring live sample.
+  if (surface.id === 'postSyncRefresh') return false;
+  const state = typeof surface.state === 'string' ? surface.state.trim().toUpperCase() : '';
+  if (!state || ['STALE', 'UNKNOWN', 'UNPROVEN'].includes(state)
+    || surface.blocker === 'STATUS_FUTURE_DATED') return false;
+  const rawHead = surface.head;
+  const head = typeof rawHead === 'string' ? rawHead.trim().toLowerCase() : '';
+  if (rawHead !== undefined && rawHead !== null && rawHead !== '' && !SHA40.test(head)) return false;
+  return !head || head === validHead(sourceHead);
+}
+
 function runtimeHeadAggregate(sourceHead, surfaces = []) {
   const exactHead = validHead(sourceHead);
   const observed = Object.fromEntries(RUNTIME_HEAD_KEYS.map((key) => [key, new Set()]));
 
   for (const surface of Array.isArray(surfaces) ? surfaces : []) {
+    if (!liveFactSurface(surface, sourceHead)) continue;
     const runtimeHeads = surface?.runtimeHeads;
     if (!runtimeHeads || typeof runtimeHeads !== 'object' || Array.isArray(runtimeHeads)) continue;
     for (const key of RUNTIME_HEAD_KEYS) {
@@ -39,8 +56,11 @@ function normalizeRuntimeHeadSurfaces(sourceHead, surfaces = []) {
   const safeSurfaces = Array.isArray(surfaces) ? surfaces : [];
   const aggregate = runtimeHeadAggregate(sourceHead, safeSurfaces);
   const normalized = safeSurfaces.map((surface) => {
-    if (!surface || typeof surface !== 'object' || Array.isArray(surface) || !Object.hasOwn(surface, 'runtimeHeads')) return surface;
+    if (!surface || typeof surface !== 'object' || Array.isArray(surface)) return surface;
+    const eligible = liveFactSurface(surface, sourceHead);
+    if (!Object.hasOwn(surface, 'runtimeHeads') && (eligible || !Object.hasOwn(surface, 'serviceFacts'))) return surface;
     const { runtimeHeads: _ignoredRuntimeHeads, ...rest } = surface;
+    if (!eligible) delete rest.serviceFacts;
     return Object.freeze(rest);
   });
 
