@@ -1776,3 +1776,93 @@ test('generic future fence leaves specialized post-sync spatial debt and worker 
   assert.equal(mission.missionWorkerFacts.buildingProven, false);
   assert.notEqual(mission.blocker, 'STATUS_FUTURE_DATED');
 });
+test('Core autonomy self-report cannot borrow desired or publication identity, and historical health stays historical', async () => {
+  const { projectAutonomyFacts } = await import('./battle-bridge-outbound-health-beacon-core.mjs');
+  const { createSharedWorkspaceStatusRecord } = await import('../shared/agents/sharedAgentWorkspaceStore.mjs');
+  const { projectStephanosCoreDaemonState } = await import('../shared/agents/stephanosCoreDaemonV1.mjs');
+  const now = new Date('2027-01-01T17:18:01.941Z');
+  const fresh = '2027-01-01T17:18:01.000Z';
+  const stale = '2026-12-29T21:55:00.691Z';
+  const oldHead = '32c26797c5bdd794668698ef6255fcd87611d086';
+  // The real producer's pure status/state factories and same owned timestamp
+  // fields, not a native process, simulated singleton or claimed lock proof.
+  const state = projectStephanosCoreDaemonState({
+    sourceHead: HEAD, sovereignCommanderHealthy: true, backendHealthy: true,
+    uiHealthy: true, missionWorkerHeartbeatAgeMs: 1000, gamingActive: false,
+  });
+  const status = {
+    ...createSharedWorkspaceStatusRecord({ statusId: 'stephanos-core-daemon-current',
+      participantId: 'stephanos-core', timestampUtc: fresh, status: state.readiness }),
+    heartbeatAtUtc: fresh, sourceHead: state.sourceHead, readiness: state.readiness,
+    daemonHealthy: state.daemonHealthy, processId: 1234,
+  };
+  const project = record => buildBattleBridgeOutboundBeacon({ sourceHead: HEAD, now, coreStatusRecord: record }).autonomy;
+  const current = project(status);
+  assert.equal(current.state, 'CURRENT');
+  assert.equal(current.daemonHealthy, true);
+  const historical = project({ ...status, sourceHead: oldHead, heartbeatAtUtc: stale, timestampUtc: stale });
+  assert.equal(historical.state, 'STALE');
+  assert.equal(historical.head, oldHead);
+  assert.equal(historical.daemonHealthy, false);
+  assert.equal(historical.reportedDaemonHealthy, true);
+  assert.equal(current.reportedDaemonHealthy, true);
+  assert.equal(current.nativeWriterProven, false);
+  assert.equal(current.daemonHealthEvidenceClass, 'CURRENT_SELF_REPORT_ONLY');
+  assert.equal(historical.nativeWriterProven, false);
+  assert.equal(historical.daemonHealthEvidenceClass, 'HISTORICAL_SELF_REPORT_ONLY');
+  assert.equal(historical.blocker, 'CORE_STATUS_STALE');
+  const legacy = { heartbeatAtUtc: fresh, sourceHead: HEAD, daemonHealthy: true };
+  assert.equal(project(legacy).state, 'CURRENT');
+  const missing = key => { const value = { ...status }; delete value[key]; return value; };
+  const failures = [
+    { ...legacy, sourceHead: oldHead, localHeadAfter: HEAD },
+    { ...legacy, sourceHead: HEAD + 'f' },
+    { ...legacy, sourceHead: HEAD + '\n' },
+    { expectedHead: HEAD, heartbeatAtUtc: fresh, daemonHealthy: true },
+    { sourceHead: HEAD, updatedAtUtc: fresh, daemonHealthy: true },
+    { ...status, heartbeatAtUtc: stale },
+    { ...status, timestampUtc: stale },
+    { ...status, heartbeatAtUtc: '' },
+    { ...status, timestampUtc: '' },
+    missing('heartbeatAtUtc'), missing('timestampUtc'),
+    { ...status, participantId: 'foreign-participant' },
+    { ...status, readiness: 'RELOAD_REQUIRED' },
+    { ...status, heartbeatAtUtc: '2027-02-30T17:18:01.000Z', timestampUtc: '2027-02-30T17:18:01.000Z' },
+  ];
+  for (const [index, record] of failures.entries()) {
+    const result = project(record);
+    assert.notEqual(result.state, 'CURRENT', 'refusal ' + index);
+    assert.equal(result.daemonHealthy, false, 'refusal ' + index);
+    assert.equal(result.reportedDaemonHealthy, true, 'historical observation ' + index);
+    assert.equal(result.nativeWriterProven, false, 'no native proof ' + index);
+  }
+  const contradictory = project({ ...status, status: 'STOPPED' });
+  assert.equal(contradictory.state, 'UNHEALTHY');
+  assert.equal(contradictory.daemonHealthy, false);
+  assert.equal(contradictory.blocker, 'CORE_STATUS_READINESS_UNPROVEN');
+  assert.equal(project(missing('status')).daemonHealthy, false);
+  const malformed = JSON.parse('{"flywheelLastBlockerCount":{"toString":5},"flywheelLastStatus":{"toString":5},"octopusSelfHealLastBlocker":{"toString":5},"octopusEligibleWorkRemaining":"2","logicalActiveLaneCount":null,"refillMaterialActionsSucceeded":0}');
+  const sanitized = project({ ...status, ...malformed });
+  assert.equal(sanitized.state, 'CURRENT');
+  assert.equal(sanitized.flywheelLastBlockerCount, null);
+  assert.equal(sanitized.flywheelLastStatus, '');
+  assert.equal(sanitized.octopusSelfHealLastBlocker, '');
+  assert.equal(sanitized.octopusEligibleWorkRemaining, null);
+  assert.equal(sanitized.logicalActiveLaneCount, null);
+  assert.equal(sanitized.refillMaterialActionsSucceeded, 0);
+  assert.equal(sanitized.blocker, '');
+  assert.equal(sanitized.nativeWriterProven, false);
+  assert.equal(projectAutonomyFacts(legacy, { nowMs: now.getTime(), expectedHead: HEAD + 'f' }).state, 'HEAD_MISMATCH');
+  let trap = 0;
+  const hostile = { ...legacy, sourceHead: { toString() { trap++; return HEAD; } } };
+  Object.defineProperty(hostile, 'heartbeatAtUtc', { get() { trap++; return fresh; } });
+  assert.equal(project(hostile).daemonHealthy, false);
+  assert.equal(trap, 0);
+  const summaryTrap = { ...status };
+  Object.defineProperty(summaryTrap, 'flywheelLastStatus', { get() { trap++; return 'READY'; } });
+  assert.equal(project(summaryTrap).flywheelLastStatus, '');
+  assert.equal(trap, 0);
+  const badClock = { valueOf() { trap++; return now.getTime(); } };
+  assert.equal(projectAutonomyFacts(legacy, { nowMs: badClock, expectedHead: HEAD }).daemonHealthy, false);
+  assert.equal(trap, 0);
+});
