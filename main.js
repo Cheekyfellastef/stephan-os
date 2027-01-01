@@ -39,7 +39,8 @@ import {
   markRootLandingLoaded,
   markStartupSettled,
   createStartupTimingObserver,
-  renderStartupTimingSummary
+  renderStartupTimingSummary,
+  renderStartupTimingDataAttribute
 } from "./shared/runtime/startupLaunchDiagnostics.mjs";
 import {
   emitPresenceEvent as emitGlobalPresenceEvent,
@@ -1642,7 +1643,9 @@ async function startStephanos() {
     boot.style.display = "none";
   }
   startupTimingObservation.finish({ mode: startupObservationMode, bootHidden: boot?.style.display === "none", visible: document.visibilityState === "visible" });
-  renderStartupTimingSummary(document.getElementById("launcher-startup-timing-summary"), startupTimingObservation.snapshot());
+  const finalStartupTiming = startupTimingObservation.snapshot();
+  renderStartupTimingSummary(document.getElementById("launcher-startup-timing-summary"), finalStartupTiming);
+  renderStartupTimingDataAttribute(document.getElementById("launcher-diagnostics-mount"), finalStartupTiming);
 }
 
 window.reloadStephanos = reloadStephanos;
