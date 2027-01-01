@@ -435,6 +435,8 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // Standalone evidence collector; source adoption never invokes it or authenticates protected review.
+  'scripts/selected-independent-review-evidence-v1.mjs',
   // The native test project copies golden vectors and compiles its own fixtures;
   // neither file is a production loader or a resident runtime input.
   'shared/project/fixtures/seedCanopyCanonicalInventoryV1.vectors.json',
