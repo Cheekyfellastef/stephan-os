@@ -1697,3 +1697,82 @@ test('CPU hold diagnostics publish only closed metrics',()=>{
   stats.observations=3;
   assert.equal(projectDreamSummary(value,HEAD,at).cpuSamples,undefined);
 });
+
+test('materially future-dated generic recurring surfaces retain diagnostic state but no proof fields', () => {
+  const now = Date.parse('2027-01-01T12:00:00.000Z');
+  const generic = { githubSync: 180_000, ignition: 300_000, battleBridge: 300_000,
+    recoveryMesh: 180_000, mailbox: 420_000 };
+  for (const [id, staleAfterMs] of Object.entries(generic)) {
+    const spec = { id, staleAfterMs };
+    const record = { classification: 'READY', sourceHead: HEAD, builtHead: HEAD, servedHead: HEAD,
+      runtimeHead: HEAD, services: { backend: { ready: true, state: 'READY', sourceHead: HEAD } },
+      dirtClassification: { trackedSourceCount: 0, blocksSync: false },
+      housekeeper: { state: 'READY', sourceHead: HEAD, completedAt: new Date(now).toISOString() } };
+    for (const delta of [60_001, 3_600_000, 86_400_000]) {
+      const observedAtUtc = new Date(now + delta).toISOString();
+      const got = projectBeaconStatus({ ...record, observedAtUtc }, spec, now, HEAD);
+      const missing = projectBeaconStatus(null, spec, now, HEAD);
+      assert.deepEqual(got, { ...missing, rawState: 'READY', observedAtUtc, blocker: 'STATUS_FUTURE_DATED' });
+      assert.equal(Object.isFrozen(got), true);
+    }
+    for (const [delta, state] of [[-staleAfterMs - 1, 'STALE'], [-staleAfterMs, 'READY'], [0, 'READY'], [60_000, 'READY']]) {
+      const got = projectBeaconStatus({ ...record, observedAtUtc: new Date(now + delta).toISOString() }, spec, now, HEAD);
+      assert.equal(got.state, state);
+      assert.equal(got.head, HEAD);
+      assert.equal(got.serviceFacts.backend.ready, true);
+      assert.equal(got.dirtFacts.known, true);
+      assert.equal(got.housekeeperFacts.observed, true);
+      assert.equal(got.runtimeHeads.runtimeHead, HEAD);
+    }
+  }
+});
+
+test('generic future-only proof cannot satisfy the aggregate service or runtime question, and mailbox ingress stays independent', () => {
+  const now = new Date('2027-01-01T12:00:00.000Z');
+  const observedAtUtc = new Date(now.getTime() + 60_001).toISOString();
+  const future = { observedAtUtc, sourceHead: HEAD, state: 'READY',
+    builtHead: HEAD, servedHead: HEAD, runtimeHead: HEAD,
+    dirtClassification: { trackedSourceCount: 0, blocksSync: false },
+    housekeeper: { state: 'READY', sourceHead: HEAD, completedAt: observedAtUtc },
+    services: { backend: { ready: true, state: 'READY', sourceHead: HEAD }, 'stephanos-ui': { ready: true, state: 'READY', sourceHead: HEAD } } };
+  for (const ingress of [{ state: 'OBSERVED', blocker: '' },
+    { state: 'BLOCKED_COMMAND_INGRESS_UNOBSERVED', blocker: 'PENDING_EXACT_HEAD_COMMAND_NOT_ACCEPTED' }]) {
+    const got = buildBattleBridgeOutboundBeacon({ sourceHead: HEAD, now,
+      statusRecords: { githubSync: future, battleBridge: future, mailbox: future }, mailboxIngressObservation: ingress });
+    const questions = got.telemetry.executive.questions;
+    for (const name of ['SOURCE_IDENTITY', 'SOURCE_DIRT_AND_HOUSEKEEPER', 'DELIVERY_AND_RUNTIME_HEADS', 'BACKEND_HEALTH', 'UI_HEALTH']) {
+      const q = questions.find(x => x.questionClass === name);
+      assert.ok(q, name);
+      assert.equal(q.answered, false, name);
+    }
+    const mailbox = got.surfaces.find(s => s.id === 'mailbox');
+    assert.equal(mailbox.state, 'UNPROVEN'); assert.equal(mailbox.blocker, 'STATUS_FUTURE_DATED');
+    assert.equal(mailbox.ingressState, ingress.state); assert.equal(mailbox.ingressBlocker, ingress.blocker);
+    assert.equal(got.completeStateAnswerable, false);
+    for (const flag of ['sourceMutationAllowed','taskMutationAllowed','processRestartAllowed','arbitraryShellAllowed','pcRestartAllowed']) assert.equal(got[flag], false);
+    assert.equal(got.telemetry.executive.executionAuthorizedByTelemetry, false);
+  }
+  const fresh = { ...future, observedAtUtc: now.toISOString() };
+  const mixed = buildBattleBridgeOutboundBeacon({ sourceHead: HEAD, now,
+    statusRecords: { githubSync: future, battleBridge: fresh, ignition: future } });
+  const backend = mixed.telemetry.executive.questions.find(q => q.questionClass === 'BACKEND_HEALTH');
+  assert.equal(backend.answered, true);
+});
+
+test('generic future fence leaves specialized post-sync spatial debt and worker proof paths unchanged', () => {
+  const now = Date.parse('2027-01-01T12:00:00.000Z');
+  const observedAtUtc = new Date(now + 60_001).toISOString();
+  const spatial = projectBeaconStatus({ observedAtUtc, classification: 'BLOCKED_REFRESH_FAILED',
+    beforeHead: 'b'.repeat(40), afterHead: HEAD, spatialAdoptionRequired: true,
+    spatialAdoptionPathCount: 1, targetIds: [], resultTargets: [],
+    blocker: 'SPATIAL_RESIDENT_ADOPTION_UNPROVEN',
+  }, { id: 'postSyncRefresh', staleAfterMs: 300_000 }, now, HEAD);
+  assert.equal(spatial.state, 'BLOCKED_SPATIAL_ADOPTION_REQUIRED');
+  assert.equal(spatial.runtimeRefresh.spatialAdoptionRequired, true);
+  assert.equal(spatial.blocker, 'SPATIAL_RESIDENT_ADOPTION_UNPROVEN');
+  const mission = projectBeaconStatus({ observedAtUtc, phase: 'MISSION_WORKER_TICK_PASS', headSha: HEAD },
+    { id: 'missionWorker', staleAfterMs: 180_000 }, now, HEAD);
+  assert.equal(mission.missionWorkerFacts.futureDated, true);
+  assert.equal(mission.missionWorkerFacts.buildingProven, false);
+  assert.notEqual(mission.blocker, 'STATUS_FUTURE_DATED');
+});
