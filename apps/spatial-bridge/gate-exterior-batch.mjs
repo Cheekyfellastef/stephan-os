@@ -1,17 +1,47 @@
 
-import {planEye,relativePoint} from './oneill-pass-plan.mjs';
+import {planEye,relativePoint,apertureRectangles} from './oneill-pass-plan.mjs';
 import {SPEC,REGIONS,createProceduralOneillOwner} from './procedural-oneill.mjs';
-// Exact source Gate aperture: local z=-15.89; +8.45 world offset, yaw 180 => z=24.34.
-export const gatePane=Object.freeze({plane:24.34,halfWidth:6.4,low:.54,high:3.04});
+// One canonical planar aperture union; the authored dome is intentionally
+// not included until a separately qualified GPU glass-silhouette path exists.
+const expectedPlanar=[['left',0,-1],['right',0,1],['front',2,-1],['gate',2,1]];
+export const habitatPlanarPanes=Object.freeze(expectedPlanar.map(([name,axis,sign])=>{
+ const matches=apertureRectangles.filter(a=>a.name===name);
+ if(matches.length!==1)throw Error('Habitat aperture identity mismatch');
+ const a=matches[0];
+ if(a.axis!==axis||a.sign!==sign||![a.plane,a.centre,a.half,a.low,a.high].every(Number.isFinite)||a.half<=0||a.high<=a.low)throw Error('Habitat aperture geometry mismatch');
+ return Object.freeze({name,axis,sign,plane:a.plane,centre:a.centre,half:a.half,low:a.low,high:a.high});
+}));
+const [leftPane,rightPane,frontPane,gate]=habitatPlanarPanes;
+export const gatePane=Object.freeze({plane:gate.plane,halfWidth:gate.half,low:gate.low,high:gate.high});
+export function habitatPlanarOpening(eye,point){
+ if(!Array.isArray(eye)||!Array.isArray(point)||eye.length!==3||point.length!==3||![...eye,...point].every(Number.isFinite))return null;
+ const d=point.map((x,i)=>x-eye[i]);
+ for(const a of habitatPlanarPanes){
+  const axis=a.axis,lat=axis===0?2:0;
+  if(a.sign*d[axis]<=0)continue;
+  const ts=[a.plane-.04,a.plane+.04].map(p=>(p-eye[axis])/d[axis]);
+  if(ts.every(t=>t>0&&t<1&&Math.abs(eye[lat]+t*d[lat]-a.centre)<=a.half&&eye[1]+t*d[1]>=a.low&&eye[1]+t*d[1]<=a.high))return a.name;
+ }
+ return null;
+}
 const V=`attribute vec3 p; uniform mat4 uProjection,uView; varying vec3 vRelative;
 void main(){vRelative=p;gl_Position=uProjection*uView*vec4(p,1.0);}`;
-const F=`precision highp float; varying vec3 vRelative;uniform vec3 uEye;uniform vec4 uPane;
+const F=`precision highp float; varying vec3 vRelative; uniform vec3 uEye; uniform vec4 uPane;
+uniform vec4 uLeft,uRight,uFront; uniform vec3 uUpper;
+bool throughPane(float delta,float eyeAxis,float dLat,float eyeLat,float directionSign,vec4 pane,float high){
+ if(directionSign*delta<=0.0)return false;
+ float a=(pane.x-.04-eyeAxis)/delta,b=(pane.x+.04-eyeAxis)/delta;
+ if(min(a,b)<=0.0||max(a,b)>=1.0)return false;
+ float la=eyeLat+a*dLat,lb=eyeLat+b*dLat;
+ float ya=uEye.y+a*vRelative.y,yb=uEye.y+b*vRelative.y;
+ return abs(la-pane.y)<=pane.z&&abs(lb-pane.y)<=pane.z&&ya>=pane.w&&ya<=high&&yb>=pane.w&&yb<=high;
+}
 void main(){
- if(vRelative.z<=0.0)discard;
- float a=(uPane.x-.04-uEye.z)/vRelative.z,b=(uPane.x+.04-uEye.z)/vRelative.z;
- if(a<=0.0||b>=1.0)discard;
- vec3 q=uEye+a*vRelative,r=uEye+b*vRelative;
- if(abs(q.x)>uPane.y||abs(r.x)>uPane.y||q.y<uPane.z||q.y>uPane.w||r.y<uPane.z||r.y>uPane.w)discard;
+ bool admitted=throughPane(vRelative.x,uEye.x,vRelative.z,uEye.z,-1.0,uLeft,uUpper.x)
+  ||throughPane(vRelative.x,uEye.x,vRelative.z,uEye.z,1.0,uRight,uUpper.y)
+  ||throughPane(vRelative.z,uEye.z,vRelative.x,uEye.x,-1.0,uFront,uUpper.z)
+  ||throughPane(vRelative.z,uEye.z,vRelative.x,uEye.x,1.0,vec4(uPane.x,0.0,uPane.y,uPane.z),uPane.w);
+ if(!admitted)discard;
  // Inert geometry colour, not final terrain art or a textured backdrop.
  float sky=clamp((uEye.y+vRelative.y)/6400.0,0.0,1.0);
  vec3 c=mix(vec3(.17,.28,.24),vec3(.37,.47,.58),sky);
@@ -93,9 +123,9 @@ export async function createGateExteriorBatch(gl,placement){
   }
   gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error('Gate exterior link failed');
   for(const s of shaders)gl.deleteShader(s);shaders=[];
-  loc=Object.fromEntries(['uProjection','uView','uEye','uPane'].map(n=>[n,gl.getUniformLocation(program,n)]));
+  loc=Object.fromEntries(['uProjection','uView','uEye','uPane','uLeft','uRight','uFront','uUpper'].map(n=>[n,gl.getUniformLocation(program,n)]));
   const index=gl.getAttribLocation(program,'p');
-  if(index<0||Object.values(loc).some(v=>v==null)||new Set(Object.values(loc)).size!==4)throw Error('Gate exterior interface unavailable');
+  if(index<0||Object.values(loc).some(v=>v==null)||new Set(Object.values(loc)).size!==Object.keys(loc).length)throw Error('Gate exterior interface unavailable');
   vao=ext.createVertexArrayOES();buffer=gl.createBuffer();if(!vao||!buffer)throw Error('Gate exterior buffer unavailable');
   ext.bindVertexArrayOES(vao);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.enableVertexAttribArray(index);gl.vertexAttribPointer(index,3,gl.FLOAT,false,0,0);
   if(gl.getError()!==gl.NO_ERROR)throw Error('Gate exterior initialisation failed');
@@ -107,6 +137,8 @@ export async function createGateExteriorBatch(gl,placement){
   gl.viewport(...plan.viewport);gl.enable(gl.SCISSOR_TEST);gl.scissor(...plan.viewport);
   if(upload){positions.forEach((p,i)=>packed.set(relativePoint(plan,p),3*i));gl.bufferData(gl.ARRAY_BUFFER,packed,gl.DYNAMIC_DRAW);}
   gl.uniformMatrix4fv(loc.uView,false,plan.relativeView);gl.uniformMatrix4fv(loc.uProjection,false,projection);gl.uniform3f(loc.uEye,...plan.eye);gl.uniform4f(loc.uPane,gatePane.plane,gatePane.halfWidth,gatePane.low,gatePane.high);
+  for(const [name,pane] of [['uLeft',leftPane],['uRight',rightPane],['uFront',frontPane]])gl.uniform4f(loc[name],pane.plane,pane.centre,pane.half,pane.low);
+  gl.uniform3f(loc.uUpper,leftPane.high,rightPane.high,frontPane.high);
   if(gl.getError()!==gl.NO_ERROR)throw Error('Gate exterior upload failed');
   gl.drawArrays(gl.TRIANGLES,0,positions.length);
   if(gl.getError()!==gl.NO_ERROR)throw Error('Gate exterior draw failed');

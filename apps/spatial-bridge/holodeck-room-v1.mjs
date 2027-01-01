@@ -893,9 +893,9 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
   })():null;
   const admittedGateExterior=gateRoomPreview===true && gateExterior!==null;
   if(admittedGateExterior&&typeof gateExterior.drawEye!=='function')throw Error('Invalid Gate exterior batch');
-  let gateExteriorStatus=admittedGateExterior?'not-yet-drawn':'not-admitted';
+  let gateExteriorStatus=admittedGateExterior?'not-yet-drawn':gateRoomPreview===true?'unavailable':'legacy-miniature-no-true-scale';
   const gatePreview=gateRoomPreview===true ? (()=>{
-    const g=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle',previewOnly||worldMode||unifiedMode,!admittedGateExterior);
+    const g=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle',previewOnly||worldMode||unifiedMode,false);
     const make=data=>buffer(new Float32Array(data));
     return {Position:make(g.solidPositions),Color:make(g.solidColors),Normal:make(g.normals),
       Emission:make(g.emissions),TexCoord:make(g.texCoords),count:g.solidPositions.length/3};
@@ -906,7 +906,8 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
     const make=data=>buffer(new Float32Array(data));
     return {Position:make(p),Color:make(Array(18).fill(.5)),Normal:make(Array.from({length:6},()=>[0,0,-1]).flat()),Emission:make(Array(6).fill(0)),count:6};
   })():null;
-  const sideCylinder=(()=>{
+  // Normal spatial entry never substitutes the old miniature when the shared true-scale owner is unavailable.
+  const sideCylinder=gateRoomPreview===true?[]:(()=>{
     const {positions,colors}=sharedCylinderViewportGeometry();
     const make=data=>buffer(new Float32Array(data));
     // Only upload triangles which can cross the corresponding wall plane.
@@ -1092,7 +1093,7 @@ export function createHolodeckRoomRenderer({gl,screen,comfort=screen?.comfort,fu
       gateExteriorStatus='unavailable';
       if(localStarted)throw error; // never replay a partially submitted ordinary room
       // Clear only this eye's partial exterior colour/depth. Retain ordinary
-      // local geometry, stripped Gate opening, no old miniature substituted.
+      // local geometry, stripped planar apertures, no old miniature substituted.
       const was=gl.isEnabled(gl.SCISSOR_TEST),box=gl.getParameter(gl.SCISSOR_BOX),mask=gl.getParameter(gl.DEPTH_WRITEMASK),depth=gl.getParameter(gl.DEPTH_CLEAR_VALUE);
       try{gl.enable(gl.SCISSOR_TEST);gl.scissor(...viewport);gl.depthMask(true);gl.clearDepth(1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);}
       finally{gl.scissor(...box);gl.depthMask(mask);gl.clearDepth(depth);if(!was)gl.disable(gl.SCISSOR_TEST);}
