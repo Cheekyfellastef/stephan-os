@@ -279,3 +279,24 @@ test('launcher has one fixed workflow dispatch with returned run identity, one e
   assert.match(source, /pr\.state\.toLowerCase\(\) !== 'open' \|\| !pr\.sameRepository/);
   assert.doesNotMatch(source, /pr\.state\.toLowerCase\(\) !== 'open' \|\| pr\.draft/);
 });
+
+test('canonical workflow catalogue checks raw completeness and exact identity before selection', () => {
+  const source = fs.readFileSync(new URL('./launch-missing-independent-review-v1.mjs', import.meta.url), 'utf8');
+  const pagination = source.match(/async function githubPages[\s\S]*?\n}\n/)?.[0];
+  const selection = source.match(/async function loadCanonicalWorkflow[\s\S]*?\n}\n/)?.[0];
+  assert.ok(pagination && selection);
+  assert.match(pagination, /const catalogue = itemKey === 'workflows'/);
+  assert.match(pagination, /if \(catalogue\) \{/);
+  assert.match(pagination, /!Number\.isSafeInteger\(total\).*total > MAX_PAGES \* 100 \|\| values\.length > 100/);
+  assert.match(pagination, /expectedTotal !== null && total !== expectedTotal/);
+  assert.match(pagination, /typeof workflow\?\.name !== 'string' \|\| !workflow\.name\.trim\(\)/);
+  assert.match(pagination, /typeof workflow\?\.path !== 'string' \|\| !workflow\.path\.trim\(\)/);
+  assert.match(pagination, /!Number\.isSafeInteger\(id\) \|\| id <= 0 \|\| workflowIds\.has\(id\)/);
+  assert.match(pagination, /rows\.length \+ values\.length > expectedTotal/);
+  assert.match(pagination, /if \(catalogue && rows\.length !== expectedTotal\)/);
+  assert.match(selection, /pathMatches\.length !== 1 \|\| nameCollisions\.length/);
+  assert.match(selection, /!Number\.isSafeInteger\(workflow\?\.id\)/);
+  assert.match(selection, /workflow\.name !== INDEPENDENT_REVIEW_WORKFLOW_NAME \|\| workflow\.path !== INDEPENDENT_REVIEW_WORKFLOW_PATH/);
+  assert.match(selection, /workflow\.state !== 'active'/);
+  assert.doesNotMatch(selection, /id:\s*positiveInteger\(/);
+});
