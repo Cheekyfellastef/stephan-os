@@ -414,3 +414,44 @@ test('measure final check ordinary snapshot path requires no direct probe',async
    [result.timing,-.005],[result.timing,Infinity],[result.timing,86400001]
  ])assert.equal(finalCheckBreakdownForCurrentReportV1(bad,{finalResourceCheckMs:outer}),null);
 });
+
+test('private qualification: no persistent state from optional diversity generator, identical existing legacy and typed records',async t=>{
+ const opts=await setup(t);
+ for(let i=0;i<61;i++)await collect(compatOpts(opts,i));
+ insertCompatFixture(opts.file,compassFixtureRecord(opts,61));
+ const {readFile,readdir}=await import('node:fs/promises');
+ const {dirname}=await import('node:path');
+ const module=await import('./dreamLanguage.mjs');
+ function evidence(){
+   const db=new DatabaseSync(opts.file,{readOnly:true});
+   try{
+    return {rows:db.prepare('SELECT * FROM ideas ORDER BY slot').all(),
+      typed:db.prepare('SELECT * FROM dream_pilot_slots_v2 ORDER BY slot').all(),
+      schema:db.prepare('SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY name').all()};
+   }finally{db.close()}
+ }
+ const state=evidence(), before=await readFile(opts.file), filesBefore=await readdir(dirname(opts.file));
+ const count=readDreamCounts(opts.file,opts.head);
+ assert.equal(count.total,61);assert.equal(count.totalTyped,1);
+ if(module.generateDreamWithBoundedTriggerDiversityV1){
+  const recent=new Set(state.rows.filter(row=>row.record).slice(-48).map(row=>JSON.parse(row.record).interaction));
+  const savedRecent=[...recent];
+  for(let slot=1000000;slot<1000500;slot++)assert.ok(module.generateDreamWithBoundedTriggerDiversityV1(slot,'orchard',recent));
+  assert.deepEqual([...recent],savedRecent);
+ }
+ assert.deepEqual(evidence(),state);
+ assert.deepEqual(await readFile(opts.file),before);
+ assert.deepEqual(await readdir(dirname(opts.file)),filesBefore);
+ assert.deepEqual(readDreamCounts(opts.file,opts.head),count);
+ assert.equal(await collect(compatOpts(opts,61)),'already attempted');
+ assert.equal(await collect(compatOpts(opts,62)),'already attempted');
+ assert.match(await collect(compatOpts(opts,63)),/saved/);
+ const after=evidence();
+ assert.deepEqual(after.rows.slice(0,state.rows.length),state.rows);
+ assert.deepEqual(after.typed,state.typed);assert.deepEqual(after.schema,state.schema);
+ const summary={beforeHash:createHash('sha256').update(JSON.stringify({state,count})).digest('hex'),
+  afterHash:createHash('sha256').update(JSON.stringify({state:after,count:readDreamCounts(opts.file,opts.head)})).digest('hex'),
+  schemaTables:after.schema.filter(x=>x.type==='table').length,optionalCalls:module.generateDreamWithBoundedTriggerDiversityV1?500:0,
+  beforeRows:state.rows.length,afterRows:after.rows.length,typedRows:after.typed.length};
+ console.log('PRIVATE_STATE_FINGERPRINT '+JSON.stringify(summary));
+});
