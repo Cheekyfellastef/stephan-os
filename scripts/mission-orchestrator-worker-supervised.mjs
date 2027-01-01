@@ -349,16 +349,55 @@ function durableMissionState(record) {
   return state && typeof state === 'object' ? state : record;
 }
 
+// Event ids are persisted in canonical commit order by the existing mission
+// store. Require this exact pickup/result pair, not merely the current adapter
+// label. Never accept the 128-character truncation boundary as exact identity.
+function externalTerminalActionBound(state, pending) {
+  const actionId = ownData(pending, 'actionId');
+  if (typeof actionId !== 'string' || !/^[a-z0-9][a-z0-9._-]{2,119}$/.test(actionId)) return false;
+  const dispatch = ownData(state, 'dispatch');
+  const resultId = ownData(dispatch, 'resultId');
+  if (typeof resultId !== 'string' || !resultId.trim()) return false;
+  const metadata = ownData(state, 'storeMetadata');
+  const events = ownData(metadata, 'processedEventIds');
+  if (!Array.isArray(events) || events.length < 2 || events.length > 1000
+      || ownData(metadata, 'pendingWorkerPickupAuditV1') !== undefined) return false;
+  const seen = new Set();
+  let pickup = '', result = '', pickupIndex = -1, resultIndex = -1;
+  let latestEvidence = '', evidenceIndex = -1;
+  for (let index = 0; index < events.length; index++) {
+    const eventId = ownData(events, String(index));
+    if (typeof eventId !== 'string' || !/^[a-z0-9][a-z0-9._-]{7,127}$/.test(eventId)
+        || seen.has(eventId)) return false;
+    seen.add(eventId);
+    if (eventId.startsWith('pickup-')) { pickup = eventId; pickupIndex = index; }
+    if (eventId.startsWith('result-')) { result = eventId; resultIndex = index; }
+    if (eventId.startsWith('evidence-')) { latestEvidence = eventId; evidenceIndex = index; }
+  }
+  const terminalEvent = ownData(metadata, 'lastEventId');
+  if (terminalEvent !== ownData(events, String(events.length - 1))
+      || (terminalEvent !== `result-${actionId}` && terminalEvent !== `evidence-${actionId}`)) return false;
+  return pickup === `pickup-${actionId}`
+    && result === `result-${actionId}`
+    && pickupIndex < resultIndex
+    && (evidenceIndex < resultIndex || latestEvidence === `evidence-${actionId}`);
+}
+
 function externalTerminalOutcome(record, pending) {
   const state = durableMissionState(record);
   if (!state || typeof state !== 'object') return Object.freeze({ state: 'PENDING' });
-  if (boundedText(ownData(state, 'missionId'), 96).toLowerCase() !== pending.missionId) {
+  // Correlation uses full canonical mission identity, never bounded log text.
+  if (typeof pending.missionId !== 'string'
+      || !/^[a-z0-9][a-z0-9._-]{2,127}$/.test(pending.missionId)
+      || ownData(state, 'missionId') !== pending.missionId) {
     return Object.freeze({ state: 'PENDING' });
   }
   const dispatch = ownData(state, 'dispatch');
-  if (boundedText(ownData(dispatch, 'adapter'), 80).toLowerCase() !== pending.surfaceId) {
+  if (!['chatgpt-github','foundry-forge','desktop-commander','sovereign-commander'].includes(pending.surfaceId)
+      || ownData(dispatch, 'adapter') !== pending.surfaceId) {
     return Object.freeze({ state: 'PENDING' });
   }
+  if (!externalTerminalActionBound(state, pending)) return Object.freeze({ state: 'PENDING' });
   const dispatchStatus = boundedText(ownData(dispatch, 'status'), 32).toLowerCase();
   const phase = boundedText(ownData(state, 'currentPhase'), 48).toUpperCase();
   const blockers = boundedTextList(ownData(state, 'blockers'), 8, 96);
@@ -545,7 +584,7 @@ export async function runSupervisedMissionWorker({ argv = process.argv.slice(2),
     if (reloadRequired) { stderr.write(`${JSON.stringify({ schemaVersion: MISSION_WORKER_LOG_PROJECTION_SCHEMA, event: 'worker-reload', checkedAt, finalVerdict: 'MISSION_WORKER_CANONICAL_RELOAD_REQUIRED', exitCode: MISSION_WORKER_CANONICAL_RELOAD_EXIT_CODE })}\n`); return MISSION_WORKER_CANONICAL_RELOAD_EXIT_CODE; }
     if (identityValid && !identityCanonical) repositoryDriftObserved = true;
     if (!identityCanonical) { consecutiveProgressRechecks = 0; consecutiveEmptyCycles = 0; if (once) return 0; await sleep(Math.max(Number.isFinite(intervalMs) ? intervalMs : 2000, 250)); continue; }
-    if (pendingExternalHandoff) {
+    if (pendingExternalHandoff && pendingExternalHandoff.missionId) {
       try {
         const durable = await readMissionState(pendingExternalHandoff.missionId, { env });
         const outcome = externalTerminalOutcome(durable, pendingExternalHandoff);
@@ -777,10 +816,11 @@ export async function runSupervisedMissionWorker({ argv = process.argv.slice(2),
         const tickMadeMaterialProgress = tickLog.processingSuccess;
         tickHadActivity = missionWorkerTickHadActivity(result);
         if (externalHandoffPending(result)) {
+          const externalMissionId = ownData(expectedAction, 'missionId');
           pendingExternalHandoff = Object.freeze({
-            surfaceId: attemptedSurfaceId,
-            missionId: boundedText(ownData(actionGrant, 'missionId'), 96).toLowerCase(),
-            actionId: boundedText(ownData(actionGrant, 'actionId'), 96).toLowerCase(),
+            surfaceId: ownData(expectedAction, 'adapter'),
+            missionId: typeof externalMissionId === 'string' && /^[a-z0-9][a-z0-9._-]{2,127}$/.test(externalMissionId) ? externalMissionId : '',
+            actionId: ownData(expectedAction, 'actionId'),
           });
           carriedExecutionDefect = '';
           lastTickVerdict = 'MISSION_WORKER_EXTERNAL_HANDOFF_PENDING';

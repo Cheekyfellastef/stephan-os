@@ -13,6 +13,13 @@ const SHA = /^[a-f0-9]{40}$/;
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const main = value => value?.ref === 'refs/heads/main' && SHA.test(value?.object?.sha) ? value.object.sha : '';
 const workflow = '/actions/workflows/stephanos-control-tower-build.yml';
+const exactRunCreatedAtMs = value => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return NaN;
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return NaN;
+  const iso = new Date(ms).toISOString();
+  return (value.length === 20 ? iso.replace('.000Z', 'Z') : iso) === value ? ms : NaN;
+};
 
 // There is no caller-selected endpoint, executable, free-form operation or goal grant.
 // Only this authenticated acquisition path can mint a live request object.
@@ -80,19 +87,40 @@ export async function readControlTowerBuildRequestV1({
     // authenticated API filters successful runs BEFORE the unchanged ten-run
     // bound, so unrelated discussion cannot crowd out an admitted request.
     const list = await get(workflow + '/runs?status=success&per_page=10&head_sha=' + first);
-    if (!Array.isArray(list.workflow_runs) || list.workflow_runs.length > 10
-      || !Number.isSafeInteger(list.total_count) || list.total_count < list.workflow_runs.length)
+    if (!Array.isArray(list.workflow_runs) || !Number.isSafeInteger(list.total_count)
+      || list.total_count < 0 || list.workflow_runs.length !== Math.min(list.total_count, 10))
       return held('CONTROL_TOWER_RUN_INVENTORY_INVALID');
     if (typeof isRecorded !== 'function' || typeof isRequestRecorded !== 'function') return held('CONTROL_TOWER_REQUEST_HISTORY_INVALID');
-    const cutoff = Date.parse(now()) - 600000;
+    const observedAt = Date.parse(now());
+    const cutoff = observedAt - 600000;
     if (!Number.isFinite(cutoff)) return held('CONTROL_TOWER_BUILD_CLOCK_INVALID');
-    if (list.total_count > 10 && list.workflow_runs.length === 10
-      && Date.parse(list.workflow_runs[9]?.created_at) >= cutoff)
+    // The successful current-head query is a bounded, newest-first inventory.
+    // Refuse contradictions before consulting history or opening an artifact;
+    // silently filtering a malformed row can conceal the oldest eligible run.
+    const inventory = [];
+    const seen = new Set();
+    let previousCreatedAt = Infinity;
+    for (const row of list.workflow_runs) {
+      const createdAt = exactRunCreatedAtMs(row?.created_at);
+      if (!positive(row?.id) || seen.has(row.id) || !positive(row.run_attempt)
+        || row.workflow_id !== definition.id || row.path !== definition.path || row.head_sha !== first
+        || row.status !== 'completed' || row.conclusion !== 'success'
+        || !['workflow_dispatch', 'push', 'issue_comment', 'pull_request'].includes(row.event)
+        || !Number.isFinite(createdAt) || createdAt > observedAt || createdAt > previousCreatedAt)
+        return held('CONTROL_TOWER_RUN_INVENTORY_INVALID');
+      seen.add(row.id);
+      inventory.push({ row, createdAt });
+      previousCreatedAt = createdAt;
+    }
+    if (list.total_count > 10 && previousCreatedAt >= cutoff)
       return held('CONTROL_TOWER_BUILD_ACTIVE_WINDOW_OVERFLOW');
-    const candidates = [...list.workflow_runs].reverse().filter(r =>
-      positive(r.id) && r.head_sha === first && Date.parse(r.created_at) >= cutoff && !isRecorded(r.id)
-      && ['workflow_dispatch', 'push', 'issue_comment'].includes(r.event)
-      && r.status === 'completed' && r.conclusion === 'success');
+    // A legitimate pull_request contract-test run is not an execution intent.
+    // Equal timestamps are ordered by run ID, independent of provider tie order.
+    const candidates = inventory.filter(({ row, createdAt }) =>
+      createdAt >= cutoff && ['workflow_dispatch', 'push', 'issue_comment'].includes(row.event)
+      && !isRecorded(row.id))
+      .sort((a, b) => a.createdAt - b.createdAt || a.row.id - b.row.id)
+      .map(({ row }) => row);
     if (!candidates.length) return held('NO_CONTROL_TOWER_BUILD_REQUEST');
     // When the ORIGINAL ledger retains an unresolved build, a new build must
     // not starve a later read-only inspection. Inspect at most the existing
@@ -101,7 +129,9 @@ export async function readControlTowerBuildRequestV1({
     for (const candidate of candidates) {
       const run = await get('/actions/runs/' + candidate.id);
       if (run.id !== candidate.id || run.workflow_id !== definition.id || run.path !== definition.path
-        || run.head_sha !== first || run.status !== 'completed' || run.conclusion !== 'success')
+        || run.head_sha !== first || run.status !== 'completed' || run.conclusion !== 'success'
+        || run.event !== candidate.event || run.run_attempt !== candidate.run_attempt
+        || run.created_at !== candidate.created_at)
         return held('LATEST_CONTROL_TOWER_BUILD_REQUEST_NOT_READY');
       const jobs = await get('/actions/runs/' + run.id + '/jobs?per_page=100');
       if (jobs.total_count !== 2 || !Array.isArray(jobs.jobs) || jobs.jobs.length !== 2

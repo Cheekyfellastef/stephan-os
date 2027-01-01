@@ -36,6 +36,7 @@ import {
   buildFullSovereigntySeedV1,
 } from './fullSovereigntySeedV1.mjs';
 import { GOAL_CONVEYOR_FLEET_CARE_MISSION_ID, GOAL_CONVEYOR_FLEET_CARE_ISSUE, GOAL_CONVEYOR_FLEET_CARE_OWNER_GOALS_V1, buildGoalConveyorFleetCareSeedV1 } from './goalConveyorFleetCareSeedV1.mjs';
+import { LAST_WORKING_STEPHANOS_SEED_V1 } from '../project/seedGardenProjectionV1.mjs';
 
 export const UPLIFT_WORKSPACE_SCHEMA_V1 = 'stephanos.uplift-workspace.v1';
 
@@ -261,14 +262,14 @@ function isRecoverySignal(record = {}) {
   return proofRefs(record).length > 0;
 }
 
-function deriveGapHistory(records = []) {
+function deriveGapHistory(records = [], gapSignal = isGapSignal) {
   // Index this observation only. Do not retain a cache across worker cycles:
   // new failure/recovery evidence must be reflected on the very next read.
   const ordered = records.map((record) => ({ record, atMs: recordTimeMs(record) }))
     .sort((a, b) => a.atMs - b.atMs);
   const gaps = ordered
     .map(({ record, atMs }, index) => ({ record, atMs, index }))
-    .filter(({ record }) => isGapSignal(record))
+    .filter(({ record }) => gapSignal(record))
     .map(({ record, atMs, index }) => ({
       gapId: gapIdentity(record, index),
       record,
@@ -937,16 +938,111 @@ function autonomyProvenanceV1(record = {}) {
   });
 }
 
-function deriveAutonomousProjectSeedGrowth(payload = {}) {
+// A proof-bearing handoff/status record remains activity until its explicit
+// phase kind and positive, non-contradictory evidence identify that phase.
+// Count each typed cycle/phase record and proof reference only once; repeated
+// publication must not manufacture another completed cycle.
+const AUTONOMY_PHASE_EVIDENCE_KINDS = Object.freeze({
+  pickup: new Set(['worker-pickup-proof', 'worker-pickup-proven']),
+  completion: new Set(['build-completed', 'goal-build-live-proof']),
+  cycle: new Set(['foreman-autonomous-cycle', 'foreman-cycle', 'autonomous-cycle']),
+});
+const AUTONOMY_PHASE_POSITIVE_STATES = new Set([
+  'CURRENT', 'PASS', 'PASSED', 'PROVEN', 'VERIFIED', 'COMPLETED', 'SUCCESS', 'SUCCEEDED',
+]);
+function autonomyPhaseRecordIds(record) {
+  return [...new Set(['eventId', 'proofId', 'receiptId'].map(key => record[key])
+    .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim()))];
+}
+function autonomyPhaseProofRefs(record) {
+  return Array.isArray(record.proofRefs)
+    ? [...new Set(record.proofRefs.filter(ref => typeof ref === 'string' && ref.trim()).map(ref => ref.trim()))]
+    : [];
+}
+function autonomyPhaseRecordTime(record, nowMs) {
+  const raw = record.timestampUtc || record.observedAtUtc || record.checkedAtUtc || record.updatedAtUtc || record.createdAt;
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(raw)) return 0;
+  const time = Date.parse(raw);
+  if (!(Number.isFinite(nowMs) && time > 0 && time <= nowMs)) return 0;
+  const normalized = raw.length === 20 ? raw.slice(0, -1) + '.000Z' : raw;
+  return new Date(time).toISOString() === normalized ? time : 0;
+}
+function autonomyPhaseKind(record) {
+  return typeof record?.eventKind === 'string' ? record.eventKind.trim().toLowerCase() : '';
+}
+function independentAutonomyPhaseEvidence(records, previous) {
+  const previousIds = new Set(previous.flatMap(group => group.ids));
+  const previousRefs = new Set(previous.flatMap(group => group.refs));
+  return records.filter(group => !group.ids.some(id => previousIds.has(id))
+    && autonomyPhaseProofRefs(group.record).some(ref => !previousRefs.has(ref)));
+}
+function distinctAutonomyPhaseEvidence(records, kinds, nowMs) {
+  // Each connected identity/proof-reference component represents one phase
+  // observation. A republished alias cannot create a new phase or hide a
+  // contradiction. IDs and references are separate namespaces.
+  const links = new Map();
+  const root = key => {
+    if (!links.has(key)) links.set(key, key);
+    let parent = links.get(key);
+    while (parent !== links.get(parent)) parent = links.get(parent);
+    while (key !== parent) { const next = links.get(key); links.set(key, parent); key = next; }
+    return parent;
+  };
+  const join = keys => {
+    const first = root(keys[0]);
+    for (const key of keys.slice(1)) links.set(root(key), first);
+  };
+  const rows = [];
+  for (const record of records) {
+    const typed = kinds.has(autonomyPhaseKind(record));
+    const time = autonomyPhaseRecordTime(record, nowMs);
+    if (!time) continue;
+    const ids = autonomyPhaseRecordIds(record), refs = autonomyPhaseProofRefs(record);
+    const keys = [...ids.map(id => 'id:' + id), ...refs.map(ref => 'ref:' + ref)];
+    if (!keys.length) continue;
+    const states = ['truth', 'freshness', 'status', 'state'].map(key => record[key])
+      .filter(value => value !== undefined && value !== null && value !== '');
+    const positive = states.length > 0 && states.every(value => typeof value === 'string'
+      && AUTONOMY_PHASE_POSITIVE_STATES.has(value.trim().toUpperCase()));
+    const contradicted = !positive && (typed || states.length);
+    const valid = typed && positive && truthFromRecord(record) === 'CURRENT'
+      && ids.length && refs.length && Array.isArray(record.proofRefs)
+      && record.proofRefs.every(ref => typeof ref === 'string' && ref.trim())
+      && !['eventId', 'proofId', 'receiptId'].some(key => record[key] != null && typeof record[key] !== 'string');
+    if (!valid && !contradicted) continue;
+    join(keys);
+    rows.push({ record, ids, refs, keys, time, valid, contradicted });
+  }
+  rows.sort((left, right) => left.time - right.time);
+  const groups = new Map();
+  for (const row of rows) {
+    const key = root(row.keys[0]);
+    if (!groups.has(key)) groups.set(key, { ids: new Set(), refs: new Set(), first: null, conflictingAt: 0 });
+    const group = groups.get(key);
+    for (const id of row.ids) group.ids.add(id);
+    for (const ref of row.refs) group.refs.add(ref);
+    if (row.valid && !group.first) group.first = row;
+    if (row.contradicted) group.conflictingAt = Math.max(group.conflictingAt, row.time);
+  }
+  return [...groups.values()].filter(group => group.first && !group.conflictingAt)
+    .map(group => ({ record: group.first.record, ids: [...group.ids], refs: [...group.refs] }));
+}
+
+function deriveAutonomousProjectSeedGrowth(payload = {}, nowMs = Date.now()) {
   const contract = buildAutonomousProjectStewardshipSeedV1();
   const records = payload.records || {};
   const relevant = [
     ...list(records.goalRecords),
     ...allRecords(payload),
   ].filter(isAutonomousProjectRelevant);
-  const latest = latestByTime(relevant);
+  const observed = relevant.filter(record => autonomyPhaseRecordTime(record, nowMs));
+  const latest = latestByTime(observed);
   const planted = relevant.length > 0;
-  const gapHistory = deriveGapHistory(relevant);
+  // A typed phase failure stops that phase's proof; it is not by itself a
+  // new capability-gap identity that could create another planner pressure.
+  const gapHistory = deriveGapHistory(observed, record => isGapSignal(record)
+    && (!Object.values(AUTONOMY_PHASE_EVIDENCE_KINDS).some(kinds => kinds.has(autonomyPhaseKind(record)))
+      || canonicalGapId(record)));
   const currentGaps = gapHistory.current.slice(0, 8).map((gap) => Object.freeze({
     capabilityId: gap.capabilityId,
     owner: gap.owner,
@@ -956,6 +1052,8 @@ function deriveAutonomousProjectSeedGrowth(payload = {}) {
 
   const projectProofRecords = relevant.filter((record) => proofRefs(record).length > 0 && truthFromRecord(record) === 'CURRENT');
   const autonomousProofRecords = projectProofRecords.filter((record) => autonomyProvenanceV1(record).eligible);
+  const autonomyPhaseRecords = observed.filter((record) => autonomyProvenanceV1(record).eligible);
+  const observedAutonomousProofRecords = autonomousProofRecords.filter(record => autonomyPhaseRecordTime(record, nowMs));
   const autonomyExcludedProofRecords = projectProofRecords.filter((record) => !autonomyProvenanceV1(record).eligible);
   const explicitlyAssistedRecords = projectProofRecords.filter((record) => {
     const provenance = autonomyProvenanceV1(record);
@@ -966,30 +1064,22 @@ function deriveAutonomousProjectSeedGrowth(payload = {}) {
     return !provenance.operatorInitiated && !provenance.chatgptInitiated && !provenance.manualPoke;
   });
 
-  const decisions = autonomousProofRecords.filter((record) => /foreman|prioriti|choose|next action|next move|goal selection|mission planning/.test(autonomousProjectText(record)));
-  const delegations = autonomousProofRecords.filter((record) => /delegate|dispatch|assign|handoff|controller refill/.test(autonomousProjectText(record)));
-  const pickupProofs = autonomousProofRecords.filter((record) => /pickup|worker claim|claimed|claim proof/.test(autonomousProjectText(record)));
-  const completionProofs = autonomousProofRecords.filter((record) => /complete|completed|verified|proved|merged|build truth/.test(autonomousProjectText(record)));
-  const replans = autonomousProofRecords.filter((record) => /replan|next rung|next move|refill|repeat|continuation/.test(autonomousProjectText(record)));
-  const pressureSignals = autonomousProofRecords.filter((record) => /uplift pressure|pickup pressure|refill pressure|keep.*pressure|pressure.*pickup/.test(autonomousProjectText(record)));
-  const autonomousCycles = autonomousProofRecords.filter((record) => {
-    const cycleIdentity = [
-      record.eventKind,
-      record.kind,
-      record.schemaVersion,
-      record.title,
-      record.summary,
-    ].map((value) => text(value, '')).join(' ').toLowerCase();
-    return /autonomous[- ]cycle|foreman[- ]autonomous[- ]cycle|foreman[- ]cycle/.test(cycleIdentity);
-  });
+  const decisions = observedAutonomousProofRecords.filter((record) => /foreman|prioriti|choose|next action|next move|goal selection|mission planning/.test(autonomousProjectText(record)));
+  const delegations = observedAutonomousProofRecords.filter((record) => /delegate|dispatch|assign|handoff|controller refill/.test(autonomousProjectText(record)));
+  const pickupProofs = distinctAutonomyPhaseEvidence(autonomyPhaseRecords, AUTONOMY_PHASE_EVIDENCE_KINDS.pickup, nowMs);
+  const completionProofs = independentAutonomyPhaseEvidence(
+    distinctAutonomyPhaseEvidence(autonomyPhaseRecords, AUTONOMY_PHASE_EVIDENCE_KINDS.completion, nowMs), pickupProofs);
+  const replans = observedAutonomousProofRecords.filter((record) => /replan|next rung|next move|refill|repeat|continuation/.test(autonomousProjectText(record)));
+  const pressureSignals = observedAutonomousProofRecords.filter((record) => /uplift pressure|pickup pressure|refill pressure|keep.*pressure|pressure.*pickup/.test(autonomousProjectText(record)));
+  const autonomousCycles = distinctAutonomyPhaseEvidence(autonomyPhaseRecords, AUTONOMY_PHASE_EVIDENCE_KINDS.cycle, nowMs);
   const interventionCount = planted ? operatorInterventionCount(relevant) : null;
-  const provedAutonomousCycles = autonomousCycles;
-  const explicitAutonomyBlockers = relevant.filter((record) => {
+  const provedAutonomousCycles = independentAutonomyPhaseEvidence(autonomousCycles, [...pickupProofs, ...completionProofs]);
+  const explicitAutonomyBlockers = observed.filter((record) => {
     const state = text(record.state || record.status, '').toUpperCase();
     return /BLOCKED|FAILED|STALLED|OFFLINE|ERROR/.test(state)
       && /autonom|foreman|build|worker|pickup|dispatch|controller|replan/.test(autonomousProjectText(record));
   });
-  const operatorAutonomyObservations = relevant.filter((record) => {
+  const operatorAutonomyObservations = observed.filter((record) => {
     const observation = record?.operatorAutonomyObservation || {};
     const eventKind = text(record.eventKind || record.kind, '').toLowerCase();
     const boundMission = text(
@@ -1008,7 +1098,7 @@ function deriveAutonomousProjectSeedGrowth(payload = {}) {
       && boundMission === AUTONOMOUS_PROJECT_STEWARDSHIP_MISSION_ID
       && ['NO', 'NOT_BUILDING_AUTONOMOUSLY', 'MANUAL_POKE_REQUIRED'].includes(verdict);
   });
-  const latestProvedCycle = latestByTime(provedAutonomousCycles);
+  const latestProvedCycle = latestByTime(provedAutonomousCycles.map(group => group.record));
   const latestAutonomyBlocker = latestByTime(explicitAutonomyBlockers);
   const latestOperatorAutonomyObservation = latestByTime(operatorAutonomyObservations);
   const negativeAutonomyEvidence = latestByTime([
@@ -1019,14 +1109,14 @@ function deriveAutonomousProjectSeedGrowth(payload = {}) {
 
   let autonomyVerdict = 'NOT_PROVED_YET';
   let autonomyVerdictBasis = 'Repeated proof-bearing unprompted Foreman cycles have not yet been evidenced on a current Shared Workspace feed.';
-  if (feedReady && negativeAutonomyEvidence && (!latestProvedCycle || recordTimeMs(negativeAutonomyEvidence) > recordTimeMs(latestProvedCycle))) {
+  if (feedReady && negativeAutonomyEvidence && (!latestProvedCycle || recordTimeMs(negativeAutonomyEvidence) >= recordTimeMs(latestProvedCycle))) {
     autonomyVerdict = 'NO';
     autonomyVerdictBasis = operatorAutonomyObservations.includes(negativeAutonomyEvidence)
       ? `Operator observes Stephanos is not building autonomously: ${summary(negativeAutonomyEvidence)}`
       : `Current autonomy blocker: ${summary(negativeAutonomyEvidence)}`;
-  } else if (feedReady && provedAutonomousCycles.length >= 2) {
+  } else if (feedReady && pickupProofs.length && completionProofs.length && provedAutonomousCycles.length >= 2) {
     autonomyVerdict = 'YES';
-    autonomyVerdictBasis = `${provedAutonomousCycles.length} proof-bearing unprompted Foreman cycles are evidenced; latest ${safeTime(latestProvedCycle) || 'time unknown'}.`;
+    autonomyVerdictBasis = `${provedAutonomousCycles.length} distinct explicit proof-bearing unprompted Foreman cycle records are reported with separate pickup and completion evidence; latest ${safeTime(latestProvedCycle) || 'time unknown'}. Original proof authority remains separate.`;
   } else if (!feedReady && planted) {
     autonomyVerdictBasis = 'Autonomy evidence exists, but the Shared Workspace feed is not CURRENT enough to certify a live YES or NO.';
   }
@@ -1035,9 +1125,9 @@ function deriveAutonomousProjectSeedGrowth(payload = {}) {
   if (planted && decisions.length) currentRungIndex = 1;
   if (planted && delegations.length) currentRungIndex = 2;
   if (planted && pickupProofs.length) currentRungIndex = 3;
-  if (planted && completionProofs.length) currentRungIndex = 4;
-  if (planted && completionProofs.length && replans.length) currentRungIndex = 5;
-  if (planted && completionProofs.length && replans.length && provedAutonomousCycles.length >= 2) currentRungIndex = 6;
+  if (planted && pickupProofs.length && completionProofs.length) currentRungIndex = 4;
+  if (planted && pickupProofs.length && completionProofs.length && replans.length) currentRungIndex = 5;
+  if (planted && pickupProofs.length && completionProofs.length && replans.length && provedAutonomousCycles.length >= 2) currentRungIndex = 6;
 
   const currentRung = currentRungIndex === null
     ? 'AWAITING_LIVE_PROOF'
@@ -1866,6 +1956,22 @@ function deriveGoalConveyorFleetCareSeedGrowth(payload = {}, nowMs = Date.now())
   });
 }
 
+// Declaration is not a heartbeat or an observed fallback. Keep this seed
+// visible without accepting arbitrary feed events as release-continuity proof.
+function projectLastWorkingStephanosSeedV1() {
+  const seed = LAST_WORKING_STEPHANOS_SEED_V1;
+  return Object.freeze({
+    declared: true, contractTruth: 'SOURCE_PROVEN', planted: false, persistent: seed.persistent,
+    missionId: seed.missionId, issueRef: seed.issueRef, title: seed.title,
+    northStar: seed.northStar, operatingLoop: seed.operatingLoop, growthRungs: seed.growthRungs,
+    existingOwnerIssueRefs: seed.existingOwnerIssueRefs,
+    sourceTruth: 'UNKNOWN', stage: 'AWAITING_LIVE_PROOF', healthState: 'AWAITING_LIVE_PROOF',
+    pressureState: 'UNKNOWN', currentRungIndex: null, currentRung: 'AWAITING_LIVE_PROOF',
+    nextGrowthRung: '', currentGaps: Object.freeze([]), proofCount: null, latestEvidenceAt: '',
+    nextBestAction: 'Prove the normal entry falls back to a reviewed last-working build after a failed update, with work and settings intact.',
+  });
+}
+
 export function deriveFlywheelWorkspaceView(payload = {}, options = {}) {
   const valid = payload?.schemaVersion === 'stephanos.shared-workspace-dashboard-feed.v1'
     && ['ready', 'stale'].includes(String(payload?.state || '').toLowerCase())
@@ -1880,7 +1986,7 @@ export function deriveFlywheelWorkspaceView(payload = {}, options = {}) {
       brainBay: deriveBrainBay({}),
       outcomeSeedGrowth: deriveOutcomeSeedGrowth({}),
       wholeSystemSeedGrowth: deriveWholeSystemSeedGrowth({}),
-      autonomousProjectSeedGrowth: deriveAutonomousProjectSeedGrowth({}),
+      autonomousProjectSeedGrowth: deriveAutonomousProjectSeedGrowth({}, options.nowMs),
       conversationalIntelligenceSeedGrowth: deriveConversationalIntelligenceSeedGrowth({}),
       sovereignCommanderParitySeedGrowth: deriveSovereignCommanderParitySeedGrowth({}),
       workspaceIntegritySeedGrowth: deriveWorkspaceIntegritySeedGrowth({}),
@@ -1890,13 +1996,14 @@ export function deriveFlywheelWorkspaceView(payload = {}, options = {}) {
       outcomeSeeds: Object.freeze([
         deriveOutcomeSeedGrowth({}),
         deriveWholeSystemSeedGrowth({}),
-        deriveAutonomousProjectSeedGrowth({}),
+        deriveAutonomousProjectSeedGrowth({}, options.nowMs),
         deriveConversationalIntelligenceSeedGrowth({}),
         deriveSovereignCommanderParitySeedGrowth({}),
         deriveWorkspaceIntegritySeedGrowth({}),
         deriveSovereignMeterIndependenceSeedGrowth({}),
         deriveFullSovereigntySeedGrowth({}),
         deriveGoalConveyorFleetCareSeedGrowth({}, options.nowMs),
+        projectLastWorkingStephanosSeedV1(),
       ]),
       stats: Object.freeze({
         observedAgents: 0,
@@ -1933,7 +2040,7 @@ export function deriveFlywheelWorkspaceView(payload = {}, options = {}) {
     brainBay: deriveBrainBay(payload),
     outcomeSeedGrowth: deriveOutcomeSeedGrowth(payload),
     wholeSystemSeedGrowth: deriveWholeSystemSeedGrowth(payload),
-    autonomousProjectSeedGrowth: deriveAutonomousProjectSeedGrowth(payload),
+    autonomousProjectSeedGrowth: deriveAutonomousProjectSeedGrowth(payload, options.nowMs),
     conversationalIntelligenceSeedGrowth: deriveConversationalIntelligenceSeedGrowth(payload),
     sovereignCommanderParitySeedGrowth: deriveSovereignCommanderParitySeedGrowth(payload),
     workspaceIntegritySeedGrowth: deriveWorkspaceIntegritySeedGrowth(payload),
@@ -1943,13 +2050,14 @@ export function deriveFlywheelWorkspaceView(payload = {}, options = {}) {
     outcomeSeeds: Object.freeze([
       deriveOutcomeSeedGrowth(payload),
       deriveWholeSystemSeedGrowth(payload),
-      deriveAutonomousProjectSeedGrowth(payload),
+      deriveAutonomousProjectSeedGrowth(payload, options.nowMs),
       deriveConversationalIntelligenceSeedGrowth(payload),
       deriveSovereignCommanderParitySeedGrowth(payload),
       deriveWorkspaceIntegritySeedGrowth(payload),
       deriveSovereignMeterIndependenceSeedGrowth(payload),
       deriveFullSovereigntySeedGrowth(payload),
       deriveGoalConveyorFleetCareSeedGrowth(payload, options.nowMs),
+      projectLastWorkingStephanosSeedV1(),
     ].map((seed) => Object.freeze({ ...seed,
       growthWork: projectSeedGrowthWorkV1(seed.missionId, payload.records.goalRecords,
         Number.isFinite(options.nowMs) ? options.nowMs : Date.now()),

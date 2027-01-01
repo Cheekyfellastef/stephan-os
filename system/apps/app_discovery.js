@@ -454,3 +454,34 @@ export async function discoverApps(context = {}) {
     validationReport
   };
 }
+
+// Only side-effect-free launcher definition modules use this path. Start
+// their reads together, but consume outcomes in the original import order.
+// Already-started failures are observed even if an earlier import rejects.
+async function importIndependentLauncherDefinitions(loaders) {
+  const pending = loaders.map(load => Promise.resolve().then(load).then(
+    value => ({ ok: true, value }),
+    error => ({ ok: false, error })
+  ));
+  const modules = [];
+  for (const outcome of pending) {
+    const result = await outcome;
+    if (!result.ok) throw result.error;
+    modules.push(result.value);
+  }
+  return modules;
+}
+
+export async function loadLauncherDefinitionImports(loaders) {
+  const [systemState, serviceRegistry] = await importIndependentLauncherDefinitions([
+    loaders.systemState, loaders.serviceRegistry,
+  ]);
+  const uiRenderer = await loaders.uiRenderer();
+  const [taskQueue, taskScheduler, agentRegistry, agentRuntime, sampleAgent] =
+    await importIndependentLauncherDefinitions([
+      loaders.taskQueue, loaders.taskScheduler, loaders.agentRegistry,
+      loaders.agentRuntime, loaders.sampleAgent,
+    ]);
+  return [systemState, serviceRegistry, uiRenderer, taskQueue, taskScheduler,
+    agentRegistry, agentRuntime, sampleAgent];
+}

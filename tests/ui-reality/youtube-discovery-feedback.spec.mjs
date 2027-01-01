@@ -5,7 +5,7 @@ const origin = 'https://youtube-feedback-fixture.invalid';
 const prefix = '/apps/youtube-discovery/';
 const entry = origin + prefix + 'index.html';
 const key = 'stephanos.youtube-discovery.feedback.v1';
-const names = ['index.html', 'discovery.mjs', 'catalog.mjs', 'feedback.mjs', 'recommendation.mjs', 'cards.json'];
+const names = ['index.html', 'discovery.mjs', 'catalog.mjs', 'feedback.mjs', 'recommendation.mjs', 'cards.json', 'research.mjs', 'podcast-transcript.mjs'];
 const sources = Object.fromEntries(names.map(name => [name, readFileSync(new URL('../../apps/youtube-discovery/' + name, import.meta.url), 'utf8')]));
 const cards = JSON.parse(sources['cards.json']).cards;
 const initial = cards.find(card => card.videoId === '8aPnghV9QAQ');

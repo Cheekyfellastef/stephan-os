@@ -32,16 +32,55 @@ export function sampleControllerVisualHands({frame,referenceSpace,navigation,vis
   return ['left','right'].filter(side=>bySide.has(side)&&!duplicates.has(side)).map(side=>bySide.get(side));
 }
 
-export function cubeTargeted(hand,cube) {
-  const throughTable = cube.position[1]>=HOLODECK_TABLE.top+0.008
+// Use the exact translated table collision solids supplied by the existing
+// furniture owner. Undefined preserves standalone/default geometry tests;
+// malformed supplied geometry is unavailable, never an unobstructed path.
+export function cubeTableSolids(furniture) {
+  if(!furniture)return undefined;
+  try{return furniture.solids?.('table')??null;}catch{return null;}
+}
+export function firstTableRayHit(origin,direction,solids) {
+  if(!Array.isArray(solids)||!solids.length)return null;
+  let first=Infinity;
+  for(const planes of solids) {
+    if(!Array.isArray(planes)||planes.length<4)return null;
+    let enter=0,leave=Infinity,mightHit=true;
+    for(const plane of planes) {
+      if(!Array.isArray(plane)||plane.length!==2)return null;
+      const [normal,d]=plane;
+      if(!Array.isArray(normal)||normal.length!==3||!normal.every(Number.isFinite)||!Number.isFinite(d)||Math.abs(Math.hypot(...normal)-1)>1e-6)return null;
+      const margin=d-dot(normal,origin),speed=dot(normal,direction);
+      if(Math.abs(speed)<1e-7){if(margin<0)mightHit=false;continue;}
+      if(speed<0)enter=Math.max(enter,margin/speed);else leave=Math.min(leave,margin/speed);
+    }
+    if(mightHit&&leave>=enter)first=Math.min(first,enter);
+  }
+  return first;
+}
+export function cubeDirectGripTargeted(hand,cube,tableSolids) {
+  const delta=subtract3(cube.position,hand.position),distance=length3(delta);
+  if(hand.kind!=='quest'||distance>=Math.max(0.16,cube.size*1.6))return false;
+  if(tableSolids!==undefined){
+    const hit=firstTableRayHit(hand.position,distance>1e-9?scale3(delta,1/distance):[0,1,0],tableSolids);
+    return hit!==null&&hit>=distance-.005&&hit!==0;
+  }
+  const throughTable=cube.position[1]>=HOLODECK_TABLE.top+0.008
     &&hand.position[1]<HOLODECK_TABLE.top+0.008
     &&Math.abs(hand.position[0])<HOLODECK_TABLE.halfWidth
     &&Math.abs(hand.position[2]-HOLODECK_TABLE.center[2])<HOLODECK_TABLE.halfDepth;
-  if(length3(subtract3(hand.position,cube.position))<Math.max(0.16,cube.size*1.6) && hand.kind==='quest' && !throughTable) return true;
+  return !throughTable;
+}
+
+export function cubeTargeted(hand,cube,tableSolids) {
+  if(cubeDirectGripTargeted(hand,cube,tableSolids))return true;
   const delta=subtract3(cube.position,hand.rayOrigin),distance=dot(delta,hand.forward);
   if(distance<0||distance>3.5) return false;
   // A small forgiving aim target makes a 57 mm transparent cube usable in VR.
   if(length3(subtract3(delta,scale3(hand.forward,distance)))>Math.max(0.075,cube.size*0.75)) return false;
+  if(tableSolids!==undefined){
+    const hit=firstTableRayHit(hand.rayOrigin,hand.forward,tableSolids);
+    return hit!==null&&hit>=distance-.005&&hit!==0;
+  }
   // Do not select the cube through the tabletop from underneath.
   const dy=hand.forward[1];
   if(Math.abs(dy)>1e-6) {
@@ -53,7 +92,7 @@ export function cubeTargeted(hand,cube) {
   return true;
 }
 
-export function createHolodeckCubeInteraction({physics,scene}={}) {
+export function createHolodeckCubeInteraction({physics,scene,furniture}={}) {
   // Keep the single-body injection for focused physics/input tests.
   scene ??= physics ? {getStates:()=>[physics.getState()],getBody:()=>physics,
     advance:dt=>[physics.advance(dt)],checkpoint:()=>{}} : createHolodeckCubeScene();
@@ -86,7 +125,7 @@ export function createHolodeckCubeInteraction({physics,scene}={}) {
   }
   function states() { return scene.getStates(); }
   function choose(hand) {
-    return states().filter(c=>!c.heldBy&&cubeTargeted(hand,c))
+    return states().filter(c=>!c.heldBy&&cubeTargeted(hand,c,cubeTableSolids(furniture)))
       .sort((a,b)=>length3(subtract3(a.position,hand.rayOrigin))-a.size/2
         -(length3(subtract3(b.position,hand.rayOrigin))-b.size/2))[0];
   }

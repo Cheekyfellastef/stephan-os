@@ -175,7 +175,7 @@ if (!maintenance) {
   // exception is limited to the production Windows fixed profile. Changed gates
   // must be reassessed; an optional-looking pathname is never a generic bypass.
   const applicabilityPins = {
-  "scripts/sovereign-commander-http.mjs": "f7d1d3289338136e638aacb7adc65ca1d941de33851399858731a9b796235266",
+  "scripts/sovereign-commander-http.mjs": "744c5c2c7b472a246bdacdda9684e4ac9e9ba21b7e93d5a44e87a271b7f59fca",
   "scripts/sovereign-fixed-runtime-parent-v1.mjs": "fee0020db12b66f3870a19af3b7108e45bf69327ade9bc95acdc712ec26f774b",
   "shared/agents/sovereignMaintenanceAdmissionV1.mjs": "43e8549cdfe07ccc944afbe5dc52d87e41146db021e6ff9997bf4b559b590888",
   "scripts/windows/SovereignFixedRuntimeHostV1.cs": "5f3212ad8918673515299980b43e9d8bdb93646e64f6cf1fef427166f5b0cb5e"

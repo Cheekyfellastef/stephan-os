@@ -1,4 +1,6 @@
 import { assertCanonicalMissionWorkerCustody } from '../../shared/agents/canonicalMissionWorkerEvidenceV1.mjs';
+import { resolveBattleBridgeGitExecutable, battleBridgeGitFixedConfigArgs, battleBridgeCanonicalRepositoryArgs,
+  createBattleBridgeMinimalChildEnvironment } from '../../shared/agents/battleBridgeExecutionBoundaryV1.mjs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, rename, writeFile, lstat, open } from 'node:fs/promises';
@@ -20,7 +22,7 @@ import {
 import { publishGitHubContinuityCapacityPublicationV1 } from '../../shared/agents/githubContinuityCapacityPublicationV1.mjs';
 import { publishBrokeredGithubMutation, readBrokeredGithubJson } from '../../shared/agents/githubObservationBrokerV1.mjs';
 import { resolveCriticalBacklogRuntimePaths } from './criticalBacklogConveyorServiceCore.js';
-import { claimNextMissionWorkerItem } from './missionOrchestratorWorkerConsumer.js';
+import { claimNextMissionWorkerItem, beginLane7AcceptedPickupReceiptV1, requireLane7CurrentReceiptBindingV1 } from './missionOrchestratorWorkerConsumer.js';
 import {
   collectAgentWorkerResult,
   readMissionWorkerQueue,
@@ -122,6 +124,22 @@ function defaultReadSourceHead(repoRoot, options = {}) {
   const result = capture(options.gitCommand || 'git.exe', ['-C', repoRoot, 'rev-parse', 'HEAD'], options);
   const head = text(result.stdout).toLowerCase();
   return result.ok && SHA40.test(head) ? head : '';
+}
+
+// Observation consumers may call only the incumbent fixed local read.
+// Generic execution/test injection remains private to this module.
+export function readGitHubLifeboatLane7LocalHeadV1(repoRoot) {
+  if (typeof repoRoot !== 'string' || !repoRoot || resolve(repoRoot) !== repoRoot) return '';
+  try {
+    const result = spawnSync(resolveBattleBridgeGitExecutable(), [
+      ...battleBridgeGitFixedConfigArgs(), ...battleBridgeCanonicalRepositoryArgs(repoRoot), 'rev-parse', '--verify', 'HEAD',
+    ], { cwd: repoRoot, env: createBattleBridgeMinimalChildEnvironment(process.env, { git: true }),
+      encoding: 'utf8', shell: false, windowsHide: true, timeout: 5000, maxBuffer: 4096,
+      stdio: ['ignore', 'pipe', 'pipe'] });
+    const head = typeof result?.stdout === 'string' ? result.stdout.trim() : '';
+    return !result?.error && result?.status === 0 && !result.signal
+      && head.length === 40 && /^[a-f0-9]{40}$/.test(head) ? head : '';
+  } catch { return ''; }
 }
 
 export function createFixedGitHubLifeboatLane7Adapter(options = {}) {
@@ -398,11 +416,16 @@ function receiptOptions(paths, options) {
 
 async function latestReceipt(claim, paths, options) {
   const binding = claim?.item?.executionBinding;
-  if (!binding?.executionId || !binding?.leaseKey || !binding?.headSha) return null;
+  if (!binding) return null; // Legacy retained claims follow incumbent recovery.
+  const expectedHead = binding.headSha || binding.sourceRevision;
+  if (!binding.executionId || !binding.leaseKey || !SHA40.test(expectedHead || ''))
+    throw new Error('LANE7_COMPLETION_RECEIPT_BINDING_UNPROVEN');
   const read = options.readExecutionReceiptHistory || readExecutionReceiptHistory;
-  const history = await read(paths.workspaceRoot, { executionId: binding.executionId, leaseKey: binding.leaseKey, expectedHead: binding.headSha }, receiptOptions(paths, options));
+  const history = await read(paths.workspaceRoot, { executionId: binding.executionId, leaseKey: binding.leaseKey, expectedHead }, receiptOptions(paths, options));
   if (history?.ok !== true) throw new Error(`LANE7_EXECUTION_RECEIPT_HISTORY_BLOCKED:${text(history?.reason, 'unknown')}`);
-  return history.latestReceipt || null;
+  if (!history.latestReceipt) throw new Error('LANE7_COMPLETION_RECEIPT_UNPROVEN');
+  requireLane7CurrentReceiptBindingV1(claim, history.latestReceipt);
+  return history.latestReceipt;
 }
 
 async function appendReceipt(previous, state, phase, paths, now, options, additions = {}) {
@@ -451,23 +474,18 @@ async function beginClaim(inbox, queue, sourceHead, paths, now, options) {
   const queueRoot = options.queueRoot || resolveMissionWorkerQueueRoot(options.env || process.env);
   const claimFn = options.claimNext || claimNextMissionWorkerItem;
   assertCanonicalMissionWorkerCustody(options);
-  const claim = await claimFn('chatgpt-github', { queueRoot, assertClaimCustody: () => assertCanonicalMissionWorkerCustody(options), actionGrant: { adapter: 'chatgpt-github', missionId: claimRequest.missionId, actionId: claimRequest.actionId } });
+  const claimOptions = { ...options, queueRoot, root: options.root || paths.orchestratorRoot,
+    sharedWorkspaceRoot: paths.workspaceRoot, repoRoot: paths.repoRoot,
+    assertClaimCustody: () => assertCanonicalMissionWorkerCustody(options), actionGrant: target.entry.item.actionGrant };
+  const claim = await claimFn('chatgpt-github', claimOptions);
   if (!claim) return Object.freeze({ ok: false, reason: 'LANE7_CLAIM_NOT_PENDING', actionId: claimRequest.actionId });
   try {
-    let receipt = await latestReceipt(claim, paths, options);
     assertCanonicalMissionWorkerCustody(options);
-    if (receipt && receipt.state !== 'queued') throw new Error(`LANE7_CLAIM_RECEIPT_STATE_INVALID:${receipt.state}`);
-    if (receipt) {
-      receipt = await appendReceipt(receipt, 'accepted', 'external-github-lifeboat-claim-accepted', paths, now, options, { expectedNextAction: 'External GitHub worker may begin the exact bounded source handoff.' });
-      receipt = await appendReceipt(receipt, 'started', 'external-github-lifeboat-started', paths, now, options, { expectedNextAction: 'External GitHub worker must preserve source in an externally readable exact commit.' });
-      receipt = await appendReceipt(receipt, 'progress', 'external-github-lifeboat-building', paths, now, options, { expectedNextAction: 'Return escrow-bound tested completion through the fixed Lane 7 inbox.' });
-    }
-    return Object.freeze({ ok: true, actionId: claimRequest.actionId, missionId: claimRequest.missionId, processingPath: claim.processingPath, executionReceipt: receipt, finalVerdict: 'GITHUB_LIFEBOAT_LANE7_CLAIMED' });
+    const receipt = await beginLane7AcceptedPickupReceiptV1(claim, claimOptions);
+    return Object.freeze({ ok: true, actionId: claimRequest.actionId, missionId: claimRequest.missionId, processingPath: claim.processingPath, executionReceipt: receipt, pickupProven: true, materialProgressProven: false, finalVerdict: 'GITHUB_LIFEBOAT_LANE7_CLAIMED' });
   } catch (error) {
-    // A proved pickup owns processing. Expired evidence cannot return that
-    // ownership to pending and permit a second writer.
-    if (error?.message === 'MISSION_WORKER_CUSTODY_UNPROVEN') throw error;
-    await rename(claim.processingPath, resolve(claim.paths.pending, basename(claim.processingPath))).catch(() => {});
+    // Once the canonical claim is returned, only its original owner may
+    // reconcile uncertainty. A receipt error is not evidence of precommit.
     throw error;
   }
 }
@@ -600,6 +618,9 @@ async function applyCompletion(inbox, paths, now, adapter, options) {
     });
     if (!gate.terminalReceiptAllowed) return Object.freeze({ ok: false, reason: gate.finalVerdict, gate });
   }
+  const beforeReceipt = await latestReceipt(claim, paths, options);
+  if (beforeReceipt && !['accepted','started','progress',success?'completed':'failed'].includes(beforeReceipt.state))
+    return Object.freeze({ ok: false, reason: 'LANE7_COMPLETION_RECEIPT_STATE_UNPROVEN' });
   const collect = options.collectResult || collectAgentWorkerResult;
   assertCanonicalMissionWorkerCustody(options);
   const applied = await collect({
@@ -609,7 +630,17 @@ async function applyCompletion(inbox, paths, now, adapter, options) {
     error: success ? '' : text(completion.error, 'Lane 7 external build failed.'),
   }, { ...options, assertResultCustody: () => assertCanonicalMissionWorkerCustody(options), queueRoot: options.queueRoot, env: options.env });
   let terminalReceipt = await latestReceipt(claim, paths, options);
-  if (terminalReceipt && terminalReceipt.state === 'progress') {
+  // A new external claim records acceptance only; on verified successful
+  // completion, material evidence now justifies started, then terminal truth.
+  // Previously retained progress receipts still finish through the same gate.
+  if (success && terminalReceipt?.state === 'accepted') {
+    terminalReceipt = await appendReceipt(terminalReceipt, 'started', 'external-github-lifeboat-material-evidence-validated', paths, now, options, {
+      expectedNextAction: 'Record the already validated exact external result.',
+    });
+  }
+  if (terminalReceipt && !['accepted','started','progress',success?'completed':'failed'].includes(terminalReceipt.state))
+    throw new Error('LANE7_COMPLETION_RECEIPT_STATE_UNPROVEN');
+  if (terminalReceipt && (['started','progress'].includes(terminalReceipt.state) || (!success && terminalReceipt.state === 'accepted'))) {
     terminalReceipt = await appendReceipt(terminalReceipt, success ? 'completed' : 'failed', success ? 'external-github-lifeboat-result-validated' : 'external-github-lifeboat-result-blocked', paths, now, options, {
       blocker: success ? '' : text(completion.error, 'LANE7_EXTERNAL_BUILD_FAILED'),
       proofRefs: success ? (completion.evidenceReceipts || []).flatMap((r) => r?.receiptPath ? [r.receiptPath] : []).filter(Boolean) : terminalReceipt.proofRefs,

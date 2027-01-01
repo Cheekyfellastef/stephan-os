@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   createStephanosSharedConversationTurnRecord,
+  STEPHANOS_SHARED_CONVERSATION_OPENCLAW_PARTICIPANTS,
 } from './stephanosSharedConversationThreadV1.mjs';
 import {
   STEPHANOS_SHARED_THREAD_CANVAS_PROJECTION_SCHEMA_VERSION,
@@ -165,4 +166,55 @@ test('long shared threads are explicitly windowed to the renderer 64-item contra
   assert.match(section.summary, /Showing latest 64 of 70/);
   assert.equal(section.items[0].turnId, 'turn-long-006');
   assert.equal(section.items.at(-1).turnId, 'turn-long-069');
+});
+
+test('durable OpenClaw acknowledgement is a shared turn, not a qualified assistant answer', () => {
+  const threadId = 'shared-intelligence-thread-001';
+  const request = turn('turn-ack-request', 'chatgpt-bridge', 'Synthetic conversation request.', 0);
+  const ackText = 'OpenClaw Gateway received the shared conversation turn. Native assistant reasoning is not yet qualified by this handshake.';
+  function reply(text, turnId) {
+    const built = createStephanosSharedConversationTurnRecord({
+      threadId, turnId, senderParticipantId: 'openclaw',
+      visibleToParticipantIds: STEPHANOS_SHARED_CONVERSATION_OPENCLAW_PARTICIPANTS,
+      replyToTurnId: request.subjectId, text,
+      timestampUtc: new Date(baseMs + 1000).toISOString(),
+    }, {
+      relatedIssue: '#2434',
+      proofRefs: ['receipts/synthetic-request-001'],
+      workspaceValidationOptions: { nowMs },
+    });
+    assert.equal(built.valid, true, built.errors.join(', '));
+    return built.record;
+  }
+  for (const [text, turnId] of [[ackText, 'turn-ack-response'], ['Other unqualified OpenClaw text.', 'turn-unknown-response']]) {
+    const answer = reply(text, turnId);
+    const turnRecords = [request, answer];
+    const before = JSON.stringify(turnRecords);
+    for (const surface of ['desktop-browser', 'ipad', 'iphone']) {
+      const result = buildStephanosSharedThreadConversationCanvasV1({ threadId, surface, turnRecords }, { nowMs });
+      assert.equal(result.valid, true, result.errors.join(', '));
+      const view = result.conversationCanvasView;
+      assert.equal(view.state, 'PARTIAL');
+      assert.match(view.stateBanner.label, /assistant reply unverified/i);
+      assert.equal(view.summary.kind, 'CONVERSATION_TURN');
+      assert.equal(view.summary.text, text);
+      assert.equal(view.sections[0].items.at(-1).contributorId, 'openclaw');
+      assert.deepEqual(view.sections[0].items.at(-1).evidenceRefs, answer.proofRefs);
+      assert.equal(view.authority.presenterMayExecuteActions, false);
+      assert.equal(view.authority.presenterMayHideEvidence, false);
+      assert.equal(result.thread.turnCount, 2);
+    }
+    assert.equal(JSON.stringify(turnRecords), before);
+  }
+});
+
+test('ordinary shared continuity remains ready and latest content remains a turn', () => {
+  const result = buildStephanosSharedThreadConversationCanvasV1({
+    threadId: 'shared-intelligence-thread-001',
+    turnRecords: [turn('turn-current', 'operator', 'Latest user request.', 0)],
+  }, { nowMs });
+  assert.equal(result.valid, true);
+  assert.equal(result.conversationCanvasView.state, 'READY');
+  assert.equal(result.conversationCanvasView.summary.kind, 'CONVERSATION_TURN');
+  assert.equal(result.conversationCanvasView.summary.text, 'Latest user request.');
 });

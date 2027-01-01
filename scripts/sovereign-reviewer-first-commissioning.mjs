@@ -244,7 +244,7 @@ function releaseAuthority() {
   check(sha(roster.statementSha256),'ROSTER_SCOPE_REQUIRED');
   return roster;
 }
-const gateDigest='fd5d250c2cabf3166aae84aa5851002e858138409a0ae3f53624cdf9edfe1452';
+const gateDigest='7e4ab9fd173b8149cb62a56172605f2260e83b805c65f3e6e4492a38d2a83ded';
 const nodeDigest='f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb';
 const sidPattern=/^S-1-5-21-(?:[0-9]{1,10}-){3}[0-9]{1,10}$/;
 const roles=['operator','independent'];

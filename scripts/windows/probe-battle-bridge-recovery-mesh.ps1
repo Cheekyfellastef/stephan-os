@@ -287,7 +287,11 @@ if ($sourceHead -notmatch '^[0-9a-f]{40}$' -or $branch -ne 'main') { throw 'RECO
 $beforeWorktree = Assert-CanonicalTrackedWorktreeClean -GitExecutable $sourceControlExecutable -RepositoryRoot $repoRoot
 
 $before = @{}
-foreach ($spec in $taskSpecs) { $before[$spec.Id] = Get-TaskHealth -Spec $spec }
+# Inspect emits only the fresh after snapshot. Preserve the full before snapshot
+# and backend ownership proof for Recover, where they authorize fixed task actions.
+if ($Mode -eq 'Recover') {
+    foreach ($spec in $taskSpecs) { $before[$spec.Id] = Get-TaskHealth -Spec $spec }
+}
 $backendBeforeRecovery = if ($Mode -eq 'Recover') {
     Get-BackendFreshnessHealth -ExpectedSourceHead $sourceHead -BackendTask $before.backend
 } else { $null }

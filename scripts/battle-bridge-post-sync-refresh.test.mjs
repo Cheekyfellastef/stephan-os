@@ -920,6 +920,31 @@ test('fixed Commander adapter projects only closed governor refusal with before/
       assert.equal(observe(exitStatus,{},badSource).governorRefusalObservation,undefined);
     }
   }
+  const transition={schemaVersion:'stephanos.sovereign-commander-watchdog.v1',taskName:'Stephanos Sovereign Commander',
+    healthy:false,daemonHealthy:false,handoffCompleted:false,handoffDisposition:'NO_HANDOFF_PROOF',
+    blocker:'SOVEREIGN_COMMANDER_TRANSITION_BUSY',runtimeActivationGranted:false,sourceMutationAllowed:false,
+    arbitraryShellAllowed:false,pcRestartAllowed:false,finalVerdict:'SOVEREIGN_COMMANDER_WATCHDOG_BLOCKED',
+    vrResourceGovernorHealthy:undefined,vrResourceGovernorRefusalStage:undefined,vrResourceGovernorBlocker:undefined,
+    vendorMeterRequired:undefined,externalSaasRelayRequired:undefined,visiblePowerShellRequired:undefined};
+  for(const stage of ['CONTENDED','ABANDONED','ACQUISITION_ERROR']){
+    const result=observe(2,{...transition,transitionObservation:stage}), observation=result.transitionRefusalObservation;
+    assert.equal(result.ok,false);assert.equal(result.exactHeadProofOk,false);assert.equal(result.blocker,transition.blocker);
+    assert.equal(observation?.stage,stage);assert.equal(observation.sourceHead,afterHead);
+    assert.equal(observation.watchdogSourceBlob,blob);assert.equal(observation.watchdogExitStatus,2);
+    assert.equal(observation.diagnosticOnly,true);assert.equal(observation.executionAuthority,false);
+    assert.equal(result.governorRefusalObservation,undefined);
+    assert.doesNotMatch(JSON.stringify(observation),/PRIVATE_STAGE_RAW/);
+  }
+  for(const bad of [{transitionObservation:undefined},{transitionObservation:'ACQUIRED'},{transitionObservation:'contended'},
+    {transitionObservation:'PRIVATE_STAGE_RAW'},{handoffCompleted:true},{runtimeActivationGranted:true},
+    {sourceMutationAllowed:true},{daemonHealthy:true},{finalVerdict:'SOVEREIGN_COMMANDER_WATCHDOG_HEALTHY'}]){
+    assert.equal(observe(2,{...transition,transitionObservation:'CONTENDED',...bad}).transitionRefusalObservation,undefined);
+  }
+  assert.equal(observe(4,{...transition,transitionObservation:'CONTENDED'}).transitionRefusalObservation,undefined);
+  for(const badSource of [{changedHead:1},{changedHead:2},{headFailure:1},{headFailure:2},{treeFailure:true},
+    {wrongBlob:true},{readFailure:1},{readFailure:2},{changedBytes:1},{changedBytes:2},{signal:'SIGTERM'}]){
+    assert.equal(observe(2,{...transition,transitionObservation:'CONTENDED'},badSource).transitionRefusalObservation,undefined);
+  }
 });
 
 test('watchdog source preflight refuses links, special files and changed identities before opening or reading',()=>{
@@ -987,4 +1012,20 @@ test('actual isolated watchdog symlink suppresses diagnostic without changing or
     assert.equal(result.ok,false);assert.equal(result.blocker,blocker);
     assert.equal(result.governorRefusalObservation,undefined);assert.equal(watchdogCalls,1);assert.equal(gitCalls,1);
   }finally{await rm(temporary,{recursive:true,force:true});}
+});
+
+test('retained generic completion cannot return PASS with an unqualified reader marker', async t => {
+  const fx = await retainedRefreshFixture(t, { complete: true });
+  const ordinary = JSON.parse(await readFile(fx.statusPath, 'utf8'));
+  for (const key of ['readerDebt', 'readerSourceInstall']) {
+    await writeFile(fx.statusPath, JSON.stringify({ ...ordinary, [key]: { state: 'SOURCE_ONLY', liveVerified: false } }));
+    const before = await readFile(fx.statusPath);
+    const result = await runBattleBridgePostSyncRefresh({ paths: fx.paths, expectedPaths: fx.paths,
+      beforeHead: fx.A, afterHead: fx.B, adapter: fx.adapter(fx.B, ['main.js', 'scripts/mission-orchestrator-worker.mjs']) });
+    assert.equal(result.ok, false);
+    assert.equal(result.blocker, 'PENDING_POST_SYNC_READER_OBLIGATION_UNQUALIFIED');
+    assert.equal(result.retainedCompletionReused, undefined);
+    assert.deepEqual(fx.calls, []); assert.deepEqual(await readFile(fx.statusPath), before);
+    assert.doesNotMatch(JSON.stringify(result), /SOURCE_ONLY/);
+  }
 });

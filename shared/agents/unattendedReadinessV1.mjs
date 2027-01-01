@@ -72,6 +72,14 @@ function text(value, limit = 240) {
   return normalized.length > limit ? normalized.slice(0, limit) : normalized;
 }
 
+// A source identity must be a complete primitive hash, not a display label.
+// Never truncate or coerce an untrusted value into the current Git head.
+function canonicalSourceHead(value) {
+  if (typeof value !== 'string' || value.length !== 40) return '';
+  const normalized = value.toLowerCase();
+  return SHA40.test(normalized) ? normalized : '';
+}
+
 function timestampMs(value) {
   const parsed = Date.parse(text(value));
   return Number.isFinite(parsed) ? parsed : NaN;
@@ -86,7 +94,7 @@ function normalizeController(controller = {}) {
     controllerId: text(controller.controllerId, 120),
     controlState: text(controller.controlState, 40).toUpperCase(),
     unattendedState: text(controller.unattendedState, 40).toUpperCase(),
-    sourceHead: text(controller.sourceHead, 40).toLowerCase(),
+    sourceHead: canonicalSourceHead(controller.sourceHead),
     heartbeatAtUtc: text(controller.heartbeatAtUtc, 80),
     requiredForReadiness: controller.requiredForReadiness !== false,
     resourceIds: Object.freeze(
@@ -101,7 +109,7 @@ function proofVerdict(proof, proofType, sourceHead, nowMs) {
   if (!proof || typeof proof !== 'object' || Array.isArray(proof)) return 'MISSING';
   if (!text(proof.receiptId, 180)) return 'RECEIPT_MISSING';
   if (text(proof.state, 40).toUpperCase() !== 'PROVEN' || proof.verified !== true) return 'NOT_PROVEN';
-  if (text(proof.sourceHead, 40).toLowerCase() !== sourceHead) return 'SOURCE_HEAD_MISMATCH';
+  if (canonicalSourceHead(proof.sourceHead) !== sourceHead) return 'SOURCE_HEAD_MISMATCH';
   const observedMs = timestampMs(proof.observedAtUtc);
   if (!Number.isFinite(observedMs)) return 'TIMESTAMP_INVALID';
   if (observedMs > nowMs + 30 * 1000) return 'TIMESTAMP_FUTURE';
@@ -125,7 +133,7 @@ function stateResult(state, sourceHead, controllers, blockers, proofStatus, reas
 }
 
 export function projectUnattendedReadinessV1(input = {}) {
-  const sourceHead = text(input.sourceHead, 40).toLowerCase();
+  const sourceHead = canonicalSourceHead(input.sourceHead);
   const nowMs = Number.isFinite(input.nowMs) ? input.nowMs : Date.now();
   const controllers = (Array.isArray(input.controllers) ? input.controllers : []).map(normalizeController);
   const proofStatus = {};
