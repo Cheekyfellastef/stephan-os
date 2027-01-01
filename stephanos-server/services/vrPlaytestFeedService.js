@@ -7,11 +7,16 @@ import { VR_PLAYTEST_EVIDENCE_PACKET_SCHEMA_V1 } from '../../shared/agents/vrPla
 import { buildVrCanonicalEvidenceFanoutV1 } from '../../shared/agents/vrCanonicalEvidenceFanoutV1.mjs';
 import { buildVrResearchWorkspaceProjection } from '../../shared/agents/vrResearchWorkspaceProjectionV1.mjs';
 import { planVrResearchAgentCycle } from '../../shared/agents/vrResearchAgentV1.mjs';
+import { readSpatialWorkspaceTelemetryFeed } from './spatialWorkspaceTelemetryService.js';
 
 export const VR_PLAYTEST_FEED_ROUTE = '/api/shared-workspace/vr-playtest-feed';
 export const VR_PLAYTEST_LIVE_FEED_SCHEMA_V1 = 'stephanos.vr-playtest-live-feed.v1';
 export const DEFAULT_VR_PLAYTEST_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+// The existing VR playtest browser feed has a 3500 ms request deadline.
+// Give the optional Spatial subscriber at most 500 ms of that budget;
+// the original playtest reader runs in parallel and is never cancelled.
+const OPTIONAL_SPATIAL_READ_BUDGET_MS = 500;
 
 function text(value, fallback = '') {
   const out = value === null || value === undefined ? '' : String(value).trim();
@@ -57,6 +62,7 @@ function buildResearchIntelligence({
   vrResearchLab = { latest: null, history: [] },
   starfieldReferenceLab = { latest: null, history: [] },
   flywheel = {},
+  spatialTelemetryFeed = null,
   nowMs = Date.now(),
   battleBridgeAvailable = false,
 } = {}) {
@@ -81,6 +87,7 @@ function buildResearchIntelligence({
     nowMs,
     workspaceProjection: projection,
     sourceRegistry,
+    spatialTelemetryFeed,
     availableSurfaces: {
       openClaw: false,
       battleBridge: battleBridgeAvailable,
@@ -98,6 +105,11 @@ function buildResearchIntelligence({
       programmeStage: cycle.readModel.programmeStage,
       correlationCandidateCount: cycle.readModel.correlationCandidates?.length || 0,
       analysisQuestionCount: cycle.readModel.analysisQuestions?.length || 0,
+      // Diagnostic read-only app callbacks. No proposal priority or action is
+      // derived from this input, even if an attestation was recorded earlier.
+      ...(cycle.readModel.spatialTelemetry?.available === true ? {
+        spatialTelemetry: cycle.readModel.spatialTelemetry,
+      } : {}),
     }),
   });
 }
@@ -208,7 +220,15 @@ export async function readVrPlaytestFeed({
     });
   }
 
-  const packets = await readEvidencePackets({ root: runtime.root, repoRoot, limit });
+  const [packets, spatialTelemetryFeed] = await Promise.all([
+    readEvidencePackets({ root: runtime.root, repoRoot, limit }),
+    // Reuse the exact same resolved external workspace. The canonical Spatial
+    // reader independently applies its existing path validation. A failed read
+    // never changes the existing VR playtest proposal or starts a session.
+    readSpatialWorkspaceTelemetryFeed({ env, root: runtime.root, repoRoot, nowMs,
+      signal: AbortSignal.timeout(OPTIONAL_SPATIAL_READ_BUDGET_MS),
+    }).catch(() => null),
+  ]);
   const boundedStaleAfterMs = Number.isFinite(staleAfterMs) && staleAfterMs > 0
     ? staleAfterMs
     : DEFAULT_VR_PLAYTEST_STALE_AFTER_MS;
@@ -243,6 +263,7 @@ export async function readVrPlaytestFeed({
     vrResearchLab: { latest: generalHistory[0] || null, history: generalHistory },
     starfieldReferenceLab: { latest: starfieldHistory[0] || null, history: starfieldHistory },
     flywheel,
+    spatialTelemetryFeed,
     nowMs,
     battleBridgeAvailable: true,
   });
