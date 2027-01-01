@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { discoverApps, loadLauncherDefinitionImports } from '../system/apps/app_discovery.js';
-import { createStartupTimingObserver, renderStartupTimingSummary } from '../shared/runtime/startupLaunchDiagnostics.mjs';
+import { createStartupTimingObserver, renderStartupTimingSummary, renderStartupTimingDataAttribute } from '../shared/runtime/startupLaunchDiagnostics.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const appManifest = folder => ({ name: folder, entry: 'index.html', icon: '🧩' });
@@ -407,4 +407,45 @@ test('root uses exact explicit loader mapping and preserves existing initializat
   const block = source.slice(blockStart, blockEnd);
   const mappings = [...block.matchAll(/(\w+): \(\) => import\("([^"]+)"\)/g)].map(match => [match[1], match[2]]);
   assert.deepEqual(mappings, independentDefinitionLoaderKeys.map((key, index) => [key, independentDefinitionPaths[index]]));
+});
+
+/** The ordinary landing publishes a fixed timing-only attribute on its existing mount. */
+function timingAttributeFixture(summary) {
+  const writes=[],mount={innerHTML:'',setAttribute(name,value){writes.push([name,value]);}};
+  renderStartupTimingDataAttribute(mount,summary);
+  assert.equal(mount.innerHTML,'','no visible panel or nodes');
+  assert.equal(writes.length,1);
+  assert.equal(writes[0][0],'data-stephanos-startup-timing');
+  assert.ok(writes[0][1].length<=220,'bounded fixed row');
+  return JSON.parse(writes[0][1]);
+}
+test('normal timing attribute exposes only six existing measurements and finite mode without diagnostic UI',()=>{
+  const {summary}=observedTimingRow({moduleAt:35.25,firstTileAt:190.75});
+  const row=timingAttributeFixture({...summary,url:'fixture-private-url',storage:'fixture-private-storage',route:'fixture-private-route',arbitraryPayload:{hidden:'fixture'}});
+  assert.deepEqual(row,{schemaVersion:1,mode:'ADVANCED',htmlResponseMs:10,moduleEvaluatedMs:35,discoveryMs:40,firstTileRenderMs:191,settledMs:600,visibleBootGateMs:610});
+  const fallback=observedTimingRow({moduleAt:35,firstTileAt:190,mode:'FALLBACK',bootHidden:true,visible:false});
+  assert.deepEqual(timingAttributeFixture(fallback.summary),{...row,mode:'FALLBACK',firstTileRenderMs:190,visibleBootGateMs:null});
+});
+test('normal timing attribute retains unknown values and cannot fabricate visible gate or leak malformed fields',()=>{
+  const unknown={schemaVersion:1,mode:'UNKNOWN',htmlResponseMs:null,moduleEvaluatedMs:null,discoveryMs:null,firstTileRenderMs:null,settledMs:null,visibleBootGateMs:null};
+  for(const summary of [null,{},observedTimingRow({moduleAt:140,firstTileAt:190}).summary,observedTimingRow({validClock:false}).summary]){
+    assert.deepEqual(timingAttributeFixture(summary),unknown);
+  }
+  const bad={status:'SETTLED_GATE_NOT_OBSERVED',mode:'fixture-private-mode',htmlResponseMs:-1,moduleEvaluatedMs:Infinity,discoveryMs:600001,firstTileRenderMs:'fixture-private-value',settledMs:600,visibleBootGateMs:610,gateObserved:true};
+  Object.defineProperty(bad,'url',{get(){throw new Error('must not read unrelated field');}});
+  assert.deepEqual(timingAttributeFixture(bad),{...unknown,settledMs:600});
+  assert.equal(timingAttributeFixture({...bad,status:'VISIBLE_SETTLE_GATE_OBSERVED',visibleBootGateMs:599}).visibleBootGateMs,null);
+  assert.equal(timingAttributeFixture({...bad,status:'VISIBLE_SETTLE_GATE_OBSERVED',gateObserved:false}).visibleBootGateMs,null);
+  assert.doesNotThrow(()=>renderStartupTimingDataAttribute(null,bad));
+  assert.doesNotThrow(()=>renderStartupTimingDataAttribute({setAttribute(){throw new Error('fixture unavailable');}},bad));
+});
+test('root writes final timing attribute once on its existing diagnostics mount, after the original settle gate',()=>{
+  const source=readFileSync(new URL('../main.js',import.meta.url),'utf8');
+  const call='renderStartupTimingDataAttribute(document.getElementById("launcher-diagnostics-mount"), finalStartupTiming);';
+  assert.equal(source.split(call).length,2);
+  assert.ok(source.indexOf(call)>source.indexOf('startupTimingObservation.finish({ mode: startupObservationMode'));
+  assert.ok(source.indexOf(call)>source.indexOf('markStartupSettled();'));
+  assert.ok(source.indexOf(call)>source.indexOf('boot.style.display = "none";'));
+  assert.match(source,/const finalStartupTiming = startupTimingObservation\.snapshot\(\);\s*renderStartupTimingSummary\(document\.getElementById\("launcher-startup-timing-summary"\), finalStartupTiming\);/);
+  assert.match(source,/function ensureLauncherDiagnosticsMount\(\)[\s\S]*?mount\.innerHTML = "";/);
 });
