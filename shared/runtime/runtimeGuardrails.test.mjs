@@ -1,3 +1,4 @@
+import './seedCanopyLlamaGovernorEvidenceV1.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -5,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 import { createRuntimeStatusModel } from './runtimeStatusModel.mjs';
 import { deriveExpectedProviderEligibility, evaluateRuntimeGuardrails } from './runtimeGuardrails.mjs';
+// Include read-only Windows process census adversarial tests in hosted guardrail CI.
+import './seedCanopyLlamaWindowsCensusV1.test.mjs';
 
 // Keep these browser-global and temporary-project fixtures in their own test
 // processes while exercising them from the existing runtime guardrail CI entry.
