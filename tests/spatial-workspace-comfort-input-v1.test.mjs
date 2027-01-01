@@ -484,3 +484,89 @@ test('upright comfort controls remain visible above the actual desk and tilted t
     }
   }
 });
+
+// No headset: actual console input adapter, synthetic tracked poses and gamepads.
+test('live console alternates Touch and Xbox without restart, ignoring held buttons on reconnect', () => {
+  const h = harness();
+  const origin = [0, 1.2, 0], point = [0, 1.9, HOLODECK_DISPLAY.z];
+  const pose = poseAt(origin, aim(normalize(point.map((value, i) => value - origin[i]))));
+  const touch = h.hands[0].source;
+  h.hands[0].ray = pose; h.sample.pose = pose;
+  const xbox = { index: 0, id: 'Xbox handoff fixture', mapping: 'standard',
+    connected: true, axes: [0, 0, 0, 0], buttons: buttons() };
+  h.step(); h.press(0, 0, true); h.step();
+  assert.equal(h.appClicks.length, 1);
+  h.sample.frame.session.inputSources = [];
+  xbox.buttons[0].pressed = true; h.sample.gamepads = [xbox];
+  h.step(); h.step(); assert.equal(h.appClicks.length, 1);
+  xbox.buttons[0].pressed = false; h.step(); xbox.buttons[0].pressed = true; h.step();
+  assert.equal(h.appClicks.length, 2); h.step();
+  h.sample.gamepads = []; h.sample.frame.session.inputSources = [touch];
+  h.step(); h.step(); assert.equal(h.appClicks.length, 2);
+  h.press(0, 0, false); h.step(); h.press(0, 0, true); h.step();
+  assert.equal(h.appClicks.length, 3); h.step(); assert.equal(h.appClicks.length, 3);
+  assert.deepEqual(h.actions, []);
+});
+
+for(const kind of ['quest','xbox']) test(`missing ${kind} button sample does not reset a continuously held click`, () => {
+    const h=harness(kind==='quest'?1:0);
+    const origin=[0,1.2,0], point=[0,1.9,HOLODECK_DISPLAY.z];
+    const pose=poseAt(origin, aim(normalize(point.map((value,i)=>value-origin[i]))));
+    const pad=kind==='quest'?h.hands[0].source.gamepad:
+      {index:0,id:'Xbox held fixture',mapping:'standard',connected:true,axes:[0,0,0,0],buttons:buttons()};
+    if(kind==='quest')h.hands[0].ray=pose;
+    else {h.sample.pose=pose;h.sample.gamepads=[pad];}
+    h.step();pad.buttons[0].pressed=true;h.step();assert.equal(h.appClicks.length,1);
+    const held=pad.buttons[0];pad.buttons[0]=undefined;h.step();pad.buttons[0]=held;h.step();
+    assert.equal(h.appClicks.length,1,kind+' must not synthesize a second press');
+});
+
+for(const kind of ['quest','xbox']) test(`malformed ${kind} button observations disarm until real neutral, preserving other valid source and optional fields`, () => {
+  const invalid=[undefined,null,{}, {pressed:'false'}, {value:NaN}, {value:Infinity}, {value:-1}, {value:2}, {pressed:false,value:NaN}];
+  const h=harness(1), origin=[0,1.2,0],point=[0,1.9,HOLODECK_DISPLAY.z];
+  const pose=poseAt(origin,aim(normalize(point.map((value,i)=>value-origin[i]))));
+  const touch=h.hands[0].source.gamepad, xbox={index:0,id:'other pad',mapping:'standard',connected:true,axes:[0,0,0,0],buttons:buttons()};
+  h.hands[0].ray=pose;h.sample.pose=pose;h.sample.gamepads=[xbox];
+  const pad=kind==='quest'?touch:xbox, other=kind==='quest'?xbox:touch;
+  h.step();
+  for(const bad of invalid) {
+    const before=h.appClicks.length;
+    pad.buttons[0]={pressed:false};h.step();pad.buttons[0]={pressed:true};h.step();
+    assert.equal(h.appClicks.length,before+1);
+    pad.buttons[0]=bad;h.step();
+    other.buttons[0]={value:0};h.step();other.buttons[0]={value:0.9};h.step();
+    assert.equal(h.appClicks.length,before+2,'valid alternative still works');
+    other.buttons[0]={value:0};h.step();
+    pad.buttons[0]={pressed:true};h.step();h.step();
+    assert.equal(h.appClicks.length,before+2,'held recovery is inert');
+    pad.buttons[0]={value:0};h.step();pad.buttons[0]={value:0.9};h.step();h.step();
+    assert.equal(h.appClicks.length,before+3,'real neutral/press works with value-only input');
+    pad.buttons[0]={pressed:false};h.step();
+  }
+});
+test('a malformed grip stops dial control without rearming; optional grip absence does not block trigger clicks',()=>{
+  const h=harness();const pad=h.hands[0].source.gamepad;
+  h.step();pad.buttons[1]={pressed:true};h.step();assert.equal(h.input.isAdjusting(),true);
+  h.wrist(0,25);h.step();close(h.comfort.getState().keyboardTilt,25);
+  pad.buttons[1]=undefined;h.step();assert.equal(h.input.isAdjusting(),false);
+  assert.equal(h.input.getCapturedSources().size,0);
+  pad.buttons[1]={pressed:true};h.wrist(0,45);h.step();assert.equal(h.input.isAdjusting(),false);
+  close(h.comfort.getState().keyboardTilt,25);
+  pad.buttons[1]={pressed:false};h.step();pad.buttons[1]={pressed:true};h.step();
+  assert.equal(h.input.isAdjusting(),true);
+  pad.buttons[1]=undefined;h.step();assert.equal(h.input.isAdjusting(),false);
+  const origin=[0,1.2,0],point=[0,1.9,HOLODECK_DISPLAY.z];
+  h.hands[0].ray=poseAt(origin,aim(normalize(point.map((value,i)=>value-origin[i]))));
+  pad.buttons[0]={pressed:false};h.step();pad.buttons[0]={pressed:true};h.step();
+  assert.equal(h.appClicks.length,1);
+});
+test('malformed repeatable trigger cancels pending repeats until an actual new press',()=>{
+  const h=harness(),pad=h.hands[0].source.gamepad;
+  const {point,normal}=keyTarget(SCREEN_BUTTONS.find(item=>item.id==='height-up'),0);
+  h.hands[0].ray=poseAt(point.map((v,i)=>v+normal[i]),aim(normal.map(v=>-v)));
+  h.step();pad.buttons[0]={pressed:true};h.step();assert.deepEqual(h.actions,['height-up']);
+  pad.buttons[0]=undefined;h.step();pad.buttons[0]={pressed:true};
+  for(let i=0;i<45;i++)h.step();assert.deepEqual(h.actions,['height-up']);
+  pad.buttons[0]={pressed:false};h.step();pad.buttons[0]={pressed:true};h.step();
+  assert.deepEqual(h.actions,['height-up','height-up']);
+});
