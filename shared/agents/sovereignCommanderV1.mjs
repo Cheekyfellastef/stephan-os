@@ -1299,12 +1299,51 @@ function listProcesses(options = {}) {
     timeout: 10_000,
     maxBuffer: MAX_RESULT_TEXT * 4,
   });
+  const status = Number.isInteger(result?.status) ? result.status : null;
+  const stderr = typeof result?.stderr === 'string' ? result.stderr.slice(0, MAX_RESULT_TEXT) : '';
+  const failure = errorCode => frozen({ ok: false, status, stdout: '', stderr, errorCode });
+  if (result?.error || status !== 0 || result?.signal != null)
+    return failure(text(result?.error?.code || result?.error?.message).slice(0, 160)
+      || 'SOVEREIGN_PROCESS_LIST_EXIT_UNPROVEN');
+  // Do not turn a clipped raw JSON stream into a successful proof. No
+  // additional process probe, extra fields from the OS, or larger budget.
+  const stdout = result?.stdout;
+  if (typeof stdout !== 'string' || !stdout || stdout.length > MAX_RESULT_TEXT)
+    return failure('SOVEREIGN_PROCESS_LIST_OUTPUT_BOUND_OR_MISSING');
+  // The fixed PowerShell query should emit only its successful JSON stream.
+  // Diagnostics or an unobserved stderr stream cannot prove a clean snapshot.
+  if (typeof result?.stderr !== 'string' || result.stderr !== '')
+    return failure('SOVEREIGN_PROCESS_LIST_STDERR_UNCLEAN');
+  let rows;
+  try {
+    const parsed = JSON.parse(stdout);
+    // Windows PowerShell emits an object rather than an array for one item.
+    rows = Array.isArray(parsed) ? parsed : [parsed];
+  } catch { return failure('SOVEREIGN_PROCESS_LIST_JSON_INVALID'); }
+  const fields = ['Id', 'ProcessName', 'CPU', 'WorkingSet64'];
+  if (rows.length > 500 || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row)
+    || Object.keys(row).length !== fields.length || fields.some(key => !Object.hasOwn(row, key))
+    || !Number.isSafeInteger(row.Id) || row.Id < 0 || row.Id > 0xffffffff
+    || typeof row.ProcessName !== 'string' || !row.ProcessName.trim()
+    || !(row.CPU === null || (Number.isFinite(row.CPU) && row.CPU >= 0))
+    || !(row.WorkingSet64 === null || (Number.isSafeInteger(row.WorkingSet64) && row.WorkingSet64 >= 0))))
+    return failure('SOVEREIGN_PROCESS_LIST_JSON_INVALID');
+  if (new Set(rows.map(row => row.Id)).size !== rows.length)
+    return failure('SOVEREIGN_PROCESS_LIST_JSON_INVALID');
+  // JSON.parse validates syntax but discards duplicate fields. Since only
+  // flat exact four-field rows are admitted, count actual string property
+  // tokens in the already validated JSON. Escaped strings are consumed as
+  // whole tokens; a quoted colon inside a process name is not a field.
+  let propertyTokens = 0;
+  for (const token of stdout.matchAll(/"(?:[^"\\]|\\[\s\S])*"/g)) {
+    if (/^\s*:/.test(stdout.slice(token.index + token[0].length))) propertyTokens++;
+  }
+  if (propertyTokens !== rows.length * fields.length)
+    return failure('SOVEREIGN_PROCESS_LIST_JSON_INVALID');
   return frozen({
-    ok: !result?.error && Number(result?.status) === 0,
-    status: Number.isInteger(result?.status) ? result.status : null,
-    stdout: String(result?.stdout || '').slice(0, MAX_RESULT_TEXT),
-    stderr: String(result?.stderr || '').slice(0, MAX_RESULT_TEXT),
-    errorCode: text(result?.error?.code || result?.error?.message).slice(0, 160),
+    ok: true, status, stdout, stderr, errorCode: '',
+    snapshotPartial: rows.length === 500,
+    snapshotCoverage: 'FIXED_VISIBLE_PROCESS_QUERY_NOT_COMPLETE_HOST_INVENTORY',
   });
 }
 
