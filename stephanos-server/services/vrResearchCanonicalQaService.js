@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { buildVrResearchWorkspaceProjection } from '../../shared/agents/vrResearchWorkspaceProjectionV1.mjs';
@@ -21,7 +22,8 @@ export async function readCanonicalVrResearchAnswer({ repoRoot=process.cwd(), qu
     ? workspace.updatedAt : 'unknown';
   const projection=buildVrResearchWorkspaceProjection({sourceRegistry:registry,workspaceModel:workspace,updatedAt:observedAtUtc});
   const request=createVrResearchQuestion({
-    questionId:'vr-route-'+String(questionClass).toLowerCase()+'-'+nowUtc.replace(/[^0-9]/g,'').slice(0,14),
+    // Local invocation identity only; this does not attest a transport sender or receipt.
+    questionId:'vr-route-'+String(questionClass).toLowerCase()+'-'+randomUUID(),
     askerParticipantId:'stephanos-command-deck',
     questionClass,
     questionText:'Provide current canonical VR research evidence for '+questionClass,
