@@ -1359,6 +1359,7 @@ function exact3984BasePreimages(sources,baseSha){
   });
 }
 const AUTO_REPLY_PR3984_POLICY_PATHS = Object.freeze([
+  'shared/agents/sovereignSpecialistAuthorityClosureV1.json',
   'scripts/independent-merge-security-review-with-openclaw-specialist-v1.mjs',
   'scripts/independent-merge-security-review-with-openclaw-specialist-v1.test.mjs',
   'shared/agents/openClawBuilderProviderSpecialistReviewSuccessorV1.mjs',

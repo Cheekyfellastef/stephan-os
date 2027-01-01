@@ -110,7 +110,7 @@
     },
     {
       "path": "scripts/independent-merge-security-review-with-openclaw-specialist-v1.mjs",
-      "sourceSha256": "6ecdc668b049c9773e044e01d351870144a5e0e5819d29e2cc5951b13e8fba81",
+      "sourceSha256": "2fc28244d483fe863924cbc089ca4af580334d1617ff1b0ab4acbd9c5a3bbbe4",
       "kind": "fixed-script-handoff",
       "targets": [
         "scripts/independent-merge-security-review-with-windows-specialist-v1.mjs"

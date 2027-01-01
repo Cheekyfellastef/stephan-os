@@ -3707,6 +3707,7 @@ const AR3984_ORIGINAL_TREE='df9f3301db1bc6d089ceaad7b3af2fa1b53db385';
 const AR3984_ORIGINAL_BASE='266886b904e49385415e15d548442258193585a6';
 const AR3984_HEAD='a'.repeat(40),AR3984_BASE='b'.repeat(40),AR3984_PRIOR='c'.repeat(40);
 const AR3984_POLICY_PATHS=[
+ 'shared/agents/sovereignSpecialistAuthorityClosureV1.json',
  'scripts/independent-merge-security-review-with-openclaw-specialist-v1.mjs',
  'scripts/independent-merge-security-review-with-openclaw-specialist-v1.test.mjs',
  'shared/agents/openClawBuilderProviderSpecialistReviewSuccessorV1.mjs',
