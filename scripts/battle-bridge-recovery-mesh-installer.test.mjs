@@ -372,3 +372,70 @@ test('Recovery Mesh pins both exact backend bootstrap command spellings', async 
   assert.doesNotMatch(block, /\$expectedCommands\s*=\s*@/);
   assert.doesNotMatch(block, /-match\s+|\.Contains\(/);
 });
+
+test('ordinary Inspect does not repeat the unused pre-Recover task census', async (t) => {
+  const probe = await source('probe-battle-bridge-recovery-mesh.ps1');
+  const begin = probe.indexOf('$before = @{}');
+  const end = probe.indexOf('$worker = Get-WorkerHealth', begin);
+  assert.ok(begin >= 0 && end > begin);
+  const actual = probe.slice(begin,end);
+  assert.match(actual, /\$before = @\{\}\s*(?:#[^\r\n]*\s*)*if \(\$Mode -eq 'Recover'\) \{\s*foreach \(\$spec in \$taskSpecs\) \{ \$before\[\$spec\.Id\] = Get-TaskHealth -Spec \$spec \}\s*\}/);
+  assert.match(actual, /\$after = @\{\}\s*foreach \(\$spec in \$taskSpecs\) \{ \$after\[\$spec\.Id\] = Get-TaskHealth -Spec \$spec \}/);
+  assert.equal((actual.match(/Get-TaskHealth -Spec \$spec/g) || []).length,2);
+  assert.match(actual, /if \(-not \$observed\.present\) \{ continue \}[\s\S]*if \(-not \$observed\.actionCanonical\) \{ continue \}[\s\S]*if \(-not \$observed\.authorityCanonical\) \{ continue \}/);
+  assert.match(actual, /Get-BackendFreshnessHealth -ExpectedSourceHead \$sourceHead -BackendTask \$before\.backend/);
+  if (process.platform !== 'win32') {
+    t.diagnostic('Actual orchestration with inert task stubs runs on Windows CI; no live task action.');
+    return;
+  }
+  // Exercise the original source slice only. All task and backend commands
+  // are local inert functions; no installed scheduler or process is contacted.
+  const encoded = Buffer.from(actual,'utf16le').toString('base64');
+  const harness = String.raw`$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$part = [scriptblock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('__SLICE__')))
+$taskSpecs = @(
+  [pscustomobject]@{Id='watchdog'; Name='watchdog fixture'},
+  [pscustomobject]@{Id='mailbox'; Name='mailbox fixture'},
+  [pscustomobject]@{Id='backend'; Name='backend fixture'},
+  [pscustomobject]@{Id='openclawGateway'; Name='gateway fixture'}
+)
+$sourceHead = 'a'*40
+function Get-TaskHealth {
+  param([object]$Spec)
+  [void]$script:calls.Add('task:' + $Spec.Id)
+  [pscustomobject]@{present=($Spec.Id -ne 'watchdog');actionCanonical=$true;authorityCanonical=($Spec.Id -ne 'openclawGateway');state='Ready'}
+}
+function Get-BackendFreshnessHealth {
+  param([string]$ExpectedSourceHead,[object]$BackendTask)
+  if ($ExpectedSourceHead -cne ('a'*40) -or -not $BackendTask.present) { throw 'FIXTURE_BACKEND_IDENTITY' }
+  [void]$script:calls.Add('backend-owner-proof')
+  [pscustomobject]@{healthy=$script:fresh}
+}
+function Start-ScheduledTask {
+  param([string]$TaskName)
+  [void]$script:calls.Add('start:' + $TaskName)
+}
+function Assert-Case([string]$Mode,[bool]$Fresh,[string]$Expected,[bool]$Skipped) {
+  $script:calls = [Collections.Generic.List[string]]::new()
+  $script:fresh = $Fresh
+  . $part
+  if (($script:calls -join '|') -cne $Expected) { throw ('CENSUS_ORDER:' + ($script:calls -join '|')) }
+  if ($after.Count -ne 4 -or $backendRestartSkippedAsCurrent -ne $Skipped) { throw 'CENSUS_OUTPUT_CHANGED' }
+  if ($Mode -eq 'Inspect' -and ($before.Count -ne 0 -or $startedTasks.Count -ne 0)) { throw 'INSPECT_MUTATION' }
+  if ($Mode -eq 'Recover' -and $before.Count -ne 4) { throw 'RECOVER_CENSUS_MISSING' }
+}
+$census='task:watchdog|task:mailbox|task:backend|task:openclawGateway'
+Assert-Case 'Inspect' $true $census $false
+Assert-Case 'Recover' $true ($census+'|backend-owner-proof|start:mailbox fixture|'+$census) $true
+Assert-Case 'Recover' $false ($census+'|backend-owner-proof|start:mailbox fixture|start:backend fixture|'+$census) $false
+'RECOVERY_MESH_CENSUS_FIXTURE_PASS_3_OF_3'
+`.replace('__SLICE__',encoded);
+  const powershell='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const result=spawnSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(harness,'utf16le').toString('base64')],{
+    shell:false,windowsHide:true,encoding:'utf8',timeout:15000,maxBuffer:8192,
+  });
+  assert.equal(result.error,undefined);
+  assert.equal(result.status,0,(result.stderr||'').slice(0,600));
+  assert.equal(result.stdout.trim(),'RECOVERY_MESH_CENSUS_FIXTURE_PASS_3_OF_3');
+});
