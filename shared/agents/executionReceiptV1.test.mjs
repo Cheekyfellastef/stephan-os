@@ -162,7 +162,7 @@ async function startHistoryLockWorker(root, { holdMs = 250, crash = false, stale
   await mkdir(inputDirectory, { recursive: true });
   const worker = `
     const [root, markerPath, repoRoot, receiptModuleUrl, holdMs, crash, staleLockMs, holdUntilRelease, releasePath] = process.argv.slice(1);
-    const { writeFile, stat } = await import('node:fs/promises');
+    const { writeFile, rename, stat } = await import('node:fs/promises');
     const { setTimeout: delay } = await import('node:timers/promises');
     const { acquireExecutionReceiptHistoryLock } = await import(receiptModuleUrl);
     const lock = await acquireExecutionReceiptHistoryLock(root, {
@@ -174,7 +174,9 @@ async function startHistoryLockWorker(root, { holdMs = 250, crash = false, stale
       process.stdout.write(JSON.stringify({ ok: false, reason: lock.reason }));
       process.exit(2);
     }
-    await writeFile(markerPath, JSON.stringify({ pid: process.pid }));
+    const temporaryMarkerPath = markerPath + '.tmp';
+    await writeFile(temporaryMarkerPath, JSON.stringify({ pid: process.pid }), { flag: 'wx' });
+    await rename(temporaryMarkerPath, markerPath);
     if (crash === 'true') process.exit(17);
     let released;
     try {
