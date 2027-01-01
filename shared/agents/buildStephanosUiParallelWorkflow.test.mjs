@@ -240,7 +240,7 @@ function ratingBrowserDigest(source) {
 
 function assertRatingBrowserQualification(proof, files) {
   const job = childBlock(rootBlock(proof, 'jobs'), 'youtube-browser-acceptance');
-  assert.equal(ratingBrowserDigest(job), '125e9ca7c5fd4f2eac03c80bdc7ecfbb9103fb5cc04726f602b68f0f8a05ea42',
+  assert.equal(ratingBrowserDigest(job), '6cd3a830a82015961897b76d8407be2d837b424cac921035da7d6b8a58eb9c6d',
     'rating browser job must retain its exact reviewed event, credentials, scope, upstream, isolated dependency, named tests and two-pass receipt');
   assert.deepEqual(Object.keys(files).sort(), Object.keys(ratingBrowserFiles).sort());
   for (const [path, expected] of Object.entries(ratingBrowserFiles)) {
@@ -267,6 +267,7 @@ test('rating-only browser qualification rejects scope, credentials, fallback, fi
   const mutations = [
     ["github.event_name == 'pull_request' &&", "github.event_name != 'issue_comment' &&"],
     ['github.event.pull_request.head.repo.full_name == github.repository', 'true'],
+    ['runs-on: ubuntu-24.04', 'runs-on: ubuntu-latest'],
     ['contents: read', 'contents: write'],
     ['persist-credentials: false', 'persist-credentials: true'],
     ['fetch-depth: 0', 'fetch-depth: 1'],
