@@ -2565,14 +2565,14 @@ test('exact #3950 Core status future-age source-only policy successor'+' rejects
   t.mock.method(Date,'now',()=>endMs);assert.equal(ready({}).valid,false,'exact scope expiry');
 });
 
-test('exact #3966 Desktop Commander watchdog inventory source-only policy successor'+' rejects all scope and custody widening',async t=>{
+test('exact #3966 corrected Desktop Commander watchdog inventory source-only policy successor'+' rejects all scope and custody widening',async t=>{
   const target={
   "prNumber": 3966,
   "branch": "dot/2573-desktop-watchdog-inventory-20270101",
-  "sourceHead": "34dc59c8dfae7d9543611784b485f0bd5f2ec96b",
-  "sourceTree": "ad4410cba0746b4722f088c0caee6c0c32107e9f",
-  "qualificationBase": "55cb569210e4aee92452320b268121c319deef25",
-  "qualificationTree": "3d906e1ca39a6df6ef593063f74cefee7aef1d17",
+  "sourceHead": "267a1bd34bb4f656b4e1a2e35bf61ab945858fff",
+  "sourceTree": "b566c05c6bd8347687b88fe0ff278b96aa6a0228",
+  "qualificationBase": "66ed1f864eff21bf638cd5cdf767acffa66277f0",
+  "qualificationTree": "85e0a5813e8b3b4de837a66489b9100b1c1e319c",
   "files": [
     "scripts/desktop-commander-watchdog.test.mjs",
     "scripts/windows-launcher-defaults.test.mjs",
@@ -2582,8 +2582,8 @@ test('exact #3966 Desktop Commander watchdog inventory source-only policy succes
   "added": []
 };
   const other=readerInstallScope;
-  const startMs=Date.parse('2027-01-01T18:46:02Z');
-  const endMs=Date.parse('2027-01-02T18:46:02Z');
+  const startMs=Date.parse('2027-01-01T21:59:17Z');
+  const endMs=Date.parse('2027-01-02T21:59:17Z');
   const at=ms=>new Date(ms).toISOString();
   const requested=at(startMs+1000),answered=at(startMs+2000);
   t.mock.method(Date,'now',()=>startMs+3000);
@@ -2648,7 +2648,11 @@ test('exact #3966 Desktop Commander watchdog inventory source-only policy succes
   assert.equal(ready({}).valid,true);
   assert.equal(ready({}).artifact?.sourceHead,sourceHead);
   assert.equal(ready({}).artifact?.baseSha,baseSha);
-  assert.ok(body.includes('Desktop Commander watchdog inventory'));
+  assert.ok(body.includes('corrected Desktop Commander watchdog inventory hosted Windows proof'));
+  assert.ok(body.includes('all 13 cases and complete-zero/coercion launch predicates'));
+  const historicalOwner={...owner,id:1,created_at:'2027-01-01T20:07:19Z',updated_at:'2027-01-01T20:07:19Z',body:"@codex review\n\n#3966 one-time exact Desktop Commander watchdog inventory qualified Windows-authority specialist source review.\nPerform a qualified Windows-authority specialist review: Review the complete exact-head diff across all three paths, including unchanged fixed executable and task authority, existing S4U principal, exact Name/CommandLine-only CIM projection and original local match predicates, fail-closed query failure and opaque rows, typed incomplete/null count, complete numeric-zero prerequisite for the unchanged bounded local start, independent before/after observations and complete singleton local-match-only result. Explicitly assess the retained non-atomic observation/start race and limited matcher identity; no authenticated remote connection, process identity, duplicate prevention, actual native adoption or downstream capacity/restore proof is inferred. Verify preserved package version and cross-heal ownership, no added operation/authority, actual hosted PowerShell 5.1 pure fixture and existing Windows WMI matcher/test-host projection proof without raw command-line disclosure. Preserve all original owner, credential and runtime boundaries; historical #2520 wake-ignition scope remains unchanged.\nHead 2adaca9c5623dc938443df3f877a06a6c06488e5\nBase 808271cff6b522da92050f7f99fa7930f2812c89\n- scripts/desktop-commander-watchdog.test.mjs\n- scripts/windows-launcher-defaults.test.mjs\n- scripts/windows/run-desktop-commander-watchdog-hidden.ps1\nSource review only. No live dispatch, process or task start/stop/restart, lock retirement, administrator consent, credential or key access, package installation, approval issuance, native activation, merge or deployment authority."};
+  assert.equal(ready({comments:[historicalOwner,owner,reply]}).valid,true,'old owner request is historical, not replayed');
+  assert.equal(ready({comments:[historicalOwner,reply]}).valid,false,'old request cannot qualify corrected material');
   assert.ok(body.includes('No live dispatch, process or task start/stop/restart, lock retirement, administrator consent, credential or key access, package installation, approval issuance, native activation, merge or deployment authority.'));
   const originalTree=reviewed.tree;
   reviewed.tree={sha:id()};
@@ -2657,7 +2661,7 @@ test('exact #3966 Desktop Commander watchdog inventory source-only policy succes
   assert.equal(ready({comments:[owner,reply,{...owner,id:5,body:body.replace(sourceHead,target.sourceHead)}]}).valid,false);
   assert.deepEqual(ready({}).analysis.findings,[]);
   const original={...scope,sourceHead:target.sourceHead,baseSha:target.qualificationBase};
-  for(const oldHead of ['84474fd1d4d66b345a228972b9cdfa6a32c6415c','bf147513d2c4f5dd27bcaed67694ea51aad0222d','ae4e7134d10daacd3194e57352c9f5faf0716d51']) assert.equal(firstInstallRequest({...original,sourceHead:oldHead}),null,'earlier source is not authorized');
+  for(const oldHead of ['84474fd1d4d66b345a228972b9cdfa6a32c6415c','bf147513d2c4f5dd27bcaed67694ea51aad0222d','ae4e7134d10daacd3194e57352c9f5faf0716d51','34dc59c8dfae7d9543611784b485f0bd5f2ec96b','2adaca9c5623dc938443df3f877a06a6c06488e5','493ca85af81c0f555a067999922d95aa030612a0','e227e45e6c12a0efb2783cf8741edf7f3bcf4dad','9ec8a79ebcf90951dcdd6ace71b3b7fb212e3189']) assert.equal(firstInstallRequest({...original,sourceHead:oldHead}),null,'earlier source is not authorized');
   const originalBody=firstInstallRequest(original);
   assert.ok(originalBody?.includes('Head '+target.sourceHead));
   assert.equal(firstInstallRequest({...original,baseSha}),null);
