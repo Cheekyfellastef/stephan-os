@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseReviewerPreflightV1, reviewerPreflightFailureV1 } from '../shared/agents/sovereignCommanderRemoteMailboxV1.mjs';
+import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
+import { createSovereignCommanderMcpHandler } from './sovereign-commander-mcp.mjs';
+import { executeSovereignCommanderCommandV1 } from '../shared/agents/sovereignCommanderV1.mjs';
+import { executeSovereignCommanderRemoteOnBattleBridge, projectReviewerPreflightV1 } from '../shared/agents/sovereignCommanderRemoteMailboxV1.mjs';
+import { startSovereignCommanderContinuousRepairGuardian } from './sovereign-commander-http.mjs';
 
 const head = 'a'.repeat(40);
 const row = { state: 'SOURCE_RECONSTRUCTED', sourceHead: head,
@@ -46,11 +52,6 @@ test('classify rejected preflights with bounded labels and no child output', () 
   assert.equal(failed({}), 'REVIEWER_PREFLIGHT_OUTPUT_UNPROVEN');
 });
 
-import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
-import { createSovereignCommanderMcpHandler } from './sovereign-commander-mcp.mjs';
-import { executeSovereignCommanderCommandV1 } from '../shared/agents/sovereignCommanderV1.mjs';
-import { executeSovereignCommanderRemoteOnBattleBridge, projectReviewerPreflightV1 } from '../shared/agents/sovereignCommanderRemoteMailboxV1.mjs';
 
 test('actual inert preflight producer binds the authenticated config and distinct action; contradictions never promote', async t => {
   const transportSession = 'inert-reviewer-outer-transport';
@@ -228,7 +229,6 @@ test('actual inert preflight producer binds the authenticated config and distinc
   } finally { handler.close(); }
 });
 
-import { startSovereignCommanderContinuousRepairGuardian } from './sovereign-commander-http.mjs';
 
 // Exercise the real reservation owner and MCP producer in isolation. No timer,
 // native process, durable journal, credentials or network connection.
