@@ -292,3 +292,34 @@ test('Windows Core status closed projection preserves unknown and partial counts
       else assert.deepEqual(value,unknown,id);
     }
   });
+
+
+test('Core status future timestamps remain unknown before age rounding, preserving existing custody and grace limits',()=>{
+  const from=status.indexOf('function Get-CoreObservationAgeSeconds');
+  const to=status.indexOf('$heartbeatAgeSeconds = $null',from);
+  assert.ok(from>=0&&to>from);
+  const helper=status.slice(from,to);
+  assert.match(helper,/\$seconds = \(\$ReferenceUtc - \$timestamp\)\.TotalSeconds\s+if \(\$seconds -lt 0\) \{ return \$null \}\s+return \[int\]\$seconds/);
+  assert.doesNotMatch(helper,/Get-CimInstance|Get-Process|Start-Process|Stop-Process|Start-ScheduledTask|Get-Content|Set-Content|Invoke-WebRequest/i);
+  assert.match(status,/\$heartbeatAgeSeconds = Get-CoreObservationAgeSeconds -ObservedTimestamp \(\[string\]\$status\.heartbeatAtUtc\) -ReferenceUtc \(\[DateTimeOffset\]::UtcNow\)/);
+  assert.match(status,/\$heartbeatFresh = \[bool\]\(\$null -ne \$heartbeatAgeSeconds -and \$heartbeatAgeSeconds -le \$coreHeartbeatFreshSeconds\)/);
+  assert.match(status,/\$flywheelCycleAgeSeconds = Get-CoreObservationAgeSeconds -ObservedTimestamp \(\[string\]\$flywheelCycleStartedProperty\.Value\) -ReferenceUtc \(\[DateTimeOffset\]::UtcNow\)/);
+  assert.match(status,/\$null -ne \$heartbeatAgeSeconds -and\s+\$null -ne \$flywheelCycleAgeSeconds -and\s+\$heartbeatAgeSeconds -le \$coreBusyGraceSeconds -and\s+\$flywheelCycleAgeSeconds -le \$coreBusyGraceSeconds/);
+  assert.match(status,/\$coreHeartbeatFreshSeconds = 60/);assert.match(status,/\$coreBusyGraceSeconds = 300/);
+  assert.doesNotMatch(status,/\[math\]::Max\(0, \[int\]\(\[DateTimeOffset\]::UtcNow -/i);
+});
+
+test('Windows Core observed age refuses future clocks before rounding and retains normal threshold calculation',
+  {skip:process.platform!=='win32'},()=>{
+    const from=status.indexOf('function Get-CoreObservationAgeSeconds');
+    const to=status.indexOf('$heartbeatAgeSeconds = $null',from);
+    const source=[
+      "$ErrorActionPreference='Stop';Set-StrictMode -Version Latest",status.slice(from,to),
+      "$now=[DateTimeOffset]::Parse('2027-01-01T12:00:00.000Z');$cases=@(@{id='now';stamp='2027-01-01T12:00:00.000Z'},@{id='offset';stamp='2027-01-01T13:00:00.000+01:00'},@{id='future-ms';stamp='2027-01-01T12:00:00.001Z'},@{id='future-second';stamp='2027-01-01T12:00:01Z'},@{id='future-day';stamp='2027-01-02T12:00:00Z'},@{id='invalid';stamp='not-a-time'},@{id='empty';stamp=''},@{id='fresh-near';stamp='2027-01-01T11:59:00.600Z'},@{id='fresh-edge';stamp='2027-01-01T11:59:00Z'},@{id='fresh-past';stamp='2027-01-01T11:58:59.400Z'},@{id='busy-edge';stamp='2027-01-01T11:55:00Z'},@{id='busy-past';stamp='2027-01-01T11:54:59.400Z'});$rows=@(foreach($case in $cases){$age=Get-CoreObservationAgeSeconds -ObservedTimestamp $case.stamp -ReferenceUtc $now;[pscustomobject]@{id=$case.id;age=$age;fresh=[bool]($null -ne $age -and $age -le 60);busy=[bool]($null -ne $age -and $age -le 300)}});ConvertTo-Json -InputObject $rows -Depth 4 -Compress",
+    ].join('\n');
+    const result=spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],{encoding:'utf8',windowsHide:true,shell:false,timeout:10000,maxBuffer:32768});
+    assert.equal(result.status,0,result.stderr||result.error?.message);
+    const expected={now:0,offset:0,'future-ms':null,'future-second':null,'future-day':null,invalid:null,empty:null,'fresh-near':59,'fresh-edge':60,'fresh-past':61,'busy-edge':300,'busy-past':301};
+    const rows=JSON.parse(result.stdout.trim());assert.equal(rows.length,Object.keys(expected).length);
+    for(const {id,age,fresh,busy} of rows){assert.equal(age,expected[id],id);assert.equal(fresh,age!==null&&age<=60,id);assert.equal(busy,age!==null&&age<=300,id);}
+  });

@@ -138,6 +138,19 @@ if ($null -ne $status -and
         $rescueGenerationPresent = $true
     }
 }
+# Core status timestamps come from the same host's recorded heartbeat. A clock
+# reversal or future timestamp is unproved age, not zero-age fresh evidence.
+# Preserve existing nonnegative age rounding and the 60/300-second gates.
+function Get-CoreObservationAgeSeconds {
+    param([string]$ObservedTimestamp, [DateTimeOffset]$ReferenceUtc)
+    try {
+        $timestamp = [DateTimeOffset]::Parse($ObservedTimestamp)
+        $seconds = ($ReferenceUtc - $timestamp).TotalSeconds
+        if ($seconds -lt 0) { return $null }
+        return [int]$seconds
+    } catch { return $null }
+}
+
 $heartbeatAgeSeconds = $null
 $heartbeatFresh = $false
 $sourceHead = if ($null -ne $status) { [string]$status.sourceHead } else { '' }
@@ -158,9 +171,8 @@ $flywheelCycleAgeSeconds = $null
 $busyGraceActive = $false
 if ($null -ne $status -and $status.PSObject.Properties['heartbeatAtUtc']) {
     try {
-        $heartbeat = [DateTimeOffset]::Parse([string]$status.heartbeatAtUtc)
-        $heartbeatAgeSeconds = [math]::Max(0, [int]([DateTimeOffset]::UtcNow - $heartbeat).TotalSeconds)
-        $heartbeatFresh = [bool]($heartbeatAgeSeconds -le $coreHeartbeatFreshSeconds)
+        $heartbeatAgeSeconds = Get-CoreObservationAgeSeconds -ObservedTimestamp ([string]$status.heartbeatAtUtc) -ReferenceUtc ([DateTimeOffset]::UtcNow)
+        $heartbeatFresh = [bool]($null -ne $heartbeatAgeSeconds -and $heartbeatAgeSeconds -le $coreHeartbeatFreshSeconds)
     } catch {}
 }
 if ($null -ne $status) {
@@ -169,8 +181,7 @@ if ($null -ne $status) {
     $flywheelCycleRunning = [bool]($null -ne $flywheelCycleRunningProperty -and $flywheelCycleRunningProperty.Value -eq $true)
     if ($flywheelCycleRunning -and $null -ne $flywheelCycleStartedProperty -and $flywheelCycleStartedProperty.Value) {
         try {
-            $flywheelCycleStarted = [DateTimeOffset]::Parse([string]$flywheelCycleStartedProperty.Value)
-            $flywheelCycleAgeSeconds = [math]::Max(0, [int]([DateTimeOffset]::UtcNow - $flywheelCycleStarted).TotalSeconds)
+            $flywheelCycleAgeSeconds = Get-CoreObservationAgeSeconds -ObservedTimestamp ([string]$flywheelCycleStartedProperty.Value) -ReferenceUtc ([DateTimeOffset]::UtcNow)
         } catch {}
     }
     $busyGraceActive = [bool](
