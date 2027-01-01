@@ -450,6 +450,16 @@ export function projectBeaconStatus(record, spec, nowMs = Date.now(), expectedHe
   }
   const observedAtUtc = recordObservedAt(record);
   const observedMs = Date.parse(observedAtUtc);
+  // Generic recurring telemetry must not present future records as fresh proof.
+  // Preserve the established 60s tolerance and specialized source-event/worker paths.
+  if (['githubSync', 'ignition', 'battleBridge', 'recoveryMesh', 'mailbox'].includes(spec.id)
+    && Number.isFinite(nowMs) && Number.isFinite(observedMs) && observedMs - nowMs > 60_000) {
+    return Object.freeze({
+      ...projectBeaconStatus(null, spec, nowMs, expectedHead),
+      rawState: recordRawState(record), observedAtUtc,
+      blocker: 'STATUS_FUTURE_DATED',
+    });
+  }
   const ageMs = Number.isFinite(observedMs) ? Math.max(0, nowMs - observedMs) : null;
   const stale = ageMs === null || ageMs > spec.staleAfterMs;
   const rawState = recordRawState(record);
