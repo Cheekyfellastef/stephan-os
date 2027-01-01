@@ -424,6 +424,11 @@ export function createSovereignProcessSessionsV1(options = {}) {
       } catch {
         return fail(operation, 'SOVEREIGN_PROCESS_INPUT_UNPROVEN', { sessionId: record.id, inputState: 'UNKNOWN', retryAllowed: false });
       }
+      // A stream error can be emitted synchronously by end(). Do not report
+      // submission when the same owned lifecycle has already held input.
+      if (record.terminationReason) return fail(operation, 'SOVEREIGN_PROCESS_INPUT_UNPROVEN', {
+        sessionId: record.id, inputState: 'UNKNOWN', retryAllowed: false,
+      });
       return Object.freeze({ ...base, sessionId: record.id, inputState: 'SUBMITTED', retryAllowed: false });
     }
     if (args.offset > record.chunks.length) return fail(operation, 'SOVEREIGN_PROCESS_OFFSET_UNAVAILABLE');

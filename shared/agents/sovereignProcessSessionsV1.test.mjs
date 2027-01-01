@@ -617,3 +617,41 @@ test('Windows executes both production captured helpers without installation or 
     assert.equal(done.session.nativeCustodyQualified, false);
   }
 });
+
+test('one fixed decision reports UNKNOWN if its owned stdin fails synchronously', async t => {
+  const INTERACT = 'INTERACT_WITH_PROCESS';
+  for (const behavior of ['emit-error', 'throw', 'normal', 'normal-close']) {
+    const module = await fresh(), child = childFixture();
+    child.stdin = new EventEmitter();
+    let writes = 0;
+    child.stdin.end = bytes => {
+      writes++;
+      assert.equal(bytes, 'run\n');
+      if (behavior === 'emit-error') child.stdin.emit('error', Error('private synthetic failure'));
+      else if (behavior === 'throw') throw Error('private synthetic failure');
+      else if (behavior === 'normal-close') child.finish();
+    };
+    const service = makeService(module, child);
+    t.after(() => service.dispose());
+    const started = await service.execute(START, { profile: PROFILE, awaitDecision: true });
+    assert.equal(started.ok, true);
+    const args = { sessionId: started.sessionId, decision: 'run' };
+    const result = await service.execute(INTERACT, args);
+    const failed = behavior === 'emit-error' || behavior === 'throw';
+    assert.equal(result.ok, !failed, behavior);
+    assert.equal(result.inputState, failed ? 'UNKNOWN' : 'SUBMITTED', behavior);
+    assert.equal(result.retryAllowed, false);
+    assert.equal(result.nativeCustodyQualified, false);
+    assert.equal(result.descendantsExcluded, false);
+    assert.equal(JSON.stringify(result).includes('private synthetic failure'), false);
+    assert.equal((await service.execute(INTERACT, args)).inputState, 'REFUSED');
+    assert.equal(writes, 1);
+    if (behavior === 'emit-error') {
+      assert.equal(child.kills, 1);
+      assert.equal((await service.execute(READ, { sessionId: started.sessionId })).session.outcome, 'UNKNOWN');
+    } else {
+      assert.equal(child.kills, 0);
+      if (behavior !== 'normal-close') child.finish();
+    }
+  }
+});
