@@ -46,6 +46,10 @@
     #research :is(input,textarea,select) { display:block; width:100%; box-sizing:border-box; margin-top:.3rem; font:inherit; background:#111d30; color:inherit; padding:.6rem; border:1px solid #4c6682; border-radius:.45rem }
     #research li { margin:.5rem 0; overflow-wrap:anywhere }
     #research button { background:#1b4d60; }
+    #research button:disabled { opacity:.5; cursor:not-allowed; }
+    #research .research-consent input { display:inline-block; width:auto; margin-right:.4rem; min-height:auto; }
+    #research pre { white-space:pre-wrap; overflow-wrap:anywhere; color:#cad8ec; }
+    #research [hidden] { display:none !important; }
   </style>
 </head>
 <body>
@@ -58,16 +62,27 @@
     </header>
     <form id="research" autocomplete="off">
       <h2>Ask about a video</h2>
-      <p>Prepare a question for a private chat. Captions stay on this device until you share the draft. Check that they belong to this recording.</p>
-      <label>YouTube link<input id="video-url" type="url" required placeholder="https://youtu.be/…"></label>
-      <label>Question<textarea id="question" required maxlength="1200" rows="2"></textarea></label>
-      <label>Optional captions · VTT or SRT, up to 2 MB<input id="captions" type="file" accept=".vtt,.srt"></label>
-      <label>Match any keyword · first 20 cues<input id="keywords" maxlength="200" placeholder="heroes, killed, regret"></label>
-      <label>Private chat<select id="recipient"><option>ChatGPT</option><option>Dot</option></select></label>
-      <button type="submit">Prepare question</button>
-      <p id="research-status" role="status"></p>
-      <ol id="matches"></ol>
-      <label>Draft for manual transfer<textarea id="draft" readonly rows="4"></textarea></label>
+      <p>Prepare a private question locally. Supply a caption file or text you are entitled to use, or prepare a question without transcript evidence. This tile does not retrieve captions, run AI, inspect your YouTube account or send a message. A manual draft is not delivered until you choose to share it through an authorised private conversation.</p>
+      <label>YouTube link<input id="video-url" type="url" required maxlength="2048" spellcheck="false" placeholder="https://youtu.be/…"></label>
+      <label>Question<textarea id="question" required maxlength="1200" rows="2" spellcheck="false"></textarea></label>
+      <label>Optional transcript input<select id="caption-source"><option value="NONE">No supplied transcript</option><option value="PASTE">Paste supplied text</option><option value="FILE">Select a local file</option></select></label>
+      <label>Supplied transcript format<select id="caption-format"><option value="YOUTUBE_VIEWER_EXPORT">YouTube viewer transcript text export</option><option value="VTT">WebVTT</option><option value="SRT">SRT</option><option value="YOUTUBE_TIMESTAMPED_TEXT">Copied starts-only timestamp lines</option><option value="PLAIN_TEXT">Plain text, untimed</option></select></label>
+      <label>Declared language<input id="caption-language" maxlength="40" value="en" spellcheck="false"></label>
+      <label id="caption-paste-label" hidden>Supplied text<textarea id="caption-paste" maxlength="524288" rows="5" spellcheck="false" autocapitalize="off"></textarea></label>
+      <label id="caption-file-label" hidden>Local UTF-8 question source · Up to 512 KiB<input id="captions" type="file" accept=".txt,.vtt,.srt,text/plain,text/vtt"></label>
+      <p>Timed cues are bounded to 10,000; source accuracy, licence, speaker identities and full recording coverage are not authenticated. Copied start timestamps do not invent an end.</p>
+      <label>Optional matching keywords · Up to 12, first 20 matching hints<input id="keywords" maxlength="200" placeholder="topic, detail, outcome"></label>
+      <label>Intended private chat<select id="recipient"><option>ChatGPT</option><option>Dot</option></select></label>
+      <label class="research-consent"><input id="preview-consent" type="checkbox" autocomplete="off">Preview this selected link/question and any supplied text locally. I understand its source and coverage are unverified.</label>
+      <button id="preview-button" type="button" disabled>Preview locally</button>
+      <button id="research-clear" type="button">Clear private inputs and draft</button>
+      <p id="research-status" role="status" aria-live="polite"></p>
+      <p id="preview-meta"></p>
+      <pre id="preview-excerpt" aria-label="First supplied cues, if any"></pre>
+      <label class="research-consent"><input id="draft-consent" type="checkbox" autocomplete="off" disabled>Prepare one local manual draft from this exact preview. Do not send or store it.</label>
+      <button id="draft-button" type="submit" disabled>Prepare question draft</button>
+      <ol id="matches" aria-label="Partial matching timestamp hints"></ol>
+      <label>Draft for manual private transfer<textarea id="draft" readonly rows="4" spellcheck="false"></textarea></label>
     </form>
     <div class="toolbar">
       <div class="filters" aria-label="Filter by research topic" role="group">
