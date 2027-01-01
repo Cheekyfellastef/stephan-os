@@ -217,14 +217,15 @@ test('oldest unseen active request is selected without giving failed or pending 
   const f = fixture(); f.list.workflow_runs.unshift({ ...f.run, id: 101 }); f.list.total_count = 2;
   assert.equal((await read(f)).request.runId, 100);
   const g = fixture(); g.list.workflow_runs[0].status = 'in_progress';
-  assert.equal((await read(g)).blocker, 'NO_CONTROL_TOWER_BUILD_REQUEST');
+  assert.equal((await read(g)).blocker, 'CONTROL_TOWER_RUN_INVENTORY_INVALID');
 });
-test('a stale-head request cannot starve a newer current-main build request', async () => {
+test('a stale-head row contradicts the exact filtered result and prevents selection', async () => {
   const f = fixture();
   f.list.workflow_runs.push({ ...f.run, id: 99, head_sha: 'b'.repeat(40), created_at: '2026-10-28T11:59:00Z' });
   f.list.total_count = 2;
   const result = await read(f);
-  assert.equal(result.ok, true); assert.equal(result.request.runId, 100);
+  assert.equal(result.ok, false); assert.equal(result.blocker, 'CONTROL_TOWER_RUN_INVENTORY_INVALID');
+  assert.equal(result.request, null); assert.equal(f.calls.length, 3);
   assert.ok(f.calls.some(c => c.url.endsWith('head_sha=' + HEAD)));
   assert.ok(!f.calls.some(c => c.url.endsWith('/actions/runs/99')));
 });
@@ -270,4 +271,65 @@ test('unfiltered current-head inventory still prevents oldest current run starva
   f.list.workflow_runs.push({ ...f.run, id: 99, event: 'pull_request', created_at: '2026-10-28T11:59:00Z' });
   f.list.total_count = 2;
   assert.equal((await read(f)).request.runId, 100);
+});
+
+test('filtered successful current-head catalogue rejects incomplete, duplicate or contradictory rows before any selection read', async () => {
+  const cases = [
+    ['short total', f => { f.list.total_count = 2; }],
+    ['short full page', f => { f.list.total_count = 11; }],
+    ['negative total', f => { f.list.total_count = -1; }],
+    ['duplicate run', f => { f.list.total_count = 2; f.list.workflow_runs.push({...f.run}); }],
+    ...[
+      {id: '101'}, {id: 0}, {head_sha: 'b'.repeat(40)}, {status: 'in_progress'},
+      {conclusion: 'failure'}, {event: 'schedule'}, {workflow_id: 9}, {path: '.github/workflows/other.yml'},
+      {run_attempt: 0}, {created_at: 'broken'}, {created_at: '2026-02-31T12:00:00Z'}, {created_at: '2026-10-28T12:00:21Z'},
+    ].map((patch, i) => ['contradictory row '+i, f => {
+      f.list.total_count = 2; f.list.workflow_runs.push({...f.run,id: 101,...patch});
+    }]),
+    ['out of newest-first order', f => {
+      f.list.total_count = 2; f.list.workflow_runs.unshift({...f.run,id:99,created_at:'2026-10-28T11:40:00Z'});
+    }],
+  ];
+  for (const [label, mutate] of cases) {
+    const f = fixture(); mutate(f); let historyCalls = 0;
+    const result = await read(f, {isRecorded: () => { historyCalls++; return false; }});
+    assert.equal(result.ok, false, label);
+    assert.equal(result.blocker, 'CONTROL_TOWER_RUN_INVENTORY_INVALID', label);
+    assert.equal(result.request, null, label);
+    assert.equal(historyCalls, 0, label);
+    assert.equal(f.calls.length, 3, label);
+    assert.equal(isAuthenticatedControlTowerBuildRequestV1(result.request), false, label);
+  }
+});
+
+test('complete older tail outside active window admits legitimate >10 results; active boundary still holds', async () => {
+  const f = fixture();
+  f.list.total_count = 11;
+  f.list.workflow_runs.push(...Array.from({length:9},(_,i)=>({...f.run,id:99-i,created_at:'2026-10-28T11:40:00Z'})));
+  const value = await read(f);
+  assert.equal(value.ok,true,value.blocker);assert.equal(value.request.runId,100);
+  assert.equal(isAuthenticatedControlTowerBuildRequestV1(value.request),true);
+  assert.equal(f.calls.length,9);
+  const g = fixture();g.list.total_count=11;
+  g.list.workflow_runs.push(...Array.from({length:9},(_,i)=>({...g.run,id:99-i,created_at:'2026-10-28T11:50:20Z'})));
+  const held = await read(g);assert.equal(held.blocker,'CONTROL_TOWER_BUILD_ACTIVE_WINDOW_OVERFLOW');
+  assert.equal(g.calls.length,3);
+});
+
+test('equal timestamps deterministically select the lower unseen run ID, irrespective of provider tie order', async () => {
+  for (const reverse of [false,true]) {
+    const f=fixture();const sibling={...f.run,id:101};
+    f.list.total_count=2;f.list.workflow_runs=reverse?[sibling,f.run]:[f.run,sibling];
+    const result=await read(f);assert.equal(result.ok,true,result.blocker);
+    assert.equal(result.request.runId,100);assert.equal(f.calls.length,9);
+  }
+});
+
+test('selected list/detail identity contradictions cannot open jobs or ZIP', async () => {
+  for (const patch of [{created_at:'2026-10-28T12:00:01Z'},{event:'push'},{run_attempt:2}]) {
+    const f=fixture();f.list.workflow_runs=[{...f.run,...patch}];
+    const result=await read(f);assert.equal(result.ok,false);
+    assert.equal(result.blocker,'LATEST_CONTROL_TOWER_BUILD_REQUEST_NOT_READY');
+    assert.equal(result.request,null);assert.equal(f.calls.length,4);
+  }
 });
