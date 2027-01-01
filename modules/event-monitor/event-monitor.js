@@ -34,9 +34,9 @@ export function init(context) {
 
   originalEmit = context.eventBus.emit;
 
-  context.eventBus.emit = function(eventName, payload) {
-    logEvent(eventName);
-    return originalEmit.call(this, eventName, payload);
+  context.eventBus.emit = function(...args) {
+    logEvent(args[0]);
+    return originalEmit.apply(this, args);
   };
 }
 
