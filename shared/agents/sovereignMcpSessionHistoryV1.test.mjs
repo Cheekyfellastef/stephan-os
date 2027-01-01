@@ -504,3 +504,45 @@ test('session-key and whitespace-separated credential aliases are never retained
   assert.equal(stored(history, 'ordinary-session-status').resultAvailable, true);
   assert.equal(usage(history).retainedResults, 1);
 });
+
+
+test('usage metrics report retained explicit outcome rates and nearest-rank handler timing without native proof', () => {
+  const { history, advance }=fixture();
+  start(history, 'a'); advance(5); history.finish('a',{ok:true, content:'private never in metrics'});
+  start(history, 'b'); advance(20); history.finish('b',{ok:false});
+  start(history, 'c'); advance(40); history.finish('c',{ok:true,isError:true});
+  start(history, 'd'); advance(100); history.finish('d',new Error('secret path'),{threw:true});
+  start(history,'pending');
+  complete(history,'other',{ok:true},{tool:'not_a_known_vendor_tool'});
+  const stats=usage(history), metrics=stats.retainedToolMetrics;
+  assert.equal(metrics.coverage,'RETAINED_METADATA_IN_THIS_HANDLER_ONLY');
+  assert.equal(metrics.ratesBasis,'EXPLICIT_BOOLEAN_RETURNED_RESPONSE_OK_ONLY');
+  assert.equal(metrics.durationBasis,'NEAREST_RANK_TERMINAL_HANDLER_OBSERVATIONS_NOT_NATIVE_RUNTIME');
+  const tools=metrics.rows.map(row=>Object.fromEntries(metrics.columns.map((key,i)=>[key,row[i]])));
+  assert.deepEqual(tools[0], { tool:'read_file',retainedCalls:5,pendingResponses:1,
+    thrownResponses:1,explicitOkReturns:1,explicitNotOkReturns:1,unknownReturns:1,
+    knownReturnedResponses:2,explicitOkReturnRate:.5,terminalDurationSamples:4,
+    p50HandlerDurationMs:20,p95HandlerDurationMs:100 });
+  assert.equal(tools[1].tool,'unknown_tool');
+  assert.equal(tools[1].explicitOkReturnRate,1);
+  assert.equal(tools[1].p95HandlerDurationMs,0);
+  assert.equal(stats.nativeOutcome,'UNKNOWN'); assert.equal(stats.executionAuthority,false);
+  assert.equal(stats.billingUsage,'NOT_OBSERVED'); assert.ok(!JSON.stringify(metrics).includes('private never'));
+  assert.ok(!JSON.stringify(metrics).includes('secret path')); assert.ok(!JSON.stringify(metrics).includes('not_a_known_vendor_tool'));
+  assert.ok(Object.isFrozen(metrics.rows[0])); assert.ok(Object.isFrozen(metrics.rows));
+  assert.equal(usage(fixture().history).retainedToolMetrics.rows.length,0);
+});
+test('usage metrics preserve retention, no known-return and no terminal-sample semantics', () => {
+  const {history,advance}=fixture({maxEntries:3,maxPending:2,maxAgeMs:20});
+  start(history,'old'); advance(1); history.finish('old',{ok:true});
+  start(history,'b'); advance(1); history.finish('b',{status:'UNKNOWN'});
+  start(history,'c'); advance(1); history.finish('c',new Error('x'),{threw:true});
+  start(history,'pending',{tool:'list_directory'});
+  const metrics=usage(history).retainedToolMetrics;
+  const rows=metrics.rows.map(row=>Object.fromEntries(metrics.columns.map((key,i)=>[key,row[i]])));
+  assert.equal(rows[0].tool,'list_directory'); assert.equal(rows[0].terminalDurationSamples,0);
+  assert.equal(rows[0].p50HandlerDurationMs,null); assert.equal(rows[0].explicitOkReturnRate,null);
+  assert.equal(rows[1].retainedCalls,2); assert.equal(rows[1].explicitOkReturns,0);
+  assert.equal(rows[1].knownReturnedResponses,0); assert.equal(rows[1].explicitOkReturnRate,null);
+  advance(21); assert.equal(usage(history).retainedToolMetrics.rows.length,0);
+});
