@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { samplerCapacity, idleObservation, journalCounts, governorHold, sampleDelay, collect, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
+import { samplerCapacity, idleObservation, journalCounts, governorHold, sampleDelay, collect, collectWithTiming, dreamSaveTimingForCurrentReport, eligible, quiet, seed, readDreamCounts } from './dreamBubble.mjs';
 
 const time = Date.parse('2026-12-28T12:01:00Z');
 function snapshot(now=time) {
@@ -318,4 +318,44 @@ test('a typed owner tagging a legacy reservation during final check prevents bot
    assert.equal(db.prepare('SELECT state FROM dream_pilot_slots_v2 WHERE slot=?').get(slot).state,'RESERVED');
   }finally{db.close()}
  }
+});
+
+test('measured collection separates final resource wait and preserves exact deterministic saved record bytes',async t=>{
+ const plain=await setup(t),timed=await setup(t);
+ assert.match(await collect(plain),/saved .* local-trigram-v1/);
+ let checks=0;
+ const result=await collectWithTiming({...timed,check:async()=>{
+   if(++checks===2)await new Promise(resolve=>setTimeout(resolve,25));
+   return snapshot();
+ }});
+ assert.match(result.verdict,/saved .* local-trigram-v1/);assert.equal(checks,2);
+ const observed=result.saveTiming;
+ assert.equal(observed.sourceHead,timed.head);assert.equal(observed.createdAtUtc,new Date(time).toISOString());
+ assert.equal(observed.dreamId,'DB-3790-'+Math.floor(time/COMPAT_PERIOD));
+ assert.ok(observed.finalResourceCheckMs>=15);
+ for(const name of ['reservationAndGenerationMs','finalResourceCheckMs','atomicJournalWriteMs','totalAfterInitialPermissionMs'])assert.ok(Number.isFinite(observed[name])&&observed[name]>=0);
+ assert.ok(observed.totalAfterInitialPermissionMs>=observed.finalResourceCheckMs);
+ assert.deepEqual(compatRows(timed.file),compatRows(plain.file));
+ assert.deepEqual(readDreamCounts(timed.file,timed.head),readDreamCounts(plain.file,plain.head));
+ const projected=dreamSaveTimingForCurrentReport(observed,readDreamCounts(timed.file,timed.head),'SAVED',timed.head);
+ assert.equal(projected.dreamId,observed.dreamId);assert.ok(Object.isFrozen(projected));assert.ok(projected.finalResourceCheckMs>=15);
+ assert.deepEqual(await collectWithTiming(timed),{verdict:'already attempted',saveTiming:null});
+});
+
+test('no fresh timing on resource hold, duplicate attempt or historical/mismatched report',async t=>{
+ const opts=await setup(t);let checks=0;
+ const held=await collectWithTiming({...opts,check:async()=>++checks===1?snapshot():null});
+ assert.deepEqual(held,{verdict:'held',saveTiming:null});
+ assert.equal(readDreamCounts(opts.file,opts.head).saved,0);
+ const result=await collectWithTiming(opts);
+ const counts=readDreamCounts(opts.file,opts.head);
+ for(const [v,c,state,h] of [
+   [result.saveTiming,null,'SAVED',opts.head],
+   [result.saveTiming,counts,'HELD',opts.head],
+   [result.saveTiming,{...counts,latest:time+COMPAT_PERIOD},'SAVED',opts.head],
+   [result.saveTiming,{...counts,matching:0},'SAVED',opts.head],
+   [result.saveTiming,counts,'SAVED','f'.repeat(40)],
+   [{...result.saveTiming,dreamId:'DB-3790-999'},counts,'SAVED',opts.head],
+   [{...result.saveTiming,atomicJournalWriteMs:Infinity},counts,'SAVED',opts.head]
+ ])assert.equal(dreamSaveTimingForCurrentReport(v,c,state,h),null);
 });

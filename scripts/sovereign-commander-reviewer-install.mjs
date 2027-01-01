@@ -47,7 +47,7 @@ export function checkCustody(probe, installation, manifestBytes, hostBytes, read
       throw Error('MEMBER_CHANGED');
     return {Path,GitBlobSha1:blob,Sha256:row.Sha256,ContentBase64:bytes.toString('base64')};
   });
-  if(digest(JSON.stringify(rows))!=='175ae7736cb76d4c71a3b54b8b89f3ba423f74621535d87f9872ec19346b2ade')
+  if(digest(JSON.stringify(rows))!=='02e199db82de0b09da74081cf79ddefedd11b193cc0a8e5c8cf0dbb0beb956fe')
     throw Error('PROFILE_CHANGED');
   return {state:'INSTALLATION_FILES_MATCH_RECORD',sourceHead:probe.sourceHead,
     sourceTree:probe.sourceTree,qualified:false,enrolledByAction:false,reviewPerformed:false};
@@ -60,7 +60,7 @@ function run() {
   const version=win32.join(target,probe.sourceHead);
   if(!existsSync(host)) {
     if(!existsSync(gate) || !existsSync(win32.join(release,'qualified.txt'))) throw Error('CUSTODIAN_RELEASE_REQUIRED');
-    if(digest(snapshot(gate,65536))!=='fd5d250c2cabf3166aae84aa5851002e858138409a0ae3f53624cdf9edfe1452')
+    if(digest(snapshot(gate,65536))!=='7e4ab9fd173b8149cb62a56172605f2260e83b805c65f3e6e4492a38d2a83ded')
       throw Error('PROTECTED_GATE_CHANGED');
     if(digest(snapshot(win32.join(release,'package.ps1'),16777216))!==probe.artifactSha256)
       throw Error('RELEASE_MISMATCH');

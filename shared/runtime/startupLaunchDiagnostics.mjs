@@ -268,6 +268,6 @@ export function renderStartupTimingSummary(node, summary) {
   try {
     const show=value=>Number.isSafeInteger(value)&&value>=0?`${value} ms`:'unknown';
     const mode=boundedEnum(summary?.mode,MODES);
-    node.textContent=`Launch timing (navigation-relative): HTML response ${show(summary?.htmlResponseMs)} · discovery ${show(summary?.discoveryMs)} · settled ${show(summary?.settledMs)} · visible settle gate ${show(summary?.visibleBootGateMs)} · ${mode}. Not interaction proof.`;
+    node.textContent=`Launch timing (navigation-relative): HTML response ${show(summary?.htmlResponseMs)} · module entry observed ${show(summary?.moduleEvaluatedMs)} · discovery ${show(summary?.discoveryMs)} · first tile renderer completed ${show(summary?.firstTileRenderMs)} · settled ${show(summary?.settledMs)} · visible settle gate ${show(summary?.visibleBootGateMs)} · ${mode}. Not interaction proof.`;
   } catch {}
 }
