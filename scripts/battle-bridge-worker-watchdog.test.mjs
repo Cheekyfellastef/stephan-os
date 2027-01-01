@@ -8,6 +8,7 @@ import {
   CANONICAL_WINDOWS_POWERSHELL,
   WORKER_WATCHDOG_INITIAL_PROBE_TIMEOUT_MS,
   createFixedWorkerProbeAdapter,
+  readWorkerWmiQueryMeasurement,
   runBattleBridgeWorkerWatchdog,
 } from './battle-bridge-worker-watchdog.mjs';
 import { APPROVED_WORKER_TASK } from './battle-bridge-worker-watchdog-policy.mjs';
@@ -489,4 +490,107 @@ test('fixed probe adapter uses one script, two modes, no shell and hidden PowerS
   assert.deepEqual(calls[1].args.slice(-4), ['-Mode', 'StartApprovedWorkerTask', '-DeadlineUtc', '2026-08-12T20:01:00.000Z']);
   assert.throws(() => adapter.run('StartApprovedWorkerTask'), /deadline/);
   assert.throws(() => adapter.run('Inspect', { deadlineUtc: '2026-08-12T20:01:00.000Z' }), /cannot receive/);
+});
+
+const validWmiMeasurement = Object.freeze({
+  schemaVersion: 'stephanos.worker-watchdog-wmi-query-measurement.v1',
+  scope: 'one-existing-inspect-wmi-query-caller',
+  queryAttempted: true, status: 'AVAILABLE',
+  elapsedMilliseconds: 12.375, selfCpuMilliseconds: 0,
+  excludesChildAndWmiProviderCpu: true,
+  wholeMachineCpuMeasured: false,
+  cpuSavingsProven: false,
+});
+const measurementProbe = value => ({ ok: true, data: { wmiQueryMeasurement: value } });
+
+test('one Inspect WMI caller measurement is a closed copied diagnostic, not provider CPU or authority', () => {
+  const input = { ...validWmiMeasurement };
+  const out = readWorkerWmiQueryMeasurement(measurementProbe(input));
+  assert.deepEqual(out, input);
+  assert.notEqual(out, input);
+  assert.equal(Object.isFrozen(out), true);
+  input.elapsedMilliseconds = 100;
+  assert.equal(out.elapsedMilliseconds, 12.375);
+  assert.deepEqual(readWorkerWmiQueryMeasurement(measurementProbe({
+    ...validWmiMeasurement, queryAttempted: false, status: 'NOT_ATTEMPTED',
+    elapsedMilliseconds: null, selfCpuMilliseconds: null,
+  })), { ...validWmiMeasurement, queryAttempted: false, status: 'NOT_ATTEMPTED',
+    elapsedMilliseconds: null, selfCpuMilliseconds: null });
+  assert.deepEqual(readWorkerWmiQueryMeasurement(measurementProbe({
+    ...validWmiMeasurement, status: 'UNAVAILABLE',
+    elapsedMilliseconds: null, selfCpuMilliseconds: null,
+  })), { ...validWmiMeasurement, status: 'UNAVAILABLE',
+    elapsedMilliseconds: null, selfCpuMilliseconds: null });
+  for (const patch of [
+    { extra: 'private-path' }, { elapsedMilliseconds: '12' }, { elapsedMilliseconds: NaN },
+    { elapsedMilliseconds: 0 }, { elapsedMilliseconds: -1 }, { elapsedMilliseconds: 5001 },
+    { selfCpuMilliseconds: Infinity }, { selfCpuMilliseconds: -1 }, { selfCpuMilliseconds: 5_120_001 },
+    { wholeMachineCpuMeasured: true }, { excludesChildAndWmiProviderCpu: false }, { cpuSavingsProven: true },
+    { status: 'NOT_ATTEMPTED' }, { status: 'UNAVAILABLE' }, { queryAttempted: false },
+    { scope: 'whole-machine' }, { schemaVersion: 'wrong' },
+  ]) assert.equal(readWorkerWmiQueryMeasurement(measurementProbe({ ...validWmiMeasurement, ...patch })), null);
+  assert.equal(readWorkerWmiQueryMeasurement({ ok: false, data: { wmiQueryMeasurement: validWmiMeasurement } }), null);
+  assert.equal(readWorkerWmiQueryMeasurement({ ok: true, data: {} }), null);
+  let getterCalls = 0;
+  const hostile = { ...validWmiMeasurement };
+  Object.defineProperty(hostile, 'elapsedMilliseconds', { get() { getterCalls++; throw Error('forged'); } });
+  assert.equal(readWorkerWmiQueryMeasurement(measurementProbe(hostile)), null);
+  assert.equal(readWorkerWmiQueryMeasurement({ get ok() { getterCalls++; return true; } }), null);
+  assert.equal(readWorkerWmiQueryMeasurement({ ok: true, get data() { getterCalls++; return {}; } }), null);
+  assert.equal(getterCalls, 0);
+  let traps = 0;
+  const handler = {
+    get() { traps++; throw Error('get'); },
+    getOwnPropertyDescriptor() { traps++; throw Error('descriptor'); },
+    getPrototypeOf() { traps++; throw Error('prototype'); },
+    ownKeys() { traps++; throw Error('keys'); },
+  };
+  assert.equal(readWorkerWmiQueryMeasurement(new Proxy(measurementProbe(validWmiMeasurement), handler)), null);
+  assert.equal(readWorkerWmiQueryMeasurement({ ok: true, data: new Proxy({ wmiQueryMeasurement: validWmiMeasurement }, handler) }), null);
+  assert.equal(readWorkerWmiQueryMeasurement(measurementProbe(new Proxy({ ...validWmiMeasurement }, handler))), null);
+  const revoked = Proxy.revocable({}, handler); revoked.revoke();
+  assert.equal(readWorkerWmiQueryMeasurement(revoked.proxy), null);
+  assert.equal(readWorkerWmiQueryMeasurement({ ok: true, data: revoked.proxy }), null);
+  assert.equal(readWorkerWmiQueryMeasurement(measurementProbe(revoked.proxy)), null);
+  assert.equal(traps, 0);
+});
+
+test('existing healthy-watchdog proof and status record one measurement without changing health or write count', async () => {
+  await withFixture(async ({ paths }) => {
+    let probes = 0;
+    const now = new Date();
+    const probeAdapter = { run(mode) {
+      probes++;
+      assert.equal(mode, 'Inspect');
+      return { ok: true, data: { ...workerObservation({ paths, timestampUtc: new Date(now.getTime()-100).toISOString() }),
+        wmiQueryMeasurement: { ...validWmiMeasurement } } };
+    } };
+    const result = await runBattleBridgeWorkerWatchdog({ paths, expectedPaths: paths, probeAdapter, now, sleep: async () => {} });
+    assert.equal(result.classification, 'WORKER_WATCHDOG_HEALTHY');
+    assert.equal(probes, 1);
+    const status = await readCurrentStatus(paths);
+    const proof = JSON.parse(await readFile(result.publication.receiptPath, 'utf8'));
+    const events = (await readFile(result.publication.eventPath, 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(events.length, 1);
+    assert.equal(Object.hasOwn(events[0], 'inspectWmiMeasurements'), false);
+    assert.deepEqual(status.inspectWmiMeasurements, [validWmiMeasurement]);
+    assert.deepEqual(proof.inspectWmiMeasurements, [validWmiMeasurement]);
+    assert.equal(status.supervisorRestartedWorker, false);
+    assert.equal(status.workerFromMain, true);
+  });
+});
+
+test('existing failed inspection preserves one explicit unknown measurement, not zero CPU or a healthy result', async () => {
+  await withFixture(async ({ paths }) => {
+    let probes = 0;
+    const now = new Date();
+    const result = await runBattleBridgeWorkerWatchdog({ paths, expectedPaths: paths, now,
+      probeAdapter: { run() { probes++; return { ok: false, error: 'fixture refusal' }; } },
+      sleep: async () => {},
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.classification, 'WORKER_WATCHDOG_PROBE_FAILED');
+    assert.equal(probes, 1);
+    assert.deepEqual((await readCurrentStatus(paths)).inspectWmiMeasurements, [null]);
+  });
 });
