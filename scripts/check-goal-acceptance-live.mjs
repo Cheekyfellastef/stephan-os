@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readMissionRecord } from '../stephanos-server/services/missionOrchestratorStore.js';
-import { collectGoalAcceptanceProof } from '../stephanos-server/services/liveGoalAcceptanceProofService.js';
+import { collectGoalAcceptanceProof, readVrResearchRouteHttp200 } from '../stephanos-server/services/liveGoalAcceptanceProofService.js';
 
 const repoRoot = process.cwd();
 const head = execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',timeout:10000}).trim();
@@ -43,8 +43,8 @@ const checkVrLabConsumer = async () => {
   }catch{return false;}finally{if(browser)await browser.close();}
 };
 const askVrResearch = async questionClass => {
-  const r=await fetch('http://127.0.0.1:8787/api/shared-workspace/vr-research-qa?questionClass='+questionClass,{signal:AbortSignal.timeout(5000)});
-  return r.ok?await r.json():null;
+  const r=await fetch('http://127.0.0.1:8787/api/shared-workspace/vr-research-qa?questionClass='+questionClass,{signal:AbortSignal.timeout(5000),redirect:'error',cache:'no-store'});
+  return readVrResearchRouteHttp200(r);
 };
 for (const goalNumber of [1646,1717,1723]) {
   const mission=(await readMissionRecord('critical-'+goalNumber+'-elastic-goal')).state;
