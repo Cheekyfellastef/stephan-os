@@ -41,6 +41,11 @@
     .feedback button { padding:.45rem .6rem; font-size:.84rem; }
     aside { margin-top:1.5rem; padding:1rem; border-left:3px solid #76d9ef; background:#0c1728; }
     aside p { margin:.5rem 0 0; }
+    #research { padding:1rem; border:1px solid #395573; border-radius:1rem; margin-bottom:1.5rem }
+    #research label { display:block; margin:.7rem 0; }
+    #research :is(input,textarea,select) { display:block; width:100%; box-sizing:border-box; margin-top:.3rem; font:inherit; background:#111d30; color:inherit; padding:.6rem; border:1px solid #4c6682; border-radius:.45rem }
+    #research li { margin:.5rem 0; overflow-wrap:anywhere }
+    #research button { background:#1b4d60; }
   </style>
 </head>
 <body>
@@ -51,6 +56,19 @@
       <h1>YouTube Discovery</h1>
       <p class="intro">A hand-picked technical research feed, with the reason each video is worth exploring. This is a Stephanos catalogue of public video links, not a view of your YouTube account or its watch history.</p>
     </header>
+    <form id="research" autocomplete="off">
+      <h2>Ask about a video</h2>
+      <p>Prepare a question for a private chat. Captions stay on this device until you share the draft. Check that they belong to this recording.</p>
+      <label>YouTube link<input id="video-url" type="url" required placeholder="https://youtu.be/…"></label>
+      <label>Question<textarea id="question" required maxlength="1200" rows="2"></textarea></label>
+      <label>Optional captions · VTT or SRT, up to 2 MB<input id="captions" type="file" accept=".vtt,.srt"></label>
+      <label>Match any keyword · first 20 cues<input id="keywords" maxlength="200" placeholder="heroes, killed, regret"></label>
+      <label>Private chat<select id="recipient"><option>ChatGPT</option><option>Dot</option></select></label>
+      <button type="submit">Prepare question</button>
+      <p id="research-status" role="status"></p>
+      <ol id="matches"></ol>
+      <label>Draft for manual transfer<textarea id="draft" readonly rows="4"></textarea></label>
+    </form>
     <div class="toolbar">
       <div class="filters" aria-label="Filter by research topic" role="group">
         <button type="button" data-filter="all" aria-pressed="true">All</button>
