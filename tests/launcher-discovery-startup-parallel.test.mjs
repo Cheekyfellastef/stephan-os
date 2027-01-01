@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { discoverApps } from '../system/apps/app_discovery.js';
+import { discoverApps, loadLauncherDefinitionImports } from '../system/apps/app_discovery.js';
 import { createStartupTimingObserver, renderStartupTimingSummary } from '../shared/runtime/startupLaunchDiagnostics.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -310,19 +310,16 @@ const independentDefinitionNames = [
   'createTaskQueue', 'createTaskScheduler', 'createAgentRegistry',
   'createAgentRuntime', 'sampleAgent',
 ];
-function executeLauncherDefinitionImports(load) {
-  const source = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
-  const helperStart = source.indexOf('async function importIndependentLauncherDefinitions(loaders)');
-  const start = source.indexOf('async function startStephanos()');
-  const parallelStart = source.indexOf('    const [{ createSystemState }, { createServiceRegistry }]');
-  const serialStart = source.indexOf('    const { createSystemState } = await import(');
-  const blockStart = parallelStart >= 0 ? parallelStart : serialStart;
-  const blockEnd = source.indexOf('    const systemState = createSystemState();', blockStart);
-  assert.ok(blockStart > start && blockEnd > blockStart);
-  const helper = helperStart >= 0 ? source.slice(helperStart, start) : '';
-  const block = source.slice(blockStart, blockEnd).replace(/\bimport\(/g, 'load(');
-  const result = 'return {' + independentDefinitionNames.join(',') + '};';
-  return new Function('load', 'return (async()=>{' + helper + block + result + '})();')(load);
+const independentDefinitionLoaderKeys = [
+  'systemState', 'serviceRegistry', 'uiRenderer', 'taskQueue',
+  'taskScheduler', 'agentRegistry', 'agentRuntime', 'sampleAgent',
+];
+async function executeLauncherDefinitionImports(load) {
+  const loaders = Object.fromEntries(independentDefinitionLoaderKeys.map((key, index) => [
+    key, () => load(independentDefinitionPaths[index]),
+  ]));
+  const definitions = await loadLauncherDefinitionImports(loaders);
+  return Object.fromEntries(independentDefinitionNames.map((name, index) => [name, definitions[index][name]]));
 }
 function independentDefinitionFixture() {
   const calls = [], controls = new Map();
@@ -399,4 +396,15 @@ test('first pure definition rejection settles without waiting for an already-adm
   await flushDefinitionMicrotasks();
   assert.equal(await result, first);
   assert.deepEqual(h.calls, [state, service]);
+});
+
+test('root uses exact explicit loader mapping and preserves existing initialization barrier', () => {
+  const source = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
+  assert.match(source, /import \{ discoverApps, loadLauncherDefinitionImports \} from "\.\/system\/apps\/app_discovery\.js"/);
+  const blockStart = source.indexOf('      await loadLauncherDefinitionImports({');
+  const blockEnd = source.indexOf('    const systemState = createSystemState();', blockStart);
+  assert.ok(blockStart > source.indexOf('} = await import("./system/module_loader.js")') && blockEnd > blockStart);
+  const block = source.slice(blockStart, blockEnd);
+  const mappings = [...block.matchAll(/(\w+): \(\) => import\("([^"]+)"\)/g)].map(match => [match[1], match[2]]);
+  assert.deepEqual(mappings, independentDefinitionLoaderKeys.map((key, index) => [key, independentDefinitionPaths[index]]));
 });
