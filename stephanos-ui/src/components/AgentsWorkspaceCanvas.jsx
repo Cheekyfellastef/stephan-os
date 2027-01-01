@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useState } from 'react';
 import AgentRoleAvatar from './AgentRoleAvatar';
-import { AVATAR_ROLES, avatarRole, avatarIdentity, selectedAvatarDesign, readAvatarPreferences, saveAvatarPreferences, normalizeAvatarPreferences } from './agentAvatarPreferences.mjs';
+import { AVATAR_ROLES, avatarRole, avatarIdentity, selectedAvatarDesign, readAvatarPreferences, saveAvatarPreferences, normalizeAvatarPreferences, exceedsAvatarSelectionLimit } from './agentAvatarPreferences.mjs';
 
 // Core dimension labels for capability vector
 const DIMENSION_LABELS = Object.freeze({
@@ -49,7 +49,7 @@ function AgentConstellationNode({ agent, isSelected, isActing, onClick, index, d
 }
 
 // Agent card component for detailed view
-function AgentCard({ agent, isSelected, onClick, design, motion }) {
+function AgentCard({ agent, isSelected, onClick, design, motion, canChoose }) {
   return (
     <article
       className={`agent-deluxe-card ${isSelected ? 'selected' : ''} ${truthClass(agent.sharedWorkspaceTruth)}`}
@@ -71,6 +71,7 @@ function AgentCard({ agent, isSelected, onClick, design, motion }) {
         <div className="agent-deluxe-card__identity">
           <h4>{agent.displayName}</h4>
           <p>{agent.role} · {agent.state}</p>
+          <small>{design ? (design.id.endsWith('.v1') ? `${design.label} · Legacy portrait` : design.label) : canChoose ? 'Choose avatar' : 'Avatar unassigned'}</small>
         </div>
       </header>
 
@@ -455,23 +456,27 @@ function avatarStorage() {
 function AgentAppearance({ agent, identity, preferences, onChange, saved }) {
   const role = avatarRole(agent);
   const selectedDesign = selectedAvatarDesign(agent, identity, preferences);
+  const choices = AVATAR_ROLES[role].choices;
+  const displayChoices = [...choices.filter(design => design.id.endsWith('.v2')), ...choices.filter(design => !design.id.endsWith('.v2'))];
   return <section className="agent-appearance" aria-label="Avatar appearance">
     <h5>Avatar design</h5>
     <p>Decorative {AVATAR_ROLES[role].label.toLowerCase()} concept only. Motion is not an activity signal; no 3D model is assigned.</p>
-    {!identity && <p>Unknown or ambiguous identity: designs are previews only.</p>}
+    {!identity ? <p>Unknown or ambiguous identity: designs are previews only.</p> :
+      <p>{selectedDesign ? `Selected: ${selectedDesign.label}${selectedDesign.id.endsWith('.v1') ? ' · Legacy portrait' : ''}` : 'Choose avatar: no appearance has been selected for this agent.'}</p>}
     <div className="agent-appearance__choices">
-      {AVATAR_ROLES[role].choices.map(design => <button key={design.id} type="button"
-        className="agent-appearance__choice" aria-pressed={design.id === selectedDesign.id}
+      {displayChoices.map(design => <button key={design.id} type="button"
+        className="agent-appearance__choice" aria-pressed={design.id === selectedDesign?.id}
         disabled={!identity} onClick={() => onChange({ ...preferences, selections: { [identity]: design.id,
           ...Object.fromEntries(Object.entries(preferences.selections).filter(([id]) => id !== identity)) } })}>
-        <AgentRoleAvatar agent={agent} design={design} animated={preferences.motion && design.id === selectedDesign.id} />
-        <strong>{design.label}</strong><small>{design.silhouette} · {design.material}</small>
+        <AgentRoleAvatar agent={agent} design={design} animated={preferences.motion && design.id === selectedDesign?.id} />
+        <strong>{design.label}</strong><small>{design.id.endsWith('.v2') ? 'Refined full-body' : 'Legacy portrait'} · {design.silhouette} · {design.material}</small>
       </button>)}
     </div>
     <label className="agent-appearance__motion"><input type="checkbox" checked={preferences.motion}
       onChange={event => onChange({ ...preferences, motion: event.target.checked })} /> Animate avatar appearance</label>
     <small>System reduced-motion preference always wins. Selection is local to this browser.</small>
     {saved === false && <p role="status">Browser storage unavailable; this choice is temporary.</p>}
+    {saved === 'capacity' && <p role="status">Avatar selection limit reached. Your existing choices are unchanged; you can still change an existing selection.</p>}
   </section>;
 }
 
@@ -492,6 +497,7 @@ export default function AgentsWorkspaceCanvas({
   const [avatarSaved, setAvatarSaved] = useState(null);
   const designFor = agent => selectedAvatarDesign(agent, avatarIdentity(agent, agents), avatarPreferences);
   const changeAppearance = value => {
+    if (exceedsAvatarSelectionLimit(value)) { setAvatarSaved('capacity'); return; }
     const next = normalizeAvatarPreferences(value);
     setAvatarPreferences(next);
     setAvatarSaved(saveAvatarPreferences(avatarStorage(), next));
@@ -559,6 +565,7 @@ export default function AgentsWorkspaceCanvas({
                 onClick={() => onSelectAgent?.(agent.agentId)}
                   design={designFor(agent)}
                   motion={avatarPreferences.motion}
+                  canChoose={Boolean(avatarIdentity(agent, agents))}
               />
             ))}
           </div>
