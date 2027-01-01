@@ -168,9 +168,11 @@ test('fully specified synthetic machine profile stays disabled through actual en
     ['truncated','MACHINE_PROFILE_INVALID',1],['hardlink','MACHINE_PROFILE_FILE_REQUIRED',0],
     ['symlink','MACHINE_PROFILE_FILE_REQUIRED',0],['oversize','MACHINE_PROFILE_FILE_REQUIRED',0],
   ]){
-    const stub=`
-      import { createHash } from 'node:crypto';
-      import { types } from 'node:util';
+    // Reuse the coordinator's actual built-in imports, as in the original isolated fixture.
+    const builtinImports=source.split(/\r?\n/).filter(line=>
+      /^import \{ [\w, ]+ \} from 'node:(crypto|util)';$/.test(line));
+    assert.equal(builtinImports.length,2);
+    const stub=builtinImports.join('\n')+'\n'+`
       const scenario=${JSON.stringify(scenario)},directory=${JSON.stringify(directory)},file=${JSON.stringify(file)};
       const profile=Buffer.from(${JSON.stringify(profile.toString('base64'))},'base64');
       const digest=b=>createHash('sha256').update(b).digest('hex');
