@@ -123,3 +123,56 @@ test('arbitrary uppercase child data cannot escape through historical or current
   assert.equal(result.observed, false); assert.equal(result.latestBuildRequestObservation, null);
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE_UPPERCASE_CONTENT/);
 });
+
+test('cached observation detail must match the original canonical observation proof hash', async () => {
+  const { createHash } = await import('node:crypto');
+  const { projectSovereignControlSystemStatusV1: status } = await import('./sovereignControlSystemStatusV1.mjs');
+  const original = '2026-10-28T12:00:20.000Z', nowMs = Date.parse(original) + 5000;
+  const common = { schemaVersion: 'stephanos.sovereign-control-system-inspection.v1',
+    observationOnly: true, observationCompleted: true, observedAtUtc: original,
+    source: { available: true, stable: true, sourceHead: HEAD, expectedMain: HEAD, reason: '' } };
+  const denied = status({ ...common, blocker: 'FIXED_RUNTIME_CURRENT_INSTALLATION_MISSING',
+    nativeRuntime: { available: true, qualificationObserved: false, reason: 'FIXED_RUNTIME_CURRENT_INSTALLATION_MISSING', observedAtUtc: original } });
+  const changed = status({ ...common, blocker: '',
+    nativeRuntime: { available: true, qualificationObserved: true, sourceHead: HEAD,
+      profiles: ['MAINTENANCE_GOAL_BUILDER_V1'], reason: '', observedAtUtc: original } });
+  const request = { ...fixture({ operation: 'OBSERVE_CONTROL_SYSTEM' }).request, artifactId: 200, artifactSha256: 'c'.repeat(64) };
+  const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const observationProofHash = hash(denied);
+  assert.notEqual(hash(changed), observationProofHash);
+  const value = create(request, { commandDigest: 'd'.repeat(64), acceptedAtUtc: original,
+    observedAtUtc: original, state: 'OBSERVATION_COMPLETED', blocker: '', controlSystemStatus: denied,
+    observationProofHash, nowMs });
+  const real = ledgerView({ requestId: value.requestId, issueNumber: 2315, commandDigest: value.commandDigest,
+    phase: 'TERMINAL', terminalState: 'DONE', controlTowerObservation: value }, { nowMs });
+  const forged = { ...real, controlSystemStatus: changed };
+  const frame = observation => facts({ state: 'OBSERVATION_COMPLETED', operation: 'OBSERVE_CONTROL_SYSTEM',
+    observedAtUtc: original, requestId: real.requestId, runId: real.runId, wakeProofHash: '',
+    observationProofHash, latestControlSystemObservation: observation }, { heartbeatAtUtc: original });
+  const valid = read(frame(real), { nowMs });
+  assert.equal(valid.observed, true); assert.equal(valid.observationCompleted, true);
+  assert.equal(valid.controlSystemStatus.nativeRuntime.qualificationObserved, false);
+  assert.equal(valid.nativePickupProven, false);
+  const reordered = {...real,controlSystemStatus:{...Object.fromEntries(Object.entries(denied).reverse()),
+    untrusted:{claim:'ignored'},nativePickupProven:true,nativeRuntime:{...denied.nativeRuntime,processId:99,workAuthorized:true}}};
+  assert.deepEqual(read(frame(reordered),{nowMs}).controlSystemStatus,valid.controlSystemStatus);
+  for (const bad of [{runId:999},{wakeProofHash:'e'.repeat(64)},{wakeProofHash:0},{blocker:'CONTROL_TOWER_OBSERVATION_BLOCKED'},{blocker:undefined}]) {
+    const contradictory=frame(real);Object.assign(contradictory.controlTowerBuild,bad);
+    const held=read(contradictory,{nowMs});assert.equal(held.observed,false);
+    assert.equal(held.controlSystemStatus.nativeRuntime.qualificationObserved,false);
+    assert.equal(held.nativePickupProven,false);
+  }
+  const invalid = read(frame(forged), { nowMs });
+  assert.equal(invalid.observed, false); assert.equal(invalid.blocker, 'CONTROL_TOWER_OBSERVATION_PROOF_INVALID');
+  assert.equal(invalid.controlSystemStatus, null); assert.equal(invalid.latestControlSystemObservation, null);
+  const wrongHash = 'e'.repeat(64);
+  const digestOnly = frame({...real,observationProofHash:wrongHash});
+  digestOnly.controlTowerBuild.observationProofHash=wrongHash;
+  assert.equal(read(digestOnly,{nowMs}).blocker,'CONTROL_TOWER_OBSERVATION_PROOF_INVALID');
+  // Even when the carrier is stale, the altered historical detail cannot leak.
+  const held = read(frame(forged), { nowMs: nowMs + 86400000 });
+  assert.equal(held.latestControlSystemObservation, null);
+  const historical = read(frame(real), { nowMs: nowMs + 86400000 });
+  assert.equal(historical.latestControlSystemObservation.observedAtUtc, original);
+  assert.equal(historical.controlSystemStatus.nativeRuntime.qualificationObserved, false);
+});

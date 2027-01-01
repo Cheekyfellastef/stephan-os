@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { projectControlTowerLatestRequestObservationV1,
   controlTowerObservationBlockerV1 } from './controlTowerRequestObservationV1.mjs';
 import { CONTROL_TOWER_BUILD_OPERATION, CONTROL_TOWER_OBSERVE_OPERATION,
@@ -36,6 +37,17 @@ const unproven = blocker => Object.freeze({
   wakeObserved: false, observationCompleted: false, ...FLAGS,
 });
 
+// Node-only cache/beacon boundary: the browser-safe shape projector does not
+// authenticate content bytes. Recheck the exact canonical status digest used
+// by the original ledger before publishing or retaining diagnostic detail.
+export function projectDigestBoundControlTowerLatestObservationV1(value, options = {}) {
+  const projected = projectControlTowerLatestRequestObservationV1(value, options);
+  if (projected?.controlSystemStatus
+      && createHash('sha256').update(JSON.stringify(projected.controlSystemStatus)).digest('hex') !== projected.observationProofHash)
+    return null;
+  return projected;
+}
+
 export function projectControlTowerBuildBeaconFactsV1(relay, {
   expectedHead, nowMs = Date.now(), maxAgeMs = 180000,
 } = {}) {
@@ -47,7 +59,7 @@ export function projectControlTowerBuildBeaconFactsV1(relay, {
     return unproven('CONTROL_TOWER_RELAY_SCHEMA_INVALID');
   const evidence = relay.controlTowerBuild;
   if (!record(evidence)) return unproven('CONTROL_TOWER_BUILD_RECEIPT_MISSING');
-  const projectLatest = value => projectControlTowerLatestRequestObservationV1(value, { expectedHead, nowMs });
+  const projectLatest = value => projectDigestBoundControlTowerLatestObservationV1(value, { expectedHead, nowMs });
   const build = projectLatest(evidence.latestBuildRequestObservation);
   const observe = projectLatest(evidence.latestControlSystemObservation);
   const latestBuildRequestObservation = build && [CONTROL_TOWER_BUILD_OPERATION, ''].includes(build.operation) ? build : null;
@@ -80,9 +92,13 @@ export function projectControlTowerBuildBeaconFactsV1(relay, {
   const observation = evidence.state.startsWith('OBSERVATION_');
   if (observation && (evidence.operation !== CONTROL_TOWER_OBSERVE_OPERATION
     || latestControlSystemObservation?.requestId !== requestId
+    || latestControlSystemObservation.sourceHead !== evidence.sourceHead
+    || latestControlSystemObservation.runId !== runId
     || latestControlSystemObservation.state !== evidence.state
+    || typeof evidence.blocker !== 'string' || latestControlSystemObservation.blocker !== blocker
     || latestControlSystemObservation.observationProofHash !== evidence.observationProofHash
-    || !matches(HASH, evidence.observationProofHash) || evidence.wakeProofHash))
+    || !matches(HASH, evidence.observationProofHash)
+    || (evidence.wakeProofHash !== undefined && evidence.wakeProofHash !== '')))
     return finish(unproven('CONTROL_TOWER_OBSERVATION_PROOF_INVALID'));
   if (evidence.state.startsWith('WAKE_') && evidence.operation != null && evidence.operation !== CONTROL_TOWER_BUILD_OPERATION)
     return finish(unproven('CONTROL_TOWER_BUILD_REQUEST_BINDING_INVALID'));

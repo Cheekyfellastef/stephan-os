@@ -12,6 +12,7 @@ import { CONTROL_TOWER_BUILD_OPERATION, CONTROL_TOWER_OBSERVE_OPERATION,
   CONTROL_TOWER_OPERATIONS_V1, parseControlTowerRequestIdV1,
   controlTowerRequestIdentityValidV1 } from '../shared/agents/controlTowerBuildRequestV1.mjs';
 import { mailboxRotationDigest } from '../shared/agents/canonicalMailboxRotationV1.mjs';
+import { projectDigestBoundControlTowerLatestObservationV1 } from '../shared/agents/controlTowerBuildBeaconFactsV1.mjs';
 import { createControlTowerRequestObservationV1, projectControlTowerLatestRequestObservationV1,
   controlTowerObservationBlockerV1, controlTowerBuildObservationUnresolvedV1,
   controlTowerMissingLedgerObservationV1, projectControlTowerLedgerObservationV1 } from '../shared/agents/controlTowerRequestObservationV1.mjs';
@@ -61,7 +62,7 @@ export function retainControlTowerBuildStatusV1(previous, observed, {
     && typeof observed.observedAtUtc === 'string' && Number.isFinite(Date.parse(observed.observedAtUtc))
     && Date.parse(observed.observedAtUtc) <= nowMs + 5000;
   const next = valid ? observed : {};
-  const project = value => projectControlTowerLatestRequestObservationV1(value, { nowMs });
+  const project = value => projectDigestBoundControlTowerLatestObservationV1(value, { nowMs });
   const build = value => {
     const item = project(value);
     return item && [CONTROL_TOWER_BUILD_OPERATION, ''].includes(item.operation) ? item : null;
@@ -71,13 +72,26 @@ export function retainControlTowerBuildStatusV1(previous, observed, {
     return item?.operation === CONTROL_TOWER_OBSERVE_OPERATION ? item : null;
   };
   const latestBuildRequestObservation = build(next.latestBuildRequestObservation) || build(safePrevious.latestBuildRequestObservation);
-  const latestControlSystemObservation = inspect(next.latestControlSystemObservation) || inspect(safePrevious.latestControlSystemObservation);
+  const currentObserve = inspect(next.latestControlSystemObservation);
+  const latestControlSystemObservation = currentObserve || inspect(safePrevious.latestControlSystemObservation);
+  const observationPoll = valid && next.state.startsWith('OBSERVATION_');
+  const pollValid = valid && (!observationPoll || (controlTowerRequestIdentityValidV1(next)
+    && currentObserve?.requestId === next.requestId && currentObserve.runId === next.runId
+    && currentObserve.sourceHead === next.sourceHead && currentObserve.state === next.state
+    && currentObserve.blocker === next.blocker
+    && next.operation === CONTROL_TOWER_OBSERVE_OPERATION && currentObserve.observationProofHash
+    && currentObserve.observationProofHash === next.observationProofHash
+    && (next.wakeProofHash === undefined || next.wakeProofHash === '')));
   const latestRequestObservation = [latestBuildRequestObservation, latestControlSystemObservation].filter(Boolean)
     .sort((a, b) => (Date.parse(b.acceptedAtUtc) || 0) - (Date.parse(a.acceptedAtUtc) || 0) || b.runId - a.runId)[0] || null;
   const oldPointers = requestPointers(safePrevious.requestPointers), newPointers = requestPointers(next.requestPointers);
+  // A corrupted detail must not erase the bounded locator of the original
+  // observation; the ledger always re-reads this ID before any inference.
+  const nextObserveLocator = observationPoll && next.operation === CONTROL_TOWER_OBSERVE_OPERATION
+    && controlTowerRequestIdentityValidV1(next) ? next.requestId : '';
   const pointers = requestPointers({
     latestBuildRequestId: newPointers.latestBuildRequestId || latestBuildRequestObservation?.requestId || oldPointers.latestBuildRequestId,
-    latestObserveRequestId: newPointers.latestObserveRequestId || latestControlSystemObservation?.requestId || oldPointers.latestObserveRequestId,
+    latestObserveRequestId: newPointers.latestObserveRequestId || nextObserveLocator || latestControlSystemObservation?.requestId || oldPointers.latestObserveRequestId,
   });
   const extra = { observedAtUtc: valid ? next.observedAtUtc : new Date(nowMs).toISOString() };
   if (controlTowerRequestIdentityValidV1(next)) {
@@ -87,11 +101,13 @@ export function retainControlTowerBuildStatusV1(previous, observed, {
     if (CONTROL_TOWER_OPERATIONS_V1.includes(next.operation)) extra.operation = next.operation;
     if (Number.isSafeInteger(next.artifactId) && next.artifactId > 0) extra.artifactId = next.artifactId;
     for (const key of ['artifactSha256', 'wakeProofHash', 'observationProofHash'])
-      if (typeof next[key] === 'string' && /^[a-f0-9]{64}$/.test(next[key])) extra[key] = next[key];
+      if (!(observationPoll && !pollValid && ['observationProofHash', 'wakeProofHash'].includes(key))
+        && typeof next[key] === 'string' && /^[a-f0-9]{64}$/.test(next[key])) extra[key] = next[key];
     if (next.proofRef === `https://github.com/Cheekyfellastef/stephan-os/actions/runs/${next.runId}`) extra.proofRef = next.proofRef;
   }
-  const currentPoll = result(valid ? next.state : 'HELD', valid && next.blocker === '' ? ''
-    : controlTowerObservationBlockerV1(valid ? next.blocker : failureBlocker, 'CONTROL_TOWER_BUILD_OBSERVATION_FAILED'), extra);
+  const currentPoll = result(pollValid ? next.state : 'HELD', pollValid && next.blocker === '' ? ''
+    : controlTowerObservationBlockerV1(observationPoll && !pollValid ? 'CONTROL_TOWER_OBSERVATION_PROOF_INVALID'
+      : valid ? next.blocker : failureBlocker, 'CONTROL_TOWER_BUILD_OBSERVATION_FAILED'), extra);
   return Object.freeze({ ...currentPoll, currentPoll, latestBuildRequestObservation, latestControlSystemObservation,
     latestRequestObservation, controlSystemStatus: latestControlSystemObservation?.controlSystemStatus || null,
     requestPointers: pointers });
