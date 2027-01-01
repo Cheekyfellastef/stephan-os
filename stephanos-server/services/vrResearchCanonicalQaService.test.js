@@ -107,3 +107,28 @@ test('same-second canonical invocations have distinct question and answer identi
   assert.match(results[0].answer.cannotAnswerReason,/Alpha/);
   assert.match(results[1].answer.cannotAnswerReason,/Beta/);
 });
+
+test('raw canonical workspace timestamp aliases are not trimmed into fresh observations', async () => {
+  const nowUtc='2027-01-01T21:56:00.000Z';
+  const cases=[
+    ['2027-01-01T21:55:59.000Z','FRESH'],
+    ['2027-01-01T22:55:59+01:00','FRESH'],
+    ['2026-09-29T04:55:00+01:00','STALE'],
+    ['2027-01-01T21:55:59','UNKNOWN'],
+    [' 2027-01-01T21:55:59.000Z ','UNKNOWN'],
+    ['2027-01-01 21:55:59Z','UNKNOWN'],
+    ['2027-01-01','UNKNOWN'],
+    ['2027-01-01T21:55:59Z\n','UNKNOWN'],
+    [['2027-01-01T21:55:59.000Z'],'UNKNOWN'],
+  ];
+  for(const [updatedAt,freshness] of cases){
+    const readFileImpl=async path=>JSON.stringify(path.endsWith('knowledge-sources.json')
+      ? {schema_version:'1.8',sources:[]}
+      : {updatedAt,targets:[{name:'Starfield VR'}]});
+    const result=await readCanonicalVrResearchAnswer({repoRoot:root,questionClass:'SOURCE_STACK',nowUtc,readFileImpl});
+    assert.equal(result.ok,true);
+    assert.equal(result.answer.freshness,freshness,JSON.stringify(updatedAt));
+    assert.equal(result.answer.answerVerdict,freshness==='FRESH'?'GAP_KNOWLEDGE':'GAP_FRESHNESS');
+    assert.deepEqual(result.answer.evidenceRefs,[]);
+  }
+});

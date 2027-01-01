@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { buildVrResearchWorkspaceProjection } from '../../shared/agents/vrResearchWorkspaceProjectionV1.mjs';
-import { answerVrResearchQuestion, createVrResearchQuestion, VR_RESEARCH_QUESTION_CLASSES } from '../../shared/agents/vrResearchParticipantQaV1.mjs';
+import { answerVrResearchQuestion, createVrResearchQuestion, parseVrResearchObservationTimestamp, VR_RESEARCH_QUESTION_CLASSES } from '../../shared/agents/vrResearchParticipantQaV1.mjs';
 export const VR_RESEARCH_QA_ROUTE='/api/shared-workspace/vr-research-qa';
 const SAFE_REPO = /^[a-zA-Z]:[\\/]|^\//;
 export async function readCanonicalVrResearchAnswer({ repoRoot=process.cwd(), questionClass, subjectRef='', nowUtc=new Date().toISOString(), readFileImpl=readFile, proofVerifier }={}) {
@@ -18,7 +18,7 @@ export async function readCanonicalVrResearchAnswer({ repoRoot=process.cwd(), qu
   }catch{return {ok:false,reason:'CANONICAL_VR_SOURCE_UNAVAILABLE'};}
   // A successful file read does not renew the underlying research evidence.
   // The canonical workspace timestamp, not the request clock, determines freshness.
-  const observedAtUtc=typeof workspace?.updatedAt==='string' && workspace.updatedAt.trim()
+  const observedAtUtc=Number.isFinite(parseVrResearchObservationTimestamp(workspace?.updatedAt))
     ? workspace.updatedAt : 'unknown';
   const projection=buildVrResearchWorkspaceProjection({sourceRegistry:registry,workspaceModel:workspace,updatedAt:observedAtUtc});
   const request=createVrResearchQuestion({

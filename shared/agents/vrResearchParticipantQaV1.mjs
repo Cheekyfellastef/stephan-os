@@ -161,11 +161,23 @@ function evaluationNowMs(input) {
   return canonicalEvaluationTime(input).nowMs;
 }
 
+// Preserve explicit-zone observation timestamps without trusting Date.parse aliases or rollover.
+export function parseVrResearchObservationTimestamp(value) {
+  if (typeof value !== 'string') return NaN;
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{3}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match || match[0] !== value) return NaN;
+  const wallClock = `${match[1]}.${match[2] || '000'}Z`;
+  const wallMs = Date.parse(wallClock);
+  if (!Number.isFinite(wallMs) || new Date(wallMs).toISOString() !== wallClock) return NaN;
+  const observed = Date.parse(value);
+  return Number.isFinite(observed) ? observed : NaN;
+}
+
 function projectionFreshness(projection = {}, nowMs = Date.now()) {
   const declared = text(projection.freshness).toUpperCase();
   if (declared !== 'FRESH') return declared === 'STALE' ? 'STALE' : 'UNKNOWN';
   if (!Number.isFinite(nowMs)) return 'UNKNOWN';
-  const observed = Date.parse(text(projection.updatedAt));
+  const observed = parseVrResearchObservationTimestamp(projection.updatedAt);
   if (!Number.isFinite(observed) || observed > nowMs) return 'UNKNOWN';
   const staleAfterMs = Number.isFinite(projection.staleAfterMs)
     ? projection.staleAfterMs
