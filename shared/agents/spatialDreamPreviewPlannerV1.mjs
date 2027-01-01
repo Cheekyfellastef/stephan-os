@@ -1,6 +1,9 @@
 // Bounded proof-of-concept compiler: typed recipes, no arbitrary commands or live world changes.
 // Actual saved journal is passed read-only. The only eligible destination is the existing holodeck tabletop preview.
 import { createHash } from 'node:crypto';
+import { projectConstructionReservationInventory } from './boundedParallelConstructionLanesV1.mjs';
+import { types } from 'node:util';
+import { createSpatialIsolatedLaneCandidate, planSpatialIsolatedLaneAdmission, assertSpatialAgentWriteMayBegin } from './spatialWorldFoundryIsolatedLaneV1.mjs';
 import { validateSpatialBuildOrder } from './spatialWorldFoundryContractsV1.mjs';
 import { HOLODECK_TABLE_SURFACE } from '../../apps/spatial-bridge/holodeck-layout-v1.mjs';
 
@@ -11,7 +14,7 @@ const effects=new Map([['a colony of fireflies reveals the shape of ','firefly-o
 const targets=new Map([['a lake that remembers every crossing','memory-lake-model'],['the oldest tree in the valley','mature-tree-model']]);
 const held=(reason)=>({status:'HELD',reason,previewOnly:true,liveMutationAllowed:false});
 function compileTyped(record,binding){
- if(!record||typeof record!=='object'||record.status!=='concept'||record.source!=='local-trigram-v1'||!/^(DB-3790-)[0-9]+$/.test(record.id)||record.slot!==Number(record.id.slice(8))||typeof record.interaction!=='string'||record.interaction.length>512||!Number.isFinite(Date.parse(record.createdAt)))return held('RECORD_INVALID');
+ if(!record||typeof record!=='object'||record.status!=='concept'||record.source!=='local-trigram-v1'||typeof record.id!=='string'||!/^(DB-3790-)[0-9]+$/.test(record.id)||record.slot!==Number(record.id.slice(8))||typeof record.interaction!=='string'||record.interaction.length>512||!Number.isFinite(Date.parse(record.createdAt)))return held('RECORD_INVALID');
  const {sourceHead:SOURCE,rendererHead:RENDERER}=binding;
  if(record.head!==SOURCE || !Number.isSafeInteger(record.slot) || Math.floor(Date.parse(record.createdAt)/1800000)!==record.slot)return held('SOURCE_HEAD_OR_SLOT_UNBOUND');
  const parts=record.interaction.split(', ');if(parts.length!==2||!parts[1].endsWith('.'))return held('UNSUPPORTED_GRAMMAR');
@@ -50,16 +53,34 @@ function compileTyped(record,binding){
 const scope='region:oneill-cylinder/holodeck-table-preview';
 const sha=/^[0-9a-f]{40}$/;
 const exactSha=value=>typeof value==='string'&&sha.test(value);
+const dateMs=value=>typeof value==='string'?Date.parse(value):NaN;
 // The owner passes bounded plain JSON only. Accessors/prototypes/cycles are not evidence.
-function plainEvidence(value,depth=0,seen=new WeakSet()){
- if(value===null||typeof value==='string'||typeof value==='boolean')return true;
- if(typeof value==='number')return Number.isFinite(value);
- if(!value||typeof value!=='object'||depth>8||seen.has(value))return false;
- const proto=Object.getPrototypeOf(value);const isArray=Array.isArray(value);if(isArray?proto!==Array.prototype:proto!==Object.prototype&&proto!==null)return false;
+const INVALID_EVIDENCE=Symbol('invalid-preview-evidence');
+function captureEvidence(value,depth=0,state={seen:new WeakSet(),nodes:0}){
+ if(++state.nodes>16384)return INVALID_EVIDENCE;
+ if(value===null||typeof value==='boolean')return value;
+ if(typeof value==='string')return value.length<=16384?value:INVALID_EVIDENCE;
+ if(typeof value==='number')return Number.isFinite(value)?value:INVALID_EVIDENCE;
+ if(!value||typeof value!=='object'||types.isProxy(value)||depth>8||state.seen.has(value))return INVALID_EVIDENCE;
+ const proto=Object.getPrototypeOf(value),isArray=Array.isArray(value);
+ if(isArray?proto!==Array.prototype:proto!==Object.prototype&&proto!==null)return INVALID_EVIDENCE;
  const descriptors=Object.getOwnPropertyDescriptors(value),keys=Reflect.ownKeys(descriptors);
- if(keys.length>128||keys.some(key=>typeof key!=='string'||!Object.hasOwn(descriptors[key],'value')))return false;
- if(isArray&&(value.length>127||keys.length!==value.length+1||!Array.from({length:value.length},(_,i)=>String(i)).every(k=>Object.hasOwn(descriptors,k))))return false;
- seen.add(value);const ok=keys.every(key=>plainEvidence(descriptors[key].value,depth+1,seen));seen.delete(value);return ok;
+ if(keys.length>128||keys.some(key=>typeof key!=='string'||!Object.hasOwn(descriptors[key],'value')))return INVALID_EVIDENCE;
+ const length=isArray?descriptors.length?.value:0;
+ if(isArray&&(!Number.isSafeInteger(length)||length<0||length>127||keys.length!==length+1||!Array.from({length},(_,i)=>String(i)).every(k=>Object.hasOwn(descriptors,k))))return INVALID_EVIDENCE;
+ const out=isArray?[]:Object.create(null);
+ state.seen.add(value);
+ try{
+  for(const key of keys){
+   if(isArray&&key==='length')continue;
+   const d=descriptors[key];
+   if(!d.enumerable||['__proto__','constructor','prototype'].includes(key))return INVALID_EVIDENCE;
+   const item=captureEvidence(d.value,depth+1,state);
+   if(item===INVALID_EVIDENCE)return INVALID_EVIDENCE;
+   out[key]=item;
+  }
+  return Object.freeze(out);
+ }finally{state.seen.delete(value)}
 }
 const expectedProducerBlobs=Object.freeze({
   "bootstrap": "7389cbd588f648b325f1aff75f4744ef11c919a1",
@@ -326,12 +347,12 @@ const exactMap=(supplied,expected)=>!!supplied&&typeof supplied==='object'&&!Arr
 // Input must be real evidence already authenticated by the incumbent owner.
 // This checks tuple consistency, exact source compatibility, and a single saved
 // record, not signatures, authority, or the authenticity of caller-provided JSON.
-export function checkDreamPreviewEvidence(record,producer,renderer){
- if(!plainEvidence(record)||!record||!exactSha(record.head)||typeof record.createdAt!=='string'||!Number.isFinite(Date.parse(record.createdAt)))return held('RECORD_INVALID');
- if(!plainEvidence(producer)||!plainEvidence(renderer))return held('EVIDENCE_NOT_PLAIN_DATA');
- const h=record.head, at=Date.parse(record.createdAt), p=producer?.listener, r=producer?.dreamReport, b=producer?.beacon, i=producer?.runtimeIdentity;
- const start=Date.parse(p?.startedUtc), observed=Date.parse(producer?.observedUtc), commandObserved=Date.parse(p?.canonicalCommandObservedUtc), beaconObserved=Date.parse(b?.observedAtUtc);
- const reportWritten=Date.parse(r?.fileLastWriteUtc);
+function checkCapturedDreamPreviewEvidence(record,producer,renderer){
+ if(record===INVALID_EVIDENCE||!record||!exactSha(record.head)||typeof record.createdAt!=='string'||!Number.isFinite(dateMs(record.createdAt)))return held('RECORD_INVALID');
+ if(producer===INVALID_EVIDENCE||renderer===INVALID_EVIDENCE)return held('EVIDENCE_NOT_PLAIN_DATA');
+ const h=record.head, at=dateMs(record.createdAt), p=producer?.listener, r=producer?.dreamReport, b=producer?.beacon, i=producer?.runtimeIdentity;
+ const start=dateMs(p?.startedUtc), observed=dateMs(producer?.observedUtc), commandObserved=dateMs(p?.canonicalCommandObservedUtc), beaconObserved=dateMs(b?.observedAtUtc);
+ const reportWritten=dateMs(r?.fileLastWriteUtc);
  if(producer?.head!==h||producer?.healthSchema!=='stephanos.backend-health.v1'||
     i?.schemaVersion!=='stephanos.backend-runtime-identity.v1'||i?.runtimeId!=='stephanos-battle-bridge-backend'||i.sourceHead!==h||
     p?.canonicalExecutable!==true||p?.canonicalProcessBoundBootstrapCommand!==true||p.name!=='node'||!Number.isSafeInteger(p.id)||p.id<=0||
@@ -341,17 +362,21 @@ export function checkDreamPreviewEvidence(record,producer,renderer){
     !Number.isSafeInteger(r.matching)||!Number.isSafeInteger(r.localMatching)||r.localMatching<=0||r.matching<r.localMatching||
     !Number.isSafeInteger(r.totalLocal)||!Number.isSafeInteger(r.total)||r.totalLocal<r.localMatching||r.total<r.totalLocal||
     b?.postSyncBackendExactHeadProof!==true||!Number.isSafeInteger(b.currentHeadLocalTrigram)||b.currentHeadLocalTrigram!==r.localMatching||
-    Date.parse(b.latestSavedUtc)!==at||beaconObserved<r.at||beaconObserved>observed||
+    dateMs(b.latestSavedUtc)!==at||beaconObserved<r.at||beaconObserved>observed||
     !exactMap(producer.code,expectedProducerBlobs))return held('PRODUCER_EVIDENCE_UNBOUND');
  if(!renderer||!exactSha(renderer.head)||!exactMap(renderer.blobs,expectedRendererBlobs))return held('RENDERER_SOURCE_UNBOUND');
  return {status:'EVIDENCE_COMPATIBLE_DRAFT_ONLY',sourceHead:h,rendererHead:renderer.head,sourceEvidenceAuthenticityChecked:false,staticRendererOnly:true,liveMutationAllowed:false};
 }
+export function checkDreamPreviewEvidence(record,producer,renderer){
+ return checkCapturedDreamPreviewEvidence(captureEvidence(record),captureEvidence(producer),captureEvidence(renderer));
+}
 const planned=new WeakSet();
 function freezeDeep(x){if(x&&typeof x==='object'&&!Object.isFrozen(x)){for(const v of Object.values(x))freezeDeep(v);Object.freeze(x)}return x}
 export function planDreamPreview(record,producerEvidence,rendererEvidence){
- const binding=checkDreamPreviewEvidence(record,producerEvidence,rendererEvidence);
+ const capturedRecord=captureEvidence(record);
+ const binding=checkCapturedDreamPreviewEvidence(capturedRecord,captureEvidence(producerEvidence),captureEvidence(rendererEvidence));
  if(binding.status!=='EVIDENCE_COMPATIBLE_DRAFT_ONLY')return binding;
- const descriptor=compileTyped(record,binding);
+ const descriptor=compileTyped(capturedRecord,binding);
  if(descriptor.status==='PREVIEW_PLANNED'){
    descriptor.evidenceClass=binding.status;
    descriptor.sourceEvidenceAuthenticityChecked=false;
@@ -372,4 +397,49 @@ export function planDreamPreviewSelection(active,next){
  if(active?.sourceRecordHash===next.sourceRecordHash&&active.rendererHead===next.rendererHead)return {status:'DUPLICATE_NOOP',active};
  if(active)return {status:'WAITING_RETIRE_AND_CANONICAL_LEASE',active,next};
  return {status:'WAITING_CANONICAL_LEASE',active:null,next};
+}
+
+// Pure adapter to the existing #1760 M3 lane planner. A compatible lease-shaped
+// receipt is NOT an authenticated reservation or permission to execute.
+const laneAuthority=Object.freeze({leaseIssueAllowed:false,leaseSeizureAllowed:false,
+ reservationWriteAllowed:false,sandboxWriteAllowed:false,registryMutationAllowed:false,
+ rendererActivationAllowed:false,liveMutationAllowed:false});
+export function planDreamPreviewLaneAdmission(active,next,input,lease=null,nowMs=Date.now()){
+ const selection=planDreamPreviewSelection(active,next);
+ const result=(status,extra={})=>freezeDeep({status,...extra,previewOnly:true,
+  ownerEvidenceAuthenticityChecked:false,canonicalReservationProven:false,
+  mayBeginAgentWrites:false,authority:laneAuthority});
+ if(selection.status!=='WAITING_CANONICAL_LEASE')return result(selection.status);
+ const data=captureEvidence(input);
+ if(data===INVALID_EVIDENCE||!data||Array.isArray(data)||
+   Object.keys(data).some(k=>!['baseSha','headSha','branch','inventorySnapshot'].includes(k))||
+   !exactSha(data.baseSha)||!exactSha(data.headSha)||data.headSha!==next.rendererHead||
+   typeof data.branch!=='string')return result('HELD_INVALID_LANE_SOURCE');
+ const order=next.buildOrder;
+ const maxLanes=data.inventorySnapshot?.maxLanes;
+ const planningContext=Number.isSafeInteger(maxLanes)&&maxLanes>0?{...data,maxLanes}:data;
+ let prepared,plan;
+ try{prepared=createSpatialIsolatedLaneCandidate(order,planningContext);plan=planSpatialIsolatedLaneAdmission(order,planningContext);}
+ catch{return result('HELD_INVALID_LANE_INVENTORY')}
+ const lineage={dreamId:next.dreamId,sourceRecordHash:next.sourceRecordHash,
+  rendererHead:next.rendererHead,spatialBuildOrderId:order.spatialBuildOrderId,
+  objectIds:[...order.objectIds],laneCandidate:prepared.candidate,lanePlan:plan};
+ if(plan.status!=='ADMITTED_TO_CANONICAL_LEASE_AUTHORITY')return result(plan.status,lineage);
+ let projection;
+ try{projection=projectConstructionReservationInventory(prepared.candidate,data.inventorySnapshot);}
+ catch{return result('HELD_CANONICAL_INVENTORY_CONTEXT',lineage)}
+ if(!projection?.ok)return result('HELD_CANONICAL_INVENTORY_CONTEXT',lineage);
+ if(lease===null)return result('WAITING_CANONICAL_LEASE',lineage);
+ const receipt=captureEvidence(lease);
+ if(receipt===INVALID_EVIDENCE||!receipt||!prepared.candidate||
+    receipt.goalId!==prepared.candidate.goalId||receipt.state!==prepared.candidate.state||
+    !Array.isArray(receipt.ownedPaths)||receipt.ownedPaths.length!==0||
+    typeof receipt.inventoryFingerprint!=='string'||receipt.inventoryFingerprint!==projection.inventoryFingerprint||
+    typeof receipt.reservationId!=='string'||! /^[a-z0-9][a-z0-9._:-]{0,79}$/i.test(receipt.reservationId)||
+    !Number.isFinite(nowMs)||!Number.isFinite(dateMs(receipt.issuedAt))||
+    !Number.isFinite(dateMs(receipt.expiresAt))||dateMs(receipt.issuedAt)>nowMs+60_000||
+    dateMs(receipt.expiresAt)<=dateMs(receipt.issuedAt)||dateMs(receipt.expiresAt)-dateMs(receipt.issuedAt)>86_400_000)return result('HELD_LEASE_RECEIPT_MISMATCH',lineage);
+ try{assertSpatialAgentWriteMayBegin(plan,receipt,{nowMs});}
+ catch{return result('HELD_LEASE_RECEIPT_MISMATCH',lineage)}
+ return result('LEASE_SHAPE_COMPATIBLE_DRAFT_ONLY',lineage);
 }
