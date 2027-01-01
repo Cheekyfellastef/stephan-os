@@ -918,3 +918,35 @@ test('deceptive Workspace options Proxy cannot hide explicit bad correlation or 
   const revoked = Proxy.revocable({},{}); revoked.revoke();
   assert.equal(createVrResearchQaWorkspaceAnswerRecord(q,answer,revoked.proxy).validation.valid,false);
 });
+
+test('only exact explicit-zone observation timestamps may ground canonical VR research', () => {
+  const valid = ['2026-08-14T10:50:00.000Z', '2026-08-14T10:50:00Z',
+    '2026-08-14T11:50:00+01:00', '2026-08-14T05:20:00.000-05:30'];
+  for (const observed of valid) {
+    const result = answerVrResearchQuestion(request('SOURCE_STACK', 0),
+      {...projection(), updatedAt: observed}, qaInput());
+    assert.equal(result.answer.freshness, 'FRESH', observed);
+    assert.equal(result.answer.answerVerdict, 'ANSWERED_GROUNDED', observed);
+  }
+  for (const observed of ['2026-08-14T10:50:00', ' 2026-08-14T10:50:00.000Z ',
+    '2026-08-14 10:50:00Z', '2026-08-14', '2026-08-14T10:50:00Z\n',
+    '2026-08-14T10:50:00+24:00', '2026-08-14T10:50:00+01:60',
+    '2026-08-13T24:50:00Z', '2026-08-14T10:50:00.0Z',
+    ['2026-08-14T10:50:00.000Z'], 0, null]) {
+    const result = answerVrResearchQuestion(request('SOURCE_STACK', 0),
+      {...projection(), updatedAt: observed}, qaInput());
+    assert.equal(result.answer.freshness, 'UNKNOWN', JSON.stringify(observed));
+    assert.equal(result.answer.answerVerdict, 'GAP_FRESHNESS', JSON.stringify(observed));
+    assert.deepEqual(result.answer.evidenceRefs, []);
+  }
+  const leapNow = Date.parse('2026-03-02T00:10:00.000Z');
+  const rollover = answerVrResearchQuestion(request('SOURCE_STACK', 0),
+    {...projection(), updatedAt:'2026-02-30T00:00:00Z'},
+    qaInput({nowMs:leapNow,answeredAtUtc:'2026-03-02T00:10:00.000Z'}));
+  assert.equal(rollover.answer.freshness,'UNKNOWN');
+  assert.equal(rollover.answer.answerVerdict,'GAP_FRESHNESS');
+  const stale = answerVrResearchQuestion(request('SOURCE_STACK', 0),
+    {...projection(), updatedAt:'2026-08-13T11:00:00+01:00'},qaInput());
+  assert.equal(stale.answer.freshness,'STALE');
+  assert.equal(stale.answer.answerVerdict,'GAP_FRESHNESS');
+});
