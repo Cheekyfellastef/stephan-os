@@ -1013,3 +1013,19 @@ test('actual isolated watchdog symlink suppresses diagnostic without changing or
     assert.equal(result.governorRefusalObservation,undefined);assert.equal(watchdogCalls,1);assert.equal(gitCalls,1);
   }finally{await rm(temporary,{recursive:true,force:true});}
 });
+
+test('retained generic completion cannot return PASS with an unqualified reader marker', async t => {
+  const fx = await retainedRefreshFixture(t, { complete: true });
+  const ordinary = JSON.parse(await readFile(fx.statusPath, 'utf8'));
+  for (const key of ['readerDebt', 'readerSourceInstall']) {
+    await writeFile(fx.statusPath, JSON.stringify({ ...ordinary, [key]: { state: 'SOURCE_ONLY', liveVerified: false } }));
+    const before = await readFile(fx.statusPath);
+    const result = await runBattleBridgePostSyncRefresh({ paths: fx.paths, expectedPaths: fx.paths,
+      beforeHead: fx.A, afterHead: fx.B, adapter: fx.adapter(fx.B, ['main.js', 'scripts/mission-orchestrator-worker.mjs']) });
+    assert.equal(result.ok, false);
+    assert.equal(result.blocker, 'PENDING_POST_SYNC_READER_OBLIGATION_UNQUALIFIED');
+    assert.equal(result.retainedCompletionReused, undefined);
+    assert.deepEqual(fx.calls, []); assert.deepEqual(await readFile(fx.statusPath), before);
+    assert.doesNotMatch(JSON.stringify(result), /SOURCE_ONLY/);
+  }
+});

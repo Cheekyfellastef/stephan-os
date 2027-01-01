@@ -966,8 +966,13 @@ export function serveVisibilitySnapshot(request, response, snapshot) {
   const headers = {
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
+    // Historical visibility must not execute the previous build in the current
+    // room's storage origin. This is a static network response only, not an
+    // interactive application or proof about an already-installed service worker.
+    'Content-Security-Policy': "default-src 'none'; script-src 'none'; script-src-elem 'none'; script-src-attr 'none'; worker-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox",
     'Cross-Origin-Resource-Policy': 'same-origin',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
   };
   const reply = (status, type, bytes) => {
     response.writeHead(status, { ...headers, 'Content-Type': type, 'Content-Length': Buffer.byteLength(bytes) });
@@ -997,7 +1002,10 @@ export function serveVisibilitySnapshot(request, response, snapshot) {
   const key = pathname === '/' ? 'index.html' : pathname.slice(1);
   const bytes = snapshot.files.get(key) || (pathname.endsWith('/') ? snapshot.files.get(key + 'index.html') : null);
   if (!bytes) return reply(404, 'text/plain', 'Not found');
-  return reply(200, resolveContentType(key), bytes);
+  // Keep captured bytes unchanged for integrity and visibility diagnostics,
+  // but never grant a historical JS asset executable MIME on this endpoint.
+  const type = resolveContentType(key.endsWith('/') ? key + 'index.html' : key);
+  return reply(200, type.startsWith('text/javascript') ? 'text/plain; charset=utf-8' : type, bytes);
 }
 
 export async function startFreshServerAfterPortClose({

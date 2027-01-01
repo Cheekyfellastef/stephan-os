@@ -1113,3 +1113,39 @@ test('actual sync wrapper carries scoped Governor debt through fresh child evide
     if (!governorProven) assert.equal(result.blocker, 'PENDING_POST_SYNC_COMPLETION_COVERAGE_UNPROVEN');
   }
 });
+
+test('concurrent waiter cannot settle a source-only reader marker discovered by the canonical reader', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-obligation-fixture-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fixturePaths = { repoRoot: join(root, 'repo'), workspaceRoot: join(root, 'workspace') };
+  await mkdir(fixturePaths.repoRoot); await mkdir(join(fixturePaths.workspaceRoot, 'status'), { recursive: true });
+  const syncPath = join(fixturePaths.workspaceRoot, 'status', 'battle-bridge-github-sync-current.json');
+  const refreshPath = join(fixturePaths.workspaceRoot, 'status', 'post-sync-runtime-refresh-current.json');
+  await writeFile(syncPath, JSON.stringify({ schemaVersion: 'shared-agent-workspace-record.v1',
+    kind: 'stephanos.shared_workspace.status', statusId: 'battle-bridge-github-sync-current',
+    classification: 'SYNC_NO_CHANGE', localHeadBefore: B, remoteHeadObserved: B, pendingRefresh: null }));
+  await writeFile(refreshPath, JSON.stringify({ ...completedRefresh(), schemaVersion: 'shared-agent-workspace-record.v1',
+    kind: 'stephanos.shared_workspace.status', statusId: 'post-sync-runtime-refresh-current',
+    readerSourceInstall: { state: 'SOURCE_ONLY', liveVerified: false } }));
+  const before = await readFile(refreshPath);
+  const held = await readPendingPostSyncRefresh(fixturePaths);
+  assert.equal(held.ok, false); assert.equal(held.blocker, 'PENDING_POST_SYNC_READER_OBLIGATION_UNQUALIFIED');
+  const calls = { pending: 0, sync: 0, refresh: 0, sleep: 0, repair: 0, mailbox: 0, discovery: 0 };
+  const result = await runBattleBridgeSyncAndRefresh({ paths: fixturePaths, expectedPaths: fixturePaths,
+    platform: 'win32', nowMs: () => 0, sleepFn: async () => { calls.sleep++; },
+    pendingReader: async () => ++calls.pending === 1
+      ? { ok: true, spans: [{ beforeHead: A, afterHead: B }], requiredTargetIds: [], completion: null }
+      : readPendingPostSyncRefresh(fixturePaths),
+    adapter: {
+      runSync() { calls.sync++; return { ok: true, result: noChange(B) }; },
+      runRefresh() { calls.refresh++; return { ok: true, result: { ok: false, blocker: 'POST_SYNC_REFRESH_ALREADY_RUNNING' } }; },
+      runMailboxPulse() { calls.mailbox++; return { ok: true }; },
+    },
+    controlPlaneReconciler() { calls.repair++; return { ok: true }; },
+    goalDiscoveryHeartbeat: async () => { calls.discovery++; return { ok: true }; },
+  });
+  assert.equal(result.ok, false); assert.equal(result.blocker, held.blocker);
+  assert.equal(calls.sync, 1); assert.equal(calls.refresh, 1); assert.equal(calls.pending, 2);
+  assert.equal(calls.repair + calls.mailbox + calls.discovery, 0);
+  assert.deepEqual(await readFile(refreshPath), before);
+});
