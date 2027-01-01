@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { types } from 'node:util';
 
 import {
   SHARED_WORKSPACE_RECORD_KINDS,
@@ -115,6 +116,18 @@ function workspaceSafeId(value) {
   const normalized = text(value);
   if (WORKSPACE_SAFE_ID.test(normalized)) return normalized;
   return safeId(normalized) ? `vr-correlation-${hash(normalized).slice(0, 24)}` : '';
+}
+
+function workspaceCorrelationId(input, questionId) {
+  if (!input || (typeof input !== 'object' && typeof input !== 'function')) return '';
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(input, 'correlationId');
+    if (!descriptor) return workspaceSafeId(questionId);
+    if (!Object.hasOwn(descriptor, 'value') || descriptor.get || descriptor.set) return '';
+    return workspaceSafeId(descriptor.value);
+  } catch {
+    return '';
+  }
 }
 
 function readOwnData(input, key) {
@@ -771,18 +784,22 @@ function validateWorkspaceAnswerForRequest(answer, request) {
   return Object.freeze({ valid: errors.length === 0, errors: Object.freeze(errors) });
 }
 
-function workspaceAnswerProofBinding(request, answer) {
-  const canonical = canonicalDataOnly({ request, answer });
+function workspaceAnswerProofBinding(request, answer, correlationId) {
+  if (!correlationId) return null;
+  const canonical = canonicalDataOnly({ request, answer, correlationId });
   if (canonical === INVALID_CANONICAL_VALUE) return null;
   return Object.freeze({
     schemaVersion: VR_RESEARCH_PARTICIPANT_QA_SCHEMA_VERSION,
     questionId: request.questionId,
     answerId: answer.answerId,
+    correlationId,
     answerHash: `sha256:${createHash('sha256').update(JSON.stringify(canonical)).digest('hex')}`,
   });
 }
 
 export function createVrResearchQaWorkspaceAnswerRecord(request = {}, answer = {}, input = {}) {
+  // Proxy metadata is not an ordinary owner-supplied options record. No traps or defaults.
+  if (types.isProxy(input)) input = null;
   const requestValidation = validateRequest(request);
   const normalizedRequest = requestValidation.normalized;
   const normalizedAnswer = normalizeWorkspaceAnswer(answer);
@@ -799,13 +816,13 @@ export function createVrResearchQaWorkspaceAnswerRecord(request = {}, answer = {
     : answerProofRefs.length > 0
       ? answerProofRefs
       : suppliedProofRefs;
+  const correlationId = workspaceCorrelationId(input, normalizedRequest.questionId);
   const proofBinding = requestValidation.valid && answerValidation.valid
-    ? workspaceAnswerProofBinding(normalizedRequest, normalizedAnswer)
+    ? workspaceAnswerProofBinding(normalizedRequest, normalizedAnswer, correlationId)
     : null;
   const proofRefs = verifyBoundProofRefs(candidateProofRefs, proofBinding, input)
     ? candidateProofRefs
     : [];
-  const correlationCandidate = readOwnData(input, 'correlationId');
   const validationOptions = readOwnData(input, 'validationOptions');
   const record = Object.freeze({
     schemaVersion: SHARED_WORKSPACE_RECORD_SCHEMA_VERSION,
@@ -814,7 +831,7 @@ export function createVrResearchQaWorkspaceAnswerRecord(request = {}, answer = {
     participantId: VR_RESEARCH_PARTICIPANT_ID,
     recipientParticipantId: normalizedRequest.askerParticipantId,
     timestampUtc: normalizedAnswer.answeredAtUtc,
-    correlationId: workspaceSafeId(correlationCandidate || normalizedRequest.questionId),
+    correlationId,
     relatedIssue: '#1723',
     proofRefs,
     channel: 'vr-research-qa',
