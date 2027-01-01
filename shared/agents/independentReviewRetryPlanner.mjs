@@ -51,15 +51,67 @@ function exactPullRequestBinding(run, pr) {
   ));
 }
 
-function exactCanonicalRun(run, { repository, workflowId, pr }) {
+function exactDynamicRunName(pr) {
+  return `stephanos-independent-review-pr-${positiveInteger(pr?.number)}-head-${text(pr?.headSha).toLowerCase()}-binding-legacy-pull-request-target`;
+}
+
+function exactRawFeatureIdentity(run, pr) {
+  return typeof run?.head_sha === 'string'
+    && FULL_SHA.test(run.head_sha)
+    && run.head_sha === text(pr?.headSha).toLowerCase()
+    && typeof run?.head_branch === 'string'
+    && run.head_branch === text(pr?.headRef);
+}
+
+function exactDynamicRunBinding(run, pr) {
+  const name = exactDynamicRunName(pr);
+  const bound = Array.isArray(run?.pull_requests) && run.pull_requests.length === 1
+    ? run.pull_requests[0] : null;
+  return run?.name === name
+    && run?.display_title === name
+    && exactRawFeatureIdentity(run, pr)
+    && bound?.number === positiveInteger(pr?.number)
+    && bound?.head?.ref === text(pr?.headRef)
+    && bound?.head?.sha === text(pr?.headSha).toLowerCase()
+    && bound?.base?.ref === 'main'
+    && bound?.base?.sha === text(pr?.baseSha).toLowerCase();
+}
+
+function exactCanonicalRunIdentity(run, { repository, workflowId, pr }) {
   return positiveInteger(run?.id) > 0
     && positiveInteger(run?.workflow_id) === workflowId
-    && text(run?.name) === INDEPENDENT_REVIEW_WORKFLOW_NAME
+    && typeof run?.name === 'string'
+    && (text(run.name) === INDEPENDENT_REVIEW_WORKFLOW_NAME || exactDynamicRunBinding(run, pr))
     && text(run?.path) === INDEPENDENT_REVIEW_WORKFLOW_PATH
     && text(run?.event) === 'pull_request_target'
     && normalizedRepository(run?.repository?.full_name) === normalizedRepository(repository)
-    && positiveInteger(run?.run_attempt) > 0
     && exactPullRequestBinding(run, pr);
+}
+
+function exactCanonicalRun(run, context) {
+  return exactCanonicalRunIdentity(run, context)
+    && Number.isSafeInteger(run?.run_attempt) && run.run_attempt > 0
+    && Number.isSafeInteger(run?.run_number) && run.run_number > 0;
+}
+
+// Detail hydration is an authority fence, not a retry or dispatch decision.
+// A contradictory response must not be discarded as a missing run.
+export function assertExactPullRequestTargetRunDetailV1(run, { expectedRunId, workflowId, repository, pr } = {}) {
+  if (!Number.isSafeInteger(expectedRunId) || expectedRunId <= 0
+    || run?.id !== expectedRunId
+    || !Number.isSafeInteger(workflowId) || workflowId <= 0
+    || run?.workflow_id !== workflowId
+    || !Number.isSafeInteger(run?.run_attempt) || run.run_attempt <= 0
+    || !Number.isSafeInteger(run?.run_number) || run.run_number <= 0
+    || run?.event !== 'pull_request_target'
+    || run?.path !== INDEPENDENT_REVIEW_WORKFLOW_PATH
+    || typeof run?.repository?.full_name !== 'string'
+    || normalizedRepository(run.repository.full_name) !== normalizedRepository(repository)
+    || !exactRawFeatureIdentity(run, pr)
+    || !exactCanonicalRun(run, { repository, workflowId, pr })) {
+    throw new Error('canonical pull_request_target run detail identity is unproven');
+  }
+  return run;
 }
 
 function compareRuns(left, right) {
@@ -119,10 +171,40 @@ export function planIndependentReviewRetry(input = {}) {
     });
   }
 
+  const context = { repository, workflowId, pr };
   const exactRuns = (Array.isArray(input.runs) ? input.runs : [])
-    .filter((run) => exactCanonicalRun(run, { repository, workflowId, pr }))
-    .sort(compareRuns);
-  const run = exactRuns.at(-1) || null;
+    .filter((run) => exactCanonicalRunIdentity(run, context));
+  // An exact identity with incomplete or contradictory run chronology is
+  // not a missing run. Suppress both retry and missing-run launch decisions.
+  const heldAttempt = () => Object.freeze({
+    ...base,
+    decision: INDEPENDENT_REVIEW_RETRY_DECISION.INVALID_INPUT,
+    reason: 'exact canonical review run attempt evidence is missing or contradictory',
+  });
+  const byRunId = new Map();
+  const runNumberOwners = new Map();
+  for (const candidate of exactRuns) {
+    if (!exactCanonicalRun(candidate, context)) return heldAttempt();
+    const id = positiveInteger(candidate.id);
+    const attempt = candidate.run_attempt;
+    const runNumber = candidate.run_number;
+    const owner = runNumberOwners.get(runNumber);
+    if (owner !== undefined && owner !== id) return heldAttempt();
+    runNumberOwners.set(runNumber, id);
+    let group = byRunId.get(id);
+    if (!group) {
+      group = { runNumber, latest: candidate, attempts: new Map() };
+      byRunId.set(id, group);
+    } else if (group.runNumber !== runNumber) return heldAttempt();
+    const previous = group.attempts.get(attempt);
+    if (previous && (text(previous.status).toLowerCase() !== text(candidate.status).toLowerCase()
+      || text(previous.conclusion).toLowerCase() !== text(candidate.conclusion).toLowerCase()
+      || text(previous.created_at) !== text(candidate.created_at)
+      || previous.name !== candidate.name)) return heldAttempt();
+    if (!previous) group.attempts.set(attempt, candidate);
+    if (attempt > group.latest.run_attempt) group.latest = candidate;
+  }
+  const run = [...byRunId.values()].map(group => group.latest).sort(compareRuns).at(-1) || null;
   if (!run) {
     return Object.freeze({
       ...base,

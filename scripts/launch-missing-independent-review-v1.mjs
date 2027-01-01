@@ -15,6 +15,7 @@ import {
   INDEPENDENT_REVIEW_POST_SPECIALIST_MAX_RUN_ATTEMPT,
   INDEPENDENT_REVIEW_RETRY_DECISION,
   planIndependentReviewRetry,
+  assertExactPullRequestTargetRunDetailV1,
 } from '../shared/agents/independentReviewRetryPlanner.mjs';
 import {
   buildIndependentReviewRunQueryV1,
@@ -280,7 +281,11 @@ async function loadPullRequestTargetRuns(owner, repo, workflowId, pr, token) {
   });
   const rows = [];
   for (const candidate of candidates.slice(0, 20)) {
-    rows.push(mapRun(await githubRequest(`/repos/${owner}/${repo}/actions/runs/${positiveInteger(candidate.id)}`, { token })));
+    const expectedRunId = positiveInteger(candidate.id);
+    const raw = await githubRequest(`/repos/${owner}/${repo}/actions/runs/${expectedRunId}`, { token });
+    rows.push(mapRun(assertExactPullRequestTargetRunDetailV1(raw, {
+      expectedRunId, workflowId, repository: `${owner}/${repo}`, pr,
+    })));
   }
   return rows;
 }
