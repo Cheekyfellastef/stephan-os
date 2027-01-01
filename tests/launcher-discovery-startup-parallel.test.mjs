@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { discoverApps } from '../system/apps/app_discovery.js';
+import { discoverApps, loadLauncherDefinitionImports } from '../system/apps/app_discovery.js';
 import { createStartupTimingObserver, renderStartupTimingSummary } from '../shared/runtime/startupLaunchDiagnostics.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -296,4 +296,115 @@ test('optional timing row preserves missing and invalid marks, fallback and unob
     assert.equal(invalid.summary.repairAuthority, false);
     assert.match(invalid.text, /HTML response unknown · module entry observed unknown · discovery unknown · first tile renderer completed unknown · settled unknown · visible settle gate unknown · UNKNOWN\. Not interaction proof\./);
   }
+});
+
+/** Inert module-read controls for the actual root import block; no runtime startup. */
+const independentDefinitionPaths = [
+  './system/core/system_state.js', './system/core/service_registry.js',
+  './system/ui_renderer.js', './system/tasks/task_queue.js',
+  './system/tasks/task_scheduler.js', './system/agents/agent_registry.js',
+  './system/agents/agent_runtime.js', './system/agents/sample_agent.js',
+];
+const independentDefinitionNames = [
+  'createSystemState', 'createServiceRegistry', 'createUIRenderer',
+  'createTaskQueue', 'createTaskScheduler', 'createAgentRegistry',
+  'createAgentRuntime', 'sampleAgent',
+];
+const independentDefinitionLoaderKeys = [
+  'systemState', 'serviceRegistry', 'uiRenderer', 'taskQueue',
+  'taskScheduler', 'agentRegistry', 'agentRuntime', 'sampleAgent',
+];
+async function executeLauncherDefinitionImports(load) {
+  const loaders = Object.fromEntries(independentDefinitionLoaderKeys.map((key, index) => [
+    key, () => load(independentDefinitionPaths[index]),
+  ]));
+  const definitions = await loadLauncherDefinitionImports(loaders);
+  return Object.fromEntries(independentDefinitionNames.map((name, index) => [name, definitions[index][name]]));
+}
+function independentDefinitionFixture() {
+  const calls = [], controls = new Map();
+  let active = 0, maxActive = 0;
+  const load = path => {
+    const index = independentDefinitionPaths.indexOf(path);
+    assert.ok(index >= 0);
+    calls.push(path);
+    active++;
+    maxActive = Math.max(maxActive, active);
+    return new Promise((resolve, reject) => {
+      controls.set(path, {
+        resolve: () => { active--; resolve({ [independentDefinitionNames[index]]: path }); },
+        reject: error => { active--; reject(error); },
+      });
+    });
+  };
+  return { load, calls, controls, maxActive: () => maxActive };
+}
+const flushDefinitionMicrotasks = async () => {
+  for (let n = 0; n < 20; n++) await Promise.resolve();
+};
+test('pure definition imports overlap within bounds without crossing the UI import barrier', async () => {
+  const h = independentDefinitionFixture();
+  const result = executeLauncherDefinitionImports(h.load);
+  await flushDefinitionMicrotasks();
+  const [state, service, ui, ...leaves] = independentDefinitionPaths;
+  assert.deepEqual(h.calls, [state, service]);
+  h.controls.get(service).resolve();
+  await flushDefinitionMicrotasks();
+  assert.deepEqual(h.calls, [state, service]);
+  h.controls.get(state).resolve();
+  await flushDefinitionMicrotasks();
+  assert.deepEqual(h.calls, [state, service, ui]);
+  h.controls.get(ui).resolve();
+  await flushDefinitionMicrotasks();
+  assert.deepEqual(h.calls, independentDefinitionPaths);
+  assert.equal(h.maxActive(), 5);
+  for (const path of leaves.reverse()) h.controls.get(path).resolve();
+  assert.deepEqual(await result, Object.fromEntries(independentDefinitionNames.map((name, index) => [
+    name, independentDefinitionPaths[index],
+  ])));
+});
+test('pure definition import failure preserves first indexed rejection and does not cross the UI barrier', async () => {
+  const [state, service] = independentDefinitionPaths;
+  const first = new Error('first state failure');
+  const later = new Error('later service failure');
+  const h = independentDefinitionFixture();
+  const result = executeLauncherDefinitionImports(h.load).then(() => null, error => error);
+  await flushDefinitionMicrotasks();
+  assert.deepEqual(h.calls, [state, service]);
+  h.controls.get(service).reject(later);
+  await flushDefinitionMicrotasks();
+  assert.deepEqual(h.calls, [state, service]);
+  h.controls.get(state).reject(first);
+  assert.equal(await result, first);
+  assert.deepEqual(h.calls, [state, service]);
+});
+test('first pure definition rejection settles without waiting for an already-admitted slow peer', async () => {
+  const [state, service] = independentDefinitionPaths;
+  const first = new Error('first immediately');
+  const h = independentDefinitionFixture();
+  let observed = null;
+  const result = executeLauncherDefinitionImports(h.load).then(() => null, error => {
+    observed = error;
+    return error;
+  });
+  await flushDefinitionMicrotasks();
+  assert.deepEqual(h.calls, [state, service]);
+  h.controls.get(state).reject(first);
+  await flushDefinitionMicrotasks();
+  assert.equal(observed, first);
+  h.controls.get(service).reject(new Error('late already-admitted failure'));
+  await flushDefinitionMicrotasks();
+  assert.equal(await result, first);
+  assert.deepEqual(h.calls, [state, service]);
+});
+
+test('root uses exact explicit loader mapping and preserves existing initialization barrier', () => {
+  const source = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
+  assert.match(source, /import \{ discoverApps, loadLauncherDefinitionImports \} from "\.\/system\/apps\/app_discovery\.js"/);
+  const blockStart = source.indexOf('      await loadLauncherDefinitionImports({');
+  const blockEnd = source.indexOf('    const systemState = createSystemState();', blockStart);
+  assert.ok(blockStart > source.indexOf('} = await import("./system/module_loader.js")') && blockEnd > blockStart);
+  const block = source.slice(blockStart, blockEnd);
+  const mappings = [...block.matchAll(/(\w+): \(\) => import\("([^"]+)"\)/g)].map(match => [match[1], match[2]]);
+  assert.deepEqual(mappings, independentDefinitionLoaderKeys.map((key, index) => [key, independentDefinitionPaths[index]]));
 });

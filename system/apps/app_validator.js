@@ -413,16 +413,28 @@ async function validateEntryExists(path, issues) {
 }
 
 // These fixed, app-local HEAD checks only return existence booleans. Keep the
-// existing app/phase sequence and issue order; bound independent reads to four.
+// existing app/phase sequence and issue order; refill each of four independent
+// read slots when it settles, without waiting for unrelated slow reads.
 async function validateAssetPaths(values, pathFor, issueFor, issues) {
   const maxConcurrentReads = 4;
-  for (let index = 0; index < values.length; index += maxConcurrentReads) {
-    const batch = values.slice(index, index + maxConcurrentReads);
-    const exists = await Promise.all(batch.map(value => fileExists(pathFor(value))));
-    for (let offset = 0; offset < batch.length; offset++) {
-      if (!exists[offset]) {
-        issues.push(issueFor(batch[offset]));
-      }
+  const exists = new Array(values.length);
+  let nextIndex = 0;
+
+  async function worker() {
+    while (nextIndex < values.length) {
+      const index = nextIndex++;
+      exists[index] = await fileExists(pathFor(values[index]));
+    }
+  }
+
+  await Promise.all(Array.from(
+    { length: Math.min(maxConcurrentReads, values.length) },
+    () => worker()
+  ));
+
+  for (let index = 0; index < values.length; index++) {
+    if (!exists[index]) {
+      issues.push(issueFor(values[index]));
     }
   }
 }
