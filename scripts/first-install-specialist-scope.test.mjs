@@ -2246,12 +2246,12 @@ test('exact #3621 Seed Canopy canonical inventory source-only policy successor'+
   t.mock.method(Date,'now',()=>endMs);assert.equal(ready({}).valid,false,'exact scope expiry');
 });
 
-test('exact #3919 reviewer profile source-only policy successor'+' rejects all scope and custody widening',async t=>{
+test('exact #3919 fourteen-path reviewer commissioning pin source-only policy successor'+' rejects all scope and custody widening',async t=>{
   const target={
   "prNumber": 3919,
   "branch": "dot/1506-reader-refresh-evidence-preservation-20261231",
-  "sourceHead": "892df6e5dd1d3e6a1e627b7dab0748ff99bb0fca",
-  "qualificationBase": "5017de0d3cf53a406ebe2516a712799888749c53",
+  "sourceHead": "c5924d5fa524ffd42fb86d7645714ff9b1daa156",
+  "qualificationBase": "dfdfad773eb12645a37e3d47ea12fad9d4550dcb",
   "files": [
     "scripts/battle-bridge-github-sync-and-refresh.test.mjs",
     "scripts/battle-bridge-github-sync-executor.mjs",
@@ -2259,7 +2259,10 @@ test('exact #3919 reviewer profile source-only policy successor'+' rejects all s
     "scripts/battle-bridge-github-sync-policy.mjs",
     "scripts/battle-bridge-github-sync-policy.test.mjs",
     "scripts/battle-bridge-post-sync-refresh.test.mjs",
+    "scripts/prepare-reviewer-policy-pin.mjs",
     "scripts/sovereign-commander-reviewer-install.mjs",
+    "scripts/sovereign-reviewer-first-commissioning.mjs",
+    "scripts/sovereign-reviewer-first-commissioning.test.mjs",
     "scripts/tests/reviewer-first-install.test.mjs",
     "scripts/windows/confirm-sovereign-reviewer-first-install.ps1",
     "shared/agents/postSyncRuntimeRefreshCoordinator.mjs",
@@ -2268,13 +2271,13 @@ test('exact #3919 reviewer profile source-only policy successor'+' rejects all s
   "paths": [
     "scripts/windows/confirm-sovereign-reviewer-first-install.ps1"
   ],
-  "sourceTree": "4ac8f214c6f381e17a28f18374f039bec3ac61f2",
-  "qualificationTree": "18db80b4c0d91ef375bb483550090c3972108968",
+  "sourceTree": "150c8cdc6293590b1da7b1b3bd5bda5b3cb23e6e",
+  "qualificationTree": "42b92122b19aee47e99b83a1638d81e99cad4bda",
   "added": []
 };
   const other=readerInstallScope;
-  const startMs=Date.parse('2027-01-01T00:08:22Z');
-  const endMs=Date.parse('2027-01-02T00:08:22Z');
+  const startMs=Date.parse('2027-01-01T09:37:59Z');
+  const endMs=Date.parse('2027-01-02T09:37:59Z');
   const at=ms=>new Date(ms).toISOString();
   const requested=at(startMs+1000),answered=at(startMs+2000);
   t.mock.method(Date,'now',()=>startMs+3000);
@@ -2348,7 +2351,8 @@ test('exact #3919 reviewer profile source-only policy successor'+' rejects all s
   assert.equal(ready({comments:[owner,reply,{...owner,id:5,body:body.replace(sourceHead,target.sourceHead)}]}).valid,false);
   assert.deepEqual(ready({}).analysis.findings,[]);
   const original={...scope,sourceHead:target.sourceHead,baseSha:target.qualificationBase};
-  for(const oldHead of ['74e939a45cc1e67511f037783a763f9f2b494233','b20b4f14f3e0589a691755cadf3984899fd89eec']) assert.equal(firstInstallRequest({...original,sourceHead:oldHead}),null,'earlier source is not authorized');
+  for(const oldHead of ['74e939a45cc1e67511f037783a763f9f2b494233','b20b4f14f3e0589a691755cadf3984899fd89eec','892df6e5dd1d3e6a1e627b7dab0748ff99bb0fca','794f44d8c8c65942e0635d7d25f7c7b0f111ade0','425c76c249d934a17f1e94cee9339742361a8b1d','4045f67e4fe4f3de33dad565e074d8fc0286d89b']) assert.equal(firstInstallRequest({...original,sourceHead:oldHead}),null,'earlier source is not authorized');
+  assert.equal(firstInstallRequest({...original,files:original.files.filter(f=>!['scripts/prepare-reviewer-policy-pin.mjs','scripts/sovereign-reviewer-first-commissioning.mjs','scripts/sovereign-reviewer-first-commissioning.test.mjs'].includes(f.filename))}),null,'old eleven-path scope refuses');
   const originalBody=firstInstallRequest(original);
   assert.ok(originalBody?.includes('Head '+target.sourceHead));
   assert.equal(firstInstallRequest({...original,baseSha}),null);
@@ -2404,7 +2408,7 @@ test('exact #3919 reviewer profile source-only policy successor'+' rejects all s
   native.mode='100755';assert.equal(await prove({}),null,'wrong native file mode');native.mode='100644';
   base.parents=[...savedBaseParents,{sha:id()}];assert.equal(await prove({}),null,'two-parent policy base');base.parents=savedBaseParents;
   assert.equal(firstInstallRequest({...original,baseSha:'c'.repeat(40)}),null,'wrong original qualification base');
-  assert.equal(ready({comments:[{...owner,body:body.replace("#3919 one-time exact reviewer profile successor qualified Windows-authority specialist review.",'#3919 old source review.')},reply]}).valid,false,'old subject');
+  assert.equal(ready({comments:[{...owner,body:body.replace("#3919 one-time exact fourteen-path reviewer profile and commissioning pin successor qualified Windows-authority specialist review.",'#3919 one-time exact reviewer profile successor qualified Windows-authority specialist review.')},reply]}).valid,false,'old subject');
   assert.equal(ready({comments:[owner,{...reply,created_at:at(startMs-1000),updated_at:at(startMs-1000)}]}).valid,false,'reply earlier than owner');
   assert.equal(ready({comments:[owner,{...reply,updated_at:at(startMs+2500)}]}).valid,false,'edited App reply');
   assert.ok(await prove({}));
