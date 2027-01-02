@@ -79,11 +79,19 @@ export function mountVisualResearch(root,windowRef=globalThis.window) {
     } catch {clear('The local video could not be opened.');}
   }
   function metadata() {
-    if(!sourceCurrent())return;
+    if(!sourceCurrent()){if(blob)clear('Local video source changed. Reselect the evidence.');return;}
     const d=Math.floor(video.duration*1000);
-    if(!Number.isSafeInteger(d)||d<=0||d>MAX_DURATION_MS||!Number.isSafeInteger(video.videoWidth)
-      ||!Number.isSafeInteger(video.videoHeight)||video.videoWidth<=0||video.videoHeight<=0
-      ||video.videoWidth>8192||video.videoHeight>8192){clear('Local video exceeds the four-hour or 8192-pixel dimension limit, or metadata is unavailable.');return;}
+    if(!Number.isSafeInteger(d)||d<=0||d>MAX_DURATION_MS||!geometryReady()||video.readyState<1){clear('Local video exceeds the four-hour or 8192-pixel dimension limit, or metadata is unavailable.');return;}
+    if(durationMs!==null&&d!==durationMs){
+      const positionMs=timeMs();
+      if(!Number.isSafeInteger(positionMs)||positionMs<0||positionMs>d||samples.some(row=>row.timestampMs>d)){
+        clear('Revised local video duration excludes an observed position. Reselect the evidence.');return;
+      }
+      // Same consented file and blob: accept bounded metadata revisions but retire all in-flight evidence.
+      stopInterval('DURATION_REVISED');sampleEpoch++;pending=false;invalidateDraft();
+      try{video.pause();}catch{}
+      durationMs=d;status.textContent='Local video duration revised. Existing in-range samples retained; prepare a new draft after checking the visible evidence.';render();return;
+    }
     cancelMetadataTimeout();durationMs=d;status.textContent='Local video ready, muted. Pause and sample visible frames in increasing time order.';render();
   }
   function cancelSample() {stopInterval('SEEK_OR_VISIBILITY_CHANGED');sampleEpoch++;pending=false;invalidateDraft();render();}
@@ -242,7 +250,7 @@ export function mountVisualResearch(root,windowRef=globalThis.window) {
   for(const id of ['question','recipient','keywords'])for(const event of ['input','change'])get(id).addEventListener(event,()=>{invalidateDraft();render();});
   get('visual-clear').addEventListener('click',()=>clear());get('research-clear').addEventListener('click',()=>clear());
   video.addEventListener('loadedmetadata',metadata);video.addEventListener('loadeddata',render);
-  video.addEventListener('durationchange',()=>{if(durationMs!==null&&Math.floor(video.duration*1000)!==durationMs)clear('Local video duration changed. Reselect the evidence.');});
+  video.addEventListener('durationchange',()=>{if(blob&&durationMs!==null)metadata();});
   video.addEventListener('seeking',cancelSample);video.addEventListener('seeked',render);
   for(const event of ['timeupdate','play'])video.addEventListener(event,render);
   video.addEventListener('pause',()=>{if(interval)stopInterval(video.ended===true?'PLAYBACK_ENDED':'PLAYBACK_PAUSED');render();});
