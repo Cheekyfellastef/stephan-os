@@ -244,3 +244,114 @@ test('no admission verdict grants mutation, qualification, merge, runtime or spe
     });
   }
 });
+
+test('hosted and unclassified providers cannot pass sole critical routes', () => {
+  for (const provider of [PROVIDER_CLASS.CHATGPT_GITHUB, PROVIDER_CLASS.GITHUB_HOSTED, PROVIDER_CLASS.OTHER_NON_CODEX]) {
+    const result = evaluate({
+      dependency: dependency({ provider, qualifiedAlternatives: [] }),
+      parityRoutes: [],
+    });
+    assert.equal(result.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.BLOCK_NEW_EXTERNAL_ONLY_CRITICAL_PATH);
+    assert.equal(result.concentrationRiskVisible, true);
+    assert.deepEqual(result.selectedAlternativeRouteIds, []);
+  }
+});
+
+test('another hosted route cannot count as the local fallback', () => {
+  const result = evaluate({ dependency: dependency({ provider: PROVIDER_CLASS.CHATGPT_GITHUB }) });
+  assert.equal(result.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.BLOCK_NEW_EXTERNAL_ONLY_CRITICAL_PATH);
+  assert.deepEqual(result.selectedAlternativeRouteIds, []);
+});
+
+test('an existing locally qualified exact fallback can cover hosted optional use', () => {
+  const result = evaluate({
+    dependency: dependency({ provider: PROVIDER_CLASS.GITHUB_HOSTED, qualifiedAlternatives: ['local-review-v1'] }),
+    parityRoutes: [route({ routeId: 'local-review-v1', provider: PROVIDER_CLASS.BATTLE_BRIDGE_FIXED })],
+  });
+  assert.equal(result.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.PASS_EXISTING_QUALIFIED_PARITY);
+  assert.deepEqual(result.selectedAlternativeRouteIds, ['local-review-v1']);
+  assert.equal(result.authorityBoundary.dispatchAllowed, false);
+});
+
+test('a truly external publication step stays isolated, not locally certified', () => {
+  const result = evaluate({
+    dependency: dependency({
+      provider: PROVIDER_CLASS.GITHUB_HOSTED,
+      mode: PROVIDER_DEPENDENCY_MODE.HARD_EXTERNAL_BOUNDARY_WITH_UNRELATED_WORK_ISOLATION,
+      qualifiedAlternatives: [],
+      failureBehaviour: 'CAPABILITY_BLOCKED_ONLY',
+      hardExternalBoundaryReason: 'Publishing to GitHub requires an available GitHub endpoint.',
+    }),
+    parityRoutes: [],
+  });
+  assert.equal(result.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.PASS_PROVIDER_INDEPENDENT);
+  assert.equal(result.hardExternalBoundary, true);
+  assert.equal(result.concentrationRiskVisible, true);
+});
+
+test('duplicate exact parity route IDs are ambiguous regardless of order or identical contents', () => {
+  const portable = route({ routeId: 'dot-portable', provider: PROVIDER_CLASS.OTHER_NON_CODEX });
+  const incompatible = route({ routeId: 'dot-portable', provider: PROVIDER_CLASS.OTHER_NON_CODEX, taskClass: 'NATIVE_WINDOWS_EXECUTION' });
+  const requested = dependency({ qualifiedAlternatives: ['dot-portable'] });
+  const padded = { ...portable, routeId: ' dot-portable ' };
+  for (const parityRoutes of [[incompatible, portable], [portable, incompatible], [portable, portable], [padded, portable], [portable, padded]]) {
+    const result = evaluate({ dependency: requested, parityRoutes });
+    assert.equal(result.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.BLOCK_PROVIDER_DEPENDENCY_AMBIGUOUS);
+    assert.deepEqual(result.selectedAlternativeRouteIds, []);
+    assert.deepEqual(result.blockers, ['provider-dependency-or-parity-evidence-invalid']);
+    assert.ok(Object.values(result.authorityBoundary).every(value => value === false));
+  }
+  const unique = evaluate({ dependency: requested, parityRoutes: [portable, { ...incompatible, routeId: 'distinct-native' }] });
+  assert.equal(unique.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.PASS_EXISTING_QUALIFIED_PARITY);
+  assert.deepEqual(unique.selectedAlternativeRouteIds, ['dot-portable']);
+  assert.ok(Object.values(unique.authorityBoundary).every(value => value === false));
+});
+
+
+test('plain-data validation precedes every diagnostic and indexed proof read', () => {
+  const local = () => route({ routeId: 'local-review-v1', provider: PROVIDER_CLASS.BATTLE_BRIDGE_FIXED });
+  const input = () => ({
+    nowUtc: NOW,
+    dependency: dependency({ provider: PROVIDER_CLASS.GITHUB_HOSTED, qualifiedAlternatives: ['local-review-v1'] }),
+    parityRoutes: [local()], retiringRouteIds: [], exception: null,
+  });
+  const cases = [
+    [x => x, 'dependency', x => x.dependency],
+    [x => x, 'nowUtc', x => x.nowUtc],
+    [x => x.dependency, 'providerDependencyId', x => x.dependency.providerDependencyId],
+    [x => x.dependency, 'capabilityClass', x => x.dependency.capabilityClass],
+    [x => x.dependency, 'provider', x => x.dependency.provider],
+    [x => x.dependency, 'mode', x => x.dependency.mode],
+    [x => x.parityRoutes[0].proofRefs, '0', x => x.parityRoutes[0].proofRefs[0]],
+    [x => x.parityRoutes, '0', x => x.parityRoutes[0]],
+    [x => x.parityRoutes[0].proofRefs, 'map', () => Array.prototype.map],
+    [x => x.parityRoutes, Symbol.iterator, () => Array.prototype[Symbol.iterator]],
+    [x => x.dependency, Symbol('private'), () => 'hidden'],
+  ];
+  const observed = [];
+  for (const [target, key, value] of cases) {
+    const x = input();
+    let reads = 0;
+    const captured = value(x);
+    Object.defineProperty(target(x), key, { enumerable: true, configurable: true, get() { reads += 1; return captured; } });
+    try {
+      const result = evaluateProviderIndependenceAdmissionV1(x);
+      observed.push({ key: String(key), verdict: result.finalVerdict, reads, diagnostic: [
+        result.providerDependencyId, result.capabilityClass, result.provider, result.mode, result.evaluatedAtUtc,
+      ], noAuthority: Object.values(result.authorityBoundary).every(v => v === false) });
+    } catch {
+      observed.push({ key: String(key), verdict: 'THREW', reads });
+    }
+  }
+  assert.deepEqual(observed, cases.map(([, key]) => ({
+    key: String(key), verdict: PROVIDER_INDEPENDENCE_VERDICT.BLOCK_PROVIDER_DEPENDENCY_AMBIGUOUS, reads: 0,
+    diagnostic: ['', '', '', '', ''], noAuthority: true,
+  })));
+  const valid = evaluateProviderIndependenceAdmissionV1(input());
+  assert.equal(valid.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.PASS_EXISTING_QUALIFIED_PARITY);
+  assert.equal(valid.provider, PROVIDER_CLASS.GITHUB_HOSTED);
+  assert.equal(valid.providerDependencyId, 'exact-head-review-provider');
+  assert.equal(valid.evaluatedAtUtc, NOW);
+  assert.deepEqual(valid.selectedAlternativeRouteIds, ['local-review-v1']);
+  assert.ok(Object.values(valid.authorityBoundary).every(v => v === false));
+});

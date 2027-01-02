@@ -5,6 +5,7 @@ export const PROVIDER_INDEPENDENCE_VERDICT = Object.freeze({
   PASS_OPTIONAL_CODEX_SPECIALIST: 'PASS_OPTIONAL_CODEX_SPECIALIST',
   PASS_EXISTING_QUALIFIED_PARITY: 'PASS_EXISTING_QUALIFIED_PARITY',
   BLOCK_NEW_CODEX_ONLY_CRITICAL_PATH: 'BLOCK_NEW_CODEX_ONLY_CRITICAL_PATH',
+  BLOCK_NEW_EXTERNAL_ONLY_CRITICAL_PATH: 'BLOCK_NEW_EXTERNAL_ONLY_CRITICAL_PATH',
   BLOCK_FALLBACK_REMOVED_WITHOUT_REPLACEMENT: 'BLOCK_FALLBACK_REMOVED_WITHOUT_REPLACEMENT',
   BLOCK_DECLARED_FALLBACK_UNQUALIFIED: 'BLOCK_DECLARED_FALLBACK_UNQUALIFIED',
   BLOCK_PORTABLE_CHECKPOINT_MISSING: 'BLOCK_PORTABLE_CHECKPOINT_MISSING',
@@ -40,6 +41,14 @@ const CONTRACT_ID = /^[a-z0-9][a-z0-9._:-]{2,180}$/i;
 const PROVIDERS = new Set(Object.values(PROVIDER_CLASS));
 const MODES = new Set(Object.values(PROVIDER_DEPENDENCY_MODE));
 const CODEX_LIKE = new Set([PROVIDER_CLASS.CODEX, PROVIDER_CLASS.WORK_AGENTIC]);
+const HOSTED_OR_UNKNOWN = new Set([
+  PROVIDER_CLASS.CHATGPT_GITHUB, PROVIDER_CLASS.GITHUB_HOSTED, PROVIDER_CLASS.OTHER_NON_CODEX,
+]);
+// A generic provider label or an OpenClaw/Forge execution receipt can prove
+// non-Codex routing, but does not prove a host-local execution dependency.
+// Until richer proof is available, only the explicit fixed local lane is
+// representable here as a qualified fallback for one of these dependencies.
+const PROVEN_LOCAL_ROUTE_CLASSES = new Set([PROVIDER_CLASS.BATTLE_BRIDGE_FIXED]);
 const CRITICALITY = new Set(['NONE', 'OPTIONAL', 'CRITICAL_PATH']);
 const QUALIFICATION = new Set(['PRODUCTION_ELIGIBLE', 'QUALIFIED_FOR_TASK_CLASS']);
 const FAILURE_BEHAVIOUR = new Set(['ROUTE_AROUND_PROVIDER', 'CAPABILITY_BLOCKED_ONLY', 'UNRELATED_WORK_CONTINUES']);
@@ -121,15 +130,22 @@ function isPlainData(value, depth = 0, budget = { count: 0 }) {
   if (typeof value === 'number') return Number.isFinite(value);
   if (Array.isArray(value)) {
     if (Object.getPrototypeOf(value) !== Array.prototype || value.length > 64) return false;
+    // Plain serialized arrays have only length and dense own indexed data.
+    // Reject custom getters/iterators before any element or method is read.
+    if (Reflect.ownKeys(value).length !== value.length + 1) return false;
     for (let index = 0; index < value.length; index += 1) {
-      if (!Object.prototype.hasOwnProperty.call(value, index) || !isPlainData(value[index], depth + 1, budget)) return false;
+      const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      if (!descriptor || !Object.hasOwn(descriptor, 'value')
+        || !isPlainData(descriptor.value, depth + 1, budget)) return false;
     }
     return true;
   }
   if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return false;
   const descriptors = Object.getOwnPropertyDescriptors(value);
-  for (const [key, descriptor] of Object.entries(descriptors)) {
-    if (!('value' in descriptor) || ['__proto__', 'prototype', 'constructor'].includes(key)) return false;
+  for (const key of Reflect.ownKeys(descriptors)) {
+    const descriptor = descriptors[key];
+    if (typeof key !== 'string' || !Object.hasOwn(descriptor, 'value')
+      || ['__proto__', 'prototype', 'constructor'].includes(key)) return false;
     if (!isPlainData(descriptor.value, depth + 1, budget)) return false;
   }
   return true;
@@ -208,11 +224,11 @@ function validateException(exception, nowMs) {
 export function evaluateProviderIndependenceAdmissionV1(input = {}) {
   const base = {
     schemaVersion: PROVIDER_INDEPENDENCE_ADMISSION_GATE_SCHEMA,
-    providerDependencyId: text(input?.dependency?.providerDependencyId, 181),
-    capabilityClass: text(input?.dependency?.capabilityClass, 181),
-    provider: text(input?.dependency?.provider, 80),
-    mode: text(input?.dependency?.mode, 120),
-    evaluatedAtUtc: text(input?.nowUtc, 80),
+    providerDependencyId: '',
+    capabilityClass: '',
+    provider: '',
+    mode: '',
+    evaluatedAtUtc: '',
     selectedAlternativeRouteIds: Object.freeze([]),
     concentrationRiskVisible: false,
   };
@@ -223,8 +239,17 @@ export function evaluateProviderIndependenceAdmissionV1(input = {}) {
     return result(base, PROVIDER_INDEPENDENCE_VERDICT.BLOCK_PROVIDER_DEPENDENCY_AMBIGUOUS, ['provider-dependency-envelope-invalid']);
   }
 
-  const nowMs = timestamp(input.nowUtc);
   const dependency = input.dependency;
+  // Diagnostic identity is selected only after the complete plain-data envelope
+  // has rejected accessors. Invalid evidence cannot supply diagnostic IDs.
+  Object.assign(base, {
+    providerDependencyId: text(dependency.providerDependencyId, 181),
+    capabilityClass: text(dependency.capabilityClass, 181),
+    provider: text(dependency.provider, 80),
+    mode: text(dependency.mode, 120),
+    evaluatedAtUtc: text(input.nowUtc, 80),
+  });
+  const nowMs = timestamp(input.nowUtc);
   const qualifiedAlternatives = safeList(dependency.qualifiedAlternatives, { maximum: 16 });
   const parityProofRefs = safeList(dependency.parityProofRefs, { maximum: 16, refs: true });
   const retiringRouteIds = safeList(input.retiringRouteIds, { maximum: 16 });
@@ -250,7 +275,8 @@ export function evaluateProviderIndependenceAdmissionV1(input = {}) {
     && routes.length <= 32
     && retiringRouteIds !== null;
 
-  if (!identityValid || routes.some((route) => !validRoute(route))) {
+  if (!identityValid || routes.some((route) => !validRoute(route))
+    || new Set(routes.map(route => text(route.routeId, 181))).size !== routes.length) {
     return result(base, PROVIDER_INDEPENDENCE_VERDICT.BLOCK_PROVIDER_DEPENDENCY_AMBIGUOUS, ['provider-dependency-or-parity-evidence-invalid']);
   }
 
@@ -323,6 +349,19 @@ export function evaluateProviderIndependenceAdmissionV1(input = {}) {
     );
   }
 
+  if (critical && HOSTED_OR_UNKNOWN.has(dependency.provider)) {
+    const qualifiedLocalAlternatives = declaredQualifying.filter((route) => PROVEN_LOCAL_ROUTE_CLASSES.has(route.provider));
+    const localIds = Object.freeze(qualifiedLocalAlternatives.map((route) => route.routeId).sort());
+    const scoped = { ...base, selectedAlternativeRouteIds: localIds };
+    if (dependency.mode !== PROVIDER_DEPENDENCY_MODE.OPTIONAL_SPECIALIST_WITH_QUALIFIED_FALLBACK || localIds.length === 0) {
+      return result(
+        { ...scoped, concentrationRiskVisible: true },
+        PROVIDER_INDEPENDENCE_VERDICT.BLOCK_NEW_EXTERNAL_ONLY_CRITICAL_PATH,
+        ['critical-hosted-or-unclassified-provider-lacks-qualified-local-route'],
+      );
+    }
+    return result(scoped, PROVIDER_INDEPENDENCE_VERDICT.PASS_EXISTING_QUALIFIED_PARITY, []);
+  }
   if (codexLike && critical) {
     if (dependency.mode === PROVIDER_DEPENDENCY_MODE.CODEX_ONLY_CRITICAL_PATH) {
       return result(
