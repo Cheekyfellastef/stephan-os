@@ -17,7 +17,8 @@ import {
   projectIgnitionSettledRefreshEvidenceV1,
   reducePostSyncTargetFailureHistory as reduceTargetFailureHistory,
 } from './postSyncRuntimeRefreshCoordinator.mjs';
-import { collectPostSyncRefreshDebt, projectPostSyncSovereignRelayProof as projectSyncPolicyRelayProof }
+import { collectPostSyncRefreshDebt, projectPostSyncSovereignRelayProof as projectSyncPolicyRelayProof,
+  inspectPendingPostSyncRefreshDebt, inspectPostSyncRefreshCompletion }
   from '../../scripts/battle-bridge-github-sync-policy.mjs';
 import { getPostSyncOpenClawAdoptionScope } from './postSyncPluginSourceAdoptionV1.mjs';
 import { refreshStephanosUi4173, waitForExactHeadProof } from '../../scripts/refresh-stephanos-ui-4173.mjs';
@@ -3722,9 +3723,6 @@ test('ignition cannot discard uncommissioned reader evidence from a generic sett
     assert.equal(projectIgnitionSettledRefreshEvidenceV1({ ...witness, syncStatusRecord: { ...sync, [key]: true } }, B), null);
   }
 });
-
-import { inspectPendingPostSyncRefreshDebt, inspectPostSyncRefreshCompletion }
-  from '../../scripts/battle-bridge-github-sync-policy.mjs';
 
 test('the exact private reader release lock is recognized but never generic Gateway-adopted', async () => {
   const lock = 'scripts/windows/openclaw-reader-release-v1.lock';
