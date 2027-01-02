@@ -703,3 +703,109 @@ test('a captured fanout port still checks live adapter authority for every recip
   assert(result.recipientResults.every(x=>x.status==='unbound'&&x.reason==='BINDING_NO_LONGER_CURRENT'));
   assert.deepEqual(await readdir(join(p,'receipts')),[]);
 });
+
+test('canonical identity preparation never invokes metadata or semantic accessors',()=>{
+  const payload=delivery.buildAutoReplyPayload({body:'Synthetic result'});
+  const request={source,destination:destination(),payload};
+  const expected=delivery.deriveAutoReplyIdentityV1(request);
+  let reads=0;
+  const ignored={};
+  Object.defineProperty(ignored,'label',{enumerable:true,get(){
+    reads++; ignored.requestId='mutated-request'; return 'ignored';
+  }});
+  Object.assign(ignored,source);
+  assert.deepEqual(delivery.deriveAutoReplyIdentityV1({...request,source:ignored}),expected);
+  assert.equal(reads,0);
+  const withGetter=(record,key)=>{
+    const changed={...record};
+    Object.defineProperty(changed,key,{enumerable:true,get(){reads++; return record[key];}});
+    return changed;
+  };
+  for(const candidate of [
+    {...request,source:withGetter(source,'requestId')},
+    {...request,destination:withGetter(request.destination,'conversationRef')},
+    {...request,payload:{...payload,content:withGetter(payload.content,'body')}},
+    withGetter(request,'source'),
+  ]) assert.throws(()=>delivery.deriveAutoReplyIdentityV1(candidate));
+  assert.equal(reads,0);
+  const hidden={...payload.content};
+  Object.defineProperty(hidden,'unexpected',{value:true,enumerable:false});
+  assert.throws(()=>delivery.deriveAutoReplyIdentityV1({...request,payload:{...payload,content:hidden}}));
+  assert.throws(()=>delivery.deriveAutoReplyIdentityV1({...request,payload:{...payload,[Symbol('unexpected')]:true}}));
+  const proxy=new Proxy(source,{get(){reads++;return undefined},getPrototypeOf(){reads++;return null}});
+  assert.throws(()=>delivery.deriveAutoReplyIdentityV1({...request,source:proxy}));
+  assert.equal(reads,0);
+  assert.equal(delivery.deriveAutoReplyIdentityV1({...request,payload:delivery.buildAutoReplyPayload({body:'Changed'})}).effectId,
+    expected.effectId);
+  assert.notEqual(delivery.deriveAutoReplyIdentityV1({...request,destination:destination({conversationRef:'distinct-thread'})}).effectId,
+    expected.effectId);
+});
+
+test('host option getter cannot substitute another source before qualification',async()=>{
+  const payload=delivery.buildAutoReplyPayload({body:'Synthetic result'});
+  const original={...source};
+  const request={source:original,destination:destination(),payload};
+  const expected=delivery.deriveAutoReplyIdentityV1(request);
+  let reads=0, qualified=0, sent=0, observed;
+  Object.defineProperty(request,'workspaceRoot',{enumerable:true,get(){
+    reads++;original.requestId='mutated-request';return '/synthetic-unused';
+  }});
+  request.recipientAdapter={
+    qualify:async ({identity})=>{qualified++;observed=identity;return null;},
+    isCurrent:async()=>false,send:async()=>{sent++;throw Error('no send')},
+    readAcknowledgement:async()=>{throw Error('no readback')},
+  };
+  const result=await delivery.deliverToSingleRecipient(request);
+  assert.equal(result.recipientAcknowledged,false);
+  assert.equal(sent,0);
+  assert.equal(reads,0);
+  assert.equal(qualified,0);
+  assert.equal(observed,undefined);
+});
+
+test('every delivery entry captures host options and recipient methods without getters',async()=>{
+  let reads=0,qualifies=0,sends=0;
+  const baseSource={...source};
+  const ordinary={source:baseSource,workspaceRoot:'/synthetic-unused',recipientAdapter:{
+    qualify:async()=>{qualifies++; return null;},isCurrent:async()=>false,
+    send:async()=>{sends++;throw Error('no send')},readAcknowledgement:async()=>{throw Error('no readback')},
+  },targetChannel:'dot',body:'Synthetic result',config:{destinations:{dot:destination()}},};
+  const withGetter=(record,key)=>{
+    const changed={...record};
+    Object.defineProperty(changed,key,{enumerable:true,get(){reads++;return record[key];}});
+    return changed;
+  };
+  for(const candidate of [
+    withGetter(ordinary,'source'),withGetter(ordinary,'config'),withGetter(ordinary,'body'),
+    {...ordinary,config:withGetter(ordinary.config,'destinations')},
+    {...ordinary,config:{destinations:withGetter(ordinary.config.destinations,'dot')}},
+    {...ordinary,recipientAdapter:withGetter(ordinary.recipientAdapter,'qualify')},
+  ]){
+    const a=await delivery.orchestrateAutoReplyDelivery(candidate);
+    const b=await delivery.orchestrateMultiRecipientDelivery(candidate);
+    assert.equal(a.recipientAcknowledged,false);assert.equal(b.recipientAcknowledged,false);
+  }
+  const proxied={...ordinary,recipientAdapter:new Proxy(ordinary.recipientAdapter,{get(){reads++;throw Error('unexpected');}})};
+  assert.equal((await delivery.orchestrateAutoReplyDelivery(proxied)).recipientAcknowledged,false);
+  assert.equal(reads,0);assert.equal(qualifies,0);assert.equal(sends,0);
+  assert.equal((await delivery.orchestrateAutoReplyDelivery(ordinary)).recipientAcknowledged,false);
+  assert.equal((await delivery.orchestrateMultiRecipientDelivery(ordinary)).recipientAcknowledged,false);
+  assert.equal(qualifies,2);assert.equal(sends,0);
+});
+
+test('capturing an exact owner callable never reads its function metadata',async()=>{
+  const original={...source};
+  const request={source:original,destination:destination(),payload:delivery.buildAutoReplyPayload({body:'Synthetic'}),
+    workspaceRoot:'/synthetic-unused'};
+  const expected=delivery.deriveAutoReplyIdentityV1(request);
+  let reads=0,calls=0,send=0;
+  function qualify({identity}){
+    assert.equal(this,request.recipientAdapter);calls++;assert.deepEqual(identity,expected);return null;
+  }
+  for(const field of ['name','length'])Object.defineProperty(qualify,field,{configurable:true,get(){
+    reads++;original.requestId='mutated-request';return field==='name'?'mutated':1;
+  }});
+  request.recipientAdapter={qualify,isCurrent:async()=>false,send:async()=>{send++;throw Error('no send')},readAcknowledgement:async()=>{throw Error('no readback')}};
+  assert.equal((await delivery.deliverToSingleRecipient(request)).recipientAcknowledged,false);
+  assert.equal(reads,0);assert.equal(calls,1);assert.equal(send,0);
+});
