@@ -254,3 +254,25 @@ test('repeated incomplete channel identity cannot become verified while unique l
   assert.equal(choose([incomplete, incomplete, other]).videoId, alternate);
   assert.equal(choose([other, incomplete, incomplete]).videoId, alternate);
 });
+
+
+test('public YouTube renderer IDs must be exact primitive identities without aliases', () => {
+  const id="AAAAAAAAAAA",alt="BBBBBBBBBBB",numberId="12345678901",title="Synthetic Artist Song Official Audio",channel="Synthetic Artist Topic";
+  const row=(videoId,t=title,c=channel)=>({videoRenderer:{videoId,title:{simpleText:t},ownerText:{simpleText:c},ownerBadges:[{metadataBadgeRenderer:{style:"BADGE_STYLE_TYPE_VERIFIED_ARTIST"}}]}});
+  const ids=rows=>parseYouTubeSearchHtml("ytInitialData = "+JSON.stringify({contents:rows})).map(x=>x.videoId);
+  const tests=[];
+  const check=(name,rows,expected)=>{let actual=ids(rows);tests.push({name,pass:JSON.stringify(actual)===JSON.stringify(expected),actual,expected})};
+  for(const [name,value] of [["number",12345678901],["array",[id]],["nested array",[[id]]],["padded"," "+id+" "],["tab alias",id+"\t"],["newline alias",id+"\n"],["empty",""],["null",null],["object",{id}],["missing",undefined],["boolean",true],["wrong length",id+"A"]])check(name,[row(value)],[]);
+  check("canonical id",[row(id)],[id]);
+  check("canonical numeric string",[row(numberId)],[numberId]);
+  check("identical complete duplicate",[row(id),row(id)],[id]);
+  check("conflicting title both order1",[row(id),row(id,"Other")],[]);
+  check("conflicting title both order2",[row(id,"Other"),row(id)],[]);
+  check("malformed alias neither admits nor poisons good1",[row([id],"Other"),row(id)],[id]);
+  check("malformed alias neither admits nor poisons good2",[row(id),row([id],"Other")],[id]);
+  check("malformed canonical-looking alias + distinct valid",[row(" "+id),row(alt)],[alt]);
+  check("conflicting valid duplicate plus independent",[row(id),row(id,"Other"),row(alt)],[alt]);
+  check("incomplete channel unique preserved",[row(id,title,"")],[id]);
+  check("incomplete duplicate hold",[row(id,title,""),row(id,title,"")],[]);
+  for(const result of tests) assert.deepEqual(result.actual,result.expected,result.name);
+});

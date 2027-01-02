@@ -970,3 +970,87 @@ test('native reconciliation checks the full observed page before terminal or pen
   for(const rows of [[other('input'),user],[user,copyId(pickup,'input')],[other('pickup'),user,pickup]])
     assert.equal(await witness(rows,true),0);
 });
+
+
+test('native observation refuses malformed history rows without inventing a terminal or execution', async () => {
+  const {nativeExecutionObservation} = await import('./sharedWorkspaceEngineeringContinuationV1.mjs');
+  const runId = 'regular-chat-' + fingerprint([source.key,source.id,a.requestId]);
+  const body = 'Synthetic exact observation';
+  const facts = {target:source,requestId:a.requestId,instructionHash:fingerprint(body)};
+  const user = {role:'user',content:'ChatGPT bridge conversational message (request ' + encodeURIComponent(a.requestId) + '; no new operator approval).\n' + body,
+    __openclaw:{id:'input',idempotencyKey:runId+':user'}};
+  const pickup = {role:'assistant',provider:'ollama',stopReason:'toolUse',__openclaw:{runId,id:'pickup'},
+    content:[{type:'toolCall',id:'call',name:'fixture-tool'}]};
+  const execution = {role:'toolResult',isError:false,toolCallId:'call',toolName:'fixture-tool',__openclaw:{runId,id:'executed'}};
+  const final = {role:'assistant',provider:'ollama',stopReason:'stop',__openclaw:{runId,id:'answer'}};
+  const history = messages => ({sessionId:source.id,sessionKey:source.key,messages});
+  const observe = messages => nativeEngineeringObservation({...a,runId},history(messages));
+  const execute = messages => nativeExecutionObservation(facts,history(messages));
+  const valid = [user,pickup,execution,final];
+  assert.equal(observe(valid).messageId,'answer');
+  assert.equal(execute(valid).executionId,'executed');
+  assert.equal(observe([{role:'assistant'},...valid]).messageId,'answer');
+  assert.equal(execute([{role:'assistant'},...valid]).executionId,'executed');
+  for (const invalid of [null,undefined,0,'malformed',false,[]]) {
+    for (let index = 0; index <= valid.length; index++) {
+      const rows = [...valid.slice(0,index),invalid,...valid.slice(index)];
+      assert.equal(observe(rows),null);
+      assert.equal(execute(rows),null);
+    }
+  }
+  const sparse = [user,,pickup,execution,final];
+  assert.equal(observe(sparse),null);
+  assert.equal(execute(sparse),null);
+  let calls=0;
+  const accessor=[...valid];
+  Object.defineProperty(accessor,1,{get(){calls++;return pickup;}});
+  assert.equal(observe(accessor),null);
+  assert.equal(execute(accessor),null);
+  assert.equal(calls,0);
+});
+
+
+test('native observation snapshots plain legacy records and rejects hostile reachable history fields', async () => {
+  const {nativeExecutionObservation} = await import('./sharedWorkspaceEngineeringContinuationV1.mjs');
+  const runId='regular-chat-'+fingerprint([source.key,source.id,a.requestId]);
+  const body='Synthetic exact history';
+  const facts={target:source,requestId:a.requestId,instructionHash:fingerprint(body)};
+  const user={role:'user',content:'ChatGPT bridge conversational message (request '+encodeURIComponent(a.requestId)+'; no new operator approval).\n'+body,
+    __openclaw:{id:'input',idempotencyKey:runId+':user'}};
+  const pickup={role:'assistant',provider:'ollama',stopReason:'toolUse',__openclaw:{runId,id:'pickup'},
+    content:[{type:'toolCall',id:'call',name:'fixture-tool'}]};
+  const execution={role:'toolResult',isError:false,toolCallId:'call',toolName:'fixture-tool',__openclaw:{runId,id:'executed'}};
+  const final={role:'assistant',provider:'ollama',stopReason:'stop',__openclaw:{runId,id:'answer'}};
+  const rows=[user,pickup,execution,final];
+  const record=fields=>Object.assign(Object.create(null),fields);
+  const wrap=messages=>({sessionId:source.id,sessionKey:source.key,messages});
+  const observe=history=>nativeEngineeringObservation({...a,runId},history);
+  const execute=history=>nativeExecutionObservation(facts,history);
+  const nullProtoRows=rows.map(row=>record({...row,__openclaw:record(row.__openclaw),
+    ...(Array.isArray(row.content)?{content:row.content.map(record)}:{})}));
+  assert.equal(observe(record(wrap([record({role:'assistant'}),...nullProtoRows]))).messageId,'answer');
+  assert.equal(execute(record(wrap([record({role:'assistant'}),...nullProtoRows]))).executionId,'executed');
+  let traps=0;
+  const getter=(object,key)=>Object.defineProperty({...object},key,{enumerable:true,get(){traps++;return object[key];}});
+  const proxy=value=>new Proxy(value,{get(){traps++;throw Error('get');},getPrototypeOf(){traps++;throw Error('prototype');},
+    ownKeys(){traps++;throw Error('keys');},getOwnPropertyDescriptor(){traps++;throw Error('descriptor');}});
+  const replace=(index,value)=>rows.map((row,i)=>i===index?value:row);
+  const custom=[...rows];custom.filter=()=>{traps++;return rows;};
+  const inherited=[...rows];Object.setPrototypeOf(inherited,Object.create(Array.prototype));
+  const content=[...pickup.content];content.some=()=>{traps++;return true;};
+  const customContent={...pickup,content};
+  const revoked=Proxy.revocable(rows,{});revoked.revoke();
+  const bad=[getter(wrap(rows),'messages'),getter(wrap(rows),'sessionId'),proxy(wrap(rows)),
+    wrap(custom),wrap(inherited),wrap(proxy(rows)),wrap(revoked.proxy),
+    wrap(replace(0,getter(user,'role'))),wrap(replace(0,Object.assign(Object.create({role:'user'}),user))),
+    wrap(replace(0,getter(user,'__openclaw'))),wrap(replace(0,{...user,__openclaw:getter(user.__openclaw,'idempotencyKey')})),
+    wrap(replace(0,{...user,__openclaw:proxy(user.__openclaw)})),wrap(replace(1,proxy(pickup))),
+    wrap(replace(1,getter(pickup,'content'))),wrap(replace(1,customContent)),
+    wrap(replace(1,{...pickup,content:proxy(pickup.content)})),
+    wrap(replace(1,{...pickup,content:[getter(pickup.content[0],'id')]})),
+    wrap(replace(1,{...pickup,content:[proxy(pickup.content[0])]})),
+    wrap(replace(1,{...pickup,content:[null]})),
+    wrap(replace(2,getter(execution,'isError'))),wrap(replace(3,getter(final,'stopReason')))];
+  for(const history of bad){assert.equal(observe(history),null);assert.equal(execute(history),null);}
+  assert.equal(traps,0);
+});

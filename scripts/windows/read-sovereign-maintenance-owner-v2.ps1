@@ -164,7 +164,7 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
 			$tailCode = [Stephanos.ReadOnlyCanonicalNodeIdentityV1]::ObserveTailscale(
 				[uint32]$tailPid, [long]$tail[0].CreationDate.ToUniversalTime().Ticks)
 			if ($tailCode -cne '') {
-				# No service observation may turn a denied handle into an owner.
+				# Denial stays held.
 				switch -CaseSensitive ($tailCode) {
 					'OWNER_PROCESS_BIRTH_UNAVAILABLE' { throw 'OWNER_TAILNET_PROCESS_BIRTH_UNAVAILABLE' }
 					'OWNER_NATIVE_ACCESS_DENIED' {
@@ -189,11 +189,13 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
 						if ($child -and $tail[0].ParentProcessId -ne $sp) { throw 'OWNER_TAILNET_DENIED_SERVICE_PID_MISMATCH' }
 						if (-not $system) { throw 'OWNER_TAILNET_DENIED_ACCOUNT_UNPROVEN' }
 						if (-not $configured) { throw 'OWNER_TAILNET_DENIED_CONFIG_IMAGE_UNPROVEN' }
-						$sidBound = $false
+						$sid=''
 						try {
-							$ownerSid = Invoke-CimMethod -InputObject $tail[0] -MethodName GetOwnerSid -ErrorAction Stop
-							$sidBound = $null -ne $ownerSid.ReturnValue -and $ownerSid.ReturnValue -eq 0 -and $ownerSid.Sid -ceq 'S-1-5-18'
-						} catch { $sidBound = $false }
+							$o=Invoke-CimMethod -InputObject $tail[0] -MethodName GetOwnerSid -ErrorAction Stop
+							if(($o.ReturnValue -is [uint32] -or $o.ReturnValue -is [int]) -and $o.ReturnValue -eq 0 -and $o.Sid -is [string]){
+								if([Security.Principal.SecurityIdentifier]::new($o.Sid).Value -ceq $o.Sid){$sid=$o.Sid}
+							}
+						}catch{$sid=''}
 						try {
 							$last = @(Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + [string]$tailPid) -ErrorAction Stop)
 							$stable = $last.Count -eq 1 -and [long]$last[0].ProcessId -eq $tailPid -and
@@ -203,12 +205,13 @@ function Get-SovereignMaintenanceNativeOwnerV2 {
 								(-not $last[0].ExecutablePath -or $last[0].ExecutablePath -ieq 'C:\Program Files\Tailscale\tailscaled.exe')
 						} catch { throw 'OWNER_TAILNET_DENIED_RECHECK_FAILED' }
 						if (-not $stable) { throw 'OWNER_TAILNET_DENIED_RECHECK_FAILED' }
+						if($child -and $last[0].ParentProcessId -ne $sp){throw 'OWNER_TAILNET_DENIED_RECHECK_FAILED'}
+						if($sid -and $sid -cne 'S-1-5-18'){throw 'OWNER_TAILNET_DENIED_SID_MISMATCH'}
 						if ($child) {
-							if ($last[0].ParentProcessId -ne $sp) { throw 'OWNER_TAILNET_DENIED_RECHECK_FAILED' }
-							if ($sidBound) { throw 'OWNER_TAILNET_DENIED_PARENT_PID_MATCH_SYSTEM_SID' }
+							if($sid){throw 'OWNER_TAILNET_DENIED_PARENT_PID_MATCH_SYSTEM_SID'}
 							throw 'OWNER_TAILNET_DENIED_PARENT_PID_MATCH_SID_UNPROVEN'
 						}
-						if ($sidBound) { throw 'OWNER_TAILNET_DENIED_CONFIG_AND_SYSTEM_SID_MATCH' }
+						if($sid){throw 'OWNER_TAILNET_DENIED_CONFIG_AND_SYSTEM_SID_MATCH'}
 						throw 'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN'
 					}
 					'OWNER_NATIVE_OPEN_FAILED' { throw 'OWNER_TAILNET_NATIVE_OPEN_FAILED' }

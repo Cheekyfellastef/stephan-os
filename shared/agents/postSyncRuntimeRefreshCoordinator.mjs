@@ -442,6 +442,10 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/windows/SovereignOwnerObservationPipeV1.cs',
   'scripts/windows/fixtures/OwnerObservationNativeFixturesV1.cs',
   'scripts/windows/test-sovereign-owner-observation-v1.ps1',
+  // Original observer ACL fixture source-only review cohort. Never activates a native host.
+  'scripts/windows/SovereignOwnerObservationNativeSupportV1.h',
+  'scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp',
+  'scripts/fixtures/sovereign-owner-observation-acl-v1.json',
   // Standalone evidence collector; source adoption never invokes it or authenticates protected review.
   'scripts/selected-independent-review-evidence-v1.mjs',
   // The native test project copies golden vectors and compiles its own fixtures;
@@ -815,6 +819,9 @@ function isOpenClawPath(path) {
   // live Gateway owner alongside the existing canonical invocation owner. The
   // compatibility facade remains owned by its backend/worker/mailbox consumers.
   if (path === 'scripts/battle-bridge-github-sync-policy.mjs') return true;
+  // The exact private reader release lock requires its own owner-qualified
+  // installation and settlement. It is not a generic Gateway adoption path.
+  if (path === 'scripts/windows/openclaw-reader-release-v1.lock') return true;
   if (NATURAL_EXACT.has(path) || OPENCLAW_APPROVAL_EXEMPT_EXACT.has(path)) return false;
   if (path.startsWith('stephanos-server/')) return false;
   return path.startsWith('integrations/openclaw/')
@@ -833,6 +840,10 @@ function isUiPath(path) {
     || path === 'shared/styles/stephanos-card-layout.css'
     // CapabilityRadarTile.jsx statically imports this exact shared module.
     || path === 'shared/capability-radar/capabilitySources.mjs'
+    // The VR Research and Starfield Reference browser labs import this exact
+    // read-only feed client, including the Starfield capability map. Refresh
+    // their UI assets; this does not admit a native game or capture runtime.
+    || path === 'shared/vr/vrPlaytestLiveFeedClient.mjs'
     // TelemetryFeed and MissionDashboardPanel statically bundle this exact summary.
     || path === 'shared/telemetry/telemetrySummary.mjs'
   // Skill Forge modules are directly imported by stephanos-ui components:

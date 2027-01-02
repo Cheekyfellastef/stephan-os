@@ -110,10 +110,12 @@ export function parseYouTubeSearchHtml(html = '') {
   const candidates = new Map();
   const conflictedIds = new Set();
   for (const renderer of collectVideoRenderers(data)) {
-    const videoId = text(renderer?.videoId);
+    const videoId = renderer?.videoId;
+    // A declared video identity must be an exact primitive 11-character ID, not a coerced or trimmed alias.
+    if (typeof videoId !== 'string' || videoId.length !== 11 || !VIDEO_ID.test(videoId)) continue;
     const title = rendererText(renderer?.title);
     const channel = rendererText(renderer?.ownerText) || rendererText(renderer?.longBylineText) || rendererText(renderer?.shortBylineText);
-    if (!VIDEO_ID.test(videoId) || conflictedIds.has(videoId)) continue;
+    if (conflictedIds.has(videoId)) continue;
     if (!title) {
       // A same-ID incomplete occurrence cannot establish consistent metadata.
       candidates.delete(videoId);

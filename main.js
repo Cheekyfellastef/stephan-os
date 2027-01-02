@@ -5,7 +5,7 @@ import { assistantAgent } from "./system/agents/assistant_agent/assistant_agent.
 import { appInstallerAgent } from "./system/agents/app_installer_agent/app_installer_agent.js";
 import { selfRepairAgent } from "./system/agents/self_repair_agent/self_repair_agent.js";
 import { validateApps } from "./system/apps/app_validator.js";
-import { renderProjectRegistry as renderLauncherProjectRegistry, launchProject as launchLauncherProject } from "./modules/command-deck/command-deck.js";
+import { renderProjectRegistry as renderLauncherProjectRegistry, launchProject as launchLauncherProject, canDispatchEarlyDirect, bindEarlyDirectHistoryRestoration } from "./modules/command-deck/command-deck.js";
 import { prepareLauncherTileLayout } from "./shared/runtime/launcherTileLayout.mjs";
 import { startLearningStatusUpdates } from "./shared/runtime/learningStatusIndicator.mjs";
 import { startMemoryUpdates } from "./shared/runtime/memoryInsightsDisplay.mjs";
@@ -38,6 +38,7 @@ import {
   getStartupDiagnosticsSnapshot,
   markRootLandingLoaded,
   markStartupSettled,
+  recordStartupRenderStage,
   createStartupTimingObserver,
   renderStartupTimingSummary,
   renderStartupTimingDataAttribute
@@ -1114,6 +1115,7 @@ function renderProjectRegistryLocalFallback(projects, context) {
     return false;
   }
 
+  const earlyDirectOnly = context?.launcherStartupPhase?.earlyDirectOnly === true;
   const intelligence = configureIntelligenceTile(container);
   const layout = prepareLauncherTileLayout(container, intelligence.withProjects(projects), () => renderProjectRegistryLocalFallback(projects, context));
   if (layout.deferred) return container.querySelectorAll(".app-tile").length > 0;
@@ -1124,19 +1126,35 @@ function renderProjectRegistryLocalFallback(projects, context) {
     tile.className = "app-tile";
     if (project === intelligence.project) {
       container.appendChild(tile);
-      intelligence.mount(tile);
-      layout.decorateTile(tile, project, () => intelligence.open(tile));
+      if (earlyDirectOnly) {
+        tile.textContent = 'Intelligence · runtime startup pending';
+        layout.decorateTile(tile, project, null);
+      } else {
+        intelligence.mount(tile);
+        layout.decorateTile(tile, project, () => {
+          if (context?.launcherStartupPhase?.earlyDirectOnly !== true) intelligence.open(tile);
+        });
+      }
       return;
     }
     const icon = project?.icon || "🧩";
     const name = project?.name || "Unnamed Project";
     tile.innerHTML = `<div style="font-size:36px;">${icon}</div><div style="margin-top:8px;">${name}</div>`;
 
-    if (!project?.entry) {
+    const launchAllowed = Boolean(project?.entry) && (!earlyDirectOnly || canDispatchEarlyDirect(project, context));
+    if (earlyDirectOnly) {
+      const detail = document.createElement("div");
+      detail.textContent = project?.validationState === "error" ? (project.statusMessage || "Entry unavailable")
+        : launchAllowed ? "Entry available · runtime validation pending" : "Runtime startup pending";
+      detail.className = "app-tile-issue";
+      tile.appendChild(detail);
+    }
+    if (!launchAllowed) {
       tile.setAttribute("aria-disabled", "true");
     }
 
-    layout.decorateTile(tile, project, project?.entry ? () => {
+    layout.decorateTile(tile, project, launchAllowed ? () => {
+      if (context?.launcherStartupPhase?.earlyDirectOnly === true && !canDispatchEarlyDirect(project, context)) return;
       if (project.launchStrategy === 'navigate' || context?.workspace?.open) {
         launchLauncherProject(project, context, { type: 'user-click', origin: 'launcher-recovery-tile' });
       } else {
@@ -1177,6 +1195,40 @@ function hardenProjectRegistryHitTargets(container = document.getElementById("pr
     child.style.pointerEvents = "none";
     child.dataset.launcherHitShield = "true";
   });
+}
+
+function showEarlyDirectLauncher(projects, { failed = false, startupPhase = null } = {}) {
+  const registry = document.getElementById("project-registry");
+  const boot = document.getElementById("boot-screen");
+  if (!registry?.parentNode || !boot) return false;
+  const admittedIds = new Set(projects.filter(project => canDispatchEarlyDirect(project, {
+    projects, launcherStartupPhase: startupPhase,
+  })).map(project => project.id));
+  const hasAdmittedTile = Array.from(registry.querySelectorAll(".app-tile")).some(tile =>
+    admittedIds.has(tile.dataset.tileId) && tile.getAttribute("aria-disabled") === "false" && typeof tile.onclick === "function");
+  let notice = document.getElementById("launcher-startup-pending");
+  if (!notice) {
+    notice = document.createElement("p");
+    notice.id = "launcher-startup-pending";
+    notice.setAttribute("role", "status");
+    registry.parentNode.insertBefore(notice, registry);
+  }
+  notice.textContent = failed
+    ? (hasAdmittedTile ? "Advanced startup did not complete. Direct navigation only; workspace tiles are unavailable." : "Advanced startup did not complete. Workspace tiles are unavailable.")
+    : "Runtime validation pending. Direct navigation only; workspace tiles await startup.";
+  // A rendered, admitted direct card is a prerequisite to early reveal. Not an
+  // interaction proof, not browser paint, and not backend/advanced readiness.
+  if (hasAdmittedTile && boot.style.display !== "none") {
+    boot.style.display = "none";
+    recordStartupRenderStage({
+      stage: "launcher-early-direct-gate-released",
+      sourceModule: "main.js",
+      sourceFunction: "showEarlyDirectLauncher",
+      status: "info",
+      details: { directEntryGateReleased: true, interactionProven: false, advancedReady: false },
+    });
+  }
+  return hasAdmittedTile;
 }
 
 function renderTileFirstLauncher(projects, context) {
@@ -1311,7 +1363,13 @@ async function startStephanos() {
   const { apps: projects, validationReport } = await discoverApps({ eventBus });
   startupTimingObservation.observe("discoveryFinishedAtMs");
   updateRuntimeDiagnostics({ projects });
+  const launcherStartupPhase = {
+    earlyDirectOnly: true, earlyDirectNavigationInFlight: false,
+    getCurrentProjects: () => projects,
+  };
+  bindEarlyDirectHistoryRestoration(launcherStartupPhase);
   const fallbackTileContext = {
+    launcherStartupPhase,
     projects,
     workspace: {
       open(project) {
@@ -1325,6 +1383,7 @@ async function startStephanos() {
   startupTimingObservation.observe("firstTileRenderAtMs");
   renderStephanosLawsPanel();
   updateTruthPanel({ projects, workspace: null });
+  showEarlyDirectLauncher(projects, { startupPhase: launcherStartupPhase });
 
   let startupObservationMode = "FALLBACK";
   try {
@@ -1356,6 +1415,7 @@ async function startStephanos() {
 
     const systemState = createSystemState();
     systemState.set("projects", projects);
+    launcherStartupPhase.getCurrentProjects = () => systemState.get("projects");
     const services = createServiceRegistry();
     const uiRenderer = createUIRenderer();
     window.resetStephanosPanelLayout = () => uiRenderer.resetPanelLayout();
@@ -1487,6 +1547,7 @@ async function startStephanos() {
     services.registerService("agentRegistry", agentRegistry);
 
     const context = {
+      launcherStartupPhase,
       eventBus,
       systemState,
       services,
@@ -1617,21 +1678,41 @@ async function startStephanos() {
     });
 
     updateRuntimeDiagnostics({ projects: getRuntimeProjects(context), workspace });
+    launcherStartupPhase.earlyDirectOnly = false;
     renderTileFirstLauncher(getRuntimeProjects(context), context);
     applyLauncherSurfaceVisibility();
+    document.getElementById("launcher-startup-pending")?.remove();
     startupObservationMode = "ADVANCED";
   } catch (error) {
+    launcherStartupPhase.earlyDirectOnly = true;
     console.error("Stephanos launcher advanced bootstrap failed; keeping tile landing fallback.", error);
-    log("⚠ Advanced launcher services failed to initialize; tile launcher remains available.");
+    log("⚠ Advanced launcher services failed to initialize; direct navigation only.");
+    try {
+      renderTileFirstLauncher(projects, fallbackTileContext);
+    } catch (fallbackError) {
+      console.error("Launcher fallback refresh failed", fallbackError);
+      log("⚠ Launcher fallback refresh failed.");
+    }
+    // Preserve the terminal fallback notice even when the refresh above failed.
+    try {
+      showEarlyDirectLauncher(projects, { failed: true, startupPhase: launcherStartupPhase });
+    } catch (noticeError) {
+      console.error("Launcher fallback notice unavailable", noticeError);
+    }
   }
 
   const status = document.getElementById("system-status-text");
   if (status) {
-    status.textContent = "Stephanos OS Online";
+    status.textContent = startupObservationMode === "ADVANCED" ? "Stephanos OS Online" : "Launcher fallback · advanced startup unavailable";
   }
 
-  log("System ready");
-  console.log("system ready");
+  if (startupObservationMode === "ADVANCED") {
+    log("System ready");
+    console.log("system ready");
+  } else {
+    log("Launcher fallback settled");
+    console.log("launcher fallback settled");
+  }
   markStartupSettled();
   startupTimingObservation.observe("settledAtMs");
   if (typeof disposeStartupInteractionListeners === "function") {
