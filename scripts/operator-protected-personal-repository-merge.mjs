@@ -61,6 +61,7 @@ import {
   evaluateMainMovementTolerantBaseBinding,
 } from '../shared/agents/operatorMergeBaseBindingV1.mjs';
 
+import { readStrictSelectedReviewThroughRawOwnerV1 } from './selected-independent-review-evidence-v1.mjs';
 import { proveProtectedWorkflowActorHandoff } from './prove-protected-workflow-actor-handoff.mjs';
 import { assertMailboxRotationWorkflowAdmission } from './canonical-mailbox-workflow-admission-v1.mjs';
 import { loadProtectedReadyReviewLifecycle, readReadyReviewCollection, readyReviewTransports } from './protected-ready-review-lifecycle-v1.mjs';
@@ -206,6 +207,15 @@ async function apiArtifactArchive(path, repository, maxBytes) {
       },
     }),
   });
+}
+
+// Read-only source qualification entry for the existing authenticated owner.
+// Not invoked by protected merge main, not a native signer or approval path.
+export function readStrictReviewEvidenceThroughOwnerV1(identity) {
+  return readStrictSelectedReviewThroughRawOwnerV1(identity, Object.freeze({
+    apiJson: (path) => apiJson(path, { method: 'GET', body: null, authorization: 'required' }),
+    apiArtifactArchive: (path, repository, maxBytes) => apiArtifactArchive(path, repository, maxBytes),
+  }));
 }
 
 async function apiCollection(path, itemKey = null, options = {}) {
