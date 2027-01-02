@@ -833,6 +833,10 @@ function isUiPath(path) {
     || path === 'shared/styles/stephanos-card-layout.css'
     // CapabilityRadarTile.jsx statically imports this exact shared module.
     || path === 'shared/capability-radar/capabilitySources.mjs'
+    // The VR Research and Starfield Reference browser labs import this exact
+    // read-only feed client, including the Starfield capability map. Refresh
+    // their UI assets; this does not admit a native game or capture runtime.
+    || path === 'shared/vr/vrPlaytestLiveFeedClient.mjs'
     // TelemetryFeed and MissionDashboardPanel statically bundle this exact summary.
     || path === 'shared/telemetry/telemetrySummary.mjs'
   // Skill Forge modules are directly imported by stephanos-ui components:
