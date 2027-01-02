@@ -130,15 +130,22 @@ function isPlainData(value, depth = 0, budget = { count: 0 }) {
   if (typeof value === 'number') return Number.isFinite(value);
   if (Array.isArray(value)) {
     if (Object.getPrototypeOf(value) !== Array.prototype || value.length > 64) return false;
+    // Plain serialized arrays have only length and dense own indexed data.
+    // Reject custom getters/iterators before any element or method is read.
+    if (Reflect.ownKeys(value).length !== value.length + 1) return false;
     for (let index = 0; index < value.length; index += 1) {
-      if (!Object.prototype.hasOwnProperty.call(value, index) || !isPlainData(value[index], depth + 1, budget)) return false;
+      const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      if (!descriptor || !Object.hasOwn(descriptor, 'value')
+        || !isPlainData(descriptor.value, depth + 1, budget)) return false;
     }
     return true;
   }
   if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return false;
   const descriptors = Object.getOwnPropertyDescriptors(value);
-  for (const [key, descriptor] of Object.entries(descriptors)) {
-    if (!('value' in descriptor) || ['__proto__', 'prototype', 'constructor'].includes(key)) return false;
+  for (const key of Reflect.ownKeys(descriptors)) {
+    const descriptor = descriptors[key];
+    if (typeof key !== 'string' || !Object.hasOwn(descriptor, 'value')
+      || ['__proto__', 'prototype', 'constructor'].includes(key)) return false;
     if (!isPlainData(descriptor.value, depth + 1, budget)) return false;
   }
   return true;
@@ -217,11 +224,11 @@ function validateException(exception, nowMs) {
 export function evaluateProviderIndependenceAdmissionV1(input = {}) {
   const base = {
     schemaVersion: PROVIDER_INDEPENDENCE_ADMISSION_GATE_SCHEMA,
-    providerDependencyId: text(input?.dependency?.providerDependencyId, 181),
-    capabilityClass: text(input?.dependency?.capabilityClass, 181),
-    provider: text(input?.dependency?.provider, 80),
-    mode: text(input?.dependency?.mode, 120),
-    evaluatedAtUtc: text(input?.nowUtc, 80),
+    providerDependencyId: '',
+    capabilityClass: '',
+    provider: '',
+    mode: '',
+    evaluatedAtUtc: '',
     selectedAlternativeRouteIds: Object.freeze([]),
     concentrationRiskVisible: false,
   };
@@ -232,8 +239,17 @@ export function evaluateProviderIndependenceAdmissionV1(input = {}) {
     return result(base, PROVIDER_INDEPENDENCE_VERDICT.BLOCK_PROVIDER_DEPENDENCY_AMBIGUOUS, ['provider-dependency-envelope-invalid']);
   }
 
-  const nowMs = timestamp(input.nowUtc);
   const dependency = input.dependency;
+  // Diagnostic identity is selected only after the complete plain-data envelope
+  // has rejected accessors. Invalid evidence cannot supply diagnostic IDs.
+  Object.assign(base, {
+    providerDependencyId: text(dependency.providerDependencyId, 181),
+    capabilityClass: text(dependency.capabilityClass, 181),
+    provider: text(dependency.provider, 80),
+    mode: text(dependency.mode, 120),
+    evaluatedAtUtc: text(input.nowUtc, 80),
+  });
+  const nowMs = timestamp(input.nowUtc);
   const qualifiedAlternatives = safeList(dependency.qualifiedAlternatives, { maximum: 16 });
   const parityProofRefs = safeList(dependency.parityProofRefs, { maximum: 16, refs: true });
   const retiringRouteIds = safeList(input.retiringRouteIds, { maximum: 16 });
