@@ -14,6 +14,8 @@ const LIVE_FEED = {
   state: 'ready',
   reason: 'VR_PLAYTEST_EVIDENCE_READY',
   latest: {
+    current: true,
+    freshness: 'current',
     game: 'Starfield',
     sessionId: 'observe-browser-proof',
     telemetry: { sequenceFaultCount: 42 },
@@ -23,6 +25,8 @@ const LIVE_FEED = {
   },
   vrResearchLab: {
     latest: {
+      current: true,
+      freshness: 'current',
       sessionId: 'observe-browser-proof',
       game: 'Starfield',
       route: 'MutaR / OpenXR',
@@ -41,6 +45,8 @@ const LIVE_FEED = {
   },
   starfieldReferenceLab: {
     latest: {
+      current: true,
+      freshness: 'current',
       sessionId: 'observe-browser-proof',
       route: 'MutaR / OpenXR',
       mode: 'OBSERVE',
@@ -340,4 +346,40 @@ test('stale Starfield evidence remains visible but cannot advertise Protect read
     assert.match(await panel.locator('[data-role="summary"]').innerText(), /next OBSERVE/);
     assert.equal(consoleErrors.length, 0, consoleErrors.join('\n'));
   });
+});
+
+test('read-only playtest freshness requires explicit, agreeing selected-record and feed evidence', async () => {
+  const { isCurrentVrPlaytestEvidence, summarizeVrPlaytestFeed } = await import('../shared/vr/vrPlaytestLiveFeedClient.mjs');
+  for (const [state, current, freshness, expected] of [
+    ['ready', true, 'current', true],
+    ['ready', undefined, undefined, false],
+    ['ready', undefined, 'current', false],
+    ['ready', true, undefined, false],
+    ['ready', true, 'stale', false],
+    ['ready', false, 'current', false],
+    ['ready', true, 'unknown', false],
+    ['ready', 'true', 'current', false],
+    ['stale', true, 'current', false],
+    ['unavailable', true, 'current', false],
+  ]) {
+    const row = { ...LIVE_FEED.latest, current, freshness };
+    const feed = { ...LIVE_FEED, state, latest: row };
+    assert.equal(isCurrentVrPlaytestEvidence(feed, row), expected);
+    const summary = summarizeVrPlaytestFeed(feed);
+    assert.equal(summary.current, expected);
+    assert.equal(summary.nextMode, expected ? 'PROTECT' : 'OBSERVE');
+    assert.equal(summary.state, expected ? 'ready' : state === 'ready' ? 'unknown' : state);
+    assert.equal(summary.hasEvidence, true);
+    assert.equal(summary.sessionId, row.sessionId);
+  }
+  assert.equal(isCurrentVrPlaytestEvidence(LIVE_FEED, { ...LIVE_FEED.latest }), false);
+  for (const sessionId of [undefined, '', ' ', 123, ['fixture']]) {
+    const feed = { ...LIVE_FEED, latest: { ...LIVE_FEED.latest, sessionId } };
+    assert.equal(isCurrentVrPlaytestEvidence(feed), false);
+    assert.equal(summarizeVrPlaytestFeed(feed).nextMode, 'OBSERVE');
+  }
+  for (const feed of [{ ...LIVE_FEED, readOnly: false }, { ...LIVE_FEED, schemaVersion: 'wrong' }]) {
+    assert.equal(isCurrentVrPlaytestEvidence(feed), false);
+    assert.equal(summarizeVrPlaytestFeed(feed).nextMode, 'OBSERVE');
+  }
 });
