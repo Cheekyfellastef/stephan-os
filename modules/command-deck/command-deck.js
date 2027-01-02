@@ -14,9 +14,58 @@ import {
 } from '../../shared/vr/spatialWorkspaceTelemetryProjectionV1.mjs';
 
 
+// Only already-existing exact manifest direct entries can launch before advanced startup.
+const EARLY_DIRECT_ENTRY_BY_ID = Object.freeze({
+  'control-tower': 'apps/control-tower/index.html',
+  'project-dashboard': 'apps/project-dashboard/index.html',
+  'youtube-discovery': 'apps/youtube-discovery/index.html',
+  'vr-youtube': 'apps/vr-youtube/index.html',
+  'spatial-bridge': 'apps/spatial-bridge/quest-entry.html',
+  'google-home': 'apps/google-home/index.html',
+});
+export function canLaunchEarlyDirect(project) {
+  return typeof project?.id === 'string' && project.folder === project.id
+    && Object.hasOwn(EARLY_DIRECT_ENTRY_BY_ID, project.id)
+    && project.entry === EARLY_DIRECT_ENTRY_BY_ID[project.id]
+    && project.launchStrategy === 'navigate'
+    && project.disabled === false && project.discoveryDisabled === false
+    && (project.validationState === 'unknown' || project.validationState === 'healthy');
+}
+export function canDispatchEarlyDirect(project, context) {
+  // A rendered callback may hold a previous validation projection. Recheck the
+  // current discovered record before navigation, including missing/duplicate IDs.
+  let authoritative;
+  try {
+    // The startup phase is shared with any old fallback callback. Once the
+    // runtime registry exists, even an empty or invalid current result is not
+    // permission to fall back to an earlier discovery array.
+    if (typeof context?.launcherStartupPhase?.getCurrentProjects === 'function') {
+      authoritative = context.launcherStartupPhase.getCurrentProjects();
+    } else if (typeof context?.systemState?.get === 'function') {
+      authoritative = context.systemState.get('projects');
+    } else {
+      authoritative = context?.projects;
+    }
+  } catch {
+    return false;
+  }
+  const matches = Array.isArray(authoritative) ? authoritative.filter(candidate => candidate?.id === project?.id) : [];
+  return canLaunchEarlyDirect(project) && matches.length === 1 && canLaunchEarlyDirect(matches[0]);
+}
+
 const CANON_MUSIC_TILE_ID = 'music-tile';
 const CANON_MUSIC_TILE_ENTRY = 'apps/music-tile/index.html';
 const MUSIC_TILE_ALIASES = new Set(['music', 'music tile', 'music-tile']);
+// An early navigation commits its latch until this document genuinely returns
+// from browser history. A synthetic or ordinary pageshow must not unlock it.
+export function bindEarlyDirectHistoryRestoration(startupPhase, windowRef = globalThis.window) {
+  windowRef.addEventListener('pageshow', (event) => {
+    if (event.isTrusted === true && event.persisted === true) {
+      startupPhase.earlyDirectNavigationInFlight = false;
+    }
+  });
+}
+
 const SPATIAL_TELEMETRY_TILE_IDS = new Set(['spatial-bridge', 'vr-research-lab']);
 const SPATIAL_TELEMETRY_REFRESH_MS = 15_000;
 let spatialTelemetryLandingProjection = projectSpatialWorkspaceTelemetryForConsumersV1();
@@ -129,6 +178,8 @@ function normaliseProject(project) {
 
   return {
     id: isMusicTileProject(project) ? CANON_MUSIC_TILE_ID : (project?.id || ''),
+    folder: project?.folder,
+    discoveryDisabled: project?.discoveryDisabled,
     name: project?.name || 'Unnamed Project',
     icon: project?.icon || '🧩',
     entry: isMusicTileProject(project) ? CANON_MUSIC_TILE_ENTRY : (project?.entry || ''),
@@ -257,6 +308,14 @@ function hardenProjectRegistryHitTargets(container) {
 }
 
 export function launchProject(project, context, trigger = {}) {
+  // Keep the normal dispatcher and resolved Command Deck destination. No event-bus
+  // auto-launch or early workspace action can cross the temporary startup boundary.
+  const startupPhase = context?.launcherStartupPhase;
+  // One early direct navigation per document, including a pending navigation
+  // whose advanced bootstrap happens to settle before the old document unloads.
+  if (startupPhase?.earlyDirectNavigationInFlight === true) return;
+  const earlyDirectOnly = startupPhase?.earlyDirectOnly === true;
+  if (earlyDirectOnly && (trigger?.type !== 'user-click' || !canDispatchEarlyDirect(project, context))) return;
   const projectId = String(project?.folder || project?.id || project?.name || '').trim().toLowerCase();
   const isStephanos = projectId === 'stephanos' || projectId === 'stephanos os';
   const isMusicTile = isMusicTileProject(project);
@@ -279,122 +338,137 @@ export function launchProject(project, context, trigger = {}) {
     }
   })();
 
-  console.info('[CommandDeck] Launch requested', {
-    project: project?.name || projectId || 'unknown',
-    launchStrategy: project.launchStrategy || 'workspace',
-    isStephanos,
-    isMusicTile,
-    rawEntry: chosenTarget,
-    resolvedEntry,
-    trigger,
-  });
-  context?.eventBus?.emit('tile.action', {
-    tileId: projectId,
-    tileTitle: project?.name || projectId || 'unknown',
-    action: 'launch-requested',
-    triggerType: trigger?.type || 'unknown',
-    source: 'command-deck',
-    summary: `Launch requested for ${project?.name || projectId || 'tile'}`,
-  });
-
-  recordStartupLaunchTrigger({
-    sourceModule: 'modules/command-deck/command-deck.js',
-    sourceFunction: 'launchProject',
-    triggerType: trigger.type || 'unknown',
-    triggerPayload: trigger,
-    rawTarget: chosenTarget,
-    resolvedTarget: resolvedEntry,
-  });
-  recordStartupRenderStage({
-    stage: 'launcher-launch-target-resolved',
-    status: 'ok',
-    sourceModule: 'modules/command-deck/command-deck.js',
-    sourceFunction: 'launchProject',
-    details: {
-      projectId,
+  // Claim before synchronous observers or reentrant callbacks. Commit the
+  // document latch only after assign returns; all earlier throws/refusals roll back.
+  if (earlyDirectOnly) startupPhase.earlyDirectNavigationInFlight = true;
+  let earlyAssignAccepted = false;
+  try {
+    console.info('[CommandDeck] Launch requested', {
+      project: project?.name || projectId || 'unknown',
+      launchStrategy: project.launchStrategy || 'workspace',
       isStephanos,
+      isMusicTile,
       rawEntry: chosenTarget,
       resolvedEntry,
-      triggerType: trigger?.type || 'unknown',
-    },
-  });
-
-  const startupDiagnostics = getStartupDiagnosticsSnapshot();
-  if (isStephanos && trigger?.type === 'event-bus' && startupDiagnostics.userInteraction?.interacted !== true) {
-    console.warn('[CommandDeck] Suppressed non-interactive Stephanos auto-launch event during landing-page runtime', {
       trigger,
-      startupDiagnostics,
-      rawEntry: chosenTarget,
-      resolvedEntry,
     });
-    return;
-  }
+    context?.eventBus?.emit('tile.action', {
+      tileId: projectId,
+      tileTitle: project?.name || projectId || 'unknown',
+      action: 'launch-requested',
+      triggerType: trigger?.type || 'unknown',
+      source: 'command-deck',
+      summary: `Launch requested for ${project?.name || projectId || 'tile'}`,
+    });
 
-  if (isStephanos) {
-    if (trigger?.type === 'user-click' && launcherEntry && runtimeEntry && launcherEntry !== runtimeEntry && chosenTarget === launcherEntry) {
-      console.warn(`[CommandDeck] [LAW:${STEPHANOS_LAW_IDS.RUNTIME_TARGET_DISTINCT}] Stephanos tile click resolved to launcher shell target; expected runtime launch target.`, {
-        launcherEntry,
-        runtimeEntry,
-        launchEntry,
-        chosenTarget,
-      });
-    }
-
-    if (launchEntry && runtimeEntry && launchEntry !== runtimeEntry && chosenTarget === String(project?.entry || '').trim()) {
-      console.warn(`[CommandDeck] [LAW:${STEPHANOS_LAW_IDS.ENTRY_COMPATIBILITY_ONLY}] Stephanos launch used compatibility entry even though separated launch fields exist.`, {
-        launchEntry,
-        runtimeEntry,
-        entry: String(project?.entry || '').trim(),
-        chosenTarget,
-      });
-    }
-
-    const navigationTarget = withCommandDeckDestination(resolvedEntry, window);
-    console.info('[CommandDeck] Stephanos launch forcing top-level navigation', {
-      reason: 'avoid iframe-based local ignition/recovery from invalid frame contexts',
-      target: navigationTarget,
+    recordStartupLaunchTrigger({
+      sourceModule: 'modules/command-deck/command-deck.js',
+      sourceFunction: 'launchProject',
+      triggerType: trigger.type || 'unknown',
+      triggerPayload: trigger,
+      rawTarget: chosenTarget,
+      resolvedTarget: resolvedEntry,
     });
     recordStartupRenderStage({
-      stage: 'top-level-navigation-attempted',
+      stage: 'launcher-launch-target-resolved',
       status: 'ok',
       sourceModule: 'modules/command-deck/command-deck.js',
       sourceFunction: 'launchProject',
       details: {
         projectId,
-        navigationTarget,
+        isStephanos,
+        rawEntry: chosenTarget,
+        resolvedEntry,
+        triggerType: trigger?.type || 'unknown',
       },
     });
-    window.location.assign(navigationTarget);
-    return;
+
+    const startupDiagnostics = getStartupDiagnosticsSnapshot();
+    if (isStephanos && trigger?.type === 'event-bus' && startupDiagnostics.userInteraction?.interacted !== true) {
+      console.warn('[CommandDeck] Suppressed non-interactive Stephanos auto-launch event during landing-page runtime', {
+        trigger,
+        startupDiagnostics,
+        rawEntry: chosenTarget,
+        resolvedEntry,
+      });
+      return;
+    }
+
+    if (isStephanos) {
+      if (trigger?.type === 'user-click' && launcherEntry && runtimeEntry && launcherEntry !== runtimeEntry && chosenTarget === launcherEntry) {
+        console.warn(`[CommandDeck] [LAW:${STEPHANOS_LAW_IDS.RUNTIME_TARGET_DISTINCT}] Stephanos tile click resolved to launcher shell target; expected runtime launch target.`, {
+          launcherEntry,
+          runtimeEntry,
+          launchEntry,
+          chosenTarget,
+        });
+      }
+
+      if (launchEntry && runtimeEntry && launchEntry !== runtimeEntry && chosenTarget === String(project?.entry || '').trim()) {
+        console.warn(`[CommandDeck] [LAW:${STEPHANOS_LAW_IDS.ENTRY_COMPATIBILITY_ONLY}] Stephanos launch used compatibility entry even though separated launch fields exist.`, {
+          launchEntry,
+          runtimeEntry,
+          entry: String(project?.entry || '').trim(),
+          chosenTarget,
+        });
+      }
+
+      const navigationTarget = withCommandDeckDestination(resolvedEntry, window);
+      console.info('[CommandDeck] Stephanos launch forcing top-level navigation', {
+        reason: 'avoid iframe-based local ignition/recovery from invalid frame contexts',
+        target: navigationTarget,
+      });
+      recordStartupRenderStage({
+        stage: 'top-level-navigation-attempted',
+        status: 'ok',
+        sourceModule: 'modules/command-deck/command-deck.js',
+        sourceFunction: 'launchProject',
+        details: {
+          projectId,
+          navigationTarget,
+        },
+      });
+      window.location.assign(navigationTarget);
+      return;
+    }
+
+
+    if (isMusicTile) {
+      console.info('[music-tile][sequence] command deck click', {
+        tileId: projectId,
+        projectId: project?.id || project?.folder || '',
+        launchEntry,
+        runtimeEntry,
+        compatibilityEntry: String(project?.entry || '').trim(),
+        resolvedEntry,
+        triggerType: trigger?.type || 'unknown',
+      });
+      console.info('[CommandDeck][music-tile] Launch diagnostics', {
+        appId: CANON_MUSIC_TILE_ID,
+        launchStrategy: project.launchStrategy || 'workspace',
+        chosenTarget,
+        resolvedEntry,
+        routeRestoreDetected: false,
+        mountMode: project.launchStrategy === 'navigate' ? 'direct-navigation' : 'workspace-iframe',
+      });
+    }
+
+    if (project.launchStrategy === 'navigate') {
+      const navigationTarget = withCommandDeckDestination(resolvedEntry, window);
+      // Synchronous observers can revoke the current registry or mutate a captured
+      // record. Revalidate the original identity/entry immediately before assign.
+      if (earlyDirectOnly && (project.id !== projectId || project.entry !== chosenTarget
+        || !canDispatchEarlyDirect(project, context))) return;
+      window.location.assign(navigationTarget);
+      if (earlyDirectOnly) earlyAssignAccepted = true;
+      return;
+    }
+
+    if (earlyDirectOnly) return; // A synchronously changed strategy must not become a workspace action.
+    context.workspace.open(project, context);
+  } finally {
+    if (earlyDirectOnly && !earlyAssignAccepted) startupPhase.earlyDirectNavigationInFlight = false;
   }
-
-
-  if (isMusicTile) {
-    console.info('[music-tile][sequence] command deck click', {
-      tileId: projectId,
-      projectId: project?.id || project?.folder || '',
-      launchEntry,
-      runtimeEntry,
-      compatibilityEntry: String(project?.entry || '').trim(),
-      resolvedEntry,
-      triggerType: trigger?.type || 'unknown',
-    });
-    console.info('[CommandDeck][music-tile] Launch diagnostics', {
-      appId: CANON_MUSIC_TILE_ID,
-      launchStrategy: project.launchStrategy || 'workspace',
-      chosenTarget,
-      resolvedEntry,
-      routeRestoreDetected: false,
-      mountMode: project.launchStrategy === 'navigate' ? 'direct-navigation' : 'workspace-iframe',
-    });
-  }
-
-  if (project.launchStrategy === 'navigate') {
-    window.location.assign(withCommandDeckDestination(resolvedEntry, window));
-    return;
-  }
-
-  context.workspace.open(project, context);
 }
 
 function isStephanosProject(project) {
@@ -531,6 +605,10 @@ function createProjectRegistryRenderSignature(projects, options = {}) {
       name: project.name,
       icon: project.icon,
       validationState: project.validationState,
+      disabled: project.disabled,
+      discoveryDisabled: project.discoveryDisabled,
+      folder: project.folder,
+      earlyDirectAllowed: options?.earlyDirectOnly === true && canDispatchEarlyDirect(project, options.earlyDirectContext),
       statusMessage: project.statusMessage,
       validationIssue: project.validationIssues?.[0] || '',
       dependencyState: project.dependencyState,
@@ -554,6 +632,7 @@ function createProjectRegistryRenderSignature(projects, options = {}) {
   const stephanosProject = safeProjects.find((candidate) => isStephanosProject(candidate)) || {};
   return JSON.stringify({
     enableSecondaryStatusSurfaces: options?.enableSecondaryStatusSurfaces === true,
+    earlyDirectOnly: options?.earlyDirectOnly === true,
     cockpitProjection: buildCockpitProjection({ runtimeStatusModel: stephanosProject.runtimeStatusModel || {}, project: stephanosProject }),
     spatialTelemetryLandingProjection,
     projects: renderState,
@@ -567,13 +646,14 @@ export function renderProjectRegistry(projects, context, options = {}) {
     return;
   }
 
+  const earlyDirectOnly = context?.launcherStartupPhase?.earlyDirectOnly === true;
   const intelligence = container.__launcherIntelligenceTile;
   const layoutProjects = intelligence ? intelligence.withProjects(projects) : projects;
   const layout = prepareLauncherTileLayout(container, layoutProjects, () => renderProjectRegistry(projects, context, options));
   if (layout.deferred) return;
   const orderedProjects = layout.projects;
   ensureSpatialTelemetryLandingRefresh(projects, context);
-  const nextSignature = JSON.stringify([createProjectRegistryRenderSignature(orderedProjects, options), layout.signature]);
+  const nextSignature = JSON.stringify([createProjectRegistryRenderSignature(orderedProjects, { ...options, earlyDirectOnly, earlyDirectContext: context }), layout.signature]);
   if (container.__commandDeckRenderSignature === nextSignature) {
     return;
   }
@@ -597,8 +677,15 @@ export function renderProjectRegistry(projects, context, options = {}) {
     if (intelligence && project === intelligence.project) {
       tile.className = 'app-tile';
       container.appendChild(tile);
-      intelligence.mount(tile);
-      layout.decorateTile(tile, project, () => intelligence.open(tile));
+      if (earlyDirectOnly) {
+        tile.textContent = 'Intelligence · runtime startup pending';
+        layout.decorateTile(tile, project, null);
+      } else {
+        intelligence.mount(tile);
+        layout.decorateTile(tile, project, () => {
+          if (context?.launcherStartupPhase?.earlyDirectOnly !== true) intelligence.open(tile);
+        });
+      }
       return;
     }
     const isStephanos = isStephanosProject(safeProject);
@@ -609,8 +696,10 @@ export function renderProjectRegistry(projects, context, options = {}) {
     const launchError = safeProject.validationState === 'error';
     const launchableWhilePending = launchInProgress && hasLaunchTarget;
     const launchableWhileErrored = launchError && hasLaunchTarget;
+    const earlyDirectAllowed = earlyDirectOnly && canLaunchEarlyDirect(project) && canDispatchEarlyDirect(safeProject, context);
     const blockLaunch = !hasLaunchTarget
-      || (launchInProgress && !launchableWhilePending);
+      || (launchInProgress && !launchableWhilePending)
+      || (earlyDirectOnly && !earlyDirectAllowed);
 
     tile.className = 'app-tile';
 
@@ -651,7 +740,9 @@ export function renderProjectRegistry(projects, context, options = {}) {
     const actionLabel = String(safeProject.launcherActionLabel || '').trim();
     const actionMarkup = actionLabel ? `<div class="app-tile-action">${actionLabel} →</div>` : '';
 
-    const issueLabel = safeProject.validationState === 'error' || safeProject.validationState === 'launching'
+    const issueLabel = earlyDirectOnly && safeProject.validationState !== 'error'
+      ? `<div class="app-tile-issue">${earlyDirectAllowed ? 'Entry available · runtime validation pending' : 'Runtime startup pending'}</div>`
+      : safeProject.validationState === 'error' || safeProject.validationState === 'launching'
       ? `<div class="app-tile-issue">${safeProject.statusMessage || safeProject.validationIssues[0] || 'App status unavailable'}</div>`
       : stephanosTruth?.drift
         ? `<div class="app-tile-issue">${stephanosTruth.diagnosticLabel}</div><div class="app-tile-detail">${runtimeDetail}</div>`
@@ -675,13 +766,13 @@ export function renderProjectRegistry(projects, context, options = {}) {
     `;
 
     if (blockLaunch) {
-      tile.title = safeProject.statusMessage || safeProject.validationIssues.join('\n') || 'App status unavailable';
+      tile.title = earlyDirectOnly && safeProject.validationState !== 'error' ? 'Runtime startup pending' : safeProject.statusMessage || safeProject.validationIssues.join('\n') || 'App status unavailable';
       tile.setAttribute('aria-disabled', 'true');
     } else {
       if (launchInProgress) {
         tile.classList.add('app-tile-pending-launchable');
       }
-      tile.title = runtimeDetail || safeProject.statusMessage || safeProject.name;
+      tile.title = earlyDirectOnly ? 'Entry available · runtime validation pending' : runtimeDetail || safeProject.statusMessage || safeProject.name;
     }
 
     layout.decorateTile(tile, safeProject, blockLaunch ? null : () => launchProject(safeProject, context, { type: 'user-click', origin: 'app-tile' }));

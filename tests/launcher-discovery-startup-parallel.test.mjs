@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { discoverApps } from '../system/apps/app_discovery.js';
+import { discoverApps, loadLauncherDefinitionImports } from '../system/apps/app_discovery.js';
+import { createStartupTimingObserver, renderStartupTimingSummary, renderStartupTimingDataAttribute } from '../shared/runtime/startupLaunchDiagnostics.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const appManifest = folder => ({ name: folder, entry: 'index.html', icon: '🧩' });
@@ -233,4 +234,218 @@ test('ordered diagnostic sink failure stops subsequent registration admission an
   assert.match(result.error?.message || '', /fixture diagnostic sink failure/);
   assert.ok(!h.calls.some(call => call.path.includes('/never-')));
   assert.ok(!h.events.some(([kind]) => kind === 'app:discovery_complete'));
+});
+
+/** Synthetic monotonic marks only; no device-latency or visible-tile claim. */
+function observedTimingRow({ moduleAt, firstTileAt, bootHidden = true, visible = true, mode = 'ADVANCED', validClock = true }) {
+  let now = 20;
+  const observer = createStartupTimingObserver({
+    timeOrigin: validClock ? 1 : 0,
+    getEntriesByType: () => [{ startTime: 0, responseEnd: 10 }],
+    now: () => now,
+  });
+  const at = (phase, timestamp) => {
+    if (timestamp === undefined) return;
+    now = timestamp;
+    observer.observe(phase);
+  };
+  at('moduleEvaluatedAtMs', moduleAt);
+  at('discoveryStartedAtMs', 120);
+  at('discoveryFinishedAtMs', 160);
+  at('firstTileRenderAtMs', firstTileAt);
+  at('settledAtMs', 600);
+  now = 610;
+  observer.finish({ mode, bootHidden, visible });
+  const summary = observer.snapshot();
+  const node = { textContent: '' };
+  renderStartupTimingSummary(node, summary);
+  return { summary, text: node.textContent };
+}
+
+test('optional timing row distinguishes existing module-entry and first-tile-renderer marks', () => {
+  const a = observedTimingRow({ moduleAt: 35, firstTileAt: 190 });
+  const b = observedTimingRow({ moduleAt: 95, firstTileAt: 510 });
+  for (const { summary, text } of [a, b]) {
+    assert.equal(summary.htmlResponseMs, 10);
+    assert.equal(summary.discoveryMs, 40);
+    assert.equal(summary.settledMs, 600);
+    assert.equal(summary.visibleBootGateMs, 610);
+    assert.equal(summary.actualInteractionProven, false);
+    assert.equal(summary.repairAuthority, false);
+    assert.equal(summary.route, 'UNKNOWN');
+    assert.equal(summary.surface, 'UNKNOWN');
+    assert.match(text, /HTML response 10 ms ·.*discovery 40 ms ·.*settled 600 ms · visible settle gate 610 ms · ADVANCED\. Not interaction proof\./);
+  }
+  assert.notEqual(a.text, b.text);
+  assert.match(a.text, /module entry observed 35 ms.*first tile renderer completed 190 ms/);
+  assert.match(b.text, /module entry observed 95 ms.*first tile renderer completed 510 ms/);
+});
+
+test('optional timing row preserves missing and invalid marks, fallback and unobserved gate semantics', () => {
+  const missing = observedTimingRow({ bootHidden: true, visible: false, mode: 'FALLBACK' });
+  assert.equal(missing.summary.gateObserved, false);
+  assert.equal(missing.summary.moduleEvaluatedMs, null);
+  assert.equal(missing.summary.firstTileRenderMs, null);
+  assert.match(missing.text, /module entry observed unknown.*first tile renderer completed unknown.*visible settle gate unknown · FALLBACK\. Not interaction proof\./);
+  for (const invalid of [
+    observedTimingRow({ moduleAt: 35, firstTileAt: 190, validClock: false }),
+    observedTimingRow({ moduleAt: 140, firstTileAt: 190 }),
+  ]) {
+    assert.equal(invalid.summary.gateObserved, false);
+    assert.equal(invalid.summary.actualInteractionProven, false);
+    assert.equal(invalid.summary.repairAuthority, false);
+    assert.match(invalid.text, /HTML response unknown · module entry observed unknown · discovery unknown · first tile renderer completed unknown · settled unknown · visible settle gate unknown · UNKNOWN\. Not interaction proof\./);
+  }
+});
+
+/** Inert module-read controls for the actual root import block; no runtime startup. */
+const independentDefinitionPaths = [
+  './system/core/system_state.js', './system/core/service_registry.js',
+  './system/ui_renderer.js', './system/tasks/task_queue.js',
+  './system/tasks/task_scheduler.js', './system/agents/agent_registry.js',
+  './system/agents/agent_runtime.js', './system/agents/sample_agent.js',
+];
+const independentDefinitionNames = [
+  'createSystemState', 'createServiceRegistry', 'createUIRenderer',
+  'createTaskQueue', 'createTaskScheduler', 'createAgentRegistry',
+  'createAgentRuntime', 'sampleAgent',
+];
+const independentDefinitionLoaderKeys = [
+  'systemState', 'serviceRegistry', 'uiRenderer', 'taskQueue',
+  'taskScheduler', 'agentRegistry', 'agentRuntime', 'sampleAgent',
+];
+async function executeLauncherDefinitionImports(load) {
+  const loaders = Object.fromEntries(independentDefinitionLoaderKeys.map((key, index) => [
+    key, () => load(independentDefinitionPaths[index]),
+  ]));
+  const definitions = await loadLauncherDefinitionImports(loaders);
+  return Object.fromEntries(independentDefinitionNames.map((name, index) => [name, definitions[index][name]]));
+}
+function independentDefinitionFixture() {
+  const calls = [], controls = new Map();
+  let active = 0, maxActive = 0;
+  const load = path => {
+    const index = independentDefinitionPaths.indexOf(path);
+    assert.ok(index >= 0);
+    calls.push(path);
+    active++;
+    maxActive = Math.max(maxActive, active);
+    return new Promise((resolve, reject) => {
+      controls.set(path, {
+        resolve: () => { active--; resolve({ [independentDefinitionNames[index]]: path }); },
+        reject: error => { active--; reject(error); },
+      });
+    });
+  };
+  return { load, calls, controls, maxActive: () => maxActive };
+}
+const flushDefinitionMicrotasks = async () => {
+  for (let n = 0; n < 20; n++) await Promise.resolve();
+};
+test('pure definition imports overlap within bounds without crossing the UI import barrier', async () => {
+  const h = independentDefinitionFixture();
+  const result = executeLauncherDefinitionImports(h.load);
+  await flushDefinitionMicrotasks();
+  const [state, service, ui, ...leaves] = independentDefinitionPaths;
+  assert.deepEqual(h.calls, [state, service]);
+  h.controls.get(service).resolve();
+  await flushDefinitionMicrotasks();
+  assert.deepEqual(h.calls, [state, service]);
+  h.controls.get(state).resolve();
+  await flushDefinitionMicrotasks();
+  assert.deepEqual(h.calls, [state, service, ui]);
+  h.controls.get(ui).resolve();
+  await flushDefinitionMicrotasks();
+  assert.deepEqual(h.calls, independentDefinitionPaths);
+  assert.equal(h.maxActive(), 5);
+  for (const path of leaves.reverse()) h.controls.get(path).resolve();
+  assert.deepEqual(await result, Object.fromEntries(independentDefinitionNames.map((name, index) => [
+    name, independentDefinitionPaths[index],
+  ])));
+});
+test('pure definition import failure preserves first indexed rejection and does not cross the UI barrier', async () => {
+  const [state, service] = independentDefinitionPaths;
+  const first = new Error('first state failure');
+  const later = new Error('later service failure');
+  const h = independentDefinitionFixture();
+  const result = executeLauncherDefinitionImports(h.load).then(() => null, error => error);
+  await flushDefinitionMicrotasks();
+  assert.deepEqual(h.calls, [state, service]);
+  h.controls.get(service).reject(later);
+  await flushDefinitionMicrotasks();
+  assert.deepEqual(h.calls, [state, service]);
+  h.controls.get(state).reject(first);
+  assert.equal(await result, first);
+  assert.deepEqual(h.calls, [state, service]);
+});
+test('first pure definition rejection settles without waiting for an already-admitted slow peer', async () => {
+  const [state, service] = independentDefinitionPaths;
+  const first = new Error('first immediately');
+  const h = independentDefinitionFixture();
+  let observed = null;
+  const result = executeLauncherDefinitionImports(h.load).then(() => null, error => {
+    observed = error;
+    return error;
+  });
+  await flushDefinitionMicrotasks();
+  assert.deepEqual(h.calls, [state, service]);
+  h.controls.get(state).reject(first);
+  await flushDefinitionMicrotasks();
+  assert.equal(observed, first);
+  h.controls.get(service).reject(new Error('late already-admitted failure'));
+  await flushDefinitionMicrotasks();
+  assert.equal(await result, first);
+  assert.deepEqual(h.calls, [state, service]);
+});
+
+test('root uses exact explicit loader mapping and preserves existing initialization barrier', () => {
+  const source = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
+  assert.match(source, /import \{ discoverApps, loadLauncherDefinitionImports \} from "\.\/system\/apps\/app_discovery\.js"/);
+  const blockStart = source.indexOf('      await loadLauncherDefinitionImports({');
+  const blockEnd = source.indexOf('    const systemState = createSystemState();', blockStart);
+  assert.ok(blockStart > source.indexOf('} = await import("./system/module_loader.js")') && blockEnd > blockStart);
+  const block = source.slice(blockStart, blockEnd);
+  const mappings = [...block.matchAll(/(\w+): \(\) => import\("([^"]+)"\)/g)].map(match => [match[1], match[2]]);
+  assert.deepEqual(mappings, independentDefinitionLoaderKeys.map((key, index) => [key, independentDefinitionPaths[index]]));
+});
+
+/** The ordinary landing publishes a fixed timing-only attribute on its existing mount. */
+function timingAttributeFixture(summary) {
+  const writes=[],mount={innerHTML:'',setAttribute(name,value){writes.push([name,value]);}};
+  renderStartupTimingDataAttribute(mount,summary);
+  assert.equal(mount.innerHTML,'','no visible panel or nodes');
+  assert.equal(writes.length,1);
+  assert.equal(writes[0][0],'data-stephanos-startup-timing');
+  assert.ok(writes[0][1].length<=220,'bounded fixed row');
+  return JSON.parse(writes[0][1]);
+}
+test('normal timing attribute exposes only six existing measurements and finite mode without diagnostic UI',()=>{
+  const {summary}=observedTimingRow({moduleAt:35.25,firstTileAt:190.75});
+  const row=timingAttributeFixture({...summary,url:'fixture-private-url',storage:'fixture-private-storage',route:'fixture-private-route',arbitraryPayload:{hidden:'fixture'}});
+  assert.deepEqual(row,{schemaVersion:1,mode:'ADVANCED',htmlResponseMs:10,moduleEvaluatedMs:35,discoveryMs:40,firstTileRenderMs:191,settledMs:600,visibleBootGateMs:610});
+  const fallback=observedTimingRow({moduleAt:35,firstTileAt:190,mode:'FALLBACK',bootHidden:true,visible:false});
+  assert.deepEqual(timingAttributeFixture(fallback.summary),{...row,mode:'FALLBACK',firstTileRenderMs:190,visibleBootGateMs:null});
+});
+test('normal timing attribute retains unknown values and cannot fabricate visible gate or leak malformed fields',()=>{
+  const unknown={schemaVersion:1,mode:'UNKNOWN',htmlResponseMs:null,moduleEvaluatedMs:null,discoveryMs:null,firstTileRenderMs:null,settledMs:null,visibleBootGateMs:null};
+  for(const summary of [null,{},observedTimingRow({moduleAt:140,firstTileAt:190}).summary,observedTimingRow({validClock:false}).summary]){
+    assert.deepEqual(timingAttributeFixture(summary),unknown);
+  }
+  const bad={status:'SETTLED_GATE_NOT_OBSERVED',mode:'fixture-private-mode',htmlResponseMs:-1,moduleEvaluatedMs:Infinity,discoveryMs:600001,firstTileRenderMs:'fixture-private-value',settledMs:600,visibleBootGateMs:610,gateObserved:true};
+  Object.defineProperty(bad,'url',{get(){throw new Error('must not read unrelated field');}});
+  assert.deepEqual(timingAttributeFixture(bad),{...unknown,settledMs:600});
+  assert.equal(timingAttributeFixture({...bad,status:'VISIBLE_SETTLE_GATE_OBSERVED',visibleBootGateMs:599}).visibleBootGateMs,null);
+  assert.equal(timingAttributeFixture({...bad,status:'VISIBLE_SETTLE_GATE_OBSERVED',gateObserved:false}).visibleBootGateMs,null);
+  assert.doesNotThrow(()=>renderStartupTimingDataAttribute(null,bad));
+  assert.doesNotThrow(()=>renderStartupTimingDataAttribute({setAttribute(){throw new Error('fixture unavailable');}},bad));
+});
+test('root writes final timing attribute once on its existing diagnostics mount, after the original settle gate',()=>{
+  const source=readFileSync(new URL('../main.js',import.meta.url),'utf8');
+  const call='renderStartupTimingDataAttribute(document.getElementById("launcher-diagnostics-mount"), finalStartupTiming);';
+  assert.equal(source.split(call).length,2);
+  assert.ok(source.indexOf(call)>source.indexOf('startupTimingObservation.finish({ mode: startupObservationMode'));
+  assert.ok(source.indexOf(call)>source.indexOf('markStartupSettled();'));
+  assert.ok(source.indexOf(call)>source.indexOf('boot.style.display = "none";'));
+  assert.match(source,/const finalStartupTiming = startupTimingObservation\.snapshot\(\);\s*renderStartupTimingSummary\(document\.getElementById\("launcher-startup-timing-summary"\), finalStartupTiming\);/);
+  assert.match(source,/function ensureLauncherDiagnosticsMount\(\)[\s\S]*?mount\.innerHTML = "";/);
 });

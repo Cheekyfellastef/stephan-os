@@ -1,4 +1,4 @@
-import { loadVrPlaytestLiveFeed, summarizeVrPlaytestFeed } from '../../shared/vr/vrPlaytestLiveFeedClient.mjs';
+import { isCurrentVrPlaytestEvidence, loadVrPlaytestLiveFeed, summarizeVrPlaytestFeed } from '../../shared/vr/vrPlaytestLiveFeedClient.mjs';
 
 const PANEL_ID = 'vr-playtest-flywheel-panel';
 const REFRESH_MS = 30000;
@@ -49,7 +49,10 @@ function render(feed) {
   const latest = feed?.vrResearchLab?.latest;
   const summary = summarizeVrPlaytestFeed(feed);
   const intelligence = feed?.intelligence;
-  panel.dataset.playtestFlywheel = feed?.state || 'unknown';
+  const current = summary.current === true && isCurrentVrPlaytestEvidence(feed, latest)
+    && latest?.sessionId === summary.sessionId && latest?.game === summary.game;
+  const state = summary.hasEvidence && !current && feed?.state === 'ready' ? 'unknown' : summary.state;
+  panel.dataset.playtestFlywheel = state;
   panel.querySelector('[data-role="intelligence"]').textContent =
     'Stephanos: ' + (intelligence?.vrResearchAgent?.action || 'NO_ACTION') +
     ' | pinned corpus ' + (intelligence?.referenceCorpus?.sourceCount || 0) +
@@ -64,9 +67,9 @@ function render(feed) {
   if (!correlations.children.length) correlations.appendChild(element('li', 'No current evidence-to-corpus correlations yet.'));
   panel.querySelector('[data-role="state"]').textContent = !summary.hasEvidence
     ? 'WAITING'
-    : summary.current
+    : current
       ? 'LIVE'
-      : String(feed?.state || 'unknown').toUpperCase();
+      : String(state || 'unknown').toUpperCase();
   if (!latest) return;
   panel.querySelector('[data-role="summary"]').textContent =
     latest.game + ' / ' + latest.mode + ' | AER faults ' + latest.sequenceFaultCount +

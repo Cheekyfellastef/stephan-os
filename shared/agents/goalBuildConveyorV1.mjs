@@ -13,6 +13,10 @@ export const GOAL_BUILD_CONVEYOR_STAGES = Object.freeze([
   Object.freeze({ id: 'COMPLETED', label: 'Completed' }),
 ]);
 
+// Only this module's immutable journey projection carries local provenance.
+// This is not a native receipt, build authority or substitute for custody.
+const locallyProjectedJourneys = new WeakSet();
+
 const GATE_BY_STAGE = Object.freeze({
   READY: 'ELIGIBLE_GOAL',
   SELECTED: 'SELECT',
@@ -261,7 +265,7 @@ export function projectGoalBuildJourneyV1(goal = {}, autonomyBuildTrack = null) 
     || stages.at(-1);
   const provenStageCount = stages.filter((stage) => stage.proven).length;
   const proofRefs = Object.freeze([...(Array.isArray(goal?.buildProofRefs) ? goal.buildProofRefs : [])]);
-  return Object.freeze({
+  const journey = Object.freeze({
     schemaVersion: GOAL_BUILD_CONVEYOR_SCHEMA,
     goal: canonicalIssue(goal?.issue || goal?.goalId),
     title: text(goal?.title, 'Untitled durable goal'),
@@ -280,6 +284,8 @@ export function projectGoalBuildJourneyV1(goal = {}, autonomyBuildTrack = null) 
     stages: Object.freeze(stages),
     truthBoundary: 'Logical autonomy PASS gates are diagnostic. Physical pickup and downstream material progress stay non-green until a separately authenticated exact-goal/current-head native STARTED receipt is integrated. Caller-supplied proof references cannot establish custody.',
   });
+  locallyProjectedJourneys.add(journey);
+  return journey;
 }
 
 export function projectGoalBuildConveyorV1(goals = []) {
@@ -287,12 +293,16 @@ export function projectGoalBuildConveyorV1(goals = []) {
     .map((goal) => goal?.buildJourney)
     .filter((journey) => journey?.schemaVersion === GOAL_BUILD_CONVEYOR_SCHEMA);
   const currentStageCounts = {};
+  const local = journey => locallyProjectedJourneys.has(journey);
   journeys.forEach((journey) => {
-    currentStageCounts[journey.currentStage] = (currentStageCounts[journey.currentStage] || 0) + 1;
+    const stage = local(journey) ? journey.currentStage : 'UNKNOWN';
+    currentStageCounts[stage] = (currentStageCounts[stage] || 0) + 1;
   });
-  // A downstream logical label can never count as a material lane without
-  // matching current-goal dispatch and physical worker custody proof.
-  const hasCurrentPickup = (journey) => journey.exactAutonomyTrackBound === true
+  // A copied/archived or caller-shaped journey is not an independent native
+  // receipt. Even our own projection must prove physical pickup before it can
+  // contribute to any material count. The current native seam remains unbound.
+  const hasCurrentPickup = (journey) => local(journey)
+    && journey.physicalPickupProven === true && journey.exactAutonomyTrackBound === true
     && ['GOAL', 'READY', 'SELECTED', 'MISSION', 'DISPATCHED', 'PICKED_UP'].every(
       (id) => journey.stages.find((stage) => stage.id === id)?.proven === true,
     );
@@ -305,8 +315,8 @@ export function projectGoalBuildConveyorV1(goals = []) {
       && journey.stages.find((stage) => stage.id === 'COMPLETED')?.proven !== true).length,
     completedCount: journeys.filter((journey) => hasCurrentPickup(journey)
       && journey.stages.find((stage) => stage.id === 'COMPLETED')?.proven === true).length,
-    blockedCount: journeys.filter((journey) => journey.stages.some((stage) => stage.blocked)).length,
-    exactTrackBoundCount: journeys.filter((journey) => journey.exactAutonomyTrackBound).length,
+    blockedCount: journeys.filter((journey) => local(journey) && journey.stages.some((stage) => stage.blocked)).length,
+    exactTrackBoundCount: journeys.filter((journey) => local(journey) && journey.exactAutonomyTrackBound).length,
     currentStageCounts: Object.freeze(currentStageCounts),
     truthBoundary: 'This read-only projection of logical autonomy gates never converts PASS into physical STARTED, BUILDING or completed proof. A separate verified exact-goal native receipt is required; no scheduler, controller, worker, queue or authority is created.',
   });

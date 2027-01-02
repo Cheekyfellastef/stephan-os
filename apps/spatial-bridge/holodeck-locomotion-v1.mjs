@@ -37,8 +37,10 @@ export function sampleHolodeckControls({ inputSources = [], gamepads = [], prefe
     const pad = source?.gamepad;
     if (source?.targetRayMode !== 'tracked-pointer' || pad?.mapping !== 'xr-standard'
       || pad.connected === false || pad.axes?.length < 4 || !pad.axes) continue;
-    if (source.handedness === 'left') left ??= pad;
-    if (source.handedness === 'right') right ??= pad;
+    // A malformed used axis is absent evidence for this hand, not a
+    // neutral observation. Keep the other hand and standard pads eligible.
+    if (source.handedness === 'left' && Number.isFinite(pad.axes[2]) && Number.isFinite(pad.axes[3])) left ??= pad;
+    if (source.handedness === 'right' && Number.isFinite(pad.axes[2])) right ??= pad;
   }
   const xr = left || right ? {
     ...controls('xr', 'Quest / VR controllers',
@@ -57,9 +59,14 @@ export function sampleHolodeckControls({ inputSources = [], gamepads = [], prefe
   for (const pad of gamepads) {
     // Xbox and compatible controllers use the browser's standard layout.
     // Never guess unknown mappings or treat tracked XR pads as Xbox pads.
-    if (!pad || pad.connected === false || pad.mapping !== 'standard' || !pad.axes || pad.axes.length < 4) continue;
-    pads.push(controls(`gamepad:${pad.index}`, 'Xbox / standard gamepad',
-      pad.axes[0], pad.axes[1], pad.axes[2], pressed(pad.buttons?.[11])));
+    if (!pad || pad.connected === false || pad.mapping !== 'standard' || !pad.axes || pad.axes.length < 4
+      || !Number.isFinite(pad.axes[0]) || !Number.isFinite(pad.axes[1]) || !Number.isFinite(pad.axes[2])) continue;
+    const resetPressed = pad.buttons?.[11]?.pressed;
+    pads.push({
+      ...controls(`gamepad:${pad.index}`, 'Xbox / standard gamepad',
+        pad.axes[0], pad.axes[1], pad.axes[2], resetPressed === true),
+      standardResetPressed: typeof resetPressed === 'boolean' ? resetPressed : null,
+    });
   }
   const gamepad = pads.find(active) ?? pads.find((pad) => pad.source === preferredSource) ?? pads[0];
   // An idle VR pair must not hide a connected Xbox controller. Only one device
@@ -99,6 +106,7 @@ export function createHolodeckLocomotion({
   let deckPosition=null,deckHeld=false;
   const deckEnabled=!!deckWorld&&floorRelativeY===true&&typeof deckWorld.move==='function';
   const handArmed = { left: false, turn: false, reset: false };
+  let standardResetArmed = false;
 
   function update({ time, pose, input, visible = true, dynamicObstacles = [], onWalk, heldObjects=false }) {
     const heightOffset=comfort?.getState().heightOffset ?? 0;
@@ -122,7 +130,7 @@ export function createHolodeckLocomotion({
       deckPosition=r.position;deckHeld=false;return true;
     }
     if(deckEnabled&&visible&&head&&validTime&&input.source==='none'){
-      previousTime=time;armed=false;handArmed.left=handArmed.turn=handArmed.reset=false;previousSource=input.source;
+      previousTime=time;armed=false;handArmed.left=handArmed.turn=handArmed.reset=false;standardResetArmed=false;previousSource=input.source;
       if(!deckPositionCheck()){deckHeld=true;return {...rig,controller:input.label,state:'deck-tracking-hold',renderAllowed:false,deckFloorY:deckPosition?.y??0};}
       return {...rig,controller:input.label,state:'paused',deckFloorY:deckPosition.y};
     }
@@ -130,6 +138,7 @@ export function createHolodeckLocomotion({
       previousTime = null;
       armed = false;
       handArmed.left = handArmed.turn = handArmed.reset = false;
+      standardResetArmed = false;
       previousSource = input.source;
       if(deckEnabled){deckHeld=true;return {...rig,controller:input.label,state:'deck-tracking-hold',renderAllowed:false,deckFloorY:deckPosition?.y??0};}
       return { ...rig, controller: input.label, state: 'paused' };
@@ -139,6 +148,7 @@ export function createHolodeckLocomotion({
     if (input.source !== previousSource) {
       armed = false;
       handArmed.left = handArmed.turn = handArmed.reset = false;
+      standardResetArmed = false;
       previousSource = input.source;
     }
     // A surviving hand keeps the composite XR source alive. Rearm the other
@@ -153,14 +163,19 @@ export function createHolodeckLocomotion({
       // An absent record is never an observed release.
       if (typeof right?.resetPressed !== 'boolean') handArmed.reset = false;
       else if (right.resetPressed === false && right.turnNeutral === true) handArmed.reset = true;
+    } else {
+      // Standard-pad motion remains usable if the optional button evidence is
+      // absent. Recenter requires its own actual release on neutral sticks.
+      if (typeof input.standardResetPressed !== 'boolean') standardResetArmed = false;
+      else if (input.standardResetPressed === false && neutral) standardResetArmed = true;
     }
-    if(deckEnabled&&!deckPositionCheck()){deckHeld=true;armed=false;return {...rig,controller:input.label,state:'deck-tracking-hold',renderAllowed:false,deckFloorY:deckPosition?.y??0};}
+    if(deckEnabled&&!deckPositionCheck()){deckHeld=true;armed=false;standardResetArmed=false;return {...rig,controller:input.label,state:'deck-tracking-hold',renderAllowed:false,deckFloorY:deckPosition?.y??0};}
     if (!armed) {
       armed = neutral;
       return { ...rig, controller: input.label, state: armed ? 'ready' : 'release-sticks',...(deckEnabled?{deckFloorY:deckPosition.y}:{}) };
     }
     const xrInput = input.source === 'xr';
-    if (input.reset && (!xrInput || handArmed.reset)) {
+    if (input.reset && (xrInput ? handArmed.reset : standardResetArmed && input.standardResetPressed === true)) {
       rig.yaw = -headYaw;
       const headAtEntrance = rotate(head.x, head.z, rig.yaw);
       // With an admitted deck, recenter orientation around current supported
@@ -168,6 +183,7 @@ export function createHolodeckLocomotion({
       rig.x = (deckEnabled?deckPosition.x:0)-headAtEntrance.x;
       rig.z = (deckEnabled?deckPosition.z:0)-headAtEntrance.z;
       armed = false;
+      standardResetArmed = false;
       return { ...rig, controller: input.label, state: 'release-sticks',...(deckEnabled?{deckFloorY:deckPosition.y}:{}) };
     }
     const dt = Math.min(MAX_FRAME_SECONDS, elapsed / 1000);

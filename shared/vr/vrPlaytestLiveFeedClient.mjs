@@ -17,6 +17,14 @@ export async function loadVrPlaytestLiveFeed({ timeoutMs = 3500, runtimeContext,
   return feed;
 }
 
+// Current is a feed-level and same-record observation, never inferred from absence.
+export function isCurrentVrPlaytestEvidence(feed, evidence = feed?.latest) {
+  return feed?.schemaVersion === VR_PLAYTEST_LIVE_FEED_SCHEMA && feed?.readOnly === true
+    && feed.state === 'ready' && evidence?.current === true && evidence?.freshness === 'current'
+    && typeof evidence.sessionId === 'string' && evidence.sessionId.trim() !== ''
+    && (evidence === feed.latest || evidence === feed.vrResearchLab?.latest || evidence === feed.starfieldReferenceLab?.latest);
+}
+
 export function summarizeVrPlaytestFeed(feed = {}) {
   const latest = feed?.latest;
   if (!latest) {
@@ -31,12 +39,12 @@ export function summarizeVrPlaytestFeed(feed = {}) {
       flywheelLessonId: '',
     });
   }
-  const current = feed?.state === 'ready' && latest?.current !== false;
+  const current = isCurrentVrPlaytestEvidence(feed, latest);
   return Object.freeze({
-    state: feed?.state || 'ready',
+    state: current ? 'ready' : feed?.state === 'ready' ? 'unknown' : (feed?.state || 'unknown'),
     hasEvidence: true,
     current,
-    freshness: latest?.freshness || (current ? 'current' : 'unknown'),
+    freshness: current ? 'current' : latest?.freshness === 'stale' ? 'stale' : 'unknown',
     game: latest.game || '',
     sessionId: latest.sessionId || '',
     sequenceFaultCount: Number(latest?.telemetry?.sequenceFaultCount) || 0,

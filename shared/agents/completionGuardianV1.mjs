@@ -4,6 +4,7 @@ export const COMPLETION_GUARDIAN_SCHEMA = 'stephanos.completion-guardian.v1';
 export const COMPLETION_GUARDIAN_STATE = Object.freeze({
   COMPLETE_PROVEN: 'COMPLETE_PROVEN',
   IN_PROGRESS: 'IN_PROGRESS',
+  PICKUP_PENDING: 'PICKUP_PENDING',
   PROOF_PENDING: 'PROOF_PENDING',
   BUILDABLE_REPAIR: 'BUILDABLE_REPAIR',
   APPROVAL_GATED: 'APPROVAL_GATED',
@@ -17,6 +18,47 @@ export const COMPLETION_GUARDIAN_STATE = Object.freeze({
 const TERMINAL_DEPLOYMENT_STEPS = Object.freeze(['sync', 'build', 'verify', 'restart']);
 const REPAIRABLE_BLOCKER = /ORPHANED_ACTIVE_MISSION|stalled|no progress|lost|abandoned/i;
 const EXTERNAL_BLOCKER = /external|operator|approval|credential|rate.limit|provider unavailable/i;
+const AGENT_PICKUP_PHASES = new Set(['AGENT_IMPLEMENTATION', 'LIVE_RUNTIME_INVESTIGATION', 'REPAIR_REQUIRED']);
+function recordedDispatchStartObserved(mission, options) {
+  const raw = mission?.dispatch?.startedAt;
+  const observedRaw = options.observedAtUtc;
+  if (typeof raw !== 'string') return false;
+  const started = Date.parse(raw);
+  if (!Number.isFinite(started) || new Date(started).toISOString() !== raw) return false;
+  if (observedRaw === undefined) return started <= Date.now();
+  if (typeof observedRaw !== 'string') return false;
+  const observed = Date.parse(observedRaw);
+  if (!Number.isFinite(observed)) return false;
+  const canonical = new Date(observed).toISOString();
+  return (observedRaw === canonical || observedRaw === canonical.replace('.000Z', 'Z')) && started <= observed;
+}
+
+// The selected Lane 7 owner must independently observe administrative
+// acceptance of the current exact pickup, not merely a running state.
+function currentLane7PickupObserved(mission, proof) {
+  return proof?.state === 'CURRENT_PICKUP_OBSERVED' && proof.ok === true
+    && proof.published === false && proof.pickupProven === true && proof.materialProgressProven === false
+    && proof.mergeAuthority === false && proof.deploymentAuthority === false
+    && proof.runtimeMutationAuthority === false && proof.leaseSeizureAllowed === false
+    && proof.arbitraryCommandAllowed === false
+    && typeof proof.sourceHead === 'string' && /^[0-9a-f]{40}$/.test(proof.sourceHead) && proof.sourceHead.length === 40
+    && typeof proof.actionId === 'string' && /^[a-z0-9][a-z0-9._-]{2,120}$/.test(proof.actionId)
+    && typeof proof.receiptId === 'string' && proof.receiptId.length > 0
+    && typeof proof.repository === 'string' && proof.repository.length > 0 && proof.repository.trim() === proof.repository
+    && typeof proof.branch === 'string' && proof.branch.length > 0 && proof.branch.trim() === proof.branch
+    && typeof proof.currentPhase === 'string' && AGENT_PICKUP_PHASES.has(proof.currentPhase)
+    && proof.repository === mission.repository && proof.branch === mission.git?.branch
+    && proof.currentPhase === mission.currentPhase
+    && proof.missionId === mission.missionId
+    && Number.isSafeInteger(proof.runningRevision) && proof.runningRevision === mission.revision
+    && proof.pickupEventId === `pickup-${proof.actionId}`
+    && proof.pickupEventId === mission.storeMetadata?.lastEventId
+    && Array.isArray(mission.storeMetadata?.processedEventIds)
+    && mission.storeMetadata.processedEventIds.includes(proof.pickupEventId)
+    && mission.cancelled !== true && !mission.storeMetadata?.pendingMissionCreationV1
+    && !mission.storeMetadata?.originalSourceAttemptFence
+    && !mission.storeMetadata?.supervisedRecoveryMaintenance;
+}
 
 function text(value, fallback = '') {
   const normalized = String(value ?? '').trim();
@@ -71,8 +113,20 @@ export function classifyCompletionMission(mission = {}, options = {}) {
     return COMPLETION_GUARDIAN_STATE.EXTERNAL_BLOCKED;
   }
   if (phase === 'BLOCKED') return COMPLETION_GUARDIAN_STATE.ORPHANED_REPAIR_REQUIRED;
+  // A terminal label without its required proof is not active execution.
+  if (phase === 'COMPLETE') return COMPLETION_GUARDIAN_STATE.PROOF_PENDING;
   if (['VERIFY', 'OPEN_PULL_REQUEST', 'WAIT_FOR_CHECKS', 'LOCAL_DEPLOYMENT'].includes(phase)
     || mission?.pullRequest?.merged === true) return COMPLETION_GUARDIAN_STATE.PROOF_PENDING;
+  // A scheduled agent phase is not a worker pickup. Do not publish another
+  // action: the existing worker/lease owner must reconcile the same attempt.
+  if (AGENT_PICKUP_PHASES.has(phase)
+    && (mission?.dispatch?.status !== 'running'
+      || !recordedDispatchStartObserved(mission, options)
+      || Boolean(mission?.storeMetadata?.pendingWorkerPickupAuditV1)
+      || (mission?.dispatch?.adapter === 'chatgpt-github'
+        && !currentLane7PickupObserved(mission, options.lane7PickupObservation)))) {
+    return COMPLETION_GUARDIAN_STATE.PICKUP_PENDING;
+  }
   return COMPLETION_GUARDIAN_STATE.IN_PROGRESS;
 }
 
@@ -80,13 +134,17 @@ export function buildCompletionGuardianProjection(input = {}) {
   const goals = list(input.goals);
   const missions = list(input.missions);
   const backlog = list(input.backlog);
+  const rawObservation = input.observedAtUtc;
+  const observedAtUtc = rawObservation === undefined ? new Date().toISOString()
+    : typeof rawObservation === 'string' ? rawObservation : '';
+  const classifyOptions = { ...input, observedAtUtc };
   const missionRows = missions.map((mission) => Object.freeze({
     missionId: text(mission.missionId),
     title: text(mission.title, text(mission.missionId)),
     issueNumbers: missionIssues(mission, backlog),
     phase: text(mission.currentPhase, 'UNKNOWN').toUpperCase(),
     parkingStatus: text(mission?.continuity?.parkingStatus, 'ACTIVE').toUpperCase(),
-    classification: classifyCompletionMission(mission, input),
+    classification: classifyCompletionMission(mission, classifyOptions),
     acceptancePending: projectExternalMergeExecutionObligationV1(mission).acceptanceOnly,
     nextAction: text(mission?.nextAction?.type),
     repairOwner: text(mission?.continuity?.repairOwner),
@@ -126,14 +184,28 @@ export function buildCompletionGuardianProjection(input = {}) {
   for (const row of missionRows) counts[row.classification] += 1;
   counts[COMPLETION_GUARDIAN_STATE.SCHEDULER_VISIBLE_READY] += readyUnownedGoals.length;
 
-  const actionable = repairQueue.length;
+  const pickupFollowUps = missionRows
+    .filter((row) => row.classification === COMPLETION_GUARDIAN_STATE.PICKUP_PENDING)
+    .map((row) => Object.freeze({
+      missionId: row.missionId,
+      issueNumbers: row.issueNumbers,
+      owner: 'mission-orchestrator-worker',
+      nextAction: 'RECONCILE_EXISTING_MISSION_PICKUP',
+      pickupProven: false,
+      responsibilityRetained: true,
+      duplicateDispatchAllowed: false,
+      publicationIsTerminal: false,
+    }));
+  const actionable = repairQueue.length + pickupFollowUps.length;
   return Object.freeze({
     schema: COMPLETION_GUARDIAN_SCHEMA,
-    observedAtUtc: text(input.observedAtUtc, new Date().toISOString()),
+    observedAtUtc,
     finalVerdict: actionable > 0 ? 'COMPLETION_GUARDIAN_ACTION_REQUIRED' : 'COMPLETION_GUARDIAN_CLEAR',
     missionRows: Object.freeze(missionRows),
     readyUnownedGoalIssueNumbers: Object.freeze(readyUnownedGoals),
     repairQueue: Object.freeze(repairQueue),
+    pickupPendingCount: pickupFollowUps.length,
+    pickupFollowUps: Object.freeze(pickupFollowUps),
     counts: Object.freeze(counts),
     actionableCount: actionable,
     duplicateSchedulerCreated: false,

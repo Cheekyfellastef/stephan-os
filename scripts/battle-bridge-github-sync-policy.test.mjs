@@ -482,3 +482,31 @@ test('exact-head proof and named refresh registry are required before completion
   assert.equal(evaluateSyncPolicy({ ...baseFacts, remoteHead: REMOTE_HEAD, mergeBase: LOCAL_HEAD, applied: true, localHeadBefore: LOCAL_HEAD, localHeadAfter: REMOTE_HEAD, exactHeadProofOk: false }).classification, SYNC_CLASSIFICATIONS.BLOCKED_RUNTIME_PROOF_FAILED);
   assert.equal(evaluateSyncPolicy({ ...baseFacts, remoteHead: REMOTE_HEAD, mergeBase: LOCAL_HEAD, applied: true, localHeadBefore: LOCAL_HEAD, localHeadAfter: REMOTE_HEAD, exactHeadProofOk: true, postSyncRefreshRequired: true, postSyncRefreshOk: false }).classification, SYNC_CLASSIFICATIONS.BLOCKED_POST_SYNC_REFRESH_REQUIRED);
 });
+
+test('uncommissioned reader evidence cannot be settled by a legacy completion', () => {
+  const blocker = 'PENDING_POST_SYNC_READER_OBLIGATION_UNQUALIFIED';
+  const ordinary = refreshReport();
+  assert.equal(inspectPostSyncRefreshCompletion(ordinary).ok, true);
+  const pending = pendingPostSyncRefreshDebt([{ beforeHead: LOCAL_HEAD, afterHead: REMOTE_HEAD }], []);
+  const sync = { schemaVersion: 'shared-agent-workspace-record.v1', kind: 'stephanos.shared_workspace.status',
+    statusId: 'battle-bridge-github-sync-current', classification: 'SYNC_NO_CHANGE',
+    localHeadBefore: REMOTE_HEAD, remoteHeadObserved: REMOTE_HEAD, pendingRefresh: pending };
+  for (const key of ['readerDebt', 'readerDebtRequired', 'readerSourceInstall']) {
+    const marked = { ...ordinary, [key]: false };
+    const retained = { ...pending, [key]: null };
+    for (const result of [inspectPostSyncRefreshCompletion(marked), inspectPendingPostSyncRefreshDebt(retained),
+      collectPostSyncRefreshDebt({ syncRecord: { ...sync, pendingRefresh: retained }, refreshRecord: ordinary }),
+      collectPostSyncRefreshDebt({ syncRecord: sync, refreshRecord: marked }),
+      resolvePostSyncRefreshDebt({ [key]: undefined }),
+      resolvePostSyncRefreshDebt({ completion: { ...ordinary, [key]: true } })]) {
+      assert.equal(result.ok, false); assert.equal(result.blocker, blocker);
+    }
+  }
+  let accessed = 0;
+  const hostile = { ...ordinary };
+  Object.defineProperty(hostile, 'readerDebt', { get() { accessed++; throw Error('fixture getter'); } });
+  assert.equal(inspectPostSyncRefreshCompletion(hostile).blocker, blocker);
+  const proxy = new Proxy(ordinary, { ownKeys() { accessed++; throw Error('fixture proxy'); } });
+  assert.equal(inspectPostSyncRefreshCompletion(proxy).blocker, blocker);
+  assert.equal(accessed, 0);
+});

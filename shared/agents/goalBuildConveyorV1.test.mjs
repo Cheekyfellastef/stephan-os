@@ -331,3 +331,36 @@ test('Goal #2961: logical WORKER PASS and caller-crafted pickup assertions are n
     assert.equal(totals.completedCount, 0);
   }
 });
+
+
+test('aggregate cannot turn copied or caller-shaped journey flags into material completion evidence', () => {
+  const goal = { issue: '#2002', state: 'ACTIVE', statusTruth: 'CURRENT',
+    buildTruthTruth: 'CURRENT', buildState: 'BUILDING', builder: 'mission-worker-1' };
+  const gates = ['ELIGIBLE_GOAL', 'SELECT', 'MISSION', 'CLAIM', 'WORKER',
+    'SOURCE_CHANGED', 'TESTED', 'TERMINAL_RECEIPT'].map(id => gate(id, 'PASS'));
+  const journey = projectGoalBuildJourneyV1(goal, track(2002, gates));
+  const genuine = projectGoalBuildConveyorV1([{ buildJourney: journey }]);
+  assert.equal(genuine.visibleGoalCount, 1);
+  assert.equal(genuine.exactTrackBoundCount, 1);
+  assert.equal(genuine.completedCount, 0);
+  assert.equal(genuine.provenToBuilderCount, 0);
+  assert.deepEqual(genuine.currentStageCounts, { [journey.currentStage]: 1 });
+  const greenStages = journey.stages.map(stage => ({ ...stage, proven: true, trafficLight: 'GREEN' }));
+  for (const unbound of [
+    structuredClone(journey),
+    { ...journey, physicalPickupProven: false, stages: greenStages, currentStage: 'COMPLETED' },
+    { ...journey, physicalPickupProven: true, stages: greenStages, currentStage: 'COMPLETED' },
+    { ...journey, physicalPickupProven: true, stages: greenStages.map(stage =>
+      stage.id === 'COMPLETED' ? { ...stage, proven: false, trafficLight: 'AMBER' } : stage), currentStage: 'BUILDING' },
+    { ...journey, stages: null, currentStage: 'COMPLETED' },
+  ]) {
+    const observed = projectGoalBuildConveyorV1([{ buildJourney: unbound }]);
+    assert.equal(observed.visibleGoalCount, 1);
+    assert.equal(observed.provenToBuilderCount, 0);
+    assert.equal(observed.buildingCount, 0);
+    assert.equal(observed.completedCount, 0);
+    assert.equal(observed.exactTrackBoundCount, 0);
+    assert.equal(observed.blockedCount, 0);
+    assert.deepEqual(observed.currentStageCounts, { UNKNOWN: 1 });
+  }
+});

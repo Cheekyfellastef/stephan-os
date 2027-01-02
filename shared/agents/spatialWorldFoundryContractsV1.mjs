@@ -371,6 +371,12 @@ function validateBudget(value, field, errors) {
   for (const key of keys) {
     const entry = value[key];
     if (!safeBudgetDataKey(key)) errors.push(`${field}-unsafe-key`);
+    // A frame-time limit is a physical duration, not a generic label or flag.
+    // This validates an explicitly declared budget; it never measures runtime.
+    if (field === 'performanceBudget' && key === 'frameTimeMs'
+      && (typeof entry !== 'number' || !Number.isFinite(entry) || entry <= 0)) {
+      errors.push('performanceBudget-frameTimeMs-invalid');
+    }
     const type = typeof entry;
     if (!['string', 'number', 'boolean'].includes(type)) errors.push(`${field}-unsupported-value`);
     if (type === 'number' && !Number.isFinite(entry)) errors.push(`${field}-non-finite-number`);

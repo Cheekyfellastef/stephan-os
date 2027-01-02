@@ -13,9 +13,12 @@ import {
   projectPostSyncGovernorWatchdogRefusal,
   projectPostSyncTransitionWatchdogRefusal,
   projectPostSyncTransitionRefusalObservation,
+  projectPostSyncRemainingIgnitionObligationsV1,
+  projectIgnitionSettledRefreshEvidenceV1,
   reducePostSyncTargetFailureHistory as reduceTargetFailureHistory,
 } from './postSyncRuntimeRefreshCoordinator.mjs';
-import { collectPostSyncRefreshDebt, projectPostSyncSovereignRelayProof as projectSyncPolicyRelayProof }
+import { collectPostSyncRefreshDebt, projectPostSyncSovereignRelayProof as projectSyncPolicyRelayProof,
+  inspectPendingPostSyncRefreshDebt, inspectPostSyncRefreshCompletion }
   from '../../scripts/battle-bridge-github-sync-policy.mjs';
 import { getPostSyncOpenClawAdoptionScope } from './postSyncPluginSourceAdoptionV1.mjs';
 import { refreshStephanosUi4173, waitForExactHeadProof } from '../../scripts/refresh-stephanos-ui-4173.mjs';
@@ -3695,4 +3698,78 @@ test('Seed Canopy golden fixture-only adoption executes no runtime target', asyn
   assert.equal(result.ok, true);
   assert.deepEqual(result.results, []);
   assert.deepEqual(calls, []);
+});
+
+test('ignition cannot discard uncommissioned reader evidence from a generic settled proof', () => {
+  const refresh = { schemaVersion: 'shared-agent-workspace-record.v1', kind: 'stephanos.shared_workspace.status',
+    statusId: 'post-sync-runtime-refresh-current', beforeHead: A, afterHead: B, phase: 'complete',
+    classification: 'NO_RUNTIME_REFRESH_REQUIRED', finalVerdict: 'POST_SYNC_RUNTIME_REFRESH_PASS',
+    exactHeadProofOk: true, blocker: '', targetIds: [], resultTargets: [],
+    changedPathCount: 1, noRuntimePathCount: 1, unknownPathCount: 0, unsafePathCount: 0,
+    openClawPathCount: 0, spatialAdoptionPathCount: 0, spatialAdoptionRequired: false,
+    pluginHostActivationRequired: false, sovereignRelayRefreshRequired: false, governorRefreshRequired: false };
+  const sync = { schemaVersion: 'shared-agent-workspace-record.v1', kind: 'stephanos.shared_workspace.status',
+    statusId: 'battle-bridge-github-sync-current', classification: 'SYNC_NO_CHANGE',
+    localHeadBefore: B, remoteHeadObserved: B, pendingRefresh: null };
+  const witness = { schemaVersion: 'stephanos.ignition-settled-refresh.v1', sourceHead: B,
+    syncStatusRecord: sync, refreshCompletionRecord: refresh,
+    ancestry: [{ beforeHead: B, afterHead: A, ancestor: false }, { beforeHead: A, afterHead: B, ancestor: true }] };
+  assert.deepEqual(projectPostSyncRemainingIgnitionObligationsV1(refresh, B).remaining, []);
+  assert.ok(projectIgnitionSettledRefreshEvidenceV1(witness, B));
+  for (const key of ['readerDebt', 'readerDebtRequired', 'readerSourceInstall']) {
+    const marked = { ...refresh, [key]: { state: 'SOURCE_ONLY', liveVerified: false } };
+    assert.equal(projectPostSyncRemainingIgnitionObligationsV1(marked, B), null);
+    assert.equal(projectIgnitionSettledRefreshEvidenceV1({ ...witness, refreshCompletionRecord: marked }, B), null);
+    assert.equal(projectIgnitionSettledRefreshEvidenceV1({ ...witness, syncStatusRecord: { ...sync, [key]: true } }, B), null);
+  }
+});
+
+test('the exact private reader release lock is recognized but never generic Gateway-adopted', async () => {
+  const lock = 'scripts/windows/openclaw-reader-release-v1.lock';
+  const wrapper = 'scripts/windows/install-openclaw-history-reader.ps1';
+  const builder = 'integrations/openclaw/stephanos-builder-provider/index.js';
+  for (const paths of [[lock], [lock, wrapper], [lock, builder], [builder, lock]]) {
+    const plan = classifyPostSyncRefresh(paths);
+    assert.equal(plan.classification, POST_SYNC_REFRESH_CLASSIFICATIONS.APPROVAL_REQUIRED_OPENCLAW);
+    assert.equal(plan.unknownPathCount, 0);
+    assert.equal(plan.openClawApprovalRequired, true);
+    assert.ok(plan.internal.openClawPaths.includes(lock));
+    assert.equal(getPostSyncOpenClawAdoptionScope(plan.internal.openClawPaths), null);
+    let adopted = 0;
+    const result = await executePostSyncRefreshPlan({
+      beforeHead: A, afterHead: B, changedPaths: paths,
+      adapters: { adoptOpenClawSource: async () => { adopted++; return pass(); } },
+    });
+    assert.equal(adopted, 0);
+    assert.equal(result.ok, false);
+    assert.equal(result.exactHeadProofOk, false);
+    assert.equal(result.blocker, 'OPENCLAW_REFRESH_APPROVAL_REQUIRED');
+  }
+  assert.ok(getPostSyncOpenClawAdoptionScope([builder]));
+  for (const path of ['scripts/windows/openclaw-reader-release-v2.lock',
+    'scripts/windows/OPENCLAW-READER-RELEASE-V1.LOCK',
+    'scripts/windows/openclaw-reader-release-v1.lock.bak']) {
+    assert.equal(classifyPostSyncRefresh([path]).classification,
+      POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+  }
+  assert.equal(classifyPostSyncRefresh(['scripts/windows/../windows/openclaw-reader-release-v1.lock']).classification,
+    POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+});
+
+test('recognizing the release lock does not qualify retained reader obligation or source-install receipt', () => {
+  for (const key of ['readerDebt', 'readerDebtRequired', 'readerSourceInstall']) {
+    const value = { [key]: true };
+    for (const inspect of [inspectPendingPostSyncRefreshDebt, inspectPostSyncRefreshCompletion]) {
+      const result = inspect(value);
+      assert.equal(result.ok, false);
+      assert.equal(result.blocker, 'PENDING_POST_SYNC_READER_OBLIGATION_UNQUALIFIED');
+      let invoked = false;
+      const hostile = {};
+      Object.defineProperty(hostile, key, { get() { invoked = true; return true; } });
+      const refusal = inspect(hostile);
+      assert.equal(refusal.ok, false);
+      assert.equal(refusal.blocker, 'PENDING_POST_SYNC_READER_OBLIGATION_UNQUALIFIED');
+      assert.equal(invoked, false);
+    }
+  }
 });

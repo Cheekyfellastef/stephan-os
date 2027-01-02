@@ -3,6 +3,7 @@ import { getPostSyncOpenClawAdoptionScope, postSyncOpenClawPathSetSha256,
   projectPostSyncOpenClawAdoptionProof } from './postSyncPluginSourceAdoptionV1.mjs';
 import {
   inspectPostSyncRefreshCompletion, collectPostSyncRefreshDebt, resolvePostSyncRefreshDebt,
+  hasUnqualifiedReaderRefreshEvidenceV1,
   POST_SYNC_GOVERNOR_PROOF_SCHEMA,
   projectPostSyncGovernorProof,
   POST_SYNC_SOVEREIGN_RELAY_OBSERVATION_SCHEMA,
@@ -434,6 +435,19 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // #2961 V7 is a staged, managed-only source qualification cohort. Source
+  // adoption never starts the observer, installs its host or authorizes custody.
+  'scripts/windows/SovereignOwnerObservationNativeV1.cs',
+  'scripts/windows/SovereignOwnerObservationIdentityV1.cs',
+  'scripts/windows/SovereignOwnerObservationPipeV1.cs',
+  'scripts/windows/fixtures/OwnerObservationNativeFixturesV1.cs',
+  'scripts/windows/test-sovereign-owner-observation-v1.ps1',
+  // Original observer ACL fixture source-only review cohort. Never activates a native host.
+  'scripts/windows/SovereignOwnerObservationNativeSupportV1.h',
+  'scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp',
+  'scripts/fixtures/sovereign-owner-observation-acl-v1.json',
+  // Standalone evidence collector; source adoption never invokes it or authenticates protected review.
+  'scripts/selected-independent-review-evidence-v1.mjs',
   // The native test project copies golden vectors and compiles its own fixtures;
   // neither file is a production loader or a resident runtime input.
   'shared/project/fixtures/seedCanopyCanonicalInventoryV1.vectors.json',
@@ -719,6 +733,7 @@ const LAUNCHER_CRITICAL_SOURCE_PATHS = new Set([
   // #1722 launcher diagnostic graph and initial Knowledge Graph rendering.
   // Use the same UI refresh and proof as the loader, never a directory wildcard.
   'modules/knowledge-graph/knowledge-graph.js',
+  'modules/event-monitor/event-monitor.js',
   'system/agents/agent_runtime.js',
   'system/agents/self_repair_agent/self_repair_agent.js',
   'system/core/event_bus.js',
@@ -804,6 +819,9 @@ function isOpenClawPath(path) {
   // live Gateway owner alongside the existing canonical invocation owner. The
   // compatibility facade remains owned by its backend/worker/mailbox consumers.
   if (path === 'scripts/battle-bridge-github-sync-policy.mjs') return true;
+  // The exact private reader release lock requires its own owner-qualified
+  // installation and settlement. It is not a generic Gateway adoption path.
+  if (path === 'scripts/windows/openclaw-reader-release-v1.lock') return true;
   if (NATURAL_EXACT.has(path) || OPENCLAW_APPROVAL_EXEMPT_EXACT.has(path)) return false;
   if (path.startsWith('stephanos-server/')) return false;
   return path.startsWith('integrations/openclaw/')
@@ -822,6 +840,12 @@ function isUiPath(path) {
     || path === 'shared/styles/stephanos-card-layout.css'
     // CapabilityRadarTile.jsx statically imports this exact shared module.
     || path === 'shared/capability-radar/capabilitySources.mjs'
+    // The VR Research and Starfield Reference browser labs import this exact
+    // read-only feed client, including the Starfield capability map. Refresh
+    // their UI assets; this does not admit a native game or capture runtime.
+    || path === 'shared/vr/vrPlaytestLiveFeedClient.mjs'
+    // TelemetryFeed and MissionDashboardPanel statically bundle this exact summary.
+    || path === 'shared/telemetry/telemetrySummary.mjs'
   // Skill Forge modules are directly imported by stephanos-ui components:
   // - SkillForgeTile.jsx imports skillGrowthProjectionV1.mjs
   // - They must trigger UI refresh to update browser-bundled projections.
@@ -1840,6 +1864,7 @@ export function projectPostSyncRemainingIgnitionObligationsV1(value, expectedHea
 }
 
 function projectPostSyncRemainingIgnitionObligationsFromInertV1(record, expectedHead) {
+  if (hasUnqualifiedReaderRefreshEvidenceV1(record)) return null;
   if (!record || typeof expectedHead !== 'string' || !/^[a-f0-9]{40}$/.test(expectedHead)
     || ![POST_SYNC_REFRESH_SCHEMA, 'shared-agent-workspace-record.v1'].includes(record.schemaVersion)
     || (record.schemaVersion === 'shared-agent-workspace-record.v1'

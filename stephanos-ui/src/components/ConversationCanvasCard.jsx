@@ -249,7 +249,7 @@ export default function ConversationCanvasCard({ view }) {
         </div>
         {summary ? (
           <div data-testid="conversation-canvas-summary" style={{ marginTop: '0.75rem' }}>
-            <strong>Answer</strong>
+            <strong>{view.summary?.kind === 'CONVERSATION_TURN' ? 'Latest shared turn' : 'Answer'}</strong>
             <p className="assistant-answer-text" data-no-drag>{summary}</p>
           </div>
         ) : null}
