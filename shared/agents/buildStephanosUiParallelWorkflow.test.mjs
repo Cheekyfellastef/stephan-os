@@ -133,9 +133,16 @@ test('stateful suites remain serial only inside their isolated parallel job', as
   // Preserve main's Seed Forge read-only integration expectations alongside reviewer jobs.
   assert.doesNotMatch(workflow, /Run Seed Forge physical Git fixture integration/);
   assert.match(workflow, /shared\/runtime\/upliftWorkspaceProjectionV1\.test\.mjs/);
-  // The protected five-job workflow remains exactly the trusted main definition.
-  // The existing surface-ignition entry imports the recovery tests above.
-  assert.equal((workflow.match(/node --test --test-concurrency=1/g) || []).length, 5);
+  // The protected workflow retains five jobs and the original five serial commands.
+  // Exactly one additional dependency-backed TelemetryFeed command runs in build.
+  assert.equal((workflow.match(/node --test --test-concurrency=1/g) || []).length, 6);
+  const telemetryStep = '      - name: Run telemetry trace render test\n'
+    + '        run: node --test --test-concurrency=1 stephanos-ui/src/components/system/TelemetryFeed.render.test.mjs\n';
+  const originalSurfaceStep = '      - name: Run dependency-backed surface render test\n'
+    + '        run: node --test --test-concurrency=1 stephanos-ui/src/components/StatusPanel.render.test.mjs\n';
+  const buildStep = '      - name: Build Stephanos UI pipeline from repo root\n';
+  assert.equal(workflow.split(telemetryStep).length - 1, 1);
+  assert.ok(workflow.includes(originalSurfaceStep + telemetryStep + buildStep));
   assert.doesNotMatch(workflow, /name: Prove Stephanos AI iPad recovery and canonical memory/);
   assert.doesNotMatch(workflow, /# These stateful routing suites share process-global fixtures/);
 });

@@ -196,6 +196,8 @@ jobs:
         run: npm ci
       - name: Run dependency-backed surface render test
         run: node --test --test-concurrency=1 stephanos-ui/src/components/StatusPanel.render.test.mjs
+      - name: Run telemetry trace render test
+        run: node --test --test-concurrency=1 stephanos-ui/src/components/system/TelemetryFeed.render.test.mjs
       - name: Build Stephanos UI pipeline from repo root
         run: npm run stephanos:build
       - name: Verify generated Stephanos dist from repo root
