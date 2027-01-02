@@ -174,11 +174,7 @@ export async function reconcileSovereignCommanderCapabilityParity({
         timestampUtc,
         relatedIssue: '#2573',
         status: combinedVerdict,
-        summary: ledger.buildableGapCount > 0
-          ? `Sovereign Commander retains ${ledger.buildableGapCount} buildable Remote Commander parity gap(s) under #2573.`
-          : nativeGapIntake.candidateCount > 0
-            ? `Sovereign Commander has ${nativeGapIntake.candidateCount} native skill proposals; installed Remote Commander parity remains unproven.`
-            : 'Sovereign Commander catalog has no observed buildable gaps; installed capability parity remains unproven.',
+        summary: `#2573 compares ${ledger.comparisonCapabilityCount} reference capabilities: ${ledger.comparisonBuildableGapCount} source gaps, ${ledger.comparisonBoundaryHoldCount} boundary holds; ${ledger.buildableGapCount} retained observed gaps, ${nativeGapIntake.candidateCount} native proposals. Installed parity remains unproven.`,
         proofRefs: [],
       }),
       capabilityParity: ledger,

@@ -56,6 +56,11 @@ test('reconcile records source construction mapping without claiming installed p
   assert.equal(persisted.capabilityParity.runtimeParityProven, false);
   assert.equal(persisted.capabilityParity.daemonMayReportGreen, false);
   assert.doesNotMatch(persisted.summary, /is green|remains green/);
+  assert.match(persisted.summary, /31 reference capabilities: 11 source gaps, 1 boundary holds; 0 retained observed gaps/);
+  assert.equal(persisted.capabilityParity.comparisonCapabilityCount,31);
+  assert.equal(persisted.capabilityParity.zeroGapInvariantSatisfied,false);
+  assert.equal(result.comparisonBuildableGapCount,11);
+  assert.equal(persisted.capabilityCompiler.skillForgeCandidates.length,0); // Static comparison does not fabricate drafts.
 });
 
 test('canonical parity reconcile persists proposed Skill Forge recipes without starting a builder', async () => {
