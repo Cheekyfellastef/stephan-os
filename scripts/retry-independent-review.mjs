@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import {
   INDEPENDENT_REVIEW_RETRY_DECISION,
   planIndependentReviewRetry,
+  assertExactPullRequestTargetRunDetailV1,
 } from '../shared/agents/independentReviewRetryPlanner.mjs';
 import {
   buildIndependentReviewRunQueryV1,
@@ -100,7 +101,10 @@ function mapRun(run) {
     run_number: positiveInteger(run?.run_number),
     run_attempt: positiveInteger(run?.run_attempt),
     workflow_id: positiveInteger(run?.workflow_id),
-    name: text(run?.name),
+    name: typeof run?.name === 'string' ? run.name : '',
+    head_sha: typeof run?.head_sha === 'string' ? run.head_sha : '',
+    head_branch: typeof run?.head_branch === 'string' ? run.head_branch : '',
+    display_title: typeof run?.display_title === 'string' ? run.display_title : '',
     path: text(run?.path),
     event: text(run?.event),
     repository: { full_name: text(run?.repository?.full_name) },
@@ -151,7 +155,12 @@ async function loadRecentReviewRuns(owner, repo, workflowId, prNumber, headRef, 
   }).slice(0, MAX_RUN_DETAILS);
   const details = [];
   for (const candidate of candidates) {
-    details.push(mapRun(await githubRequest(`/repos/${owner}/${repo}/actions/runs/${positiveInteger(candidate.id)}`)));
+    const expectedRunId = positiveInteger(candidate.id);
+    const raw = await githubRequest(`/repos/${owner}/${repo}/actions/runs/${expectedRunId}`);
+    details.push(mapRun(assertExactPullRequestTargetRunDetailV1(raw, {
+      expectedRunId, workflowId, repository: `${owner}/${repo}`,
+      pr: { number: prNumber, headRef, headSha: expectedHead, baseSha: expectedBase },
+    })));
   }
   return details;
 }

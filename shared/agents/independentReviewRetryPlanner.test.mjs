@@ -18,6 +18,7 @@ import {
   INDEPENDENT_REVIEW_MAX_RUN_ATTEMPT,
   INDEPENDENT_REVIEW_RETRY_DECISION,
   planIndependentReviewRetry,
+  assertExactPullRequestTargetRunDetailV1,
 } from './independentReviewRetryPlanner.mjs';
 import {
   INDEPENDENT_REVIEW_WORKFLOW_NAME,
@@ -40,6 +41,10 @@ const COORDINATOR_RUNNER = readFileSync(
 );
 const RETRY_EXECUTOR = readFileSync(
   new URL('../../scripts/retry-independent-review.mjs', import.meta.url),
+  'utf8',
+);
+const MISSING_RUN_EXECUTOR = readFileSync(
+  new URL('../../scripts/launch-missing-independent-review-v1.mjs', import.meta.url),
   'utf8',
 );
 
@@ -87,6 +92,11 @@ function run(overrides = {}) {
     }],
     ...overrides,
   };
+}
+
+function dynamicTargetRun(overrides = {}) {
+  const name = `stephanos-independent-review-pr-1638-head-${HEAD}-binding-legacy-pull-request-target`;
+  return run({ name, display_title: name, head_sha: HEAD, head_branch: BRANCH, ...overrides });
 }
 
 function input(overrides = {}) {
@@ -436,5 +446,195 @@ test('retry executor has one fixed mutation and no shell, dispatch, ref or merge
     /force[-_ ]?push|reset --hard|git clean/i,
   ]) {
     assert.equal(forbidden.test(RETRY_EXECUTOR), false, `forbidden retry authority: ${forbidden}`);
+  }
+});
+
+test('recognizes the canonical current dynamic pull-request-target review name without treating an exact run as missing', () => {
+  for (const [status, conclusion, decision] of [
+    ['completed', 'success', INDEPENDENT_REVIEW_RETRY_DECISION.ALREADY_SUCCESSFUL],
+    ['in_progress', null, INDEPENDENT_REVIEW_RETRY_DECISION.WAIT_RUNNING],
+    ['completed', 'failure', INDEPENDENT_REVIEW_RETRY_DECISION.RERUN_FAILED_JOBS],
+  ]) {
+    const plan = planIndependentReviewRetry(input({ runs: [dynamicTargetRun({ status, conclusion })] }));
+    assert.equal(plan.decision, decision);
+    assert.equal(plan.runId, 9001);
+    assert.equal(plan.mutationAllowed, decision === INDEPENDENT_REVIEW_RETRY_DECISION.RERUN_FAILED_JOBS);
+  }
+});
+
+test('dynamic review name cannot substitute for existing exact workflow, event or PR identity', () => {
+  const exactName = `stephanos-independent-review-pr-1638-head-${HEAD}-binding-legacy-pull-request-target`;
+  for (const overrides of [
+    { name: exactName.replace('pr-1638', 'pr-1639') },
+    { name: exactName.replace(HEAD, 'c'.repeat(40)) },
+    { name: exactName.replace('legacy-pull-request-target', 'd'.repeat(64)) },
+    { name: exactName + '-extra' },
+    { name: ' ' + exactName },
+    { name: { toString() { assert.fail('nonprimitive run name must not be coerced'); } } },
+    { name: exactName, event: 'workflow_dispatch' },
+    { name: exactName, workflow_id: WORKFLOW_ID + 1 },
+    { name: exactName, path: '.github/workflows/lookalike-review.yml' },
+    { name: exactName, repository: { full_name: 'other/repo' } },
+    { name: exactName, pull_requests: [] },
+    { name: exactName, head_sha: 'c'.repeat(40) },
+    { name: exactName, head_sha: undefined },
+    { name: exactName, head_branch: 'wrong' },
+    { name: exactName, display_title: 'wrong' },
+    { name: exactName, pull_requests: [...run().pull_requests, { number: 99 }] },
+    { name: exactName, pull_requests: [{ ...run().pull_requests[0], number: '1638' }] },
+    { name: exactName, pull_requests: [{ ...run().pull_requests[0], head: { ref: ' ' + BRANCH, sha: HEAD } }] },
+    { name: exactName, pull_requests: [{ ...run().pull_requests[0], base: { ref: 'main', sha: BASE.toUpperCase() } }] },
+    { name: exactName.replace('legacy-pull-request-target', 'd'.repeat(64)), event: 'workflow_dispatch' },
+  ]) {
+    const plan = planIndependentReviewRetry(input({ runs: [dynamicTargetRun(overrides)] }));
+    assert.equal(plan.decision, INDEPENDENT_REVIEW_RETRY_DECISION.NO_MATCHING_RUN);
+    assert.equal(plan.mutationAllowed, false);
+  }
+});
+
+test('the exact dynamic review name preserves newest-run selection and original bounded retry budget', () => {
+  const latest = planIndependentReviewRetry(input({ runs: [
+    run({ id: 9000, run_number: 16 }),
+    dynamicTargetRun({ id: 9002, run_number: 18, conclusion: 'success' }),
+  ] }));
+  assert.equal(latest.runId, 9002);
+  assert.equal(latest.decision, INDEPENDENT_REVIEW_RETRY_DECISION.ALREADY_SUCCESSFUL);
+  assert.equal(latest.mutationAllowed, false);
+  const exhausted = planIndependentReviewRetry(input({ runs: [
+    dynamicTargetRun({ run_attempt: INDEPENDENT_REVIEW_MAX_RUN_ATTEMPT }),
+  ] }));
+  assert.equal(exhausted.decision, INDEPENDENT_REVIEW_RETRY_DECISION.RETRY_BUDGET_EXHAUSTED);
+  assert.equal(exhausted.mutationAllowed, false);
+});
+
+test('rehydrated review detail cannot lose or contradict its exact requested run identity', () => {
+  const context = { expectedRunId: 9001, workflowId: WORKFLOW_ID, repository: REPOSITORY, pr: pullRequest() };
+  const valid = dynamicTargetRun();
+  assert.equal(assertExactPullRequestTargetRunDetailV1(valid, context), valid);
+  const legacy = run({ head_sha: HEAD, head_branch: BRANCH });
+  assert.equal(assertExactPullRequestTargetRunDetailV1(legacy, context), legacy);
+  for (const overrides of [
+    { id: 9002 }, { id: '9001' }, { workflow_id: WORKFLOW_ID + 1 }, { run_attempt: '1' },
+    { head_sha: 'c'.repeat(40) }, { head_sha: undefined }, { head_branch: 'wrong' },
+    { display_title: 'wrong' }, { event: 'workflow_dispatch' },
+    { repository: { full_name: 'other/repo' } },
+    { pull_requests: [...run().pull_requests, { number: 99 }] },
+    { pull_requests: [{ ...run().pull_requests[0], number: '1638' }] },
+    { name: { toString() { assert.fail('raw name must not be coerced'); } } },
+  ]) assert.throws(() => assertExactPullRequestTargetRunDetailV1(dynamicTargetRun(overrides), context),
+    /canonical pull_request_target run detail identity is unproven/);
+});
+
+test('both incumbent pull-request-target hydrators validate raw detail before projecting it', () => {
+  for (const source of [RETRY_EXECUTOR, MISSING_RUN_EXECUTOR]) {
+    assert.match(source, /const expectedRunId = positiveInteger\(candidate\.id\);/);
+    assert.match(source, /const raw = await githubRequest\([^\n]+\$\{expectedRunId\}[^\n]+\);/);
+    assert.match(source, /(?:details|rows)\.push\(mapRun\(assertExactPullRequestTargetRunDetailV1\(raw, \{/);
+  }
+  assert.match(RETRY_EXECUTOR, /head_sha: typeof run\?\.head_sha === 'string' \? run\.head_sha : ''/);
+  assert.match(RETRY_EXECUTOR, /head_branch: typeof run\?\.head_branch === 'string' \? run\.head_branch : ''/);
+  assert.match(RETRY_EXECUTOR, /display_title: typeof run\?\.display_title === 'string' \? run\.display_title : ''/);
+});
+
+test('a restarted exact review run is selected by newest attempt regardless of listing order', () => {
+  const older = dynamicTargetRun({ run_attempt: 1, conclusion: 'failure' });
+  const newer = dynamicTargetRun({ run_attempt: 2, conclusion: 'success' });
+  for (const runs of [[older, newer], [newer, older], [newer, older, newer]]) {
+    const plan = planIndependentReviewRetry(input({ runs }));
+    assert.equal(plan.decision, INDEPENDENT_REVIEW_RETRY_DECISION.ALREADY_SUCCESSFUL);
+    assert.equal(plan.runId, newer.id);
+    assert.equal(plan.runAttempt, 2);
+    assert.equal(plan.mutationAllowed, false);
+  }
+  const legacy = planIndependentReviewRetry(input({ runs: [
+    run({ run_attempt: 2, conclusion: 'success' }), run({ run_attempt: 1, conclusion: 'failure' }),
+  ] }));
+  assert.equal(legacy.decision, INDEPENDENT_REVIEW_RETRY_DECISION.ALREADY_SUCCESSFUL);
+  assert.equal(legacy.runAttempt, 2);
+  const latestFailed = dynamicTargetRun({ run_attempt: 2, conclusion: 'failure' });
+  const olderSucceeded = dynamicTargetRun({ run_attempt: 1, conclusion: 'success' });
+  for (const runs of [[older, latestFailed], [latestFailed, older],
+    [olderSucceeded, latestFailed], [latestFailed, olderSucceeded]]) {
+    const ordinary = planIndependentReviewRetry(input({ runs }));
+    assert.equal(ordinary.decision, INDEPENDENT_REVIEW_RETRY_DECISION.RETRY_BUDGET_EXHAUSTED);
+    assert.equal(ordinary.mutationAllowed, false);
+    const specialist = planIndependentReviewRetry(input({ runs, postSpecialistRetryAllowed: true }));
+    assert.equal(specialist.decision, INDEPENDENT_REVIEW_RETRY_DECISION.RERUN_FAILED_JOBS);
+    assert.equal(specialist.runAttempt, 2);
+    assert.equal(specialist.retryLimit, 3);
+  }
+});
+
+test('missing or contradictory exact attempt evidence holds rather than looking like a missing run', () => {
+  const good = dynamicTargetRun({ run_attempt: 2, conclusion: 'success' });
+  const conflicts = [
+    dynamicTargetRun({ run_attempt: undefined }),
+    dynamicTargetRun({ run_attempt: null }),
+    dynamicTargetRun({ run_attempt: '2' }),
+    dynamicTargetRun({ run_attempt: 0 }),
+    dynamicTargetRun({ run_attempt: 2, conclusion: 'failure' }),
+    dynamicTargetRun({ run_attempt: 2, status: 'in_progress', conclusion: null }),
+    dynamicTargetRun({ run_attempt: 2, run_number: 18, conclusion: 'success' }),
+    dynamicTargetRun({ run_attempt: 2, created_at: '2026-08-04T11:00:00Z', conclusion: 'success' }),
+    run({ run_attempt: 2, conclusion: 'success' }),
+  ];
+  for (const conflicting of conflicts) for (const runs of [[good, conflicting], [conflicting, good]]) {
+    const plan = planIndependentReviewRetry(input({ runs }));
+    assert.equal(plan.decision, INDEPENDENT_REVIEW_RETRY_DECISION.INVALID_INPUT);
+    assert.equal(plan.mutationAllowed, false);
+    assert.equal(plan.operation, 'none');
+  }
+  const missingOnly = planIndependentReviewRetry(input({ runs: [dynamicTargetRun({ run_attempt: undefined })] }));
+  assert.equal(missingOnly.decision, INDEPENDENT_REVIEW_RETRY_DECISION.INVALID_INPUT);
+  assert.equal(missingOnly.mutationAllowed, false);
+  const foreign = planIndependentReviewRetry(input({ runs: [
+    good, dynamicTargetRun({ run_attempt: undefined, workflow_id: WORKFLOW_ID + 1 }),
+  ] }));
+  assert.equal(foreign.decision, INDEPENDENT_REVIEW_RETRY_DECISION.ALREADY_SUCCESSFUL);
+  assert.equal(foreign.mutationAllowed, false);
+});
+
+test('recognized exact review runs require unique positive safe run chronology across distinct IDs', () => {
+  const older = dynamicTargetRun({ id: 9001, run_number: 17, conclusion: 'failure' });
+  const malformedNumbers = [undefined, null, 0, -1, '18', 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity];
+  for (const run_number of malformedNumbers) {
+    const newer = dynamicTargetRun({ id: 9002, run_number, conclusion: 'success' });
+    for (const runs of [[older, newer], [newer, older], [newer]]) {
+      const plan = planIndependentReviewRetry(input({ runs }));
+      assert.equal(plan.decision, INDEPENDENT_REVIEW_RETRY_DECISION.INVALID_INPUT);
+      assert.equal(plan.mutationAllowed, false);
+      assert.equal(plan.operation, 'none');
+    }
+  }
+  const ambiguous = dynamicTargetRun({ id: 9002, run_number: 17, conclusion: 'success' });
+  for (const runs of [[older, ambiguous], [ambiguous, older]]) {
+    const plan = planIndependentReviewRetry(input({ runs }));
+    assert.equal(plan.decision, INDEPENDENT_REVIEW_RETRY_DECISION.INVALID_INPUT);
+    assert.equal(plan.mutationAllowed, false);
+  }
+  const newest = dynamicTargetRun({ id: 9002, run_number: 18, conclusion: 'success' });
+  const failed = dynamicTargetRun({ id: 9002, run_number: 18, conclusion: 'failure' });
+  for (const runs of [[older, newest], [newest, older]]) {
+    const plan = planIndependentReviewRetry(input({ runs }));
+    assert.equal(plan.decision, INDEPENDENT_REVIEW_RETRY_DECISION.ALREADY_SUCCESSFUL);
+    assert.equal(plan.runId, newest.id);
+  }
+  const retry = planIndependentReviewRetry(input({ runs: [failed, older] }));
+  assert.equal(retry.decision, INDEPENDENT_REVIEW_RETRY_DECISION.RERUN_FAILED_JOBS);
+  assert.equal(retry.runId, failed.id);
+  const legacy = planIndependentReviewRetry(input({ runs: [
+    run({ id: 9002, run_number: undefined, conclusion: 'success' }), run(),
+  ] }));
+  assert.equal(legacy.decision, INDEPENDENT_REVIEW_RETRY_DECISION.INVALID_INPUT);
+  assert.equal(legacy.mutationAllowed, false);
+});
+
+test('raw exact review detail must prove its positive safe run number before mapping', () => {
+  const context = { expectedRunId: 9001, workflowId: WORKFLOW_ID, repository: REPOSITORY, pr: pullRequest() };
+  const good = dynamicTargetRun();
+  assert.equal(assertExactPullRequestTargetRunDetailV1(good, context), good);
+  for (const run_number of [undefined, null, 0, -1, '17', 0.5, Number.MAX_SAFE_INTEGER + 1, Infinity]) {
+    assert.throws(() => assertExactPullRequestTargetRunDetailV1(dynamicTargetRun({ run_number }), context),
+      /canonical pull_request_target run detail identity is unproven/);
   }
 });
