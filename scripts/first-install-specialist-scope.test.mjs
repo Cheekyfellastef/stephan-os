@@ -3079,8 +3079,8 @@ test('exact #4006 original ACL fixture source-only policy successor rejects scop
   const target={
   "prNumber": 4006,
   "branch": "dot/2961-original-native-acl-fixture-source-20270102",
-  "sourceHead": "c0dd1f6ff285f6efe843dc7dc9b4a050aa302990",
-  "qualificationBase": "4a9aaff095f1143eee6bee220f16883a1ae274a6",
+  "sourceHead": "8c0f432ff94b22b1f0054607db8fd8ded751cc19",
+  "qualificationBase": "f80dde4180632dbb406eb2201593de39420f93b8",
   "files": [
     "scripts/fixtures/sovereign-owner-observation-acl-v1.json",
     "scripts/sovereign-owner-observation-native-acl-v1.test.mjs",
@@ -3091,19 +3091,19 @@ test('exact #4006 original ACL fixture source-only policy successor rejects scop
     "scripts/windows/SovereignOwnerObservationNativeSupportV1.h",
     "scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp"
   ],
-  "sourceTree": "58b9102a34a2784da9991a5abf459972909ee140",
-  "qualificationTree": "df8c11ffef586f1a203a7b2946719774d382ee0f",
+  "sourceTree": "7f83bf19eada986fe912485fbcb9ecdc32af9e36",
+  "qualificationTree": "33146c93cb4fa1265ca378254a2da372f5477487",
   "added": [
     "scripts/fixtures/sovereign-owner-observation-acl-v1.json",
     "scripts/sovereign-owner-observation-native-acl-v1.test.mjs",
     "scripts/windows/SovereignOwnerObservationNativeSupportV1.h",
     "scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp"
   ],
-  "originalSourceParent": "f5f4641f2a8fc431f447147577a8a256e5dc7e4d"
+  "originalSourceParent": "c0dd1f6ff285f6efe843dc7dc9b4a050aa302990"
 };
   const other=readerInstallScope;
-  const startMs=Date.parse('2027-01-02T15:45:04Z');
-  const endMs=Date.parse('2027-01-03T15:45:04Z');
+  const startMs=Date.parse('2027-01-02T18:57:58Z');
+  const endMs=Date.parse('2027-01-03T18:57:58Z');
   const at=ms=>new Date(ms).toISOString();
   const requested=at(startMs+1000),answered=at(startMs+2000);
   t.mock.method(Date,'now',()=>startMs+3000);
@@ -3202,7 +3202,7 @@ test('exact #4006 original ACL fixture source-only policy successor rejects scop
   assert.equal(ready({}).artifact?.sourceHead,sourceHead);
   assert.equal(ready({}).artifact?.baseSha,baseSha);
   assert.ok(body.includes('original ACL fixture source-stage'));
-  assert.ok(body.includes('96469f3698dc3f9ea0c7fdffceb33c4bf7f96c95ea05ed9875be46a08e7acd69'));
+  assert.ok(body.includes('9385a4c416c44497f4f7edb9ce0619e4ec97d51eed70649dea1f9190f8473831'));
   const historicalOwner={...owner,id:1,created_at:at(startMs-1000),updated_at:at(startMs-1000),
     body:body.replace(sourceHead,'809cc969fc9cfbd91d486a3febdd3c9608194e56')};
   assert.equal(ready({comments:[historicalOwner,reply]}).valid,false,'historical owner cannot qualify current scope');
@@ -3240,7 +3240,7 @@ test('exact #4006 original ACL fixture source-only policy successor rejects scop
     ['not addition',{files:[{...scope.files[0],status:'modified'},...scope.files.slice(1)]}],
     ['changed historical finding summary',{analysis:{...analysis,findings:[{...analysis.findings[0],summary:'different'},analysis.findings[1]]}}],
     ['changed historical proof refs',{analysis:{...analysis,proofRefs:[...analysis.proofRefs,'proofs/extra']}}],
-    ['artifact digest changed owner',{comments:[{...owner,body:body.replace('96469f3698dc3f9ea0c7fdffceb33c4bf7f96c95ea05ed9875be46a08e7acd69','f'.repeat(64))},reply]}],
+    ['artifact digest changed owner',{comments:[{...owner,body:body.replace('9385a4c416c44497f4f7edb9ce0619e4ec97d51eed70649dea1f9190f8473831','f'.repeat(64))},reply]}],
     ['edited owner',{comments:[{...owner,updated_at:answered},reply]}],
     ['not OWNER',{comments:[{...owner,author_association:'MEMBER'},reply]}],
     ['wrong owner id',{comments:[{...owner,user:{...owner.user,id:3}},reply]}],
@@ -3298,14 +3298,14 @@ test('exact #4006 original ACL fixture source-only policy successor rejects scop
     [null,at(startMs+200)], [at(startMs+100),null],
     [at(startMs-100),at(startMs+200)], [at(startMs+200),at(startMs+100)],
     [at(startMs+100),at(endMs)], [at(startMs+100),at(startMs+4000)],
-    ['2027-01-02T15:45:04+00:00',at(startMs+200)],
+    ['2027-01-02T18:57:58+00:00',at(startMs+200)],
     ['2027-01-99T14:57:32.100Z',at(startMs+200)],
     [{toString:()=>at(startMs+100)},at(startMs+200)]
   ]) {
     base.committer.date=policyTime;head.committer.date=successorTime;
     assert.equal(await prove({}),null,'malformed, out-of-window or nonchronological Git time');
   }
-  base.committer.date='2027-01-02T15:45:04Z';head.committer.date='2027-01-02T15:45:04Z';
+  base.committer.date='2027-01-02T18:57:58Z';head.committer.date='2027-01-02T18:57:58Z';
   const sameSecond=await prove({});assert.ok(sameSecond,'canonical Git seconds can coincide');
   assert.equal(ready({integration:sameSecond}).valid,true,'owner after both same-second commits');
   base.committer.date=oldPolicyDate;head.committer.date=oldSuccessorDate;

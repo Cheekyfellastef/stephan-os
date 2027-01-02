@@ -1,4 +1,4 @@
-import { loadVrPlaytestLiveFeed } from '../../shared/vr/vrPlaytestLiveFeedClient.mjs';
+import { isCurrentVrPlaytestEvidence, loadVrPlaytestLiveFeed } from '../../shared/vr/vrPlaytestLiveFeedClient.mjs';
 
 const PANEL_ID = 'starfield-vr-playtest-flywheel';
 const REFRESH_MS = 30000;
@@ -56,16 +56,16 @@ function render(feed) {
     return;
   }
 
-  const current = feed?.state === 'ready' && latest.current !== false;
+  const current = isCurrentVrPlaytestEvidence(feed, latest);
   status.textContent = current
     ? (latest.nextMode === 'PROTECT' ? 'PROTECT READY' : 'OBSERVE')
-    : String(feed?.state || latest.freshness || 'unknown').toUpperCase();
+    : String(feed?.state === 'ready' ? 'unknown' : (feed?.state || 'unknown')).toUpperCase();
   panel.querySelector('[data-role="summary"]').textContent =
     latest.route + ' / ' + latest.mode +
     ' | AER faults ' + latest.sequenceFaultCount +
     ' | max delta ' + latest.maxAbsDelta +
     ' | rollback ' + latest.rollback +
-    ' | next ' + latest.nextMode;
+    ' | next ' + (current ? latest.nextMode : 'OBSERVE');
 
   const list = panel.querySelector('[data-role="findings"]');
   list.replaceChildren();

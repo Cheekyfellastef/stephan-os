@@ -1448,8 +1448,8 @@ const deniedOwnerSidEnd=Date.parse('2027-01-03T10:21:49Z');
 const aclFixtureStageTarget=Object.freeze({
   "prNumber": 4006,
   "branch": "dot/2961-original-native-acl-fixture-source-20270102",
-  "sourceHead": "c0dd1f6ff285f6efe843dc7dc9b4a050aa302990",
-  "qualificationBase": "4a9aaff095f1143eee6bee220f16883a1ae274a6",
+  "sourceHead": "8c0f432ff94b22b1f0054607db8fd8ded751cc19",
+  "qualificationBase": "f80dde4180632dbb406eb2201593de39420f93b8",
   "files": [
     "scripts/fixtures/sovereign-owner-observation-acl-v1.json",
     "scripts/sovereign-owner-observation-native-acl-v1.test.mjs",
@@ -1460,15 +1460,15 @@ const aclFixtureStageTarget=Object.freeze({
     "scripts/windows/SovereignOwnerObservationNativeSupportV1.h",
     "scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp"
   ],
-  "sourceTree": "58b9102a34a2784da9991a5abf459972909ee140",
-  "qualificationTree": "df8c11ffef586f1a203a7b2946719774d382ee0f",
+  "sourceTree": "7f83bf19eada986fe912485fbcb9ecdc32af9e36",
+  "qualificationTree": "33146c93cb4fa1265ca378254a2da372f5477487",
   "added": [
     "scripts/fixtures/sovereign-owner-observation-acl-v1.json",
     "scripts/sovereign-owner-observation-native-acl-v1.test.mjs",
     "scripts/windows/SovereignOwnerObservationNativeSupportV1.h",
     "scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp"
   ],
-  "originalSourceParent": "f5f4641f2a8fc431f447147577a8a256e5dc7e4d"
+  "originalSourceParent": "c0dd1f6ff285f6efe843dc7dc9b4a050aa302990"
 });
 const aclFixtureStageBlobs=Object.freeze({
   "scripts/fixtures/sovereign-owner-observation-acl-v1.json": "8eb968164b783b89e686f5ee5694b6f5a3225198",
@@ -1477,20 +1477,20 @@ const aclFixtureStageBlobs=Object.freeze({
   "scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp": "4cc5e8621e183d26234b5757d096ef59982b7dc3"
 });
 const aclFixtureStageSubject="#4006 one-time exact original ACL fixture source-stage qualified Windows-authority specialist source review.";
-const aclFixtureStageStart=Date.parse('2027-01-02T15:45:04Z');
-const aclFixtureStageEnd=Date.parse('2027-01-03T15:45:04Z');
-const aclFixtureStageFindingsPayloadSha256='96469f3698dc3f9ea0c7fdffceb33c4bf7f96c95ea05ed9875be46a08e7acd69';
+const aclFixtureStageStart=Date.parse('2027-01-02T18:57:58Z');
+const aclFixtureStageEnd=Date.parse('2027-01-03T18:57:58Z');
+const aclFixtureStageFindingsPayloadSha256='9385a4c416c44497f4f7edb9ce0619e4ec97d51eed70649dea1f9190f8473831';
 // The historical artifact was independently authenticated before this policy proposal.
 // Recompute its exact canonical payload from the fresh trusted source analysis;
 // neither this binding nor the owner request is a substitute for fresh review.
 function aclFixtureStageFindingsMatch(analysis) {
   const historical={schemaVersion:'stephanos.independent-review-findings-artifact.v1',
     kind:'stephanos.independent-review.findings-artifact',
-    artifactName:'stephanos-independent-review-53319317586-attempt-1',
+    artifactName:'stephanos-independent-review-53342037880-attempt-1',
     artifactFile:'independent-review-result.json',repository:'Cheekyfellastef/stephan-os',
     prNumber:aclFixtureStageTarget.prNumber,branch:aclFixtureStageTarget.branch,
     sourceHead:aclFixtureStageTarget.sourceHead,baseSha:aclFixtureStageTarget.qualificationBase,
-    workflowRunId:53319317586,workflowRunAttempt:1,createdAtUtc:'2027-01-02T15:43:33.730Z',analysis};
+    workflowRunId:53342037880,workflowRunAttempt:1,createdAtUtc:'2027-01-02T18:51:20.558Z',analysis};
   try { return sha256(canonicalJson(historical))===aclFixtureStageFindingsPayloadSha256; }
   catch { return false; }
 }
@@ -1517,7 +1517,7 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
         !files.every(f=>f.status==='added' && f.sha===aclFixtureStageBlobs[f.filename])) return null;
     return ['@codex review','',aclFixtureStageSubject,
       'Perform a qualified Windows-authority specialist review of the complete exact-head diff across all four files (source only). Verify fixed executable provenance requirements in source, the original escrow support header, fixed C++ fixture, 36 shared descriptor vectors and static canonical vector comparison. Assess package/ancestor/dependency ACL role classification, invalid descriptors, fixed retained identity and handle custody, bounded child/job and filesystem fixture source, no production launcher or installer. Static Node proof is not effective Windows ACL or native execution evidence.',
-      'Historical findings artifact 18474306911 run 53319317586 attempt 1 payload '+aclFixtureStageFindingsPayloadSha256,
+      'Historical findings artifact 18482543515 run 53342037880 attempt 1 payload '+aclFixtureStageFindingsPayloadSha256,
       'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path+' '+aclFixtureStageBlobs[path]),
       'Source review only. No native compilation, fixture execution, ACL or permission change, signer or credential access, role enrollment, arbitrary process or task, activation, installation, lock retirement, repair, approval issuance, merge or deployment authority.'].join('\n');
   }
