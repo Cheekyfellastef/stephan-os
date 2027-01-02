@@ -206,7 +206,53 @@ test('silent current duration or invalid geometry holds draft without discarding
   await f.fields['visual-draft-button'].emit('click');
   assert.equal(f.value('visual-draft'),'');assert.equal(f.samples.length,1);
   assert.match(f.fields['visual-status'].textContent,/metadata changed/);assert.equal(f.revoked.length,0);
-  if(field==='duration'){await f.video.emit('durationchange');assert.equal(f.samples.length,0);assert.equal(f.revoked.length,1);}
+  if(field==='duration'){await f.video.emit('durationchange');assert.equal(f.samples.length,1);assert.equal(f.revoked.length,0);assert.equal((await f.draft()).visualEvidence.durationMs,11000);}
   f.reset();
  }
 });
+
+
+test('same consented immutable blob accepts bounded revised duration and retires old draft',async()=>{
+ const f=fixture();await f.open();await f.sample(.705);await f.draft();
+ f.video.currentTime=2.777;f.video.duration=10.041667;await f.video.emit('durationchange');
+ assert.equal(f.samples.length,1);assert.equal(f.revoked.length,0);assert.equal(f.fields['visual-consent'].checked,true);
+ assert.equal(f.fields['visual-draft-consent'].checked,false);assert.equal(f.value('visual-draft'),'');
+ f.pixels(42);await f.sample(2.777);const packet=await f.draft();
+ assert.equal(packet.visualEvidence.durationMs,10041);assert.deepEqual(packet.visualEvidence.observations.map(x=>x.timestampMs),[705,2777]);
+ assert.notEqual(packet.visualEvidence.observations[0].frameSha256,packet.visualEvidence.observations[1].frameSha256);
+ f.video.duration=9;await f.video.emit('loadedmetadata');assert.equal(f.samples.length,2);assert.equal(f.revoked.length,0);
+ assert.equal(f.value('visual-draft'),'');assert.equal((await f.draft()).visualEvidence.durationMs,9000);f.reset();
+});
+test('duration revision refuses changed source, invalid metadata or an out-of-range observation/position',async()=>{
+ for(const action of ['source','file','consent','nan','negative','inf','oversize','geometry','ready','sample','position']){
+  const f=fixture();await f.open();await f.sample(3);f.video.currentTime=1;f.video.duration=11;
+  if(action==='source')f.video.currentSrc='blob:different';
+  if(action==='file')f.file.files=[{type:'video/webm',size:1024}];
+  if(action==='consent')f.fields['visual-consent'].checked=false;
+  if(action==='nan')f.video.duration=NaN;
+  if(action==='negative')f.video.duration=-1;
+  if(action==='inf')f.video.duration=Infinity;
+  if(action==='oversize')f.video.duration=14401;
+  if(action==='geometry')f.video.videoWidth=0;
+  if(action==='ready')f.video.readyState=0;
+  if(action==='sample')f.video.duration=2;
+  if(action==='position'){f.video.duration=4;f.video.currentTime=5;}
+  await f.video.emit('durationchange');assert.equal(f.samples.length,0,action);assert.equal(f.revoked.length,1,action);
+  assert.equal(f.fields['visual-consent'].checked,false,action);f.reset();assert.equal(f.revoked.length,1,action);
+ }
+});
+test('duration revision retires pending manual digest and active interval without accepting late samples',async()=>{
+ let release;const f=fixture({digest:()=>new Promise(resolve=>{release=resolve;})});await f.open();
+ const pending=f.sample(1);await until(()=>typeof release==='function');
+ f.video.duration=11;await f.video.emit('durationchange');release(new Uint8Array(32).buffer);await pending;
+ assert.equal(f.samples.length,0);assert.equal(f.revoked.length,0);f.reset();
+ const g=fixture();g.allowCallbacks();await g.open();await g.fields['visual-observe'].emit('click');await g.callback(.125,1);
+ const late=[...g.callbacks.values()][0];g.video.duration=11;await g.video.emit('durationchange');
+ assert.equal(g.callbacks.size,0);assert.equal(g.video.paused,true);late(100,{mediaTime:.25,presentedFrames:2});
+ assert.equal(g.samples.length,1);const packet=await g.draft();
+ assert.equal(packet.visualEvidence.durationMs,11000);assert.equal(packet.visualEvidenceSampling.intervalObservation.stopReason,'DURATION_REVISED');
+ g.reset();
+});
+
+
+test('synthetic delayed rendered image after seek is admitted as playback-position evidence, not decoded-frame time',async()=>{const f=fixture();await f.open();f.pixels(17);await f.sample(.5);f.fields['visual-position'].value='1500';await f.fields['visual-position'].emit('change');f.video.seeking=true;await f.video.emit('seeking');f.video.seeking=false;await f.video.emit('seeked');assert.equal(f.video.currentTime,1.5);f.fields['visual-label'].value='synthetic delayed image';await f.fields['visual-label'].emit('input');assert.equal(f.fields['visual-sample'].disabled,false);await f.fields['visual-sample'].emit('click');f.pixels(42);await f.sample(2);const packet=await f.draft();assert.equal(packet.visualEvidenceSampling.timeBasis,'LOCAL_PLAYBACK_POSITION_MS');assert.deepEqual(packet.visualEvidence.observations.map(x=>x.timestampMs),[500,1500,2000]);const digest=v=>createHash('sha256').update(Buffer.alloc(320*180*4,v)).digest('hex');assert.deepEqual(packet.visualEvidence.observations.map(x=>x.frameSha256),[digest(17),digest(17),digest(42)]);assert.equal(packet.visualEvidence.coverageComplete,false);f.reset();});
