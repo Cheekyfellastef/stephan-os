@@ -194,6 +194,7 @@ test('listener refusals retain closed diagnostic codes without changing historic
     'OWNER_TAILNET_DENIED_RECHECK_FAILED',
     'OWNER_TAILNET_DENIED_CONFIG_AND_SYSTEM_SID_MATCH',
     'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN',
+    'OWNER_TAILNET_DENIED_SID_MISMATCH',
     'OWNER_TAILNET_NATIVE_OPEN_FAILED',
     'OWNER_TAILNET_NATIVE_PROCESS_EXITED',
     'OWNER_TAILNET_NATIVE_QUERY_UNAVAILABLE',
@@ -381,8 +382,11 @@ $script:svc.PathName='"C:\\Program Files\\Tailscale\\tailscaled.exe" /service'
 function Invoke-CimMethod {
  param($InputObject,$MethodName)
  if($InputObject.ProcessId -ne 20 -or $MethodName -cne 'GetOwnerSid'){throw 'PRIVATE'}
- return [pscustomobject]@{ReturnValue=$script:rc;Sid='S-1-5-18'}
+ if($script:sidThrow){throw 'PRIVATE_SID_FAILURE'}
+ return [pscustomobject]@{ReturnValue=$script:rc;Sid=$script:sid}
 }
+$script:sid='S-1-5-18'
+$script:sidThrow=$false
 $script:rc=2
 Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN'
 $script:rc=0
@@ -392,7 +396,22 @@ Assert-Held 'OWNER_TAILNET_DENIED_PARENT_PID_MATCH_SYSTEM_SID'
 $script:rc=2
 Assert-Held 'OWNER_TAILNET_DENIED_PARENT_PID_MATCH_SID_UNPROVEN'
 $script:rc=0
+$script:sid='S-1-5-19'
+Assert-Held 'OWNER_TAILNET_DENIED_SID_MISMATCH'
 $script:svc.ProcessId=20
+Assert-Held 'OWNER_TAILNET_DENIED_SID_MISMATCH'
+$script:rc=2
+Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN'
+$script:rc=0
+$script:sid='invalid'
+Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN'
+$script:sid='S-1-5-18'
+$script:rc='0'
+Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN'
+$script:rc=0
+$script:sidThrow=$true
+Assert-Held 'OWNER_TAILNET_DENIED_CONFIG_MATCH_SID_UNPROVEN'
+$script:sidThrow=$false
 $script:afterMode='reused'
 $script:tailReads=0
 Assert-Held 'OWNER_TAILNET_DENIED_RECHECK_FAILED'

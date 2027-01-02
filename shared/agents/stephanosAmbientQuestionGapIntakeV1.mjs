@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { types } from 'node:util';
 
 import {
   STEPHANOS_ANSWER_EPISTEMIC_STATES,
@@ -91,7 +92,7 @@ function compareText(left, right) {
 }
 
 function safePlainObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (!value || typeof value !== 'object' || types.isProxy(value) || Array.isArray(value)) return null;
   try {
     const prototype = Object.getPrototypeOf(value);
     if (prototype !== Object.prototype && prototype !== null) return null;
@@ -267,36 +268,70 @@ function normalizeExistingGoals(value, errors) {
   return output;
 }
 
+function retainedDenseArray(value, maximum) {
+  if (types.isProxy(value) || !Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) return null;
+  const length = Object.getOwnPropertyDescriptor(value, 'length')?.value;
+  if (!Number.isSafeInteger(length) || length < 0 || length > maximum) return null;
+  const keys = Reflect.ownKeys(value);
+  if (keys.length !== length + 1 || keys.some((key) => typeof key !== 'string')) return null;
+  const output = [];
+  for (let index = 0; index < length; index += 1) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) return null;
+    output.push(descriptor.value);
+  }
+  return output;
+}
+
+function retainedQuestionRefs(value) {
+  const rows = retainedDenseArray(value, MAX_REFS);
+  if (!rows || rows.length === 0) return null;
+  const identities = new Set();
+  for (const ref of rows) {
+    if (typeof ref !== 'string' || ref !== ref.trim() || !/^question:\/\//i.test(ref)) return null;
+    const id = ref.slice('question://'.length);
+    if (!SAFE_ID.test(id) || id.includes('..') || identities.has(id)) return null;
+    identities.add(id);
+  }
+  return rows;
+}
+
 function normalizeExistingGaps(value, errors) {
   if (value === undefined || value === null) return [];
-  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length > MAX_EXISTING_GAPS) {
+  const rows = retainedDenseArray(value, MAX_EXISTING_GAPS);
+  if (!rows) {
     errors.push('existingGaps-invalid');
     return [];
   }
   const output = [];
-  for (let index = 0; index < value.length; index += 1) {
-    const descriptors = safePlainObject(value[index]);
+  for (let index = 0; index < rows.length; index += 1) {
+    const descriptors = safePlainObject(rows[index]);
     if (!descriptors) {
       errors.push(`existingGap-${index + 1}:data-only-object-required`);
       continue;
     }
-    const gapId = String(ownData(descriptors, 'gapId') || '').trim();
-    const gapSignature = String(ownData(descriptors, 'gapSignature') || '').trim();
-    const sourceQuestionRefs = safeRefs(ownData(descriptors, 'sourceQuestionRefs') ?? []);
+    const gapId = typeof ownData(descriptors, 'gapId') === 'string' ? ownData(descriptors, 'gapId').trim() : '';
+    const gapSignature = typeof ownData(descriptors, 'gapSignature') === 'string' ? ownData(descriptors, 'gapSignature').trim() : '';
+    const sourceQuestionRefs = retainedQuestionRefs(ownData(descriptors, 'sourceQuestionRefs'));
     const firstSeenAtUtc = ownData(descriptors, 'firstSeenAtUtc');
     const lastSeenAtUtc = ownData(descriptors, 'lastSeenAtUtc');
     const occurrenceCount = ownData(descriptors, 'occurrenceCount');
-    const distinctParticipantIds = denseStringList(ownData(descriptors, 'distinctParticipantIds') ?? [], 256);
-    const canonicalGoalRef = String(ownData(descriptors, 'canonicalGoalRef') || '').trim();
-    const status = String(ownData(descriptors, 'status') || '').trim().toUpperCase();
-    const proofRefs = safeRefs(ownData(descriptors, 'proofRefs') ?? []);
+    const participants = retainedDenseArray(ownData(descriptors, 'distinctParticipantIds') ?? [], 256);
+    const distinctParticipantIds = participants && denseStringList(participants, 256);
+    const rawGoalRef = ownData(descriptors, 'canonicalGoalRef');
+    const canonicalGoalRef = typeof rawGoalRef === 'string' ? rawGoalRef.trim() : '';
+    const rawStatus = ownData(descriptors, 'status');
+    const status = typeof rawStatus === 'string' ? rawStatus.trim().toUpperCase() : '';
+    const retainedProofs = retainedDenseArray(ownData(descriptors, 'proofRefs') ?? [], MAX_REFS);
+    const proofRefs = retainedProofs && safeRefs(retainedProofs);
     if (!SAFE_ID.test(gapId)) errors.push(`existingGap-${index + 1}:gapId-invalid`);
     if (!/^[a-f0-9]{64}$/.test(gapSignature)) errors.push(`existingGap-${index + 1}:gapSignature-invalid`);
     if (!sourceQuestionRefs) errors.push(`existingGap-${index + 1}:sourceQuestionRefs-invalid`);
-    if (exactIso(firstSeenAtUtc) === null || exactIso(lastSeenAtUtc) === null) errors.push(`existingGap-${index + 1}:timestamps-invalid`);
-    if (!Number.isSafeInteger(occurrenceCount) || occurrenceCount < 1) errors.push(`existingGap-${index + 1}:occurrenceCount-invalid`);
+    const firstSeenMs = exactIso(firstSeenAtUtc), lastSeenMs = exactIso(lastSeenAtUtc);
+    if (firstSeenMs === null || lastSeenMs === null || firstSeenMs > lastSeenMs) errors.push(`existingGap-${index + 1}:timestamps-invalid`);
+    if (!Number.isSafeInteger(occurrenceCount) || occurrenceCount < 1 || occurrenceCount !== sourceQuestionRefs?.length) errors.push(`existingGap-${index + 1}:occurrenceCount-invalid`);
     if (!distinctParticipantIds || distinctParticipantIds.some((id) => !SAFE_ID.test(id))) errors.push(`existingGap-${index + 1}:distinctParticipantIds-invalid`);
-    if (canonicalGoalRef && !SAFE_GOAL_REF.test(canonicalGoalRef)) errors.push(`existingGap-${index + 1}:canonicalGoalRef-invalid`);
+    if ((rawGoalRef !== undefined && typeof rawGoalRef !== 'string') || (canonicalGoalRef && !SAFE_GOAL_REF.test(canonicalGoalRef))) errors.push(`existingGap-${index + 1}:canonicalGoalRef-invalid`);
     if (!GAP_STATES.has(status)) errors.push(`existingGap-${index + 1}:status-invalid`);
     if (!proofRefs) errors.push(`existingGap-${index + 1}:proofRefs-invalid`);
     output.push(Object.freeze({ gapId, gapSignature, sourceQuestionRefs: Object.freeze(sourceQuestionRefs || []), firstSeenAtUtc, lastSeenAtUtc, occurrenceCount, distinctParticipantIds: Object.freeze(distinctParticipantIds || []), canonicalGoalRef, status, proofRefs: Object.freeze(proofRefs || []) }));
@@ -371,8 +406,10 @@ function aggregateGap(existingGap, signature, rootCauseClass, question, answer, 
   sourceQuestionRefs.add(questionRef);
   const proofRefs = new Set(existingGap?.proofRefs || []);
   for (const ref of answer.evidenceRefs) proofRefs.add(ref);
-  const firstSeenAtUtc = existingGap?.firstSeenAtUtc || question.createdAtUtc;
-  const lastSeenAtUtc = answer.answeredAtUtc;
+  const firstSeenAtUtc = existingGap && exactIso(existingGap.firstSeenAtUtc) <= exactIso(question.createdAtUtc)
+    ? existingGap.firstSeenAtUtc : question.createdAtUtc;
+  const lastSeenAtUtc = existingGap && exactIso(existingGap.lastSeenAtUtc) >= exactIso(answer.answeredAtUtc)
+    ? existingGap.lastSeenAtUtc : answer.answeredAtUtc;
   const occurrenceCount = existingGap ? existingGap.occurrenceCount + 1 : 1;
   return Object.freeze({
     gapId: existingGap?.gapId || `ambient-gap-${signature.slice(0, 24)}`,
@@ -479,6 +516,23 @@ export function evaluateStephanosAmbientQuestionGapIntakeV1(input = {}) {
   const matchingGaps = existingGaps.filter((gap) => gap.gapSignature === signature);
   if (matchingGaps.length > 1) return invalid(['duplicate-canonical-gap-signature-detected'], question);
   const existingGap = matchingGaps[0] || null;
+
+  // A retained ref proves prior intake, not that a replay's answer or root cause is identical.
+  // Preserve the prior record and reconcile its owner; never create another scheduler candidate.
+  const questionRefPrefix = 'question://';
+  if (existingGaps.some((gap) => gap.sourceQuestionRefs.some((ref) =>
+    ref.slice(0, questionRefPrefix.length).toLowerCase() === questionRefPrefix
+      && ref.slice(questionRefPrefix.length) === question.questionId))) {
+    return invalid(['original-question-reference-already-retained'], question);
+  }
+  if (existingGap && (existingGap.sourceQuestionRefs.length >= MAX_REFS
+    || new Set([...existingGap.proofRefs, ...answer.evidenceRefs]).size > MAX_REFS
+    || new Set([...existingGap.distinctParticipantIds, question.targetParticipantId]).size > 256)) {
+    return invalid(['retained-gap-aggregation-budget-exhausted'], question);
+  }
+  if (existingGap?.status === 'FIXED' && exactIso(answer.answeredAtUtc) <= exactIso(existingGap.lastSeenAtUtc)) {
+    return invalid(['observation-not-newer-than-retained-fixed-gap'], question);
+  }
 
   let goalDecision;
   if (existingGap?.canonicalGoalRef) {

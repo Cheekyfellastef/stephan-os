@@ -159,3 +159,114 @@ test('transport close disposes only private session state and refuses reuse', as
   assert.equal(searchClosed, 1); assert.equal(historyClosed, 1);
   await assert.rejects(call(handler, 'get_usage_stats'), /MCP_SESSION_CLOSED/);
 });
+
+test('authenticated localhost advisory history is own-session only and never billing or execution truth', { timeout: 15000 }, async t => {
+  const { createSovereignCommanderHttpServer } = await import('../../scripts/sovereign-commander-http.mjs');
+  const token = 'sovereign-advisory-history-synthetic-token-'.padEnd(64, 'x');
+  // A source-only local protocol fixture, not the installed listener or a new
+  // transport. No user paths, actual account, file or runtime operation.
+  const created = await createSovereignCommanderHttpServer({
+    token, host: '127.0.0.1', port: 0, repoRoot: join(tmpdir(), 'synthetic-history-no-file-repo'),
+    env: {}, mobileInstallationPublicOrigin: '', continuousRepairEnabled: false,
+  });
+  await new Promise((resolve, reject) => {
+    created.server.once('error', reject);
+    created.server.listen(0, created.host, resolve);
+  });
+  t.after(() => new Promise((resolve, reject) => {
+    created.server.close(error => error ? reject(error) : resolve());
+  }));
+  const url = 'http://127.0.0.1:' + created.server.address().port + '/mcp';
+  let id = 1;
+  async function rpc(method, params = {}, session, authenticate = true) {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json',
+        ...(authenticate ? { authorization: 'Bearer ' + token } : {}),
+        ...(session ? { 'mcp-session-id': session } : {}) },
+      body: JSON.stringify({ jsonrpc: '2.0',
+        ...(method.startsWith('notifications/') ? {} : { id: id++ }), method, params }),
+      signal: AbortSignal.timeout(5000),
+    });
+    const raw = await response.text();
+    return { status: response.status, session: response.headers.get('mcp-session-id'), body: raw ? JSON.parse(raw) : null };
+  }
+  async function open() {
+    const init = await rpc('initialize');
+    assert.equal(init.status, 200);
+    assert.ok(init.session);
+    assert.equal((await rpc('notifications/initialized', {}, init.session)).status, 202);
+    const list = await rpc('tools/list', {}, init.session);
+    assert.equal(list.status, 200);
+    for (const name of ['get_usage_stats', 'get_recent_tool_calls', 'get_tool_result', 'list_remote_tool_calls'])
+      assert.equal(list.body.result.tools.find(tool => tool.name === name)?.annotations.readOnlyHint, true);
+    return init.session;
+  }
+  const tool = (name, arguments_ = {}) => ({ name, arguments: arguments_ });
+  const invoke = (session, name, args = {}, auth = true) =>
+    rpc('tools/call', tool(name, args), session, auth);
+  const result = (rpcResult) => {
+    assert.equal(rpcResult.status, 200);
+    assert.equal(rpcResult.body.result.isError, false);
+    return rpcResult.body.result.structuredContent.structuredContent;
+  };
+  const assertNoAccountOrAuthority = stats => {
+    assert.equal(stats.coverage, 'CALLS_OBSERVED_BY_THIS_HANDLER');
+    assert.equal(stats.historyQueriesIncluded, false);
+    assert.equal(stats.vendorMeterUsage, 'NOT_OBSERVED');
+    assert.equal(stats.billingUsage, 'NOT_OBSERVED');
+  };
+  assert.equal((await rpc('initialize', {}, undefined, false)).status, 401);
+  const owner = await open(), foreign = await open();
+  const config = await invoke(owner, 'get_config');
+  const configValue = result(config);
+  assert.equal(configValue.implementation, 'stephanos-local-node');
+  assert.equal(configValue.vendorMeterRequired, false);
+  assert.equal(configValue.mergeAuthority, false);
+  const callId = config.body.result.structuredContent.command.commandId;
+  assert.equal(typeof callId, 'string');
+
+  for (const [name,args] of [
+    ['get_usage_stats',{}], ['get_recent_tool_calls',{}],
+    ['get_tool_result',{callId}], ['list_remote_tool_calls',{}],
+  ]) assert.equal((await invoke(owner,name,args,false)).status,401);
+
+  const recent = result(await invoke(owner, 'get_recent_tool_calls'));
+  const remote = result(await invoke(owner, 'list_remote_tool_calls'));
+  for (const listing of [recent, remote]) {
+    assert.equal(listing.calls.length, 1);
+    assert.equal(listing.calls[0].callId, callId);
+    assert.equal(listing.calls[0].tool, 'get_config');
+    assert.equal(listing.calls[0].transportKind, 'authenticated-http-jsonrpc');
+    assert.equal(listing.calls[0].nativeOutcome, 'UNKNOWN');
+    assert.equal(listing.calls[0].executionAuthority, false);
+    assert.equal(JSON.stringify(listing).includes('stephanos-local-node'), false);
+    assert.equal(JSON.stringify(listing).includes(token), false);
+  }
+  assert.equal(remote.remoteDefinition, 'THIS_SESSION_AUTHENTICATED_HTTP_JSONRPC_CALLS');
+  assert.equal(recent.remoteDefinition, null);
+
+  const retained = result(await invoke(owner,'get_tool_result',{callId}));
+  assert.equal(retained.resultAvailable,true);
+  assert.deepEqual(retained.result.structuredContent,configValue);
+  assert.equal(retained.resultProvenance,'COPY_OF_THIS_SESSION_RETURNED_VALUE');
+  assert.equal(retained.independentlyVerified,false);
+  const ownedStats = result(await invoke(owner,'get_usage_stats'));
+  assertNoAccountOrAuthority(ownedStats);
+  assert.equal(ownedStats.counters.recordedToolCalls,1);
+  assert.equal(JSON.stringify(ownedStats).includes('stephanos-local-node'),false);
+  assert.equal(JSON.stringify(ownedStats).includes(token),false);
+  const foreignStats = result(await invoke(foreign,'get_usage_stats'));
+  assertNoAccountOrAuthority(foreignStats);
+  assert.equal(foreignStats.counters.recordedToolCalls,0);
+  assert.equal(result(await invoke(foreign,'get_recent_tool_calls')).calls.length,0);
+  assert.equal(result(await invoke(foreign,'list_remote_tool_calls')).calls.length,0);
+  assert.equal((await invoke(foreign,'get_tool_result',{callId})).body.result.isError,true);
+  const other = await invoke(foreign,'get_config');
+  assert.equal(other.body.result.isError,false);
+  assert.notEqual(other.body.result.structuredContent.command.commandId,callId);
+  assert.equal((await invoke(foreign,'get_tool_result',{callId})).body.result.isError,true);
+  assert.equal(result(await invoke(foreign,'get_usage_stats')).counters.recordedToolCalls,1);
+  assert.equal(result(await invoke(owner,'get_usage_stats')).counters.recordedToolCalls,1);
+  assert.equal(result(await invoke(owner,'list_remote_tool_calls')).calls[0].callId,callId);
+});
