@@ -185,3 +185,94 @@ test('automatic overlay is wired through the existing Save YouTube state handler
   assert.match(continuity, /applyYouTubeMediaResolutionToBrowser/);
   assert.match(artwork, /hydrateAutomaticMediaOverlay/);
 });
+
+test('public YouTube duplicate IDs require consistent observed metadata regardless of order', () => {
+  const id = 'AAAAAAAAAAA';
+  const alternate = 'BBBBBBBBBBB';
+  const row = (videoId, title, channel, badges = []) => ({ videoRenderer: {
+    videoId, title: { simpleText: title }, ownerText: { simpleText: channel }, ownerBadges: badges,
+  } });
+  const official = [{ metadataBadgeRenderer: { style: 'BADGE_STYLE_TYPE_VERIFIED_ARTIST' } }];
+  const verified = [{ metadataBadgeRenderer: { style: 'BADGE_STYLE_TYPE_VERIFIED' } }];
+  const good = row(id, 'Synthetic Artist Song Official Audio', 'Synthetic Artist', official);
+  const other = row(alternate, 'Synthetic Artist Song Official Audio', 'Synthetic Artist', official);
+  const html = (rows) => 'ytInitialData = ' + JSON.stringify({ contents: rows });
+  const ids = (rows) => parseYouTubeSearchHtml(html(rows)).map((candidate) => candidate.videoId);
+  assert.deepEqual(ids([good]), [id]);
+  assert.deepEqual(ids([good, good]), [id]);
+  for (const conflicting of [
+    row(id, 'Other cover', 'Synthetic Artist', official),
+    row(id, 'Synthetic Artist Song Official Audio', 'Other channel', official),
+    row(id, 'Synthetic Artist Song Official Audio', 'Synthetic Artist', verified),
+    row(id, '', 'Synthetic Artist', official),
+    row(id, 'Synthetic Artist Song Official Audio', '', official),
+  ]) {
+    assert.deepEqual(ids([good, conflicting]), []);
+    assert.deepEqual(ids([conflicting, good]), []);
+    assert.deepEqual(ids([good, conflicting, good, other]), [alternate]);
+  }
+  const result = chooseYouTubeTrackCandidate({ artist: 'Synthetic Artist', title: 'Song' },
+    parseYouTubeSearchHtml(html([good, row(id, 'Other cover', 'Other channel'), other])));
+  assert.equal(result.videoId, alternate);
+});
+
+test('conflicting duplicate cannot be reported as a verified track by the existing resolver', async () => {
+  const id = 'AAAAAAAAAAA';
+  const row = (title, channel) => ({ videoRenderer: {
+    videoId: id, title: { simpleText: title }, ownerText: { simpleText: channel },
+  } });
+  const html = 'ytInitialData = ' + JSON.stringify({ contents: [
+    row('Synthetic Artist Song Official Audio', 'Synthetic Artist Topic'),
+    row('Other cover', 'Other channel'),
+  ] });
+  const resolve = createYouTubePublicTrackResolver({
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => html }),
+    timeoutMs: 100,
+  });
+  const result = await resolve({ artist: 'Synthetic Artist', title: 'Song' });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'youtube-exact-track-not-proven');
+  assert.equal(result.result, null);
+});
+
+test('repeated incomplete channel identity cannot become verified while unique legacy behavior stays unchanged', () => {
+  const id = 'AAAAAAAAAAA';
+  const alternate = 'BBBBBBBBBBB';
+  const badge = [{ metadataBadgeRenderer: { style: 'BADGE_STYLE_TYPE_VERIFIED_ARTIST' } }];
+  const row = (videoId, channel) => ({ videoRenderer: {
+    videoId,
+    title: { simpleText: 'Synthetic Artist Song Official Audio' },
+    ...(channel ? { ownerText: { simpleText: channel } } : {}),
+    ownerBadges: badge,
+  } });
+  const incomplete = row(id, '');
+  const other = row(alternate, 'Synthetic Artist');
+  const parse = (rows) => parseYouTubeSearchHtml('ytInitialData = ' + JSON.stringify({ contents: rows }));
+  const choose = (rows) => chooseYouTubeTrackCandidate({ artist: 'Synthetic Artist', title: 'Song' }, parse(rows));
+  assert.equal(choose([incomplete]).videoId, id); // Preserve the incumbent nonduplicate behavior.
+  assert.equal(choose([incomplete, incomplete]), null);
+  assert.equal(choose([incomplete, incomplete, other]).videoId, alternate);
+  assert.equal(choose([other, incomplete, incomplete]).videoId, alternate);
+});
+
+
+test('public YouTube renderer IDs must be exact primitive identities without aliases', () => {
+  const id="AAAAAAAAAAA",alt="BBBBBBBBBBB",numberId="12345678901",title="Synthetic Artist Song Official Audio",channel="Synthetic Artist Topic";
+  const row=(videoId,t=title,c=channel)=>({videoRenderer:{videoId,title:{simpleText:t},ownerText:{simpleText:c},ownerBadges:[{metadataBadgeRenderer:{style:"BADGE_STYLE_TYPE_VERIFIED_ARTIST"}}]}});
+  const ids=rows=>parseYouTubeSearchHtml("ytInitialData = "+JSON.stringify({contents:rows})).map(x=>x.videoId);
+  const tests=[];
+  const check=(name,rows,expected)=>{let actual=ids(rows);tests.push({name,pass:JSON.stringify(actual)===JSON.stringify(expected),actual,expected})};
+  for(const [name,value] of [["number",12345678901],["array",[id]],["nested array",[[id]]],["padded"," "+id+" "],["tab alias",id+"\t"],["newline alias",id+"\n"],["empty",""],["null",null],["object",{id}],["missing",undefined],["boolean",true],["wrong length",id+"A"]])check(name,[row(value)],[]);
+  check("canonical id",[row(id)],[id]);
+  check("canonical numeric string",[row(numberId)],[numberId]);
+  check("identical complete duplicate",[row(id),row(id)],[id]);
+  check("conflicting title both order1",[row(id),row(id,"Other")],[]);
+  check("conflicting title both order2",[row(id,"Other"),row(id)],[]);
+  check("malformed alias neither admits nor poisons good1",[row([id],"Other"),row(id)],[id]);
+  check("malformed alias neither admits nor poisons good2",[row(id),row([id],"Other")],[id]);
+  check("malformed canonical-looking alias + distinct valid",[row(" "+id),row(alt)],[alt]);
+  check("conflicting valid duplicate plus independent",[row(id),row(id,"Other"),row(alt)],[alt]);
+  check("incomplete channel unique preserved",[row(id,title,"")],[id]);
+  check("incomplete duplicate hold",[row(id,title,""),row(id,title,"")],[]);
+  for(const result of tests) assert.deepEqual(result.actual,result.expected,result.name);
+});

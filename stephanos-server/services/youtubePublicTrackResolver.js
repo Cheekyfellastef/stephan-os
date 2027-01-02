@@ -107,18 +107,26 @@ function collectVideoRenderers(value, output = []) {
 export function parseYouTubeSearchHtml(html = '') {
   const data = extractAssignedJson(html, 'ytInitialData');
   if (!data) return [];
-  const seen = new Set();
-  return collectVideoRenderers(data).map((renderer) => {
-    const videoId = text(renderer?.videoId);
+  const candidates = new Map();
+  const conflictedIds = new Set();
+  for (const renderer of collectVideoRenderers(data)) {
+    const videoId = renderer?.videoId;
+    // A declared video identity must be an exact primitive 11-character ID, not a coerced or trimmed alias.
+    if (typeof videoId !== 'string' || videoId.length !== 11 || !VIDEO_ID.test(videoId)) continue;
     const title = rendererText(renderer?.title);
     const channel = rendererText(renderer?.ownerText) || rendererText(renderer?.longBylineText) || rendererText(renderer?.shortBylineText);
-    if (!VIDEO_ID.test(videoId) || !title || seen.has(videoId)) return null;
-    seen.add(videoId);
+    if (conflictedIds.has(videoId)) continue;
+    if (!title) {
+      // A same-ID incomplete occurrence cannot establish consistent metadata.
+      candidates.delete(videoId);
+      conflictedIds.add(videoId);
+      continue;
+    }
     const authority = rendererAuthority(renderer);
     const topicChannel = normalize(channel).endsWith(' topic');
     const authorityEvidence = [...authority.evidence];
     if (topicChannel) authorityEvidence.push('youtube-topic-channel');
-    return Object.freeze({
+    const candidate = Object.freeze({
       videoId,
       title,
       channel,
@@ -128,7 +136,22 @@ export function parseYouTubeSearchHtml(html = '') {
       verifiedChannel: authority.verifiedChannel,
       authorityEvidence: Object.freeze([...new Set(authorityEvidence)]),
     });
-  }).filter(Boolean);
+    const previous = candidates.get(videoId);
+    if (!previous) {
+      candidates.set(videoId, candidate);
+      continue;
+    }
+    const sameEvidence = previous.authorityEvidence.length === candidate.authorityEvidence.length
+      && previous.authorityEvidence.every((entry) => candidate.authorityEvidence.includes(entry));
+    if (!previous.channel || !candidate.channel
+      || previous.title !== candidate.title || previous.channel !== candidate.channel
+      || previous.officialArtistChannel !== candidate.officialArtistChannel
+      || previous.verifiedChannel !== candidate.verifiedChannel || !sameEvidence) {
+      candidates.delete(videoId);
+      conflictedIds.add(videoId);
+    }
+  }
+  return [...candidates.values()];
 }
 
 export function scoreYouTubeTrackCandidate({ artist = '', title = '' } = {}, candidate = {}) {
