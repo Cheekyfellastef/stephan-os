@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { types as utilTypes } from 'node:util';
 
 import {
   appendWorkspaceJsonl,
@@ -270,6 +271,54 @@ function summaryFor(classification) {
   return summaries[classification] || `Worker watchdog completed with ${classification}.`;
 }
 
+// Consume only the exact bounded diagnostic shape from the fixed Inspect
+// subprocess. It must never participate in health or restart authorization.
+const WORKER_WMI_MEASUREMENT_SCHEMA = 'stephanos.worker-watchdog-wmi-query-measurement.v1';
+const WORKER_WMI_MEASUREMENT_KEYS = Object.freeze([
+  'schemaVersion', 'scope', 'queryAttempted', 'status', 'elapsedMilliseconds',
+  'selfCpuMilliseconds', 'excludesChildAndWmiProviderCpu',
+  'wholeMachineCpuMeasured', 'cpuSavingsProven',
+]);
+
+export function readWorkerWmiQueryMeasurement(probe) {
+  try {
+    if (!probe || typeof probe !== 'object' || utilTypes.isProxy(probe) || Array.isArray(probe)) return null;
+    const okField = Object.getOwnPropertyDescriptor(probe, 'ok');
+    const dataField = Object.getOwnPropertyDescriptor(probe, 'data');
+    if (!okField || !Object.hasOwn(okField, 'value') || okField.value !== true
+      || !dataField || !Object.hasOwn(dataField, 'value') || !dataField.value
+      || typeof dataField.value !== 'object' || utilTypes.isProxy(dataField.value)
+      || Array.isArray(dataField.value)) return null;
+    const descriptor = Object.getOwnPropertyDescriptor(dataField.value, 'wmiQueryMeasurement');
+    const input = descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : null;
+    if (!input || typeof input !== 'object' || utilTypes.isProxy(input) || Array.isArray(input)
+      || Object.getPrototypeOf(input) !== Object.prototype
+      || Reflect.ownKeys(input).length !== WORKER_WMI_MEASUREMENT_KEYS.length) return null;
+    const snapshot = {};
+    for (const key of WORKER_WMI_MEASUREMENT_KEYS) {
+      const field = Object.getOwnPropertyDescriptor(input, key);
+      if (!field || !Object.hasOwn(field, 'value')) return null;
+      snapshot[key] = field.value;
+    }
+    const { queryAttempted, status, elapsedMilliseconds, selfCpuMilliseconds } = snapshot;
+    if (snapshot.schemaVersion !== WORKER_WMI_MEASUREMENT_SCHEMA
+      || snapshot.scope !== 'one-existing-inspect-wmi-query-caller'
+      || typeof queryAttempted !== 'boolean'
+      || snapshot.excludesChildAndWmiProviderCpu !== true
+      || snapshot.wholeMachineCpuMeasured !== false
+      || snapshot.cpuSavingsProven !== false) return null;
+    if (status === 'AVAILABLE') {
+      if (queryAttempted !== true || !Number.isFinite(elapsedMilliseconds)
+        || elapsedMilliseconds <= 0 || elapsedMilliseconds > WORKER_WATCHDOG_INITIAL_PROBE_TIMEOUT_MS
+        || !Number.isFinite(selfCpuMilliseconds) || selfCpuMilliseconds < 0
+        // Closed diagnostic sanity bound, not a processor-count inference.
+        || selfCpuMilliseconds > WORKER_WATCHDOG_INITIAL_PROBE_TIMEOUT_MS * 1024) return null;
+    } else if ((status !== (queryAttempted ? 'UNAVAILABLE' : 'NOT_ATTEMPTED'))
+      || elapsedMilliseconds !== null || selfCpuMilliseconds !== null) return null;
+    return Object.freeze(snapshot);
+  } catch { return null; }
+}
+
 async function publishWatchdogRecords({
   workspaceRoot,
   repoRoot,
@@ -282,6 +331,7 @@ async function publishWatchdogRecords({
   recoveryProbeCount = 0,
   probeError = '',
   restartProof = null,
+  inspectWmiMeasurements = Object.freeze([]),
 }) {
   const timestampUtc = now.toISOString();
   const stamp = isoStamp(now);
@@ -299,6 +349,7 @@ async function publishWatchdogRecords({
     restartAttempted,
     restartAttemptedAtUtc,
     recoveryProbeCount,
+    inspectWmiMeasurements,
     probeError,
     workerKilledObserved: false,
     verifiedOwnedWorkerTerminationObserved: restartProof?.terminatedVerifiedOwnedProcess === true,
@@ -395,6 +446,19 @@ export async function runBattleBridgeWorkerWatchdog({
   sleep = (delayMs) => new Promise((resolveDelay) => setTimeout(resolveDelay, delayMs)),
   clock = () => Date.now(),
 } = {}) {
+  // One initial and at most three incumbent recovery Inspect calls.
+  // Null slots preserve missing/failed measurements without implying zero CPU.
+  const inspectWmiMeasurements = [];
+  const inspect = options => {
+    const slot = inspectWmiMeasurements.length;
+    if (slot < 4) inspectWmiMeasurements.push(null);
+    const probe = probeAdapter.run('Inspect', options);
+    if (slot < 4) inspectWmiMeasurements[slot] = readWorkerWmiQueryMeasurement(probe);
+    return probe;
+  };
+  const publish = args => publishWatchdogRecords({
+    ...args, inspectWmiMeasurements: Object.freeze(inspectWmiMeasurements.slice()),
+  });
   const runStartedAtMs = Number(clock()) || Date.now();
   const remainingRunBudgetMs = () => Math.max(
     0,
@@ -408,7 +472,7 @@ export async function runBattleBridgeWorkerWatchdog({
   if (!lock.ok) {
     let publication = null;
     try {
-      publication = await publishWatchdogRecords({
+      publication = await publish({
         workspaceRoot: paths.workspaceRoot,
         repoRoot: paths.repoRoot,
         now,
@@ -420,26 +484,26 @@ export async function runBattleBridgeWorkerWatchdog({
   }
 
   try {
-    const initialProbe = probeAdapter.run('Inspect', { timeoutMs: WORKER_WATCHDOG_INITIAL_PROBE_TIMEOUT_MS });
+    const initialProbe = inspect({ timeoutMs: WORKER_WATCHDOG_INITIAL_PROBE_TIMEOUT_MS });
     if (!initialProbe.ok) {
-      const publication = await publishWatchdogRecords({ workspaceRoot: paths.workspaceRoot, repoRoot: paths.repoRoot, now, classification: 'WORKER_WATCHDOG_PROBE_FAILED', probeError: initialProbe.error });
+      const publication = await publish({ workspaceRoot: paths.workspaceRoot, repoRoot: paths.repoRoot, now, classification: 'WORKER_WATCHDOG_PROBE_FAILED', probeError: initialProbe.error });
       return Object.freeze({ ok: false, classification: 'WORKER_WATCHDOG_PROBE_FAILED', initialProbe, publication });
     }
     const initialObservedAtMs = Math.max(now.getTime(), Number(clock()) || 0);
     const decision = buildWorkerWatchdogRecoveryDecision({ ...initialProbe.data, nowMs: initialObservedAtMs, related: 'issue:#1291' });
     const initialAssessment = decision.assessment;
     if (decision.action === 'NO_OP') {
-      const publication = await publishWatchdogRecords({ workspaceRoot: paths.workspaceRoot, repoRoot: paths.repoRoot, now, classification: 'WORKER_WATCHDOG_HEALTHY', initialAssessment, finalAssessment: initialAssessment });
+      const publication = await publish({ workspaceRoot: paths.workspaceRoot, repoRoot: paths.repoRoot, now, classification: 'WORKER_WATCHDOG_HEALTHY', initialAssessment, finalAssessment: initialAssessment });
       return Object.freeze({ ok: true, classification: 'WORKER_WATCHDOG_HEALTHY', decision, publication });
     }
     if (decision.action !== 'START_APPROVED_WORKER_TASK' || decision.restartTaskName !== APPROVED_WORKER_TASK) {
-      const publication = await publishWatchdogRecords({ workspaceRoot: paths.workspaceRoot, repoRoot: paths.repoRoot, now, classification: 'WORKER_WATCHDOG_BLOCKED', initialAssessment, finalAssessment: initialAssessment });
+      const publication = await publish({ workspaceRoot: paths.workspaceRoot, repoRoot: paths.repoRoot, now, classification: 'WORKER_WATCHDOG_BLOCKED', initialAssessment, finalAssessment: initialAssessment });
       return Object.freeze({ ok: false, classification: 'WORKER_WATCHDOG_BLOCKED', decision, publication });
     }
 
     const previousStatus = await readPreviousStatus(paths.currentStatusPath);
     if (restartCooldownActive(previousStatus, now, restartCooldownMs)) {
-      const publication = await publishWatchdogRecords({
+      const publication = await publish({
         workspaceRoot: paths.workspaceRoot,
         repoRoot: paths.repoRoot,
         now,
@@ -483,7 +547,7 @@ export async function runBattleBridgeWorkerWatchdog({
       || startResult.data?.cleanupAttempted !== false
       || startResult.data?.cleanupCompleted !== false
       || startResult.data?.restartVerdict !== 'APPROVED_RUNTIME_RESTART_PASS') {
-      const publication = await publishWatchdogRecords({
+      const publication = await publish({
         workspaceRoot: paths.workspaceRoot,
         repoRoot: paths.repoRoot,
         now,
@@ -511,7 +575,7 @@ export async function runBattleBridgeWorkerWatchdog({
       }
       await sleep(decision.boundedProbeIntervalMs);
       recoveryProbeCount = attempt;
-      const recoveryProbe = probeAdapter.run('Inspect', {
+      const recoveryProbe = inspect({
         timeoutMs: Math.min(
           WORKER_WATCHDOG_RECOVERY_PROBE_TIMEOUT_MS,
           Math.max(1, remainingRunBudgetMs() - WORKER_WATCHDOG_PUBLICATION_RESERVE_MS),
@@ -529,7 +593,7 @@ export async function runBattleBridgeWorkerWatchdog({
     }
     const recovered = finalAssessment.healthy === true;
     const classification = recovered ? 'WORKER_WATCHDOG_RECOVERED' : 'WORKER_WATCHDOG_RECOVERY_FAILED';
-    const publication = await publishWatchdogRecords({
+    const publication = await publish({
       workspaceRoot: paths.workspaceRoot,
       repoRoot: paths.repoRoot,
       now: new Date(),
@@ -546,7 +610,7 @@ export async function runBattleBridgeWorkerWatchdog({
   } catch (error) {
     let publication = null;
     try {
-      publication = await publishWatchdogRecords({ workspaceRoot: paths.workspaceRoot, repoRoot: paths.repoRoot, now: new Date(), classification: 'WORKER_WATCHDOG_PROBE_FAILED', probeError: error?.message || String(error) });
+      publication = await publish({ workspaceRoot: paths.workspaceRoot, repoRoot: paths.repoRoot, now: new Date(), classification: 'WORKER_WATCHDOG_PROBE_FAILED', probeError: error?.message || String(error) });
     } catch {}
     return Object.freeze({ ok: false, classification: 'WORKER_WATCHDOG_PROBE_FAILED', error: error?.message || String(error), publication });
   } finally {

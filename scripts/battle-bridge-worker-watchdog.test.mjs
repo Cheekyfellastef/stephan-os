@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +10,7 @@ import {
   CANONICAL_WINDOWS_POWERSHELL,
   WORKER_WATCHDOG_INITIAL_PROBE_TIMEOUT_MS,
   createFixedWorkerProbeAdapter,
+  readWorkerWmiQueryMeasurement,
   runBattleBridgeWorkerWatchdog,
 } from './battle-bridge-worker-watchdog.mjs';
 import { APPROVED_WORKER_TASK } from './battle-bridge-worker-watchdog-policy.mjs';
@@ -489,4 +492,195 @@ test('fixed probe adapter uses one script, two modes, no shell and hidden PowerS
   assert.deepEqual(calls[1].args.slice(-4), ['-Mode', 'StartApprovedWorkerTask', '-DeadlineUtc', '2026-08-12T20:01:00.000Z']);
   assert.throws(() => adapter.run('StartApprovedWorkerTask'), /deadline/);
   assert.throws(() => adapter.run('Inspect', { deadlineUtc: '2026-08-12T20:01:00.000Z' }), /cannot receive/);
+});
+
+const validWmiMeasurement = Object.freeze({
+  schemaVersion: 'stephanos.worker-watchdog-wmi-query-measurement.v1',
+  scope: 'one-existing-inspect-wmi-query-caller',
+  queryAttempted: true, status: 'AVAILABLE',
+  elapsedMilliseconds: 12.375, selfCpuMilliseconds: 0,
+  excludesChildAndWmiProviderCpu: true,
+  wholeMachineCpuMeasured: false,
+  cpuSavingsProven: false,
+});
+const measurementProbe = value => ({ ok: true, data: { wmiQueryMeasurement: value } });
+
+test('one Inspect WMI caller measurement is a closed copied diagnostic, not provider CPU or authority', () => {
+  const input = { ...validWmiMeasurement };
+  const out = readWorkerWmiQueryMeasurement(measurementProbe(input));
+  assert.deepEqual(out, input);
+  assert.notEqual(out, input);
+  assert.equal(Object.isFrozen(out), true);
+  input.elapsedMilliseconds = 100;
+  assert.equal(out.elapsedMilliseconds, 12.375);
+  assert.deepEqual(readWorkerWmiQueryMeasurement(measurementProbe({
+    ...validWmiMeasurement, queryAttempted: false, status: 'NOT_ATTEMPTED',
+    elapsedMilliseconds: null, selfCpuMilliseconds: null,
+  })), { ...validWmiMeasurement, queryAttempted: false, status: 'NOT_ATTEMPTED',
+    elapsedMilliseconds: null, selfCpuMilliseconds: null });
+  assert.deepEqual(readWorkerWmiQueryMeasurement(measurementProbe({
+    ...validWmiMeasurement, status: 'UNAVAILABLE',
+    elapsedMilliseconds: null, selfCpuMilliseconds: null,
+  })), { ...validWmiMeasurement, status: 'UNAVAILABLE',
+    elapsedMilliseconds: null, selfCpuMilliseconds: null });
+  for (const patch of [
+    { extra: 'private-path' }, { elapsedMilliseconds: '12' }, { elapsedMilliseconds: NaN },
+    { elapsedMilliseconds: 0 }, { elapsedMilliseconds: -1 }, { elapsedMilliseconds: 5001 },
+    { selfCpuMilliseconds: Infinity }, { selfCpuMilliseconds: -1 }, { selfCpuMilliseconds: 5_120_001 },
+    { wholeMachineCpuMeasured: true }, { excludesChildAndWmiProviderCpu: false }, { cpuSavingsProven: true },
+    { status: 'NOT_ATTEMPTED' }, { status: 'UNAVAILABLE' }, { queryAttempted: false },
+    { scope: 'whole-machine' }, { schemaVersion: 'wrong' },
+  ]) assert.equal(readWorkerWmiQueryMeasurement(measurementProbe({ ...validWmiMeasurement, ...patch })), null);
+  assert.equal(readWorkerWmiQueryMeasurement({ ok: false, data: { wmiQueryMeasurement: validWmiMeasurement } }), null);
+  assert.equal(readWorkerWmiQueryMeasurement({ ok: true, data: {} }), null);
+  let getterCalls = 0;
+  const hostile = { ...validWmiMeasurement };
+  Object.defineProperty(hostile, 'elapsedMilliseconds', { get() { getterCalls++; throw Error('forged'); } });
+  assert.equal(readWorkerWmiQueryMeasurement(measurementProbe(hostile)), null);
+  assert.equal(readWorkerWmiQueryMeasurement({ get ok() { getterCalls++; return true; } }), null);
+  assert.equal(readWorkerWmiQueryMeasurement({ ok: true, get data() { getterCalls++; return {}; } }), null);
+  assert.equal(getterCalls, 0);
+  let traps = 0;
+  const handler = {
+    get() { traps++; throw Error('get'); },
+    getOwnPropertyDescriptor() { traps++; throw Error('descriptor'); },
+    getPrototypeOf() { traps++; throw Error('prototype'); },
+    ownKeys() { traps++; throw Error('keys'); },
+  };
+  assert.equal(readWorkerWmiQueryMeasurement(new Proxy(measurementProbe(validWmiMeasurement), handler)), null);
+  assert.equal(readWorkerWmiQueryMeasurement({ ok: true, data: new Proxy({ wmiQueryMeasurement: validWmiMeasurement }, handler) }), null);
+  assert.equal(readWorkerWmiQueryMeasurement(measurementProbe(new Proxy({ ...validWmiMeasurement }, handler))), null);
+  const revoked = Proxy.revocable({}, handler); revoked.revoke();
+  assert.equal(readWorkerWmiQueryMeasurement(revoked.proxy), null);
+  assert.equal(readWorkerWmiQueryMeasurement({ ok: true, data: revoked.proxy }), null);
+  assert.equal(readWorkerWmiQueryMeasurement(measurementProbe(revoked.proxy)), null);
+  assert.equal(traps, 0);
+});
+
+test('existing healthy-watchdog proof and status record one measurement without changing health or write count', async () => {
+  await withFixture(async ({ paths }) => {
+    let probes = 0;
+    const now = new Date();
+    const probeAdapter = { run(mode) {
+      probes++;
+      assert.equal(mode, 'Inspect');
+      return { ok: true, data: { ...workerObservation({ paths, timestampUtc: new Date(now.getTime()-100).toISOString() }),
+        wmiQueryMeasurement: { ...validWmiMeasurement } } };
+    } };
+    const result = await runBattleBridgeWorkerWatchdog({ paths, expectedPaths: paths, probeAdapter, now, sleep: async () => {} });
+    assert.equal(result.classification, 'WORKER_WATCHDOG_HEALTHY');
+    assert.equal(probes, 1);
+    const status = await readCurrentStatus(paths);
+    const proof = JSON.parse(await readFile(result.publication.receiptPath, 'utf8'));
+    const events = (await readFile(result.publication.eventPath, 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(events.length, 1);
+    assert.equal(Object.hasOwn(events[0], 'inspectWmiMeasurements'), false);
+    assert.deepEqual(status.inspectWmiMeasurements, [validWmiMeasurement]);
+    assert.deepEqual(proof.inspectWmiMeasurements, [validWmiMeasurement]);
+    assert.equal(status.supervisorRestartedWorker, false);
+    assert.equal(status.workerFromMain, true);
+  });
+});
+
+test('existing failed inspection preserves one explicit unknown measurement, not zero CPU or a healthy result', async () => {
+  await withFixture(async ({ paths }) => {
+    let probes = 0;
+    const now = new Date();
+    const result = await runBattleBridgeWorkerWatchdog({ paths, expectedPaths: paths, now,
+      probeAdapter: { run() { probes++; return { ok: false, error: 'fixture refusal' }; } },
+      sleep: async () => {},
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.classification, 'WORKER_WATCHDOG_PROBE_FAILED');
+    assert.equal(probes, 1);
+    assert.deepEqual((await readCurrentStatus(paths)).inspectWmiMeasurements, [null]);
+  });
+});
+
+test('actual PowerShell pure Mission Worker WMI caller measurement has bounded honest outcomes', async t => {
+  const source = (await readFile(new URL('./windows/probe-mission-orchestrator-worker-watchdog.ps1', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  const start = 'function Get-WorkerWmiCallerCpuMillisecondsV1 {';
+  const end = 'function Get-CanonicalTrackedSourceAssessment {';
+  assert.equal(source.split(start).length, 2);
+  assert.equal(source.split(end).length, 2);
+  assert.ok(source.indexOf(start) < source.indexOf(end));
+  const helpers = source.slice(source.indexOf(start), source.indexOf(end));
+  // Execution is limited to the exact independently inspected helper bytes.
+  assert.equal(createHash('sha1').update(`blob ${Buffer.byteLength(helpers)}\0`).update(helpers).digest('hex'),
+    'b035c42d26dabf2b0a3eb8b2252a08f9a2f3b7ac');
+  // Never execute the watchdog entry point, invoke WMI, start a task, or touch
+  // the real workspace. Only the three fixed helper definitions run here.
+  assert.deepEqual([...helpers.matchAll(/^function ([^ ]+) \{/gm)].map(m => m[1]), [
+    'Get-WorkerWmiCallerCpuMillisecondsV1',
+    'New-WorkerWmiQueryMeasurementV1',
+    'Complete-WorkerWmiQueryMeasurementV1',
+  ]);
+  assert.doesNotMatch(helpers, /Get-CimInstance|Start-ScheduledTask|Start-Process|Invoke-Expression/);
+  const fixture = [
+    "$ErrorActionPreference = 'Stop'",
+    'Set-StrictMode -Version Latest',
+    helpers,
+    "$script:cpuValue = [double]100",
+    '$script:throwCpu = $false',
+    '$script:cpuCalls = 0',
+    '$script:checks = 0',
+    'function Get-WorkerWmiCallerCpuMillisecondsV1 {',
+    '  $script:cpuCalls++',
+    "  if ($script:throwCpu) { throw 'fixture CPU failure' }",
+    '  return $script:cpuValue',
+    '}',
+    'function Check([bool]$condition, [string]$name) {',
+    '  if (-not $condition) { throw "failed: $name" }',
+    '  $script:checks++',
+    '}',
+    'function Sample([double]$elapsed, [double]$cpu) {',
+    '  return [pscustomobject]@{ clock = [pscustomobject]@{ Elapsed = [pscustomobject]@{ TotalMilliseconds = $elapsed } }; cpuMilliseconds = $cpu }',
+    '}',
+    'function IsUnavailable($r) {',
+    "  return ($r.queryAttempted -eq $true -and $r.status -eq 'UNAVAILABLE' -and $null -eq $r.elapsedMilliseconds -and $null -eq $r.selfCpuMilliseconds)",
+    '}',
+    '$s = New-WorkerWmiQueryMeasurementV1',
+    "Check ($null -ne $s -and $s.cpuMilliseconds -eq 100 -and $s.clock -is [Diagnostics.Stopwatch]) 'start'",
+    '$script:cpuValue = [double]112.34567',
+    '$r = Complete-WorkerWmiQueryMeasurementV1 (Sample 23.45678 100) $true',
+    "Check ($r.status -eq 'AVAILABLE' -and $r.elapsedMilliseconds -eq 23.457 -and $r.selfCpuMilliseconds -eq 12.346) 'rounded positive'",
+    "Check ($r.schemaVersion -eq 'stephanos.worker-watchdog-wmi-query-measurement.v1' -and $r.scope -eq 'one-existing-inspect-wmi-query-caller' -and $r.excludesChildAndWmiProviderCpu -eq $true -and $r.wholeMachineCpuMeasured -eq $false -and $r.cpuSavingsProven -eq $false) 'scope'",
+    '$script:cpuValue = [double]100',
+    '$r = Complete-WorkerWmiQueryMeasurementV1 (Sample 1 100) $true',
+    "Check ($r.status -eq 'AVAILABLE' -and $r.selfCpuMilliseconds -eq 0) 'zero CPU valid'",
+    '$beforeCalls = $script:cpuCalls',
+    '$r = Complete-WorkerWmiQueryMeasurementV1 $null $false',
+    "Check ($r.status -eq 'NOT_ATTEMPTED' -and $r.queryAttempted -eq $false -and $null -eq $r.elapsedMilliseconds -and $null -eq $r.selfCpuMilliseconds -and $beforeCalls -eq $script:cpuCalls) 'no query'",
+    "Check (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 $null $true)) 'missing start'",
+    "Check (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 (Sample 0.0001 100) $true)) 'rounded zero elapsed'",
+    "Check (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 (Sample -1 100) $true)) 'negative elapsed'",
+    "Check (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 (Sample ([double]::NaN) 100) $true)) 'NaN elapsed'",
+    '$script:cpuValue = [double]99',
+    "Check (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 (Sample 1 100) $true)) 'negative CPU delta'",
+    '$script:cpuValue = [double]::PositiveInfinity',
+    "Check (($null -eq (New-WorkerWmiQueryMeasurementV1)) -and (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 (Sample 1 100) $true))) 'invalid CPU'",
+    '$script:throwCpu = $true',
+    "Check (($null -eq (New-WorkerWmiQueryMeasurementV1)) -and (IsUnavailable (Complete-WorkerWmiQueryMeasurementV1 (Sample 1 100) $true))) 'throwing CPU'",
+    'Write-Output ("PASS:" + $script:checks)',
+  ].join('\n');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'worker-wmi-pure-'));
+  try {
+    const fixturePath = path.join(root, 'measurement-fixture.ps1');
+    await writeFile(fixturePath, fixture, 'utf8');
+    const executable = process.platform === 'win32' ? CANONICAL_WINDOWS_POWERSHELL : 'pwsh';
+    const child = spawnSync(executable, ['-NoProfile', '-NonInteractive', '-File', fixturePath], {
+      cwd: root, encoding: 'utf8', shell: false, windowsHide: true, timeout: 15_000,
+    });
+    // The maintained Actions job already requires pwsh to parse the Windows
+    // sources. Missing PowerShell there is a test failure, never a quiet skip.
+    if (child.error?.code === 'ENOENT' && process.env.GITHUB_ACTIONS !== 'true') {
+      t.skip('PowerShell is not installed in this non-hosted developer environment');
+      return;
+    }
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr || child.stdout);
+    assert.match(child.stdout.trim(), /^PASS:12$/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -10,6 +10,51 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-StrictMode -Version Latest
 
+# Optional diagnostics around the existing Inspect WMI call only. This is
+# caller self CPU and monotonic wall time, not WMI-provider or machine CPU.
+function Get-WorkerWmiCallerCpuMillisecondsV1 {
+    $p = [Diagnostics.Process]::GetCurrentProcess()
+    try { return [double]$p.TotalProcessorTime.TotalMilliseconds }
+    finally { $p.Dispose() }
+}
+
+function New-WorkerWmiQueryMeasurementV1 {
+    try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $cpu = Get-WorkerWmiCallerCpuMillisecondsV1
+        if ([double]::IsNaN($cpu) -or [double]::IsInfinity($cpu) -or $cpu -lt 0) { return $null }
+        return [pscustomobject]@{ clock = $clock; cpuMilliseconds = $cpu }
+    } catch { return $null }
+}
+
+function Complete-WorkerWmiQueryMeasurementV1 {
+    param($Measurement, [bool]$QueryAttempted)
+    $result = [pscustomobject]@{
+        schemaVersion = 'stephanos.worker-watchdog-wmi-query-measurement.v1'
+        scope = 'one-existing-inspect-wmi-query-caller'
+        queryAttempted = $QueryAttempted
+        status = if ($QueryAttempted) { 'UNAVAILABLE' } else { 'NOT_ATTEMPTED' }
+        elapsedMilliseconds = $null
+        selfCpuMilliseconds = $null
+        excludesChildAndWmiProviderCpu = $true
+        wholeMachineCpuMeasured = $false
+        cpuSavingsProven = $false
+    }
+    if (-not $QueryAttempted -or $null -eq $Measurement) { return $result }
+    try {
+        $cpu = (Get-WorkerWmiCallerCpuMillisecondsV1) - $Measurement.cpuMilliseconds
+        $elapsed = [double]$Measurement.clock.Elapsed.TotalMilliseconds
+        if ([double]::IsNaN($cpu) -or [double]::IsInfinity($cpu) -or $cpu -lt 0 -or
+            [double]::IsNaN($elapsed) -or [double]::IsInfinity($elapsed) -or $elapsed -le 0) { return $result }
+        $roundedElapsed = [Math]::Round($elapsed, 3)
+        if ($roundedElapsed -le 0) { return $result }
+        $result.elapsedMilliseconds = $roundedElapsed
+        $result.selfCpuMilliseconds = [Math]::Round($cpu, 3)
+        $result.status = 'AVAILABLE'
+    } catch { return $result }
+    return $result
+}
+
 function Get-CanonicalTrackedSourceAssessment {
     param([string]$GitExecutable, [string]$RepositoryRoot)
     $runtimeMemoryPath = 'stephanos-server/data/memory/durable-memory.json'
@@ -551,10 +596,13 @@ $heartbeatPid = 0
 if ($heartbeat -and $null -ne $heartbeat.pid) {
     [void][int]::TryParse([string]$heartbeat.pid, [ref]$heartbeatPid)
 }
+$wmiQueryAttempted = $heartbeatPid -gt 0
+$wmiQueryMeasurementStart = if ($wmiQueryAttempted) { New-WorkerWmiQueryMeasurementV1 } else { $null }
 $workerProcess = $null
 if ($heartbeatPid -gt 0) {
     $workerProcess = Get-CimInstance Win32_Process -Filter ("ProcessId = {0}" -f $heartbeatPid) -Property ProcessId,CommandLine,ExecutablePath,CreationDate -ErrorAction SilentlyContinue
 }
+$wmiQueryMeasurement = Complete-WorkerWmiQueryMeasurementV1 -Measurement $wmiQueryMeasurementStart -QueryAttempted $wmiQueryAttempted
 $commandLine = if ($workerProcess) { [string]$workerProcess.CommandLine } else { '' }
 $commandLineMatchesCanonicalWorker = Test-CanonicalWorkerProcessCommandLine `
     -Process $workerProcess `
@@ -625,6 +673,7 @@ if ($workerProcess) {
             lastTickVerdict = ''
         }
     }
+    wmiQueryMeasurement = $wmiQueryMeasurement
     heartbeatPath = $heartbeatPath
     heartbeatPresent = Test-Path -LiteralPath $heartbeatPath -PathType Leaf
     heartbeatReadError = $heartbeatReadError
