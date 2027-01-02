@@ -435,6 +435,13 @@ const NO_RUNTIME_PREFIXES = Object.freeze([
 ]);
 
 const NO_RUNTIME_EXACT = new Set([
+  // #2961 V7 is a staged, managed-only source qualification cohort. Source
+  // adoption never starts the observer, installs its host or authorizes custody.
+  'scripts/windows/SovereignOwnerObservationNativeV1.cs',
+  'scripts/windows/SovereignOwnerObservationIdentityV1.cs',
+  'scripts/windows/SovereignOwnerObservationPipeV1.cs',
+  'scripts/windows/fixtures/OwnerObservationNativeFixturesV1.cs',
+  'scripts/windows/test-sovereign-owner-observation-v1.ps1',
   // Standalone evidence collector; source adoption never invokes it or authenticates protected review.
   'scripts/selected-independent-review-evidence-v1.mjs',
   // The native test project copies golden vectors and compiles its own fixtures;
