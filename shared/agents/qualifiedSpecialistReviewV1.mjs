@@ -1445,7 +1445,57 @@ const deniedOwnerSidSubject="#3992 one-time exact denied owner SID diagnostic an
 const deniedOwnerSidStart=Date.parse('2027-01-02T10:21:49Z');
 const deniedOwnerSidEnd=Date.parse('2027-01-03T10:21:49Z');
 
-const targetFor = number => number === 3992 ? deniedOwnerSidTarget : number === 3981 ? managedObserverStageTarget : number === 3966 ? desktopWatchdogInventoryTarget : number === 3950 ? coreFutureAgeTarget : number === 3919 ? readerProfileSuccessorTarget : number === 3621 ? seedCanopyInventoryTarget : number === 3891 ? missionWorkerWmiTarget : number === 3877 ? starfieldFixtureTarget : number === 3905 ? lifeboatWhatIfTarget : number === 3894 ? coreDiagnosticTarget : number === 3505 ? mobileInstallTarget : number === 3886 ? readerInstallTarget : number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const aclFixtureStageTarget=Object.freeze({
+  "prNumber": 4006,
+  "branch": "dot/2961-original-native-acl-fixture-source-20270102",
+  "sourceHead": "8c0f432ff94b22b1f0054607db8fd8ded751cc19",
+  "qualificationBase": "f80dde4180632dbb406eb2201593de39420f93b8",
+  "files": [
+    "scripts/fixtures/sovereign-owner-observation-acl-v1.json",
+    "scripts/sovereign-owner-observation-native-acl-v1.test.mjs",
+    "scripts/windows/SovereignOwnerObservationNativeSupportV1.h",
+    "scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp"
+  ],
+  "paths": [
+    "scripts/windows/SovereignOwnerObservationNativeSupportV1.h",
+    "scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp"
+  ],
+  "sourceTree": "7f83bf19eada986fe912485fbcb9ecdc32af9e36",
+  "qualificationTree": "33146c93cb4fa1265ca378254a2da372f5477487",
+  "added": [
+    "scripts/fixtures/sovereign-owner-observation-acl-v1.json",
+    "scripts/sovereign-owner-observation-native-acl-v1.test.mjs",
+    "scripts/windows/SovereignOwnerObservationNativeSupportV1.h",
+    "scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp"
+  ],
+  "originalSourceParent": "c0dd1f6ff285f6efe843dc7dc9b4a050aa302990"
+});
+const aclFixtureStageBlobs=Object.freeze({
+  "scripts/fixtures/sovereign-owner-observation-acl-v1.json": "8eb968164b783b89e686f5ee5694b6f5a3225198",
+  "scripts/sovereign-owner-observation-native-acl-v1.test.mjs": "f48a15ed8a219d85f4ec082ad8c07b7f28fdcb0d",
+  "scripts/windows/SovereignOwnerObservationNativeSupportV1.h": "79129bf3f53777bdb0fd2edd03381b63572b8266",
+  "scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp": "4cc5e8621e183d26234b5757d096ef59982b7dc3"
+});
+const aclFixtureStageSubject="#4006 one-time exact original ACL fixture source-stage qualified Windows-authority specialist source review.";
+const aclFixtureStageStart=Date.parse('2027-01-02T18:57:58Z');
+const aclFixtureStageEnd=Date.parse('2027-01-03T18:57:58Z');
+const aclFixtureStageFindingsPayloadSha256='9385a4c416c44497f4f7edb9ce0619e4ec97d51eed70649dea1f9190f8473831';
+// The historical artifact was independently authenticated before this policy proposal.
+// Recompute its exact canonical payload from the fresh trusted source analysis;
+// neither this binding nor the owner request is a substitute for fresh review.
+function aclFixtureStageFindingsMatch(analysis) {
+  const historical={schemaVersion:'stephanos.independent-review-findings-artifact.v1',
+    kind:'stephanos.independent-review.findings-artifact',
+    artifactName:'stephanos-independent-review-53342037880-attempt-1',
+    artifactFile:'independent-review-result.json',repository:'Cheekyfellastef/stephan-os',
+    prNumber:aclFixtureStageTarget.prNumber,branch:aclFixtureStageTarget.branch,
+    sourceHead:aclFixtureStageTarget.sourceHead,baseSha:aclFixtureStageTarget.qualificationBase,
+    workflowRunId:53342037880,workflowRunAttempt:1,createdAtUtc:'2027-01-02T18:51:20.558Z',analysis};
+  try { return sha256(canonicalJson(historical))===aclFixtureStageFindingsPayloadSha256; }
+  catch { return false; }
+}
+
+const targetFor = number => number === 4006 ? aclFixtureStageTarget : number === 3992 ? deniedOwnerSidTarget : number === 3981 ? managedObserverStageTarget : number === 3966 ? desktopWatchdogInventoryTarget : number === 3950 ? coreFutureAgeTarget : number === 3919 ? readerProfileSuccessorTarget : number === 3621 ? seedCanopyInventoryTarget : number === 3891 ? missionWorkerWmiTarget : number === 3877 ? starfieldFixtureTarget : number === 3905 ? lifeboatWhatIfTarget : number === 3894 ? coreDiagnosticTarget : number === 3505 ? mobileInstallTarget : number === 3886 ? readerInstallTarget : number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -1460,6 +1510,17 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===aclFixtureStageTarget) {
+    if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths) ||
+        !aclFixtureStageFindingsMatch(analysis) ||
+        !files.every(f=>f.status==='added' && f.sha===aclFixtureStageBlobs[f.filename])) return null;
+    return ['@codex review','',aclFixtureStageSubject,
+      'Perform a qualified Windows-authority specialist review of the complete exact-head diff across all four files (source only). Verify fixed executable provenance requirements in source, the original escrow support header, fixed C++ fixture, 36 shared descriptor vectors and static canonical vector comparison. Assess package/ancestor/dependency ACL role classification, invalid descriptors, fixed retained identity and handle custody, bounded child/job and filesystem fixture source, no production launcher or installer. Static Node proof is not effective Windows ACL or native execution evidence.',
+      'Historical findings artifact 18482543515 run 53342037880 attempt 1 payload '+aclFixtureStageFindingsPayloadSha256,
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path+' '+aclFixtureStageBlobs[path]),
+      'Source review only. No native compilation, fixture execution, ACL or permission change, signer or credential access, role enrollment, arbitrary process or task, activation, installation, lock retirement, repair, approval issuance, merge or deployment authority.'].join('\n');
+  }
   if(target===deniedOwnerSidTarget) {
     if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
         JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
@@ -1680,6 +1741,7 @@ export function adjudicateFirstInstall(input) {
   const missionWorkerWmi=input.prNumber===3891;
   const starfieldFixture=input.prNumber===3877;
   const lifeboatWhatIf=input.prNumber===3905;
+  const aclFixtureStage=input.prNumber===4006;
   const deniedOwnerSid=input.prNumber===3992;
   const managedObserverStage=input.prNumber===3981;
   const desktopWatchdogInventory=input.prNumber===3966;
@@ -1696,8 +1758,8 @@ export function adjudicateFirstInstall(input) {
   const commanderPolling=input.prNumber===3865;
   const coreObserver=input.prNumber===3864;
   const selector=input.prNumber===3858;
-  const windowStart=deniedOwnerSid?deniedOwnerSidStart:managedObserverStage?managedObserverStageStart:desktopWatchdogInventory?desktopWatchdogInventoryStart:coreFutureAge?coreFutureAgeStart:readerProfileSuccessor?readerProfileSuccessorStart:seedCanopyInventory?seedCanopyInventoryStart:missionWorkerWmi?missionWorkerWmiStart:starfieldFixture?starfieldFixtureStart:lifeboatWhatIf?lifeboatWhatIfStart:coreDiagnostic?coreDiagnosticStart:mobileInstall?mobileInstallStart:readerInstall?readerInstallStart:correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
-  const windowEnd=deniedOwnerSid?deniedOwnerSidEnd:managedObserverStage?managedObserverStageEnd:desktopWatchdogInventory?desktopWatchdogInventoryEnd:coreFutureAge?coreFutureAgeEnd:readerProfileSuccessor?readerProfileSuccessorEnd:seedCanopyInventory?seedCanopyInventoryEnd:missionWorkerWmi?missionWorkerWmiEnd:starfieldFixture?starfieldFixtureEnd:lifeboatWhatIf?lifeboatWhatIfEnd:coreDiagnostic?coreDiagnosticEnd:mobileInstall?mobileInstallEnd:readerInstall?readerInstallEnd:correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
+  const windowStart=aclFixtureStage?aclFixtureStageStart:deniedOwnerSid?deniedOwnerSidStart:managedObserverStage?managedObserverStageStart:desktopWatchdogInventory?desktopWatchdogInventoryStart:coreFutureAge?coreFutureAgeStart:readerProfileSuccessor?readerProfileSuccessorStart:seedCanopyInventory?seedCanopyInventoryStart:missionWorkerWmi?missionWorkerWmiStart:starfieldFixture?starfieldFixtureStart:lifeboatWhatIf?lifeboatWhatIfStart:coreDiagnostic?coreDiagnosticStart:mobileInstall?mobileInstallStart:readerInstall?readerInstallStart:correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
+  const windowEnd=aclFixtureStage?aclFixtureStageEnd:deniedOwnerSid?deniedOwnerSidEnd:managedObserverStage?managedObserverStageEnd:desktopWatchdogInventory?desktopWatchdogInventoryEnd:coreFutureAge?coreFutureAgeEnd:readerProfileSuccessor?readerProfileSuccessorEnd:seedCanopyInventory?seedCanopyInventoryEnd:missionWorkerWmi?missionWorkerWmiEnd:starfieldFixture?starfieldFixtureEnd:lifeboatWhatIf?lifeboatWhatIfEnd:coreDiagnostic?coreDiagnosticEnd:mobileInstall?mobileInstallEnd:readerInstall?readerInstallEnd:correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
   if(!original.required || original.valid || !(now>=windowStart && now<windowEnd)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
@@ -1725,6 +1787,11 @@ export function adjudicateFirstInstall(input) {
     if(!verifiedIntegration(input.integration,3905,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
          c.body.startsWith('@codex review\n\n'+lifeboatWhatIfSubject)).length!==1) return original;
+  }
+  if(aclFixtureStage) {
+    if(!verifiedIntegration(input.integration,4006,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+aclFixtureStageSubject)).length!==1) return original;
   }
   if(deniedOwnerSid) {
     if(!verifiedIntegration(input.integration,3992,input.sourceHead,input.baseSha) ||
@@ -1773,6 +1840,8 @@ export function adjudicateFirstInstall(input) {
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
          c.body.startsWith('@codex review\n\n'+subject)).length!==1) return original;
   }
+  const aclFixtureChronology=aclFixtureStage?aclFixtureStageChronologyProofs.get(input.integration):null;
+  if(aclFixtureStage && (!aclFixtureChronology || now<aclFixtureChronology.successorCommittedAtMs)) return original;
   const successor=commanderPolling?commanderPollingSuccessorProofs.get(input.integration):null;
   if(commanderPolling) {
     if(!verifiedIntegration(input.integration,3865,input.sourceHead,input.baseSha)) return original;
@@ -1857,6 +1926,8 @@ export function adjudicateFirstInstall(input) {
   if(!Number.isSafeInteger(owner.id) || owner.id<=0 || owner.user?.login!=='Cheekyfellastef' || owner.user.id!==267490109 ||
      owner.user.type!=='User' || owner.author_association!=='OWNER' ||
      owner.created_at!==owner.updated_at || !(Date.parse(owner.created_at)>=windowStart))return original;
+  if(aclFixtureChronology && !(Date.parse(owner.created_at)>aclFixtureChronology.policyCommittedAtMs &&
+      Date.parse(owner.created_at)>aclFixtureChronology.successorCommittedAtMs)) return original;
   if(successor && (owner.id<=commanderPollingSuccessor.reviewedResponseId ||
       Date.parse(owner.created_at)<=successor.policyCommittedAtMs)) return original;
   const checked=adjudicateQualifiedSpecialistReview({...input,reviews:[],codexRequired:true});
@@ -1864,6 +1935,7 @@ export function adjudicateFirstInstall(input) {
   if(!checked.valid || artifact?.request?.id!==owner.id ||
      artifact.request.body!==request || artifact.response?.resolvedCommitId!==input.sourceHead ||
      !(Date.parse(artifact.response.createdAtUtc)<=now))return original;
+  if(aclFixtureChronology && !(Date.parse(artifact.response.createdAtUtc)>aclFixtureChronology.successorCommittedAtMs)) return original;
   if(successor && artifact.response.id<=commanderPollingSuccessor.reviewedResponseId) return original;
   return checked;
 }
@@ -1872,6 +1944,7 @@ export function adjudicateFirstInstall(input) {
 // and live main. Never use ancestry alone as proof of identical changes.
 const integrationProofs = new WeakSet();
 const commanderPollingSuccessorProofs = new WeakMap();
+const aclFixtureStageChronologyProofs = new WeakMap();
 const qualificationBase = '487e524322210174a5aeff3acb017baa6f7ff5b5';
 const gitId = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const sameEntry = (a,b) => a?.sha === b?.sha && a?.type === b?.type && a?.mode === b?.mode;
@@ -1882,7 +1955,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
       !firstInstallRequest({...input, sourceHead:target.sourceHead,
-        ...((prNumber===3992 || prNumber===3981 || prNumber===3966 || prNumber===3950 || prNumber===3919 || prNumber===3621 || prNumber===3891 || prNumber===3877 || prNumber===3905 || prNumber===3894 || prNumber===3505 || prNumber===3886 || prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
+        ...((prNumber===4006 || prNumber===3992 || prNumber===3981 || prNumber===3966 || prNumber===3950 || prNumber===3919 || prNumber===3621 || prNumber===3891 || prNumber===3877 || prNumber===3905 || prNumber===3894 || prNumber===3505 || prNumber===3886 || prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
   const cache = new Map();
   async function read(kind,id) {
     if (!gitId(id)) throw new Error('invalid Git object identity');
@@ -1913,6 +1986,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
       } else if (target.files.includes(path)) {
         if (!sameEntry(a,c) || !sameEntry(b,d) || sameEntry(c,d) ||
             d?.type !== 'blob' || d.mode !== '100644') return false;
+        if(prNumber===4006 && (a!==undefined || c!==undefined || b?.sha!==aclFixtureStageBlobs[path] || d.sha!==aclFixtureStageBlobs[path])) return false;
       } else if (prNumber===3981 && path==='scripts/windows/fixtures') {
         const subtree='f907df1b8dc160d6284cf5a5861265dbbb53cf20';
         if(a!==undefined||c!==undefined||!sameEntry(b,d)||
@@ -1960,6 +2034,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   try {
     const commits = await Promise.all([target.qualificationBase ?? qualificationBase,target.sourceHead,baseSha,sourceHead].map(id=>read('commits',id)));
     const parents = commits[3].parents;
+    let aclFixtureChronology=null;
     if (prNumber===3919) {
       // Exact reviewer-profile source only; a direct policy-only child of the approved base.
       const pinnedMain='dfdfad773eb12645a37e3d47ea12fad9d4550dcb';
@@ -2008,6 +2083,31 @@ export async function verifyFirstInstallIntegration(input, readGit) {
           commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
           parents?.[0]?.sha!==target.sourceHead ||
           !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
+    }
+    if (prNumber===4006) {
+      if (target.qualificationBase!==aclFixtureStageTarget.qualificationBase ||
+          commits[0].tree?.sha!==aclFixtureStageTarget.qualificationTree ||
+          commits[1].tree?.sha!==aclFixtureStageTarget.sourceTree ||
+          commits[1].parents?.length!==2 || commits[1].parents[0]?.sha!==aclFixtureStageTarget.originalSourceParent ||
+          commits[1].parents[1]?.sha!==target.qualificationBase ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==target.qualificationBase ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[commits[0].tree.sha,commits[2].tree.sha])) return null;
+      // These are Git object committer times from the existing trusted API reads,
+      // not proof of protected adoption by themselves. The trusted caller also
+      // establishes current main and exact source before and after review.
+      const canonicalCommitTime=commit=>{
+        const date=commit.committer?.date;
+        if(typeof date!=='string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(date)) return Number.NaN;
+        const ms=explicitTimeMs(date);
+        return Number.isFinite(ms) && new Date(ms).toISOString()===date.replace(/(\d{2}:\d{2}:\d{2})Z$/,'$1.000Z')?ms:Number.NaN;
+      };
+      const policyCommittedAtMs=canonicalCommitTime(commits[2]);
+      const successorCommittedAtMs=canonicalCommitTime(commits[3]);
+      if(!Number.isFinite(policyCommittedAtMs) || !Number.isFinite(successorCommittedAtMs) ||
+          policyCommittedAtMs<aclFixtureStageStart || successorCommittedAtMs<policyCommittedAtMs ||
+          successorCommittedAtMs>=aclFixtureStageEnd || successorCommittedAtMs>Date.now()) return null;
+      aclFixtureChronology=Object.freeze({policyCommittedAtMs,successorCommittedAtMs});
     }
     if (prNumber===3992) {
       const pinnedMain='c24a3841b33e38c88c7c2d689555c7c74ccda4a1';
@@ -2131,6 +2231,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
     }
     const proof = Object.freeze({prNumber,sourceHead,baseSha});
     integrationProofs.add(proof);
+    if(aclFixtureChronology) aclFixtureStageChronologyProofs.set(proof,aclFixtureChronology);
     if(successor) commanderPollingSuccessorProofs.set(proof,successor);
     return proof;
   } catch { return null; }
