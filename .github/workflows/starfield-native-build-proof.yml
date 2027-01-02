@@ -7,6 +7,7 @@ on:
     paths:
       - 'VR-Research-Lab/native/starfield-paired-observer-v1/**'
       - 'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/**'
+      - 'scripts/windows/starfield2vr-attended-*.cs'
       - 'scripts/windows/starfield-native-build/**'
       - 'scripts/windows/run-vr-resource-governor.ps1'
       - 'scripts/windows/run-sovereign-commander-hidden.ps1'
@@ -69,6 +70,20 @@ jobs:
         with:
           python-version: '3.13'
           architecture: 'x64'
+      - name: Compile and exercise the attended ticket boundary with inert files
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('attended-fixture-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          $fixture = Join-Path $root 'IngressFixture.exe'
+          $sources = @('host','composition','provider-estate','native-ingress','native-ingress.fixture-test') |
+            ForEach-Object { Join-Path $env:GITHUB_WORKSPACE "scripts\windows\starfield2vr-attended-$($_).cs" }
+          & $compiler /nologo /target:exe /main:AttendedIngressFixture "/out:$fixture" /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll $sources
+          if ($LASTEXITCODE -ne 0) { throw 'Attended ingress fixture compilation failed' }
+          & $fixture $root
+          if ($LASTEXITCODE -ne 0) { throw 'Attended ingress fixture failed' }
       - name: Verify canonical governor progress, custody and CPU continuation
         shell: pwsh
         run: |

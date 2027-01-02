@@ -16,6 +16,15 @@ const SHORTCUT_SOURCE_PATHS = Object.freeze([
   'shared/agents/starfieldVrLaunchPolicy.mjs',
   'scripts/starfield-vr-updates.mjs',
   'shared/agents/starfieldVrUpdatesV1.mjs',
+  'scripts/windows/starfield2vr-attended-first-run.mjs',
+  'scripts/windows/starfield2vr-attended-attempt-marker.mjs',
+  'scripts/windows/starfield2vr-title-exit-correlation.mjs',
+  'scripts/windows/starfield2vr-title-exit-read.mjs',
+  'scripts/windows/starfield2vr-title-observer-preflight.mjs',
+  'scripts/windows/starfield2vr-title-observer.ps1',
+  'scripts/windows/starfield2vr-title-process-exit-witness.cs',
+  'scripts/windows/starfield2vr-title-screen-adapter.ps1',
+  'shared/agents/starfield2VrTitleScreenAdmissionV1.mjs',
 ]);
 const MAX_JSON_BYTES = 64 * 1024;
 const home = resolve(process.env.USERPROFILE || homedir());

@@ -1,12 +1,13 @@
+import { starfield2VrQualificationBlockers } from '../shared/agents/starfieldVrLaunchPolicy.mjs';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFile, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   STARFIELD_VR_PROVIDER_SLOT_DRY_RUN,
@@ -17,6 +18,19 @@ import {
   buildProviderSlotPlan,
   sha256File,
 } from './starfield-vr-provider-slot.mjs';
+import {
+  STARFIELD2VR_TITLE_SCREEN_ADAPTER_SOURCE_PATH,
+  STARFIELD2VR_TITLE_SCREEN_ADMISSION_SCHEMA,
+  STARFIELD2VR_TITLE_SCREEN_ADMISSION_VERDICT,
+  STARFIELD2VR_TITLE_SCREEN_HOST_BINDING_SCHEMA,
+  STARFIELD2VR_TITLE_SCREEN_HOST_BINDING_RECEIPT_PATH,
+  STARFIELD2VR_TITLE_SCREEN_PRODUCER_ID,
+  STARFIELD2VR_TITLE_SCREEN_PRODUCER_SCHEMA,
+  STARFIELD2VR_TITLE_SCREEN_SCOPE,
+  createTitleScreenAdapterObservation,
+  sha256Canonical,
+  titleScreenAdmissionSigningBytes,
+} from '../shared/agents/starfield2VrTitleScreenAdmissionV1.mjs';
 
 const providerSlotScript = fileURLToPath(new URL('./starfield-vr-provider-slot.mjs', import.meta.url));
 
@@ -313,6 +327,166 @@ async function addQualifiedStarfield2Vr(fx) {
   await writeFile(fx.manifestPath, JSON.stringify(fx.manifest));
   return provider;
 }
+
+async function addTitleScreenAdmission(fx, provider) {
+  const keys = generateKeyPairSync('ed25519');
+  const publicKeyPem = keys.publicKey.export({ format: 'pem', type: 'spki' }).toString().trim();
+  const trustedProducer = {
+    schemaVersion: STARFIELD2VR_TITLE_SCREEN_PRODUCER_SCHEMA,
+    producerId: STARFIELD2VR_TITLE_SCREEN_PRODUCER_ID,
+    keyId: 'provider-slot-fixture-key-v1',
+    publicKeyPem,
+    publicKeySha256: createHash('sha256').update(publicKeyPem).digest('hex'),
+  };
+  provider.archiveSha256 = provider.candidateDigest;
+  provider.titleScreenAdmissionProducer = trustedProducer;
+  const hostPayload = {
+    schemaVersion: STARFIELD2VR_TITLE_SCREEN_HOST_BINDING_SCHEMA,
+    source: 'fixed-native-process-adapter',
+    hostId: 'provider-slot-fixture-host',
+    sessionId: 'provider-slot-fixture-session',
+    receiptPath: STARFIELD2VR_TITLE_SCREEN_HOST_BINDING_RECEIPT_PATH,
+    containment: 'title-screen-only',
+    saveLoadIsolation: 'blocked',
+    steamCloudIsolation: 'blocked',
+    observed: true,
+  };
+  const hostBinding = { ...hostPayload, receiptSha256: sha256Canonical(hostPayload) };
+  const attemptId = randomUUID().replaceAll('-', '');
+  const issuedAtUtc = new Date(Date.now() - 30_000).toISOString();
+  const expiresAtUtc = new Date(Date.now() + 4 * 60_000).toISOString();
+  const approvalPayload = {
+    decisionId: 'provider-slot-fixture-title-screen-attempt-1',
+    scope: STARFIELD2VR_TITLE_SCREEN_SCOPE,
+    attemptId,
+    approvedAtUtc: issuedAtUtc,
+    approved: true,
+  };
+  const admission = {
+    schemaVersion: STARFIELD2VR_TITLE_SCREEN_ADMISSION_SCHEMA,
+    verdict: STARFIELD2VR_TITLE_SCREEN_ADMISSION_VERDICT,
+    scope: STARFIELD2VR_TITLE_SCREEN_SCOPE,
+    provider: 'starfield2vr',
+    attemptId,
+    attemptNumber: 1,
+    consumed: false,
+    issuedAtUtc,
+    expiresAtUtc,
+    operatorApproval: {
+      schemaVersion: `${STARFIELD2VR_TITLE_SCREEN_ADMISSION_SCHEMA}.approval`,
+      ...approvalPayload,
+      approvalSha256: sha256Canonical(approvalPayload),
+    },
+    producer: { ...trustedProducer, signatureBase64: '' },
+    candidate: {
+      repository: provider.repository,
+      version: provider.version,
+      candidateDigest: provider.candidateDigest,
+      archiveSha256: provider.archiveSha256,
+      files: provider.files,
+    },
+    game: {
+      installationRoot: fx.game,
+      executablePath: fx.gameExecutable,
+      executableSha256: fx.gameExecutableHash,
+      version: fx.manifest.gameVersion,
+      distribution: fx.manifest.distribution,
+      steamAppId: '1716740',
+    },
+    isolation: {
+      saveLoad: { mode: 'blocked', observed: true, source: 'fixed-native-process-adapter', evidenceSha256: 'a'.repeat(64) },
+      steamCloud: { mode: 'blocked', observed: true, source: 'fixed-native-process-adapter', evidenceSha256: 'b'.repeat(64) },
+    },
+    rollback: {
+      required: true,
+      providerPreference: { preserved: true, sha256: 'c'.repeat(64) },
+      slot: { restoreRequired: true, restoreAfter: 'title-screen-exit', previousReceiptSha256: await sha256File(path.join(fx.vr, 'starfield-vr-provider-slot-current.json')) },
+    },
+    hostBinding,
+  };
+  const adapterSourcePath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'windows', 'starfield2vr-title-screen-adapter.ps1');
+  admission.adapter = createTitleScreenAdapterObservation({
+    sourceSha256: await sha256File(adapterSourcePath),
+    hostId: hostBinding.hostId,
+    sessionId: hostBinding.sessionId,
+    attemptId,
+    phase: 'prelaunch',
+    observedAtUtc: new Date(Date.now() - 10_000).toISOString(),
+    observation: {
+      saveLoadIsolation: 'blocked',
+      steamCloudIsolation: 'blocked',
+      providerPreferencePreserved: true,
+      rollbackReady: true,
+      hostBinding,
+      process: null,
+    },
+  });
+  admission.producer.signatureBase64 = sign(null, titleScreenAdmissionSigningBytes(admission), keys.privateKey).toString('base64');
+  const admissionPath = path.join(fx.vr, 'starfield2vr-title-screen-admission.json');
+  await writeFile(path.join(fx.vr, STARFIELD2VR_TITLE_SCREEN_HOST_BINDING_RECEIPT_PATH.replaceAll('/', path.sep)), JSON.stringify(hostBinding, null, 2));
+  await writeFile(admissionPath, JSON.stringify(admission, null, 2));
+  await writeFile(fx.manifestPath, JSON.stringify(fx.manifest, null, 2));
+  return { admissionPath };
+}
+
+test('title-screen rollback binds the committed transaction and still restores MutaR after admission expires', async t => {
+  const fx = await fixture();
+  await applyProviderSlot({ manifestPath: fx.manifestPath, provider: 'mutar-openxr', apply: true });
+  const provider = await addQualifiedStarfield2Vr(fx);
+  const admission = await addTitleScreenAdmission(fx, provider);
+  const options = {
+    manifestPath: fx.manifestPath,
+    provider: 'starfield2vr',
+    apply: true,
+    titleScreenOnly: true,
+    admissionPath: admission.admissionPath,
+  };
+  const fromJournal = path.join(fx.vr, 'starfield-vr-provider-slot-current.json');
+  const approvedRaw = await readFile(fromJournal,'utf8');
+  await writeFile(fromJournal,approvedRaw + '\n');
+  await assert.rejects(() => applyProviderSlot(options), /title-screen-previous-receipt-mismatch/);
+  assert.equal(await sha256File(fx.liveDxgi), fx.mutarHash);
+  await writeFile(fromJournal,approvedRaw);
+  const beforeLoader = await sha256File(fx.liveLoader);
+  const applied = await applyProviderSlot(options);
+  assert.equal(applied.ok, true);
+  assert.equal(applied.verdict, STARFIELD_VR_PROVIDER_SLOT_READY);
+  assert.equal(applied.changed, true);
+  assert.equal(await sha256File(fx.liveDxgi), fx.manifest.providers.starfield2vr.files[0].sha256);
+  const current = JSON.parse(await readFile(path.join(fx.vr, 'starfield-vr-provider-slot-current.json'), 'utf8'));
+  assert.equal(current.scope, STARFIELD2VR_TITLE_SCREEN_SCOPE);
+  assert.equal(current.transaction.scope, STARFIELD2VR_TITLE_SCREEN_SCOPE);
+  assert.equal(applied.transactionId, current.transaction.id);
+  const mutarOptions = { manifestPath: fx.manifestPath, provider: 'mutar-openxr', apply: true };
+  await assert.rejects(() => applyProviderSlot(mutarOptions), /title-admission-mismatch/);
+  await assert.rejects(() => applyProviderSlot(options), /title-screen-attempt-already-used/);
+  await assert.rejects(() => rollbackProviderSlot(options), /title-rollback-exact-transaction-required/);
+  await assert.rejects(() => rollbackProviderSlot({ ...options, expectedTransactionId: randomUUID() }), /title-admission-mismatch/);
+  assert.equal(await sha256File(fx.liveDxgi), fx.manifest.providers.starfield2vr.files[0].sha256);
+  const installedTitleImage = await readFile(fx.liveDxgi);
+  await writeFile(fx.liveDxgi, 'foreign competing slot bytes');
+  await assert.rejects(() => rollbackProviderSlot({ ...options, expectedTransactionId: applied.transactionId }), /provider-slot-live-hash-mismatch/);
+  assert.equal(await readFile(fx.liveDxgi, 'utf8'), 'foreign competing slot bytes');
+  const retained = JSON.parse(await readFile(path.join(fx.vr, 'starfield-vr-provider-slot-current.json'), 'utf8'));
+  assert.equal(retained.transaction.state, 'COMMITTED');
+  await writeFile(fx.liveDxgi, installedTitleImage);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60 * 60 * 1000 });
+  await assert.rejects(() => applyProviderSlot(options), /title-admission-window-invalid/);
+  const restored = await rollbackProviderSlot({ ...options, expectedTransactionId: applied.transactionId });
+  assert.equal(restored.transactionId, applied.transactionId);
+  assert.equal(restored.ok, true);
+  assert.equal(restored.verdict, 'STARFIELD_VR_PROVIDER_SLOT_RESTORED');
+  assert.equal(restored.restoredProvider, 'mutar-openxr');
+  assert.equal(await sha256File(fx.liveDxgi), fx.mutarHash);
+  assert.equal(await sha256File(fx.liveLoader), beforeLoader);
+  const verifiedPrior = await readFile(fx.liveDxgi);
+  await writeFile(fx.liveDxgi, 'wrong bytes after recorded restoration');
+  await assert.rejects(() => applyProviderSlot(mutarOptions), /provider-slot-live-hash-mismatch/);
+  await writeFile(fx.liveDxgi, verifiedPrior);
+  const resumed = await applyProviderSlot(mutarOptions);
+  assert.equal(resumed.verdict, STARFIELD_VR_PROVIDER_SLOT_READY);
+  assert.equal(resumed.changed, false);
+});
 
 test('self-consistent Starfield2VR JSON cannot write DLLs without an authenticated native qualification route', async () => {
   const fx = await fixture();
@@ -895,4 +1069,323 @@ test('real OS-lifetime exclusion rejects competing CLI writers and releases afte
   const rolledBack = spawnSync(process.execPath, [providerSlotScript, '--manifest', fx.manifestPath, '--provider', 'mutar-openxr', '--rollback', '--apply'], { encoding: 'utf8' });
   assert.equal(rolledBack.status, 0, rolledBack.stderr);
   await assertOriginalImages(fx);
+});
+
+// #1904 launch guard: one genuinely valid full test fixture and seven distinct invalid variants
+// All tests must supply matching candidate/game identity to outer checker; the valid case has zero blockers,
+// the seven denial cases each have exactly one launch-guard blocker plus their own mismatch blockers.
+const validFullQualification = {
+  schemaVersion: 'stephanos.starfield-vr-provider-qualification.v1',
+  verdict: 'STARFIELD_VR_PROVIDER_QUALIFIED',
+  provider: 'starfield2vr',
+  repository: 'Kingmemarley/Starfield2VR',
+  version: 'v1.3.0',
+  candidateDigest: 'a'.repeat(64),
+  gameExecutableSha256: 'b'.repeat(64),
+  gameVersion: '1.16.244',
+  distribution: 'steam',
+  openxrRuntime: 'meta',
+  transport: 'meta-air-link',
+  evidencePacketSha256: 'd'.repeat(64),
+  verifiedAtUtc: new Date().toISOString(),
+  checks: { compatibility: true, dependencies: true, localPatches: true, startup: true, saveLoad: true, rollback: true },
+  files: [
+    { role: 'injection-proxy', sha256: 'e'.repeat(64) },
+    { role: 'openxr-loader', sha256: 'f'.repeat(64) },
+  ],
+  diagnosticOnly: false,
+  deploymentAllowed: true,
+};
+
+const validFiles = [
+  { role: 'injection-proxy', sha256: 'e'.repeat(64) },
+  { role: 'openxr-loader', sha256: 'f'.repeat(64) },
+];
+
+// Test 1: genuinely valid full fixture with matching candidate/game identity - zero blockers expected
+test('#1904 launch guard: genuinely valid full fixture passes all checks including launch guard', () => {
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: validFullQualification,
+  });
+  assert.equal(blockers.length, 0, `Expected zero blockers for valid fixture, got: ${blockers.join(', ')}`);
+});
+
+// Test 2: launch guard denied - diagnosticOnly=true (seven pre-existing identity checks still pass)
+test('#1904 launch guard: denies diagnosticOnly=true with full valid identity', () => {
+  const proof = { ...validFullQualification, diagnosticOnly: true };
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: proof,
+  });
+  const guardBlockers = blockers.filter(b => b === 'starfield2vr-launch-guard-not-authorized');
+  assert.equal(guardBlockers.length, 1, 'Expected exactly one launch-guard blocker for diagnosticOnly=true');
+});
+
+// Test 3: launch guard denied - deploymentAllowed=false (seven pre-existing identity checks still pass)
+test('#1904 launch guard: denies deploymentAllowed=false with full valid identity', () => {
+  const proof = { ...validFullQualification, deploymentAllowed: false };
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: proof,
+  });
+  const guardBlockers = blockers.filter(b => b === 'starfield2vr-launch-guard-not-authorized');
+  assert.equal(guardBlockers.length, 1, 'Expected exactly one launch-guard blocker for deploymentAllowed=false');
+});
+
+// Test 4: launch guard denied - absent diagnosticOnly field (seven pre-existing identity checks still pass)
+test('#1904 launch guard: denies absent diagnosticOnly with full valid identity', () => {
+  const proof = { ...validFullQualification };
+  delete proof.diagnosticOnly;
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: proof,
+  });
+  const guardBlockers = blockers.filter(b => b === 'starfield2vr-launch-guard-not-authorized');
+  assert.equal(guardBlockers.length, 1, 'Expected exactly one launch-guard blocker for absent diagnosticOnly');
+});
+
+// Test 5: launch guard denied - absent deploymentAllowed field (seven pre-existing identity checks still pass)
+test('#1904 launch guard: denies absent deploymentAllowed with full valid identity', () => {
+  const proof = { ...validFullQualification };
+  delete proof.deploymentAllowed;
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: proof,
+  });
+  const guardBlockers = blockers.filter(b => b === 'starfield2vr-launch-guard-not-authorized');
+  assert.equal(guardBlockers.length, 1, 'Expected exactly one launch-guard blocker for absent deploymentAllowed');
+});
+
+// Test 6: launch guard denied - string "false" instead of boolean false (seven pre-existing identity checks still pass)
+test('#1904 launch guard: denies string diagnosticOnly="false" with full valid identity', () => {
+  const proof = { ...validFullQualification, diagnosticOnly: 'false' };
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: proof,
+  });
+  const guardBlockers = blockers.filter(b => b === 'starfield2vr-launch-guard-not-authorized');
+  assert.equal(guardBlockers.length, 1, 'Expected exactly one launch-guard blocker for string diagnosticOnly');
+});
+
+// Test 7: launch guard denied - string "true" instead of boolean true (seven pre-existing identity checks still pass)
+test('#1904 launch guard: denies string deploymentAllowed="true" with full valid identity', () => {
+  const proof = { ...validFullQualification, deploymentAllowed: 'true' };
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'a'.repeat(64),
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: proof,
+  });
+  const guardBlockers = blockers.filter(b => b === 'starfield2vr-launch-guard-not-authorized');
+  assert.equal(guardBlockers.length, 1, 'Expected exactly one launch-guard blocker for string deploymentAllowed');
+});
+
+// Test 8: pre-existing mismatch checks still work - candidateDigest mismatch blocks independently
+test('#1904 pre-existing checks: candidateDigest mismatch blocks even with valid launch guard', () => {
+  const blockers = starfield2VrQualificationBlockers({
+    version: 'v1.3.0',
+    candidateDigest: 'wrong'.repeat(16), // Different from proof.candidateDigest
+    files: validFiles,
+    gameExecutableSha256: 'b'.repeat(64),
+    gameVersion: '1.16.244',
+    distribution: 'steam',
+    qualification: validFullQualification,
+  });
+  assert.ok(blockers.includes('starfield2vr-qualification-candidate-mismatch'), 'Should block on candidate mismatch');
+  assert.ok(!blockers.includes('starfield2vr-launch-guard-not-authorized'), 'Launch guard should pass');
+});
+
+test('foreign Xbox image cannot become the rollback baseline of a new provider selection', async t => {
+  const fx = await transactionFixture(t);
+  await applyProviderSlot(fx.options);
+  const canonical = await readFile(fx.currentPath, 'utf8');
+  await writeFile(fx.liveDxgi, 'external Xbox installer bytes');
+  const xboxHash = await sha256File(fx.liveDxgi);
+  await assert.rejects(() => applyProviderSlot({ ...fx.options, provider: 'vorpx' }),
+    /provider-slot-managed-baseline-mismatch:injection-proxy/);
+  assert.equal(await sha256File(fx.liveDxgi), xboxHash);
+  assert.equal(await sha256File(fx.liveLoader), fx.loaderHash);
+  assert.equal(await readFile(fx.currentPath, 'utf8'), canonical);
+  const xboxBackup = path.join(fx.providers, 'vorpx', 'slot-backups', xboxHash + '.dll');
+  await assert.rejects(() => lstat(xboxBackup), { code: 'ENOENT' });
+  await writeFile(fx.liveDxgi, 'mutar-driver');
+  assert.equal((await applyProviderSlot({ ...fx.options, provider: 'vorpx' })).verdict, STARFIELD_VR_PROVIDER_SLOT_READY);
+});
+
+test('no-op cannot relabel a foreign image even when it matches the newly selected provider', async t => {
+  const fx = await transactionFixture(t);
+  await applyProviderSlot(fx.options);
+  const saved = await readFile(fx.currentPath, 'utf8');
+  await copyFile(fx.vorpxDxgi, fx.liveDxgi);
+  await assert.rejects(() => applyProviderSlot({ ...fx.options, provider: 'vorpx' }),
+    /provider-slot-managed-baseline-mismatch:injection-proxy/);
+  await applyProviderSlot({ ...fx.options, provider: 'vorpx', apply: false });
+  assert.equal(await readFile(fx.currentPath, 'utf8'), saved);
+  assert.equal(await sha256File(fx.liveDxgi), fx.vorpxHash);
+});
+
+test('legacy partial no-op receipt cannot adopt an unrecorded live loader', async t => {
+  const fx = await transactionFixture(t);
+  const options = { ...fx.options, provider: 'vorpx' };
+  const ready = await applyProviderSlot(options);
+  assert.equal(ready.changed, false);
+  const receipt = JSON.parse(await readFile(fx.currentPath, 'utf8'));
+  assert.equal(receipt.transaction, undefined);
+  assert.equal(receipt.files.length, 2);
+  receipt.files = receipt.files.filter(file => file.role === 'injection-proxy');
+  await writeFile(fx.currentPath, JSON.stringify(receipt));
+  await assert.rejects(() => applyProviderSlot(options), /provider-slot-managed-baseline-unproven:openxr-loader/);
+  await lstat(fx.liveLoader);
+  assert.equal(await sha256File(fx.liveLoader), fx.beforeLoader);
+});
+
+test('rolled-back managed estate must still match the exact saved prior image before a fresh selection', async t => {
+  const fx = await transactionFixture(t);
+  await applyProviderSlot(fx.options);
+  await rollbackProviderSlot(fx.options);
+  const saved = await readFile(fx.currentPath, 'utf8');
+  await writeFile(fx.liveLoader, 'divergent loader after rollback');
+  await assert.rejects(() => applyProviderSlot(fx.options), /provider-slot-managed-baseline-mismatch:openxr-loader/);
+  assert.equal(await readFile(fx.currentPath, 'utf8'), saved);
+  await writeFile(fx.liveLoader, 'old-loader');
+  assert.equal((await applyProviderSlot(fx.options)).verdict, STARFIELD_VR_PROVIDER_SLOT_READY);
+});
+
+test('attended native readback uses the real slot lock, exact current receipt and both actual managed files', async t => {
+  const fx = await fixture();
+  t.after(() => rm(fx.root, {recursive:true,force:true}));
+  const {readAttendedMutarSlot,withProviderSlotLock} = await import('./starfield-vr-provider-slot.mjs');
+  const pathToReceipt = path.join(fx.vr,'starfield-vr-provider-slot-current.json');
+  const result = await applySlot({manifestPath:fx.manifestPath,provider:'mutar-openxr',apply:true});
+  assert.equal(result.applied,true);
+  const args = {manifestPath:fx.manifestPath,expectedReceiptSha256:await sha256File(pathToReceipt)};
+  await withProviderSlotLock(fx.game, async () => assert.rejects(readAttendedMutarSlot(args), /provider-slot-busy/));
+  const observed = await readAttendedMutarSlot(args);
+  assert.equal(observed.gameSha256,fx.gameExecutableHash);
+  assert.deepEqual(observed.files,[{role:'injection-proxy',sha256:fx.mutarHash},{role:'openxr-loader',sha256:fx.loaderHash}]);
+  await assert.rejects(readAttendedMutarSlot({...args,expectedReceiptSha256:'f'.repeat(64)}), /receipt-mismatch/);
+  await assert.rejects(readAttendedMutarSlot({...args,expectedTransactionId:observed.transactionId}), /terminal-restoration-unproven/);
+  await writeFile(fx.liveLoader,'foreign lib');
+  await assert.rejects(readAttendedMutarSlot(args), /managed-baseline-mismatch:openxr-loader/);
+  assert.equal(await readFile(fx.liveLoader,'utf8'),'foreign lib');
+  assert.equal(await sha256File(pathToReceipt),args.expectedReceiptSha256);
+});
+
+
+test('attended host binding: signed locked apply and cleanup-only restore through incumbent writer', async t => {
+  const fx = await fixture();
+  t.after(() => rm(fx.root,{recursive:true,force:true}));
+  const candidate = await addQualifiedStarfield2Vr(fx);
+  const route = {manifestPath: fx.manifestPath, provider: 'mutar-openxr', apply: true};
+  await applyProviderSlot(route);
+  const priorPath = path.join(fx.vr,'starfield-vr-provider-slot-current.json');
+  const prior = await readFile(priorPath);
+  const keys=generateKeyPairSync('ed25519');
+  const spki=keys.publicKey.export({type:'spki',format:'der'});
+  const hash = content => createHash('sha256').update(content).digest('hex');
+  // The production export cannot accept fixture trust. Replace only its
+  // private registry lookup in a separate temporary module; use its actual
+  // entry point, OS slot lock, filesystem writer, verification and cleanup.
+  const source = await readFile(providerSlotScript,'utf8');
+  const lookup = 'const check = await readProtectedAttendedIssuer();';
+  assert.equal(source.split(lookup).length,2);
+  const temporary = path.join(path.dirname(providerSlotScript),'attended-writer-fixture-'+randomUUID()+'.mjs');
+  t.after(() => rm(temporary,{force:true}));
+  const crashSeam = 'await rollbackProviderSlot({...options, expectedTransactionId: payload.transactionId});';
+  assert.equal(source.split(crashSeam).length,2);
+  await writeFile(temporary,source.replace(crashSeam,
+    'await rollbackProviderSlot({...options, expectedTransactionId: payload.transactionId},'+
+    ' {checkpoint: async phase => { if (process.env.STEPHANOS_TEST_INTERRUPT_ATTENDED_RESTORE === phase) process.exit(74); }});').replace(lookup,
+    'const check = createAttendedSlotAdmissionVerifier({authoritySpki: Buffer.from('+
+    JSON.stringify(spki.toString('base64'))+', "base64"), authoritySpkiSha256: '+JSON.stringify(hash(spki))+'});'),{flag:'wx'});
+  const {runProtectedAttendedSlot:run} = await import(pathToFileURL(temporary));
+  const now = Date.now();
+  const before = [await sha256File(fx.liveDxgi), await sha256File(fx.liveLoader)];
+  const after = candidate.files.map(file => file.sha256);
+  const payload = {scope:'starfield2vr-attended-playtest-v1',action:'apply',
+    attemptId:randomUUID(),transactionId:randomUUID(),launchToken:randomUUID(),
+    admissionSha256:'a'.repeat(64), gameSha256:fx.gameExecutableHash, previousReceiptSha256:hash(prior),
+    packageSha256:candidate.candidateDigest, hostId:'local-fixture-host', userSessionId:1,
+    issuedAt:now-100,expiresAt:now+60000,before,after};
+  const fields=['scope','action','attemptId','transactionId','launchToken','admissionSha256','gameSha256',
+    'previousReceiptSha256','packageSha256','hostId','userSessionId','issuedAt','expiresAt','before','after'];
+  const exitKeys=['pid','bornFiletime100ns','exitFiletime100ns','xrReleasedFiletime100ns','exitCode','xrCustodyReleased','launchAllowed','committedReceiptSha256'];
+  const signed = (row,key=keys.privateKey) => ({payload:row, signature:sign(null,Buffer.from(JSON.stringify(
+    ['step-1904-attended-provider-slot-v1',...fields.concat(row.action==='restore'?exitKeys:[]).map(k=>row[k])])),key).toString('base64url')});
+  const binding={...payload,provider:'starfield2vr',admissionState:'CONSUMED_EXACTLY_ONCE',launchExpiresAt:now+60000,
+    sourceTree:'b'.repeat(40),profileSha256:'c'.repeat(64),observerReceiptSha256:'d'.repeat(64),observerDllSha256:'e'.repeat(64) };
+  const manifestPath=fx.manifestPath;
+  await assert.rejects(()=>run({manifestPath,receipt:signed(payload,generateKeyPairSync('ed25519').privateKey),binding}),/INVALID_AUTHORITY_SIGNATURE/);
+  assert.deepEqual(await readFile(priorPath),prior);
+  const applied = await run({manifestPath,receipt:signed(payload),binding});
+  assert.equal(applied.transactionId,payload.transactionId);
+  assert.equal(applied.state,'COMMITTED');
+  assert.equal(applied.launchAllowed,false);
+  assert.deepEqual([await sha256File(fx.liveDxgi),await sha256File(fx.liveLoader)],after);
+  await assert.rejects(()=>run({manifestPath,receipt:signed(payload),binding}),/attended-slot-current-transaction-held/);
+  await assert.rejects(()=>applyProviderSlot(route),/provider-slot-attended-admission-mismatch/);
+  const nativeProcess={pid:131,bornFiletime100ns:'134000000000000001',exitFiletime100ns:'134000000000000010',exitCode:0};
+  const restoration={...payload,action:'restore',...nativeProcess,xrReleasedFiletime100ns:'134000000000000008',xrCustodyReleased:true,launchAllowed:false,committedReceiptSha256:applied.receiptSha256};
+  const expiredBinding={...binding,launchExpiresAt:now-1};
+  await assert.rejects(()=>run({manifestPath,receipt:signed(restoration),binding:expiredBinding,nativeProcess:{...nativeProcess,pid:132}}),/LIVE_EXIT_OR_XR_RELEASE_NOT_VERIFIED/);
+  const interruptArgs={manifestPath,receipt:signed(restoration),binding:expiredBinding,nativeProcess};
+  const child=spawn(process.execPath,['--input-type=module','-e',
+    'const {runProtectedAttendedSlot}=await import(process.argv[1]); await runProtectedAttendedSlot(JSON.parse(process.argv[2]));',
+    pathToFileURL(temporary).href,JSON.stringify(interruptArgs)],{
+      env:{...process.env,STEPHANOS_TEST_INTERRUPT_ATTENDED_RESTORE:'restore-vacated:injection-proxy'},stdio:'ignore'});
+  const [childCode]=await once(child,'exit');
+  assert.equal(childCode,74);
+  const interruptedRaw=await readFile(priorPath,'utf8');
+  const interrupted=JSON.parse(interruptedRaw);
+  assert.equal(interrupted.transaction.state,'RESTORING');
+  assert.equal(hash(interrupted.transaction.attendedRestore.committedRaw),applied.receiptSha256);
+  await assert.rejects(()=>lstat(fx.liveDxgi), {code:'ENOENT'});
+  assert.equal(await sha256File(fx.liveLoader),after[1]);
+  const foreign={...interrupted,transaction:{...interrupted.transaction,providerVersion:'foreign'}};
+  await writeFile(priorPath,JSON.stringify(foreign));
+  const fresh={...restoration,issuedAt:Date.now()-1,expiresAt:Date.now()+59000};
+  await assert.rejects(()=>run({manifestPath,receipt:signed(fresh),binding:expiredBinding,nativeProcess}),/attended-slot-resume-foreign-journal/);
+  await assert.rejects(()=>lstat(fx.liveDxgi), {code:'ENOENT'});
+  await writeFile(priorPath,interruptedRaw);
+  const restored=await run({manifestPath,receipt:signed(fresh),binding:expiredBinding,nativeProcess});
+  assert.equal(restored.transactionId,payload.transactionId);
+  assert.equal(restored.state,'ROLLED_BACK');
+  assert.equal(restored.restoredProvider,'mutar-openxr');
+  assert.equal(restored.launchAllowed,false);
+  assert.deepEqual([await sha256File(fx.liveDxgi),await sha256File(fx.liveLoader)],before);
+  await assert.rejects(()=>run({manifestPath,receipt:signed(restoration),binding:expiredBinding,nativeProcess}),/exact-committed-transaction-required/);
 });
