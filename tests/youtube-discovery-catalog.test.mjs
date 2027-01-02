@@ -47,7 +47,30 @@ test('topic and search filters work together and preserve source',()=>{
 test('no external requests or playback occur on initial load',()=>{
   const html=read('../apps/youtube-discovery/index.html');
   const js=read('../apps/youtube-discovery/discovery.mjs');
-  assert.doesNotMatch(html,/<(?:iframe|video|audio|img)\b|autoplay|rel="(?:preconnect|prefetch)"/i);
+  const inertLocalVideo='<video id="visual-video" preload="metadata" muted playsinline disablepictureinpicture disableremoteplayback hidden></video>';
+  const assertInitialMediaAbsent=markup=>{
+    const segments=markup.split(inertLocalVideo);
+    assert.equal(segments.length,2,'exactly one inert local preview is allowed');
+    assert.doesNotMatch(segments.join(''),/<(?:iframe|video|audio|img|source)\b|autoplay|rel="(?:preconnect|prefetch)"/i);
+  };
+  assertInitialMediaAbsent(html);
+  for(const invalid of [
+    inertLocalVideo.replace(' hidden',''),
+    inertLocalVideo.replace(' muted',''),
+    inertLocalVideo.replace('preload="metadata"','preload="auto"'),
+    inertLocalVideo.replace('id="visual-video"','id="other"'),
+    inertLocalVideo.replace(' hidden',' src="https://evil.invalid/movie.mp4" hidden'),
+    inertLocalVideo.replace(' hidden',' autoplay hidden'),
+    inertLocalVideo.replace('</video>','<source src="movie.mp4"></video>'),
+    inertLocalVideo+inertLocalVideo,
+    inertLocalVideo+'<audio src="movie.mp3"></audio>',
+    inertLocalVideo+'<source src="movie.mp4">',
+    inertLocalVideo+'<iframe src="https://evil.invalid"></iframe>',
+    inertLocalVideo+'<img src="https://evil.invalid/pixel">',
+    inertLocalVideo+'<link rel="preconnect" href="https://evil.invalid">',
+    inertLocalVideo+'<link rel="prefetch" href="https://evil.invalid">',
+    '',
+  ]) assert.throws(()=>assertInitialMediaAbsent(html.replace(inertLocalVideo,invalid)));
   assert.match(html,/href="\.\.\/\.\.\/index\.html"/);
   assert.match(html,/href="\.\.\/vr-youtube\/index\.html"/);
   assert.match(js,/textContent/);
