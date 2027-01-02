@@ -1233,8 +1233,8 @@ const mobileInstallEnd=Date.parse('2027-01-01T15:39:56Z');
 const desktopWatchdogInventoryTarget=Object.freeze({
   "prNumber": 3966,
   "branch": "dot/2573-desktop-watchdog-inventory-20270101",
-  "sourceHead": "34dc59c8dfae7d9543611784b485f0bd5f2ec96b",
-  "qualificationBase": "55cb569210e4aee92452320b268121c319deef25",
+  "sourceHead": "bb2990923d81d2e588172937591b7b0b3db1369c",
+  "qualificationBase": "7ca5c3b7f9471f646fc0f042281db50c16dc0b0b",
   "files": [
     "scripts/desktop-commander-watchdog.test.mjs",
     "scripts/windows-launcher-defaults.test.mjs",
@@ -1244,9 +1244,11 @@ const desktopWatchdogInventoryTarget=Object.freeze({
     "scripts/windows/run-desktop-commander-watchdog-hidden.ps1"
   ]
 });
-const desktopWatchdogInventorySubject="#3966 one-time exact Desktop Commander watchdog inventory qualified Windows-authority specialist source review.";
-const desktopWatchdogInventoryStart=Date.parse('2027-01-01T18:46:02Z');
-const desktopWatchdogInventoryEnd=Date.parse('2027-01-02T18:46:02Z');
+// Supersedes the historical one-time review that returned the hosted Windows
+// fixture-registration finding. The old request cannot qualify this material.
+const desktopWatchdogInventorySubject="#3966 one-time exact corrected Desktop Commander watchdog inventory hosted Windows proof qualified Windows-authority specialist source review.";
+const desktopWatchdogInventoryStart=Date.parse('2027-01-01T22:12:58Z');
+const desktopWatchdogInventoryEnd=Date.parse('2027-01-02T22:12:58Z');
 
 const coreFutureAgeTarget=Object.freeze({
   "prNumber": 3950,
@@ -1396,7 +1398,54 @@ const readerProfileSuccessorTarget=Object.freeze({
 const readerProfileSuccessorSubject="#3919 one-time exact fourteen-path reviewer profile and commissioning pin successor qualified Windows-authority specialist review.";
 const readerProfileSuccessorStart=Date.parse('2027-01-01T09:37:59Z');
 const readerProfileSuccessorEnd=Date.parse('2027-01-02T09:37:59Z');
-const targetFor = number => number === 3966 ? desktopWatchdogInventoryTarget : number === 3950 ? coreFutureAgeTarget : number === 3919 ? readerProfileSuccessorTarget : number === 3621 ? seedCanopyInventoryTarget : number === 3891 ? missionWorkerWmiTarget : number === 3877 ? starfieldFixtureTarget : number === 3905 ? lifeboatWhatIfTarget : number === 3894 ? coreDiagnosticTarget : number === 3505 ? mobileInstallTarget : number === 3886 ? readerInstallTarget : number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
+const managedObserverStageTarget=Object.freeze({
+  "prNumber": 3981,
+  "branch": "fix/2961-observer-managed-source-stage-v7",
+  "sourceHead": "e1e5061fdbe31b94a2cc4048287ab2d13866c028",
+  "qualificationBase": "2ca3d36080a38525269ff48516df26393d10152a",
+  "files": [
+    "scripts/windows/SovereignOwnerObservationIdentityV1.cs",
+    "scripts/windows/SovereignOwnerObservationNativeV1.cs",
+    "scripts/windows/SovereignOwnerObservationPipeV1.cs",
+    "scripts/windows/fixtures/OwnerObservationNativeFixturesV1.cs",
+    "scripts/windows/test-sovereign-owner-observation-v1.ps1"
+  ],
+  "paths": [
+    "scripts/windows/SovereignOwnerObservationIdentityV1.cs",
+    "scripts/windows/SovereignOwnerObservationNativeV1.cs",
+    "scripts/windows/SovereignOwnerObservationPipeV1.cs",
+    "scripts/windows/fixtures/OwnerObservationNativeFixturesV1.cs",
+    "scripts/windows/test-sovereign-owner-observation-v1.ps1"
+  ]
+});
+const managedObserverStageSubject="#3981 one-time exact managed-only owner-observer source-stage qualified Windows-authority specialist source review.";
+// PRIVATE TEMPLATE: these unbound dates are intentionally not valid.
+const managedObserverStageStart=Date.parse('2027-01-01T22:55:11Z');
+const managedObserverStageEnd=Date.parse('2027-01-02T22:55:11Z');
+
+const deniedOwnerSidTarget=Object.freeze({
+  "prNumber": 3992,
+  "branch": "fix/2573-tailnet-denied-sid-diagnostic-20270101",
+  "sourceHead": "a7b6c80b30235c119fe69ac40612de7444e15135",
+  "qualificationBase": "c24a3841b33e38c88c7c2d689555c7c74ccda4a1",
+  "files": [
+    "scripts/sovereign-maintenance-owner-observation-v2.mjs",
+    "scripts/sovereign-maintenance-owner-observation-v2.test.mjs",
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1",
+    "shared/agents/sovereignControlSystemStatusV1.mjs"
+  ],
+  "paths": [
+    "scripts/windows/read-sovereign-maintenance-owner-v2.ps1",
+    "scripts/windows/stephanos-core-process-observation.ps1"
+  ]
+});
+const deniedOwnerSidSubject="#3992 one-time exact denied owner SID diagnostic and Core helper coherence qualified Windows-authority specialist source review.";
+// Proposal only; separate target review authorization required.
+const deniedOwnerSidStart=Date.parse('2027-01-02T10:21:49Z');
+const deniedOwnerSidEnd=Date.parse('2027-01-03T10:21:49Z');
+
+const targetFor = number => number === 3992 ? deniedOwnerSidTarget : number === 3981 ? managedObserverStageTarget : number === 3966 ? desktopWatchdogInventoryTarget : number === 3950 ? coreFutureAgeTarget : number === 3919 ? readerProfileSuccessorTarget : number === 3621 ? seedCanopyInventoryTarget : number === 3891 ? missionWorkerWmiTarget : number === 3877 ? starfieldFixtureTarget : number === 3905 ? lifeboatWhatIfTarget : number === 3894 ? coreDiagnosticTarget : number === 3505 ? mobileInstallTarget : number === 3886 ? readerInstallTarget : number === 3719 ? openClawTunnelReviewTarget : number === 3835 ? lifeboatWakeReviewTarget : number === 3874 ? governorRefusalReviewTarget : number === 3871 ? desktopWatchdogWmiTarget : number === 3870 ? coreNativeInspectTarget : number === 3865 ? commanderPollingTarget : number === 3864 ? coreObserverTarget : number === 3858 ? selectorTarget : number === 3824 ? witnessTarget : number === 3740 ? governorTarget : number === 3819 ? sharedRpcTarget : number === 3814 ? parentPidTarget : number === 3811 ? serviceRefusalTarget : number === 3807 ? serviceCheckTarget : number === 3805 ? tailQueryTarget : number === 3803 ? nativeDiagnosisTarget : number === 3801 ? listenerTarget : number === 3699 ? rebootTarget : targets.find(t=>t.prNumber===number);
 const start=Date.parse('2026-12-27T20:25:00Z');
 const end=Date.parse('2026-12-30T20:25:00Z');
 
@@ -1411,6 +1460,22 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
   if(!Array.isArray(findings) || findings.length!==paths.length ||
      !paths.every(path=>findings.some(f=>f?.severity==='P0' &&
        f.code==='unsupported-high-risk-surface' && f.path===path))) return null;
+  if(target===deniedOwnerSidTarget) {
+    if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    return ['@codex review','',deniedOwnerSidSubject,
+      "Perform a qualified Windows-authority specialist review: Review the complete exact-head diff across all five paths, including fixed executable provenance and unchanged owner identity and custody authority. Inspect only the existing read-only GetOwnerSid call, strict typed numeric zero and primitive canonical .NET SID, non-System closed diagnostic only, malformed/unknown/System remain denied; no raw SID or new query. Preserve PID, image, birth, parent and limited-caller rechecks before the mismatch classification. Independently reproduce exact 16075 UTF-8 LF and 16361 CRLF bytes within existing 16384-byte cap, canonical LF/CRLF SHA256 1e1e2ce6d4799a028c944fa08cffc4718a19493ef46709fe1a637a0454f790a0 and tamper rejection before ScriptBlock.Create, existing limited caller and immutable custody. Verify all three JavaScript/test consumers, actual hosted Windows named inert owner fixture and original process identity denial/regression. No native owner, same-boot exclusion, retirement, repair, live status or installation established.",
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      "Source review only. No new query, process or task launch/stop/restart, lock retirement, administrator consent, credential or key access, signer enrollment, approval issuance, trust change, native activation, installation, merge or deployment authority."].join('\n');
+  }
+  if(target===managedObserverStageTarget) {
+    if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
+        JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
+    return ['@codex review','',managedObserverStageSubject,
+      "Perform a qualified Windows-authority specialist review: Review the complete exact-head diff across all five source additions, including fixed executable provenance for the observer and fixed source identity, manifest, launcher, and pipe custody; query/synchronize-only retained process identity, birth/parent checks, three bounded candidate snapshots and postcheck, complete basename/unknown refusal, 4096 OS rows/512 candidates/32 retain batch, cooperative 5-second deadline (not native call timeout), separate 128 matching-row/16 KiB wire budgets, old/new retained handle coexistence and failure disposal. Verify strict source-stage runner -CensusBudgetOnly missing-argument refusal before scratch/compile, fixed compiler and references, production compile only and isolated managed 15-case proof plus two pre-scratch refusals on normal token. No native census, full native fixture, installation or installed handshake is proved. Preserve original escrow and all role, principal, identity, token/DACL, receipt, authority and recovery boundaries; no workflow change, no claim that hosted administrator token supplies normal-token qualification.",
+      'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
+      "Source review only. No actual native observation, process or task launch/stop/restart, lock retirement, administrator consent, credential or key access, signer enrollment, approval issuance, trust change, native activation, installation, merge or deployment authority."].join('\n');
+  }
   if(target===readerProfileSuccessorTarget) {
     if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
         JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
@@ -1455,7 +1520,7 @@ export function firstInstallRequest({repository,prNumber,sourceHead,baseSha,bran
     if ((sourceHead===target.sourceHead && baseSha!==target.qualificationBase) ||
         JSON.stringify(qualifiedSpecialistEscalationPaths(analysis))!==JSON.stringify(target.paths)) return null;
     return ['@codex review','',desktopWatchdogInventorySubject,
-      "Perform a qualified Windows-authority specialist review: Review the complete exact-head diff across all three paths, including unchanged fixed executable and task authority, existing S4U principal, exact Name/CommandLine-only CIM projection and original local match predicates, fail-closed query failure and opaque rows, typed incomplete/null count, complete numeric-zero prerequisite for the unchanged bounded local start, independent before/after observations and complete singleton local-match-only result. Explicitly assess the retained non-atomic observation/start race and limited matcher identity; no authenticated remote connection, process identity, duplicate prevention, actual native adoption or downstream capacity/restore proof is inferred. Verify preserved package version and cross-heal ownership, no added operation/authority, actual hosted PowerShell 5.1 pure fixture and existing Windows WMI matcher/test-host projection proof without raw command-line disclosure. Preserve all original owner, credential and runtime boundaries; historical #2520 wake-ignition scope remains unchanged.",
+      "Perform a qualified Windows-authority specialist review: Review the complete exact-head diff across all three paths, including unchanged fixed executable and task authority, existing S4U principal, exact Name/CommandLine-only CIM projection and original local match predicates, fail-closed query failure and opaque rows, typed incomplete/null count, complete numeric-zero prerequisite for the unchanged bounded local start, independent before/after observations and complete singleton local-match-only result. Explicitly assess the retained non-atomic observation/start race and limited matcher identity; no authenticated remote connection, process identity, duplicate prevention, actual native adoption or downstream capacity/restore proof is inferred. Verify preserved package version and cross-heal ownership, no added operation/authority, actual hosted PowerShell 5.1 pure fixture and existing Windows WMI matcher/test-host projection proof without raw command-line disclosure. Specifically verify the single guarded literal import in the existing Windows launcher test entry registers the unchanged canonical inventory fixture, including all 13 cases and complete-zero/coercion launch predicates, in the maintained powershell51-launcher job. Ubuntu already invokes that fixture directly. No production runner or canonical inventory test change, no workflow edit, no duplicate Ubuntu registration. Assess the corrected current exact head independently; the prior specialist request and its unresolved finding are historical, not usable proof. Preserve all original owner, credential and runtime boundaries; historical #2520 wake-ignition scope remains unchanged.",
       'Head '+sourceHead,'Base '+baseSha,...target.files.map(path=>'- '+path),
       "Source review only. No live dispatch, process or task start/stop/restart, lock retirement, administrator consent, credential or key access, package installation, approval issuance, native activation, merge or deployment authority."].join('\n');
   }
@@ -1615,6 +1680,8 @@ export function adjudicateFirstInstall(input) {
   const missionWorkerWmi=input.prNumber===3891;
   const starfieldFixture=input.prNumber===3877;
   const lifeboatWhatIf=input.prNumber===3905;
+  const deniedOwnerSid=input.prNumber===3992;
+  const managedObserverStage=input.prNumber===3981;
   const desktopWatchdogInventory=input.prNumber===3966;
   const coreFutureAge=input.prNumber===3950;
   const coreDiagnostic=input.prNumber===3894;
@@ -1629,8 +1696,8 @@ export function adjudicateFirstInstall(input) {
   const commanderPolling=input.prNumber===3865;
   const coreObserver=input.prNumber===3864;
   const selector=input.prNumber===3858;
-  const windowStart=desktopWatchdogInventory?desktopWatchdogInventoryStart:coreFutureAge?coreFutureAgeStart:readerProfileSuccessor?readerProfileSuccessorStart:seedCanopyInventory?seedCanopyInventoryStart:missionWorkerWmi?missionWorkerWmiStart:starfieldFixture?starfieldFixtureStart:lifeboatWhatIf?lifeboatWhatIfStart:coreDiagnostic?coreDiagnosticStart:mobileInstall?mobileInstallStart:readerInstall?readerInstallStart:correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
-  const windowEnd=desktopWatchdogInventory?desktopWatchdogInventoryEnd:coreFutureAge?coreFutureAgeEnd:readerProfileSuccessor?readerProfileSuccessorEnd:seedCanopyInventory?seedCanopyInventoryEnd:missionWorkerWmi?missionWorkerWmiEnd:starfieldFixture?starfieldFixtureEnd:lifeboatWhatIf?lifeboatWhatIfEnd:coreDiagnostic?coreDiagnosticEnd:mobileInstall?mobileInstallEnd:readerInstall?readerInstallEnd:correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
+  const windowStart=deniedOwnerSid?deniedOwnerSidStart:managedObserverStage?managedObserverStageStart:desktopWatchdogInventory?desktopWatchdogInventoryStart:coreFutureAge?coreFutureAgeStart:readerProfileSuccessor?readerProfileSuccessorStart:seedCanopyInventory?seedCanopyInventoryStart:missionWorkerWmi?missionWorkerWmiStart:starfieldFixture?starfieldFixtureStart:lifeboatWhatIf?lifeboatWhatIfStart:coreDiagnostic?coreDiagnosticStart:mobileInstall?mobileInstallStart:readerInstall?readerInstallStart:correctedTunnelReview?correctedTunnelReviewStart:lifeboatWakeReview?lifeboatWakeReviewStart:dualScopedReview?dualScopedReviewStart:newWindowsScope?newWindowsScopeStart:commanderPolling?Date.parse('2026-12-30T23:05:53Z'):coreObserver?Date.parse('2026-12-30T23:01:13Z'):selector?Date.parse('2026-12-30T21:35:00Z'):start;
+  const windowEnd=deniedOwnerSid?deniedOwnerSidEnd:managedObserverStage?managedObserverStageEnd:desktopWatchdogInventory?desktopWatchdogInventoryEnd:coreFutureAge?coreFutureAgeEnd:readerProfileSuccessor?readerProfileSuccessorEnd:seedCanopyInventory?seedCanopyInventoryEnd:missionWorkerWmi?missionWorkerWmiEnd:starfieldFixture?starfieldFixtureEnd:lifeboatWhatIf?lifeboatWhatIfEnd:coreDiagnostic?coreDiagnosticEnd:mobileInstall?mobileInstallEnd:readerInstall?readerInstallEnd:correctedTunnelReview?correctedTunnelReviewEnd:lifeboatWakeReview?lifeboatWakeReviewEnd:dualScopedReview?dualScopedReviewEnd:newWindowsScope?newWindowsScopeEnd:commanderPolling?Date.parse('2026-12-31T23:05:53Z'):coreObserver?Date.parse('2026-12-31T23:01:13Z'):selector?Date.parse('2026-12-31T21:35:00Z'):end;
   if(!original.required || original.valid || !(now>=windowStart && now<windowEnd)) return original;
   const request=firstInstallRequest(input);
   if(!request || !Array.isArray(input.comments)) return original;
@@ -1658,6 +1725,16 @@ export function adjudicateFirstInstall(input) {
     if(!verifiedIntegration(input.integration,3905,input.sourceHead,input.baseSha) ||
        input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
          c.body.startsWith('@codex review\n\n'+lifeboatWhatIfSubject)).length!==1) return original;
+  }
+  if(deniedOwnerSid) {
+    if(!verifiedIntegration(input.integration,3992,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+deniedOwnerSidSubject)).length!==1) return original;
+  }
+  if(managedObserverStage) {
+    if(!verifiedIntegration(input.integration,3981,input.sourceHead,input.baseSha) ||
+       input.comments.filter(c=>c?.user?.id===267490109 && typeof c.body==='string' &&
+         c.body.startsWith('@codex review\n\n'+managedObserverStageSubject)).length!==1) return original;
   }
   if(desktopWatchdogInventory) {
     if(!verifiedIntegration(input.integration,3966,input.sourceHead,input.baseSha) ||
@@ -1805,7 +1882,7 @@ export async function verifyFirstInstallIntegration(input, readGit) {
   if (!target || !gitId(sourceHead) || !gitId(baseSha) ||
       sourceHead === target.sourceHead || sourceHead === baseSha ||
       !firstInstallRequest({...input, sourceHead:target.sourceHead,
-        ...((prNumber===3966 || prNumber===3950 || prNumber===3919 || prNumber===3621 || prNumber===3891 || prNumber===3877 || prNumber===3905 || prNumber===3894 || prNumber===3505 || prNumber===3886 || prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
+        ...((prNumber===3992 || prNumber===3981 || prNumber===3966 || prNumber===3950 || prNumber===3919 || prNumber===3621 || prNumber===3891 || prNumber===3877 || prNumber===3905 || prNumber===3894 || prNumber===3505 || prNumber===3886 || prNumber===3864 || prNumber===3865 || prNumber===3871 || prNumber===3870 || prNumber===3719 || prNumber===3835 || prNumber===3874)?{baseSha:target.qualificationBase}:{}), integration:null})) return null;
   const cache = new Map();
   async function read(kind,id) {
     if (!gitId(id)) throw new Error('invalid Git object identity');
@@ -1836,6 +1913,14 @@ export async function verifyFirstInstallIntegration(input, readGit) {
       } else if (target.files.includes(path)) {
         if (!sameEntry(a,c) || !sameEntry(b,d) || sameEntry(c,d) ||
             d?.type !== 'blob' || d.mode !== '100644') return false;
+      } else if (prNumber===3981 && path==='scripts/windows/fixtures') {
+        const subtree='f907df1b8dc160d6284cf5a5861265dbbb53cf20';
+        if(a!==undefined||c!==undefined||!sameEntry(b,d)||
+           ![b,d].every(e=>e?.type==='tree'&&e.mode==='040000'&&e.sha===subtree)) return false;
+        const children=await directory(subtree);
+        const leaf=children.get('OwnerObservationNativeFixturesV1.cs');
+        if(children.size!==1||leaf?.type!=='blob'||leaf.mode!=='100644'||
+           leaf.sha!=='5dd6878ebe7218b45e0f9baaf24142e03695c868') return false;
       } else if (prNumber===3905 && path==='tests/fixtures/windows-authority-lifeboat-principal-sid') {
         // Only this approved absent-to-single exact historical fixture subtree.
         // No generic new-directory exception; require every original and new pin.
@@ -1924,13 +2009,31 @@ export async function verifyFirstInstallIntegration(input, readGit) {
           parents?.[0]?.sha!==target.sourceHead ||
           !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
     }
-    if (prNumber===3966) {
-      // Exact approved watchdog evidence correction and one direct protected
-      // policy-only successor; not a generic Windows-review permission.
-      const pinnedMain='55cb569210e4aee92452320b268121c319deef25';
-      const pinnedTree='3d906e1ca39a6df6ef593063f74cefee7aef1d17';
+    if (prNumber===3992) {
+      const pinnedMain='c24a3841b33e38c88c7c2d689555c7c74ccda4a1';
+      const pinnedTree='739c85c322f825f128d92b2f91055d0d3cd92530';
       if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
-          commits[1].tree?.sha!=='ad4410cba0746b4722f088c0caee6c0c32107e9f' ||
+          commits[1].tree?.sha!=='d107a240c3c2094ba8fc1747220b08cdf2b7dfe0' ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
+    }
+    if (prNumber===3981) {
+      const pinnedMain='2ca3d36080a38525269ff48516df26393d10152a';
+      const pinnedTree='a2b04ce6837c9e26bc63926c135fec382847a7d5';
+      if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
+          commits[1].tree?.sha!=='c889e2928043e28ab90a89d4b8e5f6176deebf67' ||
+          commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
+          parents?.[0]?.sha!==target.sourceHead ||
+          !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
+    }
+    if (prNumber===3966) {
+      // Exact corrected hosted Windows test-entry source and one direct protected
+      // policy-only successor; historical first review cannot authorize it.
+      const pinnedMain='7ca5c3b7f9471f646fc0f042281db50c16dc0b0b';
+      const pinnedTree='f605b1121db3e7cdc66a72ede79bf32fbf4c906c';
+      if (target.qualificationBase!==pinnedMain || commits[0].tree?.sha!==pinnedTree ||
+          commits[1].tree?.sha!=='123a7ac872b6f50b49ba89e2fa467c7e11798084' ||
           commits[2].parents?.length!==1 || commits[2].parents[0]?.sha!==pinnedMain ||
           parents?.[0]?.sha!==target.sourceHead ||
           !await verifyCommanderPolicyDirectory('',[pinnedTree,commits[2].tree.sha])) return null;
