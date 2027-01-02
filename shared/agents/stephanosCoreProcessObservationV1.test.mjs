@@ -323,3 +323,56 @@ test('Windows Core observed age refuses future clocks before rounding and retain
     const rows=JSON.parse(result.stdout.trim());assert.equal(rows.length,Object.keys(expected).length);
     for(const {id,age,fresh,busy} of rows){assert.equal(age,expected[id],id);assert.equal(fresh,age!==null&&age<=60,id);assert.equal(busy,age!==null&&age<=300,id);}
   });
+
+
+test('Core observer requires an explicit reported boolean before healthy or busy grace', () => {
+  const start = status.indexOf('function Test-CoreExplicitReportedTrue');
+  const end = status.indexOf('$reportedDaemonHealthy =', start);
+  assert.ok(start >= 0 && end > start);
+  const helper = status.slice(start, end);
+  assert.match(helper, /\$property\.MemberType -ne \[System\.Management\.Automation\.PSMemberTypes\]::NoteProperty/);
+  assert.match(helper, /\$property\.Value -is \[bool\] -and \$property\.Value -eq \$true/);
+  assert.match(status, /\$reportedDaemonHealthy = Test-CoreExplicitReportedTrue -Record \$status -Name 'daemonHealthy'/);
+  assert.match(status, /\$flywheelCycleRunning = Test-CoreExplicitReportedTrue -Record \$status -Name 'flywheelCycleRunning'/);
+  assert.equal((status.match(/\$reportedDaemonHealthy -and/g) || []).length, 2);
+  assert.match(status, /reportedDaemonHealthy = \$reportedDaemonHealthy/);
+  assert.doesNotMatch(status, /\$status\.daemonHealthy -eq \$true|\[bool\]\$status\.daemonHealthy|\$flywheelCycleRunningProperty\.Value -eq \$true/);
+});
+
+test('Windows Core self-report boolean gate rejects coercion without changing custody, source, or time predicates',
+  { skip: process.platform !== 'win32' }, () => {
+    const helperStart = status.indexOf('function Test-CoreExplicitReportedTrue');
+    const helperEnd = status.indexOf('$reportedDaemonHealthy =', helperStart);
+    const initEnd = status.indexOf('\n', helperEnd);
+    const ageStart = status.indexOf('function Get-CoreObservationAgeSeconds');
+    const ageEnd = status.indexOf('$heartbeatAgeSeconds = $null', ageStart);
+    const gateStart = status.indexOf('$flywheelCycleAgeSeconds = $null\n$busyGraceActive = $false');
+    const gateEnd = status.indexOf('\n[pscustomobject]@{', gateStart);
+    const reported = status.match(/^    reportedDaemonHealthy = (.+)$/m)?.[1];
+    assert.ok(helperStart >= 0 && helperEnd > helperStart && initEnd > helperEnd
+      && ageStart >= 0 && ageEnd > ageStart && gateStart >= 0 && gateEnd > gateStart && reported);
+    const cases = [{"id":"valid-fresh","status":{"readiness":"READY","daemonHealthy":true,"flywheelCycleRunning":false},"age":-3,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":true,"busyGraceActive":false,"reportedDaemonHealthy":true}},{"id":"valid-busy","status":{"readiness":"READY","daemonHealthy":true,"flywheelCycleRunning":true},"age":-90,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":true,"busyGraceActive":true,"reportedDaemonHealthy":true}},{"id":"valid-stale","status":{"readiness":"READY","daemonHealthy":true,"flywheelCycleRunning":false},"age":-90,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":true}},{"id":"daemon-string-true","status":{"readiness":"READY","daemonHealthy":"true","flywheelCycleRunning":false},"age":-3,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":false}},{"id":"daemon-string-false","status":{"readiness":"READY","daemonHealthy":"false","flywheelCycleRunning":false},"age":-3,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":false}},{"id":"daemon-number-one","status":{"readiness":"READY","daemonHealthy":1,"flywheelCycleRunning":false},"age":-3,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":false}},{"id":"daemon-number-zero","status":{"readiness":"READY","daemonHealthy":0,"flywheelCycleRunning":false},"age":-3,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":false}},{"id":"daemon-null","status":{"readiness":"READY","daemonHealthy":null,"flywheelCycleRunning":false},"age":-3,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":false}},{"id":"daemon-array","status":{"readiness":"READY","daemonHealthy":[true],"flywheelCycleRunning":false},"age":-3,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":false}},{"id":"daemon-object","status":{"readiness":"READY","daemonHealthy":{"value":true},"flywheelCycleRunning":false},"age":-3,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":false}},{"id":"daemon-absent","status":{"readiness":"READY","flywheelCycleRunning":false},"age":-3,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":false}},{"id":"cycle-string-true","status":{"readiness":"READY","daemonHealthy":true,"flywheelCycleRunning":"true"},"age":-90,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":true}},{"id":"cycle-number-one","status":{"readiness":"READY","daemonHealthy":true,"flywheelCycleRunning":1},"age":-90,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":true}},{"id":"cycle-array","status":{"readiness":"READY","daemonHealthy":true,"flywheelCycleRunning":[true]},"age":-90,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":true}},{"id":"cycle-null","status":{"readiness":"READY","daemonHealthy":true,"flywheelCycleRunning":null},"age":-90,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":true}},{"id":"cycle-absent","status":{"readiness":"READY","daemonHealthy":true},"age":-90,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":true}},{"id":"custody-held","status":{"readiness":"READY","daemonHealthy":true,"flywheelCycleRunning":false},"age":-3,"cycleAge":-12,"custody":false,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":true}},{"id":"rescue-held","status":{"readiness":"READY","daemonHealthy":true,"flywheelCycleRunning":false},"age":-3,"cycleAge":-12,"custody":true,"rescue":false,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":true}},{"id":"source-held","status":{"readiness":"READY","daemonHealthy":true,"flywheelCycleRunning":true},"age":-90,"cycleAge":-12,"custody":true,"rescue":true,"source":false,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":true}},{"id":"reload-held","status":{"readiness":"RELOAD_REQUIRED","daemonHealthy":true,"flywheelCycleRunning":true},"age":-90,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":true}},{"id":"future-held","status":{"readiness":"READY","daemonHealthy":true,"flywheelCycleRunning":true},"age":60,"cycleAge":-12,"custody":true,"rescue":true,"source":true,"expected":{"healthy":false,"busyGraceActive":false,"reportedDaemonHealthy":true}}];
+    const source = [
+      "$ErrorActionPreference='Stop'; Set-StrictMode -Version Latest",
+      status.slice(ageStart, ageEnd), status.slice(helperStart, helperEnd),
+      "function Invoke-CoreBoolFixture($case) {",
+      "  $status=$case.status",
+      "  $status | Add-Member -NotePropertyName heartbeatAtUtc -NotePropertyValue ([DateTimeOffset]::UtcNow.AddSeconds([double]$case.age).ToString('o'))",
+      "  $status | Add-Member -NotePropertyName flywheelLastCycleStartedAtUtc -NotePropertyValue ([DateTimeOffset]::UtcNow.AddSeconds([double]$case.cycleAge).ToString('o'))",
+      "  $coreHeartbeatFreshSeconds=60; $coreBusyGraceSeconds=300",
+      "  $heartbeatAgeSeconds=$null; $heartbeatFresh=$false",
+      "  $singleWriterProven=$case.custody; $rescueGenerationPresent=$case.rescue; $sourceHeadMatchesLive=$case.source",
+      status.slice(helperEnd,initEnd), status.slice(gateStart,gateEnd),
+      "  [pscustomobject]@{healthy=$healthy;busyGraceActive=$busyGraceActive;reportedDaemonHealthy=" + reported + "}",
+      "}",
+      "$fixtureJson=@'", JSON.stringify(cases), "'@",
+      "$cases = $fixtureJson | ConvertFrom-Json",
+      "$rows=@(foreach($case in $cases){[pscustomobject]@{id=$case.id;value=Invoke-CoreBoolFixture $case}}); ConvertTo-Json -InputObject $rows -Depth 6 -Compress",
+    ].join('\n');
+    const result = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      ['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],
+      {encoding:'utf8',windowsHide:true,shell:false,timeout:10000,maxBuffer:32768});
+    assert.equal(result.status,0,result.stderr||result.error?.message);
+    const rows=JSON.parse(result.stdout.trim());
+    assert.deepEqual(rows,cases.map(({id,expected})=>({id,value:expected})));
+  });

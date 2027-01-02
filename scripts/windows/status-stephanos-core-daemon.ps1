@@ -138,6 +138,17 @@ if ($null -ne $status -and
         $rescueGenerationPresent = $true
     }
 }
+# The current writer emits JSON booleans. PowerShell string/numeric coercion
+# must not turn a malformed self-report into current daemon or busy proof.
+function Test-CoreExplicitReportedTrue {
+    param([AllowNull()][object]$Record, [Parameter(Mandatory = $true)][string]$Name)
+    if ($null -eq $Record) { return $false }
+    $property = $Record.PSObject.Properties[$Name]
+    if ($null -eq $property -or $property.MemberType -ne [System.Management.Automation.PSMemberTypes]::NoteProperty) { return $false }
+    return [bool]($property.Value -is [bool] -and $property.Value -eq $true)
+}
+$reportedDaemonHealthy = Test-CoreExplicitReportedTrue -Record $status -Name 'daemonHealthy'
+
 # Core status timestamps come from the same host's recorded heartbeat. A clock
 # reversal or future timestamp is unproved age, not zero-age fresh evidence.
 # Preserve existing nonnegative age rounding and the 60/300-second gates.
@@ -176,16 +187,15 @@ if ($null -ne $status -and $status.PSObject.Properties['heartbeatAtUtc']) {
     } catch {}
 }
 if ($null -ne $status) {
-    $flywheelCycleRunningProperty = $status.PSObject.Properties['flywheelCycleRunning']
     $flywheelCycleStartedProperty = $status.PSObject.Properties['flywheelLastCycleStartedAtUtc']
-    $flywheelCycleRunning = [bool]($null -ne $flywheelCycleRunningProperty -and $flywheelCycleRunningProperty.Value -eq $true)
+    $flywheelCycleRunning = Test-CoreExplicitReportedTrue -Record $status -Name 'flywheelCycleRunning'
     if ($flywheelCycleRunning -and $null -ne $flywheelCycleStartedProperty -and $flywheelCycleStartedProperty.Value) {
         try {
             $flywheelCycleAgeSeconds = Get-CoreObservationAgeSeconds -ObservedTimestamp ([string]$flywheelCycleStartedProperty.Value) -ReferenceUtc ([DateTimeOffset]::UtcNow)
         } catch {}
     }
     $busyGraceActive = [bool](
-        $status.daemonHealthy -eq $true -and
+        $reportedDaemonHealthy -and
         [string]$status.readiness -ne 'RELOAD_REQUIRED' -and
         $sourceHeadMatchesLive -and
         $flywheelCycleRunning -and
@@ -199,7 +209,7 @@ $healthy = [bool](
     $singleWriterProven -and
     $rescueGenerationPresent -and
     $null -ne $status -and
-    $status.daemonHealthy -eq $true -and
+    $reportedDaemonHealthy -and
     [string]$status.readiness -ne 'RELOAD_REQUIRED' -and
     $sourceHeadMatchesLive -and
     ($heartbeatFresh -or $busyGraceActive)
@@ -216,7 +226,7 @@ $healthy = [bool](
     uninspectableNodeCount = $processDiagnostic.uninspectableNodeCount
     nativeImageFallbackCount = $processDiagnostic.nativeImageFallbackCount
     daemonHealthy = $healthy
-    reportedDaemonHealthy = if ($null -ne $status) { [bool]$status.daemonHealthy } else { $false }
+    reportedDaemonHealthy = $reportedDaemonHealthy
     singleWriterProven = $singleWriterProven
     writerProcessObserved = $writerProcessObserved
     lockOwnerMatchesWriter = $lockOwnerMatchesWriter
