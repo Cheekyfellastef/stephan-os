@@ -442,6 +442,10 @@ const NO_RUNTIME_EXACT = new Set([
   'scripts/windows/SovereignOwnerObservationPipeV1.cs',
   'scripts/windows/fixtures/OwnerObservationNativeFixturesV1.cs',
   'scripts/windows/test-sovereign-owner-observation-v1.ps1',
+  // Original observer ACL fixture source-only review cohort. Never activates a native host.
+  'scripts/windows/SovereignOwnerObservationNativeSupportV1.h',
+  'scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp',
+  'scripts/fixtures/sovereign-owner-observation-acl-v1.json',
   // Standalone evidence collector; source adoption never invokes it or authenticates protected review.
   'scripts/selected-independent-review-evidence-v1.mjs',
   // The native test project copies golden vectors and compiles its own fixtures;
