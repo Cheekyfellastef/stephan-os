@@ -1094,3 +1094,51 @@ test('read-only observation preserves an expired superseded reservation without 
   assert.equal(observed.latestBuildRequestObservation.sourceHead, stale.sourceHead);
   assert.deepEqual(ledger.read(stale.requestId), original, 'expiry/source drift do not discharge unknown execution');
 });
+
+test('retained cache rejects changed OBSERVE detail under an old hash while preserving original locator and genuine history', async t => {
+  const { retainControlTowerBuildStatusV1: transition } = await import('./control-tower-build-consumer-v1.mjs');
+  const { projectSovereignControlSystemStatusV1: status } = await import('../shared/agents/sovereignControlSystemStatusV1.mjs');
+  const { createHash } = await import('node:crypto');
+  const s = setup(t, { inspect: async () => inspectedStatus() },
+    { ownerComment: true, operation: 'OBSERVE_CONTROL_SYSTEM', runId: 101, commentId: 701 });
+  const real = await s.consume();
+  assert.equal(real.state, 'OBSERVATION_COMPLETED');
+  const old = real.latestControlSystemObservation;
+  assert.equal(old.controlSystemStatus.nativeRuntime.qualificationObserved, false);
+  const changed = status({ ...inspectedStatus(), blocker: '',
+    nativeRuntime: { available: true, qualificationObserved: true, sourceHead: HEAD,
+      profiles: ['MAINTENANCE_GOAL_BUILDER_V1'], reason: '', observedAtUtc: NOW } });
+  assert.notEqual(createHash('sha256').update(JSON.stringify(changed)).digest('hex'), old.observationProofHash);
+  const forged = { ...real, latestControlSystemObservation: { ...old, controlSystemStatus: changed },
+    controlSystemStatus: changed };
+  const nowMs = Date.parse(NOW) + 1000;
+  const valid = transition(null, real, { nowMs });
+  assert.equal(valid.state, 'OBSERVATION_COMPLETED');
+  assert.equal(valid.controlSystemStatus.nativeRuntime.qualificationObserved, false);
+  assert.deepEqual(transition(valid,real,{nowMs}).latestControlSystemObservation,valid.latestControlSystemObservation);
+  const wrongHash='e'.repeat(64);
+  const digestOnly={...real,observationProofHash:wrongHash,latestControlSystemObservation:{...old,observationProofHash:wrongHash}};
+  assert.equal(transition(valid,digestOnly,{nowMs}).blocker,'CONTROL_TOWER_OBSERVATION_PROOF_INVALID');
+  for (const bad of [{runId:999},{wakeProofHash:'e'.repeat(64)},{wakeProofHash:0},{blocker:'CONTROL_TOWER_OBSERVATION_BLOCKED'},{blocker:undefined}]) {
+    const held=transition(valid,{...real,...bad},{nowMs});
+    assert.equal(held.state,'HELD');assert.equal(held.blocker,'CONTROL_TOWER_OBSERVATION_PROOF_INVALID');
+    assert.equal(held.wakeProofHash,undefined);assert.equal(held.observationProofHash,undefined);
+    assert.deepEqual(held.latestControlSystemObservation,valid.latestControlSystemObservation);
+    assert.equal(held.requestPointers.latestObserveRequestId,real.requestId);
+    assert.equal(held.nativePickupProven,false);
+  }
+  const cold = transition(null, forged, { nowMs });
+  assert.equal(cold.state, 'HELD'); assert.equal(cold.blocker, 'CONTROL_TOWER_OBSERVATION_PROOF_INVALID');
+  assert.equal(cold.observationProofHash, undefined);
+  assert.equal(cold.latestControlSystemObservation, null); assert.equal(cold.controlSystemStatus, null);
+  assert.equal(cold.requestPointers.latestObserveRequestId, real.requestId);
+  const retained = transition(valid, forged, { nowMs });
+  assert.equal(retained.state, 'HELD'); assert.equal(retained.blocker, 'CONTROL_TOWER_OBSERVATION_PROOF_INVALID');
+  assert.deepEqual(retained.latestControlSystemObservation, valid.latestControlSystemObservation);
+  assert.equal(retained.controlSystemStatus.nativeRuntime.qualificationObserved, false);
+  assert.equal(retained.requestPointers.latestObserveRequestId, real.requestId);
+  assert.equal(retained.nativePickupProven, false);
+  // A missing explicit pointer still retains only the validated original locator.
+  assert.equal(transition(null, {...forged,requestPointers:{}}, { nowMs }).requestPointers.latestObserveRequestId, real.requestId);
+  assert.equal(s.calls.length, 0);
+});
