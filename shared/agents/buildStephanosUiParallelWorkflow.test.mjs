@@ -12,10 +12,11 @@ import '../../system/module_diagnostic_batch.test.mjs';
 import '../../apps/vr-research-lab/learning-river-display.test.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 
 const workflowUrl = new URL('../../.github/workflows/build-stephanos-ui.yml', import.meta.url);
 const pagesWorkflowUrl = new URL('../../.github/workflows/deploy-stephanos-pages.yml', import.meta.url);
-const proofJobs = ['scheduler-tests', 'runtime-guardrail-tests', 'surface-ignition-tests', 'vr-research-tests', 'build'];
+const proofJobs = ['scheduler-tests', 'runtime-guardrail-tests', 'surface-ignition-tests', 'vr-research-tests', 'build', 'youtube-browser-acceptance'];
 
 function rootBlock(source, name) {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
@@ -133,7 +134,7 @@ test('stateful suites remain serial only inside their isolated parallel job', as
   // Preserve main's Seed Forge read-only integration expectations alongside reviewer jobs.
   assert.doesNotMatch(workflow, /Run Seed Forge physical Git fixture integration/);
   assert.match(workflow, /shared\/runtime\/upliftWorkspaceProjectionV1\.test\.mjs/);
-  // The protected five-job workflow remains exactly the trusted main definition.
+  // The original five proof jobs remain exact; the separate rating-only job uses its named browser fixture.
   // The existing surface-ignition entry imports the recovery tests above.
   assert.equal((workflow.match(/node --test --test-concurrency=1/g) || []).length, 5);
   assert.doesNotMatch(workflow, /name: Prove Stephanos AI iPad recovery and canonical memory/);
@@ -217,4 +218,89 @@ test('Seed canonical imports use the exact release executable only after digest 
     workflow.replace('& $nodePath --test-reporter=tap', 'node --test-reporter=tap'),
     workflow.replace('Get-Command node -CommandType Application -ErrorAction Stop', 'Get-Command node'),
   ]) assert.throws(() => assertSeedNodeExecutableIdentity(changed));
+});
+
+
+// The route-isolated rating job is a separately reviewed addition, not a
+// replacement for any of the five incumbent proof jobs or a Pages deployment.
+// Pin the entire normalized job block and the exact isolated fixture estate so
+// a partial credential/scope change, default webServer or skipped-test bypass
+// cannot pass merely by retaining selected marker strings.
+const ratingBrowserFiles = Object.freeze({
+  'scripts/browser-proof-preflight.mjs': 'a98d08063feb32b669be55348753d7ae9e2cba3f665794f392d93497a526b8a2',
+  'tests/ui-reality/youtube-feedback.playwright.config.mjs': '5a8910665fcfb1c4c9f079f3c90fa1389061e6b6a5b670109a8214705d3af1d8',
+  'tests/ui-reality/package.json': '4c9af82ec2300b1f00898d79eda7690a73ae304d52f8380adfc9a24ea3fdaa86',
+  'tests/ui-reality/package-lock.json': '18598d752ae989711ace432046d7a188c4517b5949534c645d5d2a178d4bd3fd',
+  'tests/ui-reality/youtube-discovery-feedback.spec.mjs': '1e972a703f07af522ea9a36fd335c9986a52d2752a588e10546d082b3d2798d9',
+});
+
+function ratingBrowserDigest(source) {
+  return createHash('sha256').update(source, 'utf8').digest('hex');
+}
+
+function assertRatingBrowserQualification(proof, files) {
+  const job = childBlock(rootBlock(proof, 'jobs'), 'youtube-browser-acceptance');
+  assert.equal(ratingBrowserDigest(job), '379f7ca4ecf830901b7f797cc28d621cf785043322a5c94a61c8f888db35e3f9',
+    'rating browser job must retain its exact reviewed event, credentials, scope, upstream, isolated dependency, named tests and two-pass receipt');
+  assert.deepEqual(Object.keys(files).sort(), Object.keys(ratingBrowserFiles).sort());
+  for (const [path, expected] of Object.entries(ratingBrowserFiles)) {
+    assert.equal(ratingBrowserDigest(files[path]), expected, `rating browser fixture changed: ${path}`);
+  }
+}
+
+async function readRatingBrowserFiles() {
+  return Object.fromEntries(await Promise.all(Object.keys(ratingBrowserFiles).map(async path => [
+    path, await readFile(new URL('../../' + path, import.meta.url), 'utf8'),
+  ])));
+}
+
+test('rating-only browser qualification preserves the exact reviewed isolated fixture and custody boundary', async () => {
+  const [proof, files] = await Promise.all([readFile(workflowUrl, 'utf8'), readRatingBrowserFiles()]);
+  assertRatingBrowserQualification(proof, files);
+});
+
+test('rating-only browser qualification rejects scope, credentials, fallback, fixture and receipt widening', async () => {
+  const [proof, files] = await Promise.all([readFile(workflowUrl, 'utf8'), readRatingBrowserFiles()]);
+  // Mutate only the new job so the incumbent five proof jobs cannot mask a
+  // regression. Assert each mutation took effect before checking refusal.
+  const job = childBlock(rootBlock(proof, 'jobs'), 'youtube-browser-acceptance');
+  const mutations = [
+    ["github.event_name == 'pull_request' &&", "github.event_name != 'issue_comment' &&"],
+    ['github.event.pull_request.head.repo.full_name == github.repository', 'true'],
+    ['runs-on: ubuntu-24.04', 'runs-on: ubuntu-latest'],
+    ['contents: read', 'contents: write'],
+    ['persist-credentials: false', 'persist-credentials: true'],
+    ['fetch-depth: 0', 'fetch-depth: 1'],
+    ["git rev-parse '@{u}'", 'git rev-parse HEAD'],
+    ['test -f tests/ui-reality/youtube-discovery-feedback.spec.mjs', 'true'],
+    ["'scripts/browser-proof-preflight.mjs',", ''],
+    ["'apps/youtube-discovery/visual-research.mjs',", ''],
+    ["'apps/youtube-discovery/visual-observation.mjs',", ''],
+    ['ci --ignore-scripts', 'install'],
+    ['--config tests/ui-reality/youtube-feedback.playwright.config.mjs', ''],
+    ["assert.equal(receipt.stats?.expected,2);", ''],
+    ["['unexpected','flaky','skipped']", "['unexpected','flaky']"],
+    ["assert.equal(test.results[0].status,'passed');", ''],
+    ['6b93ff438686a577431e3ef3878d3415bde327a9', '0'.repeat(40)],
+    ['5b80a6cc59d4dea4f1bc00f0840008a07780d2a2', '0'.repeat(40)],
+    ['480b864ab982cc580b31ef53c5429a9fcd453d88', '0'.repeat(40)],
+  ];
+  for (const [oldText, newText] of mutations) {
+    const changedJob = job.replace(oldText, newText);
+    assert.notEqual(changedJob, job, `missing mutation anchor: ${oldText}`);
+    assert.throws(() => assertRatingBrowserQualification(proof.replace(job, changedJob), files));
+  }
+  for (const [path, changed] of [
+    ['scripts/browser-proof-preflight.mjs', files['scripts/browser-proof-preflight.mjs'].replace('process.exit(1);', 'process.exit(0);')],
+    ['tests/ui-reality/youtube-feedback.playwright.config.mjs', files['tests/ui-reality/youtube-feedback.playwright.config.mjs'].replace("testDir: '.',", "testDir: '.', webServer: { command: 'npm run stephanos:serve' },")],
+    ['tests/ui-reality/package.json', files['tests/ui-reality/package.json'].replace('1.54.0', '^1.54.0')],
+    ['tests/ui-reality/package-lock.json', files['tests/ui-reality/package-lock.json'].replace('https://registry.npmjs.org/', 'https://unreviewed.invalid/')],
+    ['tests/ui-reality/youtube-discovery-feedback.spec.mjs', files['tests/ui-reality/youtube-discovery-feedback.spec.mjs'].replace("test('local ratings", "test.skip('local ratings")],
+  ]) {
+    assert.notEqual(changed, files[path]);
+    assert.throws(() => assertRatingBrowserQualification(proof, { ...files, [path]: changed }));
+    const absent = { ...files };
+    delete absent[path];
+    assert.throws(() => assertRatingBrowserQualification(proof, absent));
+  }
 });

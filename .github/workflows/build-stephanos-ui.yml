@@ -206,3 +206,138 @@ jobs:
           name: stephanos-ui-dist
           path: apps/stephanos/dist
           if-no-files-found: error
+
+  # Rating-only, route-isolated real browser fixture; not normal launcher proof.
+  youtube-browser-acceptance:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+    steps:
+      - name: Checkout exact candidate without persistent credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Determine exact rating browser acceptance scope
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PR_HEAD" =~ ^[a-f0-9]{40}$ && "$PR_BASE" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          git cat-file -e "$PR_BASE^{commit}"
+          node --input-type=module <<'NODE'
+          import { execFileSync } from 'node:child_process';
+          import { appendFileSync } from 'node:fs';
+          const changed=execFileSync('git',['diff','--no-renames','--name-only','-z',process.env.PR_BASE,process.env.PR_HEAD],{encoding:'utf8',maxBuffer:1024*1024}).split('\0').filter(Boolean);
+          const scope=new Set([
+            '.github/workflows/build-stephanos-ui.yml',
+            'shared/agents/buildStephanosUiParallelWorkflow.test.mjs',
+            'scripts/browser-proof-preflight.mjs',
+            'tests/ui-reality/youtube-feedback.playwright.config.mjs',
+            'tests/ui-reality/package.json',
+            'tests/ui-reality/package-lock.json',
+            'tests/ui-reality/youtube-discovery-feedback.spec.mjs',
+            'apps/youtube-discovery/index.html',
+            'apps/youtube-discovery/discovery.mjs',
+            'apps/youtube-discovery/catalog.mjs',
+            'apps/youtube-discovery/feedback.mjs',
+            'apps/youtube-discovery/recommendation.mjs',
+            'apps/youtube-discovery/cards.json',
+            'apps/youtube-discovery/research.mjs',
+            'apps/youtube-discovery/podcast-transcript.mjs',
+            'apps/youtube-discovery/visual-research.mjs',
+            'apps/youtube-discovery/visual-observation.mjs',
+          ]);
+          appendFileSync(process.env.GITHUB_OUTPUT,'run='+String(changed.some(p=>scope.has(p)))+'\n');
+          NODE
+      - name: Bind actual matching published branch and require rating-only fixture
+        if: steps.scope.outputs.run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git check-ref-format "refs/heads/$PR_BRANCH"
+          test "$(git rev-parse --verify "refs/remotes/origin/$PR_BRANCH^{commit}")" = "$PR_HEAD"
+          git switch --create youtube-ci-proof --track "origin/$PR_BRANCH"
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          test "$(git rev-parse '@{u}')" = "$PR_HEAD"
+          test "$(git hash-object --no-filters tests/ui-reality/youtube-discovery-feedback.spec.mjs)" = "6b93ff438686a577431e3ef3878d3415bde327a9"
+          test "$(git hash-object --no-filters tests/ui-reality/youtube-feedback.playwright.config.mjs)" = "5b80a6cc59d4dea4f1bc00f0840008a07780d2a2"
+          test "$(git hash-object --no-filters scripts/browser-proof-preflight.mjs)" = "480b864ab982cc580b31ef53c5429a9fcd453d88"
+          node scripts/browser-proof-preflight.mjs
+          test -f tests/ui-reality/youtube-discovery-feedback.spec.mjs
+          test -f tests/ui-reality/youtube-feedback.playwright.config.mjs
+          test -f tests/ui-reality/package.json
+          test -f tests/ui-reality/package-lock.json
+          test "$(git hash-object --no-filters tests/ui-reality/package.json)" = "ce006f1a18a3f13b53196f121e1342405a0dd1cc"
+          test "$(git hash-object --no-filters tests/ui-reality/package-lock.json)" = "17ead6512075d37f827f937a8d8e1f948506d780"
+      - name: Install only isolated locked browser dependency
+        if: steps.scope.outputs.run == 'true'
+        working-directory: tests/ui-reality
+        run: npm --userconfig /dev/null --registry=https://registry.npmjs.org --cache "$RUNNER_TEMP/youtube-browser-npm-cache" ci --ignore-scripts --no-audit --no-fund
+      - name: Install official Chromium from locked capability
+        if: steps.scope.outputs.run == 'true'
+        run: tests/ui-reality/node_modules/.bin/playwright install --with-deps chromium
+      - name: Run existing rating-only real browser test through normal tracking preflight
+        if: steps.scope.outputs.run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          test "$(git rev-parse '@{u}')" = "$PR_HEAD"
+          test "$(git hash-object --no-filters tests/ui-reality/youtube-discovery-feedback.spec.mjs)" = "6b93ff438686a577431e3ef3878d3415bde327a9"
+          test "$(git hash-object --no-filters tests/ui-reality/youtube-feedback.playwright.config.mjs)" = "5b80a6cc59d4dea4f1bc00f0840008a07780d2a2"
+          test "$(git hash-object --no-filters scripts/browser-proof-preflight.mjs)" = "480b864ab982cc580b31ef53c5429a9fcd453d88"
+          node scripts/browser-proof-preflight.mjs
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/youtube-rating-browser-result.json"
+          test ! -e "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+          tests/ui-reality/node_modules/.bin/playwright test --reporter=json --config tests/ui-reality/youtube-feedback.playwright.config.mjs tests/ui-reality/youtube-discovery-feedback.spec.mjs
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync,statSync} from 'node:fs';
+          const file=process.env.PLAYWRIGHT_JSON_OUTPUT_FILE;
+          const info=statSync(file);
+          assert.ok(info.isFile()&&info.size>0&&info.size<=1024*1024,'missing or oversized browser receipt');
+          const receipt=JSON.parse(readFileSync(file,'utf8'));
+          assert.equal(receipt.stats?.expected,2);
+          for(const field of ['unexpected','flaky','skipped'])assert.equal(receipt.stats?.[field],0);
+          assert.deepEqual(receipt.errors,[]);
+          const specs=[];
+          function visit(suite){
+            assert.ok(Array.isArray(suite.specs)&&Array.isArray(suite.suites??[]));
+            specs.push(...suite.specs);
+            for(const child of suite.suites??[])visit(child);
+          }
+          assert.ok(Array.isArray(receipt.suites));
+          for(const suite of receipt.suites)visit(suite);
+          const expected=['local ratings persist, synchronize and preserve explicit intent without external disclosure','no-lock fallback protects sequential stale visible marks and compare-and-undo'];
+          assert.deepEqual(specs.map(spec=>spec.title).sort(),expected.sort());
+          for(const spec of specs){
+            assert.equal(spec.file,'youtube-discovery-feedback.spec.mjs');
+            assert.equal(spec.ok,true);
+            assert.equal(spec.tests.length,1);
+            const test=spec.tests[0];
+            assert.equal(test.expectedStatus,'passed');
+            assert.equal(test.status,'expected');
+            assert.equal(test.results.length,1);
+            assert.equal(test.results[0].status,'passed');
+            assert.deepEqual(test.results[0].errors,[]);
+          }
+          NODE
+          test "$(git hash-object --no-filters tests/ui-reality/youtube-discovery-feedback.spec.mjs)" = "6b93ff438686a577431e3ef3878d3415bde327a9"
+          test "$(git hash-object --no-filters tests/ui-reality/youtube-feedback.playwright.config.mjs)" = "5b80a6cc59d4dea4f1bc00f0840008a07780d2a2"
+          test "$(git hash-object --no-filters scripts/browser-proof-preflight.mjs)" = "480b864ab982cc580b31ef53c5429a9fcd453d88"
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          test "$(git rev-parse '@{u}')" = "$PR_HEAD"
+          echo "YOUTUBE_RATING_BROWSER_FIXTURE=PASS;head=$PR_HEAD;spec=6b93ff438686a577431e3ef3878d3415bde327a9;tests=2;skipped=0;routeIsolated=true;normalLauncherProof=false"

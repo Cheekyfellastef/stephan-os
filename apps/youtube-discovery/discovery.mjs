@@ -18,6 +18,7 @@ const feedbackStatus = document.getElementById('feedback-status');
 const nextCard = document.getElementById('next-card');
 const nextRecommendation = document.getElementById('next-recommendation');
 let feedback;
+let visibleFeedbackSyncs = [];
 try { feedback = readFeedback(localStorage.getItem(FEEDBACK_KEY)); } catch { feedback = readFeedback(null); feedbackStatus.textContent = 'Browser storage is unavailable. Feedback cannot be saved here.'; }
 
 function element(tag, value, className) {
@@ -39,8 +40,13 @@ function renderRecommendation() {
   link.rel = 'noopener noreferrer';
   nextRecommendation.replaceChildren(element('p', next.reason), link);
 }
+function syncVisibleFeedback() {
+  for (const sync of visibleFeedbackSyncs) sync();
+  if (catalogueAvailable) renderRecommendation();
+}
 function render() {
   if (!catalogueAvailable) return;
+  visibleFeedbackSyncs = [];
   const matches = filterCards(catalogue, topic, search.value);
   status.textContent = matches.length ? `${matches.length} of ${catalogue.length} curated videos` : 'No matching cards. Try another topic or search.';
   const fragment = document.createDocumentFragment();
@@ -74,16 +80,32 @@ function render() {
     for (const [action,label] of actions) {
       const button = element('button',label); button.type = 'button';
       button.setAttribute('aria-label', label + ': ' + card.title);
-      button.addEventListener('click', () => {
+      button.addEventListener('click', async () => {
         try {
-          const next = changeFeedback(feedback, card.videoId, action);
-          localStorage.setItem(FEEDBACK_KEY,JSON.stringify(next));
-          feedback = next; syncButtons(); renderRecommendation();
-          feedbackStatus.textContent = 'Saved privately in this browser. No feedback was sent to another service.';
+          // Capture the visible intent before awaiting another tab's write.
+          const desiredPressed = button.getAttribute('aria-pressed') !== 'true';
+          const save = () => {
+            // Another tab may have changed this browser-local state since render.
+            const current = readFeedback(localStorage.getItem(FEEDBACK_KEY));
+            const row = current.entries[card.videoId] ?? { watched: false, rating: 'none' };
+            const currentPressed = action === 'watched' ? row.watched : row.rating === action;
+            // Two matching marks are not an undo; a stale undo must not clear
+            // a different newer rating. Apply only the selected visible intent.
+            const next = desiredPressed === currentPressed ? current : changeFeedback(current, card.videoId, action);
+            if (next !== current) localStorage.setItem(FEEDBACK_KEY,JSON.stringify(next));
+            feedback = next; syncVisibleFeedback();
+            feedbackStatus.textContent = next !== current
+              ? 'Saved privately in this browser. No feedback was sent to another service.'
+              : 'Feedback already matches your selection. Nothing was sent.';
+          };
+          // Serialize simultaneous explicit changes where Web Locks is available.
+          if (navigator.locks?.request) await navigator.locks.request(FEEDBACK_KEY, save);
+          else save();
         } catch { feedbackStatus.textContent = 'Feedback could not be saved; your previous selection is unchanged.'; }
       });
       buttons.push([action,button]); controls.append(button);
     }
+    visibleFeedbackSyncs.push(syncButtons);
     syncButtons(); article.append(controls);
     fragment.append(article);
   }
@@ -95,6 +117,15 @@ for (const button of buttonList) button.addEventListener('click', () => {
   render();
 });
 search.addEventListener('input', render);
+window.addEventListener('storage', event => {
+  if (event.key !== FEEDBACK_KEY && event.key !== null) return;
+  try {
+    if (event.storageArea !== localStorage) return;
+    feedback = readFeedback(localStorage.getItem(FEEDBACK_KEY));
+    syncVisibleFeedback();
+    feedbackStatus.textContent = 'Feedback updated from another tab in this browser. Nothing was sent.';
+  } catch { feedbackStatus.textContent = 'Browser storage is unavailable. Feedback cannot be saved here.'; }
+});
 
 try {
   const response = await fetch(new URL('./cards.json', import.meta.url), { credentials: 'same-origin', redirect: 'error' });
