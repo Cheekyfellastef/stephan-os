@@ -105,13 +105,82 @@ async function exactHeadSource(repository, path, sourceHead) {
   });
 }
 
-async function exactReconciliationLineage(repository, sourceHead, baseSha) {
+// This extra Git metadata collection is only for the exact #3984 successor.
+// No mutation or caller-provided URL. Other specialist profiles keep old reads.
+// Walk only the fixed public shared/agents tree path; no recursive inventory.
+// Collect exactly the two intended source/test entries, not sibling data.
+async function exactAutoReply3984Modes(owner,repo,treeSha) {
+  function pick(tree,name,type,mode) {
+    if(!Array.isArray(tree?.tree)||tree.truncated!==false)throw Error('Exact AutoReply tree unavailable.');
+    const matches=tree.tree.filter(entry=>entry?.path===name);
+    if(matches.length!==1||matches[0].type!==type||matches[0].mode!==mode||!SHA.test(text(matches[0].sha)))
+      throw Error('Exact AutoReply tree entry unavailable.');
+    return matches[0];
+  }
+  async function readTree(sha) {
+    if(!SHA.test(sha))throw Error('Exact AutoReply tree identity unavailable.');
+    const tree=await githubJson(`/repos/${owner}/${repo}/git/trees/${sha}`,2*1024*1024);
+    if(tree?.sha!==sha||tree.truncated!==false||!Array.isArray(tree.tree)||tree.tree.length>4000)
+      throw Error('Exact AutoReply tree metadata unavailable.');
+    return tree;
+  }
+  const root=await readTree(treeSha);
+  const shared=await readTree(pick(root,'shared','tree','040000').sha);
+  const agents=await readTree(pick(shared,'agents','tree','040000').sha);
+  return Object.freeze(['openclawAutoReplyIntegrationV1.mjs','openclawAutoReplyIntegrationV1.test.mjs'].map(name=>{
+    const entry=pick(agents,name,'blob','100644');
+    return Object.freeze({path:'shared/agents/'+name,mode:entry.mode,type:entry.type,sha:entry.sha});
+  }));
+}
+async function exactAutoReply3984Lineage(owner, repo, sourceHead, baseSha, sourceCommit, comparison) {
+  const originalHead='c6b91a3b24078036d0ee0e1c67ff7b4bbd7aeb16';
+  const [original,policyBase]=await Promise.all([
+    githubJson(`/repos/${owner}/${repo}/git/commits/${originalHead}`,65_536),
+    githubJson(`/repos/${owner}/${repo}/git/commits/${encodeURIComponent(baseSha)}`,65_536),
+  ]);
+  const parentsOf=commit=>Array.isArray(commit?.parents)?commit.parents.map(parent=>text(parent?.sha).toLowerCase()):[];
+  const policyBaseParents=parentsOf(policyBase);
+  if(policyBaseParents.length!==1||!SHA.test(policyBaseParents[0]))throw new Error('Exact AutoReply policy predecessor is unavailable.');
+  const prior=policyBaseParents[0];
+  const [sourceModes,baseModes]=await Promise.all([
+    exactAutoReply3984Modes(owner,repo,text(sourceCommit?.tree?.sha).toLowerCase()),
+    exactAutoReply3984Modes(owner,repo,text(policyBase?.tree?.sha).toLowerCase()),
+  ]);
+  const baseSources=await Promise.all([
+    'shared/agents/openclawAutoReplyIntegrationV1.mjs',
+    'shared/agents/openclawAutoReplyIntegrationV1.test.mjs',
+  ].map(path=>exactHeadSource(owner+'/'+repo,path,baseSha)));
+  const policyComparison=await githubJson(
+    `/repos/${owner}/${repo}/compare/${encodeURIComponent(prior)}...${encodeURIComponent(baseSha)}`,2*1024*1024);
+  const filesOf=value=>Array.isArray(value?.files)?value.files.map(f=>Object.freeze({
+    filename:f.filename,status:f.status,sha:typeof f.sha==='string'?f.sha.toLowerCase():'',
+  })):[];
+  const commitsOf=value=>Array.isArray(value?.commits)?value.commits.map(c=>text(c?.sha).toLowerCase()):[];
+  return Object.freeze({
+    schemaVersion:'stephanos.openclaw-auto-reply-pr3984-lineage.v1',
+    originalHead:text(original?.sha).toLowerCase(),originalTree:text(original?.tree?.sha).toLowerCase(),
+    originalParents:Object.freeze(parentsOf(original)),
+    sourceHead:text(sourceCommit?.sha).toLowerCase(),sourceTreeSha:text(sourceCommit?.tree?.sha).toLowerCase(),
+    policyBaseSha:text(policyBase?.sha).toLowerCase(),policyBaseTreeSha:text(policyBase?.tree?.sha).toLowerCase(),
+    policyPriorBaseSha:prior,policyBaseParents:Object.freeze(policyBaseParents),
+    sourceModes,baseModes,baseSources:Object.freeze(baseSources),sourceFiles:Object.freeze(filesOf(comparison)),sourceComparisonCommitShas:Object.freeze(commitsOf(comparison)),
+    policyComparison:Object.freeze({
+      status:text(policyComparison?.status).toLowerCase(),aheadBy:policyComparison?.ahead_by,behindBy:policyComparison?.behind_by,
+      baseCommitSha:text(policyComparison?.base_commit?.sha).toLowerCase(),
+      mergeBaseCommitSha:text(policyComparison?.merge_base_commit?.sha).toLowerCase(),
+      commitShas:Object.freeze(commitsOf(policyComparison)),files:Object.freeze(filesOf(policyComparison)),
+    }),
+  });
+}
+
+async function exactReconciliationLineage(repository, sourceHead, baseSha, exact3984 = false) {
   const [owner, repo] = repository.split('/');
   const liveMainBefore = await githubJson(`/repos/${owner}/${repo}/git/ref/heads/main`, 65_536);
   const [sourceCommit, comparison] = await Promise.all([
     githubJson(`/repos/${owner}/${repo}/git/commits/${encodeURIComponent(sourceHead)}`, 65_536),
     githubJson(`/repos/${owner}/${repo}/compare/${encodeURIComponent(baseSha)}...${encodeURIComponent(sourceHead)}`, 2 * 1024 * 1024),
   ]);
+  const autoReply3984 = exact3984 ? await exactAutoReply3984Lineage(owner, repo, sourceHead, baseSha, sourceCommit, comparison) : null;
   const liveMainAfter = await githubJson(`/repos/${owner}/${repo}/git/ref/heads/main`, 65_536);
   const parents = Array.isArray(sourceCommit?.parents) ? sourceCommit.parents.map((parent) => text(parent?.sha).toLowerCase()) : [];
   return Object.freeze({
@@ -123,6 +192,7 @@ async function exactReconciliationLineage(repository, sourceHead, baseSha) {
     liveMainBeforeSha: text(liveMainBefore?.object?.sha).toLowerCase(),
     liveMainAfterSha: text(liveMainAfter?.object?.sha).toLowerCase(),
     parents: Object.freeze(parents),
+    ...(exact3984 ? { autoReply3984 } : {}),
     comparison: Object.freeze({
       status: text(comparison?.status).toLowerCase(),
       aheadBy: comparison?.ahead_by,
@@ -155,7 +225,11 @@ async function main() {
   if (!fs.existsSync(artifactPath)) process.exit(child.status || 1);
 
   const artifact = validateFindingsArtifact(JSON.parse(fs.readFileSync(artifactPath, 'utf8')));
-  const lineageEvidence = await exactReconciliationLineage(artifact.repository, artifact.sourceHead, artifact.baseSha);
+  const exact3984 = artifact.repository === 'Cheekyfellastef/stephan-os' && artifact.prNumber === 3984
+    && artifact.branch === 'fix/1506-auto-reply-own-data-identity-20270101';
+  const lineageEvidence = exact3984
+    ? await exactReconciliationLineage(artifact.repository, artifact.sourceHead, artifact.baseSha, true)
+    : await exactReconciliationLineage(artifact.repository, artifact.sourceHead, artifact.baseSha);
   const probe = analyzeOpenClawBuilderProviderSpecialistReviewV1({
     repository: artifact.repository,
     prNumber: artifact.prNumber,
