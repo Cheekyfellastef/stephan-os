@@ -139,7 +139,7 @@ test('same-parent rename remains a move gap and corrects retained false parity w
   const current = classifyRemoteCommanderCapabilityObservation(remote('move-file'));
   assert.equal(current.state, 'BUILDABLE_GAP');
   assert.equal(current.partialSovereignEquivalent, 'move_file');
-  assert.equal(current.partialScope, 'SAME_PARENT_REGULAR_FILE_RENAME_NO_REPLACE');
+  assert.equal(current.partialScope, 'SAME_PARENT_RENAME_OR_VERIFIED_SAME_VOLUME_CONTENT_TRANSFER_NO_REPLACE');
   assert.equal(current.atomicContentCasProven, false);
   const retained = buildSovereignCommanderCapabilityParityLedger([], { priorLedger: { capabilities: [{
     capabilityId: 'move-file', state: 'PARITY_PRESENT', sovereignEquivalent: 'move_file',
@@ -148,7 +148,7 @@ test('same-parent rename remains a move gap and corrects retained false parity w
   assert.equal(retained.capabilities[0].state, 'BUILDABLE_GAP');
   assert.equal(retained.capabilities[0].observationCount, 3);
   assert.deepEqual(retained.capabilities[0].missionIds, ['original-move-mission']);
-  assert.equal(retained.capabilities[0].parityGapReason, 'CROSS_DIRECTORY_FILE_MOVE_UNQUALIFIED');
+  assert.equal(retained.capabilities[0].parityGapReason, 'METADATA_PRESERVING_CROSS_DIRECTORY_MOVE_UNQUALIFIED');
   assert.equal(retained.newlyProvenParityCount, 0);
   assert.equal(retained.daemonMayReportGreen, false);
 });

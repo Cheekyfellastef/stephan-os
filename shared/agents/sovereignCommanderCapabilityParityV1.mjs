@@ -51,12 +51,12 @@ export const SOVEREIGN_COMMANDER_PARTIAL_PARITY_GAPS = Object.freeze({
   }),
   'move-file': Object.freeze({
     partialSovereignEquivalent: 'move_file',
-    partialScope: 'SAME_PARENT_REGULAR_FILE_RENAME_NO_REPLACE',
+    partialScope: 'SAME_PARENT_RENAME_OR_VERIFIED_SAME_VOLUME_CONTENT_TRANSFER_NO_REPLACE',
     parityEvidenceScope: 'SOURCE_CATALOG_ONLY',
     runtimeParityProven: false,
     privateTransportRequired: true,
     atomicContentCasProven: false,
-    parityGapReason: 'CROSS_DIRECTORY_FILE_MOVE_UNQUALIFIED',
+    parityGapReason: 'METADATA_PRESERVING_CROSS_DIRECTORY_MOVE_UNQUALIFIED',
   }),
   ...Object.fromEntries([
     ['start-process', 'start_process'],

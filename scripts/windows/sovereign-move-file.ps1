@@ -26,7 +26,11 @@ try {
     $raw = $builder.ToString()
     $request = $raw | ConvertFrom-Json
     $keys = @($request.PSObject.Properties.Name)
-    if ($keys.Count -ne 4 -or 'source' -cnotin $keys -or 'destination' -cnotin $keys -or
+    $transfer = $keys -ccontains 'verifiedContentTransfer'
+    if ($transfer -and ($request.verifiedContentTransfer -isnot [bool] -or !$request.verifiedContentTransfer)) {
+        throw 'SOVEREIGN_MOVE_REQUEST_INVALID'
+    }
+    if ($keys.Count -ne (4 + [int]$transfer) -or 'source' -cnotin $keys -or 'destination' -cnotin $keys -or
         'expectedSha256' -cnotin $keys -or 'nativeSource' -cnotin $keys -or
         $request.source -isnot [string] -or $request.destination -isnot [string] -or
         $request.expectedSha256 -isnot [string] -or $request.nativeSource -isnot [string]) {
@@ -35,11 +39,11 @@ try {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $nativeHash = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($request.nativeSource)))).Replace('-','').ToLowerInvariant() }
     finally { $sha.Dispose() }
-    if ($nativeHash -cne 'c0980126d050631d9788ceeee2631ecb78f0c4780c52baee6f9bb90f6c287bbf') {
+    if ($nativeHash -cne '589e7593a274811102d788f137a3953c497ce266e7ac30de8e07663a22ee15b9') {
         throw 'SOVEREIGN_MOVE_SOURCE_MISMATCH'
     }
     Add-Type -TypeDefinition $request.nativeSource
-    $scope = New-Object SovereignFileMoveV1 -ArgumentList $request.source, $request.destination, $request.expectedSha256
+    $scope = New-Object SovereignFileMoveV1 -ArgumentList $request.source, $request.destination, $request.expectedSha256, $transfer
     $scope.Move() | ConvertTo-Json -Compress -Depth 5
 } catch {
     $cause = $_.Exception

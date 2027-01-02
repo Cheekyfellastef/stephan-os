@@ -236,7 +236,7 @@ test('content-copy source scope cannot be reported as full move parity or instal
   const move = classifyRemoteCommanderCapabilityObservation(event('move-file'));
   assert.equal(move.state, 'BUILDABLE_GAP');
   assert.equal(move.partialSovereignEquivalent, 'move_file');
-  assert.equal(move.parityGapReason, 'CROSS_DIRECTORY_FILE_MOVE_UNQUALIFIED');
+  assert.equal(move.parityGapReason, 'METADATA_PRESERVING_CROSS_DIRECTORY_MOVE_UNQUALIFIED');
 });
 
 test('file hash supplies a private bounded observation with no mutation or content authority', async () => {

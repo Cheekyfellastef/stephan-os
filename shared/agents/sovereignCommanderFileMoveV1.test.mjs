@@ -143,3 +143,41 @@ test('an unexpected native-adapter exception cannot be presented as a proven non
     assert.equal(calls, 1);
   } finally { await handler.close(); }
 });
+
+test('only a private authenticated call can select verified content transfer', async () => {
+  const transfer = { ...args, destination: 'C:\\archive\\old.txt', verifiedContentTransfer: true };
+  const seen = [];
+  const { handler, listed } = await ready({ fileMoveExecutor: async captured => {
+    seen.push(captured); return { ok: true, mutationState: 'MOVED' };
+  } });
+  try {
+    assert.equal(listed.tools.find(t => t.name === 'move_file').inputSchema.properties.verifiedContentTransfer.const, true);
+    assert.equal((await call(handler, 'move_file', transfer, { ...http, transportAuthenticated: false })).isError, true);
+    assert.equal((await call(handler, 'move_file', { ...transfer, verifiedContentTransfer: 'true' })).isError, true);
+    assert.equal((await call(handler, 'move_file', transfer)).isError, false);
+    assert.deepEqual(seen, [transfer]);
+  } finally { await handler.close(); }
+});
+
+test('private Windows handler transfers an inert launcher fixture with a verified receipt',
+  { skip: process.platform !== 'win32' }, async () => {
+    const { mkdtemp, mkdir, writeFile, readFile, lstat, rm } = await import('node:fs/promises');
+    const { homedir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { createHash } = await import('node:crypto');
+    const { handler } = await ready();
+    const root = await mkdtemp(join(homedir(), 'sovereign-transfer-proof-'));
+    try {
+      const output = join(root, 'Archive'); await mkdir(output);
+      const source = join(root, 'Launcher.lnk'), destination = join(output, 'Launcher.lnk');
+      const data = Buffer.from('inert fixture'); await writeFile(source, data);
+      const expectedSha256 = createHash('sha256').update(data).digest('hex');
+      const response = await call(handler, 'move_file', { source, destination, expectedSha256, verifiedContentTransfer: true });
+      assert.equal(response.isError, false);
+      const proof = value(response);
+      assert.equal(proof.atomicRename, false); assert.equal(proof.sourceAbsent, true);
+      assert.equal(proof.sha256, expectedSha256); assert.equal(proof.metadataPreserved, false);
+      assert.deepEqual(await readFile(destination), data);
+      await assert.rejects(lstat(source), { code: 'ENOENT' });
+    } finally { await handler.close(); await rm(root, { recursive: true, force: true }); }
+  });

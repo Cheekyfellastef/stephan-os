@@ -232,11 +232,12 @@ const TOOLS = Object.freeze([
   },
   {
     name: 'move_file',
-    title: 'Rename one file within its current folder',
-    description: 'Rename one regular local NTFS file within the same physical parent without replacing any destination. Requires exact source, destination and expectedSha256. The hash is a bounded pre/post observation, not atomic content CAS; writable-mapping exclusion is unproven. Cross-directory moves are refused. An uncertain result does not authorize a retry.',
+    title: 'Rename or transfer one regular NTFS file without replacement',
+    description: 'Default: same-folder rename. For different folders on the same fixed NTFS volume, require verifiedContentTransfer:true and identical filename. Content transfer creates a new file, flushes and verifies it, then retires the source. Not atomic. Does not preserve ACLs, timestamps or metadata. Extra streams refused. Requires exact paths and expectedSha256, max 8 MiB. Hash checks are bounded observations, not mapped-writer exclusion. On uncertainty inspect both paths, never retry automatically.',
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['source', 'destination', 'expectedSha256'],
       properties: {
+        verifiedContentTransfer: { type: 'boolean', const: true },
         source: { type: 'string', minLength: 1, maxLength: 1024 },
         destination: { type: 'string', minLength: 1, maxLength: 1024 },
         expectedSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },

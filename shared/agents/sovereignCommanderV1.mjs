@@ -130,7 +130,7 @@ function pathWithin(root, candidate) {
 const PRIVATE_SESSION_ARGUMENTS = Object.freeze({
   SUBMIT_FEEDBACK: ['category', 'operation', 'message'],
   WRITE_PDF: ['path', 'pages'],
-  MOVE_FILE: ['source', 'destination', 'expectedSha256'],
+  MOVE_FILE: ['source', 'destination', 'expectedSha256', 'verifiedContentTransfer'],
   COPY_FILE_CONTENT: ['source', 'destination', 'expectedSha256'],
   GET_FILE_HASH: ['path'],
   SET_CONFIG_VALUE: ['key', 'value', 'expectedRevision'],
