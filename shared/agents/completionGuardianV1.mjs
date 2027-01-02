@@ -113,6 +113,8 @@ export function classifyCompletionMission(mission = {}, options = {}) {
     return COMPLETION_GUARDIAN_STATE.EXTERNAL_BLOCKED;
   }
   if (phase === 'BLOCKED') return COMPLETION_GUARDIAN_STATE.ORPHANED_REPAIR_REQUIRED;
+  // A terminal label without its required proof is not active execution.
+  if (phase === 'COMPLETE') return COMPLETION_GUARDIAN_STATE.PROOF_PENDING;
   if (['VERIFY', 'OPEN_PULL_REQUEST', 'WAIT_FOR_CHECKS', 'LOCAL_DEPLOYMENT'].includes(phase)
     || mission?.pullRequest?.merged === true) return COMPLETION_GUARDIAN_STATE.PROOF_PENDING;
   // A scheduled agent phase is not a worker pickup. Do not publish another
