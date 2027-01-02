@@ -259,7 +259,8 @@ export function evaluateProviderIndependenceAdmissionV1(input = {}) {
     && routes.length <= 32
     && retiringRouteIds !== null;
 
-  if (!identityValid || routes.some((route) => !validRoute(route))) {
+  if (!identityValid || routes.some((route) => !validRoute(route))
+    || new Set(routes.map(route => text(route.routeId, 181))).size !== routes.length) {
     return result(base, PROVIDER_INDEPENDENCE_VERDICT.BLOCK_PROVIDER_DEPENDENCY_AMBIGUOUS, ['provider-dependency-or-parity-evidence-invalid']);
   }
 

@@ -374,3 +374,20 @@ test('raw voice remains context only and cannot grant mutation authority', () =>
   const widened = validateSpatialBuildOrder(buildOrder({ allowedOperations: ['VOICE_EXECUTE'] }));
   assert.equal(widened.valid, false);
 });
+
+test('explicit frame-time budgets require a positive finite primitive duration without constraining other policy budgets', () => {
+  for (const value of [0, -0, -1, false, true, '8.5', 'event-driven', '', null, {}, [], NaN, Infinity]) {
+    const result = validateSpatialBuildOrder(buildOrder({ performanceBudget: { frameTimeMs: value } }));
+    assert.equal(result.valid, false, `invalid frame budget: ${typeof value}`);
+  }
+  for (const value of [8, 8.5, 9, 11.1, 1000 / 90, 16.667]) {
+    const result = validateSpatialBuildOrder(buildOrder({ performanceBudget: { frameTimeMs: value } }));
+    assert.equal(result.valid, true, result.errors.join(', '));
+  }
+  assert.equal(validateSpatialBuildOrder(buildOrder({ performanceBudget: {
+    maxTriangles: 5000, maxTextureMb: 8, lod0Count: 1, profile: 'draft-only', adaptive: false,
+  }})).valid, true);
+  assert.equal(validateSpatialBuildOrder(buildOrder({ comfortBudget: {
+    flashingForbidden: true, maxAngularMotionDegPerSec: 0,
+  }})).valid, true);
+});

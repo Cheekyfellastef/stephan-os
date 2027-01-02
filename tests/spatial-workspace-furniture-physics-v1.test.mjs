@@ -70,7 +70,8 @@ test('every extreme translation keeps real table and 0–90 degree keyboard soli
     }
   }
   // Boundaries come from the physical table rim and foot, not its spawn point.
-  vec(FURNITURE_MOVEMENT_BOUNDS.table.flat(),[-3.75,3.75,0,2.312,-3.08,4.48]);
+  vec(FURNITURE_MOVEMENT_BOUNDS.table.flat(),[HOLODECK_TABLE.halfWidth-HOLODECK_ROOM.halfWidth,HOLODECK_ROOM.halfWidth-HOLODECK_TABLE.halfWidth,
+    0,2.312,HOLODECK_ROOM.frontZ-HOLODECK_TABLE.center[2]+HOLODECK_TABLE.halfDepth,4.48]);
 });
 
 test('legacy below-floor poses clamp independently without erasing the other saved furniture',()=>{
@@ -406,7 +407,7 @@ test('recall validates both cube sizes against the occupied floor beneath a ceil
 
 test('rejected reset and restore preserve the complete valid rotated held pose rather than dropping or invalidating it',()=>{
   let blocked=false;
-  const obstacle=boxSolid([-5,0,-6],[5,1.3,3]);
+  const obstacle=boxSolid([-HOLODECK_ROOM.halfWidth,0,HOLODECK_ROOM.frontZ],[HOLODECK_ROOM.halfWidth,1.3,HOLODECK_ROOM.backZ]);
   const body=createHolodeckCubePhysics({extraSolids:()=>blocked?[obstacle]:[]});
   body.grab('quest:left');body.moveHeld([3,2,1],[0,Math.sin(.4),0,Math.cos(.4)]);
   const before=body.getState();blocked=true;
@@ -417,7 +418,7 @@ test('rejected reset and restore preserve the complete valid rotated held pose r
 
 test('a controller keeps ownership after a rejected reset and can still release its cube normally',()=>{
   let blocked=false;
-  const body=createHolodeckCubePhysics({extraSolids:()=>blocked?[boxSolid([-5,0,-6],[5,1.3,3])]:[]});
+  const body=createHolodeckCubePhysics({extraSolids:()=>blocked?[boxSolid([-HOLODECK_ROOM.halfWidth,0,HOLODECK_ROOM.frontZ],[HOLODECK_ROOM.halfWidth,1.3,HOLODECK_ROOM.backZ])]:[]});
   const scene={getStates:()=>[body.getState()],getBody:()=>body,
     advance:seconds=>[body.advance(seconds)],checkpoint(){},stop(){}};
   const interaction=createHolodeckCubeInteraction({scene});

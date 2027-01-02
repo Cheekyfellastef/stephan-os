@@ -6,6 +6,37 @@
 
 const FLYWHEEL_STORE_KEY = 'stephanos_flywheel_observations';
 const PATTERN_THRESHOLD = 3; // Repeat X times before flagging as pattern
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const safeCount = value => Number.isSafeInteger(value) && value >= 0;
+const safeDuration = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const safeNumberMap = (value, validEntry) => value == null || (isRecord(value)
+  && Object.values(value).every(validEntry) && validEntry(Object.values(value).reduce((sum, entry) => sum + entry, 0)));
+const safeObservation = row => isRecord(row)
+  && typeof row.timestamp === 'string' && Number.isFinite(Date.parse(row.timestamp))
+  && (row.recentActions == null || (Array.isArray(row.recentActions)
+    && row.recentActions.every(action => isRecord(action) && typeof action.type === 'string')));
+const nonemptyString = value => typeof value === 'string' && value.trim().length > 0;
+const safePattern = row => isRecord(row) && nonemptyString(row.type)
+  && typeof row.severity === 'string' && typeof row.description === 'string'
+  && (row.items == null || Array.isArray(row.items))
+  && (row.suggestions == null || (Array.isArray(row.suggestions) && row.suggestions.every(value => typeof value === 'string')));
+const safeSuggestion = row => isRecord(row) && nonemptyString(row.id)
+  && typeof row.description === 'string';
+const safeSnapshot = data => isRecord(data) && isRecord(data.observations)
+  && Object.values(data.observations).every(rows => Array.isArray(rows) && rows.every(safeObservation))
+  && Array.isArray(data.patterns) && data.patterns.every(safePattern)
+  && Array.isArray(data.suggestions) && data.suggestions.every(safeSuggestion)
+  && new Set(data.suggestions.map(row => row.id)).size === data.suggestions.length
+  && safeNumberMap(data._fileEditCounts, safeCount) && safeNumberMap(data._timeByArea, safeDuration);
+
+function safeIncrement(map, key, increment, validEntry) {
+  let total = 0;
+  for (const value of map?.values() || []) {
+    if (!validEntry(value)) return false;
+    total += value;
+  }
+  return validEntry(total + increment) && validEntry((map?.get(key) || 0) + increment);
+}
 
 export class FlywheelLearningEngine {
   constructor() {
@@ -63,6 +94,13 @@ export class FlywheelLearningEngine {
    * Record a specific action for tracking
    */
   recordAction(actionType, context = {}) {
+    if (typeof actionType !== 'string') return;
+    // Validate and detach the context before creating or mutating an observation.
+    // JSON is the persisted format; cyclic or unencodable inputs
+    // must not invalidate the existing snapshot.
+    try {
+      context = JSON.parse(JSON.stringify(context));
+    } catch { return; }
     const now = Date.now();
     let lastObservation = this._getLastObservation();
 
@@ -91,6 +129,8 @@ export class FlywheelLearningEngine {
    * Track file edit activity
    */
   trackFileEdit(filePath, editType = 'modify') {
+    if (typeof filePath !== 'string' || typeof editType !== 'string'
+        || !safeIncrement(this._fileEditCounts, filePath, 1, safeCount)) return;
     // Count edits per file
     if (!this._fileEditCounts) {
       this._fileEditCounts = new Map();
@@ -105,6 +145,8 @@ export class FlywheelLearningEngine {
    * Track time spent in different areas/tools
    */
   trackTimeSpent(areaName, durationMs) {
+    if (typeof areaName !== 'string' || !safeDuration(durationMs)
+        || !safeIncrement(this._timeByArea, areaName, durationMs, safeDuration)) return;
     if (!this._timeByArea) {
       this._timeByArea = new Map();
     }
@@ -248,6 +290,7 @@ export class FlywheelLearningEngine {
    * Mark a suggestion as implemented (tracks progress)
    */
   markSuggestionImplemented(suggestionId) {
+    if (!nonemptyString(suggestionId)) return false;
     const suggestion = this.suggestions.find(s => s.id === suggestionId);
     if (suggestion) {
       suggestion.implemented = true;
@@ -399,7 +442,7 @@ export class FlywheelLearningEngine {
       time_sink: 'Automate Time-Consuming Tasks',
       repetitive_workflow: 'Create Automation for Repeated Actions'
     };
-    return titles[pattern.type] || 'Improve Workflow Efficiency';
+    return Object.hasOwn(titles,pattern.type) ? titles[pattern.type] : 'Improve Workflow Efficiency';
   }
 
   _estimateImpact(pattern) {
@@ -437,28 +480,35 @@ export class FlywheelLearningEngine {
    * Load from storage
    */
   loadFromStorage() {
+    this.storageLoadState = 'UNAVAILABLE';
+    this._expectedStoredRaw = undefined;
     try {
       const saved = localStorage.getItem(FLYWHEEL_STORE_KEY);
-      if (saved) {
-        const data = JSON.parse(saved);
-
-        // Restore observations
-        Object.entries(data.observations || {}).forEach(([sessionId, obs]) => {
-          this.observations.set(sessionId, obs);
-        });
-
-        // Restore patterns and suggestions
-        this.patterns = data.patterns || [];
-        this.suggestions = data.suggestions || [];
-
-        // Restore tracking maps
-        if (data._fileEditCounts) {
-          this._fileEditCounts = new Map(Object.entries(data._fileEditCounts));
-        }
-        if (data._timeByArea) {
-          this._timeByArea = new Map(Object.entries(data._timeByArea));
-        }
+      if (saved === null) {
+        // A successful explicit reload of an empty store must not resurrect
+        // stale in-memory observations or counters from an earlier snapshot.
+        this.observations = new Map();
+        this.patterns = [];
+        this.suggestions = [];
+        this._fileEditCounts = undefined;
+        this._timeByArea = undefined;
+        this._expectedStoredRaw = null;
+        this.storageLoadState = 'READABLE';
+        return;
       }
+      const data = JSON.parse(saved);
+      // Validate the complete snapshot before adopting any state.
+      if (!safeSnapshot(data)) return;
+
+      this.observations = new Map(Object.entries(data.observations));
+      this.patterns = data.patterns;
+      this.suggestions = data.suggestions;
+      // Adopt the recovered snapshot as a whole, never blend unsaved
+      // provisional counters with the previously retained action history.
+      this._fileEditCounts = data._fileEditCounts == null ? undefined : new Map(Object.entries(data._fileEditCounts));
+      this._timeByArea = data._timeByArea == null ? undefined : new Map(Object.entries(data._timeByArea));
+      this._expectedStoredRaw = saved;
+      this.storageLoadState = 'READABLE';
     } catch (e) {
       console.warn('[Flywheel] Failed to load from storage:', e);
     }
@@ -468,6 +518,9 @@ export class FlywheelLearningEngine {
    * Save to storage
    */
   saveToStorage() {
+    // Never replace unreadable browser-local evidence with partial/in-memory
+    // state. A subsequent successful load can resume ordinary persistence.
+    if (this.storageLoadState !== 'READABLE') return;
     try {
       const data = {
         observations: Object.fromEntries(this.observations),
@@ -478,7 +531,28 @@ export class FlywheelLearningEngine {
         lastSaved: new Date().toISOString()
       };
 
-      localStorage.setItem(FLYWHEEL_STORE_KEY, JSON.stringify(data));
+      let candidateRaw;
+      try {
+        candidateRaw = JSON.stringify(data);
+        if (!safeSnapshot(JSON.parse(candidateRaw))) throw new Error('Invalid learning snapshot');
+      } catch (error) {
+        this.storageLoadState = 'UNAVAILABLE';
+        throw error;
+      }
+      // This detects an observed intervening update, not an atomic CAS. A
+      // writer that races between getItem and setItem is outside its guarantee.
+      let currentRaw;
+      try { currentRaw = localStorage.getItem(FLYWHEEL_STORE_KEY); }
+      catch (error) {
+        this.storageLoadState = 'UNAVAILABLE';
+        throw error;
+      }
+      if (currentRaw !== this._expectedStoredRaw) {
+        this.storageLoadState = 'UNAVAILABLE';
+        return;
+      }
+      localStorage.setItem(FLYWHEEL_STORE_KEY, candidateRaw);
+      this._expectedStoredRaw = candidateRaw;
     } catch (e) {
       console.warn('[Flywheel] Failed to save to storage:', e);
     }

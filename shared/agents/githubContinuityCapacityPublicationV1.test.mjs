@@ -1,3 +1,4 @@
+import { projectGoalBuildConveyorOverviewV1 } from './goalBuildConveyorOverviewV1.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { access, mkdtemp, readFile, readdir } from 'node:fs/promises';
@@ -149,6 +150,22 @@ test('Forge publication preserves the legacy aggregate and independently retains
 
   const legacy = JSON.parse(await readFile(join(root, 'status', 'foundry-forge-build-capacity-current.json'), 'utf8'));
   assert.equal(legacy.capacityReceipt.workerId, second.workerId);
+
+  const fleet = (...statusRecords) => projectGoalBuildConveyorOverviewV1({}, {
+    nowMs: Date.parse(NOW), statusRecords,
+  }).octopusFleet;
+  const both = fleet(firstScoped, secondScoped, legacy);
+  assert.equal(both.capacityBuilderCount, 2);
+  assert.ok(both.capacityBuilders.every(builder => builder.physicalBuildProven === false));
+  assert.equal(fleet(firstScoped, secondScoped).capacityBuilderCount, 2);
+  assert.equal(fleet(legacy).capacityBuilderCount, 1);
+  for (const invalid of [
+    { ...firstScoped, statusId: secondScoped.statusId },
+    { ...firstScoped, statusId: 'foundry-forge-worker-capacity-' + 'a'.repeat(24) },
+    { ...firstScoped, statusId: legacy.statusId },
+    { ...firstScoped, workerScopedCapacity: false },
+    { ...firstScoped, participantId: second.workerId },
+  ]) assert.equal(fleet(invalid).capacityBuilderCount, 0);
 });
 
 test('same Forge worker deterministically overwrites only its own scoped slot instead of manufacturing width', async () => {

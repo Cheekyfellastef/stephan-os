@@ -33,7 +33,7 @@ import {
   projectSovereignRepairBeaconFacts,
   projectSovereignRepairContinuity,
   projectSovereignCommanderBeaconFacts,
-  projectMailboxGuardBeaconFacts,
+  projectMailboxGuardBeaconFacts, projectDreamSummary,
   readSovereignRepairCycleTail,
   mirrorBattleBridgeCompleteStateToSharedWorkspace,
 } from './battle-bridge-outbound-health-beacon.mjs';
@@ -1617,7 +1617,7 @@ test('complete sovereign local telemetry is saved before an external publication
       projectPublicGoalGateObservatoryV1: () => ({}),
       readCommissionedGateLedger: () => null,
       projectSovereignRepairContinuity, readSovereignRepairCycleTail, projectSovereignCommanderBeaconFacts,
-      projectMailboxGuardBeaconFacts,
+      projectMailboxGuardBeaconFacts, projectDreamSummary,
       options: {
         env: { USERPROFILE: root, STEPHANOS_SHARED_AGENT_WORKSPACE: workspace },
         mirror: mirrorBattleBridgeCompleteStateToSharedWorkspace,
@@ -1638,4 +1638,141 @@ test('complete sovereign local telemetry is saved before an external publication
       + '\nrunBattleBridgeOutboundHealthBeacon(options)', context), /GITHUB_UNAVAILABLE_TEST/);
     assert.equal(JSON.parse(readFileSync(join(workspace, 'status', 'battle-bridge-complete-state-current.json'), 'utf8')).sourceHead, HEAD);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Dream Bubble reports only fresh counts for this revision without private text', () => {
+  const now = Date.now();
+  const value = { head: HEAD, at: now, state: 'SAVED', saved: 2, matching: 1, latest: now, title: 'private' };
+  assert.deepEqual(projectDreamSummary(value,HEAD,now), { state:'SAVED',
+    observedAtUtc:new Date(now).toISOString(), recentProcedural:2,
+    currentHeadCount:1, latestSavedUtc:new Date(now).toISOString() });
+  for (const change of [{head:'wrong'}, {state:'private'}, {at:now+1}, {at:now-3600000}])
+    assert.equal(projectDreamSummary({...value,...change},HEAD,now),null);
+});
+
+test('procedural and model evidence remain distinct',()=>{
+  const at=Date.now();
+  const v={head:HEAD,at,state:'SAVED',saved:4,matching:2,local:3,localMatching:1,latest:at};
+  const r=projectDreamSummary(v,HEAD,at);
+  assert.equal(r.recentProcedural,1);
+  assert.equal(r.currentHeadLocalTrigram,1);
+  assert.equal(r.recentLocalTrigram,3);
+  assert.equal(projectDreamSummary({...v,localMatching:4},HEAD,at),null);
+});
+
+test('idle holds show all-time totals, stale totals never certify a live save',()=>{
+  const at=Date.now();
+  const v={head:HEAD,at,state:'CPU',saved:48,matching:0,local:48,localMatching:0,total:80,totalLocal:76,lastLocal:at-1,idea:'private'};
+  const r=projectDreamSummary(v,HEAD,at);
+  assert.equal(r.totalIdeas,80);
+  assert.equal(r.totalProcedural,4);
+  assert.equal(r.currentHeadLocalTrigram,0);
+  assert.equal(r.idea,undefined);
+  for (const old of [projectDreamSummary(v,HEAD,at+3600000),projectDreamSummary(v,'f'.repeat(40),at)]) {
+    assert.equal(old.state,'HISTORICAL');
+    assert.equal(old.totalLocalTrigram,76);
+    assert.equal(old.currentHeadLocalTrigram,undefined);
+  }
+});
+
+test('journal read errors retain only the dated tally, never fresh model proof',()=>{
+  const at=Date.now();
+  const countAt=at-7200000;
+  const prior={head:HEAD,at,state:'JOURNAL',total:90,totalLocal:82,countAt,lastLocal:countAt-1};
+  const result=projectDreamSummary(prior,HEAD,at);
+  assert.equal(result.countsObservedUtc,new Date(countAt).toISOString());
+  assert.equal(result.totalLocalTrigram,82);
+  assert.equal(result.currentHeadLocalTrigram,undefined);
+  for(const change of [{totalLocal:91},{countAt:at+1},{total:-1},{total:1.25}])
+    assert.equal(projectDreamSummary({...prior,...change},HEAD,at).totalIdeas,undefined);
+});
+
+test('CPU hold diagnostics publish only closed metrics',()=>{
+  const at=Date.now(),stats={samples:16,quietSamples:3,minMean:18,minPeak:44,observations:2,inventoryHold:'private',text:'private'};
+  const value={state:'CPU',head:HEAD,at,stats};
+  const r=projectDreamSummary(value,HEAD,at);
+  assert.equal(r.cpuSamples,16);
+  assert.equal(r.quietSamples,3);
+  assert.equal(JSON.stringify(r).includes('private'),false);
+  stats.observations=3;
+  assert.equal(projectDreamSummary(value,HEAD,at).cpuSamples,undefined);
+});
+
+test('materially future-dated generic recurring surfaces retain diagnostic state but no proof fields', () => {
+  const now = Date.parse('2027-01-01T12:00:00.000Z');
+  const generic = { githubSync: 180_000, ignition: 300_000, battleBridge: 300_000,
+    recoveryMesh: 180_000, mailbox: 420_000 };
+  for (const [id, staleAfterMs] of Object.entries(generic)) {
+    const spec = { id, staleAfterMs };
+    const record = { classification: 'READY', sourceHead: HEAD, builtHead: HEAD, servedHead: HEAD,
+      runtimeHead: HEAD, services: { backend: { ready: true, state: 'READY', sourceHead: HEAD } },
+      dirtClassification: { trackedSourceCount: 0, blocksSync: false },
+      housekeeper: { state: 'READY', sourceHead: HEAD, completedAt: new Date(now).toISOString() } };
+    for (const delta of [60_001, 3_600_000, 86_400_000]) {
+      const observedAtUtc = new Date(now + delta).toISOString();
+      const got = projectBeaconStatus({ ...record, observedAtUtc }, spec, now, HEAD);
+      const missing = projectBeaconStatus(null, spec, now, HEAD);
+      assert.deepEqual(got, { ...missing, rawState: 'READY', observedAtUtc, blocker: 'STATUS_FUTURE_DATED' });
+      assert.equal(Object.isFrozen(got), true);
+    }
+    for (const [delta, state] of [[-staleAfterMs - 1, 'STALE'], [-staleAfterMs, 'READY'], [0, 'READY'], [60_000, 'READY']]) {
+      const got = projectBeaconStatus({ ...record, observedAtUtc: new Date(now + delta).toISOString() }, spec, now, HEAD);
+      assert.equal(got.state, state);
+      assert.equal(got.head, HEAD);
+      assert.equal(got.serviceFacts.backend.ready, true);
+      assert.equal(got.dirtFacts.known, true);
+      assert.equal(got.housekeeperFacts.observed, true);
+      assert.equal(got.runtimeHeads.runtimeHead, HEAD);
+    }
+  }
+});
+
+test('generic future-only proof cannot satisfy the aggregate service or runtime question, and mailbox ingress stays independent', () => {
+  const now = new Date('2027-01-01T12:00:00.000Z');
+  const observedAtUtc = new Date(now.getTime() + 60_001).toISOString();
+  const future = { observedAtUtc, sourceHead: HEAD, state: 'READY',
+    builtHead: HEAD, servedHead: HEAD, runtimeHead: HEAD,
+    dirtClassification: { trackedSourceCount: 0, blocksSync: false },
+    housekeeper: { state: 'READY', sourceHead: HEAD, completedAt: observedAtUtc },
+    services: { backend: { ready: true, state: 'READY', sourceHead: HEAD }, 'stephanos-ui': { ready: true, state: 'READY', sourceHead: HEAD } } };
+  for (const ingress of [{ state: 'OBSERVED', blocker: '' },
+    { state: 'BLOCKED_COMMAND_INGRESS_UNOBSERVED', blocker: 'PENDING_EXACT_HEAD_COMMAND_NOT_ACCEPTED' }]) {
+    const got = buildBattleBridgeOutboundBeacon({ sourceHead: HEAD, now,
+      statusRecords: { githubSync: future, battleBridge: future, mailbox: future }, mailboxIngressObservation: ingress });
+    const questions = got.telemetry.executive.questions;
+    for (const name of ['SOURCE_IDENTITY', 'SOURCE_DIRT_AND_HOUSEKEEPER', 'DELIVERY_AND_RUNTIME_HEADS', 'BACKEND_HEALTH', 'UI_HEALTH']) {
+      const q = questions.find(x => x.questionClass === name);
+      assert.ok(q, name);
+      assert.equal(q.answered, false, name);
+    }
+    const mailbox = got.surfaces.find(s => s.id === 'mailbox');
+    assert.equal(mailbox.state, 'UNPROVEN'); assert.equal(mailbox.blocker, 'STATUS_FUTURE_DATED');
+    assert.equal(mailbox.ingressState, ingress.state); assert.equal(mailbox.ingressBlocker, ingress.blocker);
+    assert.equal(got.completeStateAnswerable, false);
+    for (const flag of ['sourceMutationAllowed','taskMutationAllowed','processRestartAllowed','arbitraryShellAllowed','pcRestartAllowed']) assert.equal(got[flag], false);
+    assert.equal(got.telemetry.executive.executionAuthorizedByTelemetry, false);
+  }
+  const fresh = { ...future, observedAtUtc: now.toISOString() };
+  const mixed = buildBattleBridgeOutboundBeacon({ sourceHead: HEAD, now,
+    statusRecords: { githubSync: future, battleBridge: fresh, ignition: future } });
+  const backend = mixed.telemetry.executive.questions.find(q => q.questionClass === 'BACKEND_HEALTH');
+  assert.equal(backend.answered, true);
+});
+
+test('generic future fence leaves specialized post-sync spatial debt and worker proof paths unchanged', () => {
+  const now = Date.parse('2027-01-01T12:00:00.000Z');
+  const observedAtUtc = new Date(now + 60_001).toISOString();
+  const spatial = projectBeaconStatus({ observedAtUtc, classification: 'BLOCKED_REFRESH_FAILED',
+    beforeHead: 'b'.repeat(40), afterHead: HEAD, spatialAdoptionRequired: true,
+    spatialAdoptionPathCount: 1, targetIds: [], resultTargets: [],
+    blocker: 'SPATIAL_RESIDENT_ADOPTION_UNPROVEN',
+  }, { id: 'postSyncRefresh', staleAfterMs: 300_000 }, now, HEAD);
+  assert.equal(spatial.state, 'BLOCKED_SPATIAL_ADOPTION_REQUIRED');
+  assert.equal(spatial.runtimeRefresh.spatialAdoptionRequired, true);
+  assert.equal(spatial.blocker, 'SPATIAL_RESIDENT_ADOPTION_UNPROVEN');
+  const mission = projectBeaconStatus({ observedAtUtc, phase: 'MISSION_WORKER_TICK_PASS', headSha: HEAD },
+    { id: 'missionWorker', staleAfterMs: 180_000 }, now, HEAD);
+  assert.equal(mission.missionWorkerFacts.futureDated, true);
+  assert.equal(mission.missionWorkerFacts.buildingProven, false);
+  assert.notEqual(mission.blocker, 'STATUS_FUTURE_DATED');
 });

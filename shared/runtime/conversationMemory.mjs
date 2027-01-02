@@ -19,8 +19,10 @@ export class ConversationMemory {
    * Load memory from localStorage
    */
   loadFromStorage() {
+    this.storageLoadState = 'UNAVAILABLE';
     try {
       const saved = localStorage.getItem(MEMORY_STORE_KEY);
+      if (saved === null) this.storageLoadState = 'READABLE';
       if (saved) {
         const data = JSON.parse(saved);
         Object.entries(data.sessions || {}).forEach(([id, session]) => {
@@ -32,6 +34,9 @@ export class ConversationMemory {
             this.topicsIndex.get(topic).push(id);
           });
         });
+        if (data.sessions && typeof data.sessions === 'object' && !Array.isArray(data.sessions)) {
+          this.storageLoadState = 'READABLE';
+        }
       }
     } catch (e) {
       console.warn('[ConversationMemory] Failed to load from storage:', e);

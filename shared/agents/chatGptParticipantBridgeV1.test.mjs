@@ -63,7 +63,7 @@ function validRequest(overrides = {}) {
 }
 
 function verify(request, options = {}) {
-  return verifyChatGptBridgeRequest(request, { authenticated: true, nowMs: NOW, timestampUtc: '2026-07-13T00:00:00.000Z', ...options });
+  return verifyChatGptBridgeRequest(request, { transportConfigured: true, authenticated: true, nowMs: NOW, timestampUtc: '2026-07-13T00:00:00.000Z', ...options });
 }
 
 test('V1 exposes exact read/write allowlists and no generic file or execute capability', () => {
@@ -545,4 +545,34 @@ test('ChatGPT bridge projection turns a rejected native handoff into guarded mai
   assert.equal(projection.handoffContinuity.selectedRoute, 'SCHEDULED_GITHUB_MAILBOX');
   assert.equal(projection.handoffContinuity.operatorActionRequired, false);
   assert.equal(projection.handoffContinuity.mergeAuthorityAdded, false);
+});
+
+
+test('bridge preserves omitted legacy status but fails closed on explicitly malformed status', async () => {
+  const base = { timestampUtc: '2026-10-03T17:30:00.000Z', scheduledMailboxAvailable: true };
+  const omitted = await createSanitizedSharedWorkspaceProjection(base);
+  assert.equal(omitted.handoffContinuity.selectedRoute, 'SCHEDULED_GITHUB_MAILBOX');
+  for (const status of [undefined, null, '', ['UNAVAILABLE'], ['ACCEPTED']]) {
+    const projected = await createSanitizedSharedWorkspaceProjection({ ...base, directHandoffStatus: status });
+    assert.equal(projected.handoffContinuity.directHandoffStatus, 'UNKNOWN');
+    assert.equal(projected.handoffContinuity.selectedRoute, 'HOLD_ORIGINAL_HANDOFF_RECONCILIATION');
+    assert.equal(projected.handoffContinuity.duplicateDispatchAllowed, false);
+  }
+});
+
+
+test('participant bridge requires explicit literal configured transport before request acceptance',()=>{
+ const request=validRequest();
+ const replayStore=createInMemoryReplayStore();
+ const base={authenticated:true,nowMs:NOW,replayStore};
+ for(const options of [base,...[undefined,null,false,0,1,'true',{}].map(transportConfigured=>({...base,transportConfigured}))]){
+  const result=verifyChatGptBridgeRequest(request,options);
+  assert.equal(result.responseStatus,CHATGPT_BRIDGE_TRANSPORT_STATUS);
+  assert.equal(result.accepted,false);
+  assert.deepEqual(replayStore.snapshot(),[]);
+ }
+ const accepted=verifyChatGptBridgeRequest(request,{...base,transportConfigured:true});
+ assert.equal(accepted.responseStatus,'BRIDGE_VERIFIED_PASS');assert.equal(accepted.accepted,true);
+ assert.deepEqual(replayStore.snapshot(),[request.requestId]);
+ assert.equal(verifyChatGptBridgeRequest(request,{...base,transportConfigured:true}).responseStatus,'BLOCKED_REPLAY_DETECTED');
 });

@@ -13,6 +13,7 @@ test('launcher memory, learning, recovery and spatial regressions run in isolate
     'shared/runtime/conversationMemory.test.mjs',
     'shared/runtime/flywheelLearningEngine.test.mjs',
     'shared/runtime/launcherInsightsDisplay.test.mjs',
+    'shared/runtime/intelligenceDashboardDisplay.test.mjs',
     'tests/regression-protection-test.js',
     'tests/phase2-functional-test.mjs',
     'scripts/validate-landing-page.test.mjs',

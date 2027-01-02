@@ -1,4 +1,5 @@
 import {
+  CODEX_AVAILABILITY,
   CODEX_CAPACITY_DECISION,
   CODEX_ROUTE,
   CODEX_TASK_CLASS,
@@ -45,12 +46,20 @@ function stateFor(capacity) {
   return METER_AWARE_DISPATCH_STATE.WAITING_FOR_CAPACITY;
 }
 
-function provenCapacityFailure(capacity = {}) {
+export function provenCapacityFailure(capacity = {}) {
   // Only a governor-confirmed meter block may enter provider-neutral continuity.
   // Stale/low-confidence observations remain fail-closed even when their raw
   // availability string happens to say METER_STALLED.
-  return capacity.decision === CODEX_CAPACITY_DECISION.CODEX_BLOCKED_BY_METER
-    && capacity.observation?.availability === 'METER_STALLED';
+  if (capacity.decision === CODEX_CAPACITY_DECISION.CODEX_BLOCKED_BY_METER
+    && capacity.observation?.availability === CODEX_AVAILABILITY.METER_STALLED) return true;
+  // A connected provider can have a freshly confirmed zero balance. Do not
+  // let a known reset time park an otherwise independently admissible task.
+  return capacity.meterTruth?.trusted === true
+    && capacity.observation?.remainingPercentObserved === true
+    && capacity.observation.remainingPercent === 0
+    && capacity.observation.availability === CODEX_AVAILABILITY.AVAILABLE
+    && (capacity.decision === CODEX_CAPACITY_DECISION.CODEX_DEFER_UNTIL_NATURAL_RESET
+      || capacity.decision === CODEX_CAPACITY_DECISION.CODEX_BLOCKED_BY_METER);
 }
 
 function providerNeutralHandoff(input, record, capacity) {

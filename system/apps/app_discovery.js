@@ -2,6 +2,7 @@ const REQUIRED_MANIFEST_FIELDS = ["name", "entry"];
 const VALID_DISCOVERY_ID = /^[a-z0-9][a-z0-9-_]*$/i;
 const VALID_PACKAGING_MODES = new Set(["classic", "classic-static", "vite", "document"]);
 const STEPHANOS_APP_ID = "stephanos";
+const DISCOVERY_REGISTRATION_CONCURRENCY = 4;
 
 function ensureStephanosEntry(apps) {
   const stephanosIndex = apps.findIndex((app) => isStephanosFolder(app?.folder || app?.id || app?.name));
@@ -197,7 +198,7 @@ async function fileExists(path) {
   }
 }
 
-async function validateAppRegistration(folder, context = {}) {
+async function validateAppRegistration(folder, onLiveDiscoveryLog) {
   const issues = [];
   const appRoot = `./apps/${folder}`;
   const manifestPath = `${appRoot}/app.json`;
@@ -272,7 +273,7 @@ async function validateAppRegistration(folder, context = {}) {
   const entryExists = entryPath ? await fileExists(`./${entryPath}`) : false;
 
   if (isStephanosFolder(folder)) {
-    emitLiveDiscoveryLog(context, {
+    onLiveDiscoveryLog({
       appId: folder,
       manifestEntry: String(manifest?.entry || "").trim(),
       resolvedEntryPath: entryPath,
@@ -285,7 +286,7 @@ async function validateAppRegistration(folder, context = {}) {
 
   if (typeof manifest?.entry === "string" && manifest.entry.trim().length > 0 && !entryExists) {
     if (isStephanosFolder(folder)) {
-      emitLiveDiscoveryLog(context, {
+      onLiveDiscoveryLog({
         appId: folder,
         manifestEntry: String(manifest?.entry || "").trim(),
         resolvedEntryPath: entryPath,
@@ -359,34 +360,82 @@ export async function discoverApps(context = {}) {
     };
   }
 
-  for (const folder of indexResult.json) {
-    if (!isValidDiscoveryFolderName(folder)) {
-      const issue = `${String(folder).toLowerCase()}: skipped, not an app folder`;
-      discoveryIssues.push(issue);
-      context?.eventBus?.emit("app:discovery_issue", { issue });
-      emitDiagnostic(context, issue);
-      continue;
+  // Registration reads are independent. Keep at most four active, refill a
+  // settled slot without waiting for unrelated slower registrations, and
+  // consume outcomes/emit diagnostics in exact index order.
+  const registrations = indexResult.json.map(folder => {
+    let settle;
+    const outcome = new Promise(resolve => { settle = resolve; });
+    return { folder, liveLogs: [], outcome, settle };
+  });
+  let nextRegistration = 0;
+  let activeRegistrations = 0;
+  let fatalObserved = false;
+
+  function fillRegistrationSlots() {
+    while (!fatalObserved && activeRegistrations < DISCOVERY_REGISTRATION_CONCURRENCY
+      && nextRegistration < registrations.length) {
+      const registration = registrations[nextRegistration++];
+      const { folder, liveLogs, settle } = registration;
+      if (!isValidDiscoveryFolderName(folder)) {
+        settle({ status: 'fulfilled', value: null });
+        continue;
+      }
+      activeRegistrations++;
+      // Handle every rejection immediately. Once any fatal rejection is
+      // observed, admit no new registrations; already admitted independent
+      // reads may settle. The consumer still reports the first indexed error.
+      validateAppRegistration(folder, details => liveLogs.push(details)).then(
+        value => {
+          activeRegistrations--;
+          settle({ status: 'fulfilled', value });
+          fillRegistrationSlots();
+        },
+        reason => {
+          fatalObserved = true;
+          activeRegistrations--;
+          settle({ status: 'rejected', reason });
+        }
+      );
     }
-
-    const validation = await validateAppRegistration(folder, context);
-
-    discoveredApps.push(validation.app);
-
-    if (!validation.valid) {
-      discoveryIssues.push(...validation.issues);
-
-      for (const issue of validation.issues) {
+  }
+  fillRegistrationSlots();
+  try {
+    for (const { folder, liveLogs, outcome: pendingOutcome } of registrations) {
+      if (!isValidDiscoveryFolderName(folder)) {
+        const issue = `${String(folder).toLowerCase()}: skipped, not an app folder`;
+        discoveryIssues.push(issue);
+        context?.eventBus?.emit("app:discovery_issue", { issue });
         emitDiagnostic(context, issue);
+        continue;
       }
 
-      context?.eventBus?.emit("app:validation_failed", {
-        name: validation.app?.name || folder,
-        folder,
-        entry: validation.app?.entry,
-        issues: validation.issues,
-        phase: "discovery"
-      });
+      const outcome = await pendingOutcome;
+      for (const details of liveLogs) emitLiveDiscoveryLog(context, details);
+      if (outcome.status === 'rejected') throw outcome.reason;
+      const validation = outcome.value;
+
+      discoveredApps.push(validation.app);
+
+      if (!validation.valid) {
+        discoveryIssues.push(...validation.issues);
+
+        for (const issue of validation.issues) {
+          emitDiagnostic(context, issue);
+        }
+
+        context?.eventBus?.emit("app:validation_failed", {
+          name: validation.app?.name || folder,
+          folder,
+          entry: validation.app?.entry,
+          issues: validation.issues,
+          phase: "discovery"
+        });
+      }
     }
+  } catch (error) {
+    fatalObserved = true;
+    throw error;
   }
 
   ensureStephanosEntry(discoveredApps);
@@ -404,4 +453,35 @@ export async function discoverApps(context = {}) {
     apps: discoveredApps,
     validationReport
   };
+}
+
+// Only side-effect-free launcher definition modules use this path. Start
+// their reads together, but consume outcomes in the original import order.
+// Already-started failures are observed even if an earlier import rejects.
+async function importIndependentLauncherDefinitions(loaders) {
+  const pending = loaders.map(load => Promise.resolve().then(load).then(
+    value => ({ ok: true, value }),
+    error => ({ ok: false, error })
+  ));
+  const modules = [];
+  for (const outcome of pending) {
+    const result = await outcome;
+    if (!result.ok) throw result.error;
+    modules.push(result.value);
+  }
+  return modules;
+}
+
+export async function loadLauncherDefinitionImports(loaders) {
+  const [systemState, serviceRegistry] = await importIndependentLauncherDefinitions([
+    loaders.systemState, loaders.serviceRegistry,
+  ]);
+  const uiRenderer = await loaders.uiRenderer();
+  const [taskQueue, taskScheduler, agentRegistry, agentRuntime, sampleAgent] =
+    await importIndependentLauncherDefinitions([
+      loaders.taskQueue, loaders.taskScheduler, loaders.agentRegistry,
+      loaders.agentRuntime, loaders.sampleAgent,
+    ]);
+  return [systemState, serviceRegistry, uiRenderer, taskQueue, taskScheduler,
+    agentRegistry, agentRuntime, sampleAgent];
 }

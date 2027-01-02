@@ -732,3 +732,142 @@ test('live feed observes the clock after asynchronous record reads and retains e
   const future = await readSharedWorkspaceDashboardFeed({ root });
   assert.equal(future.state, DASHBOARD_FEED_STATES.STALE, 'genuinely future-dated evidence must remain refused');
 });
+
+test('gaming drops advisory history reads and returns fresh proof only after release', async t => {
+  const profile = await mkdtemp(join(tmpdir(), 'gaming-feed-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const root = join(profile, 'Documents', 'Stephanos-openclaw-workspace');
+  for (const dir of ['status', 'goals', 'events', 'proof', 'receipts', 'vr', 'capabilities', 'lessons']) {
+    await mkdir(join(root, dir), { recursive: true });
+  }
+  const timestampUtc = new Date().toISOString();
+  const state = {
+    schemaVersion: 'stephanos.vr-resource-governor.v1', governorVersion: 3, updatedAtUtc: timestampUtc,
+    overrideMode: 'AUTO', airLinkActive: false, realAirLinkActive: false, virtualAirLinkTestActive: false,
+    prepareLeaseActive: false, cooldownUntilUtc: '', active: true, flatGameActive: true,
+    phase: 'GAMING', ollamaLoadMode: 'off', localModelAllowed: false, heavyModelAllowed: false,
+  };
+  const save = () => writeJson(root, 'vr', 'vr-resource-governor-current.json', state);
+  const proof = createSharedWorkspaceProofRecord({ proofId: 'workspace-proof', timestampUtc, status: 'PASS',
+    summary: 'initial', correlationId: 'test', relatedIssue: '#3709', proofRefs: ['proof/current'], refs: ['proof/current'] });
+  await writeJson(root, 'proof', 'current.json', proof);
+  const opened = [];
+  const run = () => readSharedWorkspaceDashboardFeed({ root, env: { USERPROFILE: profile },
+    readFile: (path, ...args) => { opened.push(path); return readFile(path, ...args); } });
+  await save();
+  for (const phase of ['GAMING', 'COOLDOWN']) {
+    state.phase = phase;
+    await save();
+    const feed = await run();
+    assert.equal(feed.reason, 'GAMING_HISTORY_DEFERRED');
+    assert.equal(feed.state, 'stale');
+    assert.deepEqual(feed.records.proofRecords, []);
+    assert.ok(!opened.includes(join(root, 'proof', 'current.json')));
+  }
+  state.updatedAtUtc = new Date(Date.now() - 60000).toISOString();
+  await save();
+  assert.equal((await run()).gamingHistoryDeferred, true);
+  state.updatedAtUtc = new Date().toISOString();
+  await save();
+  const override = mode => writeJson(root, 'vr', 'gaming-resource-override.json',
+    { schemaVersion: 'stephanos.gaming-resource-override.v1', mode });
+  await override('FORCE_ON');
+  assert.equal((await run()).gamingHistoryDeferred, true);
+  assert.ok(!opened.includes(join(root, 'proof', 'current.json')));
+  await override('AUTO');
+  await writeJson(root, 'proof', 'current.json', { ...proof, summary: 'changed' });
+  Object.assign(state, { phase: 'NORMAL', active: false, flatGameActive: false,
+    ollamaLoadMode: 'balanced', localModelAllowed: true, heavyModelAllowed: true });
+  await save();
+  const resumed = await run();
+  assert.equal(resumed.gamingHistoryDeferred, false);
+  assert.equal(resumed.records.proofRecords[0]?.summary, 'changed');
+});
+
+test('unconfirmed governor defers proof history only, preserves live status and rereads evidence on release', async t => {
+  const profile = await mkdtemp(join(tmpdir(), 'governor-history-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const root = join(profile, 'Documents', 'Stephanos-openclaw-workspace');
+  for (const dir of ['status', 'events', 'proof', 'receipts', 'vr']) await mkdir(join(root, dir), { recursive: true });
+  const timestampUtc = new Date().toISOString();
+  const normal = {
+    schemaVersion: 'stephanos.vr-resource-governor.v1', governorVersion: 3, updatedAtUtc: timestampUtc,
+    overrideMode: 'AUTO', airLinkActive: false, realAirLinkActive: false, virtualAirLinkTestActive: false,
+    prepareLeaseActive: false, cooldownUntilUtc: '', active: false, flatGameActive: false,
+    phase: 'NORMAL', ollamaLoadMode: 'balanced', localModelAllowed: true, heavyModelAllowed: true,
+  };
+  const save = changes => writeJson(root, 'vr', 'vr-resource-governor-current.json', { ...normal, ...changes });
+  const proof = createSharedWorkspaceProofRecord({ proofId: 'current', timestampUtc, status: 'PASS',
+    summary: 'original', correlationId: 'test', relatedIssue: '#3709', proofRefs: ['proof/current'], refs: ['proof/current'] });
+  await writeJson(root, 'proof', 'current.json', proof);
+  await writeJson(root, 'status', 'live.json', createSharedWorkspaceStatusRecord({ statusId: 'live', timestampUtc, status: 'CURRENT' }));
+  await writeJson(root, 'receipts', 'operator-decision-probe.json', {});
+  const opened = [];
+  const run = async (recordScope = SHARED_WORKSPACE_FEED_RECORD_SCOPES.FULL_HISTORY) => {
+    opened.length = 0;
+    return readSharedWorkspaceDashboardFeed({ root, recordScope, env: { USERPROFILE: profile },
+      readFile: (path, ...args) => { opened.push(path); return readFile(path, ...args); } });
+  };
+  for (const changes of [null, { governorVersion: 2 }, { updatedAtUtc: 'invalid' },
+    { updatedAtUtc: new Date(Date.now() + 120000).toISOString() }]) {
+    if (changes) await save(changes);
+    const held = await run();
+    assert.equal(held.reason, 'GOVERNOR_UNCONFIRMED_HISTORY_DEFERRED');
+    assert.equal(held.state, 'stale');
+    assert.equal(held.records.statusRecords[0].statusId, 'live');
+    assert.ok(opened.includes(join(root, 'receipts', 'operator-decision-probe.json')));
+    assert.ok(!opened.includes(join(root, 'proof', 'current.json')));
+    assert.deepEqual(held.records.proofRecords, []);
+    assert.equal((await run(SHARED_WORKSPACE_FEED_RECORD_SCOPES.CURRENT_STATE)).state, 'stale');
+    assert.ok(!opened.includes(join(root, 'proof', 'current.json')));
+  }
+  for (const flag of ['realAirLinkActive', 'virtualAirLinkTestActive']) {
+    await save({ [flag]: true });
+    assert.equal((await run()).reason, 'GAMING_HISTORY_DEFERRED');
+    assert.ok(!opened.includes(join(root, 'proof', 'current.json')));
+  }
+  await writeJson(root, 'proof', 'current.json', { ...proof, summary: 'after release' });
+  await save({ updatedAtUtc: new Date().toISOString() });
+  assert.equal((await run()).records.proofRecords[0].summary, 'after release');
+  await rm(join(root, 'proof', 'current.json'));
+  assert.deepEqual((await run()).records.proofRecords, []);
+});
+
+test('directory timestamp ordering retains equal-time identity and fresh changed records', async () => {
+  const root = await tempWorkspace();
+  const old = '2026-07-07T00:00:00.000Z';
+  const newer = '2026-07-07T00:00:01.000Z';
+  const newest = '2026-07-07T00:00:02.000Z';
+  const times = new Map([['a.json', old], ['b.json', newer], ['c.json', newer], ['d.json', old]]);
+  try {
+    for (const [name, timestampUtc] of times) {
+      await writeJson(root, 'status', name, createSharedWorkspaceStatusRecord({
+        statusId: name, timestampUtc, status: 'CURRENT',
+      }));
+    }
+    await writeFile(join(root, 'status', 'bad.json'), '{broken', 'utf8');
+    let reads = 0;
+    const options = {
+      nowMs: Date.parse(newest),
+      readFile: async (...args) => { reads++; return readFile(...args); },
+    };
+    const first = await readSharedWorkspaceRecordDirectory(root, 'status', options);
+    assert.deepEqual(first.records.map(record => record.timestampUtc), [newer, newer, old, old]);
+    assert.deepEqual(first.records.slice(0, 2).map(record => record.statusId).sort(), ['b.json', 'c.json']);
+    assert.deepEqual(first.records.slice(2).map(record => record.statusId).sort(), ['a.json', 'd.json']);
+    assert.equal(first.errors.length, 1);
+    assert.match(first.errors[0], /bad\.json:PARSE_FAILED/);
+    assert.equal(reads, 5);
+    await writeJson(root, 'status', 'd.json', createSharedWorkspaceStatusRecord({
+      statusId: 'd.json', timestampUtc: newest, status: 'CURRENT',
+    }));
+    const next = await readSharedWorkspaceRecordDirectory(root, 'status', options);
+    assert.equal(next.records[0].statusId, 'd.json');
+    assert.equal(next.records[0].timestampUtc, newest);
+    assert.deepEqual(next.errors, first.errors);
+    assert.equal(reads, 10);
+    assert.equal(first.records.find(record => record.statusId === 'd.json').timestampUtc, old);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

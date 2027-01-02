@@ -1289,7 +1289,8 @@ test('external handoff pending is neutral until durable mission state reports te
       state: {
         missionId: 'critical-2099-external-failure-proof',
         currentPhase: 'BLOCKED',
-        dispatch: { status: 'failed', adapter: 'chatgpt-github' },
+        dispatch: { status: 'failed', adapter: 'chatgpt-github', resultId: 'provider-failure-result' },
+        storeMetadata: { processedEventIds: ['pickup-external-failure-action', 'result-external-failure-action'], lastEventId: 'result-external-failure-action' },
         blockers: ['WRITE_BLOCKED'],
       },
     }),
@@ -1356,7 +1357,8 @@ test('durable external success clears earlier failure history for that adapter',
       state: {
         missionId: 'critical-2099-external-success-proof',
         currentPhase: 'GITHUB_COMMIT',
-        dispatch: { status: 'complete', adapter: 'chatgpt-github' },
+        dispatch: { status: 'complete', adapter: 'chatgpt-github', resultId: 'provider-success-result' },
+        storeMetadata: { processedEventIds: ['pickup-external-success-action', 'result-external-success-action', 'evidence-external-success-action'], lastEventId: 'evidence-external-success-action' },
         blockers: [],
       },
     }),
@@ -2002,3 +2004,72 @@ for (const fixed of [false, true]) {
     assert.equal(dispatches, 0);
   });
 }
+
+test('terminal external state is not attributed to a different action on the same mission and adapter', async () => {
+  for (const success of [false,true]) {
+    const observedEvidence = [];
+    let cycles=0, reads=0;
+    const pendingId='external-exact-action';
+    const priorId='external-prior-action';
+    const missionId='critical-2099-externally-correlated';
+    const states = [
+      { processedEventIds:[`pickup-${priorId}`,`result-${priorId}`], lastEventId:`result-${priorId}` },
+      { processedEventIds:[`pickup-${pendingId}`,`result-${pendingId}`,`pickup-${priorId}`,`result-${priorId}`], lastEventId:`result-${priorId}` },
+      { processedEventIds:[`pickup-${pendingId}`,`result-${pendingId}`], lastEventId:`result-${priorId}` },
+      { processedEventIds:[`pickup-${pendingId}`,`result-${pendingId}`,`result-${pendingId}`], lastEventId:`result-${pendingId}` },
+      { processedEventIds:[`pickup-${pendingId}`,`result-${pendingId}`], lastEventId:`result-${pendingId}`, pendingWorkerPickupAuditV1:{} },
+      { processedEventIds:[`pickup-${pendingId}`,`result-${pendingId}`], lastEventId:`result-${pendingId}`, pendingWorkerPickupAuditV1:null },
+      { processedEventIds:[`pickup-${pendingId}`,`result-${pendingId}`,'later-unbound-event'], lastEventId:'later-unbound-event' },
+      { processedEventIds:[`pickup-${pendingId}`,`result-${pendingId}`,...(success?[`evidence-${pendingId}`]:[])], lastEventId:success?`evidence-${pendingId}`:`result-${pendingId}` },
+    ];
+    await assert.rejects(runSupervisedMissionWorker({
+      argv:[],env:{STEPHANOS_MISSION_WORKER_HEAD_SHA:'a'.repeat(40),STEPHANOS_MISSION_WORKER_INTERVAL_MS:'2000'},
+      stdout:sink().stream,stderr:sink().stream,bootstrapMailbox,inspectRepositoryIdentity:canonicalIdentity,
+      runControllerCycle:async(_machinery,options)=>{
+        observedEvidence.push(options.controllerLivenessEvidence);
+        cycles++;
+        if(cycles===1&&success)return {status:'ACTIVE',allowWorkerTick:true,authoritativeProjection:{status:'ACTIVE'},workerActionGrant:{schemaVersion:'stephanos.mission-worker-action-grant.v1',missionId,actionId:'prior-sync-failure',adapter:'chatgpt-github',capacityRoute:'CHATGPT_GITHUB'}};
+        if(cycles===(success?2:1))return {status:'ACTIVE',allowWorkerTick:true,authoritativeProjection:{status:'ACTIVE'},workerActionGrant:{schemaVersion:'stephanos.mission-worker-action-grant.v1',missionId,actionId:pendingId,adapter:'chatgpt-github',capacityRoute:'CHATGPT_GITHUB'}};
+        return {status:'HOLD',allowWorkerTick:false,authoritativeProjection:{status:'HOLD'}};
+      },
+      runTick:async({actionGrant})=>actionGrant.actionId==='prior-sync-failure'
+        ?{publish:{published:false},processed:{processed:false,reason:'writer-rejected'},blocker:'WRITE_BLOCKED'}
+        :{publish:{published:true},processed:{processed:false,reason:'proven-external-lane-handoff-pending',adapter:'chatgpt-github'}},
+      readMissionState:async()=>({state:{missionId,currentPhase:success?'GITHUB_COMMIT':'BLOCKED',dispatch:{status:success?'complete':'failed',adapter:'chatgpt-github',resultId:'provider-result-different-from-action'},blockers:success?[]:['WRITE_BLOCKED'],storeMetadata:states[Math.min(reads++,states.length-1)]}}),
+      writeHeartbeat:async()=>{},setIntervalFn:()=>17,clearIntervalFn:()=>{},
+      sleep:async()=>{if(cycles>=(success?2:1)+states.length)throw new Error('stop-exact-result-correlation');}
+    }),/stop-exact-result-correlation/);
+    const prior = success ? [{surfaceId:'chatgpt-github',failureClass:'WRITE_BLOCKED'}] : [];
+    const offset=success?2:1;
+    for(let i=0;i<states.length-1;i++)assert.deepEqual(observedEvidence[offset+i].surfaceFailures,prior,`mismatched observation ${i} must not change surface history`);
+    assert.deepEqual(observedEvidence[offset+states.length-1].surfaceFailures,success?[]:[{surfaceId:'chatgpt-github',failureClass:'WRITE_BLOCKED'}]);
+  }
+});
+
+test('external result cannot alias a different long canonical mission through log truncation or adapter normalization', async () => {
+  const evidence=[], requested=[];
+  const missionId='m'.repeat(96)+'-a', other='m'.repeat(96)+'-b', actionId=missionId+'-r1-abcdef12';
+  let cycles=0,reads=0;
+  const events=[`pickup-${actionId}`,`result-${actionId}`];
+  const observed=[
+    {missionId:other,adapter:'chatgpt-github'},
+    {missionId,adapter:' chatgpt-github '},
+    {missionId,adapter:'chatgpt-github'},
+  ];
+  await assert.rejects(runSupervisedMissionWorker({
+    argv:[],env:{STEPHANOS_MISSION_WORKER_HEAD_SHA:'a'.repeat(40)},
+    stdout:sink().stream,stderr:sink().stream,bootstrapMailbox,inspectRepositoryIdentity:canonicalIdentity,
+    runControllerCycle:async(_m,options)=>{
+      evidence.push(options.controllerLivenessEvidence);cycles++;
+      return cycles===1?{status:'ACTIVE',allowWorkerTick:true,authoritativeProjection:{status:'ACTIVE'},workerActionGrant:{schemaVersion:'stephanos.mission-worker-action-grant.v1',missionId,actionId,adapter:'chatgpt-github',capacityRoute:'CHATGPT_GITHUB'}}
+        :{status:'HOLD',allowWorkerTick:false,authoritativeProjection:{status:'HOLD'}};
+    },
+    runTick:async()=>({publish:{published:true},processed:{processed:false,reason:'proven-external-lane-handoff-pending',adapter:'chatgpt-github'}}),
+    readMissionState:async id=>{requested.push(id);const row=observed[Math.min(reads++,observed.length-1)];return {state:{missionId:row.missionId,currentPhase:'BLOCKED',dispatch:{status:'failed',adapter:row.adapter,resultId:'provider-result'},blockers:['WRITE_BLOCKED'],storeMetadata:{processedEventIds:events,lastEventId:events[1]}}};},
+    writeHeartbeat:async()=>{},setIntervalFn:()=>17,clearIntervalFn:()=>{},sleep:async()=>{if(cycles>=4)throw new Error('stop-long-mission-correlation');}
+  }),/stop-long-mission-correlation/);
+  assert.deepEqual(requested.slice(0,3),[missionId,missionId,missionId]);
+  assert.deepEqual(evidence[1].surfaceFailures,[]);
+  assert.deepEqual(evidence[2].surfaceFailures,[]);
+  assert.deepEqual(evidence[3].surfaceFailures,[{surfaceId:'chatgpt-github',failureClass:'WRITE_BLOCKED'}]);
+});

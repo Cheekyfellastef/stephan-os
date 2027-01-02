@@ -53,16 +53,48 @@ function Get-SovereignCommanderHealthContract {
     }
 }
 
-function Get-CommanderProcesses {
-    return @(
-        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-            Where-Object {
-                $_.Name -eq 'node.exe' -and
-                [string]$_.CommandLine -match 'desktop-commander' -and
-                [string]$_.CommandLine -match 'dist[\\/]index\.js' -and
-                [string]$_.CommandLine -match '(?:^|\s)remote(?:\s|$)'
-            }
-    )
+# A partial inventory is not evidence that the exact remote agent is absent.
+# Do not expand the established Name/CommandLine WMI projection.
+function ConvertTo-CommanderProcessObservation {
+    param([object[]]$Rows = @(), [bool]$QuerySucceeded = $false)
+    $complete = $QuerySucceeded
+    $matching = 0
+    $uninspectable = 0
+    foreach ($row in @($Rows)) {
+        if ($null -eq $row -or -not $row.PSObject.Properties['Name'] -or
+            $row.Name -isnot [string] -or $row.Name -ine 'node.exe' -or
+            -not $row.PSObject.Properties['CommandLine'] -or $row.CommandLine -isnot [string] -or
+            [string]::IsNullOrWhiteSpace($row.CommandLine)) {
+            $complete = $false
+            $uninspectable++
+            continue
+        }
+        if ($row.Name -eq 'node.exe' -and
+            $row.CommandLine -match 'desktop-commander' -and
+            $row.CommandLine -match 'dist[\\/]index\.js' -and
+            $row.CommandLine -match '(?:^|\s)remote(?:\s|$)') { $matching++ }
+    }
+    return [pscustomobject]@{
+        complete = [bool]$complete
+        processCount = if ($complete) { [int]$matching } else { $null }
+        observedMatchingProcessCount = [int]$matching
+        uninspectableNodeCount = [int]$uninspectable
+        blocker = if ($complete) { '' } else { 'DESKTOP_COMMANDER_PROCESS_INVENTORY_UNPROVEN' }
+    }
+}
+
+function Test-CommanderLaunchAllowed($Observation) {
+    return ($null -ne $Observation -and $Observation.complete -is [bool] -and
+        $Observation.complete -and $Observation.processCount -is [int] -and $Observation.processCount -eq 0)
+}
+
+function Get-CommanderProcessObservation {
+    try {
+        $rows = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -Property Name,CommandLine -ErrorAction Stop)
+        return ConvertTo-CommanderProcessObservation -Rows $rows -QuerySucceeded $true
+    } catch {
+        return ConvertTo-CommanderProcessObservation -QuerySucceeded $false
+    }
 }
 
 function Resolve-CommanderPackage {
@@ -106,13 +138,13 @@ function Resolve-CommanderPackage {
     return $null
 }
 
-$before = @(Get-CommanderProcesses)
+$before = Get-CommanderProcessObservation
 $startRequested = $false
 $startPid = 0
 $package = $null
 $blocker = ''
 
-if ($before.Count -eq 0) {
+if (Test-CommanderLaunchAllowed $before) {
     $package = Resolve-CommanderPackage
     if ($null -eq $package) {
         $blocker = 'DESKTOP_COMMANDER_QUALIFIED_LOCAL_PACKAGE_NOT_FOUND'
@@ -135,9 +167,14 @@ if ($before.Count -eq 0) {
     }
 }
 
-$after = @(Get-CommanderProcesses)
-$ok = $after.Count -ge 1
-if (-not $ok -and -not $blocker) { $blocker = 'DESKTOP_COMMANDER_REMOTE_PROCESS_NOT_HEALTHY' }
+$after = Get-CommanderProcessObservation
+$startBlocker = $blocker
+$ok = [bool]($after.complete -and $after.processCount -eq 1)
+$blocker = if (-not $after.complete) { $after.blocker }
+    elseif ($after.processCount -gt 1) { 'DESKTOP_COMMANDER_REMOTE_PROCESS_AMBIGUOUS' }
+    elseif ($ok) { '' }
+    elseif ($startBlocker) { $startBlocker }
+    else { 'DESKTOP_COMMANDER_REMOTE_PROCESS_NOT_HEALTHY' }
 
 $sovereignCrossHealRequested = $false
 $sovereignHealth = Get-SovereignCommanderHealthContract
@@ -169,14 +206,28 @@ if (-not $SkipSovereignCrossHeal -and -not $sovereignCrossHealOk) {
     schemaVersion = 'stephanos.desktop-commander-watchdog.v1'
     taskName = 'Stephanos Commander Watchdog'
     requiredVersion = $requiredVersion
-    beforeProcessCount = $before.Count
-    afterProcessCount = $after.Count
+    beforeProcessCount = $before.processCount
+    afterProcessCount = $after.processCount
+    beforeProcessInventoryComplete = [bool]$before.complete
+    afterProcessInventoryComplete = [bool]$after.complete
+    beforeObservedMatchingProcessCount = $before.observedMatchingProcessCount
+    afterObservedMatchingProcessCount = $after.observedMatchingProcessCount
+    beforeUninspectableNodeCount = $before.uninspectableNodeCount
+    afterUninspectableNodeCount = $after.uninspectableNodeCount
+    beforeInventoryBlocker = $before.blocker
+    startBlocker = $startBlocker
     startRequested = $startRequested
     startedPid = $startPid
     packageSource = if ($null -eq $package) { '' } else { [string]$package.source }
     packageRoot = if ($null -eq $package) { '' } else { [string]$package.packageRoot }
     packageVersion = if ($null -eq $package) { '' } else { [string]$package.version }
+    # Compatibility: healthy is only a local name/command-line singleton match.
     healthy = $ok
+    healthScope = 'LOCAL_PROCESS_MATCH_ONLY'
+    localProcessMatchObserved = $ok
+    localProcessIdentityProven = $false
+    remoteConnectionProven = $false
+    remoteConnectionState = 'UNPROVEN'
     blocker = $blocker
     sovereignCrossHealSkipped = [bool]$SkipSovereignCrossHeal
     sovereignCrossHealRequested = [bool]$sovereignCrossHealRequested
@@ -189,7 +240,7 @@ if (-not $SkipSovereignCrossHeal -and -not $sovereignCrossHealOk) {
     unrelatedProcessRestartAllowed = $false
     pcRestartAllowed = $false
     visiblePowerShellRequired = $false
-    finalVerdict = if ($ok) { 'DESKTOP_COMMANDER_WATCHDOG_HEALTHY' } else { 'DESKTOP_COMMANDER_WATCHDOG_BLOCKED' }
+    finalVerdict = if ($ok) { 'DESKTOP_COMMANDER_WATCHDOG_LOCAL_PROCESS_OBSERVED' } else { 'DESKTOP_COMMANDER_WATCHDOG_BLOCKED' }
 } | ConvertTo-Json -Depth 5
 
 if (-not $ok) { exit 2 }

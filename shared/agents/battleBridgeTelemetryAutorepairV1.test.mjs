@@ -287,3 +287,75 @@ test('invalid source identity fails closed', () => {
     /BATTLE_BRIDGE_TELEMETRY_SOURCE_HEAD_INVALID/,
   );
 });
+test('source-bound refresh receipt never fills missing live endpoint or served/runtime head', () => {
+  const refresh = surface('postSyncRefresh', 'BLOCKED_SPATIAL_ADOPTION_REQUIRED', { runtimeRefresh: {
+    classification: 'APPROVAL_REQUIRED_OPENCLAW', evidenceState: 'OBSERVED', afterHead: HEAD,
+    resultTargets: [{targetId:'stephanos-backend-8787',ok:true,exactHeadProofOk:true,sourceHead:HEAD,blocker:''}],
+  } });
+  const bridge = surface('battleBridge', 'READY', { head: '', serviceFacts: {backend:{ready:true,state:'',head:''}},
+    runtimeHeads:{builtHead:'',servedHead:'',runtimeHead:''} });
+  const p = buildBattleBridgeTelemetryAutorepairProjection({ sourceHead: HEAD, surfaces: [refresh,bridge] });
+  assert.equal(p.executive.questions.find(q=>q.questionClass==='BACKEND_HEALTH').blocker,'BACKEND_HEALTH_EXACT_HEAD_PROOF_MISSING');
+  assert.equal(p.executive.questions.find(q=>q.questionClass==='DELIVERY_AND_RUNTIME_HEADS').blocker,'DELIVERY_RUNTIME_HEAD_PROOF_MISSING');
+  assert.equal(p.executive.executionAuthorizedByTelemetry,false);
+});
+test('stale, unknown, future or foreign-source diagnostic facts cannot answer live service/runtime questions', () => {
+  const fresh = COMPLETE.find(s=>s.id==='battleBridge');
+  const untouched = structuredClone(fresh);
+  const refresh = surface('postSyncRefresh','STALE',{rawState:'REFRESH_COMPLETE'});
+  for(const invalid of [
+    {...fresh,state:'STALE',ageMs:3752520191},
+    {...fresh,state:'UNKNOWN'},
+    {...fresh,state:'UNPROVEN',blocker:'STATUS_MISSING'},
+    {...fresh,state:'UNPROVEN',blocker:'STATUS_FUTURE_DATED'},
+    {...fresh,head:'b'.repeat(40)},
+    {...fresh,head:'malformed'},
+    {...fresh,state:''},
+    {...fresh,state:'READY',blocker:'STATUS_FUTURE_DATED'},
+  ]){
+    const p=buildBattleBridgeTelemetryAutorepairProjection({sourceHead:HEAD,surfaces:[refresh,invalid]});
+    for(const name of ['BACKEND_HEALTH','DELIVERY_AND_RUNTIME_HEADS']) {
+      assert.equal(p.executive.questions.find(q=>q.questionClass===name).answered,false,name+' '+invalid.state);
+    }
+    assert.equal(p.coverage.find(q=>q.surfaceId==='postSyncRefresh').state,'CURRENT_EXACT_HEAD_EVENT_PROOF');
+    assert.equal(p.executive.executionAuthorizedByTelemetry,false);
+  }
+  assert.deepEqual(fresh,untouched);
+  const stale={...fresh,id:'ignition',state:'STALE',serviceFacts:{backend:{ready:true,state:'READY',head:'b'.repeat(40)}},
+    runtimeHeads:{builtHead:'b'.repeat(40),servedHead:'b'.repeat(40),runtimeHead:'b'.repeat(40)}};
+  for(const surfaces of [[stale,fresh],[fresh,stale]]) {
+    const p=buildBattleBridgeTelemetryAutorepairProjection({sourceHead:HEAD,surfaces});
+    for(const name of ['BACKEND_HEALTH','DELIVERY_AND_RUNTIME_HEADS']) assert.equal(p.executive.questions.find(q=>q.questionClass===name).answered,true);
+  }
+});
+
+test('source-event facts cannot masquerade as current runtime even when spatial blocking overrides stale state', () => {
+  const live = COMPLETE.find(s=>s.id==='battleBridge');
+  const receipt = {
+    classification: 'APPROVAL_REQUIRED_OPENCLAW', evidenceState: 'OBSERVED', afterHead: HEAD,
+    resultTargets: [{targetId:'stephanos-backend-8787',ok:true,exactHeadProofOk:true,sourceHead:HEAD,blocker:''}],
+  };
+  const partial = surface('battleBridge','READY',{head:'',serviceFacts:{backend:{ready:true,state:'',head:''}}});
+  for(const [state,ageMs] of [['BLOCKED_SPATIAL_ADOPTION_REQUIRED',3600000000],['REFRESH_COMPLETE',0],['READY',0],['STALE',3600000000]]) {
+    const event = surface('postSyncRefresh',state,{rawState:'REFRESH_COMPLETE',ageMs,
+      runtimeRefresh:receipt,serviceFacts:live.serviceFacts,runtimeHeads:live.runtimeHeads});
+    const original = structuredClone(event);
+    const eventOnly=buildBattleBridgeTelemetryAutorepairProjection({sourceHead:HEAD,surfaces:[event]});
+    const blank=buildBattleBridgeTelemetryAutorepairProjection({sourceHead:HEAD,surfaces:[partial,event]});
+    for(const p of [eventOnly,blank]) {
+      for(const name of ['BACKEND_HEALTH','DELIVERY_AND_RUNTIME_HEADS']) assert.equal(p.executive.questions.find(q=>q.questionClass===name).answered,false,name+' '+state);
+      assert.equal(p.executive.executionAuthorizedByTelemetry,false);
+      assert.equal(p.executive.authorityGrantedByTelemetry,false);
+    }
+    assert.equal(blank.executive.questions.find(q=>q.questionClass==='BACKEND_HEALTH').blocker,'BACKEND_HEALTH_EXACT_HEAD_PROOF_MISSING');
+    const coverage = blank.coverage.find(q=>q.surfaceId==='postSyncRefresh');
+    assert.equal(coverage.head,HEAD);
+    if (state==='STALE') assert.equal(coverage.state,'CURRENT_EXACT_HEAD_EVENT_PROOF');
+    if (state==='BLOCKED_SPATIAL_ADOPTION_REQUIRED') assert.equal(coverage.state,state);
+    for(const surfaces of [[event,live],[live,event]]) {
+      const p=buildBattleBridgeTelemetryAutorepairProjection({sourceHead:HEAD,surfaces});
+      for(const name of ['BACKEND_HEALTH','DELIVERY_AND_RUNTIME_HEADS']) assert.equal(p.executive.questions.find(q=>q.questionClass===name).answered,true);
+    }
+    assert.deepEqual(event,original);
+  }
+});

@@ -9,7 +9,7 @@ import { createControlTowerRequestObservationV1, projectControlTowerRequestObser
   from './controlTowerRequestObservationV1.mjs';
 import { fixture as controlTowerFixture } from './fixtures/controlTowerBuildV1.mjs';
 import { SOVEREIGN_CONTROL_SYSTEM_INSPECTION_SCHEMA_V1, SOVEREIGN_CONTROL_SYSTEM_STATUS_SCHEMA_V1,
-  SOVEREIGN_CONTROL_SYSTEM_STATUS_MAX_BYTES_V1, projectSovereignControlSystemStatusV1,
+  SOVEREIGN_CONTROL_SYSTEM_STATUS_MAX_BYTES_V1, projectSovereignControlSystemStatusV1, projectCoreNativeOrphanStatusV1,
   sovereignControlSystemDiagnosticCodeV1, sovereignControlSystemGovernorObservationCodeV1,
   sovereignControlSystemOwnerDiagnosticCodeV1, projectSovereignControlSystemGovernorPermissionV1,
   SOVEREIGN_CONTROL_SYSTEM_GOVERNOR_PERMISSION_PREDICATES_V1,
@@ -1051,4 +1051,35 @@ test('maximum qualification detail and existing leaves retain the 2048-byte boun
   assert.equal(projected.observationCompleted, false);
   assert.ok(Buffer.byteLength(JSON.stringify(projected)) <= SOVEREIGN_CONTROL_SYSTEM_STATUS_MAX_BYTES_V1);
   assert.deepEqual(projectSovereignControlSystemStatusV1(projected), projected);
+});
+
+test('closed Core native read-only sibling preserves holds and legacy bounded status',()=>{
+  const evidence={schemaVersion:'stephanos.core-native-orphan-observation-public.v1',state:'HOLD',
+    available:true,reason:'CORE_NATIVE_ROLE_HISTORY_AND_EXCLUSIVE_RETIREMENT_UNPROVEN',sourceHead:HEAD,
+    observedAtUtc:NOW,observationsStable:true,lockRetainedDuringObservation:true,noRetirementAuthority:true,
+    historicalOwnerBirthAuthenticated:false,coreAbsentProven:false,exclusiveRetirementProven:false,
+    lockRetirementAllowed:false,coreStartAllowed:false,recoveryAuthority:false};
+  const held=(row,available)=>{assert.equal(row.available,available);assert.equal(row.state,'HOLD');
+    for(const k of ['historicalOwnerBirthAuthenticated','coreAbsentProven','exclusiveRetirementProven',
+      'lockRetirementAllowed','coreStartAllowed','recoveryAuthority'])assert.equal(row[k],false);};
+  held(projectCoreNativeOrphanStatusV1(evidence,HEAD,NOW),true);
+  for(const change of [{historicalOwnerBirthAuthenticated:true},{coreAbsentProven:true},{lockRetirementAllowed:true},
+    {coreStartAllowed:true},{recoveryAuthority:true},{observationsStable:false},{lockRetainedDuringObservation:false},
+    {sourceHead:'b'.repeat(40)},{observedAtUtc:'2026-10-31T13:00:01.000Z'},
+    {observedAtUtc:'2026-10-31T12:59:55.000Z'},{LockSha256:'a'.repeat(64)},{reason:'UNKNOWN'}])
+    held(projectCoreNativeOrphanStatusV1({...evidence,...change},HEAD,NOW),false);
+  const existing=inspection(),before=projectSovereignControlSystemStatusV1(existing);
+  const after=projectSovereignControlSystemStatusV1({...existing,coreOrphanObservation:evidence});
+  const {coreOrphanObservation:optional,...original}=after;
+  assert.deepEqual(original,before);
+  assert.ok(Buffer.byteLength(JSON.stringify(after))<=SOVEREIGN_CONTROL_SYSTEM_STATUS_MAX_BYTES_V1);
+  if(optional)held(optional,true);
+  const minimal=inspection();
+  minimal.caller={available:false,reason:''};minimal.owner={available:false,reason:''};minimal.guardian={available:false,reason:''};
+  minimal.nativeRuntime={available:true,qualificationObserved:false,reason:'FIXED_RUNTIME_QUALIFICATION_UNPROVEN',observedAtUtc:NOW};
+  minimal.requestLedger={requested:false,recordObserved:false,reason:''};
+  const small=projectSovereignControlSystemStatusV1({...minimal,coreOrphanObservation:evidence});
+  held(small.coreOrphanObservation,true);
+  const changed=projectSovereignControlSystemStatusV1({...minimal,source:{...minimal.source,stable:false},coreOrphanObservation:evidence});
+  assert.equal(Object.hasOwn(changed,'coreOrphanObservation'),false);
 });

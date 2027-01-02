@@ -16,7 +16,8 @@ import { STEPHANOS_EXECUTION_SURFACE, buildStephanosExecutionCommandEnvelopeV1,
 import { checkpointTerminalMailboxReceipt, createSanitizedMailboxReceiptProjection,
   createWindowsSafeMailboxReceiptFilename, readMailboxReceipt,
   serializeBoundedReceiptJson } from '../../scripts/battle-bridge-github-command-mailbox.mjs';
-import { executeBattleBridgeGitHubCommand, buildBattleBridgeGitHubCommandReceipt }
+import { executeBattleBridgeGitHubCommand, buildBattleBridgeGitHubCommandReceipt,
+  selectNextBattleBridgeGitHubCommand, BATTLE_BRIDGE_GITHUB_COMMAND_MARKER }
   from './battleBridgeGitHubCommandMailbox.mjs';
 import { projectBoundedRemoteControllerLaneStatus } from '../../scripts/sovereign-controller-lane-status.mjs';
 import { collectBattleBridgeObservation } from '../../scripts/battle-bridge-observation.mjs';
@@ -24,6 +25,7 @@ import { SPATIAL_PREPARE_ACTION, SPATIAL_PREPARE_SCHEMA, SPATIAL_PREPARE_MARKER,
   spatialPrepareBlockedV1 } from './sovereignSpatialWorkspaceV1.mjs';
 
 import {
+  daemonReviewPreview, governorConsentProgram, observerCommandValid, launchGovernorObserver,
   SOVEREIGN_COMMANDER_REMOTE_OPERATION,
   SOVEREIGN_COMMANDER_REMOTE_PLAN_MAX_STEPS,
   SOVEREIGN_COMMANDER_REMOTE_NETWORK_TIMEOUT_MS,
@@ -5591,4 +5593,130 @@ test('Starfield resource preflight requires a genuinely numeric native child exi
   const failed = safeStarfieldVrResourcePreflightProjection(observation(2));
   assert.equal(failed.ok, false);
   assert.equal(failed.status, 2);
+});
+
+const observerFixture = () => ({
+  schemaVersion:'stephanos.battle-bridge-github-command.v1',
+  requestId:'governor-observer-0123456789-01',operation:'RUN_SOVEREIGN_COMMANDER_REMOTE_ACTION',
+  repository:'Cheekyfellastef/stephan-os',issueNumber:3552,branch:'main',
+  operatorApproval:'operator-approved',expectedHead:'a'.repeat(40),
+  expiresAt:new Date(Date.now()+600000).toISOString(),remoteAction:'governor-observer',
+});
+test('attended governor observer requires a bounded, exact, standalone owner request',()=>{
+  const c=observerFixture();
+  assert.equal(observerCommandValid(c),true);
+  assert.equal(validateSovereignCommanderRemoteCommandShape(c).ok,true);
+  for(const field of Object.keys(c)){
+    const clone={...c};delete clone[field];
+    assert.equal(observerCommandValid(clone),false,field);
+  }
+  for(const change of [{requestId:'governor-observer-$(test)'},{issueNumber:1},{branch:'dev'},
+    {repository:'elsewhere'},{operatorApproval:'pending'},{schemaVersion:'v2'},
+    {expectedHead:'HEAD'},{expiresAt:'never'},{expiresAt:new Date(Date.now()+60000).toISOString()},
+    {expiresAt:new Date(Date.now()+3600000).toISOString()},{searchQuery:'x'},{targetHead:'a'.repeat(40)},
+    {command:'unused'},{pid:2},{observerPath:'other'},{path:'other'},{reviewIdentity:{}},
+    {remotePlan:['governor-observer']},{remoteAction:'',remotePlan:['governor-observer']}]){
+    const bad={...c,...change};
+    assert.equal(validateSovereignCommanderRemoteCommandShape(bad).ok,false,JSON.stringify(change));
+    assert.equal(launchGovernorObserver(bad).blocker,'GOVERNOR_OBSERVER_REQUEST_INVALID');
+  }
+});
+test('observer consent uses only fixed reviewed source and no caller command, credential or scheduler',async()=>{
+  const source=await readFile(new URL('../../scripts/windows/GovernorSessionZeroWitnessV1.cs',import.meta.url),'utf8');
+  const hash=createHash('sha256').update(source.replaceAll('\r\n','\n')).digest('hex');
+  const code=governorConsentProgram(1900000000000);
+  assert.ok(code.includes(hash));
+  assert.match(code,/Verb='runas'/);
+  assert.ok(code.indexOf('ComputeHash')<code.indexOf('WriteAllBytes'));
+  assert.ok(code.indexOf('WriteAllBytes')<code.indexOf('csc.exe'));
+  assert.ok(code.indexOf('csc.exe')<code.indexOf('& $exe'));
+  assert.equal(code.split('"').length,3);
+  assert.equal(code.replace('1900000000000','1'),governorConsentProgram(1));
+  assert.doesNotMatch(code,/ExecutionPolicy|Invoke-Expression|EncodedCommand|Add-MpPreference|Register-ScheduledTask|Stop-Process|FromBase64String|DownloadString|WindowStyle|Set-Acl|Set-ExecutionPolicy/i);
+  for(const bad of [0,-1,NaN,Infinity,1.5,'12;test',{},null])assert.throws(()=>governorConsentProgram(bad));
+});
+test('attended observer pins the exact reviewed watchdog, governor and witness source bytes',async()=>{
+  const owner=await readFile(new URL('./sovereignCommanderRemoteMailboxV1.mjs',import.meta.url),'utf8');
+  const start=owner.indexOf('    function exact() {');
+  const end=owner.indexOf('    if(!exact() || !observerCommandValid(c))',start);
+  assert.ok(start>=0 && end>start,'fixed pre-consent source gate is present');
+  const gate=owner.slice(start,end);
+  const entries=[
+    ['scripts/windows/GovernorSessionZeroWitnessV1.cs','HEAD:'+ 'scripts/windows/GovernorSessionZeroWitnessV1.cs'],
+    ['scripts/windows/run-sovereign-commander-hidden.ps1','HEAD:scripts/windows/run-sovereign-commander-hidden.ps1'],
+    ['scripts/windows/run-vr-resource-governor.ps1','HEAD:scripts/windows/run-vr-resource-governor.ps1'],
+  ];
+  for(const [path,ref] of entries){
+    const contents=await readFile(new URL('../../'+path,import.meta.url),'utf8');
+    // Git normalizes Windows checkout LF/CRLF; all other source bytes are exact.
+    const bytes=Buffer.from(contents.replaceAll('\r\n','\n'),'utf8');
+    const sha=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+    const expected=path.endsWith('.cs')
+      ? "readGit(['rev-parse','HEAD:'+witness])==='"+sha+"'"
+      : "readGit(['rev-parse','"+ref+"'])==='"+sha+"'";
+    assert.ok(gate.includes(expected),'observer refuses stale source pin: '+path);
+  }
+});
+test('observer refuses a foreign head before prompting and never uses the generic HTTP command lane',async()=>{
+  const c=observerFixture();
+  const blocked=await executeSovereignCommanderRemoteOnBattleBridge(c,{
+    spawnSyncFn:(_exe,args)=>({status:0,stdout:args.includes('branch')?'main':'b'.repeat(40)}),
+    fetchFn:()=>assert.fail('unexpected HTTP call'),
+  });
+  assert.equal(blocked.blocker,'SOVEREIGN_COMMANDER_REMOTE_HEAD_MISMATCH');
+  if(process.platform!=='win32') assert.equal(launchGovernorObserver(c).blocker,'GOVERNOR_OBSERVER_WINDOWS_X64_REQUIRED');
+});
+
+test('delayed observer poll records one terminal denial without launching or replaying',()=>{
+  const now=new Date();
+  const c={...observerFixture(),expiresAt:new Date(now.getTime()+180000).toISOString()};
+  const comment={id:501,created_at:new Date(now.getTime()-420000).toISOString(),
+    html_url:'https://github.com/Cheekyfellastef/stephan-os/issues/'+activeMailboxIssueForTest+'#issuecomment-501',
+    user:{login:'Cheekyfellastef'},
+    body:'```'+BATTLE_BRIDGE_GITHUB_COMMAND_MARKER+'\n'+JSON.stringify(c)+'\n```'};
+  const result=selectNextBattleBridgeGitHubCommand([comment],{now});
+  assert.equal(result.verdict,'NO_COMMAND_READY');
+  assert.equal(result.terminalRejections.length,1);
+  assert.equal(result.terminalRejections[0].blocker,'GOVERNOR_OBSERVER_REQUEST_INVALID');
+  const next=selectNextBattleBridgeGitHubCommand([comment],{now,consumedRequestIds:new Set([c.requestId])});
+  assert.equal(next.verdict,'NO_COMMAND_READY');
+  assert.equal(next.terminalRejections.length,0);
+});
+
+
+test('daemon preservation admits only an exact standalone owner request', async () => {
+  const c = {...observerFixture(), remoteAction:'preserve-core-daemon', requestId:'preserve-core-daemon-0123456789-01'};
+  assert.equal(validateSovereignCommanderRemoteCommandShape(c).ok,true);
+  for (const mutation of [{path:'other'}, {branch:'dev'}, {requestId:'arbitrary'},
+    {operatorApproval:'pending'}, {remotePlan:['preserve-core-daemon']}, {expectedHead:'main'},
+    {expiresAt:new Date(Date.now()+90000).toISOString()}, {reviewIdentity:{}}, {command:'other'}]) {
+    assert.equal(validateSovereignCommanderRemoteCommandShape({...c,...mutation}).ok,false);
+  }
+  const denied = await executeSovereignCommanderRemoteOnBattleBridge(c,{
+    spawnSyncFn:(_exe,args)=>({status:0,stdout:args.includes('branch')?'main':'b'.repeat(40)}),
+    fetchFn:()=>assert.fail('no HTTP fallback'),
+  });
+  assert.equal(denied.blocker,'SOVEREIGN_COMMANDER_REMOTE_HEAD_MISMATCH');
+});
+
+test('daemon review shows changed lines only and rejects unsafe or overlarge input',()=>{
+  const base='existing\nbefore\nlast\n';
+  assert.equal(daemonReviewPreview(base,'existing\nafter\nlast\n'),'- 2  before\r\n+ 2  after');
+  for(const candidate of [base,'existing\nlast\n','a'.repeat(501)+'\n','no newline',
+    'a\n'.repeat(130),'token = value\n','path = C:\\Users\\Someone\n','unsafe\u202e\n','x\0y\n']) {
+    assert.equal(daemonReviewPreview(base,candidate),null);
+  }
+});
+
+test('daemon consent opens visibly with Cancel focused and no automatic publication',async()=>{
+  const source = await readFile(new URL('./sovereignCommanderRemoteMailboxV1.mjs',import.meta.url),'utf8');
+  const action = source.slice(source.indexOf('const daemonDialog ='),source.indexOf('export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS ='));
+  for (const guard of ['windowsHide:exe!==powershell,shell:false', '$form.ShowInTaskbar=$true',
+    '$form.TopMost=$true', '$form.Add_Shown({', '$form.BringToFront()', '$form.Activate()',
+    '$form.CancelButton=$cancel', '$cancel.Focus()', '$clock.Interval=90000',
+    '$clock.Add_Tick({$form.Close()})', "if($form.ShowDialog() -ne 'OK'){exit 3}"]) {
+    assert.ok(action.includes(guard),guard);
+  }
+  assert.doesNotMatch(action,/PerformClick|AcceptButton|SendKeys|WindowStyle Hidden/i);
+  assert.ok(action.indexOf('run(powershell,')>0 && action.indexOf('run(powershell,')<action.indexOf("api('git/trees',"));
 });

@@ -1,3 +1,5 @@
+import { foundryForgeWorkerCapacityStatusId } from './githubContinuityCapacityPublicationV1.mjs';
+
 // Display adapter over canonical projections. No scheduler, receipt writer or authority.
 export const CONVEYOR_OVERVIEW_SCHEMA = 'stephanos.goal-build-conveyor-overview.v1';
 const MAX_AGE = 10 * 60_000;
@@ -340,9 +342,10 @@ export function projectGoalBuildConveyorOverviewV1(projection = {}, { nowMs = Da
       || receipt?.schemaVersion !== 'stephanos.build-lane-capacity-receipt.v1'
       || !expectedStatus || !workerId || workerId.length > 120
       || record.participantId !== workerId
-      || record.statusId !== expectedStatus
-        && !(route === 'FOUNDRY_FORGE' && record.workerScopedCapacity === true
-          && /^foundry-forge-worker-capacity-[a-f0-9]{24}$/.test(String(record.statusId || '')))
+      || (route === 'FOUNDRY_FORGE' && record.workerScopedCapacity === true
+        ? typeof receipt.workerId !== 'string' || workerId !== workerId.trim()
+          || !record.statusId || record.statusId !== foundryForgeWorkerCapacityStatusId(workerId)
+        : record.statusId !== expectedStatus)
       || typeof record.timestampUtc !== 'string'
       || record.timestampUtc !== receipt.observedAtUtc
       || !Number.isFinite(time(record.timestampUtc))

@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import {
+  WINDOWS_AUTHORITY_COMMANDER_HANDOFF_BLOBS_V1,
+  inspectCommanderHandoffContractsForTest,
   WINDOWS_AUTHORITY_LIFEBOAT_PRINCIPAL_SID_PATHS_V1,
   WINDOWS_AUTHORITY_MAILBOX_ROLLOVER_PATHS_V1,
   WINDOWS_AUTHORITY_STARFIELD_VR_SPLASH_PATHS_V1,
@@ -99,8 +101,8 @@ function input(overrides = {}) {
 test('router preserves exact governor specialist source pin after metadata fail-closed correction', async () => {
   const reviewerSource = await readFile(new URL('./windowsAuthorityVrResourceGovernorReviewV1.mjs', import.meta.url), 'utf8');
   const routerSource = await readFile(new URL('./windowsAuthoritySpecialistReviewV1.mjs', import.meta.url), 'utf8');
-  assert.equal(gitBlobSha(reviewerSource), '0fb4f680ddebc6fe8b034ea101911076dc6ab7a6');
-  assert.ok(routerSource.includes("const VR_RESOURCE_GOVERNOR_BLOB_SHA = '0fb4f680ddebc6fe8b034ea101911076dc6ab7a6';"));
+  assert.equal(gitBlobSha(reviewerSource), 'b1dc335860bc0088bba8decd89756b85b340fa3a');
+  assert.ok(routerSource.includes("const VR_RESOURCE_GOVERNOR_BLOB_SHA = 'b1dc335860bc0088bba8decd89756b85b340fa3a';"));
   assert.ok(reviewerSource.includes('counts.P0 === 1'));
   assert.ok(reviewerSource.includes("analysis.verdict === 'findings'"));
 });
@@ -194,7 +196,7 @@ test('registry source pins the current bounded mailbox recovery blobs and grants
   assert.match(source, /2c4bcfe69f030071e0bbd278f7fd55b7da9a0cba/);
   assert.match(source, /b86ac43ed02f9742bc3213b1e847707f79a6153f/);
   assert.match(source, /f66cc26ef865bb840522b16cbb53f830f9499838/);
-  assert.match(source, /0fb4f680ddebc6fe8b034ea101911076dc6ab7a6/);
+  assert.match(source, /b1dc335860bc0088bba8decd89756b85b340fa3a/);
   assert.match(source, /1b103fda85c371a218f38f20fe5163ca3f5042bf/);
   assert.match(source, /sourceMutationAllowed:\s*false/);
   assert.match(source, /mergeAuthority:\s*false/);
@@ -995,6 +997,39 @@ test('specialist preflight rejects executable analysis P0 identity getters befor
   assert.notEqual(outcome.finalVerdict, verdict, 'benign extension does not force an unrelated rejection');
 });
 
+for (const fixture of ['rdr2-3710', 'empty-3740']) test('router admits only registered governor source without runtime authority: ' + fixture, async () => {
+  const path = 'scripts/windows/run-vr-resource-governor.ps1';
+  const content = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/' + fixture + '.ps1', import.meta.url), 'utf8');
+  const repository = 'Cheekyfellastef/stephan-os';
+  const claim = {
+    repository,
+    sourceHead: HEAD,
+    analysis: {
+      findings: [{ severity: 'P0', code: 'unsupported-high-risk-surface', path }],
+      counts: { P0: 1, P1: 0, P2: 0 },
+      verdict: 'findings',
+    },
+    sources: [{
+      schemaVersion: 'stephanos.windows-authority-source.v1', repository, path,
+      ref: HEAD, exists: true, size: Buffer.byteLength(content), blobSha: gitBlobSha(content), content,
+    }],
+  };
+  const accepted = analyzeWindowsAuthoritySpecialistReview(claim);
+  assert.equal(accepted.eligible, true);
+  assert.equal(accepted.clean, true, JSON.stringify(accepted.findings));
+  assert.deepEqual(accepted.reviewedPaths, [path]);
+  for (const key of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority']) {
+    assert.equal(accepted[key], false);
+  }
+  const changed = content.replace("$fresh.SessionId -ne $game.SessionId", "$fresh.SessionId -eq $game.SessionId");
+  const rejected = analyzeWindowsAuthoritySpecialistReview({ ...claim, sources: [{
+    ...claim.sources[0], content: changed, size: Buffer.byteLength(changed), blobSha: gitBlobSha(changed),
+  }] });
+  assert.equal(rejected.clean, false);
+  assert.deepEqual(rejected.proofRefs, []);
+  assert.ok(rejected.findings.some(item => item.code === 'vr-governor-source-contract-unregistered'));
+});
+
 test('router admits the separately registered 0.40.21 governor source without granting runtime authority', async () => {
   const path = 'scripts/windows/run-vr-resource-governor.ps1';
   const content = await readFile(new URL('./fixtures/windows-authority-vr-resource-governor-review-v1/native-custody-04021.ps1', import.meta.url), 'utf8');
@@ -1083,5 +1118,283 @@ test('Reviewer #3673 planner rejects foreign inventory, extra findings, stale ma
     assert.equal(result.eligible, false);
     assert.equal(result.clean, false);
     assert.deepEqual(result.reviewedPaths, []);
+  }
+});
+
+test('Button Five Steam successor plans only the three independently retained source files', () => {
+  const repository = 'Cheekyfellastef/stephan-os';
+  const branch = 'fix/starfield2vr-basic-steam-button-five';
+  const sourceHead = 'a'.repeat(40);
+  const baseSha = 'b'.repeat(40);
+  const retained = '070b92315321b37e35c408b37a98b975cb896152';
+  const launcher = 'scripts/windows/launch-starfield-vr.ps1';
+  const paths = [launcher, 'scripts/windows/launch-starfield-vr-with-splash.ps1', 'scripts/starfield-vr-launcher-source.test.mjs'];
+  const example = {
+    repository, branch, prNumber: 3681, sourceHead, baseSha, sources: [],
+    lineageEvidence: {
+      schemaVersion: 'stephanos.windows-authority-reconciliation-lineage.v1',
+      repository, sourceHead, sourceCommitSha: sourceHead, baseSha,
+      liveMainBeforeSha: baseSha, liveMainAfterSha: baseSha, parents: [retained, baseSha],
+      comparison: {status: 'ahead', aheadBy: 1, behindBy: 0, baseCommitSha: baseSha, mergeBaseCommitSha: baseSha},
+    },
+    analysis: {
+      schemaVersion: 'stephanos.independent-security-analysis.v1',
+      verdict: 'findings', finalVerdict: 'INDEPENDENT_SECURITY_REVIEW_FINDINGS', counts: {P0: 2, P1: 0, P2: 0},
+      findings: [paths[1], launcher].map(path => ({severity: 'P0', path, code: 'unsupported-high-risk-surface'})),
+      proofRefs: paths.map(p => 'proofs/changed-file/' + p),
+    },
+  };
+  const planned = analyzeWindowsAuthoritySpecialistReview(example);
+  assert.equal(planned.eligible, true);
+  assert.equal(planned.clean, false);
+  assert.deepEqual(new Set(planned.reviewedPaths), new Set(paths));
+  for (const k of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed',
+    'providerQualificationAuthority', 'installerExecutionAuthority', 'signingAuthority', 'gameLaunchAuthority']) {
+    assert.equal(planned[k], false);
+  }
+  for (const revise of [
+    x => { x.sourceHead = retained; },
+    x => { x.lineageEvidence.parents.reverse(); },
+    x => { x.lineageEvidence.liveMainAfterSha = 'c'.repeat(40); },
+    x => { x.analysis.proofRefs.pop(); },
+    x => { x.analysis.findings[0].code = 'starfield-launcher-process-estate-not-closed'; },
+    x => { x.lineageEvidence.parents[0] = '7b0a8aa37b1ed2510edb31e6535feb90d4cb3bd4'; },
+  ]) {
+    const bad = structuredClone(example);
+    revise(bad);
+    const rejected = analyzeWindowsAuthoritySpecialistReview(bad);
+    assert.notEqual(rejected.clean, true);
+    assert.notEqual(rejected.finalVerdict, 'WINDOWS_AUTHORITY_STARFIELD_STEAM_3681_REVIEW_HELD');
+  }
+});
+
+
+test('Xbox Button Five specialist plans exact successor and refuses old/foreign or incomplete input', () => {
+  const repository='Cheekyfellastef/stephan-os';
+  const sourceHead='a'.repeat(40), baseSha='b'.repeat(40);
+  const retained='8771b2f5fb44fa8913924593d7c2e80e0bb37cd6';
+  const paths=['scripts/windows/launch-starfield-vr.ps1','scripts/windows/launch-starfield-vr-with-splash.ps1','scripts/windows/test-starfield-vr-xbox-steam-profile.ps1'];
+  const example={
+    repository,branch:'patch-escrow/issue-1769-b6e217ebb74d',prNumber:3693,sourceHead,baseSha,sources:[],
+    lineageEvidence:{schemaVersion:'stephanos.windows-authority-reconciliation-lineage.v1',repository,sourceHead,sourceCommitSha:sourceHead,baseSha,
+      liveMainBeforeSha:baseSha,liveMainAfterSha:baseSha,parents:[retained,baseSha],
+      comparison:{status:'ahead',aheadBy:1,behindBy:0,baseCommitSha:baseSha,mergeBaseCommitSha:baseSha}},
+    analysis:{schemaVersion:'stephanos.independent-security-analysis.v1',verdict:'findings',finalVerdict:'INDEPENDENT_SECURITY_REVIEW_FINDINGS',
+      counts:{P0:3,P1:0,P2:0},findings:paths.map(path=>({severity:'P0',path,code:'unsupported-high-risk-surface'})),
+      proofRefs:paths.map(p=>'proofs/changed-file/'+p)}
+  };
+  const planned=analyzeWindowsAuthoritySpecialistReview(example);
+  assert.equal(planned.eligible,true);
+  assert.equal(planned.clean,false);
+  assert.deepEqual(new Set(planned.reviewedPaths),new Set(paths));
+  assert.deepEqual(planned.findings.map(f=>f.code),['starfield-steam-3693-complete-exact-source-required']);
+  for (const k of ['sourceMutationAllowed','mergeAuthority','runtimeMutationAllowed','providerQualificationAuthority','installerExecutionAuthority','signingAuthority','gameLaunchAuthority']) assert.equal(planned[k],false);
+  for (const mutate of [
+    x=>{x.prNumber=3694;},x=>{x.branch='foreign';},
+    x=>{x.sourceHead=retained; x.lineageEvidence.sourceHead=retained; x.lineageEvidence.sourceCommitSha=retained;},
+    x=>{x.lineageEvidence.parents=[x.baseSha];},x=>{x.lineageEvidence.parents.reverse();},
+    x=>{x.lineageEvidence.parents[0]='5db92e9d22b943293839d72083889af04861ab5f';},
+    x=>{x.lineageEvidence.liveMainAfterSha='c'.repeat(40);},x=>{x.analysis.proofRefs.pop();},
+    x=>{x.analysis.findings[2].path=paths[0];},x=>{x.analysis.findings[0].code='real-semantic-finding';},
+    x=>{x.analysis.counts.P1=1;},
+  ]) {
+    const bad=structuredClone(example);mutate(bad);
+    const rejected=analyzeWindowsAuthoritySpecialistReview(bad);
+    assert.notEqual(rejected.eligible,true);
+    assert.notEqual(rejected.clean,true);
+  }
+});
+
+const commanderPaths = Object.keys(WINDOWS_AUTHORITY_COMMANDER_HANDOFF_BLOBS_V1);
+function commanderHandoffCandidateForTest() {
+  const sourceHead = '7d86be89ecfeb5a7e0d88c28310f0bf614314c9f';
+  const baseSha = '6460658ac7e49d9f3372799dac3f0c29771a8713';
+  const repository = 'Cheekyfellastef/stephan-os';
+  return {
+    repository, prNumber: 3687, branch: 'fix/1574-commander-idle-handoff', sourceHead, baseSha, sources: [],
+    analysis: {
+      counts: { P0: 1, P1: 0, P2: 0 }, verdict: 'findings',
+      findings: [{ severity: 'P0', code: 'unsupported-high-risk-surface',
+        path: 'scripts/windows/run-sovereign-commander-hidden.ps1' }],
+      proofRefs: commanderPaths.map(path => 'proofs/changed-file/' + path),
+    },
+    lineageEvidence: {
+      schemaVersion: 'stephanos.windows-authority-reconciliation-lineage.v1',
+      repository, sourceHead, sourceCommitSha: sourceHead, baseSha,
+      liveMainBeforeSha: baseSha, liveMainAfterSha: baseSha,
+      parents: ['d81e078e55ce0e0a538fc1ee46b6c53870d1299c'],
+      comparison: { status: 'ahead', aheadBy: 5, behindBy: 0, baseCommitSha: baseSha, mergeBaseCommitSha: baseSha },
+    },
+  };
+}
+
+test('#3687 source acquisition asks for the complete exact changed estate without approval', () => {
+  const input = commanderHandoffCandidateForTest();
+  const assertAcquisition = candidate => {
+    const result = analyzeWindowsAuthoritySpecialistReview(candidate);
+    assert.equal(result.eligible, true);
+    assert.equal(result.clean, false);
+    assert.equal(result.findings[0].code, 'commander-handoff-source-estate-incomplete');
+    assert.equal(result.reviewedPaths.length, 22);
+    assert.deepEqual(result.reviewedPaths.slice(0, 13), commanderPaths);
+    assert.deepEqual(result.proofRefs, []);
+    for (const key of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority'])
+      assert.equal(result[key], false);
+  };
+  assertAcquisition(input);
+  const original = input.sourceHead;
+  const fresh = 'bb251f2095b9ad08f749599cb6c6c1fdc13b6273', base = '2cfdc37a05654650a3707afb8233cb20f90605cd';
+  input.sourceHead = fresh;
+  input.baseSha = base;
+  Object.assign(input.lineageEvidence, {
+    sourceHead: fresh, sourceCommitSha: fresh, baseSha: base,
+    liveMainBeforeSha: base, liveMainAfterSha: base, parents: [original, base],
+  });
+  Object.assign(input.lineageEvidence.comparison, { baseCommitSha: base, mergeBaseCommitSha: base });
+  assertAcquisition(input);
+  const staleAnchorBypass = structuredClone(input);
+  const newerBase = 'b'.repeat(40);
+  staleAnchorBypass.sourceHead = 'a'.repeat(40);
+  staleAnchorBypass.baseSha = newerBase;
+  Object.assign(staleAnchorBypass.lineageEvidence, {sourceHead: staleAnchorBypass.sourceHead,
+    sourceCommitSha: staleAnchorBypass.sourceHead, baseSha: newerBase, liveMainBeforeSha: newerBase,
+    liveMainAfterSha: newerBase, parents: [original, newerBase]});
+  Object.assign(staleAnchorBypass.lineageEvidence.comparison, {baseCommitSha: newerBase, mergeBaseCommitSha: newerBase});
+  assert.equal(analyzeWindowsAuthoritySpecialistReview(staleAnchorBypass).eligible, false);
+  input.lineageEvidence.parents.reverse();
+  assert.equal(analyzeWindowsAuthoritySpecialistReview(input).eligible, false);
+});
+
+test('#3687 one exact preservation successor has only source acquisition authority', () => {
+  const input = commanderHandoffCandidateForTest();
+  const anchor = 'bb251f2095b9ad08f749599cb6c6c1fdc13b6273';
+  const head = 'c'.repeat(40), base = 'd'.repeat(40);
+  input.sourceHead = head;
+  input.baseSha = base;
+  Object.assign(input.lineageEvidence, {
+    sourceHead: head, sourceCommitSha: head, baseSha: base,
+    liveMainBeforeSha: base, liveMainAfterSha: base, parents: [anchor, base],
+  });
+  Object.assign(input.lineageEvidence.comparison, {
+    baseCommitSha: base, mergeBaseCommitSha: base,
+  });
+  const result = analyzeWindowsAuthoritySpecialistReview(input);
+  assert.equal(result.eligible, true);
+  assert.equal(result.clean, false);
+  assert.equal(result.findings[0].code, 'commander-handoff-source-estate-incomplete');
+  assert.equal(result.reviewedPaths.length, 22);
+  for (const key of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority'])
+    assert.equal(result[key], false);
+  for (const mutate of [
+    x => x.lineageEvidence.parents.reverse(),
+    x => { x.lineageEvidence.parents[0] = 'e'.repeat(40); },
+    x => { x.lineageEvidence.parents[0] = x.sourceHead; },
+    x => { x.lineageEvidence.sourceCommitSha = 'e'.repeat(40); },
+    x => { x.lineageEvidence.liveMainAfterSha = 'e'.repeat(40); },
+    x => { x.lineageEvidence.comparison.mergeBaseCommitSha = 'e'.repeat(40); },
+    x => { x.lineageEvidence.sourceTree = 'e'.repeat(40); },
+    x => { x.analysis.proofRefs[0] = 'proofs/changed-file/unknown.ps1'; },
+    x => { x.analysis.findings[0].code = 'real-code-finding'; },
+    x => { x.sourceHead = anchor; x.lineageEvidence.sourceHead = anchor; x.lineageEvidence.sourceCommitSha = anchor; },
+    x => { x.baseSha = '2cfdc37a05654650a3707afb8233cb20f90605cd'; Object.assign(x.lineageEvidence, { baseSha: x.baseSha, liveMainBeforeSha: x.baseSha, liveMainAfterSha: x.baseSha, parents: [anchor, x.baseSha] }); Object.assign(x.lineageEvidence.comparison, { baseCommitSha: x.baseSha, mergeBaseCommitSha: x.baseSha }); },
+  ]) {
+    const bad = structuredClone(input); mutate(bad);
+    const rejected = analyzeWindowsAuthoritySpecialistReview(bad);
+    assert.equal(rejected.eligible, false);
+    assert.equal(rejected.clean, false);
+    for (const key of ['sourceMutationAllowed', 'mergeAuthority', 'runtimeMutationAllowed', 'providerQualificationAuthority'])
+      assert.equal(rejected[key], false);
+  }
+  input.sources = result.reviewedPaths.map(path => ({
+    schemaVersion: 'stephanos.windows-authority-source.v1', repository: input.repository,
+    path, ref: input.sourceHead, exists: true, size: 1, content: 'x',
+    blobSha: WINDOWS_AUTHORITY_COMMANDER_HANDOFF_BLOBS_V1[path],
+  }));
+  const wrongBlobs = analyzeWindowsAuthoritySpecialistReview(input);
+  assert.equal(wrongBlobs.clean, false);
+  assert.equal(wrongBlobs.findings[0].code, 'commander-handoff-exact-source-unproven');
+});
+
+test('#3687 rejects mismatched review data without consuming or cleaning other findings', () => {
+  for (const mutate of [
+    input => input.analysis.counts.P1++,
+    input => input.analysis.findings[0].code = 'real-code-finding',
+    input => input.analysis.proofRefs.pop(),
+    input => input.analysis.proofRefs[0] = input.analysis.proofRefs[1],
+    input => input.analysis.proofRefs[0] = 'proofs/changed-file/third-party.ps1',
+    input => input.lineageEvidence.liveMainAfterSha = 'a'.repeat(40),
+    input => input.lineageEvidence.comparison.behindBy = 1,
+    input => input.branch = 'fix/other',
+    input => input.prNumber = 3711,
+  ]) {
+    const input = commanderHandoffCandidateForTest();
+    mutate(input);
+    const result = analyzeWindowsAuthoritySpecialistReview(input);
+    assert.equal(result.clean, false);
+    assert.equal(result.eligible, false);
+    assert.deepEqual(result.proofRefs, []);
+  }
+  const input = commanderHandoffCandidateForTest();
+  input.sources = analyzeWindowsAuthoritySpecialistReview(input).reviewedPaths.map(path => ({
+    schemaVersion: 'stephanos.windows-authority-source.v1',
+    repository: input.repository, path, ref: input.sourceHead, exists: true,
+    size: 1, content: 'x', blobSha: WINDOWS_AUTHORITY_COMMANDER_HANDOFF_BLOBS_V1[path],
+  }));
+  const result = analyzeWindowsAuthoritySpecialistReview(input);
+  assert.equal(result.clean, false);
+  assert.equal(result.findings[0].code, 'commander-handoff-exact-source-unproven');
+  assert.deepEqual(result.proofRefs, []);
+});
+
+test('#3687 semantic defenses detect independently changed authority stages', () => {
+  const runner = [
+    'function Request-CommanderIdleHandoff',
+    '$Candidate.ExecutablePath -ne $canonicalNode', '$target -cne (Get-CommanderCheckoutHead)',
+    '$listeners[0].OwningProcess -ne $owner.Id', 'http://127.0.0.1:$port/watchdog/retire-idle',
+    '-MaximumRedirection 0', '$owner.WaitForExit(10000)', '$owner.ExitCode -ne 0',
+    '$remaining.Count -eq 0 -and $bound.Count -eq 0', 'function Test-CommanderSuccessor',
+    '$handoffCompleted = $false', '$healthBefore.timeoutCustodyHeld -eq $true',
+    '$healthBefore.maintenanceInFlight -eq $true', '$before.Count -eq 0 -or $retired',
+    '(Get-CommanderCheckoutHead) -cne $retirement.target', 'Start-Process -FilePath $canonicalNode',
+    'Test-CommanderSuccessor -Retirement $retirement', 'RETIRED_WITHOUT_SUCCESSOR_PROOF', '$transition.Dispose()',
+  ].join('\n');
+  const http = [
+    '    freezeIdleOwner: () =>', 'nativeCyclePromise', 'state.maintenanceInFlight', 'state.timeoutCustodyHeld',
+    'custodyStore?.status()?.held !== false', 'stopped = true', '    stop: () =>',
+    'const readBoundedHandoffSource =', 'if (handoffSourceInFlight)', 'Math.min(8000, expires - Date.now())',
+    'handoffSourceInFlight = true', '.finally(() => { handoffSourceInFlight = false; })',
+    "res.once('close', onClose)", 'setTimeout(onClose, budget)', '  let handlers =',
+    "url.pathname === '/watchdog/retire-idle'", "req.socket.remoteAddress !== '127.0.0.1'", 'safeTokenEqual(mac,',
+    'await readBoundedHandoffSource(res, expires)', 'observedTarget !== target', '!idleForThisResponse()',
+    '!continuousRepairGuardian.freezeIdleOwner()', 'retiring = true', 'server.close()', 'frozen: true',
+    'if (await caravanHandler', 'function readHandoffSourceOffThread()', 'new Worker(new URL(import.meta.url)',
+    'execArgv: []', "worker.once('exit', code => resolve(!failed && code === 0 && messages === 1",
+    'export async function runSovereignCommanderHttpServer',
+    "if (!isMainThread && workerData === 'stephanos-commander-handoff-source-v1')",
+    'parentPort.postMessage(readMaintenanceRecoverySourceV1())', 'else if (isMainThread &&',
+  ].join('\n');
+  const refresh = [
+    '    refreshSovereignCommander({', 'run-sovereign-commander-hidden.ps1',
+    "'-RequireCapabilityVersion', requiredCapabilityVersion", "handoffDisposition === 'VERIFIED_THIS_INVOCATION'",
+    "handoffDisposition === 'NO_HANDOFF_PROOF'", 'result.exitedNormally && [0, 3, 4, 5].includes(result.status)',
+    'residentBound && (verifiedHandoff || ordinary)', 'exactHeadProofOk = receiptValid && checkoutMatches',
+    'handoffCompleted: exactHeadProofOk && verifiedHandoff', '    refreshFollowing',
+  ].join('\n');
+  const paths = ['scripts/windows/run-sovereign-commander-hidden.ps1', 'scripts/sovereign-commander-http.mjs',
+    'scripts/battle-bridge-post-sync-refresh.mjs'];
+  const sample = Object.fromEntries(paths.map((path,index) => [path,[runner,http,refresh][index]]));
+  assert.deepEqual(inspectCommanderHandoffContractsForTest(sample), []);
+  for (const [index, before, after, finding] of [
+    [0, 'Start-Process -FilePath $canonicalNode', 'Stop-Process -Name node\nStart-Process -FilePath $canonicalNode', 'runner'],
+    [0, '$owner.ExitCode -ne 0', '$owner.ExitCode -ne 99', 'runner'],
+    [1, 'safeTokenEqual(mac,', '// safeTokenEqual(mac,', 'http'],
+    [1, 'Math.min(8000, expires - Date.now())', 'expires', 'http'],
+    [1, 'custodyStore?.status()?.held !== false', 'false', 'http'],
+    [1, 'observedTarget !== target', 'false', 'http'],
+    [2, 'handoffCompleted: exactHeadProofOk && verifiedHandoff', 'handoffCompleted: true', 'refresh'],
+  ]) {
+    const path = paths[index];
+    assert.ok(inspectCommanderHandoffContractsForTest({ ...sample,
+      [path]: sample[path].replace(before, after) }).includes('commander-handoff-' + finding + '-contract-unproven'));
   }
 });

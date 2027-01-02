@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>YouTube Discovery · Stephanos</title>
+  <style>
+    :root { color-scheme:dark; font-family:system-ui,sans-serif; background:#070d18; color:#edf8ff; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; background:radial-gradient(ellipse at 70% 0%,#193751 0%,#070d18 75%); }
+    main { max-width:75rem; margin:auto; padding:clamp(1rem,4vw,3rem); }
+    a { color:#a6edff; text-underline-offset:.23em; }
+    a:hover { color:#fff; }
+    a:focus-visible, button:focus-visible, input:focus-visible { outline:3px solid #ffdb8b; outline-offset:3px; }
+    .home { display:inline-flex; min-height:2.75rem; align-items:center; }
+    header { margin:clamp(1.5rem,5vw,3rem) 0 1.5rem; }
+    .eyebrow { color:#b3d5ff; letter-spacing:.14em; text-transform:uppercase; font-size:.74rem; font-weight:700; }
+    h1 { margin:.35rem 0 .65rem; font-size:clamp(2rem,6vw,4.3rem); line-height:1.04; }
+    .intro { max-width:49rem; }
+    p { color:#cad8ec; line-height:1.55; margin:0 0 .8rem; }
+    .toolbar { display:flex; gap:1rem; flex-wrap:wrap; align-items:center; margin:1.4rem 0 .7rem; }
+    .filters { display:flex; flex-wrap:wrap; gap:.45rem; }
+    button,input { font:inherit; border:1px solid #4c6682; color:#ecf9ff; min-height:2.75rem; border-radius:.45rem; background:#111d30; padding:.6rem .85rem; }
+    button { cursor:pointer; } button[aria-pressed="true"] { background:#1b4d60; border-color:#7ae4ef; }
+    .find { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; flex:1; }
+    .find input { flex:1; min-width:0; width:100%; }
+    .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap:1rem; }
+    article { display:flex; flex-direction:column; gap:.55rem; min-width:0; padding:1.2rem; background:#111d30; border:1px solid #354b67; border-top:3px solid #76d9ef; border-radius:.85rem; }
+    article[data-topic="world-generation"] { border-top-color:#b6a5f8; }
+    article[data-topic="rendering"] { border-top-color:#e6bb6d; }
+    article h2 { font-size:1.25rem; margin:.2rem 0; overflow-wrap:anywhere; }
+    .tag { font-size:.75rem; color:#b8e6ff; letter-spacing:.07em; }
+    .meta { font-size:.84rem; color:#acc1d9; }
+    .reason { flex:1; }
+    .action { display:inline-flex; align-items:center; justify-content:center; min-height:2.75rem; padding:.65rem .8rem; border:1px solid #53738d; border-radius:.45rem; font-weight:700; margin-top:auto; }
+    .next-card { border:1px solid #53738d; border-radius:.65rem; background:#10243b; padding:1rem; margin:1rem 0; }
+    .next-card h2 { margin:0 0 .45rem; font-size:1.1rem; }
+    .next-card a { display:inline-flex; min-height:2.75rem; align-items:center; }
+    .feedback { display:flex; flex-wrap:wrap; gap:.4rem; border-top:1px solid #354b67; padding-top:.65rem; }
+    .feedback button { padding:.45rem .6rem; font-size:.84rem; }
+    aside { margin-top:1.5rem; padding:1rem; border-left:3px solid #76d9ef; background:#0c1728; }
+    aside p { margin:.5rem 0 0; }
+    #research { padding:1rem; border:1px solid #395573; border-radius:1rem; margin-bottom:1.5rem }
+    #research label { display:block; margin:.7rem 0; }
+    #research :is(input,textarea,select) { display:block; width:100%; box-sizing:border-box; margin-top:.3rem; font:inherit; background:#111d30; color:inherit; padding:.6rem; border:1px solid #4c6682; border-radius:.45rem }
+    #research li { margin:.5rem 0; overflow-wrap:anywhere }
+    #research button { background:#1b4d60; }
+    #research button:disabled { opacity:.5; cursor:not-allowed; }
+    #research .research-consent input { display:inline-block; width:auto; margin-right:.4rem; min-height:auto; }
+    #research pre { white-space:pre-wrap; overflow-wrap:anywhere; color:#cad8ec; }
+    #research [hidden] { display:none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="home" href="../../index.html">← Return to Command Deck</a>
+    <header>
+      <div class="eyebrow">Stephanos · Curated research</div>
+      <h1>YouTube Discovery</h1>
+      <p class="intro">A hand-picked technical research feed, with the reason each video is worth exploring. This is a Stephanos catalogue of public video links, not a view of your YouTube account or its watch history.</p>
+    </header>
+    <form id="research" autocomplete="off">
+      <h2>Ask about a video</h2>
+      <p>Prepare a private question locally. Supply a caption file or text you are entitled to use, or prepare a question without transcript evidence. This tile does not retrieve captions, run AI, inspect your YouTube account or send a message. A manual draft is not delivered until you choose to share it through an authorised private conversation.</p>
+      <label>YouTube link<input id="video-url" type="url" required maxlength="2048" spellcheck="false" placeholder="https://youtu.be/…"></label>
+      <label>Question<textarea id="question" required maxlength="1200" rows="2" spellcheck="false"></textarea></label>
+      <label>Optional transcript input<select id="caption-source"><option value="NONE">No supplied transcript</option><option value="PASTE">Paste supplied text</option><option value="FILE">Select a local file</option></select></label>
+      <label>Supplied transcript format<select id="caption-format"><option value="YOUTUBE_VIEWER_EXPORT">YouTube viewer transcript text export</option><option value="VTT">WebVTT</option><option value="SRT">SRT</option><option value="YOUTUBE_TIMESTAMPED_TEXT">Copied starts-only timestamp lines</option><option value="PLAIN_TEXT">Plain text, untimed</option></select></label>
+      <label>Declared language<input id="caption-language" maxlength="40" value="en" spellcheck="false"></label>
+      <label id="caption-paste-label" hidden>Supplied text<textarea id="caption-paste" maxlength="524288" rows="5" spellcheck="false" autocapitalize="off"></textarea></label>
+      <label id="caption-file-label" hidden>Local UTF-8 question source · Up to 512 KiB<input id="captions" type="file" accept=".txt,.vtt,.srt,text/plain,text/vtt"></label>
+      <p>Timed cues are bounded to 10,000; source accuracy, licence, speaker identities and full recording coverage are not authenticated. Copied start timestamps do not invent an end.</p>
+      <label>Optional matching keywords · Up to 12, first 20 matching hints<input id="keywords" maxlength="200" placeholder="topic, detail, outcome"></label>
+      <label>Intended private chat<select id="recipient"><option>ChatGPT</option><option>Dot</option></select></label>
+      <label class="research-consent"><input id="preview-consent" type="checkbox" autocomplete="off">Preview this selected link/question and any supplied text locally. I understand its source and coverage are unverified.</label>
+      <button id="preview-button" type="button" disabled>Preview locally</button>
+      <button id="research-clear" type="button">Clear private inputs and draft</button>
+      <p id="research-status" role="status" aria-live="polite"></p>
+      <p id="preview-meta"></p>
+      <pre id="preview-excerpt" aria-label="First supplied cues, if any"></pre>
+      <label class="research-consent"><input id="draft-consent" type="checkbox" autocomplete="off" disabled>Prepare one local manual draft from this exact preview. Do not send or store it.</label>
+      <button id="draft-button" type="submit" disabled>Prepare question draft</button>
+      <ol id="matches" aria-label="Partial matching timestamp hints"></ol>
+      <label>Draft for manual private transfer<textarea id="draft" readonly rows="4" spellcheck="false"></textarea></label>
+    </form>
+    <div class="toolbar">
+      <div class="filters" aria-label="Filter by research topic" role="group">
+        <button type="button" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" data-filter="agent-systems" aria-pressed="false">AI &amp; agents</button>
+        <button type="button" data-filter="world-generation" aria-pressed="false">World generation</button>
+        <button type="button" data-filter="rendering" aria-pressed="false">Rendering &amp; VR</button>
+      </div>
+      <div class="find"><label for="search">Search cards</label><input id="search" type="search" placeholder="Topic, creator or title" autocomplete="off" maxlength="100"></div>
+    </div>
+    <p id="status" role="status" aria-live="polite">Loading the curated catalogue…</p>
+    <p id="feedback-status" role="status" aria-live="polite">Feedback is saved in this browser only when you select a button. Nothing is sent to another service.</p>
+    <section class="next-card" id="next-card" aria-labelledby="next-label" hidden>
+      <h2 id="next-label">Recommended next · This browser</h2>
+      <div id="next-recommendation" aria-live="polite"></div>
+    </section>
+    <div class="cards" id="cards"></div>
+    <noscript><p>JavaScript is needed to filter the cards; the <a href="cards.json">reviewed catalogue</a> remains available.</p></noscript>
+    <aside>
+      <strong>How cards are added</strong>
+      <p>Research agents can propose public video cards in the reviewed catalogue, with publisher, date, topic and a reason. This version uses source-controlled updates; live shared feed submission is not connected yet. Your explicit watched and usefulness choices stay in this browser; automatic private sharing with AI is not connected yet. Playback opens YouTube only on selection. The separate <a href="../vr-youtube/index.html">VR YouTube viewing room</a> retains its dedicated screening experience.</p>
+    </aside>
+  </main>
+  <script type="module" src="./discovery.mjs"></script>
+</body>
+</html>

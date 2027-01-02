@@ -5,7 +5,16 @@ import { trackedPose } from './holodeck-cube-interaction-v1.mjs';
 import { rotate3, multiplyQuaternion } from './holodeck-cube-physics-v1.mjs';
 import { consolePointFromWorld, consoleDirectionFromWorld, HOLODECK_KEYBOARD_DIALS } from './holodeck-comfort-v1.mjs';
 
-const down=button=>button?.pressed===true||button?.value>0.55;
+// An unavailable button observation is not an observed release. Retain a
+// third state so tracking/transport gaps cannot manufacture a press edge.
+function down(button) {
+  if(!button||typeof button!=='object')return null;
+  const {pressed,value}=button;
+  const hasPressed=typeof pressed==='boolean';
+  const hasValue=Number.isFinite(value)&&value>=0&&value<=1;
+  if((pressed!==undefined&&!hasPressed)||(value!==undefined&&!hasValue)||(!hasPressed&&!hasValue))return null;
+  return pressed===true||(hasValue&&value>0.55);
+}
 const finiteVector=value=>Array.isArray(value)&&value.length===3&&value.every(Number.isFinite);
 const repeatable=new Set(['height-down','height-up','tilt-down','tilt-up']);
 
@@ -49,7 +58,8 @@ export function keyboardDialHit(origin,direction,furnitureOffset=[0,0,0]) {
   return hits.sort((a,b)=>a.distance-b.distance)[0]??null;
 }
 
-export function displayHit(origin,direction) {
+export function displayHit(origin,direction,offset=[0,0,0]) {
+  origin=origin.map((value,i)=>value-offset[i]);
   const d=HOLODECK_DISPLAY;if(direction[2]>=-1e-5||origin[2]<=d.z)return null;
   const distance=(d.z-origin[2])/direction[2];if(distance<=0||distance>12)return null;
   const x=origin[0]+distance*direction[0],y=origin[1]+distance*direction[1];
@@ -103,7 +113,7 @@ export function createHolodeckScreenInput({screen,comfort=screen?.comfort,furnit
       const offset=furniture?.getOffset?.('keyboard')??[0,0,0];
       const keyboard=consoleHit(sample.ray.position,direction,comfort?.getState().keyboardTilt??0,offset);
       const dial=comfort?keyboardDialHit(sample.ray.position,direction,offset):null;
-      const display=displayHit(sample.ray.position,direction);
+      const display=displayHit(sample.ray.position,direction,furniture?.getOffset?.('display'));
       const displayTarget=display&&(screen?.hitTest?screen.hitTest(display.u,display.v):null);
       const displayControl=display&&!screen?.hitTest&&comfort&&screenComfortHit(display.u,display.v);
       let nearDial=null;
@@ -118,7 +128,7 @@ export function createHolodeckScreenInput({screen,comfort=screen?.comfort,furnit
         .find(target=>target.id||target.displaySurface||(!screen?.hitTest&&screen?.point(target.u,target.v)));
       // First sample after tracking loss or connection never activates held input.
       const last=previous.get(sample.id)??{pressed:sample.pressed,gripping:sample.gripping};
-      const pressedNow=sample.pressed&&!last.pressed,grippedNow=sample.gripping&&!last.gripping;
+      const pressedNow=sample.pressed===true&&last.pressed===false,grippedNow=sample.gripping===true&&last.gripping===false;
       let consumed=false;
       if(grab?.id===sample.id) {
         consumed=true;

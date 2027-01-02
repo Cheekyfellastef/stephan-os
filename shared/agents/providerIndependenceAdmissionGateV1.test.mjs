@@ -288,3 +288,21 @@ test('a truly external publication step stays isolated, not locally certified', 
   assert.equal(result.hardExternalBoundary, true);
   assert.equal(result.concentrationRiskVisible, true);
 });
+
+test('duplicate exact parity route IDs are ambiguous regardless of order or identical contents', () => {
+  const portable = route({ routeId: 'dot-portable', provider: PROVIDER_CLASS.OTHER_NON_CODEX });
+  const incompatible = route({ routeId: 'dot-portable', provider: PROVIDER_CLASS.OTHER_NON_CODEX, taskClass: 'NATIVE_WINDOWS_EXECUTION' });
+  const requested = dependency({ qualifiedAlternatives: ['dot-portable'] });
+  const padded = { ...portable, routeId: ' dot-portable ' };
+  for (const parityRoutes of [[incompatible, portable], [portable, incompatible], [portable, portable], [padded, portable], [portable, padded]]) {
+    const result = evaluate({ dependency: requested, parityRoutes });
+    assert.equal(result.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.BLOCK_PROVIDER_DEPENDENCY_AMBIGUOUS);
+    assert.deepEqual(result.selectedAlternativeRouteIds, []);
+    assert.deepEqual(result.blockers, ['provider-dependency-or-parity-evidence-invalid']);
+    assert.ok(Object.values(result.authorityBoundary).every(value => value === false));
+  }
+  const unique = evaluate({ dependency: requested, parityRoutes: [portable, { ...incompatible, routeId: 'distinct-native' }] });
+  assert.equal(unique.finalVerdict, PROVIDER_INDEPENDENCE_VERDICT.PASS_EXISTING_QUALIFIED_PARITY);
+  assert.deepEqual(unique.selectedAlternativeRouteIds, ['dot-portable']);
+  assert.ok(Object.values(unique.authorityBoundary).every(value => value === false));
+});

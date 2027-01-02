@@ -193,10 +193,12 @@ function signedEnvelope(envelope, domain, key) {
   return envelope.payload;
 }
 
-function enrollmentFor(artifact, now) {
-  const matches = enrollments.filter(item => item?.enrollmentId === artifact.enrollmentId);
-  requireProof(matches.length === 1, 'SOVEREIGN_SPECIALIST_NOT_ENROLLED');
-  const item = matches[0];
+// Structural preflight only. No key lookup, enrollment or trust decision.
+export function checkSpecialistEnrollmentFieldsV1(item) {
+  checkEnrollmentFields(item, Date.now());
+  return Object.freeze({ fieldsChecked: true, enrolled: false, ...NO_MUTATION });
+}
+function checkEnrollmentFields(item, now) {
   requireProof(exactKeys(item, ENROLLMENT_FIELDS)
     && item.schemaVersion === 'stephanos.sovereign-specialist-enrollment.v1' && item.repository === REPOSITORY
     && ['enrollmentId', 'reviewerId', 'provider', 'modelClass', 'reviewerPrincipal', 'auditorPrincipal', 'witnessPrincipal'].every(key => ID.test(item[key]))
@@ -219,12 +221,6 @@ function enrollmentFor(artifact, now) {
   'SOVEREIGN_SPECIALIST_ENROLLMENT_INVALID');
   requireProof(item.revokedAtUtc === null && Date.parse(item.notBeforeUtc) <= now
     && now < Date.parse(item.expiresAtUtc), 'SOVEREIGN_SPECIALIST_ENROLLMENT_NOT_CURRENT');
-  requireProof(item.modelDigestSha256 === artifact.modelDigestSha256 && artifact.diffBytes <= item.maxDiffBytes
-    && artifact.reviewDomains.every(domain => item.allowedDomains.includes(domain)),
-  'SOVEREIGN_SPECIALIST_DOMAIN_OR_MODEL_NOT_QUALIFIED');
-  const keys = Object.fromEntries(['reviewer', 'auditor', 'witness'].map(role => [role, loadKey(item.keys[role])]));
-  requireProof(new Set(Object.values(keys).map(key => key.spkiSha256)).size === 3
-    && new Set(Object.values(keys).map(key => key.keyId)).size === 3, 'SOVEREIGN_SPECIALIST_SIGNERS_NOT_INDEPENDENT');
   const profile = item.reviewExecutionProfile;
   requireProof(exactKeys(profile, ['profileSha256', 'promptTemplateSha256', 'modelContextTokens',
     'maximumReviewDurationMs', 'maximumOutputTokens', 'tokenizerKind', 'tokenizerArtifactSha256'])
@@ -235,6 +231,19 @@ function enrollmentFor(artifact, now) {
     && ['UTF8_BYTE_UPPER_BOUND', 'INDEPENDENT_PINNED_TOKENIZER'].includes(profile.tokenizerKind)
     && (profile.tokenizerKind === 'UTF8_BYTE_UPPER_BOUND' ? profile.tokenizerArtifactSha256 === null : SHA64.test(profile.tokenizerArtifactSha256)),
   'SOVEREIGN_SPECIALIST_EXECUTION_PROFILE_UNQUALIFIED');
+}
+
+function enrollmentFor(artifact, now) {
+  const matches = enrollments.filter(item => item?.enrollmentId === artifact.enrollmentId);
+  requireProof(matches.length === 1, 'SOVEREIGN_SPECIALIST_NOT_ENROLLED');
+  const item = matches[0];
+  checkEnrollmentFields(item, now);
+  requireProof(item.modelDigestSha256 === artifact.modelDigestSha256 && artifact.diffBytes <= item.maxDiffBytes
+    && artifact.reviewDomains.every(domain => item.allowedDomains.includes(domain)),
+  'SOVEREIGN_SPECIALIST_DOMAIN_OR_MODEL_NOT_QUALIFIED');
+  const keys = Object.fromEntries(['reviewer', 'auditor', 'witness'].map(role => [role, loadKey(item.keys[role])]));
+  requireProof(new Set(Object.values(keys).map(key => key.spkiSha256)).size === 3
+    && new Set(Object.values(keys).map(key => key.keyId)).size === 3, 'SOVEREIGN_SPECIALIST_SIGNERS_NOT_INDEPENDENT');
   return { item, keys };
 }
 
@@ -495,6 +504,55 @@ function validateSignedReview(artifact, enrollment, keys, now) {
   currentLifetime(approval, now, audited);
 }
 
+function checkReviewEvidence(artifact, expected) {
+  sourceShape(pick(artifact, SOURCE_FIELDS));
+  requireProof(['repository', 'prNumber', 'branch', 'sourceHead', 'baseSha'].every(field => expected[field] === artifact[field]),
+    'SOVEREIGN_SPECIALIST_EXPECTED_SOURCE_MISMATCH');
+  if (expected.sovereignSourceBinding !== undefined) requireProof(equal(expected.sovereignSourceBinding, pick(artifact, SOURCE_FIELDS)),
+    'SOVEREIGN_SPECIALIST_LIVE_SOURCE_BINDING_MISMATCH');
+  requireProof(dense(artifact.escalationPaths) && artifact.escalationPaths.length > 0
+    && new Set(artifact.escalationPaths).size === artifact.escalationPaths.length
+    && equal(artifact.escalationPaths, [...artifact.escalationPaths].sort())
+    && artifact.escalationPaths.every(path => artifact.sourceEvidence.some(file => file.path === path)),
+  'SOVEREIGN_SPECIALIST_ESCALATION_PATHS_INVALID');
+  if (expected.paths) requireProof(equal([...expected.paths].sort(), artifact.escalationPaths), 'SOVEREIGN_SPECIALIST_ESCALATION_PATHS_MISMATCH');
+  const now = Date.now();
+  requireProof(Number.isSafeInteger(now) && now >= 0, 'SOVEREIGN_SPECIALIST_CLOCK_UNAVAILABLE');
+  const { item: enrollment, keys } = enrollmentFor(artifact, now);
+  const receipt = validateProviderNeutralReviewReceipt(artifact.receipt, {
+    repository: artifact.repository, prNumber: artifact.prNumber, branch: artifact.branch,
+    expectedHead: artifact.sourceHead, riskTier: 'high' });
+  requireProof(receipt.valid && artifact.receipt.reviewerClass === 'external-qualified'
+    && artifact.receipt.reviewerId === enrollment.reviewerId && artifact.receipt.provider === enrollment.provider
+    && artifact.receipt.modelClass === enrollment.modelClass && artifact.receipt.assuranceMode === 'specialist'
+    && artifact.receipt.verdict === 'clean' && artifact.receipt.findings.length === 0
+    && artifact.receipt.implementerProvider !== enrollment.provider
+    && artifact.receipt.reviewScope.includes('complete-exact-head-diff')
+    && artifact.reviewDomains.every(domain => artifact.receipt.reviewScope.includes('domain:' + domain)),
+  'SOVEREIGN_SPECIALIST_REVIEW_RECEIPT_INVALID');
+  const native = nativeEvidence(artifact, enrollment, keys, now);
+  capabilityExam(artifact, enrollment, keys, native, now);
+  calibration(artifact, enrollment, 'baselineCalibration', false, now);
+  calibration(artifact, enrollment, 'windowsCalibration', true, now);
+  fullReviewExecution(artifact, enrollment, keys, now);
+  return { enrollment, keys, now };
+}
+
+// Producer and consumer must enforce the same exact source, protected registry,
+// native measurements, capability exam, calibrations and full-review evidence.
+// No unsigned candidate ever receives a valid artifact verdict.
+export function prepareSpecialistReviewerInputV1(core, expected) {
+  requireProof(exactKeys(core, REVIEW_CORE_FIELDS) && core.schemaVersion === SOVEREIGN_SPECIALIST_ARTIFACT_SCHEMA_V1
+    && core.kind === 'stephanos.sovereign-qualified-specialist-review.artifact'
+    && ID.test(core.enrollmentId) && SHA64.test(core.reviewNonce) && SHA64.test(core.modelDigestSha256)
+    && record(expected?.sovereignSourceBinding) && dense(expected.paths) && expected.paths.length > 0
+    && Buffer.byteLength(sovereignSpecialistCanonicalV1(core)) <= MAX_ARTIFACT_BYTES,
+  'SOVEREIGN_SPECIALIST_SIGNING_SCOPE_INVALID');
+  const { keys } = checkReviewEvidence(core, expected);
+  return Object.freeze({ bytes: sovereignSpecialistSignatureInputV1(SOVEREIGN_SPECIALIST_SIGNATURE_DOMAINS_V1.review, core),
+    reviewerPublicKey: keys.reviewer.key, binding: sovereignSpecialistReviewBindingV1(core), ...NO_MUTATION });
+}
+
 /** Read-only evidence acceptance. Fixed protected enrollment is the only key
  * source. `expected` supplies source identity, never an enrollment/key/clock.
  * Native proof and model exams remain separate; no signed model claim can
@@ -507,36 +565,7 @@ export function validateSovereignQualifiedSpecialistArtifactV1(artifact = {}, ex
       && SHA64.test(artifact.payloadSha256) && artifact.payloadSha256 === sovereignSpecialistArtifactPayloadSha256V1(artifact)
       && ID.test(artifact.enrollmentId) && SHA64.test(artifact.reviewNonce) && SHA64.test(artifact.modelDigestSha256),
     'SOVEREIGN_SPECIALIST_ARTIFACT_INVALID');
-    sourceShape(pick(artifact, SOURCE_FIELDS));
-    requireProof(['repository', 'prNumber', 'branch', 'sourceHead', 'baseSha'].every(field => expected[field] === artifact[field]),
-      'SOVEREIGN_SPECIALIST_EXPECTED_SOURCE_MISMATCH');
-    if (expected.sovereignSourceBinding !== undefined) requireProof(equal(expected.sovereignSourceBinding, pick(artifact, SOURCE_FIELDS)),
-      'SOVEREIGN_SPECIALIST_LIVE_SOURCE_BINDING_MISMATCH');
-    requireProof(dense(artifact.escalationPaths) && artifact.escalationPaths.length > 0
-      && new Set(artifact.escalationPaths).size === artifact.escalationPaths.length
-      && equal(artifact.escalationPaths, [...artifact.escalationPaths].sort())
-      && artifact.escalationPaths.every(path => artifact.sourceEvidence.some(file => file.path === path)),
-    'SOVEREIGN_SPECIALIST_ESCALATION_PATHS_INVALID');
-    if (expected.paths) requireProof(equal([...expected.paths].sort(), artifact.escalationPaths), 'SOVEREIGN_SPECIALIST_ESCALATION_PATHS_MISMATCH');
-    const now = Date.now();
-    requireProof(Number.isSafeInteger(now) && now >= 0, 'SOVEREIGN_SPECIALIST_CLOCK_UNAVAILABLE');
-    const { item: enrollment, keys } = enrollmentFor(artifact, now);
-    const receipt = validateProviderNeutralReviewReceipt(artifact.receipt, {
-      repository: artifact.repository, prNumber: artifact.prNumber, branch: artifact.branch,
-      expectedHead: artifact.sourceHead, riskTier: 'high' });
-    requireProof(receipt.valid && artifact.receipt.reviewerClass === 'external-qualified'
-      && artifact.receipt.reviewerId === enrollment.reviewerId && artifact.receipt.provider === enrollment.provider
-      && artifact.receipt.modelClass === enrollment.modelClass && artifact.receipt.assuranceMode === 'specialist'
-      && artifact.receipt.verdict === 'clean' && artifact.receipt.findings.length === 0
-      && artifact.receipt.implementerProvider !== enrollment.provider
-      && artifact.receipt.reviewScope.includes('complete-exact-head-diff')
-      && artifact.reviewDomains.every(domain => artifact.receipt.reviewScope.includes('domain:' + domain)),
-    'SOVEREIGN_SPECIALIST_REVIEW_RECEIPT_INVALID');
-    const native = nativeEvidence(artifact, enrollment, keys, now);
-    capabilityExam(artifact, enrollment, keys, native, now);
-    calibration(artifact, enrollment, 'baselineCalibration', false, now);
-    calibration(artifact, enrollment, 'windowsCalibration', true, now);
-    fullReviewExecution(artifact, enrollment, keys, now);
+    const { enrollment, keys, now } = checkReviewEvidence(artifact, expected);
     validateSignedReview(artifact, enrollment, keys, now);
     return Object.freeze({ valid: true, blockers: Object.freeze([]), artifact, receipt: artifact.receipt,
       signatureVerified: true, reviewerEnrollmentVerified: true, nativeEvidenceAccepted: true,

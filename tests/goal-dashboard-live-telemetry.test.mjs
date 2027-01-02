@@ -6,8 +6,10 @@ import vm from 'node:vm';
 const html = readFileSync(new URL('../apps/goal-dashboard/index.html', import.meta.url), 'utf8');
 const script = html.match(/<script>([\s\S]*)<\/script>/)?.[1] || '';
 
-function runDashboard({ fetchImpl, hostname = 'localhost', protocol = 'http:', port = '', hostedExecutionBridgeUrl = '' } = {}) {
+function runDashboard({ fetchImpl, hostname = 'localhost', protocol = 'http:', port = '', hostedExecutionBridgeUrl = '', conveyorNodes = new Map(), clock = null } = {}) {
   const telemetry = new Map();
+  const documentEvents = new Map(), windowEvents = new Map(), timers = new Map(), timerDelays = new Map();
+  let nextTimer = 0;
   const grid = {
     textContent: '',
     children: [],
@@ -16,7 +18,9 @@ function runDashboard({ fetchImpl, hostname = 'localhost', protocol = 'http:', p
     appendChild(node) { this.children.push(node); },
   };
   const document = {
-    getElementById(id) { return id === 'goal-grid' ? grid : null; },
+    visibilityState: 'visible',
+    addEventListener(type, callback) { documentEvents.set(type, callback); },
+    getElementById(id) { return id === 'goal-grid' ? grid : conveyorNodes.get(id) || null; },
     createElement(tag) {
       return { tag, className: '', attrs: {}, innerHTML: '', setAttribute(key, value) { this.attrs[key] = value; } };
     },
@@ -38,8 +42,9 @@ function runDashboard({ fetchImpl, hostname = 'localhost', protocol = 'http:', p
     location: { hostname, protocol, port },
     fetch: fetchImpl,
     localStorage: storage,
-    setTimeout: (_fn) => 1,
-    clearTimeout: () => {},
+    addEventListener(type, callback) { windowEvents.set(type, callback); },
+    setTimeout(fn, delay) { const id = ++nextTimer; timers.set(id, fn); timerDelays.set(id, delay); return id; },
+    clearTimeout(id) { timers.delete(id); timerDelays.delete(id); },
   };
   windowObj.parent = windowObj;
   const context = {
@@ -48,8 +53,9 @@ function runDashboard({ fetchImpl, hostname = 'localhost', protocol = 'http:', p
     URL,
     AbortController: class { constructor() { this.signal = {}; } abort() {} },
   };
+  if (clock) context.Date = class extends Date { constructor(...args) { super(...(args.length ? args : [clock.now])); } static now() { return clock.now; } };
   vm.runInNewContext(script, context);
-  return { telemetry, grid, context };
+  return { telemetry, grid, context, documentEvents, windowEvents, timers, timerDelays };
 }
 
 test('mission observability distinguishes active, queued, and unwatched mission attention without inventing work', () => {
@@ -316,4 +322,82 @@ test('Goal Dashboard exposes proof-backed five-controller fleet telemetry', () =
   assert.match(script, /data-controller-id/);
   assert.match(script, /materialActionsSucceeded/);
   assert.match(script, /projection\?\.controllerFleet/);
+});
+
+test('dashboard pauses polling while hidden and refreshes on return and page restore', async () => {
+  let reads = 0;
+  const { context, documentEvents, windowEvents, timers } = runDashboard({
+    fetchImpl: async url => {
+      if (String(url).endsWith('/api/shared-workspace/dashboard-feed')) reads++;
+      return { ok: false };
+    },
+  });
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  const refreshTimers = () => [...timers.values()].filter(fn => fn.name === 'refresh').length;
+  await settled();
+  assert.equal(reads, 1);
+  assert.equal(refreshTimers(), 1);
+  context.document.visibilityState = 'hidden';
+  documentEvents.get('visibilitychange')();
+  assert.equal(refreshTimers(), 0);
+  assert.equal(reads, 1);
+  context.document.visibilityState = 'visible';
+  documentEvents.get('visibilitychange')();
+  documentEvents.get('visibilitychange')();
+  await settled();
+  assert.equal(reads, 2);
+  assert.equal(refreshTimers(), 1);
+  windowEvents.get('pagehide')();
+  assert.equal(refreshTimers(), 0);
+  windowEvents.get('pageshow')();
+  await settled();
+  assert.equal(reads, 3);
+  assert.equal(refreshTimers(), 1);
+});
+
+test('conveyor age timer pauses hidden, recomputes retained expiry before feed and resumes once', async () => {
+  let writes=0;
+  const status={attrs:{},setAttribute(k,v){this.attrs[k]=v;writes++;},set innerHTML(v){writes++;}};
+  const flow={set innerHTML(v){writes++;}};
+  const clock={now:Date.parse('2026-12-25T15:00:00Z')};
+  const reads=[];
+  const {context,documentEvents,windowEvents,timers,timerDelays}=runDashboard({
+    clock,conveyorNodes:new Map([['cv-flow',flow],['cv-status',status]]),
+    fetchImpl:async url=>{if(String(url).endsWith('/api/shared-workspace/dashboard-feed'))reads.push(status.attrs['data-cv-light']);return {ok:false};}
+  });
+  const settled=()=>new Promise(resolve=>setImmediate(resolve));
+  const timerIds=name=>[...timers].filter(([,fn])=>fn.name===name).map(([id])=>id);
+  await settled();
+  context.renderConveyorOverview({goalBuildConveyorOverview:{
+    schemaVersion:'stephanos.goal-build-conveyor-overview.v1',buildLive:true,buildState:'BUILDING',
+    buildObservedAtUtc:new Date(clock.now).toISOString(),buildExpiresAtUtc:new Date(clock.now+1000).toISOString()
+  }});
+  assert.equal(status.attrs['data-cv-light'],'GREEN');
+  assert.deepEqual(timerIds('refreshConveyorAge').map(id=>timerDelays.get(id)),[5000]);
+  assert.deepEqual(timerIds('refresh').map(id=>timerDelays.get(id)),[15000]);
+
+  context.document.visibilityState='hidden';documentEvents.get('visibilitychange')();
+  assert.deepEqual(timerIds('refreshConveyorAge'),[]);assert.deepEqual(timerIds('refresh'),[]);
+  const hiddenWrites=writes;clock.now+=6000;assert.equal(writes,hiddenWrites);
+
+  context.document.visibilityState='visible';documentEvents.get('visibilitychange')();
+  // Existing asynchronous feed has started, but expiry was rendered first.
+  assert.equal(reads.at(-1),'AMBER');
+  assert.equal(status.attrs['data-cv-light'],'AMBER');
+  const visibleWrites=writes;documentEvents.get('visibilitychange')();
+  assert.equal(writes,visibleWrites);
+  assert.equal(timerIds('refreshConveyorAge').length,1);
+  await settled();
+  assert.equal(timerIds('refresh').length,1);
+  const [ageId]=timerIds('refreshConveyorAge'),age=timers.get(ageId);
+  timers.delete(ageId);timerDelays.delete(ageId);age();
+  assert.deepEqual(timerIds('refreshConveyorAge').map(id=>timerDelays.get(id)),[5000]);
+
+  windowEvents.get('pagehide')();assert.equal(timerIds('refreshConveyorAge').length,0);
+  context.document.visibilityState='hidden';windowEvents.get('pageshow')();
+  assert.equal(timerIds('refreshConveyorAge').length,0);
+  context.document.visibilityState='visible';documentEvents.get('visibilitychange')();
+  assert.equal(timerIds('refreshConveyorAge').length,1);
+  await settled();
+  assert.equal(timerIds('refresh').length,1);
 });

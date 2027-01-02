@@ -120,6 +120,92 @@ async function check(name, task) {
   catch (error) { result.checks.push({ name, status: 'FAIL', error: String(error.stack || error) }); }
 }
 
+// Initial comfort storage resolution is a DOM status, not a rendered frame.
+const INITIAL_COMFORT_TIMEOUT_MS = 5000;
+function waitForInitialComfortStatus(target, timeout = INITIAL_COMFORT_TIMEOUT_MS) {
+  return target.waitForFunction(() => document.querySelector('#comfort-save-status')?.textContent.length > 0,
+    undefined, { polling: 50, timeout });
+}
+// Test-only evidence: observe the first nonempty status without changing the
+// application, and stop observing as soon as the existing predicate is true.
+function installInitialComfortObservation() {
+  let firstNonemptyMs = null;
+  let firstReadyState = null;
+  let observing = true;
+  const sample = () => {
+    if (!observing) return;
+    const status = document.querySelector('#comfort-save-status');
+    if (firstNonemptyMs === null && status?.textContent.length > 0) {
+      firstNonemptyMs = performance.now();
+      firstReadyState = document.readyState;
+      observing = false;
+      observer.disconnect();
+    }
+  };
+  const observer = new MutationObserver(sample);
+  observer.observe(document, { childList: true, subtree: true, characterData: true });
+  sample();
+  globalThis.__spatialInitialComfortObservation = () => {
+    // Retire on the first snapshot even after a genuine timeout. Do not turn
+    // a late DOM mutation into evidence that the original gate passed.
+    observing = false;
+    observer.disconnect();
+    return {
+      firstNonemptyMs, firstReadyState, observedAtMs: performance.now(),
+      readyState: document.readyState,
+      statusExists: Boolean(document.querySelector('#comfort-save-status')),
+      statusLength: document.querySelector('#comfort-save-status')?.textContent.length ?? 0,
+      domContentLoadedMs: performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd ?? null,
+    };
+  };
+}
+async function observeInitialComfortStatus(target) {
+  return target.evaluate(() => globalThis.__spatialInitialComfortObservation?.() ?? null);
+}
+async function assertInitialComfortPollingRegression(context) {
+  const fixture = await context.newPage();
+  try {
+    await fixture.setContent('<p id="comfort-save-status">ready</p>');
+    await fixture.evaluate(() => {
+      globalThis.requestAnimationFrame = () => 1;
+      globalThis.__fixtureFrameFired = false;
+      requestAnimationFrame(() => { globalThis.__fixtureFrameFired = true; });
+    });
+    await waitForInitialComfortStatus(fixture, 500);
+    assert.equal(await fixture.evaluate(() => globalThis.__fixtureFrameFired), false);
+    await fixture.setContent('<p id="comfort-save-status"></p>');
+    await assert.rejects(waitForInitialComfortStatus(fixture, 100), error => error.name === 'TimeoutError');
+    await fixture.evaluate(() => {
+      setTimeout(() => { document.querySelector('#comfort-save-status').textContent = 'late'; }, 5000);
+    });
+    await assert.rejects(waitForInitialComfortStatus(fixture, 100), error => error.name === 'TimeoutError');
+    return { synthetic: true, normalStatusWithoutAnimation: true, uninitializedRejected: true, delayedRejected: true,
+      productionTimeoutMs: INITIAL_COMFORT_TIMEOUT_MS, pollingMs: 50 };
+  } finally { await fixture.close(); }
+}
+
+// A response event proves headers only; do not retire the synthetic fixture
+// until the exact legitimate disconnect POST and response body have finished.
+async function disconnectSyntheticWindow(page, syntheticNativeOrigin, fixtureReport) {
+  const hasSession = await page.evaluate(() => Boolean(sessionStorage.getItem('stephanos.spatial-window.session.v1')));
+  if (hasSession) {
+    const isStop=request=>request.url()===syntheticNativeOrigin+'/stop'&&request.method()==='POST';
+    const [response,finished] = await Promise.all([
+      page.waitForResponse(response=>isStop(response.request())),
+      page.waitForEvent('requestfinished',{predicate:isStop}),
+      page.locator('#disconnect-window').click(),
+    ]);
+    assert.equal(finished,response.request(),'Exact disconnect request must reach terminal requestfinished');
+    assert.equal(await response.finished(),null,'Disconnect response must finish without abort');
+    assert.equal(response.status(),200);
+    assert.deepEqual(await response.json(),{status:'stopped'});
+    assert.equal(fixtureReport.requestsByPath['/stop'],1,'One legitimate fixture disconnect POST');
+    fixtureReport.stopReceipt={status:response.status(),body:{status:'stopped'},requestFinished:true,exactRequest:true};
+  } else await page.locator('#disconnect-window').click();
+  await page.waitForFunction(()=>!sessionStorage.getItem('stephanos.spatial-window.session.v1'));
+}
+
+
 // Invert the browser's observed drawImage crop, independently of the app's hit-test helper.
 // The expected source point is a fixed position in the explicitly synthetic image.
 function syntheticFixturePoint(drawing, point) {
@@ -325,10 +411,20 @@ try {
   });
   page.on('requestfailed', request => result.failedRequests.push({ url: request.url(), error: request.failure()?.errorText }));
   page.on('response', response => { if (response.status() >= 400) result.badResponses.push({ url: response.url(), status: response.status() }); });
+  await page.addInitScript(installInitialComfortObservation);
   await check('page initializes all comfort controls', async () => {
     const response = await page.goto(url, { waitUntil: 'networkidle' });
     assert.equal(response.status(), 200);
-    await page.waitForFunction(() => document.querySelector('#comfort-save-status')?.textContent.length > 0);
+    try {
+      await waitForInitialComfortStatus(page);
+    } catch (error) {
+      // A diagnostic observation after timeout never converts failure to pass.
+      result.initialComfortReadiness = { state: 'timeout-or-error',
+        observation: await observeInitialComfortStatus(page).catch(() => null) };
+      throw error;
+    }
+    result.initialComfortReadiness = { state: 'predicate-observed',
+      observation: await observeInitialComfortStatus(page).catch(() => null) };
     assert.equal(await page.title(), 'Stephanos Spatial Workspace');
     for (const id of ['comfort-seated', 'comfort-standing', 'comfort-height', 'comfort-tilt', 'comfort-reset', 'comfort-preview']) {
       assert.equal(await page.locator(`#${id}`).count(), 1, id);
@@ -412,7 +508,7 @@ try {
     }
     return { ...contextState, firstTextures, image: await shot('spatial-room-initial') };
   });
-  await check('real WebGL viewport draws keep attributes in bounds, display the NPOT image and preserve light and line colors', async () => {
+  await check('explicit non-normal legacy miniature WebGL fixture keeps attributes in bounds, ignores decorative images and preserves room light and line colors', async () => {
     const observed = await page.evaluate(async () => {
       const { createHolodeckRoomRenderer } = await import('./holodeck-room-v1.mjs');
       const require = (condition, message) => { if (!condition) throw new Error(message); };
@@ -463,7 +559,9 @@ try {
             require(!attributes.some(attribute => attribute.name === 'aTexCoord'), 'Line draws must not consume solid UV coordinates.');
             require(!gl.getUniform(program, gl.getUniformLocation(program, 'uUseTexture')), 'Line draws must retain their own colors.');
           }
-          draws.push({ primitive:primitive === gl.LINES ? 'LINES' : 'TRIANGLES', first, count, attributes });
+          const aperture=Array.from(gl.getUniform(program,gl.getUniformLocation(program,'uSideAperture'))||[]);
+          const usesTexture=Boolean(gl.getUniform(program,gl.getUniformLocation(program,'uUseTexture')));
+          draws.push({ primitive:primitive === gl.LINES ? 'LINES' : 'TRIANGLES', first, count, attributes, aperture, usesTexture });
           nativeDraw(primitive, first, count);
         };
         const renderer = createHolodeckRoomRenderer({ gl, textureImage });
@@ -473,6 +571,7 @@ try {
           for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
             require(gl.getTexParameter(gl.TEXTURE_2D, axis) === gl.CLAMP_TO_EDGE, 'Both NPOT texture axes must clamp in actual WebGL state.');
           renderer.drawPreview({ eye, target });
+          require(renderer.getGateExteriorStatus()==='legacy-miniature-no-true-scale','Isolated non-normal miniature must not advertise true-scale cylinder');
           require(gl.getError() === gl.NO_ERROR, 'Real WebGL draw reported an error.');
           const pixels = new Uint8Array(canvas.width * canvas.height * 4);
           gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -496,10 +595,12 @@ try {
       }
 
       const actual = render(embedded);
-      require(actual.centralDistinctColors >= 8, 'The embedded image must render varied pixels, not a black or uniformly colored viewport.');
+      require(actual.centralDistinctColors >= 8, 'The actual cylinder view must render varied pixels, not a uniform blank panel.');
       const npot = render(green);
-      require(npot.centre[1] > 100 && npot.centre[0] < 5 && npot.centre[2] < 5,
-        'The NPOT green texture must reach the centre viewport pixel.');
+      require(actual.draws.some(draw=>draw.primitive==='TRIANGLES' && draw.aperture[3]===-2 &&
+        draw.count>100 && !draw.usesTexture), 'The forward aperture must draw shared world triangles without a texture.');
+      require(npot.centralDistinctColors>=8 && actual.png===npot.png,
+        'Changing the decorative texture must leave the entire real cylinder rendering unchanged.');
       const lights = render(green, { eye:[-2.6,2.8,-1.8], target:[-2.6,3.175,-2] });
       require(lights.centre[0] > 100 && lights.centre[1] > 150 && lights.centre[2] > 200,
         'The ceiling luminaire must retain its pale emissive color instead of the green viewport image.');
@@ -518,19 +619,19 @@ try {
     await writeFile(path, bytes); result.screenshots.push(path);
     return { ...detail, image:{path,sha256:digest(bytes)} };
   });
-  await check('actual Enter click carries the embedded cylinder image into both simulated immersive views', async () => {
+  await check('actual Enter renders one shared true-scale four-aperture exterior in both immersive eyes', async () => {
     // Only WebXR/session timing is simulated. The production page, click handler,
-    // entry adapter, renderer, decoded JPEG and WebGL draws remain real.
+    // entry adapter, renderer, existing decoded Holodeck JPEG and procedural Gate WebGL draws remain real.
     const immersivePage = await context.newPage();
     const errors = [], syntheticTelemetry = { intercepted: [], nativeNetworkForwarding:false };
     // The real entry lifecycle emits telemetry. Fulfil only its closed protocol
     // in this fixture page, so no simulated session reaches the live backend.
-    await immersivePage.route('http://127.0.0.1:8787/**', async route => {
+    const installTelemetryRoute=(targetPage,telemetryProof)=>targetPage.route('http://127.0.0.1:8787/**', async route => {
       const request = route.request(), target = new URL(request.url());
       const health = target.pathname === '/api/health' && request.method() === 'GET';
       const telemetry = target.pathname === '/api/shared-workspace/spatial-telemetry'
         && ['POST','OPTIONS'].includes(request.method());
-      if (target.search || target.hash || !(health || telemetry) || syntheticTelemetry.intercepted.length >= 8)
+      if (target.search || target.hash || !(health || telemetry) || telemetryProof.intercepted.length >= 8)
         return route.fallback();
       let phase = null;
       if (request.method() === 'POST') {
@@ -538,7 +639,7 @@ try {
         if (!['start','end','sample','error'].includes(payload.phase)) return route.fallback();
         phase = payload.phase;
       }
-      syntheticTelemetry.intercepted.push({ path:target.pathname,method:request.method(),phase });
+      telemetryProof.intercepted.push({ path:target.pathname,method:request.method(),phase });
       return route.fulfill({ status:request.method() === 'OPTIONS' ? 204 : 200,
         headers:{ 'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'GET, POST, OPTIONS',
           'Access-Control-Allow-Headers':'Content-Type','Access-Control-Allow-Private-Network':'true' },
@@ -547,14 +648,49 @@ try {
           : { synthetic:true,reason:'SYNTHETIC_TEST_ONLY_NOT_PUBLISHED' }),
       });
     });
+    await installTelemetryRoute(immersivePage,syntheticTelemetry);
     immersivePage.on('pageerror', error => errors.push(error.message));
     immersivePage.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     try {
-      await immersivePage.addInitScript(() => {
+      const installFixture = ({localFloor}) => {
         const proof = { syntheticSession: true, physicalHeadsetVerified: false,
           requests: 0, ends: 0, frames: 0, userActivation: false, uploads: [], viewports: [] };
         const nativeUpload = WebGLRenderingContext.prototype.texImage2D;
         const nativeViewport = WebGLRenderingContext.prototype.viewport;
+        const proto=WebGLRenderingContext.prototype;
+        const nativeDraw=proto.drawArrays,nativeClear=proto.clear,nativeLocation=proto.getUniformLocation;
+        const nativeMatrix=proto.uniformMatrix4fv,nativeVec3=proto.uniform3f,nativeVec4=proto.uniform4f,nativeFloat=proto.uniform1f,nativeInt=proto.uniform1i;
+        const uniformNames=new WeakMap(),programState=new WeakMap();
+        let trace=null;
+        const state=program=>{let value=programState.get(program);if(!value){value={};programState.set(program,value);}return value;};
+        const note=(gl,loc,value)=>{const info=uniformNames.get(loc);if(info&&gl.getParameter(gl.CURRENT_PROGRAM)===info.program)state(info.program)[info.name]=value;};
+        proto.getUniformLocation=function(program,name){const loc=nativeLocation.call(this,program,name);if(loc){uniformNames.set(loc,{program,name});if(name==='uPane'){state(program).gate=true;if(proof.requests)proof.immersiveExteriorProgram=true;}}return loc;};
+        proto.uniformMatrix4fv=function(loc,transpose,value){note(this,loc,Array.from(value));return nativeMatrix.call(this,loc,transpose,value);};
+        proto.uniform3f=function(loc,...v){note(this,loc,v);return nativeVec3.call(this,loc,...v);};
+        proto.uniform4f=function(loc,...v){note(this,loc,v);return nativeVec4.call(this,loc,...v);};
+        proto.uniform1f=function(loc,v){note(this,loc,v);return nativeFloat.call(this,loc,v);};
+        proto.uniform1i=function(loc,v){note(this,loc,v);return nativeInt.call(this,loc,v);};
+        const rect=gl=>Array.from(gl.getParameter(gl.VIEWPORT));
+        const scissor=gl=>gl.isEnabled(gl.SCISSOR_TEST)?Array.from(gl.getParameter(gl.SCISSOR_BOX)):null;
+        const readPatch=(gl,patch)=>patch.pixels.map(([x,y])=>{const p=new Uint8Array(4);gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,p);return Array.from(p);});
+        proto.clear=function(bits){if(trace)trace.events.push({kind:'clear',color:!!(bits&this.COLOR_BUFFER_BIT),depth:!!(bits&this.DEPTH_BUFFER_BIT),box:scissor(this)});return nativeClear.call(this,bits);};
+        proto.drawArrays=function(...args){
+          const program=this.getParameter(this.CURRENT_PROGRAM),actual=program&&programState.get(program);
+          if(!trace||!actual||(!actual.gate&&actual.uGlass===undefined))return nativeDraw.apply(this,args);
+          const event={kind:actual.gate?'exterior':'room',count:args[2],primitive:args[0]===this.TRIANGLES?'triangles':'other',
+            rect:rect(this),box:scissor(this),depth:this.isEnabled(this.DEPTH_TEST),depthWrite:this.getParameter(this.DEPTH_WRITEMASK),
+            blend:this.isEnabled(this.BLEND),projection:actual.uProjection,view:actual.uView,eye:actual.uEye,glass:actual.uGlass,texture:actual.uUseTexture,gateLighting:actual.uGateLighting,
+            apertures:actual.gate?{left:actual.uLeft,right:actual.uRight,front:actual.uFront,upper:actual.uUpper,gate:actual.uPane}:null,legacySideAperture:actual.uSideAperture};
+          trace.events.push(event);
+          if(actual.gate&&trace.failExterior){event.failed=true;throw Error('Synthetic test-only exterior draw failure');}
+          const result=nativeDraw.apply(this,args);
+          if(actual.gate){
+            const near=actual.uProjection[14]/(actual.uProjection[10]-1);
+            if(near<1)event.rawPatches=trace.patches.filter(p=>p.rect.join()===event.rect.join()).map(p=>({label:p.label,samples:readPatch(this,p)}));
+          }
+          return result;
+        };
+
         WebGLRenderingContext.prototype.texImage2D = function (...args) {
           const result = nativeUpload.apply(this, args);
           const source = args.length === 6 ? args[5] : null;
@@ -567,7 +703,8 @@ try {
         };
         WebGLRenderingContext.prototype.viewport = function (...args) {
           if (proof.requests) proof.viewports.push(args);
-          return nativeViewport.apply(this, args);
+          if(trace)trace.events.push({kind:'viewport',rect:args});
+          return nativeViewport.apply(this,args);
         };
         Object.defineProperty(WebGLRenderingContext.prototype, 'makeXRCompatible', {
           configurable: true, value: () => Promise.resolve(),
@@ -576,15 +713,15 @@ try {
         const session = new EventTarget();
         Object.assign(session, { inputSources: [], visibilityState: 'visible', renderState: {},
           updateRenderState(value) { Object.assign(this.renderState, value); },
-          requestReferenceSpace() { return Promise.resolve({}); },
+          requestReferenceSpace(type) { (proof.referenceRequests??=[]).push(type); if(type==='local-floor'&&!localFloor)return Promise.reject(new Error('Synthetic local-floor unavailable')); return Promise.resolve({}); },
           requestAnimationFrame(next) { callback = next; return 1; },
           cancelAnimationFrame() { callback = null; },
           async end() { proof.ends++; this.dispatchEvent(new Event('end')); },
         });
         globalThis.XRWebGLLayer = class {
           constructor(_session, gl) { this.gl = gl; this.framebuffer = null; }
-          getViewport(view) { return { x: view.eye * Math.floor(this.gl.drawingBufferWidth / 2),
-            y: 0, width: Math.floor(this.gl.drawingBufferWidth / 2), height: this.gl.drawingBufferHeight }; }
+          getViewport(view) { const v={x:view.eye*Math.floor(this.gl.drawingBufferWidth/2),y:0,width:Math.floor(this.gl.drawingBufferWidth/2),height:this.gl.drawingBufferHeight};
+            if(trace)trace.events.push({kind:'select',eye:view.eye,rect:[v.x,v.y,v.width,v.height]});return v; }
         };
         const xr = new EventTarget();
         Object.assign(xr, { isSessionSupported: async mode => mode === 'immersive-vr',
@@ -597,20 +734,42 @@ try {
         Object.defineProperty(navigator, 'xr', { configurable: true, value: xr });
         Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [] });
         window.__spatialImmersiveFixture = { proof, session,
-          step(wall = 'left') {
+          step(wall = 'left',failExterior=false) {
             const canvas = document.querySelector('#holodeck-canvas'), gl = canvas.getContext('webgl');
             const width = Math.floor(gl.drawingBufferWidth / 2), height = gl.drawingBufferHeight;
             const near = .05, far = 50, f = 1 / Math.tan(Math.PI / 6);
             const projection = new Float32Array([f / (width / height),0,0,0,0,f,0,0,0,0,
               (far + near) / (near - far),-1,0,0,2 * far * near / (near - far),0]);
-            const side = wall === 'left' ? 1 : -1;
-            const views = [0,1].map(eye => ({ eye, projectionMatrix: projection,
-              transform: { inverse: { matrix: new Float32Array([0,0,side,0,0,1,0,0,-side,0,0,0,
-                -2 * side + (eye === 0 ? .032 : -.032),-1.6,0,1]) } },
-            }));
-            const pose = { views, transform: { position: { x:0,y:1.6,z:-2 }, orientation: { x:0,y:side * Math.SQRT1_2,z:0,w:Math.SQRT1_2 } } };
-            if (typeof callback !== 'function') throw Error('Production adapter did not schedule an immersive frame');
-            callback(16 * (proof.frames + 1), { session, getViewerPose: () => pose, getPose: () => null }); proof.frames++;
+            const side=wall==='left'?1:-1,gate=wall.startsWith('gate-'),factory=wall.startsWith('factory-'),front=wall==='front';
+            const factoryPos=wall==='factory-obstructed'?[0,1.6,-2]:wall==='factory-shifted'?[.08,1.6,0]:[0,1.6,0];
+            const pos=wall==='gate-dhd'?[2.02,1.2,9]:[0,wall==='gate-near'?2.8:1.2,18];
+            const views=[0,1].map(eye=>({eye,projectionMatrix:projection,transform:{inverse:{matrix:new Float32Array(gate
+              ?[-1,0,0,0,0,1,0,0,0,0,-1,0,pos[0]+(eye===0?.032:-.032),-pos[1],pos[2],1]
+               :factory?[1,0,0,0,0,1,0,0,0,0,1,0,-factoryPos[0]+(eye===0?.032:-.032),-factoryPos[1],-factoryPos[2],1]
+               :front?[1,0,0,0,0,1,0,0,0,0,1,0,eye===0?.032:-.032,-1.6,6,1]:[0,0,side,0,0,1,0,0,-side,0,0,0,-2*side+(eye===0?.032:-.032),-1.6,0,1])}}}));
+            const pose={views,transform:{position:gate?{x:pos[0],y:pos[1],z:pos[2]}:factory?{x:factoryPos[0],y:factoryPos[1],z:factoryPos[2]}:front?{x:0,y:1.6,z:-6}:{x:0,y:1.6,z:-2},
+              orientation:gate?{x:0,y:1,z:0,w:0}:factory||front?{x:0,y:0,z:0,w:1}:{x:0,y:side*Math.SQRT1_2,z:0,w:Math.SQRT1_2}}};
+            const targets=wall==='gate-far'?[{label:'visible-far',p:[1,1.79,24.34]},{label:'gate-foreground',p:[0,1.79,24.34]},{label:'wall',p:[1,3.6,24.34]}]:
+              wall==='gate-near'?[{label:'visible-near',p:[1,.75,24.34]}]:
+              wall==='gate-dhd'?[{label:'DHD-foreground',p:[2.02,1.18,24.34]}]:
+              wall==='left'||wall==='right'?[{label:'visible-'+wall,p:[-side*9.92,1.6,-4]},{label:'side-wall',p:[-side*9.92,1.6,1.25]}]:
+              front?[{label:'visible-front',p:[3,1.6,-14.92]},{label:'front-wall',p:[0,3.12,-14.92]}]:[];
+            const patches=[];
+            for(const view of views)for(const target of targets){
+              const m=view.transform.inverse.matrix;
+              // Project the independently fixed world target through this exact rigid eye matrix.
+              const camera=[0,1,2].map(row=>m[row]*target.p[0]+m[4+row]*target.p[1]+m[8+row]*target.p[2]+m[12+row]);
+              if(!(camera[2]<0))throw Error('Exterior witness must be in front of its eye');
+              const nx=-camera[0]/camera[2]*projection[0],ny=-camera[1]/camera[2]*projection[5];
+              const cx=Math.floor((nx+1)*width/2),cy=Math.floor((ny+1)*height/2);
+              const pixels=[];for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const x=cx+dx,y=cy+dy;if(x<0||x>=width||y<0||y>=height)throw Error('Exterior witness outside viewport');pixels.push([view.eye*width+x,y]);}
+              patches.push({label:target.label,logicalEye:view.eye,rect:[view.eye*width,0,width,height],pixels});
+            }
+            if(typeof callback!=='function')throw Error('Production adapter did not schedule an immersive frame');
+            trace={events:[],patches,failExterior};
+            let frameTrace;try{callback(16*(proof.frames+1),{session,getViewerPose:()=>pose,getPose:()=>null});proof.frames++;frameTrace=trace;}finally{trace=null;}
+            const finalPatches=patches.map(p=>({...p,samples:readPatch(gl,p)}));
+
             const pixels = new Uint8Array(gl.drawingBufferWidth * height * 4);
             gl.readPixels(0, 0, gl.drawingBufferWidth, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
             const eyes = [0,1].map(eye => {
@@ -622,30 +781,142 @@ try {
                 }
               return { eye, centralDistinctColors: colors.size };
             });
-            return { ...proof, wall, eyes, glError: gl.getError(), width: gl.drawingBufferWidth, height,
-              png: canvas.toDataURL('image/png') };
+            return { ...proof, wall, eyes, frameTrace, finalPatches, gateStatus:document.querySelector('#gate-exterior-status').textContent, glError: gl.getError(), width: gl.drawingBufferWidth, height,
+              png: gate?null:canvas.toDataURL('image/png') };
           },
         };
-      });
+      };
+      // Keep all original cylinder witness poses on the supported lower-only fallback.
+      await immersivePage.addInitScript(installFixture,{localFloor:false});
       await immersivePage.goto(url, { waitUntil: 'networkidle' });
       await immersivePage.locator('#enter-holodeck').click();
       await immersivePage.waitForFunction(() => document.querySelector('#session-status').textContent === 'immersive-vr');
+      // The synthetic frame clock is held; require the actual immersive exterior program before the first explicit frame.
+      await immersivePage.waitForFunction(()=>window.__spatialImmersiveFixture.proof.immersiveExteriorProgram===true);
       const observed = await immersivePage.evaluate(() => window.__spatialImmersiveFixture.step('left'));
       const right = await immersivePage.evaluate(() => window.__spatialImmersiveFixture.step('right'));
+      assert.deepEqual(observed.referenceRequests,['local-floor','local']);
       assert.equal(observed.requests, 1);
       assert.equal(observed.userActivation, true, 'The real Enter click must request XR before losing browser activation.');
       assert.equal(observed.frames, 1);
       assert.equal(observed.uploads.length, 1, 'The actual immersive adapter must upload the existing image exactly once.');
       assert.deepEqual(observed.uploads[0], { width:1248,height:832,complete:true,
         embeddedJpeg:true,canvas:'holodeck-canvas',glError:0 });
-      assert.equal(observed.viewports.length, 2);
+      // Count logical XR views separately: each Gate depth pass and state restore legitimately sets a GL viewport.
+      const same=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>v===b[i]);
+      const bounds=p=>[p[14]/(p[10]-1),p[14]/(p[10]+1)];
+      const close=(a,b,t)=>Math.abs(a-b)<=t;
+      const exactPaneUniforms={left:[-9.92,-6,6,.2],right:[9.92,-6,6,.2],front:[-14.92,0,8,.2],upper:[3,3,3],gate:[24.34,6.4,.54,3.04]};
+      function qualifyFrame(frame,failed=false){
+        const ev=frame.frameTrace.events,logical=ev.filter(x=>x.kind==='select');
+        assert.deepEqual(logical.map(x=>x.eye),[0,1]);
+        const width=Math.floor(frame.width/2),height=frame.height;
+        assert.deepEqual(logical.map(x=>x.rect),[[0,0,width,height],[width,0,width,height]]);
+        const raw=ev.filter(x=>x.kind==='viewport');
+        assert.ok(raw.every(x=>logical.some(v=>same(x.rect,v.rect))),'No draw or restore may select a foreign viewport');
+        const ext=ev.filter(x=>x.kind==='exterior');
+        assert.equal(ext.length,failed?2:4,'Exactly one failed first pass or two genuine exterior passes for each logical eye');
+        const initial=ev.find(x=>x.kind==='clear');
+        assert.ok(initial?.color&&initial.depth&&initial.box===null,'One initial ordinary framebuffer clear');
+        for(const logicalEye of logical){
+          const start=ev.indexOf(logicalEye),end=logicalEye.eye===0?ev.indexOf(logical[1]):ev.length;
+          const eye=ev.slice(start+1,end),passes=eye.filter(x=>x.kind==='exterior'),room=eye.filter(x=>x.kind==='room');
+          const clears=eye.filter(x=>x.kind==='clear'),pane=room.filter(x=>x.glass===2&&x.count===6);
+          assert.ok(eye.filter(x=>x.kind==='viewport').every(x=>same(x.rect,logicalEye.rect)));
+          assert.equal(passes.length,failed?1:2);
+          for(const [i,d] of passes.entries()){
+            assert.equal(d.count,12976*3);assert.equal(d.primitive,'triangles');
+            assert.ok(same(d.rect,logicalEye.rect)&&same(d.box,logicalEye.rect)&&d.depth&&d.depthWrite&&!d.blend);
+            const [n,f]=bounds(d.projection);assert.ok(i===0?close(n,50,.1)&&close(f,40000,10):close(n,.05,.0001)&&close(f,50,.1),'Far then ordinary near projection required');
+            assert.equal(!!d.failed,failed);
+            for(const [name,expected] of Object.entries(exactPaneUniforms)){const actual=d.apertures?.[name];assert.ok(actual?.length===expected.length&&actual.every((v,k)=>close(v,expected[k],.00001)),`Exact shared ${name} aperture uniforms required`);}
+          }
+          assert.equal(clears.length,2);assert.ok(clears.every(c=>same(c.box,logicalEye.rect)&&c.depth));
+          assert.equal(clears[0].color,false);assert.equal(clears[1].color,failed);
+          assert.ok(eye.indexOf(clears[0])<eye.indexOf(passes[0])&&eye.indexOf(passes[0])<eye.indexOf(clears[1]));
+          if(!failed)assert.ok(eye.indexOf(clears[1])<eye.indexOf(passes[1]));
+          const firstOpaque=room.find(x=>x.glass===0&&x.primitive==='triangles');
+          assert.ok(firstOpaque?.depth&&firstOpaque.depthWrite&&!firstOpaque.blend&&firstOpaque.texture===1,'Existing opaque room/image draw preserved');
+          assert.ok(eye.indexOf(firstOpaque)>eye.indexOf(failed?clears[1]:passes[1]));
+          assert.ok(room.every(d=>!d.legacySideAperture||Math.abs(d.legacySideAperture[3])<=.5),'No miniature substitute in admitted or unavailable normal view');
+          assert.equal(pane.length,failed?0:1,'No Gate glass/legacy substitute on failed exterior');
+          if(!failed){assert.ok(pane[0].depth&&!pane[0].depthWrite&&pane[0].blend);assert.ok(eye.indexOf(pane[0])>eye.indexOf(firstOpaque));}
+          // No new axial miniature: actual stripped Gate batch count remains as reviewed.
+          const litGate=room.filter(x=>x.glass===0&&x.primitive==='triangles'&&x.gateLighting===1);assert.equal(litGate.length,1);assert.equal(litGate[0].count,9774,'Original Gate geometry minus 1,404 printer vertices now physically downstairs');
+        }
+        assert.match(frame.gateStatus,failed?/Real cylinder view unavailable/:/Geometry render returned/);
+      }
+      qualifyFrame(observed);
+
       assert.equal(observed.glError, 0);
       assert.equal(right.glError, 0);
       assert.equal(right.frames, 2);
-      assert.equal(right.viewports.length, 4);
-      for (const eye of [...observed.eyes, ...right.eyes]) assert.ok(eye.centralDistinctColors >= 8,
-        `Immersive eye ${eye.eye} must show image detail instead of flat fallback colours.`);
+      qualifyFrame(right);
+      for(const mutate of [f=>f.frameTrace.events.splice(f.frameTrace.events.findIndex(e=>e.kind==='exterior'),1),f=>f.frameTrace.events.find(e=>e.kind==='exterior').box=[0,0,1,1],f=>f.frameTrace.events.push({...f.frameTrace.events.find(e=>e.kind==='select')}),f=>f.frameTrace.events.find(e=>e.kind==='exterior').depthWrite=false,f=>f.frameTrace.events.find(e=>e.kind==='exterior').apertures.front[0]=0,f=>f.frameTrace.events.find(e=>e.kind==='room').legacySideAperture=[0,0,0,-2]]){const bad=structuredClone(observed);mutate(bad);assert.throws(()=>qualifyFrame(bad),'Trace validator must reject missing/foreign/duplicate/invalid depth pass, wrong aperture, and legacy substitute');}
+      // The old legacy-image colour count is not a true-scale proof. Independently ray-test each actual window and compare real shader pixels against explicit unavailability.
+      const [{createProceduralOneillGeometry},{planEye,aim,hitTriangle,rayPlan},{createHolodeckRoomGeometry},{appendGateRoomToHolodeckGeometry}]=await Promise.all([
+        import('../apps/spatial-bridge/procedural-oneill.mjs'),import('../apps/spatial-bridge/oneill-pass-plan.mjs'),
+        import('../apps/spatial-bridge/holodeck-room-v1.mjs'),import('../apps/spatial-bridge/gate-room-geometry-v1.mjs')]);
+      const triangles=v=>Array.from({length:v.length/9},(_,i)=>Array.from({length:3},(_,j)=>Array.from(v.slice(i*9+j*3,i*9+j*3+3))));
+      const box=[[-15.2,-8.65,-15.2],[10.2,13.9,24.65]];
+      const exterior=triangles(createProceduralOneillGeometry()).map(t=>t.map(([x,y,z])=>[x,y-11.2,z]))
+        .filter(t=>![0,1,2].every(k=>Math.min(...t.map(p=>p[k]))<=box[1][k]&&Math.max(...t.map(p=>p[k]))>=box[0][k]));
+      const roomGeometry=createHolodeckRoomGeometry({gateRoomPreview:true});
+      const gateGeometry=appendGateRoomToHolodeckGeometry({solidPositions:[],solidColors:[],normals:[],emissions:[],texCoords:[]},'idle',false,false);
+      const opaque=[...triangles(roomGeometry.solidPositions),...triangles(gateGeometry.solidPositions)];
+      function rayWitness(patch,near){
+        // Independent CPU ray test at the exact readPixels centres and effective eye/projection used by the admitted draw.
+        const view=near.view.slice(),eye=near.eye,p=near.projection;
+        for(let row=0;row<3;row++)view[12+row]=-(view[row]*eye[0]+view[4+row]*eye[1]+view[8+row]*eye[2]);
+        const plan=planEye(view,p,patch.rect);
+        assert.ok(plan.eye.every((v,i)=>close(v,eye[i],.00001)));
+        return patch.pixels.map(([x,y])=>{
+          const [vx,vy,w,h]=patch.rect,cx=(2*(x-vx+.5)/w-1+p[8])/p[0],cy=(2*(y-vy+.5)/h-1+p[9])/p[5];
+          const world=[0,1,2].map(i=>view[4*i]*cx+view[4*i+1]*cy-view[4*i+2]);
+          const d=aim(eye,eye.map((v,i)=>v+world[i])),forward=-(view[2]*d[0]+view[6]*d[1]+view[10]*d[2]);
+          const localDepth=Math.min(...opaque.map(t=>hitTriangle(eye,d,t)))*forward;
+          const r=rayPlan(plan,d,exterior,localDepth);
+          if(patch.label.startsWith('visible')){
+            assert.equal(r.surface,'exterior');
+            if(patch.label==='visible-far'||patch.label==='visible-near'){assert.equal(r.opening,'gate');assert.equal(r.pass,patch.label==='visible-far'?'far-own':'near-shared');}
+            else{assert.equal(r.opening,patch.label.slice('visible-'.length));assert.ok(['far-own','near-shared'].includes(r.pass));}
+            const sky=Math.max(0,Math.min(1,(eye[1]+r.z/forward*d[1])/6400));
+            return [.17+.20*sky,.28+.19*sky,.24+.34*sky].map(x=>Math.round(x*255)).concat(255);
+          }
+          assert.equal(r.surface,patch.label.endsWith('wall')?'blocked':'local');assert.ok(Number.isFinite(localDepth)&&localDepth<50);
+          return null;
+        });
+      }
+      const gateFrames=[],holodeckFrames=[];
+
+      for(const mode of ['gate-far','gate-near','gate-dhd','left','right','front']){
+        const ready=await immersivePage.evaluate(m=>window.__spatialImmersiveFixture.step(m),mode);
+        const unavailable=await immersivePage.evaluate(m=>window.__spatialImmersiveFixture.step(m,true),mode);
+        qualifyFrame(ready);qualifyFrame(unavailable,true);
+        assert.equal(ready.glError,0);assert.equal(unavailable.glError,0);
+        assert.equal(unavailable.frames,ready.frames+1);assert.equal(ready.uploads.length,1);assert.equal(unavailable.uploads.length,1);
+        for(const [i,patch] of ready.finalPatches.entries()){
+          const fallback=unavailable.finalPatches[i];
+          assert.equal(patch.label,fallback.label);assert.equal(patch.logicalEye,fallback.logicalEye);
+          assert.deepEqual(patch.pixels,fallback.pixels);
+          const different=patch.samples.filter((p,j)=>p.slice(0,3).some((c,k)=>Math.abs(c-fallback.samples[j][k])>4)).length;
+          const near=ready.frameTrace.events.filter(x=>x.kind==='exterior'&&same(x.rect,patch.rect))[1],expected=rayWitness(patch,near);
+          if(patch.label.startsWith('visible')){
+            assert.ok(different>=7,'Real exterior must contribute in each eye');
+            const raw=near.rawPatches.find(p=>p.label===patch.label).samples;
+            assert.ok(raw.filter((p,j)=>p[3]===255&&p.slice(0,3).every((v,k)=>Math.abs(v-expected[j][k])<=3)).length>=7,
+              'Actual exterior shader RGB at independently ray-tested aperture pixels is required before glass; glass alone is insufficient');
+          }else{
+            assert.ok(patch.samples.every((p,j)=>p.slice(0,3).every((c,k)=>Math.abs(c-fallback.samples[j][k])<=1)&&p[3]===fallback.samples[j][3]),
+              patch.label+' must occlude the admitted exterior, with or without exterior success');
+          }
+        }
+        for(const eye of [0,1]){const visible=ready.finalPatches.filter(p=>p.logicalEye===eye&&p.label.startsWith('visible'));if(mode!=='gate-dhd')assert.equal(visible.length,1,'Exact per-eye visible aperture witness required');}
+        (mode.startsWith('gate-')?gateFrames:holodeckFrames).push({mode,ready,unavailable});
+      }
+      assert.equal(gateFrames.length,3);assert.equal(holodeckFrames.length,3);
       const bytes = Buffer.from(observed.png.split(',')[1], 'base64');
+
       const path = `${proofRoot}/spatial-immersive-cylinder-synthetic-session.png`;
       await writeFile(path, bytes); result.screenshots.push(path);
       const rightPath = `${proofRoot}/spatial-immersive-cylinder-right-synthetic-session.png`;
@@ -663,9 +934,30 @@ try {
       const { png, ...detail } = observed;
       const { png:rightPng, ...rightDetail } = right;
       assert.deepEqual(syntheticTelemetry.intercepted.filter(item => item.method === 'POST').map(item => item.phase), ['start','end']);
-      result.immersiveCylinder = { ...detail, right:rightDetail, ends, errors, syntheticTelemetry, physicalHeadsetVerified:false,
+      result.immersiveCylinder = { ...detail, right:rightDetail, gateFrames,holodeckFrames:holodeckFrames.map(({mode,ready,unavailable})=>({mode,ready:{...ready,png:undefined},unavailable:{...unavailable,png:undefined}})), ends, errors, syntheticTelemetry, physicalHeadsetVerified:false,
         rightImage:{path:rightPath,sha256:digest(rightBytes)},
         image: { path,sha256:digest(bytes) } };
+      const factoryPage=await context.newPage(), factoryErrors=[], factoryTelemetry={intercepted:[],nativeNetworkForwarding:false};
+      try {
+        await installTelemetryRoute(factoryPage,factoryTelemetry);
+        factoryPage.on('pageerror',e=>factoryErrors.push(e.message));
+        factoryPage.on('console',m=>{if(m.type()==='error')factoryErrors.push(m.text());});
+        await factoryPage.addInitScript(installFixture,{localFloor:true});
+        await factoryPage.goto(url,{waitUntil:'networkidle'});
+        await factoryPage.locator('#enter-holodeck').click();
+        await factoryPage.waitForFunction(()=>document.querySelector('#session-status').textContent==='immersive-vr'&&window.__spatialImmersiveFixture.proof.immersiveExteriorProgram===true);
+        const step=mode=>factoryPage.evaluate(m=>window.__spatialImmersiveFixture.step(m),mode);
+        const safe=await step('factory-safe'),shift=await step('factory-shifted'),blocked=await step('factory-obstructed'),rearmed=await step('factory-shifted');
+        assert.deepEqual(safe.referenceRequests,['local-floor']);assert.equal(safe.requests,1);assert.equal(safe.userActivation,true);
+        for(const frame of [safe,shift,rearmed]){const ev=frame.frameTrace.events,select=ev.filter(e=>e.kind==='select');assert.deepEqual(select.map(e=>e.eye),[0,1]);assert.equal(ev.filter(e=>e.kind==='exterior').length,4);assert.equal(frame.glError,0);assert.equal(frame.eyes.length,2);assert.ok(ev.filter(e=>e.kind==='room').length>=2);}
+        assert.equal(blocked.frameTrace.events.filter(e=>e.kind==='select'||e.kind==='exterior'||e.kind==='room').length,0);assert.equal(blocked.glError,0);
+        const end=factoryPage.waitForResponse(response=>response.url()==='http://127.0.0.1:8787/api/shared-workspace/spatial-telemetry'&&response.request().method()==='POST'&&response.request().postDataJSON().phase==='end');
+        await factoryPage.evaluate(()=>window.__spatialImmersiveFixture.session.end());await end;
+        await factoryPage.waitForFunction(()=>document.querySelector('#session-status').textContent==='fallback');
+        assert.deepEqual(factoryErrors,[]);assert.equal(await factoryPage.evaluate(()=>window.__spatialImmersiveFixture.proof.ends),1);
+        assert.deepEqual(factoryTelemetry.intercepted.filter(item=>item.method==='POST').map(item=>item.phase),['start','end']);
+        result.immersiveCylinder.factoryLocalFloor={safe:{...safe,png:undefined},shift:{...shift,png:undefined},blocked:{...blocked,png:undefined},rearmed:{...rearmed,png:undefined},factoryTelemetry,physicalHeadsetVerified:false};
+      } finally {await factoryPage.close();}
       return result.immersiveCylinder;
     } finally { await immersivePage.close(); }
   });
@@ -1404,14 +1696,7 @@ try {
       return { synthetic: true, blocked, resumed, roomReloaded: false, image };
     });
   } finally {
-    const hasSession = await page.evaluate(() => Boolean(sessionStorage.getItem('stephanos.spatial-window.session.v1')));
-    if (hasSession) await Promise.all([
-      page.waitForResponse(response => response.url() === syntheticNativeOrigin + '/stop' &&
-        response.request().method() === 'POST'),
-      page.locator('#disconnect-window').click(),
-    ]);
-    else await page.locator('#disconnect-window').click();
-    await page.waitForFunction(() => !sessionStorage.getItem('stephanos.spatial-window.session.v1'));
+    await disconnectSyntheticWindow(page,syntheticNativeOrigin,fixtureReport);
     fixtureReport.mediaRequests = await page.evaluate(() => {
       const capture = window.__spatialSyntheticDrawCapture;
       capture.restore(); return capture.mediaRequests;
@@ -1430,6 +1715,9 @@ try {
         : input.kind === 'scroll' ? 'scroll:' + input.delta : input.kind), expectedGestures,
       'The complete fixture gesture order must match the independently checked actions.');
     }
+    await page.close();
+    if(fixtureReport.stopReceipt)assert.equal(fixtureReport.requestsByPath['/stop'],1,'No duplicate disconnect after page close');
+    assert.deepEqual(fixtureReport.unexpectedRequests,[],'No late fixture request during page close');
     desktopFixture = null;
   }
   await check('no JavaScript runtime errors throughout browser interactions', async () => {
@@ -1440,6 +1728,61 @@ try {
     assert.deepEqual(result.blockedRequests, [], 'No requests outside static resources and the closed synthetic fixture are allowed.');
     return { pageErrors: result.pageErrors.length, resourceErrors: result.badResponses.length, consoleErrors: result.consoleErrors.length };
   });
+  await check('optional Gate sound 404 cannot break normal entry, movement or return', async()=>{
+    // Real browser pointer modes select distinct existing production routes.
+    // Both pages remain in the same closed interception context; no native connection.
+    async function probeRoute(coarse){
+      const probe=await context.newPage(),errors=[];let cueRequests=0,cdp=null;
+      const optionalUrl=new URL('./gate-local-sound-pilot.mjs',url).href;
+      const walkSelector=coarse?'#preview-walk-mode':'#living-deck-walk';
+      const otherSelector=coarse?'#living-deck-walk':'#preview-walk-mode';
+      probe.setDefaultTimeout(5000);probe.setDefaultNavigationTimeout(20000);
+      probe.on('pageerror',error=>errors.push(String(error)));
+      await probe.route(optionalUrl,async route=>{
+        cueRequests++;
+        return route.fulfill({status:404,contentType:'text/plain',body:'Optional cue absent in isolated fixture'});
+      });
+      try{
+        if(coarse){cdp=await context.newCDPSession(probe);await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});}
+        assert.equal((await probe.goto(url,{waitUntil:'domcontentloaded'})).status(),200);
+        const pointer=await probe.evaluate(()=>({fine:matchMedia('(hover: hover) and (pointer: fine)').matches,coarse:matchMedia('(pointer: coarse)').matches,touches:navigator.maxTouchPoints}));
+        assert.equal(pointer.fine,!coarse,'Require actual browser pointer qualification, not app predicate override');
+        if(coarse){assert.equal(pointer.coarse,true);assert.ok(pointer.touches>0);}
+        await probe.waitForFunction(()=>document.querySelector('#comfort-save-status')?.textContent.length>0,{},{timeout:20000});
+        await probe.waitForFunction(selector=>document.querySelector(selector)?.disabled===false,walkSelector,{timeout:20000});
+        assert.equal(await probe.locator(otherSelector).isHidden(),true,'Non-admitted walking route must stay hidden');
+        assert.equal(cueRequests,0,'optional module cannot be requested during cold room initialization');
+        await probe.locator(walkSelector).click();
+        assert.match(await probe.locator('#preview-walk-location').innerText(),/^Holodeck/);
+        // Walk the existing authored corridor using real preview controls and bounded 36 cm steps.
+        for(let i=0;i<20;i++){
+          if((await probe.locator('#preview-walk-location').innerText()).startsWith('Gate Room'))break;
+          await probe.locator('[data-step="forward"]').click();
+        }
+        assert.match(await probe.locator('#preview-walk-location').innerText(),/^Gate Room/);
+        if(coarse){
+          await probe.waitForFunction(()=>document.querySelector('#gate-preview-sound-status')?.textContent.includes('unavailable'));
+          assert.equal(cueRequests,1,'one optional request after physical room entry');
+          assert.equal(await probe.locator('#gate-preview-sound-once').isDisabled(),true);
+        }else{
+          // Unified mode intentionally keeps the limited preview cue disabled.
+          assert.equal(cueRequests,0,'desktop unified route must not fetch the unadmitted limited-preview cue');
+          assert.equal(await probe.locator('#gate-preview-sound-once').isDisabled(),true);
+        }
+        assert.equal(await probe.locator('[data-step="back"]').isEnabled(),true);
+        await probe.locator('[data-step="back"]').click();
+        await probe.locator('#preview-view-reset').click();
+        assert.match(await probe.locator('#preview-walk-location').innerText(),/^Holodeck/);
+        await probe.locator(walkSelector).click();
+        assert.equal(await probe.locator(walkSelector).getAttribute('aria-pressed'),'false');
+        assert.deepEqual(errors,[],'expected module 404 must not produce an uncaught exception');
+        return {pointer,coldCueRequests:0,gateCueRequests:cueRequests,roomEntry:true,returnToHolodeck:true,muted:true};
+      }finally{if(cdp)await cdp.detach().catch(()=>{});await probe.close();}
+    }
+    const limited=await probeRoute(true),unified=await probeRoute(false);
+    return { ...limited, limited, unified };
+  });
+  await check('initial comfort readiness remains bounded without animation frames', () => assertInitialComfortPollingRegression(context));
   await context.close();
 } catch (error) {
   result.fatalError = String(error.stack || error);

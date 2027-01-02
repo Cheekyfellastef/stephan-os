@@ -505,7 +505,7 @@ function completionGovernorBinding(completion) {
 }
 
 const REFRESH_TARGETS = Object.freeze([
-  'stephanos-ui-4173', 'vr-capability-atlas-browser-proof', 'stephanos-backend-8787',
+  'stephanos-ui-4173', 'stephanos-backend-8787', 'vr-capability-atlas-browser-proof',
   'mission-orchestrator-worker', 'github-command-mailbox', 'sovereign-commander', 'natural-reload',
 ]);
 const REFRESH_MAX_SPANS = 4;
@@ -569,7 +569,21 @@ function recordOwner(record, statusId) {
     && record.kind === 'stephanos.shared_workspace.status' && record.statusId === statusId;
 }
 
+// Reader release receipt authority is not commissioned. Refuse only the reserved
+// reader obligation fields at legacy settlement boundaries; never interpret a
+// caller-shaped claim as a completion, publish its values or grant authority.
+export function hasUnqualifiedReaderRefreshEvidenceV1(value) {
+  if (value === null || typeof value !== 'object') return false;
+  if (nodeTypes.isProxy(value)) return true;
+  try {
+    const fields = Object.getOwnPropertyDescriptors(value);
+    return ['readerDebt', 'readerDebtRequired', 'readerSourceInstall'].some(key => Object.hasOwn(fields, key));
+  } catch { return true; }
+}
+const readerRefreshHeld = () => debtFailure('PENDING_POST_SYNC_READER_OBLIGATION_UNQUALIFIED');
+
 export function inspectPendingPostSyncRefreshDebt(retained) {
+  if (hasUnqualifiedReaderRefreshEvidenceV1(retained)) return readerRefreshHeld();
   if (retained === null || retained === undefined) return Object.freeze({ ok: true, spans: [], requiredTargetIds: [], sovereignRelayRefreshRequired: false });
   if (!debtObject(retained) || retained.schemaVersion !== POST_SYNC_REFRESH_DEBT_SCHEMA
     || retained.state !== 'PENDING' || !Array.isArray(retained.spans) || !retained.spans.length
@@ -585,6 +599,7 @@ export function inspectPendingPostSyncRefreshDebt(retained) {
 }
 
 export function inspectPostSyncRefreshCompletion(record) {
+  if (hasUnqualifiedReaderRefreshEvidenceV1(record)) return readerRefreshHeld();
   const span = refreshSpan(record);
   if (!span || record?.phase !== 'complete' || record.finalVerdict !== 'POST_SYNC_RUNTIME_REFRESH_PASS'
     || record.exactHeadProofOk !== true || record.blocker !== '' || !targetSetValid(record.targetIds)
@@ -633,6 +648,7 @@ export function inspectPostSyncRefreshCompletion(record) {
 }
 
 export function collectPostSyncRefreshDebt({ syncRecord = null, refreshRecord = null } = {}) {
+  if (hasUnqualifiedReaderRefreshEvidenceV1(syncRecord) || hasUnqualifiedReaderRefreshEvidenceV1(refreshRecord)) return readerRefreshHeld();
   const spans = [], targets = new Set();
   let sovereignRelayRefreshRequired = false;
   let governorRefreshRequired = false;
@@ -710,8 +726,11 @@ export function collectPostSyncRefreshDebt({ syncRecord = null, refreshRecord = 
     ...(spatialAdoptionRequired ? { spatialAdoptionRequired: true } : {}) });
 }
 
-export function resolvePostSyncRefreshDebt({ spans = [], requestedSpans = [], requiredTargetIds = [], completion = null,
-  sovereignRelayRefreshRequired, governorRefreshRequired = false, spatialAdoptionRequired = false, currentHead = '', requireCurrentCoverage = true, isAncestor } = {}) {
+export function resolvePostSyncRefreshDebt(input = {}) {
+  if (hasUnqualifiedReaderRefreshEvidenceV1(input)) return readerRefreshHeld();
+  let { spans = [], requestedSpans = [], requiredTargetIds = [], completion = null,
+    sovereignRelayRefreshRequired, governorRefreshRequired = false, spatialAdoptionRequired = false, currentHead = '', requireCurrentCoverage = true, isAncestor } = input;
+  if (hasUnqualifiedReaderRefreshEvidenceV1(completion)) return readerRefreshHeld();
   if (!Array.isArray(spans) || !Array.isArray(requestedSpans) || !targetSetValid(requiredTargetIds)) return debtFailure('PENDING_POST_SYNC_DEBT_INVALID');
   let relayRequired = relayRequirement(sovereignRelayRefreshRequired, requiredTargetIds);
   let governorRequired = governorRequirement(governorRefreshRequired, requiredTargetIds);

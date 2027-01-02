@@ -353,6 +353,7 @@ const SAFE_PUBLICATION_REASONS = new Set([
   'repair-transition-precondition-failed', 'mission-state-precondition-failed',
   'original-source-attempt-fenced', 'agent-already-running',
   'pending-capacity-reconciliation-blocked', 'queue-execution-binding-unavailable',
+  'pending-queue-create-collision',
   'forge-publication-parent-head-drift', 'unsupported-worker-adapter',
   'action-already-published', 'no-runnable-mission',
   'replacement-source-already-merged-forge-publication-fenced',
@@ -481,6 +482,11 @@ export async function dispatchElasticGoalBuilds(admission = {}, {
       }
       if (publication?.published !== true || publication?.actionGrantAccepted !== true) {
         lastPublicationReason = safePublicationReason(publication?.reason);
+        if (publication?.publicationIndeterminate === true) {
+          indeterminatePublication = true;
+          usedWorkers.add(text(capacity.workerId).toLowerCase());
+          break;
+        }
         for (const field of safeGrantMismatchFields(publication)) grantMismatchFields.add(field);
         continue;
       }
