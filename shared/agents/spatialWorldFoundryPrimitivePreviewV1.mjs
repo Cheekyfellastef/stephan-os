@@ -83,11 +83,16 @@ export function validateSpatialPrimitiveSpec(spec = {}) {
   }
   if (spec.schemaVersion !== SPATIAL_PRIMITIVE_SPEC_SCHEMA_VERSION) errors.push('primitive-spec-schema-version-mismatch');
   if (!SPATIAL_PRIMITIVE_TYPES.includes(spec.primitiveType)) errors.push('primitiveType-invalid');
+  const validDimensions = Object.create(null);
   if (!plain(spec.dimensions)) errors.push('dimensions-invalid');
   else {
     const dimensionKeys = ['x', 'y', 'z'];
     for (const key of Reflect.ownKeys(spec.dimensions)) if (typeof key !== 'string' || !dimensionKeys.includes(key)) errors.push(`dimensions-field-invalid:${String(key)}`);
-    for (const key of dimensionKeys) if (!Number.isFinite(spec.dimensions[key]) || spec.dimensions[key] <= 0 || spec.dimensions[key] > 10000) errors.push(`dimensions-${key}-invalid`);
+    for (const key of dimensionKeys) {
+      const value = spec.dimensions[key];
+      if (!Number.isFinite(value) || value <= 0 || value > 10000) errors.push(`dimensions-${key}-invalid`);
+      else validDimensions[key] = value;
+    }
   }
   if (!text(spec.materialHint, 512)) errors.push('materialHint-invalid');
   if (!plain(spec.transform)) errors.push('transform-invalid');
@@ -96,7 +101,15 @@ export function validateSpatialPrimitiveSpec(spec = {}) {
     for (const key of Reflect.ownKeys(spec.transform)) if (typeof key !== 'string' || !transformKeys.includes(key)) errors.push(`transform-field-invalid:${String(key)}`);
     if (!finiteVector(spec.transform.position)) errors.push('transform-position-invalid');
     if (!finiteVector(spec.transform.rotationEulerDegrees)) errors.push('transform-rotation-invalid');
-    if (!finiteVector(spec.transform.scale, { positive: true })) errors.push('transform-scale-invalid');
+    const validScale = finiteVector(spec.transform.scale, { positive: true });
+    if (!validScale) errors.push('transform-scale-invalid');
+    if (validScale) {
+      for (const [index, axis] of ['x', 'y', 'z'].entries()) {
+        if (!Object.hasOwn(validDimensions, axis)) continue;
+        const effective = validDimensions[axis] * validScale[index];
+        if (!Number.isFinite(effective) || effective <= 0) errors.push(`effective-dimensions-${axis}-invalid`);
+      }
+    }
   }
   const unique = [...new Set(errors)];
   return freeze({ valid: unique.length === 0, errors: unique, refusalReason: unique[0] || '' });

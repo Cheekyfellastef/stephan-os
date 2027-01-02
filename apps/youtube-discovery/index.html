@@ -50,6 +50,10 @@
     #research .research-consent input { display:inline-block; width:auto; margin-right:.4rem; min-height:auto; }
     #research pre { white-space:pre-wrap; overflow-wrap:anywhere; color:#cad8ec; }
     #research [hidden] { display:none !important; }
+    #visual-research { border-top:1px solid #395573; margin-top:1rem; padding-top:1rem }
+    #visual-video { display:block; max-width:100%; max-height:360px; background:#000; border:1px solid #395573 }
+    #visual-samples { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); padding-left:1.5rem; gap:.5rem }
+    #visual-samples canvas { width:100%; max-width:320px; height:auto; background:#000; border:1px solid #395573 }
   </style>
 </head>
 <body>
@@ -83,6 +87,28 @@
       <button id="draft-button" type="submit" disabled>Prepare question draft</button>
       <ol id="matches" aria-label="Partial matching timestamp hints"></ol>
       <label>Draft for manual private transfer<textarea id="draft" readonly rows="4" spellcheck="false"></textarea></label>
+      <section id="visual-research" aria-labelledby="visual-heading">
+        <h2 id="visual-heading">Local visual research</h2>
+        <p>Choose a local video you are authorised to use. Only that file is opened, muted, in this browser. The YouTube link above is a declared reference, not verified as the same footage. No YouTube capture, downloading, audio extraction, AI analysis, storage or external transfer.</p>
+        <label>Authorised local video · MP4, WebM or Ogg · up to 256 MiB and four hours<input id="visual-file" type="file" accept="video/mp4,video/webm,video/ogg"></label>
+        <label class="research-consent"><input id="visual-consent" type="checkbox" autocomplete="off">I am entitled to use this local file and consent to a muted preview and explicit local frame samples.</label>
+        <button id="visual-load" type="button" disabled>Open local video</button>
+        <video id="visual-video" preload="metadata" muted playsinline disablepictureinpicture disableremoteplayback hidden></video>
+        <button id="visual-play" type="button" disabled>Play muted</button>
+        <button id="visual-pause" type="button" disabled>Pause</button>
+        <label>Seek local playback position (milliseconds)<input id="visual-position" type="range" min="0" max="0" step="1" value="0" disabled></label>
+        <label>Observation from visible frame · max 160 characters<input id="visual-label" maxlength="160" spellcheck="false"></label>
+        <button id="visual-sample" type="button" disabled>Sample paused frame</button>
+        <button id="visual-observe" type="button" disabled>Observe short interval (5s)</button>
+        <button id="visual-stop" type="button" disabled>Stop interval</button>
+        <p id="visual-status" role="status" aria-live="polite">No local video selected.</p>
+        <p>Manually sample up to 24 paused frames, or observe up to five seconds and 120 frame callbacks if supported. Each 320 × 180 letterboxed local pixel sample gets a fingerprint. Callback gaps do not identify native dropped frames. Pixel equality is not an animation/action count, and unsampled time is unknown. Clear visual evidence to start a different sampling mode.</p>
+        <ol id="visual-samples" aria-label="Local sampled frames and observations"></ol>
+        <label class="research-consent"><input id="visual-draft-consent" type="checkbox" autocomplete="off" disabled>Prepare a private local draft of these visual observations only. No frames, audio or transcript are attached or sent.</label>
+        <button id="visual-draft-button" type="button" disabled>Prepare visual research draft</button>
+        <button id="visual-clear" type="button">Clear visual evidence</button>
+        <label>Local visual research draft<textarea id="visual-draft" readonly rows="5" spellcheck="false"></textarea></label>
+      </section>
     </form>
     <div class="toolbar">
       <div class="filters" aria-label="Filter by research topic" role="group">
