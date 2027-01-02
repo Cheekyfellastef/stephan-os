@@ -535,3 +535,32 @@ test('#2961 source-only stage preserves existing natural and resident refresh de
   assert.equal(plugin.pluginHostActivationRequired,true);
   assert.ok(plugin.targetIds.includes(POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER));
 });
+
+test('#1593 exact VR playtest browser feed client belongs only to the existing UI refresh', () => {
+  const client='shared/vr/vrPlaytestLiveFeedClient.mjs';
+  const paths=[client,'apps/vr-research-lab/vr-playtest-flywheel-feed.js',
+    'apps/starfield-vr-reference-lab/vr-playtest-flywheel-feed.js',
+    'tests/vr-playtest-lab-feed-browser.test.mjs'];
+  for(const changedPaths of [[client],paths]){
+    const plan=classifyPostSyncRefresh(changedPaths);
+    assert.equal(plan.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.REFRESH_READY);
+    assert.deepEqual(plan.targetIds,[POST_SYNC_REFRESH_TARGETS.UI_4173]);
+    assert.equal(plan.unknownPathCount,0);
+    assert.equal(plan.spatialAdoptionRequired,false);
+    assert.equal(plan.openClawApprovalRequired,false);
+    assert.equal(plan.pluginHostActivationRequired,false);
+  }
+  for(const unknown of ['shared/vr/vrPlaytestLiveFeedClient-unreviewed.mjs','shared/vr/vrPlaytestLiveFeedOther.mjs']){
+    const held=classifyPostSyncRefresh([...paths,unknown]);
+    assert.equal(held.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH);
+    assert.deepEqual(held.internal.unknownPaths,[unknown]);
+    assert.equal(held.automaticExecutionAllowed,false);
+  }
+  const held=classifyPostSyncRefresh([...paths,'shared/vr/../vrPlaytestLiveFeedClient.mjs']);
+  assert.equal(held.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  const spatial=classifyPostSyncRefresh([...paths,'scripts/spatial-window-host.mjs']);
+  assert.equal(spatial.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  assert.deepEqual(spatial.targetIds,[POST_SYNC_REFRESH_TARGETS.UI_4173]);
+  const governor=classifyPostSyncRefresh(paths,{governorRefreshRequired:true});
+  assert.deepEqual(governor.targetIds,[POST_SYNC_REFRESH_TARGETS.UI_4173,POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER]);
+});
