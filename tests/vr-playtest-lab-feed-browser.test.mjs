@@ -246,21 +246,12 @@ test('VR Research Lab renders reusable playtest Flywheel evidence in a real brow
     const { page, consoleErrors } = await preparePage(browser);
     await page.goto(`${origin}/apps/vr-research-lab/index.html`, { waitUntil: 'networkidle' });
     const panel = page.locator('#vr-playtest-flywheel-panel');
-    await panel.locator('[data-role="state"]').waitFor({ state: 'visible' });
-    await page.waitForFunction(() => document.querySelector('#vr-playtest-flywheel-panel [data-role="state"]')?.textContent === 'LIVE');
-
-    assert.match(await panel.locator('[data-role="summary"]').innerText(), /Starfield \/ OBSERVE/);
-    assert.match(await panel.locator('[data-role="summary"]').innerText(), /AER faults 42/);
-    assert.match(await panel.locator('[data-role="summary"]').innerText(), /rollback RESTORED/);
-    assert.match(await panel.locator('[data-role="method"]').innerText(), /AER presenter protection/);
-    assert.match(await panel.locator('[data-role="intelligence"]').innerText(), /PROPOSE_CANONICAL_VR_CORRELATION/);
-    assert.match(await panel.locator('[data-role="intelligence"]').innerText(), /pinned corpus 26/);
-    assert.match(await panel.locator('[data-role="correlations"]').innerText(), /gsaw0-starfield2vr-stability/);
     const spatialPanel = page.locator('#spatial-workspace-telemetry-panel');
+    await page.waitForFunction(() => document.body.classList.contains('vr-lab-visual-mode'));
+    await page.waitForFunction(() => document.querySelector('#vr-playtest-flywheel-panel [data-role="state"]')?.textContent === 'LIVE');
     await page.waitForFunction(() => document.querySelector('#spatial-workspace-telemetry-panel [data-role="state"]')?.textContent === 'READY');
-    assert.match(await spatialPanel.locator('[data-role="summary"]').innerText(), /Quest\/browser/);
-    assert.match(await spatialPanel.locator('[data-role="summary"]').innerText(), /4320 frames/);
-    assert.match(await spatialPanel.locator('[data-role="provenance"]').innerText(), /Exact head aaaaaaaa/);
+    assert.equal(await panel.isVisible(), false);
+    assert.equal(await spatialPanel.isVisible(), false);
 
     const localNav = page.locator('#vr-lab-local-nav');
     await localNav.waitFor({ state: 'visible' });
@@ -275,9 +266,30 @@ test('VR Research Lab renders reusable playtest Flywheel evidence in a real brow
     await page.waitForFunction(() => document.body.classList.contains('vr-lab-deep-mode'));
     await page.waitForFunction(() => document.querySelector('#vr-lab-local-nav [data-role="crumb-current"]')?.textContent === 'Deep Evidence');
 
+    await panel.locator('[data-role="state"]').waitFor({ state: 'visible' });
+    await spatialPanel.locator('[data-role="state"]').waitFor({ state: 'visible' });
+    await page.waitForFunction(() => document.querySelector('#vr-playtest-flywheel-panel [data-role="state"]')?.textContent === 'LIVE');
+
+    assert.match(await panel.locator('[data-role="summary"]').innerText(), /Starfield \/ OBSERVE/);
+    assert.match(await panel.locator('[data-role="summary"]').innerText(), /AER faults 42/);
+    assert.match(await panel.locator('[data-role="summary"]').innerText(), /rollback RESTORED/);
+    assert.match(await panel.locator('[data-role="method"]').innerText(), /AER presenter protection/);
+    assert.match(await panel.locator('[data-role="intelligence"]').innerText(), /PROPOSE_CANONICAL_VR_CORRELATION/);
+    assert.match(await panel.locator('[data-role="intelligence"]').innerText(), /pinned corpus 26/);
+    assert.match(await panel.locator('[data-role="correlations"]').innerText(), /gsaw0-starfield2vr-stability/);
+    await page.waitForFunction(() => document.querySelector('#spatial-workspace-telemetry-panel [data-role="state"]')?.textContent === 'READY');
+    assert.match(await spatialPanel.locator('[data-role="summary"]').innerText(), /Quest\/browser/);
+    assert.match(await spatialPanel.locator('[data-role="summary"]').innerText(), /4320 frames/);
+    assert.match(await spatialPanel.locator('[data-role="provenance"]').innerText(), /Exact head aaaaaaaa/);
+
+    assert.doesNotMatch(await page.locator('body').innerText(), /\\n\\n/, 'literal escaped newlines must never render in Deep Evidence');
+
     await localNav.getByRole('button', { name: '← Back' }).click();
     await page.waitForFunction(() => document.body.classList.contains('vr-lab-visual-mode'));
     assert.equal(await localNav.locator('[data-role="crumb-current"]').innerText(), 'Visual Cockpit');
+
+    assert.equal(await panel.isVisible(), false);
+    assert.equal(await spatialPanel.isVisible(), false);
 
     assert.equal(consoleErrors.length, 0, consoleErrors.join('\n'));
   });
