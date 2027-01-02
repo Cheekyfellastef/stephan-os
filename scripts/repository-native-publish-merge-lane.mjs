@@ -33,6 +33,11 @@ function runRequired(command, args, cwd, message) {
   return result;
 }
 
+function requireCleanPublicationDiff(repositoryRoot, args, message) {
+  const result = run('git', ['-C', repositoryRoot, '-c', 'core.whitespace=blank-at-eol,blank-at-eof,space-before-tab', 'diff', '--no-ext-diff', '--no-textconv', ...args, '--'], repositoryRoot);
+  if (result.exitCode !== 0) fail(message, { exitCode: result.exitCode });
+}
+
 function parseJson(stdout, message) {
   try {
     return JSON.parse(stdout);
@@ -69,6 +74,8 @@ if (!proofCommand.length) fail('Focused proof command is empty after parsing.');
 
 runRequired('git', ['-C', repositoryRoot, 'fetch', 'origin', baseBranch], repositoryRoot, 'Could not refresh base branch.');
 runRequired('git', ['-C', repositoryRoot, 'checkout', '-B', branch, `origin/${baseBranch}`], repositoryRoot, 'Could not create or reset publish branch.');
+const baseSha = runRequired('git', ['-C', repositoryRoot, 'rev-parse', 'HEAD'], repositoryRoot, 'Could not read exact publication base.').stdout.trim();
+if (!/^[a-f0-9]{40}$/.test(baseSha)) fail('Publication base identity is invalid.');
 
 for (const file of request.sourceFiles || []) {
   const repoPath = normalizeRepoPath(file.path);
@@ -96,8 +103,15 @@ const proofResult = proof.exitCode === 0 ? 'PASS exitCode=0' : `FAIL exitCode=${
 if (proof.exitCode !== 0) fail('Focused proof failed; publication refused.', { proofCommand: proof.command, proofResult, proof });
 
 runRequired('git', ['-C', repositoryRoot, 'add', '--', ...actualChangedFiles], repositoryRoot, 'Could not stage validated source files.');
+const stagedParent = runRequired('git', ['-C', repositoryRoot, 'rev-parse', 'HEAD'], repositoryRoot, 'Could not recheck publication base.').stdout.trim();
+if (stagedParent !== baseSha) fail('Publication base changed during focused proof.');
+requireCleanPublicationDiff(repositoryRoot, ['--cached', '--check', baseSha], 'Staged source whitespace check failed; publication refused.');
 runRequired('git', ['-C', repositoryRoot, 'commit', '-m', String(request.commitMessage || request.title || request.goal)], repositoryRoot, 'Could not commit publish branch.');
 const headSha = runRequired('git', ['-C', repositoryRoot, 'rev-parse', 'HEAD'], repositoryRoot, 'Could not read exact head SHA.').stdout.trim();
+if (!/^[a-f0-9]{40}$/.test(headSha) || headSha === baseSha) fail('Publication candidate identity is invalid.');
+const parentProof = runRequired('git', ['-C', repositoryRoot, 'rev-list', '--parents', '-n', '1', headSha], repositoryRoot, 'Could not verify exact publication candidate parent.').stdout.trim();
+if (parentProof !== `${headSha} ${baseSha}`) fail('Publication candidate parent changed.');
+requireCleanPublicationDiff(repositoryRoot, ['--check', baseSha, headSha], 'Committed source whitespace check failed; publication refused.');
 runRequired('git', ['-C', repositoryRoot, 'push', '-u', 'origin', branch], repositoryRoot, 'Could not push publish branch.');
 
 const title = String(request.title || request.goal).trim();
