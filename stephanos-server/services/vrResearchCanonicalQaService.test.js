@@ -76,3 +76,34 @@ test('current source timestamp does not fabricate independent proof verification
   assert.equal(result.answer.freshness,'FRESH');
   assert.equal(result.answer.answerVerdict,'GAP_KNOWLEDGE');
 });
+
+test('same-second canonical invocations have distinct question and answer identities without changing gap deduplication', async()=>{
+  const nowUtc='2027-01-01T14:00:00.000Z';
+  const readFileImpl=async(path)=>JSON.stringify(path.endsWith('knowledge-sources.json')
+    ? {schema_version:'1.8',sources:[]}
+    : {updatedAt:nowUtc,targets:[{name:'Starfield VR'}]});
+  const request={repoRoot:root,questionClass:'EVIDENCE_PLANE',nowUtc,readFileImpl};
+  const results=await Promise.all([
+    readCanonicalVrResearchAnswer({...request,subjectRef:'Alpha'}),
+    readCanonicalVrResearchAnswer({...request,subjectRef:'Beta'}),
+    readCanonicalVrResearchAnswer({...request,subjectRef:'Alpha',nowUtc:'2027-01-01T14:00:00.500Z'}),
+    readCanonicalVrResearchAnswer({...request,subjectRef:'Alpha'}),
+  ]);
+  for(const result of results){
+    assert.equal(result.ok,true);
+    assert.equal(result.readOnly,true);
+    assert.equal(result.participantId,'stephanos-vr-research');
+    assert.equal(result.answer.answerVerdict,'GAP_KNOWLEDGE');
+    assert.equal(result.answer.freshness,'FRESH');
+    assert.equal(result.gapObservation.questionId,result.answer.questionId);
+  }
+  assert.equal(new Set(results.map(result=>result.answer.questionId)).size,4);
+  assert.equal(new Set(results.map(result=>result.answer.answerId)).size,4);
+  for(const result of results) assert.match(result.answer.questionId,/^vr-route-evidence_plane-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+  assert.equal(new Set(results.map(result=>result.projectionId)).size,1);
+  assert.equal(results[0].gapObservation.gapId,results[2].gapObservation.gapId);
+  assert.equal(results[0].gapObservation.gapId,results[3].gapObservation.gapId);
+  assert.notEqual(results[0].gapObservation.gapId,results[1].gapObservation.gapId);
+  assert.match(results[0].answer.cannotAnswerReason,/Alpha/);
+  assert.match(results[1].answer.cannotAnswerReason,/Beta/);
+});

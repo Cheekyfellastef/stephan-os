@@ -72,8 +72,8 @@ test('enough distinct combinations for a full year of half-hour slots',()=>{
 test('read-only journal proof binds counts to source without returning idea text',async t=>{
   const opts=await setup(t);
   await collect(opts);
-  assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time,local:1,localMatching:1,total:1,totalLocal:1,lastLocal:time});
-  assert.deepEqual(readDreamCounts(opts.file,'b'.repeat(40)),{saved:1,matching:0,latest:null,local:1,localMatching:0,total:1,totalLocal:1,lastLocal:time});
+  assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time,latestSource:'local-trigram-v1',local:1,localMatching:1,total:1,totalLocal:1,lastLocal:time});
+  assert.deepEqual(readDreamCounts(opts.file,'b'.repeat(40)),{saved:1,matching:0,latest:null,latestSource:null,local:1,localMatching:0,total:1,totalLocal:1,lastLocal:time});
 });
 
 test('offline trigram sampling generates novel text and respects recent history',()=>{
@@ -93,7 +93,7 @@ test('procedural history is never counted as a local model save',async t=>{
   const db = new DatabaseSync(opts.file);
   try { db.exec("UPDATE ideas SET record=json_set(record,'$.source','procedural')"); }
   finally { db.close(); }
-  assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time,local:0,localMatching:0,total:1,totalLocal:0,lastLocal:null});
+  assert.deepEqual(readDreamCounts(opts.file,opts.head),{saved:1,matching:1,latest:time,latestSource:'procedural',local:0,localMatching:0,total:1,totalLocal:0,lastLocal:null});
 });
 
 test('sampling rotates through quiet gaps without accepting sustained CPU pressure',()=>{
@@ -199,7 +199,7 @@ test('inert compatibility collector cannot activate typed generation or create a
  const opts=await setup(t);
  assert.match(await collect({...opts,profile:{familyId:'cylinder-compass-wayfinding'},pilot:true,authorized:true}),/saved .* local-trigram-v1/);
  const db=new DatabaseSync(opts.file,{readOnly:true});try{assert.equal(db.prepare("SELECT count(*) n FROM sqlite_master WHERE name='dream_pilot_slots_v2'").get().n,0)}finally{db.close()}
- assert.deepEqual(Object.keys(readDreamCounts(opts.file,opts.head)).sort(),['lastLocal','latest','local','localMatching','matching','saved','total','totalLocal'].sort());
+ assert.deepEqual(Object.keys(readDreamCounts(opts.file,opts.head)).sort(),['lastLocal','latest','latestSource','local','localMatching','matching','saved','total','totalLocal'].sort());
 });
 test('compatibility recognizes exact typed records separately, skips consumed slots and preserves legacy phase and bytes',async t=>{
  const a=await setup(t),b=await setup(t);
@@ -330,7 +330,7 @@ test('measured collection separates final resource wait and preserves exact dete
  }});
  assert.match(result.verdict,/saved .* local-trigram-v1/);assert.equal(checks,2);
  const observed=result.saveTiming;
- assert.equal(observed.sourceHead,timed.head);assert.equal(observed.createdAtUtc,new Date(time).toISOString());
+ assert.equal(observed.sourceHead,timed.head);assert.equal(observed.source,'local-trigram-v1');assert.equal(observed.createdAtUtc,new Date(time).toISOString());
  assert.equal(observed.dreamId,'DB-3790-'+Math.floor(time/COMPAT_PERIOD));
  assert.ok(observed.finalResourceCheckMs>=15);
  for(const name of ['reservationAndGenerationMs','finalResourceCheckMs','atomicJournalWriteMs','totalAfterInitialPermissionMs'])assert.ok(Number.isFinite(observed[name])&&observed[name]>=0);
@@ -338,7 +338,7 @@ test('measured collection separates final resource wait and preserves exact dete
  assert.deepEqual(compatRows(timed.file),compatRows(plain.file));
  assert.deepEqual(readDreamCounts(timed.file,timed.head),readDreamCounts(plain.file,plain.head));
  const projected=dreamSaveTimingForCurrentReport(observed,readDreamCounts(timed.file,timed.head),'SAVED',timed.head);
- assert.equal(projected.dreamId,observed.dreamId);assert.ok(Object.isFrozen(projected));assert.ok(projected.finalResourceCheckMs>=15);
+ assert.equal(projected.dreamId,observed.dreamId);assert.equal(projected.source,observed.source);assert.ok(Object.isFrozen(projected));assert.ok(projected.finalResourceCheckMs>=15);
  assert.deepEqual(await collectWithTiming(timed),{verdict:'already attempted',saveTiming:null});
 });
 
@@ -454,4 +454,47 @@ test('private qualification: no persistent state from optional diversity generat
   schemaTables:after.schema.filter(x=>x.type==='table').length,optionalCalls:module.generateDreamWithBoundedTriggerDiversityV1?500:0,
   beforeRows:state.rows.length,afterRows:after.rows.length,typedRows:after.typed.length};
  console.log('PRIVATE_STATE_FINGERPRINT '+JSON.stringify(summary));
+});
+
+test('final admission timestamp owns the exact saved half-hour slot and timing report',async()=>{
+ const boundary=Date.parse('2026-12-28T12:30:00.000Z'),pre=boundary-1,head='a'.repeat(40),period=1800000;
+ const opts={file:':memory:',head,signal:new AbortController().signal,check:async()=>snapshot(pre)};
+ let calls=0;
+ const saved=await collectWithTiming({...opts,now:()=>++calls<=4?pre:boundary});
+ assert.match(saved.verdict,/^saved /);assert(saved.saveTiming);
+ assert.equal(saved.saveTiming.createdAtUtc,new Date(pre).toISOString());
+ assert.equal(saved.saveTiming.dreamId,'DB-3790-'+Math.floor(Date.parse(saved.saveTiming.createdAtUtc)/period));
+ assert.ok(dreamSaveTimingForCurrentReport(saved.saveTiming,{matching:1,latest:pre,latestSource:saved.saveTiming.source,localMatching:saved.saveTiming.source==='local-trigram-v1'?1:0},'SAVED',head));
+ assert.equal(calls,3);
+ calls=0;
+ const crossed=await collectWithTiming({...opts,now:()=>++calls<=2?pre:boundary});
+ assert.equal(crossed.verdict,'held');assert.equal(crossed.saveTiming,null);
+ let checks=0;
+ const lost=await collectWithTiming({...opts,now:()=>pre,check:async()=>++checks===1?snapshot(pre):null});
+ assert.equal(lost.verdict,'held');assert.equal(lost.saveTiming,null);
+ const ordinary=await collectWithTiming({...opts,now:()=>pre});
+ assert.match(ordinary.verdict,/^saved /);assert.equal(ordinary.saveTiming.createdAtUtc,new Date(pre).toISOString());
+});
+
+test('private save timing binds the exact selected legacy row source, not aggregate model counts',()=>{
+ const head='a'.repeat(40),at=Date.parse('2026-12-28T12:29:59.999Z');
+ const local='local-trigram-v1',procedural='procedural';
+ const value={dreamId:'DB-3790-'+Math.floor(at/1800000),createdAtUtc:new Date(at).toISOString(),sourceHead:head,source:local,
+   reservationAndGenerationMs:15,finalResourceCheckMs:1500,atomicJournalWriteMs:2,totalAfterInitialPermissionMs:1517};
+ const counts={matching:2,localMatching:1,latest:at,latestSource:local};
+ assert.deepEqual(dreamSaveTimingForCurrentReport(value,counts,'SAVED',head),value);
+ const proc={...value,source:procedural};
+ const procCounts={...counts,latestSource:procedural};
+ assert.deepEqual(dreamSaveTimingForCurrentReport(proc,procCounts,'SAVED',head),proc);
+ for(const [v,c] of [
+  [{...value,source:undefined},counts],
+  [{...value,source:'local-causal-template-v2'},counts],
+  [value,{...counts,latestSource:undefined}],[value,{...counts,latestSource:null}],[value,procCounts],[proc,counts],
+  [value,{...counts,localMatching:0}],[proc,{...procCounts,localMatching:2}],
+  [value,{...counts,localMatching:'1'}],[value,{...counts,localMatching:3}],
+  [{...value,createdAtUtc:value.createdAtUtc.replace('Z','+00:00')},counts],
+  [{...value,sourceHead:head+'\n'},counts]
+ ])assert.equal(dreamSaveTimingForCurrentReport(v,c,'SAVED',head),null);
+ assert.equal(dreamSaveTimingForCurrentReport({...value,sourceHead:'a'},counts,'SAVED','a'),null);
+ assert.equal(dreamSaveTimingForCurrentReport(value,counts,'SLOT_USED',head),null);
 });

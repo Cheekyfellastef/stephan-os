@@ -56,6 +56,16 @@ export function canDispatchEarlyDirect(project, context) {
 const CANON_MUSIC_TILE_ID = 'music-tile';
 const CANON_MUSIC_TILE_ENTRY = 'apps/music-tile/index.html';
 const MUSIC_TILE_ALIASES = new Set(['music', 'music tile', 'music-tile']);
+// An early navigation commits its latch until this document genuinely returns
+// from browser history. A synthetic or ordinary pageshow must not unlock it.
+export function bindEarlyDirectHistoryRestoration(startupPhase, windowRef = globalThis.window) {
+  windowRef.addEventListener('pageshow', (event) => {
+    if (event.isTrusted === true && event.persisted === true) {
+      startupPhase.earlyDirectNavigationInFlight = false;
+    }
+  });
+}
+
 const SPATIAL_TELEMETRY_TILE_IDS = new Set(['spatial-bridge', 'vr-research-lab']);
 const SPATIAL_TELEMETRY_REFRESH_MS = 15_000;
 let spatialTelemetryLandingProjection = projectSpatialWorkspaceTelemetryForConsumersV1();

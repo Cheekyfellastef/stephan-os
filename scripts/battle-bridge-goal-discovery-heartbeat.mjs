@@ -26,6 +26,7 @@ import { refreshOpenClawProviderPoolCapacity } from '../stephanos-server/service
 import { runGitHubLifeboatLane7 } from '../stephanos-server/services/githubLifeboatLane7Service.js';
 import { refreshGitHubLifeboatLane7ClaimAck } from '../stephanos-server/services/githubLifeboatLane7ClaimAckKeeper.js';
 import { resolveMissionWorkerQueueRoot } from '../stephanos-server/services/missionOrchestratorWorkerService.js';
+import { readMissionRecord } from '../stephanos-server/services/missionOrchestratorStore.js';
 import { decideWorkConservingControllerCycleV1 } from '../shared/agents/providerNeutralExecutionCompatibilityV1.mjs';
 
 // Source execution belongs to the existing supervised Mission Worker, not
@@ -245,7 +246,7 @@ const PROCESSING_PICKUP_ADAPTERS = Object.freeze([
   'openclaw-signed',
   'openclaw-standalone',
   'openclaw-local',
-  'chatgpt-github',
+  // Lane 7 uses its selected exact durable pickup acknowledgement below.
   'foundry-forge',
   'desktop-commander',
   'sovereign-commander',
@@ -563,6 +564,8 @@ export async function runBattleBridgeGoalDiscoveryHeartbeat({
         ...githubLifeboatClaimAckOptions,
         readWorkerHeartbeatAgeMs,
         workerWorkspaceRoot: effectiveBuilderOptions.sharedWorkspaceRoot,
+        repoRoot: paths.repoRoot,
+        root: paths.orchestratorRoot,
         sourceHead: githubLifeboat?.sourceHead || githubLifeboatClaimAckOptions.sourceHead || '',
       });
     } catch (error) { githubLifeboatClaimAck = unavailableGithubLifeboatClaimAck(error); }
@@ -650,6 +653,21 @@ export async function runBattleBridgeGoalDiscoveryHeartbeat({
       }
       for (const missionId of claimedExternalPickupMissionIds) pendingExternalPickupMissionIds.delete(missionId);
       for (const missionId of processingPickupMissionIds) pendingExternalPickupMissionIds.delete(String(missionId).trim().toLowerCase());
+      if (githubLifeboatClaimAck?.published === true && githubLifeboatClaimAck.pickupProven === true
+          && githubLifeboatClaimAck.state === 'CLAIM_ACCEPTED') {
+        // The acknowledgement precedes this sweep; a new action for the same
+        // mission must not borrow an earlier pickup.
+        const ack = githubLifeboatClaimAck;
+        try {
+          const { state } = await readMissionRecord(ack.missionId, { root: paths.orchestratorRoot, env: effectiveBuilderOptions.env });
+          if (state.missionId === ack.missionId && state.revision === ack.runningRevision
+              && state.dispatch?.adapter === 'chatgpt-github' && state.dispatch?.status === 'running'
+              && state.cancelled !== true && !state.storeMetadata?.pendingWorkerPickupAuditV1
+              && !state.storeMetadata?.originalSourceAttemptFence && !state.storeMetadata?.supervisedRecoveryMaintenance
+              && state.storeMetadata?.lastEventId === ack.pickupEventId)
+            pendingExternalPickupMissionIds.delete(ack.missionId);
+        } catch {} // Unknown proof remains pending; never opens another owner.
+      }
 
       let sourceBuild;
       if (!workerAllowed()) return workerHold();

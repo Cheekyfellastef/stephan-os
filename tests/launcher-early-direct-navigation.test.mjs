@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   canLaunchEarlyDirect,
   canDispatchEarlyDirect,
+  bindEarlyDirectHistoryRestoration,
   launchProject,
   renderProjectRegistry,
 } from '../modules/command-deck/command-deck.js';
@@ -189,6 +190,29 @@ describe('launcher early direct routing and source wiring', () => {
    for(const p of workspaces) assert.equal(typeof tile(p.id).onclick,'function');tile('flywheel').onclick();assert.equal(r.work.length,1);
    assert.equal(typeof tile('intelligence').onclick,'function');tile('intelligence').onclick();assert.equal(r.intelligence.openCalls,1);
   });
+  test('history restoration unlocks only a trusted persisted pageshow and preserves normal routing and reentry guard',()=>{
+   const r=rig(),p=r.ctx.projects[0],phase=r.ctx.launcherStartupPhase;
+   const listeners=[];
+   bindEarlyDirectHistoryRestoration(phase,{addEventListener(type,listener){listeners.push({type,listener});}});
+   assert.equal(listeners.length,1);assert.equal(listeners[0].type,'pageshow');
+   const show=event=>listeners[0].listener(event);
+   r.api.launchProject(p,r.ctx,{type:'user-click'});
+   assert.equal(r.nav.length,1);assert.equal(phase.earlyDirectNavigationInFlight,true);
+   for(const event of [{persisted:false,isTrusted:true},{persisted:true,isTrusted:false},{persisted:true},{}]){
+     show(event);
+     r.api.launchProject(p,r.ctx,{type:'user-click'});
+     assert.equal(r.nav.length,1);assert.equal(phase.earlyDirectNavigationInFlight,true);
+   }
+   show({persisted:true,isTrusted:true});
+   assert.equal(phase.earlyDirectNavigationInFlight,false);assert.equal(phase.earlyDirectOnly,true);
+   r.api.launchProject(p,r.ctx,{type:'user-click'});assert.equal(r.nav.length,2);
+   phase.earlyDirectOnly=false;
+   const workspace={...valid('flywheel','index.html'),launchStrategy:'workspace'};
+   r.api.launchProject(workspace,r.ctx,{type:'user-click'});assert.equal(r.work.length,0);
+   show({persisted:true,isTrusted:true});
+   assert.equal(phase.earlyDirectOnly,false);assert.equal(phase.earlyDirectNavigationInFlight,false);
+   r.api.launchProject(workspace,r.ctx,{type:'user-click'});assert.equal(r.work.length,1);
+  });
   test('launcher source wiring keeps reveal and fallback separate from normal settled runtime',()=>{
    const main=readFileSync(new URL('../main.js',import.meta.url),'utf8');
    const region=(a,b)=>{const x=main.indexOf(a),y=main.indexOf(b,x+1);assert.ok(x>=0&&y>x,a);return main.slice(x,y);};
@@ -197,6 +221,9 @@ describe('launcher early direct routing and source wiring', () => {
    const localFallback=region('function renderProjectRegistryLocalFallback(','\nfunction hardenProjectRegistryHitTargets(');
    assert.ok(body.indexOf('showEarlyDirectLauncher(projects, { startupPhase: launcherStartupPhase });')>body.indexOf('firstTileRenderAtMs'));
    assert.ok(body.indexOf('showEarlyDirectLauncher(projects, { startupPhase: launcherStartupPhase });')<body.indexOf('await import("./system/workspace.js")'));
+   assert.equal(body.split('bindEarlyDirectHistoryRestoration(launcherStartupPhase);').length,2);
+   assert.ok(body.indexOf('bindEarlyDirectHistoryRestoration(launcherStartupPhase);')>body.indexOf('const launcherStartupPhase = {'));
+   assert.ok(body.indexOf('bindEarlyDirectHistoryRestoration(launcherStartupPhase);')<body.indexOf('const fallbackTileContext = {'));
    assert.match(body,/const fallbackTileContext = \{\s*launcherStartupPhase,/);
    assert.match(body,/const context = \{\s*launcherStartupPhase,/);
    assert.ok(body.indexOf('launcherStartupPhase.earlyDirectOnly = false;')>body.indexOf('await loadModules(context);'));

@@ -217,8 +217,34 @@ export function projectGoalBuildingRuntimeTruth(input = {}) {
       blocker ||= 'PRODUCTIVE_PROGRAMME_EXECUTION_UNPROVEN';
     }
   } else if (worker.state === 'IDLE' && !hasActiveProgrammeWork && queuedWork === 0) {
-    state = GOAL_BUILDING_RUNTIME_STATES.IDLE;
-    blocker = '';
+    // A healthy idle worker is only a local observation. Missing or malformed
+    // programme counts must not become an authoritative empty queue.
+    const exactEmptyProgramme = Array.isArray(certificate.activeMissions)
+      && certificate.activeMissions.length === 0
+      && certificate.activeMissionCount === 0
+      && certificate.productiveMissionCount === 0
+      && certificate.eligibleQueuedGoalCount === 0
+      && certificate.isActuallyBuilding === false
+      && certificate.operatorActionRequired === false
+      && ['GOAL_BUILDING_100_PERCENT_PROVEN', 'GOAL_BUILDING_DEGRADED'].includes(certificate.state)
+      && certificate.programmeMode === 'IDLE_NO_ELIGIBLE_WORK'
+      && Array.isArray(certificate.evidenceProblems)
+      && Array.isArray(certificate.blockingReasons)
+      && Array.isArray(certificate.blockers);
+    if (certificate.state === 'GOAL_BUILDING_BLOCKED' || certificate.state === 'BLOCKED'
+      || certificate.programmeMode === 'BLOCKED'
+      || certificate.operatorActionRequired === true || list(certificate.blockingReasons).length > 0
+      || structuredBlockerProblem || list(certificate.blockers).length > 0) {
+      state = GOAL_BUILDING_RUNTIME_STATES.BLOCKED;
+      blocker = structuredBlockerProblem || blocker || 'PROGRAMME_BLOCKED';
+    } else if (!exactEmptyProgramme || certificate.state === 'SAFE_HOLD'
+      || certificate.programmeMode === 'SAFE_HOLD' || list(certificate.evidenceProblems).length > 0) {
+      state = GOAL_BUILDING_RUNTIME_STATES.UNKNOWN;
+      blocker ||= 'PROGRAMME_IDLE_QUEUE_UNPROVEN';
+    } else {
+      state = GOAL_BUILDING_RUNTIME_STATES.IDLE;
+      blocker = '';
+    }
   } else if (worker.state === 'STALE') {
     state = GOAL_BUILDING_RUNTIME_STATES.UNKNOWN;
     blocker ||= 'MISSION_WORKER_HEARTBEAT_STALE';

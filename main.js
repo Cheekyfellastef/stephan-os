@@ -5,7 +5,7 @@ import { assistantAgent } from "./system/agents/assistant_agent/assistant_agent.
 import { appInstallerAgent } from "./system/agents/app_installer_agent/app_installer_agent.js";
 import { selfRepairAgent } from "./system/agents/self_repair_agent/self_repair_agent.js";
 import { validateApps } from "./system/apps/app_validator.js";
-import { renderProjectRegistry as renderLauncherProjectRegistry, launchProject as launchLauncherProject, canDispatchEarlyDirect } from "./modules/command-deck/command-deck.js";
+import { renderProjectRegistry as renderLauncherProjectRegistry, launchProject as launchLauncherProject, canDispatchEarlyDirect, bindEarlyDirectHistoryRestoration } from "./modules/command-deck/command-deck.js";
 import { prepareLauncherTileLayout } from "./shared/runtime/launcherTileLayout.mjs";
 import { startLearningStatusUpdates } from "./shared/runtime/learningStatusIndicator.mjs";
 import { startMemoryUpdates } from "./shared/runtime/memoryInsightsDisplay.mjs";
@@ -40,7 +40,8 @@ import {
   markStartupSettled,
   recordStartupRenderStage,
   createStartupTimingObserver,
-  renderStartupTimingSummary
+  renderStartupTimingSummary,
+  renderStartupTimingDataAttribute
 } from "./shared/runtime/startupLaunchDiagnostics.mjs";
 import {
   emitPresenceEvent as emitGlobalPresenceEvent,
@@ -1366,6 +1367,7 @@ async function startStephanos() {
     earlyDirectOnly: true, earlyDirectNavigationInFlight: false,
     getCurrentProjects: () => projects,
   };
+  bindEarlyDirectHistoryRestoration(launcherStartupPhase);
   const fallbackTileContext = {
     launcherStartupPhase,
     projects,
@@ -1722,7 +1724,9 @@ async function startStephanos() {
     boot.style.display = "none";
   }
   startupTimingObservation.finish({ mode: startupObservationMode, bootHidden: boot?.style.display === "none", visible: document.visibilityState === "visible" });
-  renderStartupTimingSummary(document.getElementById("launcher-startup-timing-summary"), startupTimingObservation.snapshot());
+  const finalStartupTiming = startupTimingObservation.snapshot();
+  renderStartupTimingSummary(document.getElementById("launcher-startup-timing-summary"), finalStartupTiming);
+  renderStartupTimingDataAttribute(document.getElementById("launcher-diagnostics-mount"), finalStartupTiming);
 }
 
 window.reloadStephanos = reloadStephanos;

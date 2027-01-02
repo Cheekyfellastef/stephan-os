@@ -837,3 +837,84 @@ test('equivalent missing VR evidence deduplicates across distinct question IDs',
  const c=createVrResearchQaGapObservation({questionId:'request-c',questionClass:'LICENCE_BOUNDARIES',subjectRef:'Starfield'},answer);
  assert.notEqual(a.gapId,c.gapId);
 });
+
+test('Workspace answer proof cannot be replayed under another correlation', () => {
+  const q = request('SOURCE_STACK', 0);
+  const answer = answerVrResearchQuestion(q, projection(), qaInput()).answer;
+  let expectedBinding = null;
+  let verifierCalls = 0;
+  const pinnedVerifier = (ref, binding) => {
+    verifierCalls += 1;
+    if (!VERIFIED_PROOFS.has(ref)) return false;
+    if (!expectedBinding) expectedBinding = { ...binding };
+    if (JSON.stringify(binding) !== JSON.stringify(expectedBinding)) return false;
+    return { verified: true, proofRef: ref, ...binding };
+  };
+  const mk = correlationId => createVrResearchQaWorkspaceAnswerRecord(q, answer, {
+    correlationId, proofVerifier: pinnedVerifier, validationOptions: { nowMs },
+  });
+  const first = mk('vr-round-original');
+  assert.equal(first.validation.valid, true);
+  assert.equal(mk('vr-round-original').validation.valid, true);
+  const wrong = mk('vr-round-other');
+  assert.equal(wrong.validation.valid, false);
+  assert.ok(wrong.validation.errors.includes('missing-proofRefs'));
+  assert.equal(wrong.record.proofRefs.length, 0);
+  const beforeMalformed = verifierCalls;
+  const malformed = mk('bad/correlation');
+  assert.equal(malformed.validation.valid, false);
+  assert.equal(verifierCalls, beforeMalformed);
+  assert.equal(expectedBinding.correlationId, 'vr-round-original');
+});
+
+test('explicit malformed Workspace correlation cannot borrow the default binding', () => {
+  const q = request('SOURCE_STACK', 0);
+  const answer = answerVrResearchQuestion(q, projection(), qaInput()).answer;
+  let expected = null;
+  let calls = 0;
+  const pinnedVerifier = (ref, binding) => {
+    calls += 1;
+    if (!VERIFIED_PROOFS.has(ref)) return false;
+    if (!expected) expected = { ...binding };
+    if (JSON.stringify(binding) !== JSON.stringify(expected)) return false;
+    return { verified: true, proofRef: ref, ...binding };
+  };
+  const options = { proofVerifier: pinnedVerifier, validationOptions: { nowMs } };
+  assert.equal(createVrResearchQaWorkspaceAnswerRecord(q, answer, options).validation.valid, true);
+  const before = calls;
+  for (const correlationId of ['', null, undefined, false, 0, [], {}]) {
+    assert.equal(createVrResearchQaWorkspaceAnswerRecord(q, answer, {
+      ...options, correlationId,
+    }).validation.valid, false);
+  }
+  let getterCalls = 0;
+  const accessor = Object.defineProperty({ ...options }, 'correlationId', {
+    get() { getterCalls += 1; return q.questionId; },
+  });
+  assert.equal(createVrResearchQaWorkspaceAnswerRecord(q, answer, accessor).validation.valid, false);
+  assert.equal(getterCalls, 0);
+  assert.equal(calls, before);
+});
+
+test('deceptive Workspace options Proxy cannot hide explicit bad correlation or run verifier', () => {
+  const q = request('SOURCE_STACK', 0);
+  const answer = answerVrResearchQuestion(q, projection(), qaInput()).answer;
+  let traps = 0, calls = 0;
+  const options = { correlationId: 'bad/correlation', proofVerifier(ref, binding) {
+    calls += 1;
+    return { verified:true, proofRef:ref, ...binding };
+  }, validationOptions:{nowMs} };
+  const deceptive = new Proxy(options, {
+    getOwnPropertyDescriptor(target,key) {
+      traps += 1;
+      if (key === 'correlationId') return undefined;
+      return Object.getOwnPropertyDescriptor(target,key);
+    },
+  });
+  const result = createVrResearchQaWorkspaceAnswerRecord(q, answer, deceptive);
+  assert.equal(result.validation.valid, false);
+  assert.equal(traps, 0);
+  assert.equal(calls, 0);
+  const revoked = Proxy.revocable({},{}); revoked.revoke();
+  assert.equal(createVrResearchQaWorkspaceAnswerRecord(q,answer,revoked.proxy).validation.valid,false);
+});

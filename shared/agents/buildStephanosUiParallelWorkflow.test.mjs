@@ -9,6 +9,7 @@ import '../../tests/stephanos-ai-ipad-scroll-bridge.test.mjs';
 import '../../tests/launcher-discovery-startup-parallel.test.mjs';
 import '../../tests/launcher-early-direct-navigation.test.mjs';
 import '../../tests/app-validator-asset-read-bounds.test.mjs';
+import '../../system/module_diagnostic_batch.test.mjs';
 import '../../apps/vr-research-lab/learning-river-display.test.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';

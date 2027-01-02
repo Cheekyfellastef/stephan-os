@@ -196,3 +196,45 @@ test('inactive optional controller does not falsely claim active mutation owners
   const result = projectUnattendedReadinessV1(input);
   assert.equal(result.state, UNATTENDED_READINESS_STATE.READY);
 });
+
+test('unattended exact head refuses malformed or coerced source identities without truncation', () => {
+  const malformed = [
+    HEAD + '0',
+    HEAD + '-suffix',
+    ' ' + HEAD,
+    HEAD + '\n',
+    [HEAD],
+    { toString() { return HEAD; } },
+  ];
+  for (const sourceHead of malformed) {
+    const top = projectUnattendedReadinessV1(fixture({ sourceHead }));
+    assert.equal(top.state, UNATTENDED_READINESS_STATE.NOT_READY);
+    assert.ok(top.blockers.includes('EXACT_SOURCE_HEAD_UNPROVEN'));
+    assert.equal(top.sourceHead, '');
+
+    const controllerInput = fixture();
+    controllerInput.controllers[0].sourceHead = sourceHead;
+    const controller = projectUnattendedReadinessV1(controllerInput);
+    assert.equal(controller.state, UNATTENDED_READINESS_STATE.NOT_READY);
+    assert.ok(controller.blockers.includes('CONTROLLER_SOURCE_HEAD_MISMATCH:native-controller-1557'));
+
+    const proofInput = fixture();
+    proofInput.proofs.find((proof) => proof.proofType === 'QUALIFIED_EXECUTION_CAPACITY').sourceHead = sourceHead;
+    const proof = projectUnattendedReadinessV1(proofInput);
+    assert.equal(proof.state, UNATTENDED_READINESS_STATE.NOT_READY);
+    assert.equal(proof.proofStatus.QUALIFIED_EXECUTION_CAPACITY, 'SOURCE_HEAD_MISMATCH');
+    for (const result of [top, controller, proof]) {
+      assert.ok(Object.values(result.authority).every((value) => value === false));
+    }
+  }
+});
+
+test('complete uppercase SHA identity normalization preserves existing valid readiness', () => {
+  const input = fixture({ sourceHead: HEAD.toUpperCase() });
+  input.controllers = input.controllers.map((controller) => ({ ...controller, sourceHead: HEAD.toUpperCase() }));
+  input.proofs = input.proofs.map((proof) => ({ ...proof, sourceHead: HEAD.toUpperCase() }));
+  const result = projectUnattendedReadinessV1(input);
+  assert.equal(result.state, UNATTENDED_READINESS_STATE.READY);
+  assert.equal(result.sourceHead, HEAD);
+  assert.deepEqual(result, projectUnattendedReadinessV1(fixture()));
+});

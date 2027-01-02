@@ -1,6 +1,12 @@
 import { validateCatalog, filterCards, TOPICS } from './catalog.mjs';
 import { FEEDBACK_KEY, readFeedback, changeFeedback } from './feedback.mjs';
 import { recommendNext } from './recommendation.mjs';
+import { mountResearch } from './research.mjs';
+import { mountVisualResearch } from './visual-research.mjs';
+const researchRoot = document.querySelector('#research');
+const askResearch = mountResearch(researchRoot);
+const clearVisual = mountVisualResearch(researchRoot);
+const ask = link => { clearVisual(); askResearch(link); };
 const buttonList = [...document.querySelectorAll('button[data-filter]')];
 const search = document.getElementById('search');
 const status = document.getElementById('status');
@@ -53,7 +59,10 @@ function render() {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     link.setAttribute('aria-label', 'Watch ' + card.title + ' on YouTube');
-    article.append(link);
+    const question = element('button','Ask about this video');
+    question.type = 'button';
+    question.addEventListener('click', () => ask(card.watchUrl));
+    article.append(link, question);
     const controls = element('div', undefined, 'feedback');
     controls.setAttribute('aria-label', 'Private feedback for ' + card.title);
     const actions = [['watched','Watched'],['useful','Useful'],['not-useful','Not useful']];
