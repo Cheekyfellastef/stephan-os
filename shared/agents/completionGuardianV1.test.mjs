@@ -188,3 +188,30 @@ test('projection cannot coerce explicit invalid observation into fresh evidence'
     assert.equal(p.finalVerdict, 'COMPLETION_GUARDIAN_ACTION_REQUIRED');
   }
 });
+
+test('terminal complete labels without required proof stay proof pending, never active progress or fresh pickup', () => {
+  const completion = mission({currentPhase: 'COMPLETE', dispatch: {status: 'complete'}});
+  const investigation = {...completion, missionKind: 'live-runtime-investigation'};
+  const implementation = {...completion, missionKind: 'implementation'};
+  const merged = {...implementation, pullRequest: {merged:true, mergeCommitSha: 'a'.repeat(40)}, deployment: {sync:{status:'success'},build:{status:'success'},verify:{status:'success'},restart:{status:'success'}}};
+  const unproven = [investigation, {...investigation, evidenceReceipts:[{receiptId:'old',verified:false}]},
+    implementation, {...implementation, evidenceReceipts:[{receiptId:'proof',verified:true}]},
+    merged, {...merged, pullRequest:{merged:true,mergeCommitSha:''}, evidenceReceipts:[{receiptId:'proof',verified:true}]},
+    {...merged, deployment:{...merged.deployment,restart:{status:'pending'}}, evidenceReceipts:[{receiptId:'proof',verified:true}]}];
+  for (const row of unproven) {
+    assert.equal(classifyCompletionMission(row), COMPLETION_GUARDIAN_STATE.PROOF_PENDING);
+    const p = buildCompletionGuardianProjection({missions:[row]});
+    assert.equal(p.counts.PROOF_PENDING, 1);
+    assert.equal(p.counts.IN_PROGRESS, 0);
+    assert.equal(p.counts.COMPLETE_PROVEN, 0);
+    assert.equal(p.pickupFollowUps.length, 0);
+    assert.equal(p.repairQueue.length, 0);
+    assert.equal(p.mergeAuthority, false);
+    assert.equal(p.runtimeMutationAuthority, false);
+  }
+  assert.equal(classifyCompletionMission({...investigation,evidenceReceipts:[{receiptId:'proof',verified:true}]}), COMPLETION_GUARDIAN_STATE.COMPLETE_PROVEN);
+  assert.equal(classifyCompletionMission({...merged,evidenceReceipts:[{receiptId:'proof',verified:true}]}), COMPLETION_GUARDIAN_STATE.COMPLETE_PROVEN);
+  assert.equal(classifyCompletionMission({...completion,approval:{status:'pending'}}), COMPLETION_GUARDIAN_STATE.APPROVAL_GATED);
+  assert.equal(classifyCompletionMission({...completion,currentPhase:'CANCELLED'}), COMPLETION_GUARDIAN_STATE.TERMINAL_INACTIVE);
+  assert.equal(classifyCompletionMission(completion,{regressedMissionIds:[completion.missionId]}), COMPLETION_GUARDIAN_STATE.REGRESSION_REPAIR_REQUIRED);
+});
