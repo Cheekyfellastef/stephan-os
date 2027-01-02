@@ -257,6 +257,8 @@ jobs:
             'apps/youtube-discovery/cards.json',
             'apps/youtube-discovery/research.mjs',
             'apps/youtube-discovery/podcast-transcript.mjs',
+            'apps/youtube-discovery/visual-research.mjs',
+            'apps/youtube-discovery/visual-observation.mjs',
           ]);
           appendFileSync(process.env.GITHUB_OUTPUT,'run='+String(changed.some(p=>scope.has(p)))+'\n');
           NODE
@@ -270,7 +272,7 @@ jobs:
           git switch --create youtube-ci-proof --track "origin/$PR_BRANCH"
           test "$(git rev-parse HEAD)" = "$PR_HEAD"
           test "$(git rev-parse '@{u}')" = "$PR_HEAD"
-          test "$(git hash-object --no-filters tests/ui-reality/youtube-discovery-feedback.spec.mjs)" = "09ac96c9e87a13162ba7f66dacb516242a0dedc7"
+          test "$(git hash-object --no-filters tests/ui-reality/youtube-discovery-feedback.spec.mjs)" = "6b93ff438686a577431e3ef3878d3415bde327a9"
           test "$(git hash-object --no-filters tests/ui-reality/youtube-feedback.playwright.config.mjs)" = "5b80a6cc59d4dea4f1bc00f0840008a07780d2a2"
           test "$(git hash-object --no-filters scripts/browser-proof-preflight.mjs)" = "480b864ab982cc580b31ef53c5429a9fcd453d88"
           node scripts/browser-proof-preflight.mjs
@@ -294,7 +296,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$PR_HEAD"
           test "$(git rev-parse '@{u}')" = "$PR_HEAD"
-          test "$(git hash-object --no-filters tests/ui-reality/youtube-discovery-feedback.spec.mjs)" = "09ac96c9e87a13162ba7f66dacb516242a0dedc7"
+          test "$(git hash-object --no-filters tests/ui-reality/youtube-discovery-feedback.spec.mjs)" = "6b93ff438686a577431e3ef3878d3415bde327a9"
           test "$(git hash-object --no-filters tests/ui-reality/youtube-feedback.playwright.config.mjs)" = "5b80a6cc59d4dea4f1bc00f0840008a07780d2a2"
           test "$(git hash-object --no-filters scripts/browser-proof-preflight.mjs)" = "480b864ab982cc580b31ef53c5429a9fcd453d88"
           node scripts/browser-proof-preflight.mjs
@@ -333,9 +335,9 @@ jobs:
             assert.deepEqual(test.results[0].errors,[]);
           }
           NODE
-          test "$(git hash-object --no-filters tests/ui-reality/youtube-discovery-feedback.spec.mjs)" = "09ac96c9e87a13162ba7f66dacb516242a0dedc7"
+          test "$(git hash-object --no-filters tests/ui-reality/youtube-discovery-feedback.spec.mjs)" = "6b93ff438686a577431e3ef3878d3415bde327a9"
           test "$(git hash-object --no-filters tests/ui-reality/youtube-feedback.playwright.config.mjs)" = "5b80a6cc59d4dea4f1bc00f0840008a07780d2a2"
           test "$(git hash-object --no-filters scripts/browser-proof-preflight.mjs)" = "480b864ab982cc580b31ef53c5429a9fcd453d88"
           test "$(git rev-parse HEAD)" = "$PR_HEAD"
           test "$(git rev-parse '@{u}')" = "$PR_HEAD"
-          echo "YOUTUBE_RATING_BROWSER_FIXTURE=PASS;head=$PR_HEAD;spec=09ac96c9e87a13162ba7f66dacb516242a0dedc7;tests=2;skipped=0;routeIsolated=true;normalLauncherProof=false"
+          echo "YOUTUBE_RATING_BROWSER_FIXTURE=PASS;head=$PR_HEAD;spec=6b93ff438686a577431e3ef3878d3415bde327a9;tests=2;skipped=0;routeIsolated=true;normalLauncherProof=false"

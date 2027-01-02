@@ -231,7 +231,7 @@ const ratingBrowserFiles = Object.freeze({
   'tests/ui-reality/youtube-feedback.playwright.config.mjs': '5a8910665fcfb1c4c9f079f3c90fa1389061e6b6a5b670109a8214705d3af1d8',
   'tests/ui-reality/package.json': '4c9af82ec2300b1f00898d79eda7690a73ae304d52f8380adfc9a24ea3fdaa86',
   'tests/ui-reality/package-lock.json': '18598d752ae989711ace432046d7a188c4517b5949534c645d5d2a178d4bd3fd',
-  'tests/ui-reality/youtube-discovery-feedback.spec.mjs': 'b3f5073ceae79f0291cd3ea574d94f48c99bd5ec14eda49640aab62f1849e281',
+  'tests/ui-reality/youtube-discovery-feedback.spec.mjs': '1e972a703f07af522ea9a36fd335c9986a52d2752a588e10546d082b3d2798d9',
 });
 
 function ratingBrowserDigest(source) {
@@ -240,7 +240,7 @@ function ratingBrowserDigest(source) {
 
 function assertRatingBrowserQualification(proof, files) {
   const job = childBlock(rootBlock(proof, 'jobs'), 'youtube-browser-acceptance');
-  assert.equal(ratingBrowserDigest(job), '6cd3a830a82015961897b76d8407be2d837b424cac921035da7d6b8a58eb9c6d',
+  assert.equal(ratingBrowserDigest(job), '379f7ca4ecf830901b7f797cc28d621cf785043322a5c94a61c8f888db35e3f9',
     'rating browser job must retain its exact reviewed event, credentials, scope, upstream, isolated dependency, named tests and two-pass receipt');
   assert.deepEqual(Object.keys(files).sort(), Object.keys(ratingBrowserFiles).sort());
   for (const [path, expected] of Object.entries(ratingBrowserFiles)) {
@@ -274,12 +274,14 @@ test('rating-only browser qualification rejects scope, credentials, fallback, fi
     ["git rev-parse '@{u}'", 'git rev-parse HEAD'],
     ['test -f tests/ui-reality/youtube-discovery-feedback.spec.mjs', 'true'],
     ["'scripts/browser-proof-preflight.mjs',", ''],
+    ["'apps/youtube-discovery/visual-research.mjs',", ''],
+    ["'apps/youtube-discovery/visual-observation.mjs',", ''],
     ['ci --ignore-scripts', 'install'],
     ['--config tests/ui-reality/youtube-feedback.playwright.config.mjs', ''],
     ["assert.equal(receipt.stats?.expected,2);", ''],
     ["['unexpected','flaky','skipped']", "['unexpected','flaky']"],
     ["assert.equal(test.results[0].status,'passed');", ''],
-    ['09ac96c9e87a13162ba7f66dacb516242a0dedc7', '0'.repeat(40)],
+    ['6b93ff438686a577431e3ef3878d3415bde327a9', '0'.repeat(40)],
     ['5b80a6cc59d4dea4f1bc00f0840008a07780d2a2', '0'.repeat(40)],
     ['480b864ab982cc580b31ef53c5429a9fcd453d88', '0'.repeat(40)],
   ];

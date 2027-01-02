@@ -819,6 +819,9 @@ function isOpenClawPath(path) {
   // live Gateway owner alongside the existing canonical invocation owner. The
   // compatibility facade remains owned by its backend/worker/mailbox consumers.
   if (path === 'scripts/battle-bridge-github-sync-policy.mjs') return true;
+  // The exact private reader release lock requires its own owner-qualified
+  // installation and settlement. It is not a generic Gateway adoption path.
+  if (path === 'scripts/windows/openclaw-reader-release-v1.lock') return true;
   if (NATURAL_EXACT.has(path) || OPENCLAW_APPROVAL_EXEMPT_EXACT.has(path)) return false;
   if (path.startsWith('stephanos-server/')) return false;
   return path.startsWith('integrations/openclaw/')

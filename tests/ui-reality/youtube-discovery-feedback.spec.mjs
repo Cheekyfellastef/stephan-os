@@ -5,7 +5,7 @@ const origin = 'https://youtube-feedback-fixture.invalid';
 const prefix = '/apps/youtube-discovery/';
 const entry = origin + prefix + 'index.html';
 const key = 'stephanos.youtube-discovery.feedback.v1';
-const names = ['index.html', 'discovery.mjs', 'catalog.mjs', 'feedback.mjs', 'recommendation.mjs', 'cards.json', 'research.mjs', 'podcast-transcript.mjs'];
+const names = ['index.html', 'discovery.mjs', 'catalog.mjs', 'feedback.mjs', 'recommendation.mjs', 'cards.json', 'research.mjs', 'podcast-transcript.mjs', 'visual-research.mjs', 'visual-observation.mjs'];
 const sources = Object.fromEntries(names.map(name => [name, readFileSync(new URL('../../apps/youtube-discovery/' + name, import.meta.url), 'utf8')]));
 const cards = JSON.parse(sources['cards.json']).cards;
 const initial = cards.find(card => card.videoId === '8aPnghV9QAQ');
@@ -69,6 +69,21 @@ test('local ratings persist, synchronize and preserve explicit intent without ex
   try {
     await expect(a.locator('#feedback-status')).toContainText('Nothing is sent to another service');
     await expect(recommendation(a)).toContainText(initial.title);
+    // The merged local visual panel must be mounted and cleared by a card Ask.
+    // No local file is loaded or decoded; this exercises consent and draft UI only.
+    await a.locator('#visual-consent').check();
+    await expect(a.locator('#visual-consent')).toBeChecked();
+    await a.locator('#visual-label').fill('Synthetic local visual note');
+    await a.locator('#cards article').filter({ has: a.getByRole('heading', { name: world.title, exact: true }) })
+      .getByRole('button', { name: 'Ask about this video', exact: true }).click();
+    await expect(a.locator('#video-url')).toHaveValue('https://www.youtube.com/watch?v=' + world.videoId);
+    await expect(a.locator('#visual-consent')).not.toBeChecked();
+    await expect(a.locator('#visual-label')).toHaveValue('');
+    await expect(a.locator('#visual-draft')).toHaveValue('');
+    await expect(a.locator('#visual-samples')).toBeEmpty();
+    await expect(a.locator('#visual-video')).toBeHidden();
+    await expect(a.locator('#visual-load')).toBeDisabled();
+    expect(await a.locator('#visual-video').getAttribute('src')).toBeNull();
     await click(a, 'Useful', world, true);
     await expect(recommendation(a)).toContainText(worldNext.title);
     await expect(a.locator('#next-recommendation')).toContainText('marked 1 World generation video useful');
