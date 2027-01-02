@@ -535,3 +535,65 @@ test('#2961 source-only stage preserves existing natural and resident refresh de
   assert.equal(plugin.pluginHostActivationRequired,true);
   assert.ok(plugin.targetIds.includes(POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER));
 });
+
+const originalAclFixtureSourceStageV1 = [
+  'scripts/windows/SovereignOwnerObservationNativeSupportV1.h',
+  'scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV1.cpp',
+  'scripts/fixtures/sovereign-owner-observation-acl-v1.json',
+  'scripts/sovereign-owner-observation-native-acl-v1.test.mjs',
+];
+
+test('#2961 exact original ACL fixture source stage never invokes a native owner', async () => {
+  const plan = classifyPostSyncRefresh(originalAclFixtureSourceStageV1);
+  assert.equal(plan.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  assert.deepEqual(plan.internal.noRuntimePaths,originalAclFixtureSourceStageV1);
+  assert.deepEqual(plan.targetIds,[]);
+  assert.equal(plan.unknownPathCount,0);
+  assert.equal(plan.openClawApprovalRequired,false);
+  assert.equal(plan.pluginHostActivationRequired,false);
+  const forbidden=()=>assert.fail('ACL source-only stage attempted runtime activation');
+  const result=await executePostSyncRefreshPlan({beforeHead:'a'.repeat(40),afterHead:'b'.repeat(40),
+    changedPaths:originalAclFixtureSourceStageV1,adapters:{confirmNaturalReload:forbidden,refreshUi:forbidden,
+      restartBackend:forbidden,restartMissionWorker:forbidden,restartGitHubMailbox:forbidden,
+      refreshSovereignCommander:forbidden}});
+  assert.equal(result.ok,true);
+  assert.deepEqual(result.plan.targetIds,[]);
+});
+
+test('#2961 ACL fixture classification excludes actual native launcher installer build and nearby source paths', () => {
+  for(const path of [
+    'scripts/windows/SovereignOwnerObservationNativeSupportV2.h',
+    'scripts/windows/fixtures/OwnerObservationNativeLauncherFixturesV2.cpp',
+    'scripts/fixtures/sovereign-owner-observation-acl-v2.json',
+    'scripts/windows/SovereignOwnerObservationLauncherV1.cpp',
+    'scripts/windows/SovereignOwnerObservationInstallerV1.cpp',
+    'scripts/windows/build-sovereign-owner-observer-native-v1.ps1',
+    'scripts/build-sovereign-owner-observer-artifacts-v1.mjs',
+  ]){
+    const plan=classifyPostSyncRefresh([...originalAclFixtureSourceStageV1,path]);
+    assert.equal(plan.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNCLASSIFIED_RUNTIME_PATH,path);
+    assert.deepEqual(plan.internal.unknownPaths,[path]);
+    assert.equal(plan.automaticExecutionAllowed,false);
+  }
+  const unsafe=classifyPostSyncRefresh([...originalAclFixtureSourceStageV1,'scripts/windows/../SovereignOwnerObservationNativeSupportV1.h']);
+  assert.equal(unsafe.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_UNSAFE_CHANGED_PATH);
+  assert.equal(unsafe.automaticExecutionAllowed,false);
+});
+
+test('#2961 ACL fixture source stage retains existing managed scope and resident debt', () => {
+  const paths=[...originalAclFixtureSourceStageV1,...boundedOwnerObservationSourceStageV7];
+  assert.equal(classifyPostSyncRefresh(paths).classification,POST_SYNC_REFRESH_CLASSIFICATIONS.NO_RUNTIME_REFRESH_REQUIRED);
+  const withNatural=[...paths,'scripts/windows/new-vr-telemetry-session.ps1'];
+  assert.deepEqual(classifyPostSyncRefresh(withNatural).targetIds,[POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  assert.deepEqual(classifyPostSyncRefresh(withNatural,{governorRefreshRequired:true}).targetIds,
+    [POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER,POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  assert.deepEqual(classifyPostSyncRefresh(withNatural,{sovereignRelayRefreshRequired:true}).targetIds,
+    [POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER,POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  const classifier=classifyPostSyncRefresh([...paths,'shared/agents/postSyncRuntimeRefreshCoordinator.mjs']);
+  assert.deepEqual(classifier.targetIds,[POST_SYNC_REFRESH_TARGETS.GITHUB_MAILBOX,POST_SYNC_REFRESH_TARGETS.NATURAL_RELOAD]);
+  const spatial=classifyPostSyncRefresh([...paths,'scripts/spatial-window-host.mjs']);
+  assert.equal(spatial.classification,POST_SYNC_REFRESH_CLASSIFICATIONS.BLOCKED_SPATIAL_ADOPTION_REQUIRED);
+  const plugin=classifyPostSyncRefresh([...paths,'plugins/sovereign-commander/plugin.json']);
+  assert.equal(plugin.pluginHostActivationRequired,true);
+  assert.ok(plugin.targetIds.includes(POST_SYNC_REFRESH_TARGETS.SOVEREIGN_COMMANDER));
+});
