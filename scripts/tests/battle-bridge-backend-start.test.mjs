@@ -68,3 +68,65 @@ test('backend source assessment keeps policy and its own executable changes bloc
   assert.equal(result.allowed.RuntimeMemoryDirty, true);
   assert.equal(result.allowed.RuntimeDistDirty, true);
 });
+
+test('ordinary backend start refuses a stale canonical response before adapter ensure and again before launching', () => {
+  const beforeAdapter = startBackendPs1.indexOf("if (Test-BackendStaleResponse -Url $healthUrl -ExpectedSourceHead $headSha)");
+  const ensure = startBackendPs1.indexOf("Assert-ExpectedHeadImmediatelyBeforeMutation -Mutation 'OpenClaw readonly adapter ensure'");
+  const afterAdapter = startBackendPs1.indexOf("if (Test-BackendStaleResponse -Url $healthUrl -ExpectedSourceHead $headSha)", beforeAdapter + 1);
+  const launch = startBackendPs1.indexOf("Assert-ExpectedHeadImmediatelyBeforeMutation -Mutation 'backend process start'");
+  assert.ok(beforeAdapter >= 0 && beforeAdapter < ensure && ensure < afterAdapter && afterAdapter < launch);
+  assert.match(startBackendPs1.slice(beforeAdapter, ensure), /BLOCKED_BACKEND_STALE_RESPONSE:[^\n]+\n    exit 1/);
+  assert.match(startBackendPs1.slice(afterAdapter, launch), /BLOCKED_BACKEND_STALE_RESPONSE:[^\n]+\n    exit 1/);
+  assert.match(startBackendPs1.slice(ensure, afterAdapter), /if \(Test-BackendHealth -Url \$healthUrl -ExpectedSourceHead \$headSha\) \{\s*Get-VerifiedBackendListener/);
+  assert.match(startBackendPs1, /function Test-BackendHealth[\s\S]*return \$response\.StatusCode -eq 200/);
+  assert.doesNotMatch(startBackendPs1, /Stop-Process|taskkill|wmic\s+process/i);
+});
+
+test('backend health refusal distinguishes exact, stale, and unproven responses on Windows', { skip: process.platform !== 'win32' }, () => {
+  const sourcePathBase64 = Buffer.from(fileURLToPath(new URL('../windows/start-stephanos-backend.ps1', import.meta.url))).toString('base64');
+  const proof = spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', [
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', [
+      "$ErrorActionPreference = 'Stop'",
+      "$sourcePath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + sourcePathBase64 + "'))",
+      "$tokens = $null; $errors = $null",
+      "$ast = [Management.Automation.Language.Parser]::ParseFile($sourcePath, [ref]$tokens, [ref]$errors)",
+      "if ($errors.Count) { throw 'Backend source parse failed' }",
+      "foreach ($functionName in @('Test-BackendHealth', 'Test-BackendStaleResponse')) {",
+      "  $functionAst = $ast.Find({ param($entry) $entry -is [Management.Automation.Language.FunctionDefinitionAst] -and $entry.Name -eq $functionName }, $false)",
+      "  if (-not $functionAst) { throw 'Required health function missing' }",
+      "  . ([ScriptBlock]::Create($functionAst.Extent.Text))",
+      "}",
+      "$head = 'a' * 40; $stale = 'b' * 40",
+      "$cases = @(",
+      "  @{ name = 'exact'; status = 200; schema = 'stephanos.backend-health.v1'; runtime = 'stephanos-battle-bridge-backend'; observed = $head },",
+      "  @{ name = 'stale'; status = 200; schema = 'stephanos.backend-health.v1'; runtime = 'stephanos-battle-bridge-backend'; observed = $stale },",
+      "  @{ name = 'uppercase-stale'; status = 200; schema = 'stephanos.backend-health.v1'; runtime = 'stephanos-battle-bridge-backend'; observed = $stale.ToUpperInvariant() },",
+      "  @{ name = 'foreign'; status = 200; schema = 'stephanos.backend-health.v1'; runtime = 'foreign'; observed = $stale },",
+      "  @{ name = 'wrong-schema'; status = 200; schema = 'foreign'; runtime = 'stephanos-battle-bridge-backend'; observed = $stale },",
+      "  @{ name = 'unhealthy-http'; status = 503; schema = 'stephanos.backend-health.v1'; runtime = 'stephanos-battle-bridge-backend'; observed = $head },",
+      "  @{ name = 'malformed-head'; status = 200; schema = 'stephanos.backend-health.v1'; runtime = 'stephanos-battle-bridge-backend'; observed = 'bad' }",
+      ")",
+      "function Invoke-WebRequest { param($Uri, [switch]$UseBasicParsing, $TimeoutSec, $MaximumRedirection) if ($script:unavailable) { throw 'fixture unavailable' }; return $script:fixture }",
+      "$results = @($cases | ForEach-Object {",
+      "  $body = @{ schemaVersion = $_.schema; backendIdentity = @{ runtimeId = $_.runtime; sourceHead = $_.observed } }",
+      "  $script:fixture = @{ StatusCode = $_.status; Content = ($body | ConvertTo-Json -Compress) }",
+      "  [PSCustomObject]@{ name = $_.name; stale = (Test-BackendStaleResponse -Url 'fixture' -ExpectedSourceHead $head); healthy = (Test-BackendHealth -Url 'fixture' -ExpectedSourceHead $head) }",
+      "})",
+      "$script:unavailable = $true",
+      "$results += [PSCustomObject]@{ name = 'unavailable'; stale = (Test-BackendStaleResponse -Url 'fixture' -ExpectedSourceHead $head); healthy = (Test-BackendHealth -Url 'fixture' -ExpectedSourceHead $head) }",
+      "$results | ConvertTo-Json -Depth 4 -Compress",
+    ].join("\n"),
+  ], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  assert.equal(proof.status, 0, proof.stderr || proof.stdout || String(proof.error || 'PowerShell proof failed'));
+  const result = JSON.parse(proof.stdout);
+  assert.deepEqual(result.map(({ name, stale, healthy }) => [name, stale, healthy]), [
+    ['exact', false, true],
+    ['stale', true, false],
+    ['uppercase-stale', true, false],
+    ['foreign', false, false],
+    ['wrong-schema', false, false],
+    ['unhealthy-http', false, false],
+    ['malformed-head', false, false],
+    ['unavailable', false, false],
+  ]);
+});

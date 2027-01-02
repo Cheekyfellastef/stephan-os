@@ -9,6 +9,8 @@ import './windows-ignition-browser-surfaces.test.mjs';
 import './tests/lifeboat-backend-automatic-wake-coalescing.test.mjs';
 // Exercise the WhatIf refusal against a disposable incomplete copy in native PowerShell 5.1.
 import '../shared/agents/battleBridgeRecoveryLifeboatInstallV1.test.mjs';
+// Exercise the backend starter's inert PowerShell health-state fixture on the same runner.
+import './tests/battle-bridge-backend-start.test.mjs';
 // Run the existing Recovery Mesh source-slice Census and SID controls on Windows 5.1;
 // the Ubuntu proof already invokes the same suite directly.
 if (process.platform === 'win32') await import('./battle-bridge-recovery-mesh-installer.test.mjs');

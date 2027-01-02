@@ -26,6 +26,24 @@ function Test-BackendHealth {
     catch { return $false }
 }
 
+# This observation can only refuse an ordinary start. It is not positive
+# health, listener identity, or permission to replace an existing process.
+function Test-BackendStaleResponse {
+    param([string]$Url, [string]$ExpectedSourceHead)
+    try {
+        $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 5 -MaximumRedirection 0
+        $body = $response.Content | ConvertFrom-Json
+        $observedSourceHead = ([string]$body.backendIdentity.sourceHead).ToLowerInvariant()
+        return $response.StatusCode -eq 200 `
+            -and [string]$body.schemaVersion -eq 'stephanos.backend-health.v1' `
+            -and [string]$body.backendIdentity.runtimeId -eq 'stephanos-battle-bridge-backend' `
+            -and $observedSourceHead -match '^[0-9a-f]{40}$' `
+            -and $ExpectedSourceHead -match '^[0-9a-f]{40}$' `
+            -and $observedSourceHead -ne $ExpectedSourceHead
+    }
+    catch { return $false }
+}
+
 function Test-CanonicalBackendCommandLine {
     param([string]$CommandLine)
     $commandLine = (([string]$CommandLine -replace '\s+', ' ').Trim())
@@ -441,6 +459,11 @@ Write-Log "Backend health endpoint: $healthUrl"
 Write-Log ("Runtime memory dirt tolerated: {0}" -f $runtimeMemoryDirty)
 Write-Log ("Runtime UI dist dirt tolerated: {0}" -f $runtimeDistDirty)
 Write-Log 'Frontend/dist server not started by this backend script (port 4173).'
+if (Test-BackendStaleResponse -Url $healthUrl -ExpectedSourceHead $headSha) {
+    Write-Log 'BLOCKED_BACKEND_STALE_RESPONSE: existing response is not exact-head; ordinary startup deferred to the approved recovery owner.'
+    exit 1
+}
+
 Write-Log 'Ensuring OpenClaw readonly adapter stub lifecycle (execution remains disabled).'
 
 try {
@@ -461,6 +484,13 @@ if ($existingListener) {
     Publish-VerifiedBackendRuntimeReceipt -Listener $existingListener -WorkspaceRoot $workspaceRoot -Branch $branch -HeadSha $headSha -HealthUrl $healthUrl -RuntimeMemoryDirty $runtimeMemoryDirty -RuntimeDistDirty $runtimeDistDirty
     Write-Log 'Backend already healthy; exact listener receipt refreshed without starting a new process.'
     exit 0
+}
+
+# Recheck immediately before attempting a new launch; the existing exact-head
+# positive health and verified-listener path above remains unchanged.
+if (Test-BackendStaleResponse -Url $healthUrl -ExpectedSourceHead $headSha) {
+    Write-Log 'BLOCKED_BACKEND_STALE_RESPONSE: existing response is not exact-head; ordinary startup deferred to the approved recovery owner.'
+    exit 1
 }
 
 $arguments = @('--input-type=module', '--eval', "`"$canonicalBootstrapEval`"")
