@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  planSpatialPrimitivePreview,
+  planSpatialPrimitivePreview, validateSpatialPrimitiveSpec,
   SPATIAL_PRIMITIVE_SPEC_SCHEMA_VERSION,
 } from './spatialWorldFoundryPrimitivePreviewV1.mjs';
 
@@ -152,4 +152,35 @@ test('wrong or expired lease cannot reach candidate planning', () => {
 test('M4 refuses a build order that does not require or permit preview generation', () => {
   const plan = planSpatialPrimitivePreview(buildOrder({ previewRequirement: 'NOT_APPLICABLE' }), registry(), lanePlan(), lease(), input());
   assert.equal(plan.status, 'BLOCKED_PREVIEW_NOT_AUTHORIZED_BY_BUILD_ORDER');
+});
+
+
+test('primitive dimensions after scale must retain a finite positive length on every axis', () => {
+  for (const [index, axis] of ['x', 'y', 'z'].entries()) {
+    for (const value of [Number.MIN_VALUE, 1e-300]) {
+      const spec = primitiveSpec();
+      spec.dimensions[axis] = value;
+      spec.transform.scale[index] = value;
+      assert.equal(spec.dimensions[axis] * spec.transform.scale[index], 0);
+      const result = validateSpatialPrimitiveSpec(spec);
+      assert.equal(result.valid, false);
+      assert.ok(result.errors.includes(`effective-dimensions-${axis}-invalid`));
+    }
+    for (const [dimension, scale] of [[Number.MIN_VALUE, 1], [1, Number.MIN_VALUE], [10000, 10000]]) {
+      const spec = primitiveSpec();
+      spec.dimensions[axis] = dimension;
+      spec.transform.scale[index] = scale;
+      assert.ok(Number.isFinite(dimension * scale) && dimension * scale > 0);
+      assert.equal(validateSpatialPrimitiveSpec(spec).valid, true);
+    }
+  }
+  assert.equal(validateSpatialPrimitiveSpec(primitiveSpec()).valid, true);
+  for (const value of [NaN, Infinity, 0, -1, '1', 10001]) {
+    const dimension = primitiveSpec();
+    dimension.dimensions.x = value;
+    assert.ok(validateSpatialPrimitiveSpec(dimension).errors.includes('dimensions-x-invalid'));
+    const scale = primitiveSpec();
+    scale.transform.scale[0] = value;
+    assert.ok(validateSpatialPrimitiveSpec(scale).errors.includes('transform-scale-invalid'));
+  }
 });
