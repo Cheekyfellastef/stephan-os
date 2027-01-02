@@ -8,6 +8,9 @@ on:
       - 'VR-Research-Lab/native/starfield-paired-observer-v1/**'
       - 'VR-Research-Lab/native/starfield2vr-physical-gamepad-v1/**'
       - 'scripts/windows/starfield-native-build/**'
+      - 'scripts/windows/starfield-vr-performance-mode.ps1'
+      - 'scripts/windows/starfield-vr-runtime-metrics-producer.ps1'
+      - 'scripts/windows/test-starfield-vr-*.ps1'
       - 'scripts/windows/run-vr-resource-governor.ps1'
       - 'scripts/windows/run-sovereign-commander-hidden.ps1'
       - 'scripts/governor-progress-repair.test.mjs'
@@ -160,3 +163,31 @@ jobs:
           path: ${{ runner.temp }}/starfield2vr-xbox-artifact
           if-no-files-found: warn
           retention-days: 30
+
+  button-two-telemetry-fixtures:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Button Two recorder and run identity
+        shell: powershell
+        run: node --test scripts/starfield-vr-flight-recorder.test.mjs scripts/starfield-vr-telemetry-run-identity.test.mjs
+      - name: Exercise the inert splash, timing and visual evidence fixtures
+        if: always() && !cancelled()
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('vr-evidence-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          # The final negative binder case deliberately rejects a child process.
+          # Check the fixture's own process result separately from that child.
+          & "$PSHOME\powershell.exe" -NoProfile -NonInteractive -File ./scripts/windows/test-starfield-vr-button-two-splash-chain.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Button Two splash fixture failed' }
+          & ./scripts/windows/test-starfield-vr-meta-window-evidence.ps1 -FixtureRoot $root
+          & ./scripts/windows/test-starfield-vr-visual-identity-evidence.ps1 -FixtureRoot (Join-Path $root 'visual')

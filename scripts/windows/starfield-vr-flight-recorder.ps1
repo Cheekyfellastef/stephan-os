@@ -11,7 +11,7 @@ function Get-StarfieldVrOptionalProperty {
     if ($null -eq $Object) { return $Default }
     $property = $Object.PSObject.Properties[$Name]
     if ($null -eq $property) { return $Default }
-    Write-Output -NoEnumerate $property.Value
+    return ,$property.Value
 }
 
 function Test-StarfieldVrPrimitiveScalar {
@@ -121,6 +121,35 @@ function Get-StarfieldVrConfigurationFingerprint {
     }
 }
 
+function Get-StarfieldVrUtcTimestamp {
+    param($Value)
+    if ($Value -is [DateTimeOffset]) { return $Value.UtcDateTime }
+    if ($Value -is [DateTime] -and $Value.Kind -ne [DateTimeKind]::Unspecified) { return $Value.ToUniversalTime() }
+    if ($Value -isnot [string] -or $Value -notmatch '[Tt].*(?:[Zz]|[+\-]\d{2}:\d{2})$') { return $null }
+    try { return [DateTimeOffset]::Parse($Value, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime } catch { return $null }
+}
+
+# Per-recorder high-water mark; callers must use an isolated mark for each launch/provider.
+function Get-StarfieldVrNewMetaWindowUtc {
+    param([string]$WindowObservedAtUtc, $LastCountedUtc)
+    if (-not $WindowObservedAtUtc) { return $null }
+    $utc = Get-StarfieldVrUtcTimestamp -Value $WindowObservedAtUtc
+    if (-not $utc) { return $null }
+    if ($LastCountedUtc -and $utc -le $LastCountedUtc) { return $null }
+    return $utc
+}
+
+function Get-StarfieldVrMetaWindowTimingSummary {
+    param([object[]]$Rows)
+    $medians = @($Rows | Where-Object { $null -ne $_.metaWindowRenderP50Ms } | ForEach-Object { [double]$_.metaWindowRenderP50Ms })
+    return [ordered]@{
+        metaRenderWindowTimingBasis = if ($medians.Count) { 'META_XRS_WINDOW_MEDIANS_NOT_POOLED_FRAMES' } else { '' }
+        metaRenderWindowCount = $medians.Count
+        avgMetaRenderWindowMedianMs = if ($medians.Count) { [math]::Round(($medians | Measure-Object -Average).Average, 2) } else { $null }
+        p95MetaRenderWindowMedianMs = Get-StarfieldVrPercentile -Values $medians -Percentile 95
+    }
+}
+
 function Get-StarfieldVrRuntimeMetricSample {
     param(
         [string]$WorkspaceRoot,
@@ -140,9 +169,9 @@ function Get-StarfieldVrRuntimeMetricSample {
     if (-not $payload) {
         return [pscustomobject]@{ available = $false; reason = 'RUNTIME_METRICS_SOURCE_MISSING'; path = $path }
     }
-    $observedAtRaw = Get-StarfieldVrOptionalString -Object $payload -Name 'observedAtUtc'
-    $observedAt = $null
-    try { $observedAt = [DateTime]::Parse([string]$observedAtRaw).ToUniversalTime() } catch {}
+    $observedAtRaw = Get-StarfieldVrOptionalProperty -Object $payload -Name 'envelopeObservedAtUtc'
+    if (-not $observedAtRaw) { $observedAtRaw = Get-StarfieldVrOptionalProperty -Object $payload -Name 'observedAtUtc' }
+    $observedAt = Get-StarfieldVrUtcTimestamp -Value $observedAtRaw
     if (-not $observedAt) {
         return [pscustomobject]@{ available = $false; reason = 'RUNTIME_METRICS_SOURCE_STALE'; path = $path }
     }
@@ -164,26 +193,37 @@ function Get-StarfieldVrRuntimeMetricSample {
     if (-not [string]::Equals($payloadProvider, $Provider, [StringComparison]::Ordinal)) {
         return [pscustomobject]@{ available = $false; reason = 'RUNTIME_METRICS_PROVIDER_IDENTITY_MISMATCH'; path = $path }
     }
+    $isMeta = (Get-StarfieldVrOptionalString -Object $payload -Name 'source') -ceq 'META_OCULUS_PERFLOG_XRS_STATS'
+    $metaAt = $null
+    if ($isMeta) {
+        $metaAt = Get-StarfieldVrUtcTimestamp -Value (Get-StarfieldVrOptionalProperty -Object $payload -Name 'metaSourceObservedAtUtc')
+    }
+    $metaAge = if ($metaAt) { ((Get-Date).ToUniversalTime() - $metaAt).TotalSeconds } else { $null }
+    $metaPresent = $metaAt -and $metaAge -ge -[Math]::Max(0, $MaxFutureSkewSeconds) -and $metaAge -le [Math]::Max(1, $MaxAgeSeconds)
+    $frameFields = if (-not $isMeta -or $metaPresent) { $payload } else { [pscustomobject]@{} }
+    $individualFrameFields = if ($isMeta) { [pscustomobject]@{} } else { $payload }
     return [pscustomobject]@{
         available = $true
         reason = 'RUNTIME_METRICS_SOURCE_CURRENT'
         path = $path
         observedAtUtc = Get-StarfieldVrOptionalString -Object $payload -Name 'observedAtUtc'
-        applicationFrameTimeMs = Get-StarfieldVrBoundedNumber -Object $payload -Name 'applicationFrameTimeMs' -Minimum 0.01 -Maximum 60000
-        deliveredCadenceHz = Get-StarfieldVrBoundedNumber -Object $payload -Name 'deliveredCadenceHz' -Minimum 0.01 -Maximum 1000
-        headsetRefreshRateHz = Get-StarfieldVrBoundedNumber -Object $payload -Name 'headsetRefreshRateHz' -Minimum 0.01 -Maximum 1000
-        droppedFrames = Get-StarfieldVrBoundedNumber -Object $payload -Name 'droppedFrames' -Minimum 0 -Maximum 1000000000
-        reprojectionState = Get-StarfieldVrOptionalString -Object $payload -Name 'reprojectionState'
-        aswState = Get-StarfieldVrOptionalString -Object $payload -Name 'aswState'
-        encodeLatencyMs = Get-StarfieldVrBoundedNumber -Object $payload -Name 'encodeLatencyMs' -Minimum 0 -Maximum 60000
-        networkLatencyMs = Get-StarfieldVrBoundedNumber -Object $payload -Name 'networkLatencyMs' -Minimum 0 -Maximum 60000
-        decodeLatencyMs = Get-StarfieldVrBoundedNumber -Object $payload -Name 'decodeLatencyMs' -Minimum 0 -Maximum 60000
-        airLinkBitrateMbps = Get-StarfieldVrBoundedNumber -Object $payload -Name 'airLinkBitrateMbps' -Minimum 0 -Maximum 100000
-        packetLossPct = Get-StarfieldVrBoundedNumber -Object $payload -Name 'packetLossPct' -Minimum 0 -Maximum 100
-        jitterMs = Get-StarfieldVrBoundedNumber -Object $payload -Name 'jitterMs' -Minimum 0 -Maximum 60000
-        openXrRenderWidth = Get-StarfieldVrBoundedNumber -Object $payload -Name 'openXrRenderWidth' -Minimum 1 -Maximum 32768
-        openXrRenderHeight = Get-StarfieldVrBoundedNumber -Object $payload -Name 'openXrRenderHeight' -Minimum 1 -Maximum 32768
-        renderScalePct = Get-StarfieldVrBoundedNumber -Object $payload -Name 'renderScalePct' -Minimum 1 -Maximum 1000
+        metaWindowObservedAtUtc = if ($metaPresent) { $metaAt.ToString('o') } else { '' }
+        metaWindowRenderP50Ms = if ($metaPresent) { Get-StarfieldVrBoundedNumber -Object $payload -Name 'metaWindowRenderP50Ms' -Minimum 0.01 -Maximum 60000 } else { $null }
+        applicationFrameTimeMs = Get-StarfieldVrBoundedNumber -Object $individualFrameFields -Name 'applicationFrameTimeMs' -Minimum 0.01 -Maximum 60000
+        deliveredCadenceHz = Get-StarfieldVrBoundedNumber -Object $frameFields -Name 'deliveredCadenceHz' -Minimum 0.01 -Maximum 1000
+        headsetRefreshRateHz = Get-StarfieldVrBoundedNumber -Object $frameFields -Name 'headsetRefreshRateHz' -Minimum 0.01 -Maximum 1000
+        droppedFrames = Get-StarfieldVrBoundedNumber -Object $frameFields -Name 'droppedFrames' -Minimum 0 -Maximum 1000000000
+        reprojectionState = Get-StarfieldVrOptionalString -Object $frameFields -Name 'reprojectionState'
+        aswState = Get-StarfieldVrOptionalString -Object $frameFields -Name 'aswState'
+        encodeLatencyMs = Get-StarfieldVrBoundedNumber -Object $frameFields -Name 'encodeLatencyMs' -Minimum 0 -Maximum 60000
+        networkLatencyMs = Get-StarfieldVrBoundedNumber -Object $frameFields -Name 'networkLatencyMs' -Minimum 0 -Maximum 60000
+        decodeLatencyMs = Get-StarfieldVrBoundedNumber -Object $frameFields -Name 'decodeLatencyMs' -Minimum 0 -Maximum 60000
+        airLinkBitrateMbps = Get-StarfieldVrBoundedNumber -Object $frameFields -Name 'airLinkBitrateMbps' -Minimum 0 -Maximum 100000
+        packetLossPct = Get-StarfieldVrBoundedNumber -Object $frameFields -Name 'packetLossPct' -Minimum 0 -Maximum 100
+        jitterMs = Get-StarfieldVrBoundedNumber -Object $frameFields -Name 'jitterMs' -Minimum 0 -Maximum 60000
+        openXrRenderWidth = Get-StarfieldVrBoundedNumber -Object $frameFields -Name 'openXrRenderWidth' -Minimum 1 -Maximum 32768
+        openXrRenderHeight = Get-StarfieldVrBoundedNumber -Object $frameFields -Name 'openXrRenderHeight' -Minimum 1 -Maximum 32768
+        renderScalePct = Get-StarfieldVrBoundedNumber -Object $frameFields -Name 'renderScalePct' -Minimum 1 -Maximum 1000
         leftEyePresentMs = Get-StarfieldVrBoundedNumber -Object $payload -Name 'leftEyePresentMs' -Minimum 0 -Maximum 60000
         rightEyePresentMs = Get-StarfieldVrBoundedNumber -Object $payload -Name 'rightEyePresentMs' -Minimum 0 -Maximum 60000
         eyePresentationSkewMs = Get-StarfieldVrBoundedNumber -Object $payload -Name 'eyePresentationSkewMs' -Minimum 0 -Maximum 60000

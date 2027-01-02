@@ -121,6 +121,7 @@ async function buildHistoryIndex({ sessionRoot, generatedAtUtc }) {
     const [summary, session] = await Promise.all([readJson(summaryPath), readJson(sessionPath)]);
     const routeIdentity = normalizedIdentity(summary?.routeIdentity || session?.routeIdentity || {});
     const metrics = summary && typeof summary === 'object' ? summary : {};
+    const run = resolveStarfieldVrTelemetryRunIdentity({ session, summary, sessionId });
     sessions.push({
       sessionId,
       generatedAtUtc: text(summary?.endedAtUtc || session?.enteredAtUtc),
@@ -129,6 +130,8 @@ async function buildHistoryIndex({ sessionRoot, generatedAtUtc }) {
         ? 'VERIFIED_PROVIDER'
         : 'UNKNOWN_PROVIDER',
       launchSessionId: text(routeIdentity.launchSessionId),
+      ...(run.splashPlaytest ? { splashPlaytest: run.splashPlaytest,
+        playtestMeasurements: boundedPlaytestMeasurements(summary) } : {}),
       sourceHead: text(routeIdentity.sourceHead),
       sessionOutcome: text(summary?.sessionOutcome || session?.lifecycle?.status),
       partialTelemetry: Boolean(summary?.partialTelemetry),
@@ -145,6 +148,10 @@ async function buildHistoryIndex({ sessionRoot, generatedAtUtc }) {
       maxGameDriveLatencyMs: metrics?.maxGameDriveLatencyMs ?? null,
       maxGameDriveQueueLength: metrics?.maxGameDriveQueueLength ?? null,
       maxPagesPerSec: metrics?.maxPagesPerSec ?? null,
+      metaRenderWindowTimingBasis: metrics?.metaRenderWindowTimingBasis ?? null,
+      metaRenderWindowCount: metrics?.metaRenderWindowCount ?? null,
+      avgMetaRenderWindowMedianMs: metrics?.avgMetaRenderWindowMedianMs ?? null,
+      p95MetaRenderWindowMedianMs: metrics?.p95MetaRenderWindowMedianMs ?? null,
       avgApplicationFrameTimeMs: metrics?.avgApplicationFrameTimeMs ?? null,
       p95ApplicationFrameTimeMs: metrics?.p95ApplicationFrameTimeMs ?? null,
       p99ApplicationFrameTimeMs: metrics?.p99ApplicationFrameTimeMs ?? null,
@@ -206,6 +213,7 @@ function normalizedIdentity(value = {}) {
     launchSessionId: text(value?.launchSessionId),
     sourceHead: text(value?.sourceHead).toLowerCase(),
     telemetrySessionId: text(value?.telemetrySessionId),
+    splashPlaytestRoute: typeof value?.splashPlaytestRoute === 'string' ? value.splashPlaytestRoute : '',
   };
 }
 
@@ -215,6 +223,49 @@ function identityConflict(a, b) {
     if (a[key] && b[key] && a[key] !== b[key]) return true;
   }
   return false;
+}
+
+const BUTTON_TWO_TUPLE = Object.freeze({
+  button: 2, route: 'mutar-openxr', requestedMode: 'AER_OBSERVE',
+  attribution: 'MATCHED_COLLECTOR_SESSION_AND_SUMMARY',
+});
+const BUTTON_TWO_MARKER = 'MUTAR_AER_OBSERVE_BUTTON_2';
+
+function boundedPlaytestMeasurements(sample = {}) {
+  const inRange = (value, min, max) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : null;
+  const count = value => Number.isSafeInteger(value) ? inRange(value, 0, 10000000) : null;
+  const frameSamples = sample?.frameTimeTelemetryAvailable === true;
+  const visualSamples = count(sample?.visualTelemetrySampleCount);
+  const metaWindowCount = sample?.metaRenderWindowTimingBasis === 'META_XRS_WINDOW_MEDIANS_NOT_POOLED_FRAMES' ? count(sample?.metaRenderWindowCount) : null;
+  return Object.freeze({
+    frameTimeTelemetryAvailable: frameSamples,
+    avgApplicationFrameTimeMs: frameSamples ? inRange(sample?.avgApplicationFrameTimeMs, 0, 10000) : null,
+    p95ApplicationFrameTimeMs: frameSamples ? inRange(sample?.p95ApplicationFrameTimeMs, 0, 10000) : null,
+    p99ApplicationFrameTimeMs: frameSamples ? inRange(sample?.p99ApplicationFrameTimeMs, 0, 10000) : null,
+    metaRenderWindowTimingBasis: metaWindowCount > 0 ? 'META_XRS_WINDOW_MEDIANS_NOT_POOLED_FRAMES' : null,
+    metaRenderWindowCount: metaWindowCount > 0 ? metaWindowCount : null,
+    avgMetaRenderWindowMedianMs: metaWindowCount > 0 ? inRange(sample.avgMetaRenderWindowMedianMs, 0.01, 60000) : null,
+    p95MetaRenderWindowMedianMs: metaWindowCount > 0 ? inRange(sample.p95MetaRenderWindowMedianMs, 0.01, 60000) : null,
+    avgDeliveredCadenceHz: frameSamples || metaWindowCount > 0 ? inRange(sample?.avgDeliveredCadenceHz, 1, 1000) : null,
+    reportedHeadsetRefreshRateHz: inRange(sample?.reportedHeadsetRefreshRateHz ?? sample?.headsetRefreshRateHz, 1, 1000),
+    visualTelemetrySampleCount: visualSamples,
+    missingStereoEyeSampleCount: visualSamples > 0 ? inRange(count(sample?.missingStereoEyeSampleCount), 0, visualSamples) : null,
+    maxControllerProblemCount: count(sample?.maxControllerProblemCount),
+    effectiveStereoSetting: null,
+    physicalInputPath: null,
+  });
+}
+
+function exactButtonTwoTuple(a, b, launch, sessionId) {
+  if (!a || !b || a.splashPlaytestRoute !== BUTTON_TWO_MARKER || b.splashPlaytestRoute !== BUTTON_TWO_MARKER
+    || a.provider !== 'mutar-openxr' || b.provider !== 'mutar-openxr'
+    || !/^[a-f0-9]{32}$/.test(a.launchSessionId) || a.launchSessionId !== b.launchSessionId
+    || !/^[a-f0-9]{64}$/.test(a.profileSha256) || a.profileSha256 !== b.profileSha256
+    || !/^[a-f0-9]{40}$/.test(a.sourceHead) || a.sourceHead !== b.sourceHead
+    || !/^starfield-vr-performance-\d{8}-\d{6}-\d{3}$/.test(sessionId)
+    || a.telemetrySessionId !== sessionId || b.telemetrySessionId !== sessionId
+    || (launch?.launchSessionId === a.launchSessionId && launch.splashPlaytestRoute !== BUTTON_TWO_MARKER)) return null;
+  return BUTTON_TWO_TUPLE;
 }
 
 export function resolveStarfieldVrTelemetryRunIdentity({
@@ -258,6 +309,8 @@ export function resolveStarfieldVrTelemetryRunIdentity({
     telemetrySessionId,
     launchReceiptMatched: launchMatched,
     providerSpecificRecommendationsAllowed: status === 'VERIFIED_PROVIDER',
+    ...(status === 'VERIFIED_PROVIDER' && exactButtonTwoTuple(sessionIdentity, summaryIdentity, launchIdentity, sessionId)
+      ? { splashPlaytest: BUTTON_TWO_TUPLE } : {}),
   };
 }
 
@@ -424,6 +477,8 @@ export async function reportStarfieldVrTelemetry({
       launchSessionId: runIdentity.launchSessionId,
       sourceHead: runIdentity.sourceHead,
       telemetrySessionId: runIdentity.telemetrySessionId,
+      ...(runIdentity.splashPlaytest ? { splashPlaytest: runIdentity.splashPlaytest,
+        playtestMeasurements: boundedPlaytestMeasurements(summary) } : {}),
       signals: Array.isArray(diagnosis.payload?.signals) ? diagnosis.payload.signals : [],
       sessionOutcome: text(summary?.sessionOutcome || diagnosis.payload?.context?.sessionOutcome || ''),
       partialTelemetry: Boolean(summary?.partialTelemetry || diagnosis.payload?.context?.partialTelemetry),
@@ -444,6 +499,10 @@ export async function reportStarfieldVrTelemetry({
       maxPagesPerSec: metrics?.maxPagesPerSec ?? null,
       storageTelemetryAvailable: metrics?.storageTelemetryAvailable ?? false,
       frameTimeTelemetryAvailable: metrics?.frameTimeTelemetryAvailable ?? false,
+      metaRenderWindowTimingBasis: metrics?.metaRenderWindowTimingBasis ?? null,
+      metaRenderWindowCount: metrics?.metaRenderWindowCount ?? null,
+      avgMetaRenderWindowMedianMs: metrics?.avgMetaRenderWindowMedianMs ?? null,
+      p95MetaRenderWindowMedianMs: metrics?.p95MetaRenderWindowMedianMs ?? null,
       avgApplicationFrameTimeMs: metrics?.avgApplicationFrameTimeMs ?? null,
       p95ApplicationFrameTimeMs: metrics?.p95ApplicationFrameTimeMs ?? null,
       p99ApplicationFrameTimeMs: metrics?.p99ApplicationFrameTimeMs ?? null,
@@ -595,6 +654,14 @@ export function buildStarfieldVrTelemetryHeadlineProjection(result = {}) {
       launchSessionId: safeText(headline.launchSessionId, 160),
       sourceHead: /^[0-9a-f]{40}$/.test(sourceHead) ? sourceHead : '',
       telemetrySessionId: safeText(headline.telemetrySessionId, 160),
+      ...(result.runIdentity?.splashPlaytest?.attribution === BUTTON_TWO_TUPLE.attribution
+        && result.runIdentity.splashPlaytest.button === BUTTON_TWO_TUPLE.button
+        && result.runIdentity.splashPlaytest.route === BUTTON_TWO_TUPLE.route
+        && result.runIdentity.splashPlaytest.requestedMode === BUTTON_TWO_TUPLE.requestedMode
+        && headline.provider === BUTTON_TWO_TUPLE.route && headline.providerIdentityStatus === 'VERIFIED_PROVIDER'
+        && result.runIdentity.telemetrySessionId === result.sessionId && headline.telemetrySessionId === result.sessionId
+        ? { splashPlaytest: BUTTON_TWO_TUPLE,
+          playtestMeasurements: boundedPlaytestMeasurements(headline.playtestMeasurements) } : {}),
       signals: safeSignals(headline.signals),
       sessionOutcome: safeText(headline.sessionOutcome, 80),
       partialTelemetry: headline.partialTelemetry === true,
