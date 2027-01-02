@@ -136,8 +136,16 @@ function validateSnapshot(raw, request) {
     bytesRead: SOVEREIGN_SEARCH_LIMITS.totalBytes, resultBytes: SOVEREIGN_SEARCH_LIMITS.resultBytes,
     resultsCount: SOVEREIGN_SEARCH_LIMITS.results, durationMs: SOVEREIGN_SEARCH_LIMITS.processMs };
   if (!plain(stats, Object.keys(statCaps)) || Object.entries(statCaps).some(([key, max]) => !Object.hasOwn(stats, key) || !integer(stats[key], 0, max))
-    || stats.resultsCount !== raw.results.length) return null;
+    || stats.resultsCount !== raw.results.length || stats.filesVisited > stats.entriesVisited
+    // ReadOne increments filesVisited first, enforces the per-file byte cap,
+    // and returns before reading file contents in filename mode. Content
+    // search emits at most one nonempty-query match per distinct line.
+    || stats.bytesRead > stats.filesVisited * SOVEREIGN_SEARCH_LIMITS.fileBytes
+    || (request.mode === 'file' && stats.bytesRead !== 0)
+    || (request.mode === 'content' && stats.bytesRead < raw.results.length)) return null;
   const results = [];
+  const returnedFiles = new Map();
+  let nativeResultBudget = 0;
   const resultKeys = ['path', 'relativePath', 'type', 'line', 'column', 'preview'];
   let resultBytes = 2; // literal JSON array brackets
   for (let index = 0; index < raw.results.length; index++) {
@@ -158,6 +166,20 @@ function validateSnapshot(raw, request) {
       if (result.line != null || result.column != null || result.preview != null) return null;
       results.push(Object.freeze({ path: result.path, relativePath: result.relativePath, type: 'file' }));
     }
+    // The pinned Windows helper emits one result per filename or first
+    // match per line. Preserve exact path spelling: case-sensitive scopes may
+    // contain distinct names, even on Windows.
+    let lines = returnedFiles.get(result.relativePath);
+    if (!lines) { lines = new Set(); returnedFiles.set(result.relativePath, lines); }
+    const coordinate = request.mode === 'content' ? result.line : null;
+    if (lines.has(coordinate) || returnedFiles.size > stats.filesVisited) return null;
+    lines.add(coordinate);
+    // SovereignSearchV1.cs Add charges a conservative six bytes per UTF-16
+    // code unit plus 192 per row. Both .NET String.Length and JS length count
+    // UTF-16 units; this is the helper budget, not the actual JSON byte count.
+    nativeResultBudget += (result.path.length + result.relativePath.length
+      + (result.preview == null ? 0 : result.preview.length)) * 6 + 192;
+    if (nativeResultBudget > SOVEREIGN_SEARCH_LIMITS.resultBytes) return null;
     // Measure only a validated, primitive-only, null-prototype record.
     // JSON.stringify(raw.results) would invoke nested toJSON/getters before
     // their rejection, and an inherited Array.prototype.toJSON could run.
@@ -170,6 +192,7 @@ function validateSnapshot(raw, request) {
     }
     if (resultBytes > SOVEREIGN_SEARCH_LIMITS.resultBytes) return null;
   }
+  if (stats.resultBytes !== nativeResultBudget) return null;
   return Object.freeze({ complete: raw.complete, reasons: Object.freeze([...raw.reasons]),
     stats: Object.freeze({ ...stats }), scopeIdentity: raw.scopeIdentity, results: Object.freeze(results) });
 }

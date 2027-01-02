@@ -15,17 +15,22 @@ import {
 const PATH = 'C:\\Users\\Operator\\Documents\\source';
 const REQUEST = { path: PATH, query: 'needle', mode: 'content', caseSensitive: false, limit: 20 };
 const tick = () => new Promise(resolve => setImmediate(resolve));
+function nativeBudget(rows) {
+  // Exact conservative budget of pinned SovereignSearchV1.cs Add, counting
+  // UTF-16 code units rather than JSON bytes.
+  return rows.reduce((sum,row)=>sum+(row.path.length+row.relativePath.length+(row.preview==null?0:row.preview.length))*6+192,0);
+}
 function receipt(request = REQUEST, names = ['a.txt', 'b.txt'], reasons = []) {
+  const results = names.map(relativePath => ({ path: `${request.path}\\${relativePath}`, relativePath, type:'file',
+    line:request.mode==='content'?1:null,column:request.mode==='content'?1:null,preview:request.mode==='content'?'needle':null }));
   return {
     schemaVersion: 'stephanos.sovereign-search-snapshot.v1', ok: true,
     path: request.path, query: request.query, mode: request.mode, caseSensitive: request.caseSensitive,
     scopeIdentity: '01234567:0123456789abcdef', complete: reasons.length === 0, reasons,
     confinement: 'WINDOWS_HANDLE_RELATIVE_NO_REPARSE', snapshotConsistency: 'BOUNDED_OBSERVATION_NOT_ATOMIC_TREE_SNAPSHOT',
-    stats: { entriesVisited: names.length, filesVisited: names.length, bytesRead: names.length * 20,
-      resultBytes: names.length * 500, resultsCount: names.length, durationMs: 10 },
-    results: names.map(relativePath => ({ path: `${request.path}\\${relativePath}`, relativePath, type: 'file',
-      line: request.mode === 'content' ? 1 : null, column: request.mode === 'content' ? 1 : null,
-      preview: request.mode === 'content' ? 'needle' : null })),
+    stats: { entriesVisited: names.length, filesVisited: names.length, bytesRead: request.mode === 'content' ? names.length * 20 : 0,
+      resultBytes: nativeBudget(results), resultsCount: names.length, durationMs: 10 },
+    results,
   };
 }
 function deferredScanner() {
@@ -247,7 +252,7 @@ test('native receipt Proxy arrays fail closed without invoking traps or unhandle
 
 test('page byte budget preserves a resumable cursor and all final results exactly once', async () => {
   const names = Array.from({ length: 100 }, (_, i) => `${String(i).padStart(3, '0')}-${'a'.repeat(190)}.txt`);
-  const native = receipt(REQUEST, names); native.results.forEach(row => { row.preview = 'x'.repeat(240); });
+  const native = receipt(REQUEST, names); native.results.forEach(row => { row.preview = 'x'.repeat(240); }); native.stats.resultBytes = nativeBudget(native.results);
   const service = createSovereignSearchSessionsV1({ scanFn: () => native });
   const first = await started(service); let offset = 0; const seen = [];
   do {
@@ -564,4 +569,68 @@ test('valid search identity remains accepted after the primitive-only guard', as
     assert.equal(result.results.length, 1);
     assert.equal(result.results[0].relativePath, 'a.txt');
   } finally { service.dispose(); }
+});
+
+test('search receipt rejects impossible visit counts, duplicated coordinates and false native byte accounting', async () => {
+  const cases=[
+    r=>{r.stats.entriesVisited=0;r.stats.filesVisited=0;r.stats.bytesRead=0;},
+    r=>{r.stats.entriesVisited=0;},
+    r=>{r.stats.filesVisited=0;},
+    r=>{r.stats.bytesRead=0;},
+    r=>{r.stats.resultBytes=0;},
+    r=>{r.stats.resultBytes++;},
+    r=>{r.results.push({...r.results[0],column:2});r.stats.resultsCount++;r.stats.resultBytes=nativeBudget(r.results);},
+  ];
+  for (const mutate of cases) {
+    const r=receipt(REQUEST,['a.txt']); mutate(r); let calls=0;
+    const service=createSovereignSearchSessionsV1({scanFn:()=>{calls++;return r;}});
+    const first=await started(service); const page=await service.execute('GET_MORE_SEARCH_RESULTS',{searchId:first.searchId});
+    assert.equal(calls,1);assert.equal(page.status,'FAILED');assert.equal(page.complete,false);
+    assert.equal(page.blocker,'SOVEREIGN_SEARCH_RECEIPT_INVALID');assert.deepEqual(page.results,[]);
+    service.dispose();
+  }
+});
+
+test('search receipt preserves exact Unicode case-sensitive path spellings and multiple distinct lines', async () => {
+  const r=receipt(REQUEST,['Ä😀.txt','ä😀.txt']);
+  r.results.push({...r.results[0],line:2,column:3,preview:'😀needle'});
+  r.stats.resultsCount=r.results.length;r.stats.resultBytes=nativeBudget(r.results);
+  const service=createSovereignSearchSessionsV1({scanFn:()=>r});
+  const first=await started(service); const page=await service.execute('GET_MORE_SEARCH_RESULTS',{searchId:first.searchId});
+  assert.equal(page.status,'COMPLETED');assert.equal(page.complete,true);
+  assert.deepEqual(page.results.map(x=>[x.relativePath,x.line]),[['Ä😀.txt',1],['ä😀.txt',1],['Ä😀.txt',2]]);
+  service.dispose();
+});
+
+test('search receipt rejects byte counts impossible for the pinned filename/content read loop', async () => {
+  const fileRequest={...REQUEST,mode:'file'};
+  const cases=[
+    {request:fileRequest,names:['a.txt'],mutate:r=>{r.stats.bytesRead=1;}},
+    {request:REQUEST,names:[],mutate:r=>{r.stats.bytesRead=1;}},
+    {request:REQUEST,names:['a.txt','b.txt'],mutate:r=>{r.stats.bytesRead=2*SOVEREIGN_SEARCH_LIMITS.fileBytes+1;}},
+    {request:REQUEST,names:['a.txt','b.txt'],mutate:r=>{r.stats.bytesRead=1;}},
+  ];
+  for (const {request,names,mutate} of cases) {
+    const r=receipt(request,names);mutate(r);let calls=0;
+    const service=createSovereignSearchSessionsV1({scanFn:()=>{calls++;return r;}});
+    const first=await started(service,request);const page=await service.execute('GET_MORE_SEARCH_RESULTS',{searchId:first.searchId});
+    assert.equal(calls,1);assert.equal(page.status,'FAILED');assert.equal(page.complete,false);
+    assert.equal(page.blocker,'SOVEREIGN_SEARCH_RECEIPT_INVALID');assert.deepEqual(page.results,[]);
+    service.dispose();
+  }
+  // Do not derive a stronger coordinate/content bound from a summary counter.
+  // Keep the existing admitted UTF-8/BOM and line-coordinate contract unchanged.
+  for (const {request,names,adjust} of [
+    {request:fileRequest,names:['a.txt'],adjust:r=>{r.stats.bytesRead=0;}},
+    {request:REQUEST,names:['a.txt','b.txt'],adjust:r=>{r.stats.bytesRead=2*SOVEREIGN_SEARCH_LIMITS.fileBytes;}},
+    {request:{...REQUEST,query:'n'},names:['a.txt','b.txt'],adjust:r=>{r.stats.bytesRead=2;
+      for (const row of r.results) row.preview='n';r.stats.resultBytes=nativeBudget(r.results);}},
+    {request:REQUEST,names:[],adjust:r=>{r.stats.bytesRead=0;}},
+  ]) {
+    const r=receipt(request,names);adjust(r);
+    const service=createSovereignSearchSessionsV1({scanFn:()=>r});
+    const first=await started(service,request);const page=await service.execute('GET_MORE_SEARCH_RESULTS',{searchId:first.searchId});
+    assert.equal(page.status,'COMPLETED');assert.equal(page.complete,true);
+    service.dispose();
+  }
 });
