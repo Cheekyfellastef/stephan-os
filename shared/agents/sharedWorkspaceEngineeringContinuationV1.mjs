@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { link, lstat, open, unlink } from 'node:fs/promises';
-import { isDeepStrictEqual as same } from 'node:util';
+import { isDeepStrictEqual as same, types as utilTypes } from 'node:util';
 import {
   createSharedWorkspaceEventRecord, createSharedWorkspaceReceiptRecord,
   resolveSharedWorkspacePath, validateSharedWorkspaceRecord, SHARED_WORKSPACE_RECORD_KINDS as K,
@@ -77,8 +77,71 @@ function uniqueObservedId(messages,selected) {
 function uniqueObservedMessageId(messages,row) {
   return uniqueObservedId(messages,row?.__openclaw?.id);
 }
+// Snapshot only fields reached by the two observation parsers. This is a
+// structural refusal for malformed history, not authentication or new authority.
+function copyObservedRecord(value) {
+  if (!value || typeof value !== 'object' || utilTypes.isProxy(value) || Array.isArray(value)) return null;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return null;
+  const out = Object.create(null);
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  for (const key of Reflect.ownKeys(descriptors)) {
+    const descriptor = descriptors[key];
+    if (typeof key !== 'string' || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) return null;
+    out[key] = descriptor.value;
+  }
+  return out;
+}
+function copyObservedArray(value) {
+  if (!value || typeof value !== 'object' || utilTypes.isProxy(value) || !Array.isArray(value)
+      || Object.getPrototypeOf(value) !== Array.prototype) return null;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (Reflect.ownKeys(descriptors).length !== value.length + 1) return null;
+  const out = [];
+  for (let index = 0; index < value.length; index++) {
+    const descriptor = descriptors[String(index)];
+    if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value')) return null;
+    out.push(descriptor.value);
+  }
+  return out;
+}
+function snapshotObservedHistory(value) {
+  const history = copyObservedRecord(value);
+  if (!history) return null;
+  const rows = copyObservedArray(history.messages);
+  if (!rows) return null;
+  const messages = [];
+  for (const raw of rows) {
+    const row = copyObservedRecord(raw);
+    if (!row) return null;
+    if (row.__openclaw != null) {
+      row.__openclaw = copyObservedRecord(row.__openclaw);
+      if (!row.__openclaw) return null;
+    }
+    // Only tool-use assistants read content array members in the existing parser.
+    // Other legacy content is not inspected or required.
+    if (row.role === 'assistant' && row.stopReason === 'toolUse' && row.content != null) {
+      if (typeof row.content === 'object' && utilTypes.isProxy(row.content)) return null;
+      if (Array.isArray(row.content)) {
+        const parts = copyObservedArray(row.content);
+        if (!parts) return null;
+        row.content = [];
+        for (const rawPart of parts) {
+          const part = copyObservedRecord(rawPart);
+          if (!part) return null;
+          row.content.push(part);
+        }
+      }
+    }
+    messages.push(row);
+  }
+  history.messages = messages;
+  return history;
+}
+
 // Use only the authenticated gateway's history. A notification never selects a target.
 export function nativeEngineeringObservation(a, history) {
+  history = snapshotObservedHistory(history);
   const run = a.runId;
   if (!channelOk(a.source) || history?.sessionId !== a.source.id ||
       (history.sessionKey !== undefined && history.sessionKey !== a.source.key) || !Array.isArray(history.messages)
@@ -436,6 +499,7 @@ export function engineeringEventHooks({ attempts, reconcile, subscribe, reconcil
 // A tool request proves pickup. Only a subsequent matched, successful result
 // proves that tool executed. Neither implies the requested repair is installed.
 export function nativeExecutionObservation(facts, history) {
+  history = snapshotObservedHistory(history);
   if (!channelOk(facts.target) || history?.sessionId !== facts.target.id ||
       (history.sessionKey !== undefined && history.sessionKey !== facts.target.key) ||
       !id(facts.requestId) || !Array.isArray(history.messages)) return null;
