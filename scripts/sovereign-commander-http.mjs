@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { inspectFixedRuntimeQualificationV1, executeFixedMaintenanceRuntimeV1, consumeFixedRuntimeCompletionV1, consumeFixedRuntimePrelaunchExclusionV1, fixedRuntimeMaintenanceActionQualifiedV1, FIXED_MAINTENANCE_RUNTIME_ROUTE_V1 } from './sovereign-fixed-runtime-parent-v1.mjs';
 import { createSovereignCommanderMcpHandler } from './sovereign-commander-mcp.mjs';
 import { createMaintenanceCustodyStoreV1, readMaintenanceRecoverySourceV1 } from './sovereign-maintenance-custody-store-v1.mjs';
-import { consumeReaderTerminalV1, READER_WRAPPER_PIN, isProvenSovereignWindowsReviewerPreExecutionDenialV1, buildSovereignCommanderCommandV1, SOVEREIGN_COMMANDER_OPERATION } from '../shared/agents/sovereignCommanderV1.mjs';
+import { consumeReaderTerminalV1, READER_WRAPPER_PIN, CHAT_RECOVERY_PIN, isProvenSovereignWindowsReviewerPreExecutionDenialV1, buildSovereignCommanderCommandV1, SOVEREIGN_COMMANDER_OPERATION } from '../shared/agents/sovereignCommanderV1.mjs';
 import { buildStephanosExecutionCommandEnvelopeV1, buildStephanosExecutionSurfaceCatalogV1, STEPHANOS_EXECUTION_SURFACE } from '../shared/agents/stephanosExecutionCommandFabricV1.mjs';
 import { publishSovereignCommanderRepairReport, SOVEREIGN_QUALIFIED_MAINTENANCE_SCOPE } from '../shared/agents/sovereignCommanderRepairReportV1.mjs';
 import { SOVEREIGN_MAINTENANCE_OWNER_VERSION, SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER, sovereignMaintenanceCustodyUnprovenV1, readSovereignMaintenanceTerminalReceiptV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
@@ -45,6 +45,73 @@ function text(value) {
 }
 
 export { projectGoalBuilderChildBlockerV1 } from '../shared/agents/sovereignMaintenanceAdmissionV1.mjs';
+
+const CHAT_RECOVERY_ID = 'repair-openclaw-chat-tunnel';
+// The actual fixed child independently verifies this same protected source pin.
+
+// The installed alias owner controls the persistent client. Only the
+// fixed, pinned helper runs as a child of the maintenance guardian.
+export function chatRecoveryPlanMatchesV1(plan, repoRoot, current) {
+  try {
+    if (typeof current !== 'string' || !/^[a-f0-9]{40}$/.test(current)
+        || plan?.processId !== CHAT_RECOVERY_ID || plan.expectedMain !== current
+        || plan.kind !== 'fixed-process' || plan.timeoutMs !== 120000
+        || plan.executable !== 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe') return false;
+    const file = resolve(repoRoot, 'scripts', 'windows', 'repair-openclaw-chat-tunnel.ps1');
+    const args = ['-NoProfile', '-NonInteractive', '-File', file, '-ExpectedMain', current];
+    if (!Array.isArray(plan.args) || plan.args.length !== args.length
+        || args.some((value, i) => plan.args[i] !== value)) return false;
+    const info = lstatSync(file);
+    return info.isFile() && info.nlink === 1 && info.size <= 32768 && realpathSync.native(file) === file
+      && createHash('sha256').update(readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).digest('hex') === CHAT_RECOVERY_PIN;
+  } catch { return false; }
+}
+
+// A refusal produced by an exception may describe a failure on either
+// side of the native entry boundary. Leave those outcomes in custody until
+// the installed owner and its terminal evidence are independently reconciled.
+export function isConclusiveChatRecoveryReceiptV1(result) {
+  const execution = result?.structuredContent;
+  if (!execution || typeof execution !== 'object' || Array.isArray(execution)
+      || Reflect.ownKeys(execution).length !== 6
+      || !['ok','status','signal','errorCode','stdout','stderr'].every(key => Object.hasOwn(execution,key))
+      || execution.ok !== false || typeof execution.stdout !== 'string'
+      || execution.signal !== '' || execution.errorCode !== '' || execution.stderr !== '') return false;
+  const marker = execution.stdout.trim();
+  // This protected wrapper deliberately cannot activate an unqualified
+  // private host. A historical or fabricated LOCAL_* success cannot settle
+  // its current maintenance reservation, even if the old receipt was valid.
+  if (result?.ok !== false) return false;
+  // Only pre-entry refusals reachable with the current inactive wrapper
+  // can release custody. Everything else remains unknown and non-replayable.
+  return [
+    [28, 'PROFILE_UNVERIFIED'],
+    [29, 'PATH_UNVERIFIED'],
+    [30, 'HOST_VERSION_UNVERIFIED'],
+    [32, 'SOURCE_CHANGED'],
+  ].some(([status, reason]) => execution.status === status
+    && marker === 'OPENCLAW_CHAT_TUNNEL_V1=' + reason);
+}
+
+// Export only the existing owner receipt decision so inert fixtures can drive
+// the actual executor result through precisely the same guardian projection.
+// This helper cannot reserve, release, retry or start a process.
+export function projectMaintenanceOwnerCustodyHoldV1(command, result, chatRecovery, readerInstall = false) {
+  const execution = result?.structuredContent;
+  const provenPreExecutionDenial = isProvenSovereignWindowsReviewerPreExecutionDenialV1(command, result);
+  const chatUnknown = chatRecovery && !isConclusiveChatRecoveryReceiptV1(result);
+  const readerUnknown = readerInstall && !readerInstallSettledV1(result, command);
+  if (readerUnknown || chatUnknown || !provenPreExecutionDenial
+      && sovereignMaintenanceCustodyUnprovenV1(execution,
+        readSovereignMaintenanceTerminalReceiptV1(execution?.stdout, command?.plan?.processId), command?.plan?.processId)) {
+    // An impossible Chat success must not leave a positive proof digest in
+    // the current blocked result. Other action families retain prior shape.
+    const held = chatUnknown && result ? Object.fromEntries(Object.entries(result).filter(([key]) => key !== 'proofHash')) : result;
+    return Object.freeze({ ...held, ok: false, blocker: SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER,
+      finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED' });
+  }
+  return null;
+}
 
 const READER_INSTALL_ID = 'install-openclaw-history-reader';
 
@@ -94,6 +161,7 @@ export function classifySovereignMaintenanceExecutionRouteV1(
   if (!nativeWindows) return 'DIRECT_CHILD';
   if (fixedRuntimeMaintenanceActionQualifiedV1(actionId)) return 'FIXED_RUNTIME';
   if (actionId === READER_INSTALL_ID) return 'OWNED_READER_INSTALL';
+  if (actionId === CHAT_RECOVERY_ID) return 'OWNED_CHAT_RECOVERY';
   if (actionId === 'reviewer-install-preflight') return 'OWNED_REVIEWER_SOURCE_PROBE';
   if (actionId === 'sovereign-windows-reviewer-calibration') return 'DIRECT_CHILD_REVIEWER';
   return 'BLOCKED_UNQUALIFIED';
@@ -296,6 +364,14 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
       if (!custodyStore || !reviewerProbePlanMatchesV1(command.plan, repoRoot, continuationSource()))
         return prelaunchBlocked('REVIEWER_PREFLIGHT_CUSTODY_UNPROVEN');
     }
+    const chatRecovery = maintenanceRoute === 'OWNED_CHAT_RECOVERY';
+    if (chatRecovery) {
+      if (!custodyStore || !chatRecoveryPlanMatchesV1(command.plan, repoRoot, continuationSource()))
+        return prelaunchBlocked('CHAT_TUNNEL_CUSTODY_UNPROVEN');
+      const fixed = inspectFixedRuntimeQualificationV1();
+      if (fixed?.ok !== true || fixed.sourceHead !== command.plan.expectedMain)
+        return prelaunchBlocked('CHAT_TUNNEL_RUNTIME_UNQUALIFIED');
+    }
     const nativeGoal = maintenanceRoute === 'FIXED_RUNTIME';
     const qualification = nativeGoal ? inspectFixedRuntimeQualificationV1() : null;
     if (nativeGoal && (!custodyStore || qualification?.ok !== true))
@@ -367,17 +443,14 @@ export function startSovereignCommanderContinuousRepairGuardian(options = {}) {
       const result = await run();
       // A direct-child timeout/unknown result cannot release Windows
       // descendant custody. No caller retry or timer clears this hold.
-      const execution = result?.structuredContent;
       const provenPreExecutionDenial = isProvenSovereignWindowsReviewerPreExecutionDenialV1(command, result);
-      if ((readerInstall && !readerInstallSettledV1(result,command)) || (!provenPreExecutionDenial
-          && sovereignMaintenanceCustodyUnprovenV1(execution,
-            readSovereignMaintenanceTerminalReceiptV1(execution?.stdout, command?.plan?.processId), command?.plan?.processId))) {
+      const custodyHold = projectMaintenanceOwnerCustodyHoldV1(command, result, chatRecovery, readerInstall);
+      if (custodyHold) {
         state.timeoutCustodyHeld = true;
         state.lastOk = false;
         state.lastBlocker = SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER;
         state.lastFinalVerdict = 'SOVEREIGN_COMMANDER_CONTINUOUS_REPAIR_BLOCKED';
-        return Object.freeze({ ...result, ok: false, blocker: SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER,
-          finalVerdict: 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED' });
+        return custodyHold;
       }
       if (provenPreExecutionDenial) {
         // Keep the typed independent reviewer HOLD visible and allow only

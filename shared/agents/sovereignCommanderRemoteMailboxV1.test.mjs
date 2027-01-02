@@ -2,6 +2,7 @@ import { CANONICAL_MAILBOX_ISSUE as activeMailboxIssueForTest } from './canonica
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import '../../scripts/sovereign-reviewer-preflight-remote.test.mjs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

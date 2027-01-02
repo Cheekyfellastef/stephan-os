@@ -556,6 +556,11 @@ function fixedRegistry(repoRoot) {
       args: frozen(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psFile('repair-openclaw-agent.ps1'), '-Target', 'Standalone']),
       timeoutMs: 180_000,
     }),
+    'repair-openclaw-chat-tunnel': frozen({
+      executable: powershell,
+      args: frozen(['-NoProfile', '-NonInteractive', '-File', psFile('repair-openclaw-chat-tunnel.ps1')]),
+      timeoutMs: 120_000,
+    }),
     'repair-openclaw-local': frozen({
       executable: powershell,
       args: frozen(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psFile('repair-openclaw-agent.ps1'), '-Target', 'Local']),
@@ -802,7 +807,14 @@ export function buildSovereignCommanderCommandV1(envelope = {}, options = {}) {
     if (!fixed) blockers.push('sovereign-commander-process-not-registered');
     else {
       let args = [...fixed.args];
-      if (processId === 'install-openclaw-history-reader') {
+      if (processId === 'repair-openclaw-chat-tunnel') {
+        if (operation !== SOVEREIGN_COMMANDER_OPERATION.MAINTENANCE_ACTION
+            || payload.actionId !== processId || typeof payload.expectedMain !== 'string'
+            || !/^[a-f0-9]{40}$/.test(payload.expectedMain)
+            || Object.keys(payload).some(key => !['actionId', 'expectedMain'].includes(key))) {
+          blockers.push('chat-tunnel-fixed-scope-required');
+        } else args = [...args, '-ExpectedMain', payload.expectedMain];
+      } else if (processId === 'install-openclaw-history-reader') {
         if (operation !== SOVEREIGN_COMMANDER_OPERATION.MAINTENANCE_ACTION || payload.actionId !== processId
             || typeof payload.readerRequest !== 'string' || !/^[a-f0-9]{64}$/.test(payload.readerRequest)
             || typeof payload.expectedMain !== 'string' || !/^[a-f0-9]{40}$/.test(payload.expectedMain)
@@ -893,7 +905,7 @@ export function buildSovereignCommanderCommandV1(envelope = {}, options = {}) {
       } else if (blockers.length === 0) plan = frozen({
         kind: 'fixed-process', processId, ...fixed, args: frozen(args),
         ...(processId === 'install-openclaw-history-reader' ? {readerRequest: payload.readerRequest} : {}),
-        ...([SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight', 'install-openclaw-history-reader'].includes(processId) ? { expectedMain: payload.expectedMain } : {}),
+        ...([SPATIAL_PREPARE_ACTION, 'reviewer-install-preflight', 'install-openclaw-history-reader', 'repair-openclaw-chat-tunnel'].includes(processId) ? { expectedMain: payload.expectedMain } : {}),
         ...(processId === 'sovereign-windows-reviewer-calibration'
           ? { reviewIdentity: validateSovereignWindowsReviewIdentityV1(payload.reviewIdentity) }
           : {}),
@@ -1136,7 +1148,94 @@ public static class ReaderDirectory {
   return frozen(['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(bootstrap,'utf16le').toString('base64')]);
 }
 
+export const CHAT_RECOVERY_PIN = '237c0c2e858c742c20698b448428efd867dda081599d9d0038847cddb05a7cbf';
+// Fixed source-only bootstrap. Checked wrapper bytes and their directory
+// entries remain held through actual invocation. No caller path or hash.
+export function chatRecoveryLaunchArgsV1(head) {
+  if (typeof head !== 'string' || !/^[a-f0-9]{40}$/.test(head)) throw Error('CHAT_RECOVERY_HEAD_INVALID');
+  const bootstrap = String.raw`
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$held=[Collections.Generic.List[IDisposable]]::new()
+$entered=$false
+try {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class ChatRecoveryDirectory {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Info {
+        public uint Attributes, CreationLow, CreationHigh, AccessLow, AccessHigh,
+            WriteLow, WriteHigh, Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+    [DllImport("kernel32.dll", EntryPoint="CreateFileW", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    static extern SafeFileHandle Open(string path, uint access, uint share, IntPtr sa, uint mode, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
+    public static bool SingleRegular(SafeFileHandle h) {
+        Info info;
+        return GetFileInformationByHandle(h, out info)
+            && (info.Attributes & 0x410) == 0 && info.Links == 1;
+    }
+    public static SafeFileHandle Pin(string path, bool directory) {
+        var h = Open(path, directory ? 0x80u : 0x80000000u, 1, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        if (h.IsInvalid) { h.Dispose(); throw new InvalidOperationException(); }
+        try {
+            Info info;
+            if (!GetFileInformationByHandle(h, out info)
+                || (info.Attributes & 0x400) != 0
+                || ((info.Attributes & 0x10) != 0) != directory
+                || (!directory && info.Links != 1)) throw new InvalidOperationException();
+            return h;
+        } catch { h.Dispose(); throw; }
+    }
+}
+'@
+    $dir=[IO.Path]::GetFullPath([IO.Path]::Combine([Environment]::CurrentDirectory,'scripts','windows'))
+    if ($dir -notmatch '^[a-zA-Z]:\\') { throw 'LOCAL_VOLUME_REQUIRED' }
+    $ancestor=[IO.Path]::GetPathRoot($dir)
+    $held.Add([ChatRecoveryDirectory]::Pin($ancestor,$true))
+    foreach ($part in $dir.Substring($ancestor.Length).Split([char]92)) {
+        if (!$part) { throw 'EMPTY_COMPONENT' }
+        $ancestor=[IO.Path]::Combine($ancestor,$part)
+        $held.Add([ChatRecoveryDirectory]::Pin($ancestor,$true))
+    }
+    $file=[IO.Path]::Combine($dir,'repair-openclaw-chat-tunnel.ps1')
+    $leaf=[ChatRecoveryDirectory]::Pin($file,$false)
+    try { $stream=[IO.FileStream]::new($leaf,[IO.FileAccess]::Read) }
+    catch { $leaf.Dispose(); throw }
+    # Hash the very same native file handle that established type and link count.
+    $held.Add($stream)
+    if ($stream.Length -le 0 -or $stream.Length -gt 32768) { throw 'SIZE' }
+    $bytes=[byte[]]::new([int]$stream.Length)
+    if ($stream.Read($bytes,0,$bytes.Length) -ne $bytes.Length) { throw 'SHORT_READ' }
+    if ($bytes.Where({$_ -gt 127},'First').Count -gt 0) { throw 'NON_ASCII' }
+    $normal=[Text.Encoding]::ASCII.GetString($bytes).Replace([string][char]13+[char]10,[string][char]10)
+    $sha=[Security.Cryptography.SHA256]::Create()
+    $held.Add($sha)
+    $digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($normal))).Replace('-','').ToLowerInvariant()
+    if ($digest -cne '${CHAT_RECOVERY_PIN}') { throw 'PIN' }
+    if (![ChatRecoveryDirectory]::SingleRegular($stream.SafeFileHandle)) { throw 'FILE_IDENTITY' }
+    $entered=$true
+    $global:LASTEXITCODE=31
+    & $file -ExpectedMain '${head}'
+    exit $LASTEXITCODE
+} catch {
+    if ($entered) { [Console]::Out.WriteLine('OPENCLAW_CHAT_TUNNEL_V1=OUTCOME_UNKNOWN_NO_REPLAY'); exit 26 }
+    [Console]::Out.WriteLine('OPENCLAW_CHAT_TUNNEL_V1=PATH_UNVERIFIED')
+    exit 29
+} finally {
+    foreach ($handle in $held) { $handle.Dispose() }
+}
+`;
+  return frozen(['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(bootstrap,'utf16le').toString('base64')]);
+}
+
 function prepareFixedProcessLaunch(plan, options = {}) {
+  if (plan.processId === 'repair-openclaw-chat-tunnel') {
+    return frozen({ok:true,executable:plan.executable,args:chatRecoveryLaunchArgsV1(plan.expectedMain),environment:fixedProcessRouteEnvironment(options)});
+  }
   if (plan.processId === 'install-openclaw-history-reader') {
     const readerRun = hash([plan.expectedMain,plan.readerRequest,randomBytes(32).toString('hex')]);
     return frozen({ ok: true, executable: plan.executable, readerRun, args: readerInstallLaunchArgsV1(plan.expectedMain, readerRun),

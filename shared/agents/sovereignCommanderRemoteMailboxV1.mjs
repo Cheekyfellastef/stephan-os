@@ -394,6 +394,7 @@ export const SOVEREIGN_COMMANDER_REMOTE_ACTIONS = Object.freeze([
   'repair-openclaw-stack',
   'repair-openclaw-standalone',
   'repair-openclaw-local',
+  'repair-openclaw-chat-tunnel',
   'repair-goal-builder-flow',
   'repair-stephanos',
   'prove-vr-atlas-runtime',
@@ -3016,6 +3017,7 @@ export function validateSovereignCommanderRemoteCommandShape(command = {}) {
       || actionId === 'publish-controller-activity'
       || actionId === CANONICAL_GIT_WORKTREE_CONFIG_INSPECT_ACTION
       || actionId === CANONICAL_GIT_WORKTREE_CONFIG_ACTION
+      || actionId === 'repair-openclaw-chat-tunnel'
       || actionId === 'preservation-converge-pr-branch'
       || !SOVEREIGN_COMMANDER_REMOTE_ACTIONS.includes(actionId)
     ));
@@ -4742,7 +4744,13 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     });
   }
 
+  const isReviewerPreflight = shape.command.remoteAction === 'reviewer-install-preflight';
   const isReader = shape.command.remoteAction === 'install-openclaw-history-reader';
+  const isChatRecovery = shape.command.remoteAction === 'repair-openclaw-chat-tunnel';
+  const unknownChatRecovery = () => fail('CHAT_TUNNEL_RECOVERY_UNPROVEN', {
+    remoteAction: shape.command.remoteAction, finalVerdict: 'CHAT_TUNNEL_PROOF_UNAVAILABLE',
+    retryAllowed: false, publicReceiptSafe: true, secretMaterialReturned: false,
+  });
   const readerRequest = isReader ? createHash('sha256').update(JSON.stringify([
     shape.command.requestId, sessionId, shape.expectedHead, shape.command.remoteAction,
   ])).digest('hex') : '';
@@ -4751,6 +4759,8 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
   // The existing GET_CONFIG call is the authenticated anchor for this
   // handler. A contradictory config response is unproved *before* sending.
   if (isReader && !readerConfigOwnerV1(configCall,sessionId)) return unknownReader();
+  if (isReviewerPreflight && !reviewerConfigOwnerV1(configCall, sessionId)) return unknownReviewerPreflightV1(shape);
+  if (isChatRecovery && !readerConfigOwnerV1(configCall,sessionId)) return unknownChatRecovery();
   let actionCall;
   try {
     actionCall = await callMcp({
@@ -4781,7 +4791,7 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
           : shape.command.remoteAction === 'sovereign-windows-reviewer-calibration'
             ? { actionId: shape.command.remoteAction, reviewIdentity: shape.command.reviewIdentity }
             : isReader ? {actionId:shape.command.remoteAction, expectedMain:shape.expectedHead, readerRequest}
-            : shape.command.remoteAction === 'reviewer-install-preflight'
+            : ['reviewer-install-preflight', 'repair-openclaw-chat-tunnel'].includes(shape.command.remoteAction)
               ? { actionId: shape.command.remoteAction, expectedMain: shape.expectedHead }
             : shape.command.remoteAction === SPATIAL_PREPARE_ACTION
               ? { actionId: SPATIAL_PREPARE_ACTION, expectedMain: shape.expectedHead }
@@ -4790,32 +4800,92 @@ export async function executeSovereignCommanderRemoteOnBattleBridge(command = {}
     }, sessionId);
   } catch (error) {
     if (isReader) return unknownReader();
+    if (isReviewerPreflight) return unknownReviewerPreflightV1(shape);
+    if (isChatRecovery) return unknownChatRecovery();
     throw error;
   }
   if (isReader) return projectReaderInstallV1(actionCall,shape,readerRequest,configCall,sessionId);
+  if (isReviewerPreflight) return projectReviewerPreflightV1(actionCall, shape, configCall, sessionId, repositoryRoot);
+  if (isChatRecovery && (!actionCall?.ok || Object.hasOwn(actionCall.body ?? {}, 'error'))) return unknownChatRecovery();
   if (!actionCall.ok) {
     return fail('SOVEREIGN_COMMANDER_REMOTE_MAINTENANCE_FAILED', { status: actionCall.status });
   }
-  if (shape.command.remoteAction === 'reviewer-install-preflight') {
+  if (shape.command.remoteAction === 'repair-openclaw-chat-tunnel') {
     const envelope = findMaintenanceExecutionEnvelope(actionCall.body?.result?.structuredContent);
     const execution = envelope?.structuredContent;
-    const receipt = parseReviewerPreflightV1(execution?.stdout, shape.expectedHead);
-    if (!receipt || envelope?.command?.plan?.processId !== 'reviewer-install-preflight'
-        || envelope.command.plan.expectedMain !== shape.expectedHead || envelope.ok !== true
-        || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
-        || typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash)
-        || execution.status !== 0 || execution.signal || execution.errorCode) {
-      return fail('REVIEWER_PREFLIGHT_UNPROVEN', { remoteAction: shape.command.remoteAction,
-        finalVerdict: reviewerPreflightFailureV1(actionCall.body?.result?.structuredContent, envelope, shape.expectedHead),
-        publicReceiptSafe: true, secretMaterialReturned: false });
-    }
-    const result = Object.freeze({ ok: true, finalVerdict: 'REVIEWER_SOURCE_RECONSTRUCTED',
-      remoteAction: shape.command.remoteAction, sourceHead: shape.expectedHead,
-      processId: shape.command.remoteAction, status: 0, proofHash: envelope.proofHash,
-      reviewerPreflight: receipt, vendorMeterRequired: false, arbitraryShellAllowed: false,
-      mergeAuthority: false, pcRestartAuthority: false, publicReceiptSafe: true, secretMaterialReturned: false });
-    return Object.freeze({ ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
-      operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION, requestId: text(shape.command.requestId), result });
+    const remoteAction = shape.command.remoteAction;
+    const marker = typeof execution?.stdout === 'string' ? execution.stdout.trim() : '';
+    const failure = /^OPENCLAW_CHAT_TUNNEL_V1=(OWNER_OR_ALIAS_UNPROVEN|PROCESS_VISIBILITY_UNPROVEN|EXISTING_PROCESS_HELD|CUSTODY_BUSY|OUTCOME_UNKNOWN_NO_REPLAY|RECOVERY_UNVERIFIED|PROFILE_UNVERIFIED|PATH_UNVERIFIED|HOST_VERSION_UNVERIFIED|HOST_CHECK_FAILED|SOURCE_CHANGED)$/.exec(marker);
+    const failureCodes = ['OWNER_OR_ALIAS_UNPROVEN', 'PROCESS_VISIBILITY_UNPROVEN',
+      'EXISTING_PROCESS_HELD', 'CUSTODY_BUSY', 'OUTCOME_UNKNOWN_NO_REPLAY',
+      'RECOVERY_UNVERIFIED', 'PROFILE_UNVERIFIED', 'PATH_UNVERIFIED',
+      'HOST_VERSION_UNVERIFIED', 'HOST_CHECK_FAILED', 'SOURCE_CHANGED'];
+    // A fixed-process failure has no success proofHash. Its bounded refusal
+    // is evidence only inside the authenticated response to this same call.
+    // The owner preserves the original envelope when custody remains held.
+    const conclusivePreflight = failure && [28, 29, 30, 32].includes(execution.status);
+    const custodyHeld = failure && envelope?.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED'
+      && envelope.blocker === SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER;
+    const command = envelope?.command;
+    // HTTP session and handler session are DIFFERENT UUIDs. Anchor the
+    // handler identity in the already-required successful get_config call
+    // on the same authenticated transport before accepting a refusal.
+    const configEnvelope = sovereignCommanderCompletionEnvelope(configCall);
+    const configCommand = configEnvelope.command;
+    const uuid4 = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+    const internalMission = typeof configCommand?.missionId === 'string'
+      ? new RegExp('^mcp-session-(' + uuid4 + ')$', 'i').exec(configCommand.missionId) : null;
+    const commandPrefix = internalMission ? 'mcp-' + internalMission[1] + '-' : '';
+    const internalCommandId = value => Boolean(commandPrefix && typeof value === 'string'
+      && value.startsWith(commandPrefix) && new RegExp('^' + uuid4 + '$', 'i').test(value.slice(commandPrefix.length)));
+    const configOwnerBound = configCall.sessionId === sessionId && configCall.body?.jsonrpc === '2.0'
+      && configCall.body.id === 3 && configCall.body.result?.isError === false
+      && configEnvelope.schemaVersion === 'stephanos.sovereign-commander.v1'
+      && !Object.hasOwn(configEnvelope, 'blocker')
+      && configEnvelope.receiptRequired === true && configEnvelope.vendorMeterRequired === false
+      && configEnvelope.externalSaasRelayRequired === false
+      && configCommand?.schemaVersion === configEnvelope.schemaVersion
+      && configCommand.operation === 'GET_CONFIG' && configCommand.dispatchAllowed === true
+      && configCommand.plan?.kind === 'config' && internalCommandId(configCommand.commandId)
+      && configEnvelope.proofHash === createHash('sha256').update(JSON.stringify({
+        commandId: configCommand.commandId, missionId: configCommand.missionId,
+        operation: configCommand.operation, plan: configCommand.plan,
+        contentText: configEnvelope.contentText, structuredContent: configEnvelope.structuredContent,
+      })).digest('hex');
+    const actionOwnerBound = actionCall.sessionId === sessionId && actionCall.body?.jsonrpc === '2.0'
+      && actionCall.body.id === 4
+      && envelope?.schemaVersion === 'stephanos.sovereign-commander.v1'
+      && command?.schemaVersion === envelope.schemaVersion
+      && command.operation === 'MAINTENANCE_ACTION' && command.dispatchAllowed === true
+      && configOwnerBound && command.missionId === configCommand.missionId
+      && internalCommandId(command.commandId) && command.commandId !== configCommand.commandId
+      && command.plan?.kind === 'fixed-process' && command.plan.processId === remoteAction
+      && command.plan.expectedMain === shape.expectedHead;
+    // This fixed child returns exactly six execution fields. Its success and
+    // failure contentText are both the same bounded projection of raw output.
+    const exactExecution = execution && typeof execution === 'object' && !Array.isArray(execution)
+      && Reflect.ownKeys(execution).length === 6
+      && ['ok', 'status', 'signal', 'errorCode', 'stdout', 'stderr'].every(key => Object.hasOwn(execution, key))
+      && execution.signal === '' && execution.errorCode === ''
+      && typeof execution.stdout === 'string' && execution.stdout.length <= 16 * 1024
+      && execution.stderr === ''
+      && envelope.contentText === [execution.stdout, execution.stderr].filter(Boolean).join('\n').slice(0, 16 * 1024);
+    const failureBound = failure && actionOwnerBound && exactExecution
+      && actionCall.body.result?.isError === true
+      && envelope.ok === false && execution.ok === false
+      && !Object.hasOwn(envelope, 'proofHash')
+      && execution.status === 22 + failureCodes.indexOf(failure[1])
+      && (conclusivePreflight
+        ? envelope.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_FAILED'
+          && envelope.blocker === 'fixed-process-exit-' + execution.status
+        : custodyHeld);
+    // Inactive source cannot produce local readiness. Even an otherwise
+    // exact authenticated historical positive is not current release proof.
+    // Never replay or infer a successful/settled native outcome from it.
+    return fail('CHAT_TUNNEL_RECOVERY_UNPROVEN', { remoteAction,
+      finalVerdict: failureBound ? 'CHAT_TUNNEL_' + failure[1] : 'CHAT_TUNNEL_PROOF_UNAVAILABLE',
+      retryAllowed: false, ...(failureBound && custodyHeld ? { maintenanceCustodyHeld: true } : {}),
+      publicReceiptSafe: true, secretMaterialReturned: false });
   }
   if (shape.command.remoteAction === SPATIAL_PREPARE_ACTION) {
     const raw = actionCall.body?.result?.structuredContent;
@@ -5922,6 +5992,129 @@ function readerConfigOwnerV1(configCall,sessionId) {
         plan:command.plan,contentText:envelope.contentText,structuredContent:envelope.structuredContent,
       })).digest('hex')) return null;
   return Object.freeze({missionId:command.missionId,commandId:command.commandId,internalCommandId});
+}
+
+// The HTTP MCP producer emits one direct structured result and its exact
+// text representation. An outer/nested contradiction is not a receipt.
+function directReviewerMcpEnvelopeV1(call, sessionId, id) {
+  if (typeof sessionId !== 'string' || !sessionId || call?.ok !== true
+      || call.status !== 200 || call.sessionId !== sessionId || call.transportTimedOut === true
+      || call.body?.jsonrpc !== '2.0' || call.body.id !== id
+      || Reflect.ownKeys(call.body).length !== 3
+      || !['jsonrpc','id','result'].every(key => Object.hasOwn(call.body,key))) return null;
+  const result = call.body.result;
+  const envelope = result?.structuredContent;
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)
+      || typeof envelope.ok !== 'boolean' || Reflect.ownKeys(result).length !== 3
+      || !['content','structuredContent','isError'].every(key => Object.hasOwn(result,key))
+      || result.isError !== !envelope.ok
+      || !Array.isArray(result.content) || result.content.length !== 1
+      || result.content[0]?.type !== 'text' || Reflect.ownKeys(result.content[0]).length !== 2
+      || result.content[0].text !== JSON.stringify(envelope, null, 2)) return null;
+  return envelope;
+}
+
+function reviewerProducerCommandReadyV1(command) {
+  const fields = ['schemaVersion','commandId','missionId','operation','plan','dispatchAllowed',
+    'blockers','receiptRequired','mergeAuthority','leaseSeizureAllowed','pcRestartAuthority',
+    'arbitraryUnboundedCommandAllowed','vendorMeterRequired','externalSaasRelayRequired','finalVerdict'];
+  return command && typeof command === 'object' && !Array.isArray(command)
+    && Reflect.ownKeys(command).length === fields.length
+    && fields.every(key => Object.hasOwn(command,key)) && command.receiptRequired === true && command.mergeAuthority === false
+    && command.leaseSeizureAllowed === false && command.pcRestartAuthority === false
+    && command.arbitraryUnboundedCommandAllowed === false && command.vendorMeterRequired === false
+    && command.externalSaasRelayRequired === false && command.finalVerdict === 'SOVEREIGN_COMMANDER_COMMAND_READY'
+    && Array.isArray(command.blockers) && command.blockers.length === 0;
+}
+
+function reviewerProducerCompletionV1(envelope) {
+  const fields = ['ok','schemaVersion','command','contentText','structuredContent','proofHash',
+    'receiptRequired','vendorMeterRequired','externalSaasRelayRequired','finalVerdict'];
+  return Reflect.ownKeys(envelope).length === fields.length
+    && fields.every(key => Object.hasOwn(envelope,key))
+    && reviewerProducerCommandReadyV1(envelope.command);
+}
+
+function reviewerConfigOwnerV1(configCall, sessionId) {
+  const envelope = directReviewerMcpEnvelopeV1(configCall, sessionId, 3);
+  if (!envelope?.ok || !reviewerProducerCompletionV1(envelope)
+      || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+      || !PROOF_HASH_PATTERN.test(typeof envelope.proofHash === 'string' ? envelope.proofHash : '')) return null;
+  return readerConfigOwnerV1(configCall, sessionId);
+}
+
+function unknownReviewerPreflightV1(shape, finalVerdict = 'REVIEWER_PREFLIGHT_CORRELATION_UNPROVEN') {
+  return fail('REVIEWER_PREFLIGHT_UNPROVEN', {
+    remoteAction: shape.command.remoteAction, finalVerdict, publicReceiptSafe: true,
+    secretMaterialReturned: false, retryAllowed: false,
+  });
+}
+
+// Only promote the exact, authenticated producer's correlated source
+// observation. This is not an install, approval or enrollment receipt.
+export function projectReviewerPreflightV1(actionCall, shape, configCall, sessionId, repositoryRoot) {
+  const unknown = () => unknownReviewerPreflightV1(shape);
+  const owner = reviewerConfigOwnerV1(configCall, sessionId);
+  const envelope = directReviewerMcpEnvelopeV1(actionCall, sessionId, 4);
+  const command = envelope?.command;
+  const plan = command?.plan;
+  const action = 'reviewer-install-preflight';
+  const schema = 'stephanos.sovereign-commander.v1';
+  const expectedMain = shape.expectedHead;
+  const planFields = ['kind', 'processId', 'executable', 'args', 'timeoutMs', 'expectedMain'];
+  if (!owner || !envelope || shape.command.remoteAction !== action
+      || command?.schemaVersion !== schema || command.operation !== 'MAINTENANCE_ACTION'
+      || command.dispatchAllowed !== true || !reviewerProducerCommandReadyV1(command)
+      || command.missionId !== owner.missionId
+      || !owner.internalCommandId(command.commandId) || command.commandId === owner.commandId
+      || !plan || Reflect.ownKeys(plan).length !== planFields.length
+      || !planFields.every(key => Object.hasOwn(plan, key))
+      || plan.kind !== 'fixed-process' || plan.processId !== action
+      || plan.expectedMain !== expectedMain || plan.executable !== process.execPath
+      || plan.timeoutMs !== 240000 || !Array.isArray(plan.args) || plan.args.length !== 3
+      || plan.args[0] !== resolve(repositoryRoot, 'scripts', 'sovereign-reviewer-preflight.mjs')
+      || plan.args[1] !== '--expected-main' || plan.args[2] !== expectedMain) return unknown();
+
+  const execution = envelope.structuredContent;
+  if (envelope.ok === false) {
+    if (Object.hasOwn(envelope, 'proofHash')
+        || !['SOVEREIGN_COMMANDER_EXECUTION_BLOCKED','SOVEREIGN_COMMANDER_EXECUTION_FAILED'].includes(envelope.finalVerdict)
+        || typeof envelope.blocker !== 'string' || !envelope.blocker
+        || (execution && execution.ok !== false)) return unknown();
+    // A guarded timeout can carry an integer exit. Preserve the custody hold
+    // before classifying child status. This never permits a retry or release.
+    if (envelope.finalVerdict === 'SOVEREIGN_COMMANDER_EXECUTION_BLOCKED'
+        && envelope.blocker === SOVEREIGN_MAINTENANCE_CUSTODY_BLOCKER)
+      return unknownReviewerPreflightV1(shape, 'REVIEWER_PREFLIGHT_CUSTODY_UNPROVEN');
+    return unknownReviewerPreflightV1(shape, reviewerPreflightFailureV1(envelope,
+      Number.isInteger(execution?.status) ? envelope : {}, expectedMain));
+  }
+  const fields = ['ok', 'status', 'stdout', 'stderr', 'signal', 'errorCode'];
+  if (!reviewerProducerCompletionV1(envelope) || envelope.schemaVersion !== schema || Object.hasOwn(envelope, 'blocker')
+      || envelope.finalVerdict !== 'SOVEREIGN_COMMANDER_COMMAND_COMPLETED'
+      || envelope.receiptRequired !== true || envelope.vendorMeterRequired !== false
+      || envelope.externalSaasRelayRequired !== false
+      || !execution || typeof execution !== 'object' || Array.isArray(execution)
+      || Reflect.ownKeys(execution).length !== fields.length
+      || !fields.every(key => Object.hasOwn(execution, key))
+      || execution.ok !== true || execution.status !== 0 || execution.signal !== ''
+      || execution.errorCode !== '' || typeof execution.stdout !== 'string'
+      || typeof execution.stderr !== 'string' || execution.stderr.length > 16 * 1024
+      || envelope.contentText !== [execution.stdout, execution.stderr].filter(Boolean).join('\n').slice(0, 16 * 1024)
+      || typeof envelope.proofHash !== 'string' || !PROOF_HASH_PATTERN.test(envelope.proofHash)
+      || envelope.proofHash !== createHash('sha256').update(JSON.stringify({
+        commandId: command.commandId, missionId: command.missionId, operation: command.operation,
+        plan, contentText: envelope.contentText, structuredContent: execution,
+      })).digest('hex')) return unknown();
+  const receipt = parseReviewerPreflightV1(execution.stdout, expectedMain);
+  if (!receipt) return unknownReviewerPreflightV1(shape, 'REVIEWER_PREFLIGHT_OUTPUT_UNPROVEN');
+  const result = Object.freeze({ ok: true, finalVerdict: 'REVIEWER_SOURCE_RECONSTRUCTED',
+    remoteAction: action, sourceHead: expectedMain, processId: action, status: 0,
+    proofHash: envelope.proofHash, reviewerPreflight: receipt, vendorMeterRequired: false,
+    arbitraryShellAllowed: false, mergeAuthority: false, pcRestartAuthority: false,
+    publicReceiptSafe: true, secretMaterialReturned: false });
+  return Object.freeze({ ...result, verdict: 'COMMAND_EXECUTION_COMPLETE',
+    operation: SOVEREIGN_COMMANDER_REMOTE_OPERATION, requestId: text(shape.command.requestId), result });
 }
 
 // Only consume the authenticated exchange for this original mailbox request.
